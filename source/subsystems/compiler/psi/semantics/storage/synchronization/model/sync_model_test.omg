@@ -1145,6 +1145,11 @@ public machine test_live_token_effects()
     token.stored_shared = true;
     require_true(token_status(token) == |token_wait|::TOKEN_ESCAPE);
     token.stored_shared = false;
+    token.kind = |token_wait|::CHANNEL_RECEIVER;
+    require_true(token_status(token) == |token_wait|::PROVED);
+    token.recoverable_crash = true;
+    require_true(token_status(token) == |token_wait|::RECOVERABLE_CRASH);
+    token.recoverable_crash = false;
     token.kind = |token_wait|::PERMIT;
     require_true(token_status(token) == |token_wait|::PROVED);
     token.passed_foreign = true;
@@ -1188,4 +1193,25 @@ public machine test_wait_place_identity()
     require_true(|token_wait|::verify_linear_tokens(@tokens[..], @projections[..], @installed[0..0], @mutable edges[..]) == |token_wait|::PROVED);
     tokens[0].target = left;
     require_true(|token_wait|::verify_linear_tokens(@tokens[..], @projections[..], @installed[0..0], @mutable edges[..]) == |token_wait|::WAIT_CYCLE);
+
+    // Directional channel nodes: paired opposite endpoints on the same slot admit producer/consumer,
+    // while same-side waiting (holding ChannelReceiver while sending into a full slot) rejects.
+    mutable chan_tokens: [|token_wait|::LiveToken; 2];
+    mutable chan_edges: [|token_wait|::WaitEdge; 2];
+    let slot_path: |token_wait|::PlacePath = |token_wait|::PlacePath { root: 5u64, start: 0u64, length: 0u64 };
+    chan_tokens[0].point = 1u64;
+    chan_tokens[0].kind = |token_wait|::CHANNEL_SENDER;
+    chan_tokens[0].held = slot_path;
+    chan_tokens[0].internal_wait = true;
+    chan_tokens[0].target = slot_path;
+    chan_tokens[0].target_role = |token_wait|::TARGET_ROLE_CHANNEL_RECEIVER;
+    chan_tokens[1].point = 2u64;
+    chan_tokens[1].kind = |token_wait|::CHANNEL_RECEIVER;
+    chan_tokens[1].held = slot_path;
+    chan_tokens[1].internal_wait = true;
+    chan_tokens[1].target = slot_path;
+    chan_tokens[1].target_role = |token_wait|::TARGET_ROLE_CHANNEL_SENDER;
+    require_true(|token_wait|::verify_linear_tokens(@chan_tokens[..], @projections[0..0], @installed[0..0], @mutable chan_edges[..]) == |token_wait|::PROVED);
+    chan_tokens[1].target_role = |token_wait|::TARGET_ROLE_CHANNEL_RECEIVER;
+    require_true(|token_wait|::verify_linear_tokens(@chan_tokens[..], @projections[0..0], @installed[0..0], @mutable chan_edges[..]) == |token_wait|::WAIT_CYCLE);
 }

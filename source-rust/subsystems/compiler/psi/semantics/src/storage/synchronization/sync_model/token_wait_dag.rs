@@ -58,8 +58,44 @@ pub enum Kind {
     Guard,
     Obligation,
     ChannelSender,
+    ChannelReceiver,
     Permit,
     InterruptMaskGuard,
+}
+
+/// Directional resource side in the Token-Wait DAG. Bounded channels separate
+/// their producer (`ChannelSender`) and consumer (`ChannelReceiver`) sides on
+/// the same underlying slot so `send` waits on `ChannelReceiver(slot)` while
+/// `receive` waits on `ChannelSender(slot)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResourceRole {
+    Lock,
+    Obligation,
+    ChannelSender,
+    ChannelReceiver,
+    Permit,
+    InterruptMask,
+}
+
+impl Kind {
+    pub const fn role(self) -> ResourceRole {
+        match self {
+            Self::Guard => ResourceRole::Lock,
+            Self::Obligation => ResourceRole::Obligation,
+            Self::ChannelSender => ResourceRole::ChannelSender,
+            Self::ChannelReceiver => ResourceRole::ChannelReceiver,
+            Self::Permit => ResourceRole::Permit,
+            Self::InterruptMaskGuard => ResourceRole::InterruptMask,
+        }
+    }
+}
+
+fn is_paired_channel_endpoint(held: Kind, wait_role: ResourceRole) -> bool {
+    matches!(
+        (held, wait_role),
+        (Kind::ChannelSender, ResourceRole::ChannelReceiver)
+            | (Kind::ChannelReceiver, ResourceRole::ChannelSender)
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -70,10 +106,17 @@ pub struct Token<'a> {
 
 #[derive(Clone, Copy)]
 pub struct Wait<'a> {
+    pub role: ResourceRole,
     pub target: &'a PlacePath,
     /// Live slots with checked strict index inequalities for this wait only.
     /// A runtime index identifier by itself provides no ordering evidence.
     pub smaller_slots: &'a [usize],
+    /// Live slots proved to hold the exact opposite endpoint of the same
+    /// channel being operated on (`ChannelSender(s)` at `send(s)` or
+    /// `ChannelReceiver(s)` at `receive(s)`). Because `send` parks only when
+    /// `s` is full and `receive` parks only when `s` is empty, the operated-on
+    /// endpoint never obstructs its own opposite side on the same slot.
+    pub paired_slots: &'a [usize],
 }
 
 #[derive(Clone, Copy)]
@@ -120,7 +163,9 @@ pub enum Failure {
 
 struct Edge<'a> {
     site: usize,
+    held_role: ResourceRole,
     held: &'a PlacePath,
+    target_role: ResourceRole,
     target: &'a PlacePath,
     increasing: bool,
 }
@@ -158,16 +203,21 @@ pub fn verify(fields: &OverlappingFields, sites: &[Site<'_>]) -> Result<(), (usi
         }
         for (slot, token) in live.iter().enumerate() {
             let held = token.resource;
+            let held_role = token.kind.role();
             for wait in waits {
+                if is_paired_channel_endpoint(token.kind, wait.role)
+                    && (wait.paired_slots.contains(&slot) || must_equal(held, wait.target))
+                {
+                    continue;
+                }
                 edges.push(Edge {
                     site,
+                    held_role,
                     held,
+                    target_role: wait.role,
                     target: wait.target,
-                    increasing: increasing_to(
-                        held,
-                        wait.target,
-                        wait.smaller_slots.contains(&slot),
-                    ),
+                    increasing: held_role == wait.role
+                        && increasing_to(held, wait.target, wait.smaller_slots.contains(&slot)),
                 });
             }
             if token.kind == Kind::Guard {
@@ -175,7 +225,9 @@ pub fn verify(fields: &OverlappingFields, sites: &[Site<'_>]) -> Result<(), (usi
                     if !masked || !handler.covered_by_mask {
                         edges.push(Edge {
                             site,
+                            held_role: ResourceRole::Lock,
                             held,
+                            target_role: ResourceRole::Lock,
                             target: handler.lock,
                             increasing: false,
                         });
@@ -184,11 +236,17 @@ pub fn verify(fields: &OverlappingFields, sites: &[Site<'_>]) -> Result<(), (usi
             }
         }
     }
-    if let Some(site) = cycle(&edges, |left, right| conflicts(fields, left, right)) {
-        return Err(match cycle(&edges, must_equal) {
-            Some(definite) => (definite, Failure::Cycle),
-            None => (site, Failure::UnprovedAlias),
-        });
+    if let Some(site) = cycle(&edges, |left_role, left, right_role, right| {
+        left_role == right_role && conflicts(fields, left, right)
+    }) {
+        return Err(
+            match cycle(&edges, |left_role, left, right_role, right| {
+                left_role == right_role && must_equal(left, right)
+            }) {
+                Some(definite) => (definite, Failure::Cycle),
+                None => (site, Failure::UnprovedAlias),
+            },
+        );
     }
     Ok(())
 }
@@ -199,7 +257,7 @@ pub fn verify(fields: &OverlappingFields, sites: &[Site<'_>]) -> Result<(), (usi
 // quadratic comparisons, with no recursion on user-controlled graph depth.
 fn cycle<'a>(
     edges: &[Edge<'a>],
-    adjacent: impl Fn(&'a PlacePath, &'a PlacePath) -> bool,
+    adjacent: impl Fn(ResourceRole, &'a PlacePath, ResourceRole, &'a PlacePath) -> bool,
 ) -> Option<usize> {
     let mut seen = vec![false; edges.len()];
     let mut finished = Vec::with_capacity(edges.len());
@@ -216,7 +274,14 @@ fn cycle<'a>(
             } else {
                 let candidate = *next;
                 *next += 1;
-                if !seen[candidate] && adjacent(edges[*current].target, edges[candidate].held) {
+                if !seen[candidate]
+                    && adjacent(
+                        edges[*current].target_role,
+                        edges[*current].target,
+                        edges[candidate].held_role,
+                        edges[candidate].held,
+                    )
+                {
                     seen[candidate] = true;
                     stack.push((candidate, 0));
                 }
@@ -231,16 +296,31 @@ fn cycle<'a>(
             continue;
         }
         pending.push(start);
-        let mut cyclic = adjacent(edges[start].target, edges[start].held);
+        let mut cyclic = adjacent(
+            edges[start].target_role,
+            edges[start].target,
+            edges[start].held_role,
+            edges[start].held,
+        );
         let mut unordered = None;
         while let Some(current) = pending.pop() {
             let edge = &edges[current];
             let array = |place: &'a PlacePath| place.path.split_last().map(|(_, prefix)| prefix);
-            if !edge.increasing || array(edge.held) != array(edges[start].held) {
+            if !edge.increasing
+                || edge.held_role != edges[start].held_role
+                || array(edge.held) != array(edges[start].held)
+            {
                 unordered = Some(edge.site);
             }
             for (index, predecessor) in edges.iter().enumerate() {
-                if !seen[index] && adjacent(predecessor.target, edge.held) {
+                if !seen[index]
+                    && adjacent(
+                        predecessor.target_role,
+                        predecessor.target,
+                        edge.held_role,
+                        edge.held,
+                    )
+                {
                     seen[index] = true;
                     cyclic = true;
                     pending.push(index);
@@ -299,11 +379,17 @@ mod tests {
         }
     }
 
-    fn request(target: &PlacePath) -> super::Wait<'_> {
+    fn request_for(role: ResourceRole, target: &PlacePath) -> super::Wait<'_> {
         super::Wait {
+            role,
             target,
             smaller_slots: &[],
+            paired_slots: &[],
         }
+    }
+
+    fn request(target: &PlacePath) -> super::Wait<'_> {
+        request_for(ResourceRole::Lock, target)
     }
 
     #[test]
@@ -363,7 +449,14 @@ mod tests {
 
     #[test]
     fn local_rules_apply_to_each_live_kind_and_end_at_consumption() {
-        for kind in [Guard, Obligation, ChannelSender, Permit, InterruptMaskGuard] {
+        for kind in [
+            Guard,
+            Obligation,
+            ChannelSender,
+            ChannelReceiver,
+            Permit,
+            InterruptMaskGuard,
+        ] {
             let live = [token(kind, place(0))];
             for (effect, failure) in [
                 (RecoverableCrash, Failure::Crash),
@@ -383,7 +476,7 @@ mod tests {
 
     #[test]
     fn locked_external_write_and_suspend_are_allowed_unless_masked() {
-        for kind in [Guard, Obligation, ChannelSender, Permit] {
+        for kind in [Guard, Obligation, ChannelSender, ChannelReceiver, Permit] {
             let live = [token(kind, place(0)), token(InterruptMaskGuard, place(1))];
             for effect in [
                 ExternalBlock,
@@ -404,9 +497,9 @@ mod tests {
     #[test]
     fn reverse_wait_closes_lock_and_mixed_cycles_including_callbacks() {
         let guard = [token(Guard, place(0))];
-        for kind in [Guard, Obligation, ChannelSender, Permit] {
+        for kind in [Guard, Obligation, ChannelSender, ChannelReceiver, Permit] {
             let held = [token(kind, place(1))];
-            let forward = || site(&guard, Wait(request(place(1))));
+            let forward = || site(&guard, Wait(request_for(kind.role(), place(1))));
             assert_eq!(
                 verify(&[forward(), site(&held, Wait(request(place(2))))]),
                 Ok(())
@@ -436,16 +529,148 @@ mod tests {
         let held = [token(Permit, place(3)), token(Guard, place(0))];
         let sender = [token(ChannelSender, place(1))];
         let reply = [token(Obligation, place(2))];
-        let check = |target| {
+        let check = |role, target| {
             verify(&[
-                site(&held, Wait(request(place(1)))),
-                site(&sender, Wait(request(place(2)))),
-                site(&reply, Wait(request(place(target)))),
+                site(
+                    &held,
+                    Wait(request_for(ResourceRole::ChannelSender, place(1))),
+                ),
+                site(
+                    &sender,
+                    Wait(request_for(ResourceRole::Obligation, place(2))),
+                ),
+                site(&reply, Wait(request_for(role, place(target)))),
             ])
         };
-        assert_eq!(check(4), Ok(()));
-        assert!(matches!(check(0), Err((_, Failure::Cycle))));
-        assert!(matches!(check(3), Err((_, Failure::Cycle))));
+        assert_eq!(check(ResourceRole::Lock, 4), Ok(()));
+        assert!(matches!(
+            check(ResourceRole::Lock, 0),
+            Err((_, Failure::Cycle))
+        ));
+        assert!(matches!(
+            check(ResourceRole::Permit, 3),
+            Err((_, Failure::Cycle))
+        ));
+    }
+
+    #[test]
+    fn directional_channel_nodes_admit_producer_consumer_and_reject_deadlocks() {
+        // Two-thread producer/consumer on the same slot: paired opposite sides do not cycle.
+        let producer = [token(ChannelSender, place(0))];
+        let consumer = [token(ChannelReceiver, place(0))];
+        assert_eq!(
+            verify(&[
+                site(
+                    &producer,
+                    Wait(request_for(ResourceRole::ChannelReceiver, place(0))),
+                ),
+                site(
+                    &consumer,
+                    Wait(request_for(ResourceRole::ChannelSender, place(0))),
+                ),
+            ]),
+            Ok(())
+        );
+
+        // Single-thread holding both endpoints and sending into a full/unknown slot self-deadlocks.
+        let both = [
+            token(ChannelSender, place(0)),
+            token(ChannelReceiver, place(0)),
+        ];
+        assert_eq!(
+            verify(&[site(
+                &both,
+                Wait(request_for(ResourceRole::ChannelReceiver, place(0))),
+            )]),
+            Err((0, Failure::Cycle))
+        );
+        // Single-thread holding both endpoints and receiving from an empty/unknown slot self-deadlocks.
+        assert_eq!(
+            verify(&[site(
+                &both,
+                Wait(request_for(ResourceRole::ChannelSender, place(0))),
+            )]),
+            Err((0, Failure::Cycle))
+        );
+
+        // Cross-thread lock + channel backpressure cycle:
+        // Thread A holds Guard(1) and waits on Receiver(0); Thread B holds Receiver(0) and waits on Lock(1).
+        let guard_and_sender = [token(Guard, place(1)), token(ChannelSender, place(0))];
+        assert!(matches!(
+            verify(&[
+                site(
+                    &guard_and_sender,
+                    Wait(request_for(ResourceRole::ChannelReceiver, place(0))),
+                ),
+                site(&consumer, Wait(request_for(ResourceRole::Lock, place(1)))),
+            ]),
+            Err((_, Failure::Cycle))
+        ));
+
+        // Two-channel backpressure cycle:
+        // Thread A holds Receiver(1) + Sender(0) and sends on 0; Thread B holds Receiver(0) + Sender(1) and sends on 1.
+        let thread_a = [
+            token(ChannelReceiver, place(1)),
+            token(ChannelSender, place(0)),
+        ];
+        let thread_b = [
+            token(ChannelReceiver, place(0)),
+            token(ChannelSender, place(1)),
+        ];
+        assert!(matches!(
+            verify(&[
+                site(
+                    &thread_a,
+                    Wait(request_for(ResourceRole::ChannelReceiver, place(0))),
+                ),
+                site(
+                    &thread_b,
+                    Wait(request_for(ResourceRole::ChannelReceiver, place(1))),
+                ),
+            ]),
+            Err((_, Failure::Cycle))
+        ));
+
+        // Paired slot evidence survives root widening (unknown root) only for the proved paired slot.
+        let unknown_path = PlacePath {
+            root: None,
+            path: vec![],
+        };
+        let widened_producer = [token(ChannelSender, &unknown_path)];
+        let widened_consumer = [token(ChannelReceiver, &unknown_path)];
+        let paired_send = super::Wait {
+            role: ResourceRole::ChannelReceiver,
+            target: &unknown_path,
+            smaller_slots: &[],
+            paired_slots: &[0],
+        };
+        let paired_recv = super::Wait {
+            role: ResourceRole::ChannelSender,
+            target: &unknown_path,
+            smaller_slots: &[],
+            paired_slots: &[0],
+        };
+        assert_eq!(
+            verify(&[
+                site(&widened_producer, Wait(paired_send)),
+                site(&widened_consumer, Wait(paired_recv)),
+            ]),
+            Ok(())
+        );
+        // Without paired-slot proof on unknown roots, cross-alias fails closed as UnprovedAlias.
+        assert!(matches!(
+            verify(&[
+                site(
+                    &widened_producer,
+                    Wait(request_for(ResourceRole::ChannelReceiver, &unknown_path)),
+                ),
+                site(
+                    &widened_consumer,
+                    Wait(request_for(ResourceRole::ChannelSender, &unknown_path)),
+                ),
+            ]),
+            Err((_, Failure::UnprovedAlias))
+        ));
     }
 
     #[test]
@@ -516,8 +741,10 @@ mod tests {
         assert!(!aliases(&left, &right));
         let live = [token(Guard, first), token(Guard, first)];
         let ordered = super::Wait {
+            role: ResourceRole::Lock,
             target: second,
             smaller_slots: &[0],
+            paired_slots: &[],
         };
         let forward = || site(&live[..1], Wait(ordered));
         assert_eq!(

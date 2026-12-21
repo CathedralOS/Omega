@@ -25,19 +25,25 @@ fn owner(module: &TerminalModule, identity: StructuralTypeId) -> Option<&str> {
 
 // These identities are issued by collect_toolchain_record_identities for
 // admitted bundled Core declarations, independent of the local type spelling.
-fn kind(module: &TerminalModule, identity: StructuralTypeId) -> Option<Kind> {
-    match owner(module, identity)? {
-        "toolchain::Guard" | "toolchain::ReleaseSeal" => Some(Kind::Guard),
-        "toolchain::Obligation" | "toolchain::Completion" | "toolchain::FulfillmentSeal" => {
-            Some(Kind::Obligation)
+fn token_kinds(module: &TerminalModule, identity: StructuralTypeId) -> &'static [Kind] {
+    match owner(module, identity) {
+        Some("toolchain::Guard" | "toolchain::ReleaseSeal") => &[Kind::Guard],
+        Some("toolchain::Obligation" | "toolchain::Completion" | "toolchain::FulfillmentSeal") => {
+            &[Kind::Obligation]
         }
-        "toolchain::ChannelSender" | "toolchain::Channel" | "toolchain::CloseSeal" => {
-            Some(Kind::ChannelSender)
+        Some("toolchain::ChannelSender" | "toolchain::CloseSeal") => &[Kind::ChannelSender],
+        Some("toolchain::ChannelReceiver" | "toolchain::ReceiverCloseSeal") => {
+            &[Kind::ChannelReceiver]
         }
-        "toolchain::Permit" | "toolchain::CapacitySeal" => Some(Kind::Permit),
-        "toolchain::InterruptMaskGuard" => Some(Kind::InterruptMaskGuard),
-        _ => None,
+        Some("toolchain::Channel") => &[Kind::ChannelSender, Kind::ChannelReceiver],
+        Some("toolchain::Permit" | "toolchain::CapacitySeal") => &[Kind::Permit],
+        Some("toolchain::InterruptMaskGuard") => &[Kind::InterruptMaskGuard],
+        _ => &[],
     }
+}
+
+fn kind(module: &TerminalModule, identity: StructuralTypeId) -> Option<Kind> {
+    token_kinds(module, identity).first().copied()
 }
 
 // A token inside an aggregate still crosses the boundary. Follow borrowed
@@ -50,7 +56,7 @@ fn carries_token(module: &TerminalModule, identity: StructuralTypeId) -> bool {
     }
     while let Some(slot) = pending.pop() {
         let row = &catalog[slot];
-        if kind(module, row.id).is_some() {
+        if !token_kinds(module, row.id).is_empty() {
             return true;
         }
         if let StructuralTypeShape::FixedArray { element, .. }
@@ -89,13 +95,16 @@ fn core_operation(module: &TerminalModule, machine: &TerminalMachine) -> Option<
             "acquire_permit",
             "wait",
             "receive",
+            "try_receive",
             "release",
             "release_permit",
             "fulfill",
             "close",
+            "close_receiver",
             "oneshot",
             "channel",
             "send",
+            "try_send",
         ]
         .into_iter()
         .map(|name| {
@@ -128,14 +137,66 @@ fn root(index: usize) -> PlacePath {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Occupancy {
+    KnownEmpty,
+    KnownFull,
+    Unknown,
+}
+
 #[derive(Clone, Default, PartialEq, Eq)]
 struct State {
     live: Vec<(PlaceId, Held)>,
     origins: Vec<(PlaceId, PlacePath)>,
     fields: Vec<(PlacePath, PlacePath)>,
+    occupancy: Vec<(PlacePath, Occupancy)>,
 }
 
 impl State {
+    fn push_tokens(&mut self, place: PlaceId, kinds: &[Kind], resource: &PlacePath) {
+        for &kind in kinds {
+            let entry = (
+                place,
+                Held {
+                    kind,
+                    resource: resource.clone(),
+                },
+            );
+            if !self.live.contains(&entry) {
+                self.live.push(entry);
+            }
+        }
+    }
+
+    fn set_occupancy(&mut self, path: PlacePath, next: Occupancy) {
+        if !dag::must_equal(&path, &path) {
+            return;
+        }
+        if let Some((_, prior)) = self.occupancy.iter_mut().find(|(key, _)| key == &path) {
+            *prior = next;
+        } else {
+            self.occupancy.push((path, next));
+        }
+    }
+
+    fn get_occupancy(&self, path: &PlacePath) -> Occupancy {
+        if !dag::must_equal(path, path) {
+            return Occupancy::Unknown;
+        }
+        self.occupancy
+            .iter()
+            .find_map(|(key, state)| (key == path).then_some(*state))
+            .unwrap_or(Occupancy::Unknown)
+    }
+
+    fn degrade_occupancy_for(&mut self, path: &PlacePath) {
+        for (slot, state) in &mut self.occupancy {
+            if path.root.is_none() || slot.root == path.root {
+                *state = Occupancy::Unknown;
+            }
+        }
+    }
+
     fn bind_field(&mut self, path: PlacePath, origin: PlacePath) {
         self.fields.retain(|(key, _)| key != &path);
         self.fields.push((path, origin));
@@ -190,6 +251,28 @@ impl State {
                 changed = true;
             }
         }
+        for (slot, other_occ) in &other.occupancy {
+            if let Some((_, prior)) = self.occupancy.iter_mut().find(|(key, _)| key == slot) {
+                if *prior != *other_occ && *prior != Occupancy::Unknown {
+                    *prior = Occupancy::Unknown;
+                    changed = true;
+                }
+            } else {
+                self.occupancy.push((slot.clone(), Occupancy::Unknown));
+                changed = true;
+            }
+        }
+        for (slot, prior) in &mut self.occupancy {
+            if *prior != Occupancy::Unknown
+                && !other
+                    .occupancy
+                    .iter()
+                    .any(|(key, value)| key == slot && value == prior)
+            {
+                *prior = Occupancy::Unknown;
+                changed = true;
+            }
+        }
         for token in &other.live {
             if !self.live.contains(token) {
                 self.live.push(token.clone());
@@ -205,7 +288,14 @@ impl State {
         machine: &TerminalMachine,
         argument: &StructuralArgument,
     ) {
-        let token_field = machine
+        if argument.access != StructuralAccess::Owned {
+            return;
+        }
+        if argument.path.is_empty() {
+            self.live.retain(|(place, _)| *place != argument.place);
+            return;
+        }
+        let moved_kinds = machine
             .structural_place_type(argument.place)
             .and_then(|root| {
                 crate::runtime_structural_path_tip(
@@ -214,10 +304,11 @@ impl State {
                     &argument.path,
                 )
             })
-            .and_then(|ty| kind(module, ty.id))
-            .is_some();
-        if argument.access == StructuralAccess::Owned && (argument.path.is_empty() || token_field) {
-            self.live.retain(|(place, _)| *place != argument.place);
+            .map_or(&[][..], |ty| token_kinds(module, ty.id));
+        if !moved_kinds.is_empty() {
+            self.live.retain(|(place, held)| {
+                *place != argument.place || !moved_kinds.contains(&held.kind)
+            });
         }
     }
 
@@ -501,18 +592,18 @@ impl Analysis<'_> {
             ..Default::default()
         };
         if let Some(primitive) = core_operation(self.module, machine) {
+            let payload_carries_token = machine
+                .structural_parameters
+                .iter()
+                .skip(1)
+                .any(|parameter| carries_token(self.module, parameter.structural_type));
             let action = match primitive {
-                "acquire" | "acquire_permit" | "wait" | "receive" => Action::Wait(root(0)),
-                "send" | "fulfill"
-                    if machine
-                        .structural_parameters
-                        .iter()
-                        .skip(1)
-                        .any(|parameter| carries_token(self.module, parameter.structural_type)) =>
-                {
-                    Action::Store
-                }
-                "send" => Action::Block,
+                "acquire" => Action::Wait(WaitTarget::new(ResourceRole::Lock, root(0))),
+                "acquire_permit" => Action::Wait(WaitTarget::new(ResourceRole::Permit, root(0))),
+                "wait" => Action::Wait(WaitTarget::new(ResourceRole::Obligation, root(0))),
+                "receive" => Action::Wait(WaitTarget::new(ResourceRole::ChannelSender, root(0))),
+                "send" | "fulfill" | "try_send" if payload_carries_token => Action::Store,
+                "send" => Action::Wait(WaitTarget::new(ResourceRole::ChannelReceiver, root(0))),
                 _ => Action::Local,
             };
             summary
@@ -522,15 +613,11 @@ impl Analysis<'_> {
         }
         let mut initial = State::default();
         for (index, input) in machine.structural_parameters.iter().enumerate() {
-            initial.bind(input.place, root(index));
-            if let Some(kind) = kind(self.module, input.structural_type) {
-                initial.live.push((
-                    input.place,
-                    Held {
-                        kind,
-                        resource: root(index),
-                    },
-                ));
+            let input_root = root(index);
+            initial.bind(input.place, input_root.clone());
+            let kinds = token_kinds(self.module, input.structural_type);
+            if !kinds.is_empty() {
+                initial.push_tokens(input.place, kinds, &input_root);
             }
         }
         if !initial.live.is_empty() {
@@ -579,8 +666,10 @@ impl Analysis<'_> {
                             ));
                         state.bind_field(key, arguments.clone());
                     }
-                    let result_kind =
-                        result.and_then(|output| kind(self.module, output.structural_type));
+                    let result_kinds = result.map_or(&[][..], |output| {
+                        token_kinds(self.module, output.structural_type)
+                    });
+                    let result_kind = result_kinds.first().copied();
                     let input = call.structural_arguments.first().and_then(|arg| {
                         let root = machine.structural_place_type(arg.place)?;
                         let ty = crate::runtime_structural_path_tip(
@@ -596,45 +685,195 @@ impl Analysis<'_> {
                             };
                         owner(self.module, identity)
                     });
+                    let callee_core = match call.callee {
+                        Target::Machine(callee) => self
+                            .module
+                            .machine(callee)
+                            .and_then(|body| core_operation(self.module, body)),
+                        Target::Boundary(_) => None,
+                    };
                     let acquiring = matches!(
                         (input, result_kind),
                         (Some("toolchain::Lock"), Some(Kind::Guard))
                             | (Some("toolchain::PermitPool"), Some(Kind::Permit))
                     );
-                    let receiving = matches!(
-                        input,
-                        Some("toolchain::Await" | "toolchain::ChannelReceiver")
-                    );
-                    if matches!(
-                        input,
-                        Some("toolchain::ChannelSender" | "toolchain::Obligation")
-                    ) && call.structural_arguments.iter().skip(1).any(|argument| {
-                        machine
-                            .structural_place_type(argument.place)
-                            .is_some_and(|ty| carries_token(self.module, ty))
-                    }) {
-                        summary
-                            .sites
-                            .push(state.snapshot(machine.id, at, Action::Store));
+                    let payload_carries_token =
+                        call.structural_arguments.iter().skip(1).any(|argument| {
+                            machine
+                                .structural_place_type(argument.place)
+                                .is_some_and(|ty| carries_token(self.module, ty))
+                        });
+                    let first_actual = actuals.first().cloned().unwrap_or_else(unknown);
+                    if let Some(primitive) = callee_core {
+                        match primitive {
+                            "channel" => {
+                                state.set_occupancy(first_actual.clone(), Occupancy::KnownEmpty);
+                            }
+                            "send" => {
+                                if payload_carries_token {
+                                    summary.sites.push(state.snapshot(
+                                        machine.id,
+                                        at,
+                                        Action::Store,
+                                    ));
+                                }
+                                match state.get_occupancy(&first_actual) {
+                                    Occupancy::KnownEmpty => {
+                                        // Known available capacity: no wait edge, but `blocks?`
+                                        // still forbids calling while `InterruptMaskGuard` is held.
+                                        summary.sites.push(state.snapshot(
+                                            machine.id,
+                                            at,
+                                            Action::Block,
+                                        ));
+                                        state.set_occupancy(
+                                            first_actual.clone(),
+                                            Occupancy::KnownFull,
+                                        );
+                                    }
+                                    Occupancy::KnownFull | Occupancy::Unknown => {
+                                        let mut wait_site = state.snapshot(
+                                            machine.id,
+                                            at,
+                                            Action::Wait(WaitTarget::new(
+                                                ResourceRole::ChannelReceiver,
+                                                first_actual.clone(),
+                                            )),
+                                        );
+                                        wait_site.record_paired_channel_slots();
+                                        summary.sites.push(wait_site);
+                                        state.degrade_occupancy_for(&first_actual);
+                                    }
+                                }
+                            }
+                            "receive" => match state.get_occupancy(&first_actual) {
+                                Occupancy::KnownFull => {
+                                    summary.sites.push(state.snapshot(
+                                        machine.id,
+                                        at,
+                                        Action::Block,
+                                    ));
+                                    state
+                                        .set_occupancy(first_actual.clone(), Occupancy::KnownEmpty);
+                                }
+                                Occupancy::KnownEmpty | Occupancy::Unknown => {
+                                    let mut wait_site = state.snapshot(
+                                        machine.id,
+                                        at,
+                                        Action::Wait(WaitTarget::new(
+                                            ResourceRole::ChannelSender,
+                                            first_actual.clone(),
+                                        )),
+                                    );
+                                    wait_site.record_paired_channel_slots();
+                                    summary.sites.push(wait_site);
+                                    state.degrade_occupancy_for(&first_actual);
+                                }
+                            },
+                            "try_send" => {
+                                if payload_carries_token {
+                                    summary.sites.push(state.snapshot(
+                                        machine.id,
+                                        at,
+                                        Action::Store,
+                                    ));
+                                }
+                                state.degrade_occupancy_for(&first_actual);
+                            }
+                            "try_receive" | "close" | "close_receiver" => {
+                                state.degrade_occupancy_for(&first_actual);
+                            }
+                            "acquire" => {
+                                summary.sites.push(state.snapshot(
+                                    machine.id,
+                                    at,
+                                    Action::Wait(WaitTarget::new(
+                                        ResourceRole::Lock,
+                                        first_actual.clone(),
+                                    )),
+                                ));
+                            }
+                            "acquire_permit" => {
+                                summary.sites.push(state.snapshot(
+                                    machine.id,
+                                    at,
+                                    Action::Wait(WaitTarget::new(
+                                        ResourceRole::Permit,
+                                        first_actual.clone(),
+                                    )),
+                                ));
+                            }
+                            "wait" => {
+                                summary.sites.push(state.snapshot(
+                                    machine.id,
+                                    at,
+                                    Action::Wait(WaitTarget::new(
+                                        ResourceRole::Obligation,
+                                        first_actual.clone(),
+                                    )),
+                                ));
+                            }
+                            "fulfill" if payload_carries_token => {
+                                summary
+                                    .sites
+                                    .push(state.snapshot(machine.id, at, Action::Store));
+                            }
+                            _ => {}
+                        }
+                    } else {
+                        let first_owned = call
+                            .structural_arguments
+                            .first()
+                            .is_some_and(|arg| arg.access == StructuralAccess::Owned);
+                        let synthetic_wait_role = match (input, result_kind) {
+                            (Some("toolchain::Lock"), Some(Kind::Guard)) => {
+                                Some(ResourceRole::Lock)
+                            }
+                            (Some("toolchain::PermitPool"), Some(Kind::Permit)) => {
+                                Some(ResourceRole::Permit)
+                            }
+                            (Some("toolchain::Await"), _) => Some(ResourceRole::Obligation),
+                            (Some("toolchain::ChannelReceiver"), _) if !first_owned => {
+                                Some(ResourceRole::ChannelSender)
+                            }
+                            _ => None,
+                        };
+                        if matches!(
+                            input,
+                            Some("toolchain::ChannelSender" | "toolchain::Obligation")
+                        ) && payload_carries_token
+                        {
+                            summary
+                                .sites
+                                .push(state.snapshot(machine.id, at, Action::Store));
+                        }
+                        if let Some(role) = synthetic_wait_role {
+                            let mut wait_site = state.snapshot(
+                                machine.id,
+                                at,
+                                Action::Wait(WaitTarget::new(role, first_actual.clone())),
+                            );
+                            wait_site.record_paired_channel_slots();
+                            summary.sites.push(wait_site);
+                        }
+                        self.call(
+                            &state,
+                            &mut summary,
+                            state.snapshot(machine.id, at, Action::Local),
+                            call.callee,
+                            &actuals,
+                        );
+                        // Passing either channel endpoint or its slot to any non-core
+                        // callable (helper, callback, spawn, boundary) can mutate or
+                        // share occupancy concurrently; degrade its local summary.
+                        for path in &actuals {
+                            state.degrade_occupancy_for(path);
+                        }
                     }
-                    if acquiring || receiving {
-                        summary.sites.push(state.snapshot(
-                            machine.id,
-                            at,
-                            Action::Wait(actuals.first().cloned().unwrap_or_else(unknown)),
-                        ));
-                    }
-                    self.call(
-                        &state,
-                        &mut summary,
-                        state.snapshot(machine.id, at, Action::Local),
-                        call.callee,
-                        &actuals,
-                    );
                     for argument in call.structural_arguments {
                         state.consume(self.module, machine, argument);
                     }
-                    if result_kind.is_some()
+                    if !result_kinds.is_empty()
                         || result.is_some_and(|output| {
                             matches!(
                                 self.module
@@ -645,14 +884,14 @@ impl Analysis<'_> {
                         })
                     {
                         origin = Some(if acquiring || matches!(input, Some("toolchain::Slot")) {
-                            actuals.first().cloned().unwrap_or_else(unknown)
+                            first_actual
                         } else {
                             unknown()
                         });
                     }
                 } else if let Some(call) = operation.kind.callable_invocation() {
+                    let actuals = self.arguments(machine, &state, call.structural_arguments);
                     if let Some(callbacks) = self.callbacks(machine, operation) {
-                        let actuals = self.arguments(machine, &state, call.structural_arguments);
                         for callback in callbacks {
                             let first = summary.sites.len();
                             self.call(
@@ -663,8 +902,8 @@ impl Analysis<'_> {
                                 &actuals,
                             );
                             for site in &mut summary.sites[first..] {
-                                if let Action::Wait(target) = &site.action {
-                                    site.action = Action::Callback(target.clone());
+                                if let Action::Wait(wait) = &site.action {
+                                    site.action = Action::Callback(wait.clone());
                                 }
                             }
                         }
@@ -682,6 +921,9 @@ impl Analysis<'_> {
                             .sites
                             .push(state.snapshot(machine.id, at, Action::Unknown));
                     }
+                    for path in &actuals {
+                        state.degrade_occupancy_for(path);
+                    }
                     for argument in call.structural_arguments {
                         state.consume(self.module, machine, argument);
                     }
@@ -694,10 +936,13 @@ impl Analysis<'_> {
                     &operation.kind
                 {
                     origin = Some(self.project(machine, &state, *source, path));
-                    if result
-                        .is_some_and(|output| kind(self.module, output.structural_type).is_some())
-                    {
-                        state.live.retain(|(place, _)| place != source);
+                    if let Some(output) = result {
+                        let moved_kinds = token_kinds(self.module, output.structural_type);
+                        if !moved_kinds.is_empty() {
+                            state.live.retain(|(place, held)| {
+                                place != source || !moved_kinds.contains(&held.kind)
+                            });
+                        }
                     }
                 } else if let OperationKind::DecomposeStructuralValue { subject } = &operation.kind
                 {
@@ -717,6 +962,8 @@ impl Analysis<'_> {
                         && (machine.structural_parameter(*destination).is_some()
                             || path.contains(&StructuralPathSegment::Referent))
                     {
+                        let escaped = self.project(machine, &state, value.place, &value.path);
+                        state.degrade_occupancy_for(&escaped);
                         summary
                             .sites
                             .push(state.snapshot(machine.id, at, Action::Store));
@@ -728,13 +975,16 @@ impl Analysis<'_> {
                         let resource = self.project(machine, &state, value.place, &value.path);
                         state.consume(self.module, machine, value);
                         state.bind(*destination, resource.clone());
-                        if let Some(kind) = machine
-                            .structural_place_type(*destination)
-                            .and_then(|identity| kind(self.module, identity))
-                        {
-                            state.live.retain(|(place, _)| place != destination);
-                            state.live.push((*destination, Held { kind, resource }));
+                        if let Some(dest_type) = machine.structural_place_type(*destination) {
+                            let dest_kinds = token_kinds(self.module, dest_type);
+                            if !dest_kinds.is_empty() {
+                                state.live.retain(|(place, _)| place != destination);
+                                state.push_tokens(*destination, dest_kinds, &resource);
+                            }
                         }
+                    } else {
+                        let stored = self.project(machine, &state, value.place, &value.path);
+                        state.degrade_occupancy_for(&stored);
                     }
                 } else if let OperationKind::EstablishRecord { fields } = &operation.kind
                     && let Some(record) = result
@@ -748,6 +998,7 @@ impl Analysis<'_> {
                                 ));
                             let value =
                                 self.project(machine, &state, argument.place, &argument.path);
+                            state.degrade_occupancy_for(&value);
                             state.bind_field(key, value);
                         }
                     }
@@ -762,14 +1013,15 @@ impl Analysis<'_> {
                         .push(state.snapshot(machine.id, at, Action::Suspend));
                 }
                 if let Some(result) = result {
-                    if !matches!(operation.kind, OperationKind::EstablishStructuralLocal {})
-                        && let Some(kind) = kind(self.module, result.structural_type)
-                    {
-                        let resource = origin.clone().unwrap_or_else(unknown);
-                        state.live.push((result.place, Held { kind, resource }));
-                        summary
-                            .sites
-                            .push(state.snapshot(machine.id, at, Action::Local));
+                    if !matches!(operation.kind, OperationKind::EstablishStructuralLocal {}) {
+                        let kinds = token_kinds(self.module, result.structural_type);
+                        if !kinds.is_empty() {
+                            let resource = origin.clone().unwrap_or_else(unknown);
+                            state.push_tokens(result.place, kinds, &resource);
+                            summary
+                                .sites
+                                .push(state.snapshot(machine.id, at, Action::Local));
+                        }
                     }
                     if let Some(origin) = origin {
                         state.bind(result.place, origin);
@@ -841,10 +1093,9 @@ impl Analysis<'_> {
                     let resource = self.project(machine, &state, argument.place, &argument.path);
                     outgoing.consume(self.module, machine, argument);
                     outgoing.bind(parameter.place, resource.clone());
-                    if let Some(kind) = kind(self.module, parameter.structural_type) {
-                        outgoing
-                            .live
-                            .push((parameter.place, Held { kind, resource }));
+                    let kinds = token_kinds(self.module, parameter.structural_type);
+                    if !kinds.is_empty() {
+                        outgoing.push_tokens(parameter.place, kinds, &resource);
                     }
                 }
                 if dominators
@@ -1034,6 +1285,7 @@ impl Analysis<'_> {
                     nested.live.push(held.clone());
                 }
             }
+            nested.record_paired_channel_slots();
             if !output.sites.contains(&nested) {
                 output.sites.push(nested);
             }
@@ -1049,6 +1301,7 @@ impl Analysis<'_> {
         let summary = self.summaries[slot].as_ref().expect("built registration");
         for site in &summary.sites {
             let mut snapshot = site.clone();
+            snapshot.record_paired_channel_slots();
             snapshot.map_paths(|path| {
                 if path.root.is_some_and(|root| root < summary.inputs) {
                     unknown()
@@ -1056,9 +1309,8 @@ impl Analysis<'_> {
                     path.clone()
                 }
             });
-            if handler && let Action::Wait(resource) | Action::Callback(resource) = &snapshot.action
-            {
-                result.handlers.push(resource.clone());
+            if handler && let Action::Wait(wait) | Action::Callback(wait) = &snapshot.action {
+                result.handlers.push(wait.target.clone());
             }
             result.sites.push(snapshot);
         }

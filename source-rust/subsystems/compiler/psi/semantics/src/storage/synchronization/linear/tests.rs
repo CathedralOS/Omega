@@ -77,6 +77,10 @@ fn recoverable_crash_requires_an_actual_core_token() {
     for (name, expected) in [
         ("other::Guard", None),
         ("toolchain::Guard", Some(ProgressFailure::TokenCrash)),
+        (
+            "toolchain::ChannelReceiver",
+            Some(ProgressFailure::TokenCrash),
+        ),
     ] {
         let mut module = module_with_token(name);
         module.machines[0].blocks[0].terminator = Terminator::Crash {
@@ -90,19 +94,21 @@ fn recoverable_crash_requires_an_actual_core_token() {
 }
 
 #[test]
-fn a_loop_cannot_keep_an_obligation_without_a_rank() {
-    let mut module = module_with_token("toolchain::Obligation");
-    module.machines[0].contract.termination = Termination::NoGuarantee;
-    module.machines[0].blocks[0].terminator = Terminator::Jump {
-        edge: EdgeId::new(1).unwrap(),
-        target: BlockId::new(1).unwrap(),
-        arguments: vec![],
-        erased_arguments: vec![],
-        erased_proof_arguments: vec![],
-        structural_arguments: vec![],
-        cleanup_actions: vec![],
-    };
-    assert_eq!(verdict(&module), Some(ProgressFailure::TokenBackEdge));
+fn a_loop_cannot_keep_an_obligation_or_receiver_without_a_rank() {
+    for name in ["toolchain::Obligation", "toolchain::ChannelReceiver"] {
+        let mut module = module_with_token(name);
+        module.machines[0].contract.termination = Termination::NoGuarantee;
+        module.machines[0].blocks[0].terminator = Terminator::Jump {
+            edge: EdgeId::new(1).unwrap(),
+            target: BlockId::new(1).unwrap(),
+            arguments: vec![],
+            erased_arguments: vec![],
+            erased_proof_arguments: vec![],
+            structural_arguments: vec![],
+            cleanup_actions: vec![],
+        };
+        assert_eq!(verdict(&module), Some(ProgressFailure::TokenBackEdge));
+    }
 }
 
 fn acquire() -> Operation {

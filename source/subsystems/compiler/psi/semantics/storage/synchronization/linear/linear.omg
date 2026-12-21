@@ -81,6 +81,14 @@ machine mask_tokens_loop(
         false -> {},
         true -> {
             let current: |tw|::LiveToken = tokens[cursor];
+            let same_root_path: bool = current.held.root != |tw|::UNKNOWN_ROOT && current.held.root == current.target.root && current.held.start == current.target.start
+                && current.held.length == current.target.length && current.held.length == 0u64;
+            match |tw|::is_opposite_channel_wait(current.kind, current.target_role) && same_root_path {
+                true -> {
+                    tokens[cursor].paired_channel_endpoint = true;
+                },
+                false -> {}
+            };
             tokens[cursor].held = mask_path_for_executable(current.held, input_count);
             tokens[cursor].target = mask_path_for_executable(current.target, input_count);
             mask_tokens_loop(tokens, input_count, cursor + 1u64)
