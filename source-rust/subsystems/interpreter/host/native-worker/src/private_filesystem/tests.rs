@@ -945,3 +945,88 @@ fn symlink_storage_node_link_and_utimensat_limits_are_enforced() {
     // Source file must remain intact after failed rename.
     assert!(fs.existing(LINUX_AT_FDCWD, b"/base", false).is_ok());
 }
+
+#[test]
+fn darwin_at_flags_preserves_unknown_bits_as_einval() {
+    assert_eq!(PrivateLinuxFilesystem::darwin_at_flags(0), 0);
+    assert_eq!(
+        PrivateLinuxFilesystem::darwin_at_flags(0x0020),
+        super::AT_SYMLINK_NOFOLLOW
+    );
+    assert_eq!(
+        PrivateLinuxFilesystem::darwin_at_flags(0x0080),
+        super::AT_REMOVEDIR
+    );
+
+    let mut fs = PrivateLinuxFilesystem::new();
+    fs.select_darwin();
+    let fd = open(&mut fs, "/keep", super::O_CREAT | super::O_WRONLY) as i32;
+    assert!(fd >= 3);
+    assert_eq!(fs.close(fd), 0);
+
+    let keep = path("/keep");
+    let mut stat_buf = [0u8; 144];
+    for invalid_flag in [0x0001, 0x0040, 0x1000, -1] {
+        let translated = PrivateLinuxFilesystem::darwin_at_flags(invalid_flag);
+        assert_eq!(
+            fs.call(
+                Op::Unlinkat,
+                &mut [
+                    K::Directory(LINUX_AT_FDCWD),
+                    K::Path(&keep),
+                    K::Value(translated),
+                ],
+            ),
+            -super::EINVAL
+        );
+        assert_eq!(
+            fs.call(
+                Op::Newfstatat,
+                &mut [
+                    K::Directory(LINUX_AT_FDCWD),
+                    K::Path(&keep),
+                    K::Output(&mut stat_buf),
+                    K::Value(translated),
+                ],
+            ),
+            -super::EINVAL
+        );
+    }
+    // AT_SYMLINK_NOFOLLOW is invalid for unlinkat; AT_REMOVEDIR is invalid for fstatat.
+    assert_eq!(
+        fs.call(
+            Op::Unlinkat,
+            &mut [
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&keep),
+                K::Value(PrivateLinuxFilesystem::darwin_at_flags(0x0020)),
+            ],
+        ),
+        -super::EINVAL
+    );
+    assert_eq!(
+        fs.call(
+            Op::Newfstatat,
+            &mut [
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&keep),
+                K::Output(&mut stat_buf),
+                K::Value(PrivateLinuxFilesystem::darwin_at_flags(0x0080)),
+            ],
+        ),
+        -super::EINVAL
+    );
+    // File must remain untouched after rejected unlinkat calls.
+    assert_eq!(
+        fs.call(
+            Op::Newfstatat,
+            &mut [
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&keep),
+                K::Output(&mut stat_buf),
+                K::Value(PrivateLinuxFilesystem::darwin_at_flags(0)),
+            ],
+        ),
+        0
+    );
+}

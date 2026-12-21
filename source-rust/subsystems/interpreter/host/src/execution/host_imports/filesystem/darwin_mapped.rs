@@ -67,6 +67,41 @@ enum DarwinOp {
 }
 
 #[cfg(target_os = "macos")]
+impl DarwinOp {
+    const fn expected_byte_buffers(self) -> usize {
+        match self {
+            Self::Pread | Self::Readlink | Self::Getdirentries64 => 1,
+            Self::Errno
+            | Self::Realpath
+            | Self::Open { .. }
+            | Self::OpenAt
+            | Self::Close
+            | Self::Dup
+            | Self::Lseek
+            | Self::Pwrite
+            | Self::Unlink
+            | Self::Rmdir
+            | Self::UnlinkAt
+            | Self::Mkdir
+            | Self::Rename
+            | Self::Link
+            | Self::Symlink
+            | Self::Fstat
+            | Self::FstatAt
+            | Self::Chmod
+            | Self::Fchmod
+            | Self::Chown { .. }
+            | Self::Fchown
+            | Self::Ftruncate
+            | Self::Futimens
+            | Self::Fsync
+            | Self::Fdatasync
+            | Self::Flock => 0,
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
 #[derive(Debug)]
 struct DarwinErrnoBacking {
     errno: Rc<Cell<i32>>,
@@ -112,6 +147,11 @@ fn i32_type() -> IntegerType {
 }
 
 #[cfg(target_os = "macos")]
+fn i64_type() -> IntegerType {
+    IntegerType::new(IntegerSign::Signed, 64).expect("i64 integer type")
+}
+
+#[cfg(target_os = "macos")]
 fn read_path(
     buffer: &[TerminalBoundaryStorageBuffer],
     argument: usize,
@@ -138,14 +178,14 @@ fn scalar_i64(
     match value {
         TerminalScalarValue::Integer {
             scalar_type,
-            value: IntegerValue::Signed(v),
-        } if ScalarType::Integer(*scalar_type) == expected => {
+            value: int_value @ IntegerValue::Signed(v),
+        } if ScalarType::Integer(*scalar_type) == expected && scalar_type.admits(*int_value) => {
             i64::try_from(*v).map_err(|_| invalid())
         }
         TerminalScalarValue::Integer {
             scalar_type,
-            value: IntegerValue::Unsigned(v),
-        } if ScalarType::Integer(*scalar_type) == expected => {
+            value: int_value @ IntegerValue::Unsigned(v),
+        } if ScalarType::Integer(*scalar_type) == expected && scalar_type.admits(*int_value) => {
             i64::try_from(*v).map_err(|_| invalid())
         }
         TerminalScalarValue::Boolean(_)
@@ -591,6 +631,13 @@ impl TerminalEffectHandler for DarwinFilesystemImport {
                 || *call.result != self.signature.result
                 || call.arguments.len() != self.signature.scalar_parameters.len()
                 || call.structural_arguments.len() != self.signature.structural_parameters.len()
+                || call.byte_sequence_arguments.len() != call.structural_arguments.len()
+                || call
+                    .structural_arguments
+                    .iter()
+                    .zip(&self.signature.structural_parameters)
+                    .any(|(actual, formal)| actual.structural_type != formal.structural_type)
+                || bytes.len() != self.op.expected_byte_buffers()
                 || buffers.len() != self.captured.len()
             {
                 return Err(invalid());
@@ -713,16 +760,19 @@ impl TerminalEffectHandler for DarwinFilesystemImport {
                     let [buf] = bytes else {
                         return Err(invalid());
                     };
+                    if buf.argument_index() != 0 {
+                        return Err(invalid());
+                    }
                     let outcome = darwin.borrow().pread(fd, buf.bytes_mut(), offset);
                     self.finish_result(outcome.map(|n| n as i128))
                 }
                 DarwinOp::Pwrite => {
                     let fd = s(0)? as i32;
                     let offset = s(1)?;
-                    let input = call.byte_sequence_arguments[0]
-                        .as_deref()
-                        .ok_or_else(invalid)?;
-                    let outcome = darwin.borrow().pwrite(fd, input, offset);
+                    let [Some(input)] = call.byte_sequence_arguments else {
+                        return Err(invalid());
+                    };
+                    let outcome = darwin.borrow().pwrite(fd, input.as_slice(), offset);
                     self.finish_result(outcome.map(|n| n as i128))
                 }
                 DarwinOp::Unlink => {
@@ -771,6 +821,9 @@ impl TerminalEffectHandler for DarwinFilesystemImport {
                     let [buf] = bytes else {
                         return Err(invalid());
                     };
+                    if buf.argument_index() != 1 {
+                        return Err(invalid());
+                    }
                     let outcome = darwin.borrow().readlink(&path, buf.bytes_mut());
                     self.finish_result(outcome.map(|n| n as i128))
                 }
@@ -875,14 +928,25 @@ impl TerminalEffectHandler for DarwinFilesystemImport {
                     let [buf] = bytes else {
                         return Err(invalid());
                     };
+                    if buf.argument_index() != 0 {
+                        return Err(invalid());
+                    }
                     let [TerminalBoundaryStorageBuffer::Scalar(pos_buf)] = buffers else {
                         return Err(invalid());
                     };
+                    let i64_carrier = i64_type();
+                    if pos_buf.argument_index() != 1
+                        || pos_buf.access() != StructuralAccess::MutableBorrow
+                    {
+                        return Err(invalid());
+                    }
                     let mut position = match pos_buf.value() {
                         TerminalScalarValue::Integer {
-                            value: IntegerValue::Signed(v),
-                            ..
-                        } => i64::try_from(v).map_err(|_| invalid())?,
+                            scalar_type,
+                            value: int_value @ IntegerValue::Signed(v),
+                        } if scalar_type == i64_carrier && scalar_type.admits(int_value) => {
+                            i64::try_from(v).map_err(|_| invalid())?
+                        }
                         TerminalScalarValue::Boolean(_)
                         | TerminalScalarValue::Integer { .. }
                         | TerminalScalarValue::WideInteger { .. }
@@ -898,8 +962,7 @@ impl TerminalEffectHandler for DarwinFilesystemImport {
                     match outcome {
                         Ok(written) => {
                             pos_buf.replace(TerminalScalarValue::Integer {
-                                scalar_type: IntegerType::new(IntegerSign::Signed, 64)
-                                    .expect("i64 integer type"),
+                                scalar_type: i64_carrier,
                                 value: IntegerValue::Signed(i128::from(position)),
                             })?;
                             result_scalar(&self.signature, written as i128, false)
@@ -912,5 +975,35 @@ impl TerminalEffectHandler for DarwinFilesystemImport {
                 }
             }
         }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn darwin_scalar_i64_rejects_out_of_range_values_for_narrow_carriers() {
+        let invalid = || rejection("invalid scalar");
+        let i32_carrier = i32_type();
+        let u32_carrier = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+
+        let overflowing_i32 = TerminalScalarValue::Integer {
+            scalar_type: i32_carrier,
+            value: IntegerValue::Signed(i128::from(i32::MIN) - 1),
+        };
+        assert!(scalar_i64(&overflowing_i32, ScalarType::Integer(i32_carrier), invalid).is_err());
+
+        let overflowing_u32 = TerminalScalarValue::Integer {
+            scalar_type: u32_carrier,
+            value: IntegerValue::Unsigned(u128::from(u32::MAX) + 1),
+        };
+        assert!(scalar_i64(&overflowing_u32, ScalarType::Integer(u32_carrier), invalid).is_err());
+
+        assert_eq!(DarwinOp::Pread.expected_byte_buffers(), 1);
+        assert_eq!(DarwinOp::Readlink.expected_byte_buffers(), 1);
+        assert_eq!(DarwinOp::Getdirentries64.expected_byte_buffers(), 1);
+        assert_eq!(DarwinOp::Pwrite.expected_byte_buffers(), 0);
+        assert_eq!(DarwinOp::Errno.expected_byte_buffers(), 0);
     }
 }

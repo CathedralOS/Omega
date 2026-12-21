@@ -264,6 +264,8 @@ impl PrivateLinuxFilesystem {
     }
 
     /// Translate Darwin `fstatat`/`unlinkat` flags into Linux `AT_*` bits.
+    /// Unknown Darwin `AT_*` bits are preserved outside every recognized Linux
+    /// `AT_*` flag so callers reject unsupported flags with `EINVAL`.
     pub const fn darwin_at_flags(flags: i32) -> i64 {
         let mut out = 0i64;
         if flags & 0x0020 != 0 {
@@ -271,6 +273,9 @@ impl PrivateLinuxFilesystem {
         }
         if flags & 0x0080 != 0 {
             out |= AT_REMOVEDIR;
+        }
+        if flags & !(0x0020 | 0x0080) != 0 {
+            out |= 1i64 << 31;
         }
         out
     }
