@@ -3224,6 +3224,7 @@ public machine test_resolve_imported_generic_alias_in_local_type()
 }
 
 data BatchCase [copy] {
+    case Installed;
     case Public;
     case UnknownAnnotation;
     case Calls;
@@ -3238,6 +3239,12 @@ public machine test_reject_unknown_supplier_parameter_type()
     satisfies ImportedApplicationTests::run
     crashes? Trap {
     check_package_batch(BatchCase::UnknownAnnotation);
+}
+
+public machine test_publish_numbered_cases_from_an_installed_module()
+    satisfies ImportedApplicationTests::run
+    crashes? Trap {
+    check_package_batch(BatchCase::Installed);
 }
 
 public machine test_publish_array_constant_through_an_imported_alias()
@@ -3287,6 +3294,8 @@ machine check_package_batch(
 )
     crashes? Trap {
     let entry: @[u8] = match scenario {
+        BatchCase::Installed ->
+            "use helper.omg; use {leaf}/buffers/buffers.omg; use {omega}/core/math.omg; machine main() { let choice: |math|::Choice<u64> = |math|::Choice::Some { value: 42u64 }; }",
         BatchCase::Stored ->
             "use helper.omg; use {leaf}/buffers/buffers.omg; use {omega}/core/math.omg; const Last: u8 = 42u8; const Stored: |buffers|::Padded<3u64> = [17u8, 0u8, 0u8, Last]; machine main() crashes? Trap { let value: [u8; 4] = Stored; transition value[3u64] == 42u8 && Stored[0u64] == 17u8 { true -> {}, false -> { crash Trap; } } }",
         BatchCase::Calls ->
@@ -3304,6 +3313,17 @@ machine check_package_batch(
     mutable files: [|custody|::SourceFile; 5];
     mutable cursor: u64 = capture_imported_files(entry, supplier, @mutable pool[..], @mutable files[..]);
     match scenario {
+        BatchCase::Installed -> {
+            files[3] = append_batch_file(
+                @mutable pool[..],
+                @mutable cursor,
+                3,
+                "library/core",
+                "library/core/math.omg",
+                "public data Choice<T> { # 0 case Empty; # 1 case Some(value: T); }",
+                |custody|::SOURCE_ORIGIN_TOOLCHAIN
+            );
+        },
         BatchCase::Missing -> {
             // The same path under the local package is not a dependency.
             files[2].package_root.len = files[0].package_root.len;
@@ -3321,7 +3341,15 @@ machine check_package_batch(
     mutable work: MultiFileLowerWorkspace;
     match publish(entry, @files[..], @pool[..], @mutable work) {
         |lower|::PublishedBatchResult::Complete { import_count, written, entry_machine_id } -> {
-            check(scenario in BatchCase::Public || scenario in BatchCase::Calls || scenario in BatchCase::Stored);
+            match scenario {
+                BatchCase::Installed -> {
+                    let file: |side|::ModuleFile = |side|::declaration_file(@work.symbols, work.bindings[2].module_scope);
+                    check(file.owner in |side|::FileOwner::Toolchain && |side|::name_equals(@work.symbols.names, file.filename, "math.omg"));
+                    let unkeyed: |side|::ModuleFile = |side|::declaration_file(@work.symbols, work.bindings[1].module_scope);
+                    check(!(unkeyed.owner in |side|::FileOwner::Toolchain));
+                },
+                _ -> check(scenario in BatchCase::Public || scenario in BatchCase::Calls || scenario in BatchCase::Stored)
+            };
             check(import_count == 4 && written > 0 && entry_machine_id > 0);
             check(work.imports[3].importer_source_id == 1 && work.imports[3].declaration_source_id == 4);
         },

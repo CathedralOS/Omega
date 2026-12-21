@@ -1326,7 +1326,7 @@ machine record_reference(
 ) -> bool8 {
     let access: u32 = |tside|::type_data_b(@typed.pool, ty);
     |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_REFERENCE && (access == |tside|::REF_ACCESS_SHARED || access == |tside|::REF_ACCESS_MUTABLE
-        || access == (|semantics|::REF_WRITE_ONLY as u32)) && |tside|::type_kind(@typed.pool, |tside|::type_data_a(@typed.pool, ty)) == |tside|::TY_KIND_DATA
+        || access == (|semantics|::REF_WRITE_ONLY as u32)) && |application|::nominal_value(typed, |tside|::type_data_a(@typed.pool, ty))
 }
 
 machine local_receiver(
@@ -1396,16 +1396,24 @@ machine direct_field(
     // widths outside the built-in roster have interned type IDs.
     let scalar: bool8 = |field_storage|::scalar_field(typed, ty) || |application|::float_scalar(typed, ty);
     transition member.selector.tag == |semantics|::PATTERN_SELECTOR_NAME && member.qualifier.start == member.qualifier.end && member.file_qualifier.start == member.file_qualifier.end
-            && (scalar || (allow_aggregate && (|tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_DATA || |application|::fixed_nested_scalar_array(
-            typed,
-            ty
-        ) || record_reference(typed, ty)))) && id > 0 && id <= roots.tables.expressions.count && id <= roots.tables.expressions.nodes.length && id <= typed.expr_types.length {
+            && (scalar || (allow_aggregate && (|application|::nominal_value(typed, ty) || |application|::fixed_nested_scalar_array(typed, ty)
+            || record_reference(typed, ty)))) && id > 0 && id <= roots.tables.expressions.count && id <= roots.tables.expressions.nodes.length
+            && id <= typed.expr_types.length {
         false -> false,
         true -> {
             let receiver: |values|::ExpressionNode = roots.tables.expressions.nodes[id - 1];
-            (|tside|::type_kind(@typed.pool, typed.expr_types[id - 1]) == |tside|::TY_KIND_DATA || (receiver in |values|::ExpressionNode::Name
-                && record_reference(typed, typed.expr_types[id - 1]))) && (receiver in |values|::ExpressionNode::Name || receiver in |values|::ExpressionNode::Member
-                || receiver in |values|::ExpressionNode::Call || receiver in |values|::ExpressionNode::Indexed || receiver in |values|::ExpressionNode::SavedSubject)
+            let receiver_type: u32 = typed.expr_types[id - 1];
+            let nominal: bool8 = |application|::nominal_value(typed, receiver_type);
+            // A saved arm subject keeps the borrow of the matched value.
+            // Its case and field have already been selected by typing.
+            match receiver {
+                |values|::ExpressionNode::Name { .. } -> nominal || record_reference(typed, receiver_type),
+                |values|::ExpressionNode::SavedSubject { .. } -> nominal || record_reference(typed, receiver_type),
+                |values|::ExpressionNode::Member { .. } -> nominal || record_reference(typed, receiver_type),
+                |values|::ExpressionNode::Call { .. } -> nominal,
+                |values|::ExpressionNode::Indexed { .. } -> nominal,
+                _ -> false
+            }
         }
     }
 }
@@ -1471,13 +1479,10 @@ machine supported_local_store(
             match roots.tables.expressions.nodes[slot] {
                 |values|::ExpressionNode::Name { .. } ->
                     names_kind(@workspace.resolved.symbol_kind[..], symbol, |rside|::KIND_LOCAL) && (|application|::local_scalar(@workspace.typed, type_id)
-                        || |tside|::type_kind(@workspace.typed.pool, type_id) == |tside|::TY_KIND_DATA || |application|::fixed_nested_scalar_array(
-                        @workspace.typed,
-                        type_id
-                    )),
+                        || |application|::nominal_value(@workspace.typed, type_id) || |application|::fixed_nested_scalar_array(@workspace.typed, type_id)),
                 |values|::ExpressionNode::Member { value } -> {
                     let receiver: u64 = value.receiver.arena_index as u64;
-                    let case_value: bool8 = |tside|::type_kind(@workspace.typed.pool, type_id) == |tside|::TY_KIND_DATA && |lpir|::record_for(
+                    let case_value: bool8 = |application|::nominal_value(@workspace.typed, type_id) && |lpir|::record_for(
                         @workspace.lowered,
                         |tside|::type_data_a(@workspace.typed.pool, type_id)
                     ) in |lpir|::SourceRecord::Cases;
@@ -2029,7 +2034,7 @@ machine supported_expressions(
                 // Stage 05 orders operands and Stage 07 binds the exact case or
                 // record fields. The declaration gate admits only plain storage.
                 |values|::ExpressionNode::StructLiteral { .. } ->
-                    index < typed.expr_types.length && |tside|::type_kind(@typed.pool, typed.expr_types[index]) == |tside|::TY_KIND_DATA,
+                    index < typed.expr_types.length && |application|::nominal_value(typed, typed.expr_types[index]),
                 // Stage 07 checks each owned array element against its declared
                 // storage and binds the selector to a fixed path or a checked index.
                 |values|::ExpressionNode::ArrayLiteral { elements } -> {

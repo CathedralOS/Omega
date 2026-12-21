@@ -31,6 +31,8 @@ handle names the queried type and never becomes a runtime operand.
 
 [Stage 06](../06_lowered-program-to-checked-program/README.md#index-bounds) records `index_minimum_length` at the zero-based slot of each proved index instruction. The selector's range belongs to its own definition. A zero minimum supplies no evidence for an index.
 
+A suffix may start exactly at the source length. [Window publication](production/publication/view_reads.omg) uses the checked non-strict bounds only when the collection, start and exclusive end match the verdict at this instruction. A strict index guard belongs to an element read.
+
 Fixed arrays have a declared extent. For a view the minimum supplies a premise about the live length. A runtime proof must still compare the selector with the value measured from the same view in the published block. A lower bound cannot replace that value in the goal.
 
 For a shared list of byte views, the publisher emits `ElementViewLength` immediately before `StructuralLeafCopy`. The copy selects a descriptor with the checked index. Its runtime path and [proof](../../../../psi/artifact/codec/measured_index_evidence.omg) share an obligation ID. A later byte length uses the copied descriptor, even if another argument has since replaced the original field.
