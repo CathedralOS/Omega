@@ -3,7 +3,7 @@ data Span [copy] {
     limit: u64;
 }
 
-machine walk(left: @Span, right: @Span, index: u64) -> bool
+machine walk(left: @Span, right: @Span, index: u64) -> bool8
     requires right.count == left.count
     requires index <= left.count
     terminates by left.count - index {

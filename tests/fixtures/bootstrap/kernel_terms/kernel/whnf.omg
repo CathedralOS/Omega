@@ -169,7 +169,7 @@ public machine unwind_app(
 }
 
 data MatchCtorRes [copy] {
-    matched: bool;
+    matched: bool8;
     ctor_index: u32;
     num_fields: u32;
 }
@@ -1008,7 +1008,7 @@ machine reduce_recursor(
 machine is_retained(
     mask: u64,
     decl: u32
-) -> bool {
+) -> bool8 {
     transition decl < 64 {
         true -> chk(mask, decl),
         _ -> false
@@ -1016,7 +1016,7 @@ machine is_retained(
     machine chk(
         mask: u64,
         decl: u32
-    ) -> bool
+    ) -> bool8
         requires decl < 64
     {
         let bit: u64 = (1 as u64) << (decl as u64);
@@ -1411,7 +1411,7 @@ machine whnf_from(
         ws: @WhnfScratch,
         i: u32,
         end: u32
-    ) -> bool
+    ) -> bool8
         requires i <= WHNF_FRAME_CAP
         terminates by WHNF_FRAME_CAP - i
     {
@@ -1425,7 +1425,7 @@ machine whnf_from(
         ws: @WhnfScratch,
         i: u32,
         end: u32
-    ) -> bool
+    ) -> bool8
         requires i < WHNF_FRAME_CAP
     {
         let p: u32 = ws.parent[i];
@@ -1440,7 +1440,7 @@ machine whnf_from(
         i: u32,
         end: u32,
         p: u32
-    ) -> bool
+    ) -> bool8
         requires i < WHNF_FRAME_CAP, p < |tm|::MAX_TERMS
     {
         transition ta.tag[p] == |tm|::T_APPLY {

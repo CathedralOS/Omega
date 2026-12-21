@@ -54,8 +54,8 @@ machine run_git_trimmed(
                 move output_buffer,
                 move err_buffer
             );
-            let succeeded: bool = outcome.succeeded;
-            let truncated: bool = outcome.stdout_truncated;
+            let succeeded: bool8 = outcome.succeeded;
+            let truncated: bool8 = outcome.stdout_truncated;
             let |execution|::CommandOutput {
                 succeeded as _,
                 spawn_failed as _,
@@ -161,8 +161,8 @@ machine resolve_interval_file_path(
             let slice_raw_bytes_4: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@dir_buffer.run);
             let slice_bytes_4: @[u8] = @slice_raw_bytes_4[0..|bytes|::min_u64(dir_buffer.length, slice_raw_bytes_4.length)];
             let dir_slice: @[u8] = slice_bytes_4;
-            let is_win: bool = |host_platform|::HostPlatform::is_windows();
-            let is_absolute: bool = is_absolute_path(dir_slice, is_win);
+            let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
+            let is_absolute: bool8 = is_absolute_path(dir_slice, is_win);
             match is_absolute {
                 false -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move dir_buffer },
                 true ->
@@ -190,8 +190,8 @@ machine resolve_interval_file_path(
 
     machine is_absolute_path(
         path: @[u8],
-        is_windows: bool
-    ) -> bool
+        is_windows: bool8
+    ) -> bool8
         reaches none {
         transition is_windows {
             false -> path.length > 0u64 && path[0] == 47u8,
@@ -204,7 +204,7 @@ machine resolve_interval_file_path(
 
 machine is_ascii_hex_string(
     bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     step(bytes, 0u64, bytes.length)
 
@@ -212,7 +212,7 @@ machine is_ascii_hex_string(
         bytes: @[u8],
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= bytes.length && index == bytes.length - remaining
         reaches none
         terminates by remaining {
@@ -231,7 +231,7 @@ machine is_ascii_hex_string(
 
 machine has_only_allowed_interval_keys(
     object_json: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     let first: |json|::JsonObjectEntryStep = |json|::json_object_first_entry(object_json);
     step(object_json, first, 0u64)
@@ -240,7 +240,7 @@ machine has_only_allowed_interval_keys(
         object_json: @[u8],
         entry: |json|::JsonObjectEntryStep,
         seen_count: u64
-    ) -> bool
+    ) -> bool8
         requires seen_count <= 16u64
         reaches none
         terminates by 16u64 - seen_count {
@@ -251,7 +251,7 @@ machine has_only_allowed_interval_keys(
                     false -> false,
                     true -> {
                         let key_slice: @[u8] = @object_json[entry.key_start..entry.key_end];
-                        let known: bool = |json|::is_json_string_equal(key_slice, "version") || |json|::is_json_string_equal(key_slice, "source")
+                        let known: bool8 = |json|::is_json_string_equal(key_slice, "version") || |json|::is_json_string_equal(key_slice, "source")
                             || |json|::is_json_string_equal(key_slice, "started_epoch");
                         match known {
                             false -> false,
@@ -271,7 +271,7 @@ machine validate_source_commit(
     source_commit: @[u8],
     started_epoch: i64,
     version: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     crashes? Trap
@@ -299,7 +299,7 @@ machine validate_source_commit(
                                     let slice_bytes_6: @[u8] = @slice_raw_bytes_6[0..|bytes|::min_u64(spec_ready.length, slice_raw_bytes_6.length)];
                                     let spec_slice: @[u8] = slice_bytes_6;
                                     let args: [@[u8]; 3] = ["rev-parse", "--verify", spec_slice];
-                                    let verified: bool = match |bytes|::buffer_allocate(128u64) {
+                                    let verified: bool8 = match |bytes|::buffer_allocate(128u64) {
                                         |bytes|::BufferCreateOutcome::Failed -> false,
                                         |bytes|::BufferCreateOutcome::Ok { buffer as out_buffer } ->
                                             match blocks? run_git_trimmed(repository_root, @args[..], move out_buffer) {
@@ -310,7 +310,7 @@ machine validate_source_commit(
                                                 |fs_helpers|::CanonicalPathOutcome::Ok { buffer as resolved_buffer } -> {
                                                     let slice_raw_bytes_7: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@resolved_buffer.run);
                                                     let slice_bytes_7: @[u8] = @slice_raw_bytes_7[0..|bytes|::min_u64(resolved_buffer.length, slice_raw_bytes_7.length)];
-                                                    let matches: bool = |bytes|::slice_equal(slice_bytes_7, source_commit);
+                                                    let matches: bool8 = |bytes|::slice_equal(slice_bytes_7, source_commit);
                                                     |bytes|::buffer_release(move resolved_buffer);
                                                     matches
                                                 }
@@ -350,7 +350,7 @@ public machine begin(
                             let slice_raw_bytes_8: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@commit_buffer.run);
                             let slice_bytes_8: @[u8] = @slice_raw_bytes_8[0..|bytes|::min_u64(commit_buffer.length, slice_raw_bytes_8.length)];
                             let commit_slice: @[u8] = slice_bytes_8;
-                            let valid: bool = (commit_slice.length == 40u64 || commit_slice.length == 64u64) && is_ascii_hex_string(commit_slice);
+                            let valid: bool8 = (commit_slice.length == 40u64 || commit_slice.length == 64u64) && is_ascii_hex_string(commit_slice);
                             let begin_outcome: IntervalBoolOutcome = match valid {
                                 false -> IntervalBoolOutcome::Failed,
                                 true -> blocks? write_interval_json(repository_root, commit_slice, epoch_now)
@@ -395,7 +395,7 @@ public machine begin(
                                         let outcome: IntervalBoolOutcome = match |bytes|::buffer_allocate(4096u64) {
                                             |bytes|::BufferCreateOutcome::Failed -> IntervalBoolOutcome::Failed,
                                             |bytes|::BufferCreateOutcome::Ok { buffer as scratch_buffer } -> {
-                                                let is_win: bool = |host_platform|::HostPlatform::is_windows();
+                                                let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
                                                 let slice_raw_bytes_9: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@target_path_buffer.run);
                                                 let slice_bytes_9: @[u8] = @slice_raw_bytes_9[0..|bytes|::min_u64(target_path_buffer.length, slice_raw_bytes_9.length)];
                                                 let slice_raw_bytes_10: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_json.run);
@@ -588,7 +588,7 @@ public machine since_epoch(
                                     |json|::JsonStringFieldOutcome::Found { buffer as loaded_source } -> {
                                         let slice_raw_bytes_14: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded_source.run);
                                         let slice_bytes_14: @[u8] = @slice_raw_bytes_14[0..|bytes|::min_u64(loaded_source.length, slice_raw_bytes_14.length)];
-                                        let valid: bool = blocks? validate_source_commit(repository_root, slice_bytes_14, epoch_opt.value, version_opt.value);
+                                        let valid: bool8 = blocks? validate_source_commit(repository_root, slice_bytes_14, epoch_opt.value, version_opt.value);
                                         |bytes|::buffer_release(move loaded_source);
                                         match valid {
                                             true -> IntervalEpochOutcome::Ok { epoch_seconds: epoch_opt.value },

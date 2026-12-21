@@ -37,7 +37,7 @@ public machine epsilon_receipt_sha256_hex(
 }
 
 public data CompilerPin [copy] {
-    ok: bool;
+    ok: bool8;
     expected_length: u64;
     digest_hex: [u8; 64];
 }
@@ -57,7 +57,7 @@ machine write_stderr_slice(
 public machine sha256_hex_slice(
     source_bytes: @[u8],
     out_hex: @mutable [u8; 64]
-) -> bool
+) -> bool8
     reaches none {
     |stamp|::compute_sha256_hex(source_bytes, out_hex)
 }
@@ -67,7 +67,7 @@ public machine require_identity(
     source_bytes: @[u8],
     expected_length: u64,
     expected_digest_hex: @[u8]
-) -> bool
+) -> bool8
     reaches |proc_auth|::StandardError {
     mutable actual_hex: [u8; 64];
     transition expected_digest_hex.length == 64u64 && |stamp|::compute_sha256_hex(source_bytes, @mutable actual_hex) {
@@ -89,7 +89,7 @@ public machine require_identity(
 
 machine is_lower_hex(
     byte_value: u8
-) -> bool
+) -> bool8
     reaches none {
     (byte_value >= 48u8 && byte_value <= 57u8) || (byte_value >= 97u8 && byte_value <= 102u8)
 }
@@ -97,7 +97,7 @@ machine is_lower_hex(
 machine all_lower_hex(
     slice: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= slice.length
     terminates by slice.length - index
     reaches none {
@@ -164,7 +164,7 @@ machine strip_cr(
 machine check_member_rows(
     bytes: @[u8],
     position: u64
-) -> bool
+) -> bool8
     requires position <= bytes.length
     terminates by bytes.length - position
     reaches none {
@@ -195,7 +195,7 @@ machine check_member_rows(
         position: u64,
         line_end: u64,
         next_position: u64
-    ) -> bool
+    ) -> bool8
         requires position <= line_end && line_end <= bytes.length && next_position > position && next_position <= bytes.length
         terminates by bytes.length - position
         reaches none {
@@ -258,7 +258,7 @@ public machine join_host_path(
 public machine require_compiler_identity(
     repo_root: @[u8],
     compiler_bytes: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::StandardError
@@ -297,7 +297,7 @@ public machine require_compiler_identity(
                                         },
                                         true -> {
                                             let pin: CompilerPin = parse_omega_compiler_manifest(@manifest_raw[0..manifest_buffer.length]);
-                                            let ok: bool = match pin.ok {
+                                            let ok: bool8 = match pin.ok {
                                                 false -> {
                                                     write_stderr_slice("D manifest: malformed packed identity\n");
                                                     false
@@ -317,7 +317,7 @@ public machine require_compiler_identity(
     }
 
     machine fail_compiler_id_blocking(
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches none {
         false
@@ -326,7 +326,7 @@ public machine require_compiler_identity(
 
 public machine require_receipt_identity(
     receipt_bytes: @[u8]
-) -> bool
+) -> bool8
     reaches |proc_auth|::StandardError {
     require_identity("Epsilon execution receipt", receipt_bytes, EPSILON_RECEIPT_LEN, epsilon_receipt_sha256_hex())
 }
@@ -408,7 +408,7 @@ public machine require_rung_identities(
         },
         |source_lib|::ReadFileOutcome::Ok { buffer as epsilon_buffer } -> {
             let epsilon_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@epsilon_buffer.run);
-            let epsilon_ok: bool = match epsilon_buffer.length <= epsilon_raw.length {
+            let epsilon_ok: bool8 = match epsilon_buffer.length <= epsilon_raw.length {
                 false -> false,
                 true -> require_identity("Epsilon", @epsilon_raw[0..epsilon_buffer.length], EPSILON_COMPILER_LEN, epsilon_compiler_sha256_hex())
             };
@@ -427,7 +427,7 @@ public machine require_rung_identities(
                         },
                         |source_lib|::ReadFileOutcome::Ok { buffer as adapter_buffer } -> {
                             let adapter_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@adapter_buffer.run);
-                            let adapter_ok: bool = match adapter_buffer.length <= adapter_raw.length {
+                            let adapter_ok: bool8 = match adapter_buffer.length <= adapter_raw.length {
                                 false -> false,
                                 true ->
                                     require_identity(
@@ -453,7 +453,7 @@ public machine require_rung_identities(
                                         },
                                         |source_lib|::ReadFileOutcome::Ok { buffer as compiler_buffer } -> {
                                             let compiler_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@compiler_buffer.run);
-                                            let compiler_ok: bool = match compiler_buffer.length <= compiler_raw.length {
+                                            let compiler_ok: bool8 = match compiler_buffer.length <= compiler_raw.length {
                                                 false -> blocks? fail_compiler_check_blocking(),
                                                 true -> blocks? require_compiler_identity(repo_root, @compiler_raw[0..compiler_buffer.length])
                                             };
@@ -491,7 +491,7 @@ public machine require_rung_identities(
     }
 
     machine fail_compiler_check_blocking(
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches none {
         false

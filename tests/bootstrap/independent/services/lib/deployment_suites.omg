@@ -13,7 +13,7 @@ public const EXPECT_TRAP: u32 = 2u32;
 public const EXPECT_STREAMS: u32 = 3u32;
 
 public data DeploymentCase [linear] {
-    valid: bool;
+    valid: bool8;
     case_name: |buffer_lib|::ByteBuffer;
     wire_packet: |buffer_lib|::ByteBuffer;
     roots_bytes: |buffer_lib|::ByteBuffer;
@@ -146,7 +146,7 @@ public machine build_unit_refusal_case(
     unit_index: u64,
     unit_source: @[u8],
     token: @[u8],
-    from_end: bool
+    from_end: bool8
 ) -> DeploymentCase
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
@@ -158,7 +158,7 @@ public machine build_unit_refusal_case(
         },
         |helpers|::PacketBuildOutcome::Ok { packet } -> {
             let expected_refusal: |buffer_lib|::ByteBuffer = compute_unit_refusal(@packet, refusal_code, unit_index, unit_source, token, from_end);
-            let refusal_ok: bool = expected_refusal.length == 9u64;
+            let refusal_ok: bool8 = expected_refusal.length == 9u64;
             transition refusal_ok {
                 false -> {
                     |buffer_lib|::buffer_close(move packet);
@@ -185,7 +185,7 @@ public machine build_unit_refusal_case(
         unit_index: u64,
         unit_source: @[u8],
         token: @[u8],
-        from_end: bool
+        from_end: bool8
     ) -> |buffer_lib|::ByteBuffer
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
@@ -223,7 +223,7 @@ public machine build_arena_refusal_case(
     refusal_code: u32,
     outer_token: @[u8],
     inner_token: @[u8],
-    from_end: bool
+    from_end: bool8
 ) -> DeploymentCase
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
@@ -235,7 +235,7 @@ public machine build_arena_refusal_case(
         },
         |helpers|::PacketBuildOutcome::Ok { packet } -> {
             let expected_refusal: |buffer_lib|::ByteBuffer = compute_arena_refusal(@packet, refusal_code, outer_token, inner_token, from_end);
-            let refusal_ok: bool = expected_refusal.length == 9u64;
+            let refusal_ok: bool8 = expected_refusal.length == 9u64;
             transition refusal_ok {
                 false -> {
                     |buffer_lib|::buffer_close(move packet);
@@ -261,7 +261,7 @@ public machine build_arena_refusal_case(
         refusal_code: u32,
         outer_token: @[u8],
         inner_token: @[u8],
-        from_end: bool
+        from_end: bool8
     ) -> |buffer_lib|::ByteBuffer
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
@@ -369,7 +369,7 @@ public machine suite_ordinary_test_requirements_case(
     machine assemble_ordinary(
         name: @[u8],
         decl_text: @[u8],
-        is_refusal: bool,
+        is_refusal: bool8,
         refusal_code: u32,
         refusal_token: @[u8]
     ) -> DeploymentCase
@@ -405,7 +405,7 @@ public machine suite_ordinary_test_requirements_case(
         author_buffer: @|buffer_lib|::ByteBuffer,
         requirement_source: @[u8],
         build_source: @[u8],
-        is_refusal: bool,
+        is_refusal: bool8,
         refusal_code: u32,
         refusal_token: @[u8]
     ) -> DeploymentCase
@@ -501,7 +501,7 @@ public machine suite_fixture_satisfactions_case(
     machine assemble_fixture(
         name: @[u8],
         offered_header: @[u8],
-        duplicate_cell_in_extra: bool,
+        duplicate_cell_in_extra: bool8,
         refusal_token: @[u8]
     ) -> DeploymentCase
         reaches |virtual_memory|::OsPageMemory
@@ -533,7 +533,7 @@ public machine suite_fixture_satisfactions_case(
     machine encode_fixture(
         name: @[u8],
         user_buffer: @|buffer_lib|::ByteBuffer,
-        duplicate_cell_in_extra: bool,
+        duplicate_cell_in_extra: bool8,
         refusal_token: @[u8]
     ) -> DeploymentCase
         reaches |virtual_memory|::OsPageMemory
@@ -726,7 +726,7 @@ public machine suite_build_designators_case(
                 "builder.tests.group"
             ),
         20u64 ->
-            build_group_case("test-group-wrong-annotation", "let host_tests: bool = builder.tests.group::<|checks|::Checks::exercise>();", "", 2u32, imports),
+            build_group_case("test-group-wrong-annotation", "let host_tests: bool8 = builder.tests.group::<|checks|::Checks::exercise>();", "", 2u32, imports),
         21u64 -> build_group_case("test-group-forged", "let host_tests: TestGroup = true;host_tests.inputs.private_filesystem = true;", "", 2u32, imports),
         22u64 ->
             build_group_case(
@@ -1680,7 +1680,7 @@ public machine suite_stream_primitives_case(
         core_bytes: @[u8],
         authority_bytes: @[u8],
         default_build_bytes: @[u8],
-        is_refusal: bool,
+        is_refusal: bool8,
         refusal_code: u32,
         refusal_unit: u64,
         refusal_token: @[u8]
@@ -2155,11 +2155,11 @@ public machine suite_byte_input_case(
     machine encode_multifile_byte_input_case(
         name: @[u8],
         decl_slice: @[u8],
-        wrong_owner: bool,
-        invalid_broad: bool,
-        bad_guard: bool,
-        forbidden_crash: bool,
-        unused_flag: bool,
+        wrong_owner: bool8,
+        invalid_broad: bool8,
+        bad_guard: bool8,
+        forbidden_crash: bool8,
+        unused_flag: bool8,
         exit_code: i32
     ) -> DeploymentCase
         reaches |virtual_memory|::OsPageMemory
@@ -2207,10 +2207,10 @@ public machine suite_byte_input_case(
         app_ref: @|buffer_lib|::ByteBuffer,
         broad_ref: @|buffer_lib|::ByteBuffer,
         tighter_ref: @|buffer_lib|::ByteBuffer,
-        wrong_owner: bool,
-        invalid_broad: bool,
-        bad_guard: bool,
-        forbidden_crash: bool,
+        wrong_owner: bool8,
+        invalid_broad: bool8,
+        bad_guard: bool8,
+        forbidden_crash: bool8,
         exit_code: i32
     ) -> DeploymentCase
         reaches |virtual_memory|::OsPageMemory
@@ -2327,7 +2327,7 @@ public machine suite_byte_input_case(
     machine encode_buffer_case(
         name: @[u8],
         source_buffer: |buffer_lib|::ByteBuffer,
-        is_trap: bool,
+        is_trap: bool8,
         refusal_code: u32,
         refusal_token: @[u8],
         exit_code: i32
@@ -2342,7 +2342,7 @@ public machine suite_byte_input_case(
         machine call_with_slice(
             name: @[u8],
             source_ref: @|buffer_lib|::ByteBuffer,
-            is_trap: bool,
+            is_trap: bool8,
             refusal_code: u32,
             refusal_token: @[u8],
             exit_code: i32

@@ -1,4 +1,4 @@
-machine mut_check(x: @mutable u64) -> bool { $x = 100u64; true }
+machine mut_check(x: @mutable u64) -> bool8 { $x = 100u64; true }
 machine bad(x: @mutable u64) -> u64
     ensures result <= 64u64
 { match $x < 64u64 && mut_check(x) { true -> $x, false -> 64u64 } }

@@ -1,5 +1,5 @@
 data Knowledge [copy] {
-    has_shared_body: bool;
+    has_shared_body: bool8;
     body_len: u64;
     phase_len: u64;
 }
@@ -20,7 +20,7 @@ machine set_shared(mk: @mutable Knowledge)
 public machine main() -> u8 {
     mutable k: Knowledge = Knowledge { has_shared_body: true, body_len: 5u64, phase_len: 9u64 };
     outer_init(@mutable k);
-    let cleared: bool = !k.has_shared_body && k.body_len == 0u64 && k.phase_len == 0u64;
+    let cleared: bool8 = !k.has_shared_body && k.body_len == 0u64 && k.phase_len == 0u64;
     set_shared(@mutable k);
     match cleared && k.has_shared_body { true -> 42u8, false -> 1u8 }
 }

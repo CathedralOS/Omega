@@ -139,7 +139,7 @@ machine failed_outcome(
 machine encode_quoted_command(
     executable: @[u8],
     destination: @mutable [u16; 32768]
-) -> bool
+) -> bool8
     reaches none {
     transition executable.length == 0u64 || executable.length > 32764u64 {
         true -> false,
@@ -185,7 +185,7 @@ machine encode_quoted_command(
                                             false -> -1i64,
                                             true -> {
                                                 let second: u8 = source[source_index + 1u64];
-                                                let valid_cont: bool = (second & 192u8) == 128u8;
+                                                let valid_cont: bool8 = (second & 192u8) == 128u8;
                                                 let code_point: u32 = (((first & 31u8) as u32) << 6u32) | ((second & 63u8) as u32);
                                                 transition valid_cont && code_point >= 128u32 && code_point <= 65535u32 {
                                                     false -> -1i64,
@@ -205,9 +205,9 @@ machine encode_quoted_command(
                                                     true -> {
                                                         let second: u8 = source[source_index + 1u64];
                                                         let third: u8 = source[source_index + 2u64];
-                                                        let valid_cont: bool = (second & 192u8) == 128u8 && (third & 192u8) == 128u8;
+                                                        let valid_cont: bool8 = (second & 192u8) == 128u8 && (third & 192u8) == 128u8;
                                                         let code_point: u32 = (((first & 15u8) as u32) << 12u32) | (((second & 63u8) as u32) << 6u32) | ((third & 63u8) as u32);
-                                                        let non_surrogate: bool = code_point < 55296u32 || code_point > 57343u32;
+                                                        let non_surrogate: bool8 = code_point < 55296u32 || code_point > 57343u32;
                                                         transition valid_cont && code_point >= 2048u32 && code_point <= 65535u32 && non_surrogate {
                                                             false -> -1i64,
                                                             true -> {
@@ -225,7 +225,7 @@ machine encode_quoted_command(
                                                         let second: u8 = source[source_index + 1u64];
                                                         let third: u8 = source[source_index + 2u64];
                                                         let fourth: u8 = source[source_index + 3u64];
-                                                        let valid_cont: bool = (second & 192u8) == 128u8 && (third & 192u8) == 128u8 && (fourth & 192u8) == 128u8;
+                                                        let valid_cont: bool8 = (second & 192u8) == 128u8 && (third & 192u8) == 128u8 && (fourth & 192u8) == 128u8;
                                                         let code_point: u32 = (((first & 7u8) as u32) << 18u32) | (((second & 63u8) as u32) << 12u32) | (((third & 63u8) as u32) << 6u32) | ((fourth & 63u8) as u32);
                                                         transition valid_cont && code_point >= 65536u32 && code_point <= 1114111u32 {
                                                             false -> -1i64,
@@ -271,19 +271,19 @@ machine close_if_valid_handle(
 }
 
 data Win32RunResult [copy] {
-    ok: bool;
+    ok: bool8;
     exit_code: u32;
     stdout_byte_count: u64;
 }
 
 data Win32PipeEnds [copy] {
-    ok: bool;
+    ok: bool8;
     child_handle: u64;
     parent_handle: u64;
 }
 
 machine open_win32_pipe(
-    is_input: bool,
+    is_input: bool8,
     sa_inherit: @[u64; 3]
 ) -> Win32PipeEnds
     reaches none {
@@ -346,7 +346,7 @@ machine drain_win32_available(
     transition peeked == 0i32 {
         true -> {
             let last_error: u32 = Win32NativeProcessIo::get_last_error();
-            let eof: bool = last_error == ERROR_BROKEN_PIPE || last_error == ERROR_NO_DATA;
+            let eof: bool8 = last_error == ERROR_BROKEN_PIPE || last_error == ERROR_NO_DATA;
             Win32RunResult { ok: eof, exit_code: 0u32, stdout_byte_count: accumulated }
         },
         false -> {
@@ -362,7 +362,7 @@ machine drain_win32_available(
                     transition read_ok == 0i32 {
                         true -> {
                             let read_error: u32 = Win32NativeProcessIo::get_last_error();
-                            let eof: bool = read_error == ERROR_BROKEN_PIPE || read_error == ERROR_NO_DATA;
+                            let eof: bool8 = read_error == ERROR_BROKEN_PIPE || read_error == ERROR_NO_DATA;
                             Win32RunResult { ok: eof, exit_code: 0u32, stdout_byte_count: accumulated }
                         },
                         false ->
@@ -382,7 +382,7 @@ machine pump_win32_stdin_and_drain(
     stdin_bytes: @[u8],
     stdin_offset: u64,
     parent_stdout: u64,
-    close_stdout: bool,
+    close_stdout: bool8,
     io_chunk: @mutable [u8; 16384],
     accumulated: u64
 ) -> Win32RunResult
@@ -415,7 +415,7 @@ machine pump_win32_stdin_and_drain(
                     transition write_ok == 0i32 {
                         true -> {
                             let write_error: u32 = Win32NativeProcessIo::get_last_error();
-                            let pipe_closed: bool = write_error == ERROR_BROKEN_PIPE || write_error == ERROR_NO_DATA;
+                            let pipe_closed: bool8 = write_error == ERROR_BROKEN_PIPE || write_error == ERROR_NO_DATA;
                             Win32RunResult {
                                 ok: pipe_closed,
                                 exit_code: 0u32,
@@ -460,7 +460,7 @@ machine drain_win32_to_eof(
     transition read_ok == 0i32 {
         true -> {
             let read_error: u32 = Win32NativeProcessIo::get_last_error();
-            let eof: bool = read_error == ERROR_BROKEN_PIPE || read_error == ERROR_NO_DATA;
+            let eof: bool8 = read_error == ERROR_BROKEN_PIPE || read_error == ERROR_NO_DATA;
             Win32RunResult { ok: eof, exit_code: 0u32, stdout_byte_count: accumulated }
         },
         false ->
@@ -476,8 +476,8 @@ machine win32_finish_io_and_wait(
     parent_stdin: u64,
     parent_stdout: u64,
     stdin_bytes: @[u8],
-    close_stdin: bool,
-    close_stdout: bool
+    close_stdin: bool8,
+    close_stdout: bool8
 ) -> Win32RunResult
     blocks?
     terminates?
@@ -514,8 +514,8 @@ machine win32_finish_io_and_wait(
 machine win32_spawn_and_wait(
     executable: @[u8],
     stdin_bytes: @[u8],
-    close_stdin: bool,
-    close_stdout: bool
+    close_stdin: bool8,
+    close_stdout: bool8
 ) -> Win32RunResult
     blocks?
     terminates?
@@ -557,7 +557,7 @@ machine win32_spawn_and_wait(
                 FILE_ATTRIBUTE_NORMAL,
                 0u64
             );
-            let handles_valid: bool = stdin_pair.ok && stdout_pair.ok && stderr_handle != 0u64 && stderr_handle != INVALID_HANDLE_VALUE;
+            let handles_valid: bool8 = stdin_pair.ok && stdout_pair.ok && stderr_handle != 0u64 && stderr_handle != INVALID_HANDLE_VALUE;
             transition !handles_valid {
                 true -> {
                     close_if_valid_handle(stdin_pair.child_handle);
@@ -618,8 +618,8 @@ public WindowsNativeProcessHost satisfies |api|::NativeProcessHost {
     machine run_special(
         executable: @[u8],
         stdin_bytes: @[u8],
-        close_stdin: bool,
-        close_stdout: bool,
+        close_stdin: bool8,
+        close_stdout: bool8,
         memory_limit_bytes: u64
     ) -> |api|::SpecialProcessOutcome
         blocks?
@@ -651,7 +651,7 @@ public WindowsNativeProcessHost satisfies |api|::NativeProcessHost {
     machine create_symlink(
         target_path: @[u8],
         link_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap

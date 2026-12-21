@@ -278,7 +278,7 @@ public machine buffer_push_slice(
         BufferGrowOutcome::Ok { buffer as mut_buf } -> {
             mutable updated: ByteBuffer = move mut_buf;
             let start_offset: u64 = updated.length;
-            mutable copied_ok: bool = false;
+            mutable copied_ok: bool8 = false;
             let target_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable updated.run);
             match start_offset <= target_slice.length && bytes.length <= target_slice.length - start_offset {
                 true -> {
@@ -485,7 +485,7 @@ public machine buffer_push_u64_commas(
 
     machine maybe_push_comma(
         buffer: ByteBuffer,
-        need_comma: bool
+        need_comma: bool8
     ) -> BufferGrowOutcome
         reaches |vm|::OsPageMemory
         crashes? Trap
@@ -550,7 +550,7 @@ public machine buffer_push_i64_decimal(
 public machine bytes_equal(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition left.length == right.length {
         false -> false,
@@ -561,7 +561,7 @@ public machine bytes_equal(
         left: @[u8],
         right: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && byte_index <= left.length
         terminates by left.length - byte_index
         reaches none {
@@ -579,7 +579,7 @@ public machine bytes_equal(
 public machine bytes_starts_with(
     haystack: @[u8],
     prefix: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition prefix.length <= haystack.length {
         false -> false,
@@ -590,7 +590,7 @@ public machine bytes_starts_with(
 public machine bytes_ends_with(
     haystack: @[u8],
     suffix: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition suffix.length <= haystack.length {
         false -> false,
@@ -860,7 +860,7 @@ public machine format_sha256_hex(
 public machine compute_sha256_raw(
     bytes: @[u8],
     raw_out: @mutable [u8; 32]
-) -> bool
+) -> bool8
     reaches none {
     mutable sha_state: |sha256|::Sha256;
     |sha256|::digest_slice(@mutable sha_state, bytes);
@@ -893,7 +893,7 @@ public machine compute_sha256_raw(
 public machine compute_sha256_hex(
     bytes: @[u8],
     hex_out: @mutable [u8; 64]
-) -> bool
+) -> bool8
     reaches none {
     mutable raw: [u8; 32];
     transition compute_sha256_raw(bytes, @mutable raw) {
@@ -1066,7 +1066,7 @@ public machine read_file_exact(
 public machine write_file_exact(
     path: @[u8],
     contents: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -1078,7 +1078,7 @@ public machine write_file_exact(
     machine open_and_write(
         path: @[u8],
         contents: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(path)
         blocks?
         terminates?
@@ -1094,7 +1094,7 @@ public machine write_file_exact(
         transition blocks? |fs|::Filesystem::open_with(path as + |paths|::Path, options) {
             |fs|::OpenResult::Error { .. } -> false,
             |fs|::OpenResult::Ok { file } -> {
-                let wrote: bool = blocks? write_loop(file, contents, 0u64);
+                let wrote: bool8 = blocks? write_loop(file, contents, 0u64);
                 _ = blocks? |fs|::Filesystem::close(file);
                 wrote
             }
@@ -1105,7 +1105,7 @@ public machine write_file_exact(
         file: |fs|::File,
         contents: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= contents.length
         blocks?
         terminates?
@@ -1243,7 +1243,7 @@ public machine read_stdin_exact(
 
 public machine write_stdout_exact(
     bytes: @[u8]
-) -> bool
+) -> bool8
     terminates?
     reaches |proc_auth|::StandardOutput {
     write_step(bytes, 0u64)
@@ -1251,7 +1251,7 @@ public machine write_stdout_exact(
     machine write_step(
         bytes: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= bytes.length
         terminates?
         reaches |proc_auth|::StandardOutput {
@@ -1496,7 +1496,7 @@ public machine arg_list_close(
 }
 
 public data ArgSpan [copy] {
-    valid: bool;
+    valid: bool8;
     start: u64;
     length: u64;
 }
@@ -1531,14 +1531,14 @@ public machine arg_list_span(
 
 public machine is_option_arg(
     argument: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     argument.length >= 2u64 && argument[0] == 45u8
 }
 
 public machine is_verbatim_windows_path(
     path: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     path.length >= 4u64 && path[0] == 92u8 && path[1] == 92u8 && path[2] == 63u8 && path[3] == 92u8
 }
@@ -1553,7 +1553,7 @@ public machine join_path(
     crashes? Abort {
     mutable active: ByteBuffer = move output;
     buffer_clear(@mutable active);
-    let verbatim: bool = is_verbatim_windows_path(base);
+    let verbatim: bool8 = is_verbatim_windows_path(base);
     transition base.length == 0u64 {
         true -> buffer_push_slice(move active, child),
         false ->
@@ -1561,7 +1561,7 @@ public machine join_path(
                 BufferGrowOutcome::Failed { buffer as kept } -> BufferGrowOutcome::Failed { buffer: move kept },
                 BufferGrowOutcome::Ok { buffer as with_base } -> {
                     let last: u8 = base[base.length - 1u64];
-                    let needs_sep: bool = last != 47u8 && last != 92u8 && child.length > 0u64 && child[0] != 47u8 && child[0] != 92u8;
+                    let needs_sep: bool8 = last != 47u8 && last != 92u8 && child.length > 0u64 && child[0] != 47u8 && child[0] != 92u8;
                     let separator_byte: u8 = match verbatim {
                         true -> 92u8,
                         false -> 47u8
@@ -1682,7 +1682,7 @@ public machine find_repo_root(
                                 let marker_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in Placement, u8>(@marker.run);
                                 let marker_len: u64 = min_u64(marker.length, marker_raw.length);
                                 let marker_slice: @[u8] = @marker_raw[0..marker_len];
-                                let exists_ok: bool = blocks? host_path_exists(marker_slice);
+                                let exists_ok: bool8 = blocks? host_path_exists(marker_slice);
                                 match exists_ok {
                                     true -> {
                                         mutable final_buf: ByteBuffer = move marker;
@@ -1701,7 +1701,7 @@ public machine find_repo_root(
 
     machine host_path_exists(
         path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |fs_auth|::FilesystemMetadataQuery {
         transition |byte_obs|::no_nul(path) {
@@ -1711,7 +1711,7 @@ public machine find_repo_root(
 
         machine check_exists(
             path: @[u8]
-        ) -> bool
+        ) -> bool8
             requires |byte_obs|::no_nul(path)
             blocks?
             reaches |fs_auth|::FilesystemMetadataQuery {

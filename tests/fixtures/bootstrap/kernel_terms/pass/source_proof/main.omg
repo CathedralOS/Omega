@@ -3,7 +3,7 @@ use {kernel}/decl_expr.omg as dexpr;
 use {kernel}/levels.omg as levels;
 
 machine main() -> u8 terminates? {
-    let source: @[u8] = "bool false";
+    let source: @[u8] = "bool8 false";
     let valid: [|verifier|::MathDeclDesc; 1] = [|verifier|::math_decl_proof_term(0, 4, 5, 5)];
     let invalid: [|verifier|::MathDeclDesc; 1] = [|verifier|::math_decl_proof_term(0, 4, 0, 4)];
     mutable aliases: [|dexpr|::MathImport; 1];

@@ -18,11 +18,11 @@ machine check_rev(b: u64, a: i128) -> u8 {
     lt + le + gt + ge + eq + ne
 }
 
-machine check_u8_fwd(a: i128, b: u8) -> bool {
+machine check_u8_fwd(a: i128, b: u8) -> bool8 {
     a > b
 }
 
-machine check_u8_rev(b: u8, a: i128) -> bool {
+machine check_u8_rev(b: u8, a: i128) -> bool8 {
     b < a
 }
 

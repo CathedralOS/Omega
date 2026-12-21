@@ -15,7 +15,7 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public machine file_exists(
     file_path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemMetadataQuery {
     transition |byte_obs|::no_nul(file_path) {
@@ -30,7 +30,7 @@ public machine file_exists(
 
 public machine ensure_directory(
     directory_path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
     transition |byte_obs|::no_nul(directory_path) {
@@ -48,7 +48,7 @@ public machine write_suffixed_file(
     artifact_name: @[u8],
     extension: @[u8],
     contents: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -71,7 +71,7 @@ public machine write_suffixed_file(
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as full_name } -> {
                             let name_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@full_name.run);
                             let name_limit: u64 = |byte_buffer|::min_u64(full_name.length, name_raw.length);
-                            let ok: bool = blocks? write_named_file(directory, @name_raw[0..name_limit], contents);
+                            let ok: bool8 = blocks? write_named_file(directory, @name_raw[0..name_limit], contents);
                             |byte_buffer|::buffer_close(move full_name);
                             ok
                         }
@@ -83,7 +83,7 @@ public machine write_suffixed_file(
         directory: @[u8],
         file_name: @[u8],
         contents: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -100,7 +100,7 @@ public machine write_suffixed_file(
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
                         let path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@path_buffer.run);
                         let path_limit: u64 = |byte_buffer|::min_u64(path_buffer.length, path_raw.length);
-                        let wrote: bool = blocks? |byte_buffer|::write_file_exact(@path_raw[0..path_limit], contents);
+                        let wrote: bool8 = blocks? |byte_buffer|::write_file_exact(@path_raw[0..path_limit], contents);
                         |byte_buffer|::buffer_close(move path_buffer);
                         wrote
                     }
@@ -252,7 +252,7 @@ public machine resolve_stage_binary(
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as plain_path } -> {
             let raw_plain: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@plain_path.run);
             let limit_plain: u64 = |byte_buffer|::min_u64(plain_path.length, raw_plain.length);
-            let exists_plain: bool = blocks? file_exists(@raw_plain[0..limit_plain]);
+            let exists_plain: bool8 = blocks? file_exists(@raw_plain[0..limit_plain]);
             transition exists_plain || host_kind != |process_mod|::HOST_WINDOWS_X64 {
                 true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move plain_path },
                 false ->
@@ -261,7 +261,7 @@ public machine resolve_stage_binary(
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_path } -> {
                             let raw_exe: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exe_path.run);
                             let limit_exe: u64 = |byte_buffer|::min_u64(exe_path.length, raw_exe.length);
-                            let exists_exe: bool = blocks? file_exists(@raw_exe[0..limit_exe]);
+                            let exists_exe: bool8 = blocks? file_exists(@raw_exe[0..limit_exe]);
                             transition exists_exe {
                                 true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move exe_path },
                                 false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move exe_path }
@@ -306,7 +306,7 @@ public machine observe_and_check_equal(
     executable: @[u8],
     payload: @[u8],
     expected: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -323,7 +323,7 @@ public machine observe_and_check_equal(
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as out_buffer } -> {
                     let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@out_buffer.run);
                     let limit: u64 = |byte_buffer|::min_u64(out_buffer.length, raw.length);
-                    let matched: bool = |byte_buffer|::bytes_equal(@raw[0..limit], expected);
+                    let matched: bool8 = |byte_buffer|::bytes_equal(@raw[0..limit], expected);
                     |byte_buffer|::buffer_close(move out_buffer);
                     matched
                 }
@@ -349,7 +349,7 @@ public machine compile_delta_artifact(
     crashes? Abort {
     mutable active_path_out: |byte_buffer|::ByteBuffer = move exe_path_out;
     |byte_buffer|::buffer_clear(@mutable active_path_out);
-    let wrote_delta: bool = blocks? write_suffixed_file(work_dir, artifact_name, ".delta", delta_source);
+    let wrote_delta: bool8 = blocks? write_suffixed_file(work_dir, artifact_name, ".delta", delta_source);
     transition wrote_delta {
         false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_path_out },
         true ->
@@ -362,7 +362,7 @@ public machine compile_delta_artifact(
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_path_out }
                         },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as request_buffer } -> {
-                            let step_ok: bool = blocks? execute_delta_and_gamma(work_dir, delta_exe, gamma_exe, host_kind, artifact_name, @request_buffer);
+                            let step_ok: bool8 = blocks? execute_delta_and_gamma(work_dir, delta_exe, gamma_exe, host_kind, artifact_name, @request_buffer);
                             |byte_buffer|::buffer_close(move request_buffer);
                             transition step_ok {
                                 false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_path_out },
@@ -380,7 +380,7 @@ public machine compile_delta_artifact(
         host_kind: u8,
         artifact_name: @[u8],
         request_buffer: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -389,20 +389,20 @@ public machine compile_delta_artifact(
         let req_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@request_buffer.run);
         let req_limit: u64 = |byte_buffer|::min_u64(request_buffer.length, req_raw.length);
         let req_slice: @[u8] = @req_raw[0..req_limit];
-        let wrote_req: bool = blocks? write_suffixed_file(work_dir, artifact_name, ".request", req_slice);
+        let wrote_req: bool8 = blocks? write_suffixed_file(work_dir, artifact_name, ".request", req_slice);
         transition wrote_req {
             false -> false,
             true -> {
                 let empty_args: [@[u8]; 0] = [];
                 let delta_result: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(delta_exe, @empty_args[..], req_slice, 0u64);
-                let delta_ok: bool = delta_result.ok && delta_result.exit_code == 0u32 && delta_result.stderr.length == 0u64;
+                let delta_ok: bool8 = delta_result.ok && delta_result.exit_code == 0u32 && delta_result.stderr.length == 0u64;
                 transition delta_ok {
                     false -> {
                         |process_mod|::release_process_result(move delta_result);
                         false
                     },
                     true -> {
-                        let gamma_ok: bool = blocks? realize_gamma_output(work_dir, gamma_exe, artifact_name, host_kind, @delta_result.stdout);
+                        let gamma_ok: bool8 = blocks? realize_gamma_output(work_dir, gamma_exe, artifact_name, host_kind, @delta_result.stdout);
                         |process_mod|::release_process_result(move delta_result);
                         gamma_ok
                     }
@@ -417,7 +417,7 @@ public machine compile_delta_artifact(
         artifact_name: @[u8],
         host_kind: u8,
         gamma_source_buffer: @|byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -456,7 +456,7 @@ public machine compile_epsilon_module(
     crashes? Abort {
     mutable active_generated: |byte_buffer|::ByteBuffer = move generated_out;
     |byte_buffer|::buffer_clear(@mutable active_generated);
-    let wrote_src: bool = blocks? write_suffixed_file(work_dir, artifact_name, ".epsilon", epsilon_source);
+    let wrote_src: bool8 = blocks? write_suffixed_file(work_dir, artifact_name, ".epsilon", epsilon_source);
     transition wrote_src {
         false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_generated },
         true ->
@@ -472,7 +472,7 @@ public machine compile_epsilon_module(
                             let obs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@obs_buffer.run);
                             let obs_limit: u64 = |byte_buffer|::min_u64(obs_buffer.length, obs_raw.length);
                             let obs_slice: @[u8] = @obs_raw[0..obs_limit];
-                            let wrote_obs: bool = blocks? write_suffixed_file(work_dir, artifact_name, ".observation", obs_slice);
+                            let wrote_obs: bool8 = blocks? write_suffixed_file(work_dir, artifact_name, ".observation", obs_slice);
                             transition wrote_obs && obs_slice.length >= 9u64 && |byte_buffer|::bytes_starts_with(obs_slice, "compiled\n") {
                                 false -> {
                                     |byte_buffer|::buffer_close(move obs_buffer);
@@ -503,7 +503,7 @@ public machine compile_storage_program(
     host_kind: u8,
     epsilon_source: @[u8],
     artifact_name: @[u8],
-    has_entry: bool,
+    has_entry: bool8,
     entry_driver: @[u8],
     profile: u32,
     exe_path_out: |byte_buffer|::ByteBuffer
@@ -515,7 +515,7 @@ public machine compile_storage_program(
     crashes? Abort {
     mutable active_path_out: |byte_buffer|::ByteBuffer = move exe_path_out;
     |byte_buffer|::buffer_clear(@mutable active_path_out);
-    let wrote_src: bool = blocks? write_suffixed_file(work_dir, artifact_name, ".epsilon", epsilon_source);
+    let wrote_src: bool8 = blocks? write_suffixed_file(work_dir, artifact_name, ".epsilon", epsilon_source);
     transition wrote_src {
         false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_path_out },
         true ->
@@ -557,7 +557,7 @@ public machine compile_storage_program(
         support: @[u8],
         host_kind: u8,
         artifact_name: @[u8],
-        has_entry: bool,
+        has_entry: bool8,
         entry_driver: @[u8],
         profile: u32,
         obs_buffer: @|byte_buffer|::ByteBuffer,
@@ -571,7 +571,7 @@ public machine compile_storage_program(
         let obs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@obs_buffer.run);
         let obs_limit: u64 = |byte_buffer|::min_u64(obs_buffer.length, obs_raw.length);
         let obs_slice: @[u8] = @obs_raw[0..obs_limit];
-        let wrote_obs: bool = blocks? write_suffixed_file(work_dir, artifact_name, ".observation", obs_slice);
+        let wrote_obs: bool8 = blocks? write_suffixed_file(work_dir, artifact_name, ".observation", obs_slice);
         transition wrote_obs {
             false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_path_out },
             true ->
@@ -651,7 +651,7 @@ public machine run_epsilon_reference(
                     let req_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@req_buffer.run);
                     let req_limit: u64 = |byte_buffer|::min_u64(req_buffer.length, req_raw.length);
                     let req_slice: @[u8] = @req_raw[0..req_limit];
-                    let wrote_req: bool = blocks? write_suffixed_file(work_dir, artifact_name, ".request", req_slice);
+                    let wrote_req: bool8 = blocks? write_suffixed_file(work_dir, artifact_name, ".request", req_slice);
                     transition wrote_req {
                         false -> {
                             |byte_buffer|::buffer_close(move req_buffer);
@@ -665,7 +665,7 @@ public machine run_epsilon_reference(
                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as obs_buffer } -> {
                                     let obs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@obs_buffer.run);
                                     let obs_limit: u64 = |byte_buffer|::min_u64(obs_buffer.length, obs_raw.length);
-                                    let wrote_obs: bool = blocks? write_suffixed_file(work_dir, artifact_name, ".observation", @obs_raw[0..obs_limit]);
+                                    let wrote_obs: bool8 = blocks? write_suffixed_file(work_dir, artifact_name, ".observation", @obs_raw[0..obs_limit]);
                                     match wrote_obs {
                                         true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move obs_buffer },
                                         false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move obs_buffer }
@@ -687,7 +687,7 @@ public machine check_reference_equal(
     stdin_bytes: @[u8],
     artifact_name: @[u8],
     expected: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -704,7 +704,7 @@ public machine check_reference_equal(
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as reply_buffer } -> {
                     let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@reply_buffer.run);
                     let limit: u64 = |byte_buffer|::min_u64(reply_buffer.length, raw.length);
-                    let matched: bool = |byte_buffer|::bytes_equal(@raw[0..limit], expected);
+                    let matched: bool8 = |byte_buffer|::bytes_equal(@raw[0..limit], expected);
                     |byte_buffer|::buffer_close(move reply_buffer);
                     matched
                 }
@@ -721,13 +721,13 @@ public machine check_compiled_and_reference(
     stdin_bytes: @[u8],
     reference_name: @[u8],
     expected: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    let native_ok: bool = blocks? observe_and_check_equal(executable, stdin_bytes, expected);
+    let native_ok: bool8 = blocks? observe_and_check_equal(executable, stdin_bytes, expected);
     transition native_ok {
         false -> false,
         true -> blocks? check_reference_equal(work_dir, evaluator_exe, closure, epsilon_source, stdin_bytes, reference_name, expected)
@@ -743,7 +743,7 @@ public machine check_rejection_pair(
     reason_code: u8,
     expected_offset: u64,
     reference_name: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -763,7 +763,7 @@ public machine check_rejection_pair(
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as text_buffer } -> {
                             let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@text_buffer.run);
                             let limit: u64 = |byte_buffer|::min_u64(text_buffer.length, raw.length);
-                            let text_ok: bool = blocks? observe_and_check_equal(compiler_exe, invalid_source, @raw[0..limit]);
+                            let text_ok: bool8 = blocks? observe_and_check_equal(compiler_exe, invalid_source, @raw[0..limit]);
                             |byte_buffer|::buffer_close(move text_buffer);
                             transition text_ok {
                                 false -> false,
@@ -817,7 +817,7 @@ public machine check_alpha_cross_check(
     artifact_name: @[u8],
     payload: @[u8],
     expected_output: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -834,7 +834,7 @@ public machine check_alpha_cross_check(
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as gamma_name } -> {
                     let g_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@gamma_name.run);
                     let g_limit: u64 = |byte_buffer|::min_u64(gamma_name.length, g_raw.length);
-                    let ok: bool = blocks? load_gamma_and_run_alpha(
+                    let ok: bool8 = blocks? load_gamma_and_run_alpha(
                         repo_root,
                         work_dir,
                         alpha_compiler_exe,
@@ -873,7 +873,7 @@ public machine check_alpha_cross_check(
         gamma_name: @[u8],
         payload: @[u8],
         expected_output: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -904,7 +904,7 @@ public machine check_alpha_cross_check(
                                         false
                                     },
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as gamma_bytes } -> {
-                                        let ok: bool = blocks? compile_tape_and_observe(
+                                        let ok: bool8 = blocks? compile_tape_and_observe(
                                             repo_root,
                                             work_dir,
                                             alpha_compiler_exe,
@@ -934,7 +934,7 @@ public machine check_alpha_cross_check(
         gamma_bytes: @|byte_buffer|::ByteBuffer,
         payload: @[u8],
         expected_output: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -951,7 +951,7 @@ public machine check_alpha_cross_check(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as tape_buffer } -> {
-                        let ok: bool = blocks? stamp_and_execute_alpha(repo_root, work_dir, host_kind, artifact_name, @tape_buffer, payload, expected_output);
+                        let ok: bool8 = blocks? stamp_and_execute_alpha(repo_root, work_dir, host_kind, artifact_name, @tape_buffer, payload, expected_output);
                         |byte_buffer|::buffer_close(move tape_buffer);
                         ok
                     }
@@ -967,7 +967,7 @@ public machine check_alpha_cross_check(
         tape_buffer: @|byte_buffer|::ByteBuffer,
         payload: @[u8],
         expected_output: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -976,7 +976,7 @@ public machine check_alpha_cross_check(
         let t_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@tape_buffer.run);
         let t_limit: u64 = |byte_buffer|::min_u64(tape_buffer.length, t_raw.length);
         let t_slice: @[u8] = @t_raw[0..t_limit];
-        let wrote_tape: bool = blocks? write_suffixed_file(work_dir, artifact_name, ".alpha.tape", t_slice);
+        let wrote_tape: bool8 = blocks? write_suffixed_file(work_dir, artifact_name, ".alpha.tape", t_slice);
         transition wrote_tape {
             false -> false,
             true ->
@@ -991,7 +991,7 @@ public machine check_alpha_cross_check(
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_name } -> {
                                 let en_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exe_name.run);
                                 let en_limit: u64 = |byte_buffer|::min_u64(exe_name.length, en_raw.length);
-                                let stamped_ok: bool = blocks? stamp_at_path(
+                                let stamped_ok: bool8 = blocks? stamp_at_path(
                                     repo_root,
                                     work_dir,
                                     host_kind,
@@ -1018,7 +1018,7 @@ public machine check_alpha_cross_check(
         tape_slice: @[u8],
         payload: @[u8],
         expected_output: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1036,7 +1036,7 @@ public machine check_alpha_cross_check(
                         let a_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@alpha_path.run);
                         let a_limit: u64 = |byte_buffer|::min_u64(alpha_path.length, a_raw.length);
                         let a_slice: @[u8] = @a_raw[0..a_limit];
-                        let stamped: bool = blocks? |process_mod|::stamp_alpha_seed(repo_root, tape_slice, a_slice, host_kind);
+                        let stamped: bool8 = blocks? |process_mod|::stamp_alpha_seed(repo_root, tape_slice, a_slice, host_kind);
                         transition stamped {
                             false -> {
                                 |byte_buffer|::buffer_close(move alpha_path);
@@ -1060,8 +1060,8 @@ public machine check_alpha_cross_check(
                                                 let o_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@out_buffer.run);
                                                 let o_limit: u64 = |byte_buffer|::min_u64(out_buffer.length, o_raw.length);
                                                 let o_slice: @[u8] = @o_raw[0..o_limit];
-                                                let wrote_out: bool = blocks? write_suffixed_file(work_dir, artifact_name, ".alpha.output", o_slice);
-                                                let matched: bool = wrote_out && |byte_buffer|::bytes_equal(o_slice, expected_output);
+                                                let wrote_out: bool8 = blocks? write_suffixed_file(work_dir, artifact_name, ".alpha.output", o_slice);
+                                                let matched: bool8 = wrote_out && |byte_buffer|::bytes_equal(o_slice, expected_output);
                                                 |byte_buffer|::buffer_close(move out_buffer);
                                                 matched
                                             }

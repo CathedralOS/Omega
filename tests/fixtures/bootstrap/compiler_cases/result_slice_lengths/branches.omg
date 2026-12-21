@@ -1,6 +1,6 @@
 data Size [copy] { count: u64; }
 
-machine measure(items: @[u8], other: @[u8], choose: bool) -> Size
+machine measure(items: @[u8], other: @[u8], choose: bool8) -> Size
     ensures result.count == items.length {
     let saved: u64 = items.length;
     let earlier: Size = Size { count: saved };

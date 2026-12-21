@@ -37,7 +37,7 @@ public data AddRowOutcome {
 }
 
 data RetainOutcome {
-    ok: bool;
+    ok: bool8;
     arena: |buf|::ByteBuffer;
 }
 
@@ -219,7 +219,7 @@ public machine encoder_add_package(
         |buf|::BufferGrowOutcome::Ok { buffer as next_staged } -> {
             let row_res: RetainOutcome = append_pkg_row(move packages_buf, name_start, name.length, role);
             let { ok, arena as next_pkgs } = move row_res;
-            let inc_ok: bool = ok && package_count < 1048576u64;
+            let inc_ok: bool8 = ok && package_count < 1048576u64;
             let next_count: u64 = match inc_ok {
                 true -> package_count + 1u64,
                 false -> package_count
@@ -320,7 +320,7 @@ public machine encoder_add_edge(
         |buf|::BufferGrowOutcome::Ok { buffer as next_staged } -> {
             let row_res: RetainOutcome = append_edge_row(move edges_buf, requester, target, alias_start, alias.length);
             let { ok, arena as next_edges } = move row_res;
-            let inc_ok: bool = ok && edge_count < 1048576u64;
+            let inc_ok: bool8 = ok && edge_count < 1048576u64;
             let next_count: u64 = match inc_ok {
                 true -> edge_count + 1u64,
                 false -> edge_count
@@ -421,7 +421,7 @@ public machine encoder_add_unit(
                 }
             },
         |buf|::BufferGrowOutcome::Ok { buffer as next_staged } -> {
-            let span_ok: bool = source_data.length <= 18446744073709551615u64 - data_start && unit_count < 1048576u64;
+            let span_ok: bool8 = source_data.length <= 18446744073709551615u64 - data_start && unit_count < 1048576u64;
             transition span_ok {
                 false ->
                     AddRowOutcome::Failed {
@@ -535,7 +535,7 @@ public machine encoder_unit_count(
 }
 
 public data UnitDataSpan [copy] {
-    ok: bool;
+    ok: bool8;
     start: u64;
     len: u64;
 }
@@ -590,7 +590,7 @@ public machine encoder_encode(
     |buf|::buffer_clear(@mutable next_arena);
     |buf|::buffer_clear(@mutable next_packet);
 
-    let counts_ok: bool = package_count <= 1048576u64 && edge_count <= 1048576u64 && unit_count <= 1048576u64;
+    let counts_ok: bool8 = package_count <= 1048576u64 && edge_count <= 1048576u64 && unit_count <= 1048576u64;
     transition counts_ok {
         false ->
             EncodeOutcome::Failed {
@@ -607,9 +607,9 @@ public machine encoder_encode(
                 }
             },
         true -> {
-            let pkgs_ok: bool = next_pkgs.length == package_count * PKG_STRIDE;
-            let edges_ok: bool = next_edges.length == edge_count * EDGE_STRIDE;
-            let units_ok: bool = next_units.length == unit_count * UNIT_STRIDE;
+            let pkgs_ok: bool8 = next_pkgs.length == package_count * PKG_STRIDE;
+            let edges_ok: bool8 = next_edges.length == edge_count * EDGE_STRIDE;
+            let units_ok: bool8 = next_units.length == unit_count * UNIT_STRIDE;
             transition pkgs_ok && edges_ok && units_ok {
                 false ->
                     EncodeOutcome::Failed {
@@ -801,7 +801,7 @@ public machine encoder_encode(
                 match |buf|::buffer_push_slice(move arena, @staged_raw[staged_start..staged_end]) {
                     |buf|::BufferGrowOutcome::Failed { buffer as kept } -> RetainOutcome { ok: false, arena: move kept },
                     |buf|::BufferGrowOutcome::Ok { buffer as next } -> {
-                        let fits: bool = next.length <= 4294967295u64;
+                        let fits: bool8 = next.length <= 4294967295u64;
                         RetainOutcome { ok: fits, arena: move next }
                     }
                 }
@@ -842,8 +842,8 @@ public machine encoder_encode(
                                 transition ok && arena_start <= 4294967295u64 && arena_end <= 4294967295u64 {
                                     false -> RetainOutcome { ok: false, arena: move next_arena },
                                     true -> {
-                                        let w0: bool = |buf|::buffer_write_u32_le_at(pkgs_buf, off + 20u64, arena_start as u32);
-                                        let w1: bool = |buf|::buffer_write_u32_le_at(pkgs_buf, off + 24u64, arena_end as u32);
+                                        let w0: bool8 = |buf|::buffer_write_u32_le_at(pkgs_buf, off + 20u64, arena_start as u32);
+                                        let w1: bool8 = |buf|::buffer_write_u32_le_at(pkgs_buf, off + 24u64, arena_end as u32);
                                         transition w0 && w1 {
                                             false -> RetainOutcome { ok: false, arena: move next_arena },
                                             true -> retain_packages(pkgs_buf, staged, move next_arena, index + 1u64, count)
@@ -891,8 +891,8 @@ public machine encoder_encode(
                                 transition ok && arena_start <= 4294967295u64 && arena_end <= 4294967295u64 {
                                     false -> RetainOutcome { ok: false, arena: move next_arena },
                                     true -> {
-                                        let w0: bool = |buf|::buffer_write_u32_le_at(edges_buf, off + 24u64, arena_start as u32);
-                                        let w1: bool = |buf|::buffer_write_u32_le_at(edges_buf, off + 28u64, arena_end as u32);
+                                        let w0: bool8 = |buf|::buffer_write_u32_le_at(edges_buf, off + 24u64, arena_start as u32);
+                                        let w1: bool8 = |buf|::buffer_write_u32_le_at(edges_buf, off + 28u64, arena_end as u32);
                                         transition w0 && w1 {
                                             false -> RetainOutcome { ok: false, arena: move next_arena },
                                             true -> retain_edges(edges_buf, staged, move next_arena, index + 1u64, count)
@@ -940,8 +940,8 @@ public machine encoder_encode(
                                 transition ok && arena_start <= 4294967295u64 && arena_end <= 4294967295u64 {
                                     false -> RetainOutcome { ok: false, arena: move next_arena },
                                     true -> {
-                                        let w0: bool = |buf|::buffer_write_u32_le_at(units_buf, off + 40u64, arena_start as u32);
-                                        let w1: bool = |buf|::buffer_write_u32_le_at(units_buf, off + 44u64, arena_end as u32);
+                                        let w0: bool8 = |buf|::buffer_write_u32_le_at(units_buf, off + 40u64, arena_start as u32);
+                                        let w1: bool8 = |buf|::buffer_write_u32_le_at(units_buf, off + 44u64, arena_end as u32);
                                         transition w0 && w1 {
                                             false -> RetainOutcome { ok: false, arena: move next_arena },
                                             true -> retain_unit_data(units_buf, staged, move next_arena, index + 1u64, count)
@@ -989,8 +989,8 @@ public machine encoder_encode(
                                 transition ok && arena_start <= 4294967295u64 && arena_end <= 4294967295u64 {
                                     false -> RetainOutcome { ok: false, arena: move next_arena },
                                     true -> {
-                                        let w0: bool = |buf|::buffer_write_u32_le_at(units_buf, off + 48u64, arena_start as u32);
-                                        let w1: bool = |buf|::buffer_write_u32_le_at(units_buf, off + 52u64, arena_end as u32);
+                                        let w0: bool8 = |buf|::buffer_write_u32_le_at(units_buf, off + 48u64, arena_start as u32);
+                                        let w1: bool8 = |buf|::buffer_write_u32_le_at(units_buf, off + 52u64, arena_end as u32);
                                         transition w0 && w1 {
                                             false -> RetainOutcome { ok: false, arena: move next_arena },
                                             true -> retain_unit_paths(units_buf, staged, move next_arena, index + 1u64, count)

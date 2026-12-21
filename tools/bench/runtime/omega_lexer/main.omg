@@ -34,14 +34,14 @@ const MAX_FILES: u64 = 64;
 data LexBenchState {
     buf: [u8; 393216]; // Contiguous concatenation of all loaded input files (384 KiB ceiling).
     buf_len: u64; // Total bytes loaded across `file_count` files; <= SRC_CAP.
-    count_only: bool; // True when `--count` was passed to benchmark `cursor_drain_count`.
+    count_only: bool8; // True when `--count` was passed to benchmark `cursor_drain_count`.
     file_start: [u64; 64]; // Inclusive byte offset in `buf` for file `i`.
     file_end: [u64; 64]; // Exclusive byte offset in `buf` for file `i`.
     file_count: u64; // Number of loaded files; <= MAX_FILES (64).
 }
 
 data RunOut [copy] {
-    ok: bool; // False if any file failed lexing or exceeded `CompactTokenStream` limits.
+    ok: bool8; // False if any file failed lexing or exceeded `CompactTokenStream` limits.
     total_tokens: u64; // Wrapping sum of tokens across all files/passes.
     run_acc: u64; // Verification fingerprint (or rolling cursor mix in `--count` mode).
 }
@@ -70,7 +70,7 @@ machine add_wrap(
 machine read_one_file(
     path: @[u8],
     st: @mutable LexBenchState
-) -> bool
+) -> bool8
     requires st.buf_len <= SRC_CAP && st.file_count < MAX_FILES
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -83,7 +83,7 @@ machine read_one_file(
     machine do_read(
         path: @[u8],
         st: @mutable LexBenchState
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(path) && st.buf_len <= SRC_CAP && st.file_count < MAX_FILES
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -119,7 +119,7 @@ machine read_one_file(
 machine load_all_files(
     args: @|h|::ArgList,
     st: @mutable LexBenchState
-) -> bool
+) -> bool8
     requires args.count >= 3 && args.count <= |h|::MAX_ARGS
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -133,7 +133,7 @@ machine load_all_files(
         args: @|h|::ArgList,
         i: u64,
         st: @mutable LexBenchState
-    ) -> bool
+    ) -> bool8
         requires i <= args.count && args.count <= |h|::MAX_ARGS
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -148,7 +148,7 @@ machine load_all_files(
         args: @|h|::ArgList,
         i: u64,
         st: @mutable LexBenchState
-    ) -> bool
+    ) -> bool8
         requires i < args.count && args.count <= |h|::MAX_ARGS
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -156,7 +156,7 @@ machine load_all_files(
         let tok: |h|::ArgToken = args.items[i];
         transition tok.len > 0 && tok.len <= |h|::ARG_CAP && st.buf_len <= SRC_CAP && st.file_count < MAX_FILES {
             true -> {
-                let ok: bool = blocks? read_one_file(@tok.bytes[0..tok.len], st);
+                let ok: bool8 = blocks? read_one_file(@tok.bytes[0..tok.len], st);
                 transition ok {
                     true -> blocks? walk(args, i + 1, st),
                     false -> false
@@ -236,7 +236,7 @@ machine fingerprint(
 machine run_pass(
     st: @LexBenchState,
     stream: @mutable |tokens|::CompactTokenStream,
-    verify: bool
+    verify: bool8
 ) -> RunOut
     requires st.file_count <= MAX_FILES
     terminates? {
@@ -245,7 +245,7 @@ machine run_pass(
     machine walk(
         st: @LexBenchState,
         stream: @mutable |tokens|::CompactTokenStream,
-        verify: bool,
+        verify: bool8,
         file: u64,
         total: u64,
         state: u64
@@ -368,7 +368,7 @@ public machine main()
             && option.bytes[5] == 110 && option.bytes[6] == 116;
         st.buf_len = 0;
         st.file_count = 0;
-        let loaded: bool = blocks? load_all_files(args, @mutable st);
+        let loaded: bool8 = blocks? load_all_files(args, @mutable st);
         transition loaded && st.file_count <= MAX_FILES {
             true -> verify_and_time(@st, iters),
             false -> {

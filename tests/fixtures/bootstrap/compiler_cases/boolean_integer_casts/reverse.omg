@@ -1,4 +1,4 @@
-machine flag(value: u8) -> bool { value as bool }
+machine flag(value: u8) -> bool8 { value as bool8 }
 
 machine main() -> u8 {
     transition flag(1) { true -> 42, _ -> 0 }

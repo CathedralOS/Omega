@@ -3,11 +3,11 @@ use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/numeric/numeric_policy.omg as policy;
 
 data Decimal {
-    digit: bool;
-    point: bool;
-    negative: bool;
-    nonzero: bool;
-    power_of_ten: bool;
+    digit: bool8;
+    point: bool8;
+    negative: bool8;
+    nonzero: bool8;
+    power_of_ten: bool8;
     order: i64 in |policy|::Saturating;
 }
 
@@ -67,7 +67,7 @@ public machine read(separator: i32) -> i32 reaches |process|::StandardInput bloc
             _ -> blocks? exponent(value, byte, false, false, 0 as + |policy|::Saturating)
         }
     }
-    machine exponent(value: @Decimal, byte: i32, negative: bool, seen: bool, magnitude: i64 in |policy|::Saturating) -> i32
+    machine exponent(value: @Decimal, byte: i32, negative: bool8, seen: bool8, magnitude: i64 in |policy|::Saturating) -> i32
     blocks? terminates? {
         transition {
             byte >= 48 && byte <= 57 -> blocks? exponent(value, blocks? |stream|::next(), negative, true, magnitude * 10 + ((byte as i64) as + |policy|::Saturating) - 48),

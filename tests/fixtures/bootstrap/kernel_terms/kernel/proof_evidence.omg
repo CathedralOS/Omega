@@ -708,7 +708,7 @@ machine sig_matches_cached(
     ta: @|tm|::TermArena,
     sa: @|tm|::SignatureArena,
     evidence: @MathematicalProofEvidence
-) -> bool {
+) -> bool8 {
     let scnt: u32 = sa.count;
     let csl: u32 = evidence.sig_len;
     transition scnt == csl && csl <= 64 {
@@ -722,7 +722,7 @@ machine sig_matches_cached(
         evidence: @MathematicalProofEvidence,
         i: u32,
         n: u32
-    ) -> bool
+    ) -> bool8
         requires n <= 64, i <= n
         terminates by n - i
     {
@@ -738,14 +738,14 @@ machine sig_matches_cached(
         evidence: @MathematicalProofEvidence,
         i: u32,
         n: u32
-    ) -> bool
+    ) -> bool8
         requires n <= 64, i < n
     {
         let d: |tm|::Declaration = evidence.sig[i];
-        let same_meta: bool = sa.level_arity[i] == d.level_arity && sa.kind[i] == d.kind && sa.k_a[i] == d.k_a && sa.k_b[i] == d.k_b && sa.k_c[i] == d.k_c
+        let same_meta: bool8 = sa.level_arity[i] == d.level_arity && sa.kind[i] == d.kind && sa.k_a[i] == d.k_a && sa.k_b[i] == d.k_b && sa.k_c[i] == d.k_c
             && sa.k_d[i] == d.k_d;
-        let same_ty: bool = |tm|::term_structurally_equal(la, ta, sa.ty[i], d.ty);
-        let same_body: bool = (sa.body[i] == 0 && d.body == 0) || (sa.body[i] != 0 && d.body != 0 && |tm|::term_structurally_equal(la, ta, sa.body[i], d.body));
+        let same_ty: bool8 = |tm|::term_structurally_equal(la, ta, sa.ty[i], d.ty);
+        let same_body: bool8 = (sa.body[i] == 0 && d.body == 0) || (sa.body[i] != 0 && d.body != 0 && |tm|::term_structurally_equal(la, ta, sa.body[i], d.body));
         transition same_meta && same_ty && same_body {
             true -> walk(la, ta, sa, evidence, i + 1, n),
             _ -> false
@@ -779,7 +779,7 @@ public machine verify_mathematical_proof_evidence_batch(
         ks: @mutable MathKernelState,
         evidence_batch: @mutable [MathematicalProofEvidence],
         i: u64,
-        has_cached: bool,
+        has_cached: bool8,
         hits: u32,
         budget: @mutable |lvl|::Budget
     ) -> BatchVerifyRes
@@ -795,7 +795,7 @@ public machine verify_mathematical_proof_evidence_batch(
         ks: @mutable MathKernelState,
         evidence_batch: @mutable [MathematicalProofEvidence],
         i: u64,
-        has_cached: bool,
+        has_cached: bool8,
         hits: u32,
         budget: @mutable |lvl|::Budget
     ) -> BatchVerifyRes
@@ -805,7 +805,7 @@ public machine verify_mathematical_proof_evidence_batch(
         let de: u8 = share_proof_evidence_in_place(ks, @mutable evidence);
         let slen: u32 = evidence.sig_len;
         let clen: u32 = evidence.ctx_len;
-        let hit: bool = de == |lvl|::ERR_OK && slen <= 64 && clen <= 16 && has_cached && sig_matches_cached(@ks.la, @ks.ta, @ks.sa, @evidence);
+        let hit: bool8 = de == |lvl|::ERR_OK && slen <= 64 && clen <= 16 && has_cached && sig_matches_cached(@ks.la, @ks.ta, @ks.sa, @evidence);
         let new_hits: u32 = match hit && hits < 65535 {
             true -> hits + 1,
             _ -> hits
@@ -827,7 +827,7 @@ public machine verify_mathematical_proof_evidence_batch(
             evidence: @MathematicalProofEvidence,
             slen: u32,
             clen: u32,
-            hit: bool,
+            hit: bool8,
             budget: @mutable |lvl|::Budget
         ) -> u8
             requires slen <= 64, clen <= 16
@@ -1089,8 +1089,8 @@ public const FOUNDATION_FILE: u64 = |dexpr|::FOUNDATION_FILE;
 public const NAT_CORE_FILE: u64 = |dexpr|::NAT_CORE_FILE;
 
 public data MathDeclDesc [copy] {
-    authored: bool;
-    exported: bool;
+    authored: bool8;
+    exported: bool8;
     file_id: u64;
     first_parameter: u64;
     parameter_count: u64;
@@ -1212,12 +1212,12 @@ public machine math_decl_proof_term(
 
 machine slice_has_quotient(
     decls: @[MathDeclDesc]
-) -> bool {
+) -> bool8 {
     walk(decls, 0)
     machine walk(
         decls: @[MathDeclDesc],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= decls.length
         terminates by decls.length - i
     {
@@ -1229,7 +1229,7 @@ machine slice_has_quotient(
     machine chk(
         decls: @[MathDeclDesc],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i < decls.length
     {
         transition decls[i].kind == MATH_DECL_QUOTIENT {
@@ -1252,7 +1252,7 @@ public machine verify_math_decl_slice(
     budget: @mutable |lvl|::Budget
 ) -> MathVerifyResult {
     math_kernel_reset(ks);
-    let has_q: bool = slice_has_quotient(decls);
+    let has_q: bool8 = slice_has_quotient(decls);
     transition has_q {
         true -> precheck_quotient(ks, src, decls, aliases, parameters, budget),
         _ -> start_walk(ks, src, decls, aliases, parameters, budget)
@@ -1437,8 +1437,8 @@ public machine verify_math_decl_slice(
         d: MathDeclDesc,
         budget: @mutable |lvl|::Budget
     ) -> u8 {
-        let is_ty0: bool = d.kind == MATH_DECL_AXIOM && (d.flags & MATH_AXIOM_TYPE0) != 0;
-        let is_field: bool = d.kind == MATH_DECL_AXIOM && (d.flags & MATH_AXIOM_FIELD_PROJ) != 0;
+        let is_ty0: bool8 = d.kind == MATH_DECL_AXIOM && (d.flags & MATH_AXIOM_TYPE0) != 0;
+        let is_field: bool8 = d.kind == MATH_DECL_AXIOM && (d.flags & MATH_AXIOM_FIELD_PROJ) != 0;
         let tr: |sub|::TermRes = match is_ty0 {
             true -> |sub|::TermRes {
                     handle: |dexpr|::bi_type_sort0(@mutable ks.la, @mutable ks.ta),
@@ -1473,7 +1473,7 @@ public machine verify_math_decl_slice(
             ks: @MathKernelState,
             env: @mutable |dexpr|::MathNameEnv,
             d: MathDeclDesc,
-            is_field: bool,
+            is_field: bool8,
             did: u32
         ) -> u8 {
             transition is_field {
@@ -1738,7 +1738,7 @@ public machine verify_math_decl_slice(
     ) -> u8 {
         // Every quotient declaration MUST satisfy MereEquivalence + IsMere + Opaque
         // (and the 20-declaration set-quotient scheme was already kernel-verified above).
-        let req_ok: bool = (d.flags & QUOT_FLAG_REQUIRED) == QUOT_FLAG_REQUIRED;
+        let req_ok: bool8 = (d.flags & QUOT_FLAG_REQUIRED) == QUOT_FLAG_REQUIRED;
         transition req_ok {
             true -> check_q_type(ks, env, src, d, budget),
             _ -> |lvl|::ERR_INVALID_INDUCTIVE

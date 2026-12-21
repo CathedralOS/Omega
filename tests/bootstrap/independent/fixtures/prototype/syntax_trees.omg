@@ -13,7 +13,7 @@ public data FileSelector [copy] {
 }
 
 public data UseItem [copy] {
-    rooted: bool;
+    rooted: bool8;
     alias: IdentifierSpan;
     first_member: u64 in Trapping;
     member_count: u64 in Trapping;
@@ -39,9 +39,9 @@ public data ReferenceAccess [copy] {
 public data TypeReference [copy] {
     kind: TypeReferenceKind;
     name: IdentifierSpan;
-    has_domain: bool;
+    has_domain: bool8;
     domain: IdentifierSpan;
-    has_domain_owner: bool;
+    has_domain_owner: bool8;
     domain_owner: IdentifierSpan;
     access: ReferenceAccess;
     inner: u64 in Trapping;
@@ -51,7 +51,7 @@ public data TypeReference [copy] {
     // A reference's lifetime tag `@'tag T`, and an applied name's lifetime
     // arguments `Name<'tag, ...>`, a run in `type_lifetimes`
     // (wiki/spec/language/lifetimes.md#binders-and-source-applications).
-    has_lifetime: bool;
+    has_lifetime: bool8;
     lifetime: IdentifierSpan;
     first_lifetime: u64 in Trapping;
     lifetime_count: u64 in Trapping;
@@ -62,16 +62,16 @@ public data TypeReference [copy] {
 
 public data IntegerLiteral [copy] {
     magnitude: u64 in Wrapping;
-    exact: bool;
-    empty_digits: bool;
+    exact: bool8;
+    empty_digits: bool8;
     suffix: |numeric|::IntegerSuffix;
 }
 
-public machine static_integer_is_valid(value: IntegerLiteral) -> bool {
+public machine static_integer_is_valid(value: IntegerLiteral) -> bool8 {
     value.exact && !value.empty_digits && value.suffix == |numeric|::IntegerSuffix::None
 }
 
-public machine same_type_form(syntax: @SyntaxTrees, left: TypeReference, right: TypeReference) -> bool
+public machine same_type_form(syntax: @SyntaxTrees, left: TypeReference, right: TypeReference) -> bool8
 crashes? Trap
 {
     transition {
@@ -80,19 +80,19 @@ crashes? Trap
         _ -> equal()
     }
 
-    machine integers(syntax: @SyntaxTrees, left: TypeReference, right: TypeReference) -> bool crashes? Trap {
+    machine integers(syntax: @SyntaxTrees, left: TypeReference, right: TypeReference) -> bool8 crashes? Trap {
         let a: IntegerLiteral = syntax_trees_integer_literal(syntax, left.literal);
         let b: IntegerLiteral = syntax_trees_integer_literal(syntax, right.literal);
         static_integer_is_valid(a) && static_integer_is_valid(b) && a.magnitude == b.magnitude
     }
 
-    machine different() -> bool { false }
-    machine equal() -> bool { true }
+    machine different() -> bool8 { false }
+    machine equal() -> bool8 { true }
 }
 
 public data DataField [copy] {
     name: IdentifierSpan;
-    has_identity: bool;
+    has_identity: bool8;
     identity: |source|::SourceSpan;
     identity_literal: u64 in Trapping;
     type_reference: u64 in Trapping;
@@ -101,7 +101,7 @@ public data DataField [copy] {
 
 public data DataCase [copy] {
     name: IdentifierSpan;
-    has_identity: bool;
+    has_identity: bool8;
     identity: |source|::SourceSpan;
     identity_literal: u64 in Trapping;
     first_payload_field: u64 in Trapping;
@@ -154,7 +154,7 @@ public data GenericParameterKind [copy] {
 public data GenericParameter [copy] {
     kind: GenericParameterKind;
     name: IdentifierSpan;
-    has_type_reference: bool;
+    has_type_reference: bool8;
     type_reference: u64 in Trapping;
     bounds: DataMultiplicity;
     source_span: |source|::SourceSpan;
@@ -175,8 +175,8 @@ public data DataItem [copy] {
     multiplicity: DataMultiplicity;
     // `boundary data` leaves its representation to a crossing: it declares
     // no members and no `requires` facts.
-    is_boundary: bool;
-    is_public: bool;
+    is_boundary: bool8;
+    is_public: bool8;
     source_span: |source|::SourceSpan;
 }
 
@@ -197,7 +197,7 @@ public data Parameter [copy] {
     name: IdentifierSpan;
     type_reference: u64 in Trapping;
     // `mutable name: Type`: the body may assign the parameter.
-    is_mutable: bool;
+    is_mutable: bool8;
     source_span: |source|::SourceSpan;
 }
 
@@ -261,7 +261,7 @@ public data Expression [copy] {
     right: u64 in Trapping;
     first: u64 in Trapping;
     count: u64 in Trapping;
-    flag: bool;
+    flag: bool8;
     name: IdentifierSpan;
     type_reference: u64 in Trapping;
     first_row: u64 in Trapping;
@@ -308,15 +308,15 @@ public data ArmTargetKind [copy] {
 public data TransitionArm [copy] {
     // A braced structural pattern checks field completeness unless it
     // explicitly ends in `..`; a bare case path tests only its tag.
-    has_fields: bool;
-    has_rest: bool;
+    has_fields: bool8;
+    has_rest: bool8;
     kind: ArmPatternKind;
     pattern: u64 in Trapping;
     first_field: u64 in Trapping;
     field_count: u64 in Trapping;
     // `pattern if guard -> target`: the arm is selected only while its
     // guard holds (wiki/spec/language/patterns.md#coverage-and-domain-tests).
-    has_guard: bool;
+    has_guard: bool8;
     guard: u64 in Trapping;
     target_kind: ArmTargetKind;
     target: u64 in Trapping;
@@ -325,20 +325,20 @@ public data TransitionArm [copy] {
 
 public data PatternField [copy] {
     name: IdentifierSpan;
-    has_value: bool;
+    has_value: bool8;
     value: u64 in Trapping;
-    has_rename: bool;
+    has_rename: bool8;
     rename: IdentifierSpan;
-    is_waived: bool;
+    is_waived: bool8;
     source_span: |source|::SourceSpan;
 }
 
 public data Statement [copy] {
     kind: StatementKind;
     name: IdentifierSpan;
-    is_mutable: bool;
+    is_mutable: bool8;
     type_reference: u64 in Trapping;
-    has_value: bool;
+    has_value: bool8;
     value: u64 in Trapping;
     target: u64 in Trapping;
     cause: CrashCause;
@@ -376,15 +376,15 @@ public data Clause [copy] {
     member_count: u64 in Trapping;
     cause: CrashCause;
     expression: u64 in Trapping;
-    has_expression: bool;
+    has_expression: bool8;
     first_argument: u64 in Trapping;
     argument_count: u64 in Trapping;
-    has_label: bool;
+    has_label: bool8;
     label: IdentifierSpan;
     // A `terminates by` witness's rank range `in lower..=upper`
     // (wiki/spec/language/termination.md#ranking): a `Range` expression
     // whose `flag` is its inclusiveness.
-    has_range: bool;
+    has_range: bool8;
     range: u64 in Trapping;
     source_span: |source|::SourceSpan;
 }
@@ -421,14 +421,14 @@ public data OperatorToken [copy] {
 }
 
 public data MachineItem [copy] {
-    has_owner: bool;
+    has_owner: bool8;
     owner: IdentifierSpan;
     name: IdentifierSpan;
     first_generic_parameter: u64 in Trapping;
     generic_parameter_count: u64 in Trapping;
     first_parameter: u64 in Trapping;
     parameter_count: u64 in Trapping;
-    has_return_type: bool;
+    has_return_type: bool8;
     return_type: u64 in Trapping;
     first_clause: u64 in Trapping;
     clause_count: u64 in Trapping;
@@ -436,19 +436,19 @@ public data MachineItem [copy] {
     statement_count: u64 in Trapping;
     // Lexical declaration parent, machine handle plus one; zero at package/container scope.
     parent: u64 in Trapping;
-    has_body: bool;
+    has_body: bool8;
     first_expression: u64 in Trapping;
     expression_count: u64 in Trapping;
-    has_target: bool;
+    has_target: bool8;
     target: IdentifierSpan;
-    is_boundary: bool;
+    is_boundary: bool8;
     container: MachineContainer;
-    is_public: bool;
+    is_public: bool8;
     operator: OperatorToken;
     token: IdentifierSpan;
     first_contract: u64 in Trapping;
     contract_count: u64 in Trapping;
-    every_requirement: bool;
+    every_requirement: bool8;
     first_component: u64 in Trapping;
     component_count: u64 in Trapping;
     source_span: |source|::SourceSpan;
@@ -466,7 +466,7 @@ public data Contract [copy] {
     generic_parameter_count: u64 in Trapping;
     first_parameter: u64 in Trapping;
     parameter_count: u64 in Trapping;
-    has_return_type: bool;
+    has_return_type: bool8;
     return_type: u64 in Trapping;
     first_clause: u64 in Trapping;
     clause_count: u64 in Trapping;
@@ -493,11 +493,11 @@ public data TraitItem [copy] {
     parent_count: u64 in Trapping;
     first_machine: u64 in Trapping;
     machine_count: u64 in Trapping;
-    is_boundary: bool;
-    is_public: bool;
+    is_boundary: bool8;
+    is_public: bool8;
     first_contract: u64 in Trapping;
     contract_count: u64 in Trapping;
-    is_refinement: bool;
+    is_refinement: bool8;
     base: u64 in Trapping;
     source_span: |source|::SourceSpan;
 }
@@ -509,7 +509,7 @@ public data ConformanceItem [copy] {
     trait_type: u64 in Trapping;
     first_machine: u64 in Trapping;
     machine_count: u64 in Trapping;
-    is_public: bool;
+    is_public: bool8;
     source_span: |source|::SourceSpan;
 }
 
@@ -520,26 +520,26 @@ public data DomainItem [copy] {
     argument_count: u64 in Trapping;
     first_generic_parameter: u64 in Trapping;
     generic_parameter_count: u64 in Trapping;
-    has_subject: bool;
+    has_subject: bool8;
     subject: IdentifierSpan;
     first_clause: u64 in Trapping;
     clause_count: u64 in Trapping;
     first_route: u64 in Trapping;
     route_count: u64 in Trapping;
-    is_alias: bool;
+    is_alias: bool8;
     first_constituent: u64 in Trapping;
     constituent_count: u64 in Trapping;
-    is_public: bool;
+    is_public: bool8;
     source_span: |source|::SourceSpan;
 }
 
 public data ConstantItem [copy] {
-    has_owner: bool;
+    has_owner: bool8;
     owner: IdentifierSpan;
     name: IdentifierSpan;
     type_reference: u64 in Trapping;
     value: u64 in Trapping;
-    is_public: bool;
+    is_public: bool8;
     source_span: |source|::SourceSpan;
 }
 
@@ -558,7 +558,7 @@ public data PropositionItem [copy] {
     body: PropositionBody;
     evidence: u64 in Trapping;
     fact: u64 in Trapping;
-    is_public: bool;
+    is_public: bool8;
     source_span: |source|::SourceSpan;
 }
 
@@ -569,10 +569,10 @@ public data DefinitionItem [copy] {
     first_parameter: u64 in Trapping;
     parameter_count: u64 in Trapping;
     result_type: u64 in Trapping;
-    has_term: bool;
+    has_term: bool8;
     term: u64 in Trapping;
-    is_boundary: bool;
-    is_public: bool;
+    is_boundary: bool8;
+    is_public: bool8;
     source_span: |source|::SourceSpan;
 }
 
@@ -921,7 +921,7 @@ requires
     integer_literals: [IntegerLiteral; 65536];
     integer_literal_count: u64;
     diagnostic: ParseDiagnostic;
-    accepted: bool;
+    accepted: bool8;
 }
 
 public machine syntax_trees_integer_literal(syntax_trees: @SyntaxTrees, handle: u64 in Trapping) -> IntegerLiteral
@@ -942,13 +942,13 @@ crashes? Trap
 }
 
 public data JoinedValues [copy] {
-    arms: bool;
+    arms: bool8;
     first: u64 in Trapping;
     count: u64 in Trapping;
 }
 
 public data ArmRange [copy] {
-    matched: bool;
+    matched: bool8;
     first: u64 in Trapping;
     count: u64 in Trapping;
 }

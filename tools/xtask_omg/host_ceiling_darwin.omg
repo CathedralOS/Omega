@@ -32,7 +32,7 @@ public DarwinHostCeilingProvider satisfies |host_ceiling|::HostCeilingNative {
         let topo: |topology|::CpuTopology = |topology|::query();
         let logical_cpus: u64 = |bytes|::max_u64(topo.logical_cores, 1u64);
         let priority: i32 = DarwinHostCeilingIo::getpriority(PRIO_DARWIN_PROCESS, 0u32);
-        let is_background: bool = priority == 1i32;
+        let is_background: bool8 = priority == 1i32;
         |host_ceiling|::HostCeilingObservation {
             platform_kind: 2u8,
             logical_cpus: logical_cpus,

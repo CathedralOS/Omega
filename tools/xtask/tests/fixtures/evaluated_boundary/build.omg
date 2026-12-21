@@ -17,7 +17,7 @@ machine build_profile_blocked(
 
 machine configure(
     builder: @mutable BuildPlan,
-    blocked: bool
+    blocked: bool8
 ) {
     builder.product = BuildProduct::Package { name: "omega_interpreter" };
     transition blocked {

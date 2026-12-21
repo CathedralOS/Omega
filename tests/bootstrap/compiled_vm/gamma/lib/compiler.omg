@@ -68,7 +68,7 @@ public machine compile_error_message(
 }
 
 public data GammaCompileOutcome [linear] {
-    ok: bool;
+    ok: bool8;
     error_code: u8;
     tape_bytes: |buffer_lib|::ByteBuffer;
 }
@@ -84,7 +84,7 @@ public machine close_compile_outcome(
 }
 
 data ParseOutcome [linear] {
-    ok: bool;
+    ok: bool8;
     error_code: u8;
     nodes: |buffer_lib|::ByteBuffer;
     first_root: u64;
@@ -93,7 +93,7 @@ data ParseOutcome [linear] {
 }
 
 data QuotedWordResult [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
     next_cursor: u64;
 }
@@ -116,9 +116,9 @@ data FunctionRecord [copy] {
 }
 
 data CompilerState [linear] {
-    ok: bool;
+    ok: bool8;
     error_code: u8;
-    application: bool;
+    application: bool8;
     parameter_count: u64;
     locals_count: u64;
     nodes: |buffer_lib|::ByteBuffer;
@@ -194,14 +194,14 @@ machine fail_compiler_state(
 
 machine is_ascii_whitespace(
     byte_value: u8
-) -> bool
+) -> bool8
     reaches none {
     byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8 || byte_value == 32u8
 }
 
 machine is_allowed_gamma_byte(
     byte_value: u8
-) -> bool
+) -> bool8
     reaches none {
     byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8 || (byte_value >= 32u8 && byte_value <= 126u8)
 }
@@ -209,7 +209,7 @@ machine is_allowed_gamma_byte(
 machine verify_allowed_bytes(
     source: @[u8],
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= source.length
     terminates by source.length - offset
     reaches none {
@@ -267,7 +267,7 @@ machine write_node_field(
     node_id: u64,
     field_offset: u64,
     value: u64
-) -> bool
+) -> bool8
     requires field_offset <= 32u64
     reaches none {
     transition node_id <= (ALL_ONES / NODE_STRIDE) {
@@ -395,7 +395,7 @@ machine try_parse_decimal_word(
     transition token.length == 0u64 {
         true -> QuotedWordResult { ok: false, value: 0u64, next_cursor: 0u64 },
         false -> {
-            let is_negative: bool = token[0] == 45u8;
+            let is_negative: bool8 = token[0] == 45u8;
             let start_digit: u64 = match is_negative {
                 true -> 1u64,
                 false -> 0u64
@@ -410,7 +410,7 @@ machine try_parse_decimal_word(
     machine accumulate_digits(
         token: @[u8],
         offset: u64,
-        is_negative: bool,
+        is_negative: bool8,
         accumulator: u64
     ) -> QuotedWordResult
         requires offset <= token.length
@@ -828,7 +828,7 @@ machine ident_equals(
     source: @[u8],
     node: NodeRecord,
     literal: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition node.kind == NODE_IDENT && node.value_b == literal.length && node.value_a <= source.length && source.length - node.value_a >= literal.length {
         false -> false,
@@ -982,7 +982,7 @@ machine find_function_index(
 
 machine is_builtin_operator(
     name_slice: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |buffer_lib|::bytes_equal(name_slice, "+") || |buffer_lib|::bytes_equal(name_slice, "-") || |buffer_lib|::bytes_equal(name_slice, "*") || |buffer_lib|::bytes_equal(
         name_slice,
@@ -1017,7 +1017,7 @@ machine is_application_marker_root(
     source: @[u8],
     nodes: @|buffer_lib|::ByteBuffer,
     root_id: u64
-) -> bool
+) -> bool8
     reaches none {
     let root_node: NodeRecord = read_node(nodes, root_id);
     transition root_node.kind == NODE_LIST && root_node.child_count == 5u64 {
@@ -1038,7 +1038,7 @@ machine is_application_marker_with_empty_check(
     source: @[u8],
     nodes: @|buffer_lib|::ByteBuffer,
     first_root: u64
-) -> bool
+) -> bool8
     reaches none {
     transition first_root == MISSING_NODE {
         true -> false,
@@ -1055,7 +1055,7 @@ machine collect_declarations(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let is_app: bool = is_application_marker_with_empty_check(source, @state.nodes, first_root);
+    let is_app: bool8 = is_application_marker_with_empty_check(source, @state.nodes, first_root);
     let {
         ok,
         error_code,
@@ -1124,7 +1124,7 @@ machine collect_declarations(
                                     true -> {
                                         let ident_slice: @[u8] = ident_text(source, child1);
                                         let total_funcs: u64 = state.functions.length / FUNC_STRIDE;
-                                        let duplicate_fn: bool = find_function_index(source, @state.functions, ident_slice, 0u64, total_funcs) != MISSING_NODE;
+                                        let duplicate_fn: bool8 = find_function_index(source, @state.functions, ident_slice, 0u64, total_funcs) != MISSING_NODE;
                                         transition duplicate_fn {
                                             true -> fail_compiler_state(move state, ERR_INVALID_FUNC),
                                             false -> {
@@ -1237,7 +1237,7 @@ machine collect_declarations(
         cursor: u64,
         stop_id: u64,
         target_name: @[u8]
-    ) -> bool
+    ) -> bool8
         terminates?
         reaches none {
         transition cursor == stop_id || cursor == MISSING_NODE {
@@ -1334,9 +1334,9 @@ machine find_env_slot(
 }
 
 machine update_with_emitter(
-    ok: bool,
+    ok: bool8,
     error_code: u8,
-    application: bool,
+    application: bool8,
     parameter_count: u64,
     locals_count: u64,
     nodes: |buffer_lib|::ByteBuffer,
@@ -1345,7 +1345,7 @@ machine update_with_emitter(
     emitter: |tape_lib|::TapeEmitter
 ) -> CompilerState
     reaches none {
-    let final_ok: bool = ok && emitter.ok;
+    let final_ok: bool8 = ok && emitter.ok;
     let final_err: u8 = match ok && !emitter.ok {
         true -> ERR_TAPE_CAPACITY,
         false -> error_code
@@ -1385,7 +1385,7 @@ data CompileWorkTask [copy] {
 }
 
 data WorklistState [linear] {
-    ok: bool;
+    ok: bool8;
     worklist: |buffer_lib|::ByteBuffer;
 }
 
@@ -1395,7 +1395,7 @@ machine compile_expr(
     state: CompilerState,
     expr_id: u64,
     env_byte_limit: u64,
-    is_tail: bool
+    is_tail: bool8
 ) -> CompilerState
     terminates?
     reaches |virtual_memory|::OsPageMemory
@@ -1954,7 +1954,7 @@ machine compile_expr(
                     },
                     true -> {
                         let binder_name: @[u8] = ident_text(source, arg_zero);
-                        let shadowed: bool = find_env_slot(source, @state.env, env_limit, binder_name) != MISSING_NODE;
+                        let shadowed: bool8 = find_env_slot(source, @state.env, env_limit, binder_name) != MISSING_NODE;
                         transition shadowed {
                             true -> {
                                 |buffer_lib|::buffer_close(move worklist);
@@ -2149,7 +2149,7 @@ machine compile_expr(
                             },
                             true -> {
                                 let name_slice: @[u8] = ident_text(source, binder_record);
-                                let shadowed: bool = find_env_slot(source, @state.env, current_env_limit, name_slice) != MISSING_NODE;
+                                let shadowed: bool8 = find_env_slot(source, @state.env, current_env_limit, name_slice) != MISSING_NODE;
                                 transition shadowed {
                                     true -> {
                                         |buffer_lib|::buffer_close(move worklist);
@@ -3024,7 +3024,7 @@ public machine compile_gamma_with_limits(
         label_kind: u64,
         app_status: u64,
         bare_status: u64,
-        application: bool
+        application: bool8
     ) -> |tape_lib|::TapeEmitter
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap

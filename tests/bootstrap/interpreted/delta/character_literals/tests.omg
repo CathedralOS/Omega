@@ -10,7 +10,7 @@ public trait CharacterLiteralsTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     reaches none
     crashes? Trap {
@@ -35,7 +35,7 @@ public machine test_character_programs()
             let quoted_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@quoted_program.run);
             let decimal_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@decimal_program.run);
             let expected_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@expected_bytes.run);
-            let lengths_ok: bool = quoted_program.length <= quoted_raw.length && decimal_program.length <= decimal_raw.length && expected_bytes.length == |char_lib|::EXPECTED_CHAR_BYTES_LEN
+            let lengths_ok: bool8 = quoted_program.length <= quoted_raw.length && decimal_program.length <= decimal_raw.length && expected_bytes.length == |char_lib|::EXPECTED_CHAR_BYTES_LEN
                 && expected_bytes.length <= expected_raw.length;
             transition lengths_ok {
                 false -> {

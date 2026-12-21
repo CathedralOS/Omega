@@ -1,5 +1,5 @@
 data Mode [copy] { case A; case B; case C; case D; }
-data Hit [copy] { found: bool; index: u64; }
+data Hit [copy] { found: bool8; index: u64; }
 // 1. Nested exhaustive transition on the same enum declaration
 machine mode_covers(a: Mode, b: Mode) -> u8 {
     transition a {
@@ -10,7 +10,7 @@ machine mode_covers(a: Mode, b: Mode) -> u8 {
     }
 }
 // 2 & 3. Conditional requires + conditional ensures across recursion and caller
-machine find_last(bytes: @[u8], idx: u64, found: bool, last_pos: u64, target: u8) -> Hit
+machine find_last(bytes: @[u8], idx: u64, found: bool8, last_pos: u64, target: u8) -> Hit
     requires idx <= bytes.length
     requires !found || last_pos < bytes.length
     ensures !result.found || result.index < bytes.length
@@ -32,15 +32,15 @@ machine lookup_after(bytes: @[u8], target: u8) -> u8 {
     match byte_at == 10u8 && rem == 2u64 { true -> 10u8, false -> 0u8 }
 }
 // 3b. Scalar conditional requires (`!ok || x <= limit`)
-machine check_scalar(ok: bool, x: u64, limit: u64) -> u64 requires !ok || x <= limit {
+machine check_scalar(ok: bool8, x: u64, limit: u64) -> u64 requires !ok || x <= limit {
     match ok { true -> limit - x, false -> 0u64 }
 }
-machine relay_scalar(ok: bool, x: u64, limit: u64) -> u64 requires !ok || x <= limit {
+machine relay_scalar(ok: bool8, x: u64, limit: u64) -> u64 requires !ok || x <= limit {
     check_scalar(ok, x, limit)
 }
 // 4. MatchExpr left operand in prove_actual_scalar_order
 machine need_le(pos: u64, count: u64) -> u64 requires pos <= count { count - pos }
-machine match_order(count: u64, flag: bool) -> u64 {
+machine match_order(count: u64, flag: bool8) -> u64 {
     match count == 0u64 {
         true -> 0u64,
         false -> {

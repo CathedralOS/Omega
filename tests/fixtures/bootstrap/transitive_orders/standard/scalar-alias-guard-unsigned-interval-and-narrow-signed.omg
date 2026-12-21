@@ -30,7 +30,7 @@ machine need_len_16(buf: @[u8]) -> u64
     buf[15u64] as u64
 }
 
-machine check_disj_len(buf: @[u8], flag: bool) -> u64 {
+machine check_disj_len(buf: @[u8], flag: bool8) -> u64 {
     match flag || buf.length != 16u64 {
         true -> 0u64,
         false -> need_len_16(buf)
@@ -40,7 +40,7 @@ machine check_disj_len(buf: @[u8], flag: bool) -> u64 {
 machine narrow_signed_ops(enc: u8) -> i8
     requires enc < 32u8
 {
-    let neg: bool = (enc & 16u8) != 0u8;
+    let neg: bool8 = (enc & 16u8) != 0u8;
     let exp: u8 = (enc >> 2u8) & 3u8;
     let frac: u8 = enc & 3u8;
     match exp == 3u8 {

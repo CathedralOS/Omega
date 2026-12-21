@@ -15,7 +15,7 @@ public machine appended_span(used: u32, generation: u32, count: u64) -> Span
     }
 }
 
-public machine bump(table: @mutable Table) -> bool {
+public machine bump(table: @mutable Table) -> bool8 {
     transition table.handle_count < 100u32 {
         true -> {
             table.handle_count = table.handle_count + 1u32;

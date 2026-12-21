@@ -25,16 +25,16 @@ public const HOST_DARWIN_X64: u8 = 3u8;
 const POLL_SLEEP_MILLISECONDS: u32 = 1u32;
 
 public data ProcessResult [linear] {
-    ok: bool;
-    timed_out: bool;
+    ok: bool8;
+    timed_out: bool8;
     exit_code: u32;
     stdout: |byte_buffer|::ByteBuffer;
     stderr: |byte_buffer|::ByteBuffer;
 }
 
 public data StreamToFileResult [linear] {
-    ok: bool;
-    timed_out: bool;
+    ok: bool8;
+    timed_out: bool8;
     exit_code: u32;
     bytes_written: u64;
     sha256_hex: [u8; 64];
@@ -42,8 +42,8 @@ public data StreamToFileResult [linear] {
 }
 
 data DrainStep {
-    ok: bool;
-    progressed: bool;
+    ok: bool8;
+    progressed: bool8;
     buffer: |byte_buffer|::ByteBuffer;
 }
 
@@ -216,7 +216,7 @@ public machine execute_process(
             stdout as out_pipe,
             stderr as err_pipe
         } = move child;
-        mutable stdin_open: bool = true;
+        mutable stdin_open: bool8 = true;
         match stdin_bytes.length == 0u64 {
             true -> {
                 _ = |cp|::ConsoleProcessService::close_writer(move in_pipe);
@@ -312,7 +312,7 @@ public machine execute_process(
             },
             |cp|::WaitPollOutcome::Running { child as live } -> {
                 let now: u64 = |time_host|::TimeHost::monotonic_ticks();
-                let expired: bool = max_ticks > 0u64 && (now < start_ticks || (now - start_ticks) >= max_ticks);
+                let expired: bool8 = max_ticks > 0u64 && (now < start_ticks || (now - start_ticks) >= max_ticks);
                 transition !out_ok || !err_ok || expired {
                     true -> {
                         _ = blocks? |cp|::ConsoleProcessService::terminate(move live);
@@ -351,7 +351,7 @@ public machine execute_process(
         err_pipe: |cp|::PipeReader,
         stdin_bytes: @[u8],
         stdin_offset: u64,
-        stdin_open: bool,
+        stdin_open: bool8,
         out_buf: |byte_buffer|::ByteBuffer,
         err_buf: |byte_buffer|::ByteBuffer,
         start_ticks: u64,
@@ -364,8 +364,8 @@ public machine execute_process(
         crashes? Trap
         crashes? Abort {
         mutable next_stdin_offset: u64 = stdin_offset;
-        mutable next_stdin_open: bool = stdin_open;
-        mutable wrote_progress: bool = false;
+        mutable next_stdin_open: bool8 = stdin_open;
+        mutable wrote_progress: bool8 = false;
         match next_stdin_open && next_stdin_offset < stdin_bytes.length {
             false -> {},
             true -> {
@@ -438,7 +438,7 @@ public machine execute_process(
             },
             |cp|::WaitPollOutcome::Running { child as live } -> {
                 let now: u64 = |time_host|::TimeHost::monotonic_ticks();
-                let expired: bool = max_ticks > 0u64 && (now < start_ticks || (now - start_ticks) >= max_ticks);
+                let expired: bool8 = max_ticks > 0u64 && (now < start_ticks || (now - start_ticks) >= max_ticks);
                 transition !out_ok || !err_ok || expired {
                     true -> {
                         _ = blocks? |cp|::ConsoleProcessService::terminate(move live);
@@ -723,7 +723,7 @@ public machine detect_host_kind(
     ) -> u8
         blocks?
         reaches |fs_auth|::FilesystemMetadataQuery {
-        let is_mac: bool = blocks? |fs|::Filesystem::exists("/System/Library/CoreServices/SystemVersion.plist" as + |paths|::Path);
+        let is_mac: bool8 = blocks? |fs|::Filesystem::exists("/System/Library/CoreServices/SystemVersion.plist" as + |paths|::Path);
         transition is_mac {
             true -> HOST_DARWIN_ARM64,
             false -> HOST_LINUX_X64
@@ -735,11 +735,11 @@ public machine make_executable_file(
     path: @[u8],
     bytes: @[u8],
     host_kind: u8
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    let wrote: bool = blocks? |byte_buffer|::write_file_exact(path, bytes);
+    let wrote: bool8 = blocks? |byte_buffer|::write_file_exact(path, bytes);
     transition wrote && |byte_obs|::no_nul(path) {
         false -> false,
         true ->
@@ -751,7 +751,7 @@ public machine make_executable_file(
 
     machine set_exec_perms(
         path: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(path)
         blocks?
         reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation {
@@ -767,7 +767,7 @@ public machine stamp_alpha_seed(
     tape_bytes: @[u8],
     output_path: @[u8],
     host_kind: u8
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -821,7 +821,7 @@ public machine stamp_alpha_seed(
         tape_bytes: @[u8],
         output_path: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         requires tape_bytes.length <= ALPHA_MAX_RAW_TAPE_SIZE
         blocks?
         terminates?
@@ -856,7 +856,7 @@ public machine stamp_alpha_seed(
                                         mutable img: |byte_buffer|::ByteBuffer = move loaded_seed;
                                         let img_len: u64 = img.length;
                                         let raw_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_buffer|::Placement, u8>(@mutable img.run);
-                                        let valid_len: bool = img_len == expected_size && img_len <= raw_slice.length && hole_off <= raw_slice.length
+                                        let valid_len: bool8 = img_len == expected_size && img_len <= raw_slice.length && hole_off <= raw_slice.length
                                             && 4u64 <= raw_slice.length - hole_off && (hole_off + 4u64) <= raw_slice.length && ALPHA_SEED_HOLE_SIZE <= raw_slice.length - hole_off
                                             && tape_bytes.length <= raw_slice.length - (hole_off + 4u64);
                                         match valid_len {
@@ -866,8 +866,8 @@ public machine stamp_alpha_seed(
                                             },
                                             true -> {
                                                 mutable actual_hex: [u8; 64];
-                                                let hashed: bool = |byte_buffer|::compute_sha256_hex(@raw_slice[0..img_len], @mutable actual_hex);
-                                                let eq: bool = hashed && |byte_buffer|::bytes_equal(@actual_hex[..], expected_hex);
+                                                let hashed: bool8 = |byte_buffer|::compute_sha256_hex(@raw_slice[0..img_len], @mutable actual_hex);
+                                                let eq: bool8 = hashed && |byte_buffer|::bytes_equal(@actual_hex[..], expected_hex);
                                                 match eq {
                                                     false -> {
                                                         |byte_buffer|::buffer_close(move img);
@@ -880,7 +880,7 @@ public machine stamp_alpha_seed(
                                                         raw_slice[hole_off + 2u64] = ((tape_len_u32 >> 16u32) & 255u32) as u8;
                                                         raw_slice[hole_off + 3u64] = ((tape_len_u32 >> 24u32) & 255u32) as u8;
                                                         |byte_buffer|::copy_bytes(raw_slice, hole_off + 4u64, tape_bytes);
-                                                        let wrote: bool = blocks? make_executable_file(output_path, @raw_slice[0..img_len], host_kind);
+                                                        let wrote: bool8 = blocks? make_executable_file(output_path, @raw_slice[0..img_len], host_kind);
                                                         |byte_buffer|::buffer_close(move img);
                                                         match wrote && (host_kind == HOST_DARWIN_ARM64 || host_kind == HOST_DARWIN_X64) {
                                                             true -> blocks? codesign_file(output_path),
@@ -900,7 +900,7 @@ public machine stamp_alpha_seed(
 
     machine codesign_file(
         output_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -908,7 +908,7 @@ public machine stamp_alpha_seed(
         crashes? Abort {
         let args: [@[u8]; 4] = ["-f", "-s", "-", output_path];
         let res: ProcessResult = blocks? execute_process("codesign", @args[..], "", 0u64);
-        let ok: bool = res.ok && res.exit_code == 0u32;
+        let ok: bool8 = res.ok && res.exit_code == 0u32;
         release_process_result(move res);
         ok
     }
@@ -922,7 +922,7 @@ public machine build_delta_native(
     profile: u32,
     output_path: @[u8],
     host_kind: u8
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -942,7 +942,7 @@ public machine build_delta_native(
                     let no_args: [@[u8]; 0] = [];
                     let gamma_res: ProcessResult = blocks? execute_process(delta_compiler, @no_args[..], @req_raw[0..req_len], 0u64);
                     |byte_buffer|::buffer_close(move ready_req);
-                    let gamma_ok: bool = gamma_res.ok && gamma_res.exit_code == 0u32 && gamma_res.stderr.length == 0u64;
+                    let gamma_ok: bool8 = gamma_res.ok && gamma_res.exit_code == 0u32 && gamma_res.stderr.length == 0u64;
                     match gamma_ok {
                         false -> {
                             release_process_result(move gamma_res);
@@ -961,7 +961,7 @@ public machine build_delta_native(
                             let g_len: u64 = |byte_buffer|::min_u64(gamma_out.length, g_raw.length);
                             let bin_res: ProcessResult = blocks? execute_process(gamma_compiler, @no_args[..], @g_raw[0..g_len], 0u64);
                             |byte_buffer|::buffer_close(move gamma_out);
-                            let bin_ok: bool = bin_res.ok && bin_res.exit_code == 0u32 && bin_res.stderr.length == 0u64;
+                            let bin_ok: bool8 = bin_res.ok && bin_res.exit_code == 0u32 && bin_res.stderr.length == 0u64;
                             match bin_ok {
                                 false -> {
                                     release_process_result(move bin_res);
@@ -978,7 +978,7 @@ public machine build_delta_native(
                                     |byte_buffer|::buffer_close(move bin_err);
                                     let b_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@bin_out.run);
                                     let b_len: u64 = |byte_buffer|::min_u64(bin_out.length, b_raw.length);
-                                    let wrote: bool = blocks? make_executable_file(output_path, @b_raw[0..b_len], host_kind);
+                                    let wrote: bool8 = blocks? make_executable_file(output_path, @b_raw[0..b_len], host_kind);
                                     |byte_buffer|::buffer_close(move bin_out);
                                     wrote
                                 }
@@ -1068,7 +1068,7 @@ public machine gamma_backend_source(
 
     machine maybe_prepend_nl(
         output: |byte_buffer|::ByteBuffer,
-        prepend_nl: bool
+        prepend_nl: bool8
     ) -> |byte_buffer|::BufferGrowOutcome
         reaches |vm|::OsPageMemory
         crashes? Trap
@@ -1082,7 +1082,7 @@ public machine gamma_backend_source(
     machine append_repo_file(
         repo_root: @[u8],
         rel_path: @[u8],
-        prepend_nl: bool,
+        prepend_nl: bool8,
         output: |byte_buffer|::ByteBuffer
     ) -> |byte_buffer|::BufferGrowOutcome
         blocks?
@@ -1143,7 +1143,7 @@ public machine gamma_backend_source(
 
 public machine remove_file_path(
     path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemNamespaceMutation {
     transition |byte_obs|::no_nul(path) {
@@ -1158,7 +1158,7 @@ public machine remove_file_path(
 
 public machine remove_dir_path(
     path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemNamespaceMutation {
     transition |byte_obs|::no_nul(path) {
@@ -1173,7 +1173,7 @@ public machine remove_dir_path(
 
 public machine remove_dir_recursive(
     path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
@@ -1197,12 +1197,12 @@ public machine publisher_source(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    let base_ok: bool = |byte_buffer|::bytes_count(gamma_source, "(def e_output_base () Int 536870912)") == 1u64 && |byte_buffer|::bytes_count(
+    let base_ok: bool8 = |byte_buffer|::bytes_count(gamma_source, "(def e_output_base () Int 536870912)") == 1u64 && |byte_buffer|::bytes_count(
         gamma_source,
         "(def e_pair_heap_base () Int 805306368)"
     ) == 1u64;
     let default_cap: @[u8] = "(def e_output_capacity () Int 134217728)";
-    let cap_ok: bool = |byte_buffer|::bytes_count(gamma_source, default_cap) == 1u64;
+    let cap_ok: bool8 = |byte_buffer|::bytes_count(gamma_source, default_cap) == 1u64;
     transition base_ok && cap_ok {
         false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         true ->
@@ -1360,7 +1360,7 @@ public machine build_gamma_artifact(
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as gamma_path } -> {
                         let gp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@gamma_path.run);
                         let gp_len: u64 = |byte_buffer|::min_u64(gamma_path.length, gp_raw.length);
-                        let wrote_g: bool = blocks? |byte_buffer|::write_file_exact(@gp_raw[0..gp_len], gamma_source);
+                        let wrote_g: bool8 = blocks? |byte_buffer|::write_file_exact(@gp_raw[0..gp_len], gamma_source);
                         |byte_buffer|::buffer_close(move gamma_path);
                         match wrote_g {
                             false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_out },
@@ -1398,14 +1398,14 @@ public machine build_gamma_artifact(
         let bin_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@bin_buf.run);
         let bin_len: u64 = |byte_buffer|::min_u64(bin_buf.length, bin_raw.length);
         let bin_slice: @[u8] = @bin_raw[0..bin_len];
-        let valid_native: bool = proc_ok && code == 0u32 && is_native_binary_header(host_kind, bin_slice);
+        let valid_native: bool8 = proc_ok && code == 0u32 && is_native_binary_header(host_kind, bin_slice);
         transition valid_native {
             false -> {
                 |byte_buffer|::buffer_close(move bin_buf);
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_out }
             },
             true -> {
-                let wrote_exe: bool = blocks? write_artifact_executable(directory, artifact_name, bin_slice, host_kind);
+                let wrote_exe: bool8 = blocks? write_artifact_executable(directory, artifact_name, bin_slice, host_kind);
                 match wrote_exe {
                     false -> {
                         |byte_buffer|::buffer_close(move bin_buf);
@@ -1424,7 +1424,7 @@ public machine build_gamma_artifact(
     machine is_native_binary_header(
         host_kind: u8,
         binary_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition host_kind == HOST_WINDOWS_X64 {
             true -> binary_bytes.length >= 96u64 && binary_bytes[0] == 77u8 && binary_bytes[1] == 90u8,
@@ -1443,7 +1443,7 @@ public machine build_gamma_artifact(
         artifact_name: @[u8],
         binary_bytes: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1460,7 +1460,7 @@ public machine build_gamma_artifact(
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as ready_path } -> {
                         let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready_path.run);
                         let p_len: u64 = |byte_buffer|::min_u64(ready_path.length, p_raw.length);
-                        let ok: bool = blocks? make_executable_file(@p_raw[0..p_len], binary_bytes, host_kind);
+                        let ok: bool8 = blocks? make_executable_file(@p_raw[0..p_len], binary_bytes, host_kind);
                         |byte_buffer|::buffer_close(move ready_path);
                         ok
                     }
@@ -1523,7 +1523,7 @@ public machine make_temp_dir(
                                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as ready_path } -> {
                                                     let path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready_path.run);
                                                     let path_length: u64 = |byte_buffer|::min_u64(ready_path.length, path_raw.length);
-                                                    let created: bool = blocks? create_dir_checked(@path_raw[0..path_length]);
+                                                    let created: bool8 = blocks? create_dir_checked(@path_raw[0..path_length]);
                                                     transition created {
                                                         true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move ready_path },
                                                         false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move ready_path }
@@ -1542,7 +1542,7 @@ public machine make_temp_dir(
 
     machine create_dir_checked(
         dir_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         transition |byte_obs|::no_nul(dir_path) {

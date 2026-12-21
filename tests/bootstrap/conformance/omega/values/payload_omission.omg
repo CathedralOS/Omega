@@ -8,15 +8,15 @@ machine pair(value: u8) -> Mode {
     built
 }
 
-machine matches(subject: Mode, expected: u8) -> bool {
+machine matches(subject: Mode, expected: u8) -> bool8 {
     transition subject {
         Mode::Pair { value as actual, unused } -> fields(actual, unused, expected),
         Mode::Empty -> empty()
     }
-    machine fields(value: u8, zero: u8, expected: u8) -> bool {
+    machine fields(value: u8, zero: u8, expected: u8) -> bool8 {
         value == expected && zero == 0
     }
-    machine empty() -> bool { false }
+    machine empty() -> bool8 { false }
 }
 
 machine main() -> u8 {

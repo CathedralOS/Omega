@@ -1,14 +1,14 @@
-machine even(value: u32) -> bool {
+machine even(value: u32) -> bool8 {
     let odd: u32 = value & 1u32;
     odd == 0u32
 }
 
-machine validate(value: u32, expected: bool) terminates? crashes? Trap {
+machine validate(value: u32, expected: bool8) terminates? crashes? Trap {
     transition value {
         0 -> done(),
         _ -> next(value, expected)
     }
-    machine next(value: u32, expected: bool) terminates? crashes? Trap
+    machine next(value: u32, expected: bool8) terminates? crashes? Trap
     requires value > 0u32
     {
         transition even(value) == expected {
@@ -16,7 +16,7 @@ machine validate(value: u32, expected: bool) terminates? crashes? Trap {
             _ -> fail()
         }
     }
-    machine recur(value: u32, expected: bool) terminates? crashes? Trap
+    machine recur(value: u32, expected: bool8) terminates? crashes? Trap
     requires value > 0u32
     {
         transition { _ -> validate(value - 1u32, !expected) }

@@ -24,11 +24,11 @@ machine copy_sum(arg: @[u8], base: u64) -> u64
 requires base <= 512, arg.length <= 512 - base {
     finish_sum(base, arg.length)
 }
-machine check_sep(path: @[u8], plen: u64) -> bool
+machine check_sep(path: @[u8], plen: u64) -> bool8
 requires plen <= path.length {
     transition plen == path.length { true -> true, _ -> (path[plen] == 47) }
 }
-machine check_pref(path: @[u8], pref: @[u8]) -> bool
+machine check_pref(path: @[u8], pref: @[u8]) -> bool8
 requires pref.length <= path.length {
     check_sep(path, pref.length)
 }
@@ -50,7 +50,7 @@ machine main() -> u8 {
     let cnt: u64 = fill_rev(@mutable tmp, 1234, 0);
     let c2: u64 = count_ok(cnt);
     let s: u64 = copy_sum("abc", 10);
-    let ok: bool = check_pref("foo/bar", "foo");
+    let ok: bool8 = check_pref("foo/bar", "foo");
     let h: u8 = hx(10);
     let ch: u8 = chain_sub("abcdef", 4, 2);
     transition c2 == 4 && s == 13 && ok && h == 97 && ch == 1 { true -> 42, _ -> 1 }

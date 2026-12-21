@@ -1,7 +1,7 @@
 
 data TableState {
     entry_count: u64;
-    promoted: bool;
+    promoted: bool8;
 }
 
 machine bad_probe(

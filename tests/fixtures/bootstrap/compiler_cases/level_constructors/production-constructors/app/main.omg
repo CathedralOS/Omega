@@ -6,7 +6,7 @@ machine main()->u8 {
     let second:u16=|levels|::level_param(@mutable arena,3);
     let cached_const:u16=|levels|::level_const(@mutable arena,3);
     let cached_param:u16=|levels|::level_param(@mutable arena,3);
-    let cached:bool=first==cached_const && second==cached_param && first!=second
+    let cached:bool8=first==cached_const && second==cached_param && first!=second
         && arena.count==2u16 && arena.dirty;
     |levels|::level_arena_reset(@mutable arena);
     match cached && arena.count==0u16 && !arena.dirty && arena.param_has[3]==0

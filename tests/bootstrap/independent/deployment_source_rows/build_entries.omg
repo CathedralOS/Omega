@@ -8,7 +8,7 @@ public data PathRow { owner: u32; lo: u32; hi: u32; kind: u32; }
 public data Entries {
     paths: [PathRow; 2048];
     selected: [u32; 2048];
-    local: [bool; 2048];
+    local: [bool8; 2048];
     core: u32;
     cores: u32;
 }
@@ -77,9 +77,9 @@ machine next_byte(entries: @Entries, count: u32, index: u32, cursor: u32, earlie
     }
 }
 
-machine matches_byte(expected: @[u8], index: u32, value: u8) -> bool {
+machine matches_byte(expected: @[u8], index: u32, value: u8) -> bool8 {
     transition (index as u64) < expected.length { true -> at(expected, index, value), _ -> false }
-    machine at(expected: @[u8], index: u32, value: u8) -> bool
+    machine at(expected: @[u8], index: u32, value: u8) -> bool8
     requires (index as u64) < expected.length { expected[index as u64] == value }
 }
 
@@ -95,7 +95,7 @@ machine compare(entries: @mutable Entries, count: u32, index: u32, offset: u32, 
         let kind: u32 = entries.paths[index].kind;
         match kind != 0u32 && lo <= offset && offset < hi {
             true -> {
-                let same: bool = match kind {
+                let same: bool8 = match kind {
                     1u32 -> matches_byte("build.omg", offset - lo, value),
                     _ -> matches_byte("defaults/build.omg", offset - lo, value)
                 };
@@ -158,8 +158,8 @@ reaches |process|::StandardError + |process_exit|::ProcessExit {
     machine selected(entries: @Entries, packages: u32, index: u32, file: u32)
     requires index < 2048u32, file < 2048u32 terminates? {
         let row: @PathRow = @entries.paths[file];
-        let own: bool = row.kind == 1u32 && row.owner == index;
-        let fallback: bool = row.kind == 2u32 && entries.cores == 1u32 && row.owner == entries.core && !entries.local[index];
+        let own: bool8 = row.kind == 1u32 && row.owner == index;
+        let fallback: bool8 = row.kind == 2u32 && entries.cores == 1u32 && row.owner == entries.core && !entries.local[index];
         transition own || fallback { true -> check(entries, packages, index + 1u32), _ -> bad() }
     }
     machine bad() { |stream|::reject("invalid selected Build file") }

@@ -10,7 +10,7 @@ public trait ProductWireTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     reaches none
     crashes? Trap {

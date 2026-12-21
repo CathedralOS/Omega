@@ -26,9 +26,9 @@ use {system}/virtual_memory/virtual_memory.omg;
 // Native CLI for progressive closure & probe-ladder verification over hosted
 // builds (`closure_probe.py` replacement).
 data ProbeOptions [linear] {
-    valid: bool;
-    show_help: bool;
-    check_ladder: bool;
+    valid: bool8;
+    show_help: bool8;
+    check_ladder: bool8;
     seconds: u64;
     repo_root: |buffer_lib|::ByteBuffer;
     target_package: |buffer_lib|::ByteBuffer;
@@ -114,7 +114,7 @@ machine append_nul_item(
 machine nul_list_contains(
     nul_bytes: @[u8],
     needle: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition nul_bytes.length == 0u64 {
         true -> true,
@@ -125,7 +125,7 @@ machine nul_list_contains(
         nul_bytes: @[u8],
         needle: @[u8],
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires cursor <= nul_bytes.length
         reaches none
         terminates by nul_bytes.length - cursor {
@@ -252,9 +252,9 @@ machine main()
             },
             true -> {
                 let flag: @[u8] = @flag_storage[0..flag_len];
-                let is_long_help: bool = |buffer_lib|::bytes_equal(flag, "--help");
-                let is_short_help: bool = |buffer_lib|::bytes_equal(flag, "-h");
-                let is_check_only: bool = |buffer_lib|::bytes_equal(flag, "--check-only");
+                let is_long_help: bool8 = |buffer_lib|::bytes_equal(flag, "--help");
+                let is_short_help: bool8 = |buffer_lib|::bytes_equal(flag, "-h");
+                let is_check_only: bool8 = |buffer_lib|::bytes_equal(flag, "--check-only");
                 transition is_long_help || is_short_help {
                     true -> {
                         |buffer_lib|::buffer_close(move flag_buffer);
@@ -267,7 +267,7 @@ machine main()
                                 parse_loop(table, arg_count, index + 1u64, move options)
                             },
                             false -> {
-                                let has_value: bool = index + 1u64 < arg_count;
+                                let has_value: bool8 = index + 1u64 < arg_count;
                                 transition has_value {
                                     false -> {
                                         |buffer_lib|::buffer_close(move flag_buffer);
@@ -575,7 +575,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let ladder_ok: bool = check_ladder_rungs(0u64);
+        let ladder_ok: bool8 = check_ladder_rungs(0u64);
         transition ladder_ok {
             false -> {
                 close_options(move options);
@@ -588,7 +588,7 @@ machine main()
 
     machine check_ladder_rungs(
         rung_index: u64
-    ) -> bool
+    ) -> bool8
         requires rung_index <= |probe_ladder|::LADDER_RUNG_COUNT
         reaches none
         terminates by |probe_ladder|::LADDER_RUNG_COUNT - rung_index {
@@ -747,7 +747,7 @@ machine main()
         imp_slice: @[u8],
         selected_packages_nul: @[u8],
         rung_index: u64,
-        checked_any: bool
+        checked_any: bool8
     ) -> i32
         requires rung_index <= |probe_ladder|::LADDER_RUNG_COUNT
         blocks?
@@ -764,7 +764,7 @@ machine main()
             false -> {
                 let rung_name: @[u8] = |probe_ladder|::ladder_package_name(rung_index);
                 let rung_basename: @[u8] = |probe_ladder|::ladder_package_basename(rung_index);
-                let included: bool = nul_list_contains(selected_packages_nul, rung_name) || nul_list_contains(selected_packages_nul, rung_basename);
+                let included: bool8 = nul_list_contains(selected_packages_nul, rung_name) || nul_list_contains(selected_packages_nul, rung_basename);
                 transition included {
                     false -> blocks? check_selected_rungs(root_slice, active_graph, imp_slice, selected_packages_nul, rung_index + 1u64, checked_any),
                     true ->
@@ -907,7 +907,7 @@ machine main()
             false -> {
                 let rung_name: @[u8] = |probe_ladder|::ladder_package_name(rung_index);
                 let rung_basename: @[u8] = |probe_ladder|::ladder_package_basename(rung_index);
-                let included: bool = nul_list_contains(selected_packages_nul, rung_name) || nul_list_contains(selected_packages_nul, rung_basename);
+                let included: bool8 = nul_list_contains(selected_packages_nul, rung_name) || nul_list_contains(selected_packages_nul, rung_basename);
                 transition included {
                     false ->
                         blocks? sweep_rungs(
@@ -1052,7 +1052,7 @@ machine main()
             3u64 ->
                 append_grow_slice(
                     move header_5,
-                    "mutable ids: [u64; 2] = [1u64, 2u64];\n    mutable selected: [bool; 1] = [false];\n    mutable scratch: [u64; 1];\n    match |subject|::validate_body_decl_contract_disjointness(\n        @ids[0..1], @selected[0..1], @ids[1..2], @mutable scratch[0..1]) == 0u32"
+                    "mutable ids: [u64; 2] = [1u64, 2u64];\n    mutable selected: [bool8; 1] = [false];\n    mutable scratch: [u64; 1];\n    match |subject|::validate_body_decl_contract_disjointness(\n        @ids[0..1], @selected[0..1], @ids[1..2], @mutable scratch[0..1]) == 0u32"
                 ),
             4u64 -> append_grow_slice(move header_5, "match |subject|::operation_admitted_here(2u8) && !|subject|::operation_admitted_here(4u8)"),
             5u64 -> append_grow_slice(move header_5, "match |subject|::issuer_is_valid(|subject|::binder())"),
@@ -1114,7 +1114,7 @@ machine main()
         crashes? Abort {
         let step_1: |buffer_lib|::BufferGrowOutcome = append_grow_slice(
             move outcome,
-            "mutable out: [u8; 31];\n    out[0] = 77u8;\n    let invalid: |encoding|::Outcome = |encoding|::encode_entry_stub(10u64, @mutable out[..]);\n    let short: |encoding|::Outcome = |encoding|::encode_entry_stub(513u64, @mutable out[..30]);\n    let untouched: bool = out[0] == 77u8;\n    out[29] = 77u8;\n    out[30] = 77u8;\n    let ready: bool = match |encoding|::encode_entry_stub(513u64, @mutable out[..]) {\n        |encoding|::Outcome::Ready { length } -> length == 31u64,\n        _ -> false\n    };\n    match |subject|::RET == 20u8 && invalid in |encoding|::Outcome::Unsupported &&\n        short in |encoding|::Outcome::BufferTooSmall && untouched &&\n"
+            "mutable out: [u8; 31];\n    out[0] = 77u8;\n    let invalid: |encoding|::Outcome = |encoding|::encode_entry_stub(10u64, @mutable out[..]);\n    let short: |encoding|::Outcome = |encoding|::encode_entry_stub(513u64, @mutable out[..30]);\n    let untouched: bool8 = out[0] == 77u8;\n    out[29] = 77u8;\n    out[30] = 77u8;\n    let ready: bool8 = match |encoding|::encode_entry_stub(513u64, @mutable out[..]) {\n        |encoding|::Outcome::Ready { length } -> length == 31u64,\n        _ -> false\n    };\n    match |subject|::RET == 20u8 && invalid in |encoding|::Outcome::Unsupported &&\n        short in |encoding|::Outcome::BufferTooSmall && untouched &&\n"
         );
         append_grow_slice(
             move step_1,
@@ -1290,7 +1290,7 @@ machine main()
                     let header_step_commit_c: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move header_step_commit_b, flipped_byte);
                     let header_step_commit_d: |buffer_lib|::BufferGrowOutcome = append_grow_slice(
                         move header_step_commit_c,
-                        "u8;\n    let mismatch: bool = match |subject|::check_commitment(@request[..], valid) {\n        |subject|::Binding::Mismatch { offset } -> offset == "
+                        "u8;\n    let mismatch: bool8 = match |subject|::check_commitment(@request[..], valid) {\n        |subject|::Binding::Mismatch { offset } -> offset == "
                     );
                     let header_step_commit_e: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move header_step_commit_d, last_offset);
                     let header_step_commit_f: |buffer_lib|::BufferGrowOutcome = append_grow_slice(
@@ -1404,7 +1404,7 @@ machine main()
         crashes? Trap
         crashes? Abort {
         let subj_name: @[u8] = |probe_ladder|::ladder_package_name(rung_index);
-        let include_core: bool = rung_index == 1u64 || rung_index >= 5u64;
+        let include_core: bool8 = rung_index == 1u64 || rung_index >= 5u64;
         match blocks? rung_driver_source(root_slice, rung_index, open_text("")) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_drv } -> {
                 |buffer_lib|::buffer_close(move kept_drv);
@@ -1505,7 +1505,7 @@ machine main()
         crashes? Abort {
         let output_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_res.stdout_buffer.run);
         let out_len: u64 = run_res.stdout_buffer.length;
-        let has_valid_out: bool = run_res.ok && run_res.exited && run_res.exit_code == 0u32 && out_len <= output_backing.length;
+        let has_valid_out: bool8 = run_res.ok && run_res.exited && run_res.exit_code == 0u32 && out_len <= output_backing.length;
         let dec: |wire_v2|::EpsilonOutcome = match has_valid_out {
             true -> |wire_v2|::decode_epsilon_observation(@output_backing[0..out_len]),
             false ->
@@ -1519,8 +1519,8 @@ machine main()
                     tape_end: 0u64
                 }
         };
-        let compiled_ok: bool = has_valid_out && dec.has_header && dec.frame_ok && dec.exit_code == 0i32 && dec.tape_end > dec.tape_start && dec.tape_end <= out_len;
-        let has_blocker_offset: bool = has_valid_out && (dec.has_source_offset || (dec.exit_code == 3i32 && out_len == 5u64));
+        let compiled_ok: bool8 = has_valid_out && dec.has_header && dec.frame_ok && dec.exit_code == 0i32 && dec.tape_end > dec.tape_start && dec.tape_end <= out_len;
+        let has_blocker_offset: bool8 = has_valid_out && (dec.has_source_offset || (dec.exit_code == 3i32 && out_len == 5u64));
         let alpha_outcome: |buffer_lib|::ByteBuffer = match compiled_ok {
             false -> open_text("-"),
             true -> {
@@ -1576,7 +1576,7 @@ machine main()
         byte_count: u64,
         compile_buffer: @|buffer_lib|::ByteBuffer,
         alpha_buffer: @|buffer_lib|::ByteBuffer,
-        has_offset: bool,
+        has_offset: bool8,
         offset_value: u64,
         sources_buffer: @|buffer_lib|::ByteBuffer
     )
@@ -1652,8 +1652,8 @@ machine main()
 
     machine format_compile_label(
         run_res: @|process_lib|::ProcessRunResult,
-        has_valid_out: bool,
-        compiled_ok: bool,
+        has_valid_out: bool8,
+        compiled_ok: bool8,
         dec: @|wire_v2|::EpsilonOutcome
     ) -> |buffer_lib|::ByteBuffer
         reaches |virtual_memory|::OsPageMemory
@@ -1703,7 +1703,7 @@ machine main()
         mutable active: |buffer_lib|::ByteBuffer = move histogram;
         let entry_count: u64 = active.length / 16u64;
         let storage: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable active.run);
-        let found: bool = match active.length <= storage.length {
+        let found: bool8 = match active.length <= storage.length {
             true -> increment_existing(storage, active.length, offset_value, 0u64, entry_count),
             false -> false
         };
@@ -1726,7 +1726,7 @@ machine main()
             offset_value: u64,
             entry_index: u64,
             entry_count: u64
-        ) -> bool
+        ) -> bool8
             requires entry_index <= entry_count
             reaches none
             terminates by entry_count - entry_index {
@@ -1824,7 +1824,7 @@ machine main()
                             let path_end: u64 = |buffer_lib|::read_u32_le(pkt_slice, row_offset + 16u64) as u64;
                             let abs_path_start: u64 = view.arena_offset +| path_start;
                             let abs_path_end: u64 = view.arena_offset +| path_end;
-                            let hit: bool = body_start <= rel_offset && rel_offset <= body_end && path_start < path_end && abs_path_start <= abs_path_end
+                            let hit: bool8 = body_start <= rel_offset && rel_offset <= body_end && path_start < path_end && abs_path_start <= abs_path_end
                                 && abs_path_end <= pkt_slice.length;
                             let next_output: |buffer_lib|::ByteBuffer = match hit {
                                 false -> move output,
@@ -1946,7 +1946,7 @@ machine main()
         byte_count: u64,
         compile_label: @[u8],
         alpha_label: @[u8],
-        has_offset: bool,
+        has_offset: bool8,
         offset_value: u64,
         sources_slice: @[u8]
     )

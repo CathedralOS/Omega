@@ -32,7 +32,7 @@ machine copy_tail(src: @[u64], dst: @mutable [u64], idx: u64)
     }
 }
 
-machine write_guarded_neg(page: @mutable [u64], used: u32, items: @[u64]) -> bool
+machine write_guarded_neg(page: @mutable [u64], used: u32, items: @[u64]) -> bool8
     requires (used as u64) <= page.length
 {
     transition {
@@ -44,7 +44,7 @@ machine write_guarded_neg(page: @mutable [u64], used: u32, items: @[u64]) -> boo
     }
 }
 
-machine write_guarded_local(page: @mutable [u64], prefix: u64, items: @[u64]) -> bool
+machine write_guarded_local(page: @mutable [u64], prefix: u64, items: @[u64]) -> bool8
     requires prefix <= page.length
 {
     let available: u64 = page.length - prefix;
@@ -63,8 +63,8 @@ public machine main() -> u8 {
     let src: [u64; 2] = [20u64, 22u64];
     mutable p1: [u64; 5];
     mutable p2: [u64; 5];
-    let ok1: bool = write_guarded_neg(@mutable p1[..], 2u32, @src[..]);
-    let ok2: bool = write_guarded_local(@mutable p2[..], 3u64, @src[..]);
+    let ok1: bool8 = write_guarded_neg(@mutable p1[..], 2u32, @src[..]);
+    let ok2: bool8 = write_guarded_local(@mutable p2[..], 3u64, @src[..]);
     transition c1 == 32u32 && c2 == 10u32 && ok1 && ok2 && p1[2u64] == 20u64 && p1[3u64] == 22u64 && p2[3u64] == 20u64 && p2[4u64] == 22u64 {
         true -> 42u8,
         _ -> 1u8

@@ -1,1 +1,1 @@
-machine main()->u8 {transition {_-> {let n:bool=false;n}}}
+machine main()->u8 {transition {_-> {let n:bool8=false;n}}}

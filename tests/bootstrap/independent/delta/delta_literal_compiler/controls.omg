@@ -14,7 +14,7 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine release_if_failed(
     outcome: |bytes_mod|::BufferGrowOutcome
-) -> bool
+) -> bool8
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
@@ -133,7 +133,7 @@ machine execute_expect(
     stdin_bytes: @[u8],
     expected_status: u32,
     expected_stdout: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -143,7 +143,7 @@ machine execute_expect(
     let res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(executable, @no_args[..], stdin_bytes, 30000u64);
     let out_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@res.stdout.run);
     let out_len: u64 = |bytes_mod|::min_u64(res.stdout.length, out_raw.length);
-    let ok: bool = res.ok && !res.timed_out && res.exit_code == expected_status && res.stderr.length == 0u64 && |bytes_mod|::bytes_equal(
+    let ok: bool8 = res.ok && !res.timed_out && res.exit_code == expected_status && res.stderr.length == 0u64 && |bytes_mod|::bytes_equal(
         @out_raw[0..out_len],
         expected_stdout
     );
@@ -156,7 +156,7 @@ machine observe_alpha_expect(
     stdin_bytes: @[u8],
     expected_status: u32,
     expected_stdout: @[u8]
-) -> bool
+) -> bool8
     terminates?
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -164,7 +164,7 @@ machine observe_alpha_expect(
     let obs: |alpha_mod|::AlphaObserveOutcome = |alpha_mod|::observe_alpha_tape(tape, stdin_bytes);
     let out_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@obs.stdout.run);
     let out_len: u64 = |bytes_mod|::min_u64(obs.stdout.length, out_raw.length);
-    let ok: bool = obs.ok && obs.exit_code == expected_status && |bytes_mod|::bytes_equal(@out_raw[0..out_len], expected_stdout);
+    let ok: bool8 = obs.ok && obs.exit_code == expected_status && |bytes_mod|::bytes_equal(@out_raw[0..out_len], expected_stdout);
     |alpha_mod|::release_alpha_outcome(move obs);
     ok
 }
@@ -205,7 +205,7 @@ machine compile_delta_source(
                         stderr as err_buf
                     } = move res;
                     |bytes_mod|::buffer_close(move err_buf);
-                    let ok: bool = proc_ok && !did_timeout && status == 0u32 && out_buf.length > 0u64;
+                    let ok: bool8 = proc_ok && !did_timeout && status == 0u32 && out_buf.length > 0u64;
                     let out_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@out_buf.run);
                     let out_len: u64 = |bytes_mod|::min_u64(out_buf.length, out_raw.length);
                     match ok {
@@ -409,7 +409,7 @@ machine run_word_spelling_controls(
         lowered: @[u8],
         groups: @[@[u8]],
         group_index: u64
-    ) -> bool
+    ) -> bool8
         requires group_index <= groups.length
         terminates by groups.length - group_index
         reaches |vm|::OsPageMemory
@@ -419,7 +419,7 @@ machine run_word_spelling_controls(
             true -> true,
             false -> {
                 let group: @[u8] = groups[group_index];
-                let ok_one: bool = match |bytes_mod|::buffer_open(64u64) {
+                let ok_one: bool8 = match |bytes_mod|::buffer_open(64u64) {
                     |bytes_mod|::BufferOpenOutcome::Failed -> false,
                     |bytes_mod|::BufferOpenOutcome::Ok { buffer as call_init } ->
                         match build_expected_call(group, group_index, move call_init) {
@@ -430,7 +430,7 @@ machine run_word_spelling_controls(
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as call_buf } -> {
                                 let c_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@call_buf.run);
                                 let c_len: u64 = |bytes_mod|::min_u64(call_buf.length, c_raw.length);
-                                let found: bool = match |bytes_mod|::bytes_find_from(lowered, @c_raw[0..c_len], 0u64) {
+                                let found: bool8 = match |bytes_mod|::bytes_find_from(lowered, @c_raw[0..c_len], 0u64) {
                                     |bytes_mod|::FindOutcome::Found { offset as _ } -> true,
                                     |bytes_mod|::FindOutcome::Missing -> false
                                 };
@@ -574,7 +574,7 @@ machine run_word_spelling_controls(
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as elf_buf } -> {
                         |bytes_mod|::buffer_close(move elf_buf);
-                        let checked_ok: bool = blocks? run_spelling_payload(output_dir, decoded);
+                        let checked_ok: bool8 = blocks? run_spelling_payload(output_dir, decoded);
                         match checked_ok {
                             false -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move json_out },
                             true -> format_spellings_json(decoded.length, lowered, move json_out)
@@ -587,7 +587,7 @@ machine run_word_spelling_controls(
     machine run_spelling_payload(
         output_dir: @[u8],
         decoded: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -602,7 +602,7 @@ machine run_word_spelling_controls(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as exe_path } -> {
-                        let verified: bool = match |bytes_mod|::buffer_open(256u64) {
+                        let verified: bool8 = match |bytes_mod|::buffer_open(256u64) {
                             |bytes_mod|::BufferOpenOutcome::Failed -> false,
                             |bytes_mod|::BufferOpenOutcome::Ok { buffer as sealed_init } ->
                                 match build_byte_range_256(move sealed_init) {
@@ -611,7 +611,7 @@ machine run_word_spelling_controls(
                                         false
                                     },
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as sealed_buf } -> {
-                                        let exp_ok: bool = match |bytes_mod|::buffer_open(decoded.length +| 256u64) {
+                                        let exp_ok: bool8 = match |bytes_mod|::buffer_open(decoded.length +| 256u64) {
                                             |bytes_mod|::BufferOpenOutcome::Failed -> false,
                                             |bytes_mod|::BufferOpenOutcome::Ok { buffer as exp_init } ->
                                                 match |bytes_mod|::buffer_push_slice(move exp_init, decoded) {
@@ -633,7 +633,7 @@ machine run_word_spelling_controls(
                                                                 let p_len: u64 = |bytes_mod|::min_u64(exe_path.length, p_raw.length);
                                                                 let x_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@exp_buf.run);
                                                                 let x_len: u64 = |bytes_mod|::min_u64(exp_buf.length, x_raw.length);
-                                                                let ok: bool = blocks? execute_expect(@p_raw[0..p_len], sealed, 0u32, @x_raw[0..x_len]);
+                                                                let ok: bool8 = blocks? execute_expect(@p_raw[0..p_len], sealed, 0u32, @x_raw[0..x_len]);
                                                                 |bytes_mod|::buffer_close(move exp_buf);
                                                                 ok
                                                             }
@@ -689,7 +689,7 @@ machine run_rope_controls(
     packed_support: @[u8],
     host_kind: u8,
     tape_hex_out: @mutable [u8; 64]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -705,7 +705,7 @@ machine run_rope_controls(
                     false
                 },
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as low_buf } -> {
-                    let ok: bool = blocks? build_and_verify_rope(repo_root, output_dir, gamma_exe, alpha_producer, @low_buf, host_kind, tape_hex_out);
+                    let ok: bool8 = blocks? build_and_verify_rope(repo_root, output_dir, gamma_exe, alpha_producer, @low_buf, host_kind, tape_hex_out);
                     |bytes_mod|::buffer_close(move low_buf);
                     match ok {
                         false -> false,
@@ -723,7 +723,7 @@ machine run_rope_controls(
         low_buf: @|bytes_mod|::ByteBuffer,
         host_kind: u8,
         tape_hex_out: @mutable [u8; 64]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -747,7 +747,7 @@ machine run_rope_controls(
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as wide_g_buf } -> {
                                 let wg_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@wide_g_buf.run);
                                 let wg_len: u64 = |bytes_mod|::min_u64(wide_g_buf.length, wg_raw.length);
-                                let built: bool = blocks? build_rope_executables(output_dir, gamma_exe, lowered, @wg_raw[0..wg_len], host_kind);
+                                let built: bool8 = blocks? build_rope_executables(output_dir, gamma_exe, lowered, @wg_raw[0..wg_len], host_kind);
                                 |bytes_mod|::buffer_close(move wide_g_buf);
                                 match built {
                                     false -> false,
@@ -765,7 +765,7 @@ machine run_rope_controls(
         lowered: @[u8],
         wide_gamma: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -774,7 +774,7 @@ machine run_rope_controls(
         match |bytes_mod|::buffer_open(4096u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as e1_init } -> {
-                let b1: bool = release_if_failed(blocks? |process_mod|::build_gamma_artifact(output_dir, gamma_exe, lowered, "rope", host_kind, move e1_init));
+                let b1: bool8 = release_if_failed(blocks? |process_mod|::build_gamma_artifact(output_dir, gamma_exe, lowered, "rope", host_kind, move e1_init));
                 match b1 {
                     false -> false,
                     true ->
@@ -800,7 +800,7 @@ machine run_rope_controls(
         alpha_producer: @[u8],
         lowered: @[u8],
         tape_hex_out: @mutable [u8; 64]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -825,8 +825,8 @@ machine run_rope_controls(
                 let t_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@tape_buf.run);
                 let t_len: u64 = |bytes_mod|::min_u64(tape_buf.length, t_raw.length);
                 let tape: @[u8] = @t_raw[0..t_len];
-                let hashed: bool = |bytes_mod|::compute_sha256_hex(tape, tape_hex_out);
-                let passed: bool = match hashed {
+                let hashed: bool8 = |bytes_mod|::compute_sha256_hex(tape, tape_hex_out);
+                let passed: bool8 = match hashed {
                     false -> false,
                     true -> blocks? test_all_rope_payloads(output_dir, tape)
                 };
@@ -839,7 +839,7 @@ machine run_rope_controls(
     machine test_all_rope_payloads(
         output_dir: @[u8],
         tape: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -854,7 +854,7 @@ machine run_rope_controls(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as n_path } -> {
-                        let ok: bool = match |bytes_mod|::buffer_open(4096u64) {
+                        let ok: bool8 = match |bytes_mod|::buffer_open(4096u64) {
                             |bytes_mod|::BufferOpenOutcome::Failed -> false,
                             |bytes_mod|::BufferOpenOutcome::Ok { buffer as p2_init } ->
                                 match make_binary_path(output_dir, "rope-wide", move p2_init) {
@@ -867,7 +867,7 @@ machine run_rope_controls(
                                         let nl: u64 = |bytes_mod|::min_u64(n_path.length, nr.length);
                                         let wr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@w_path.run);
                                         let wl: u64 = |bytes_mod|::min_u64(w_path.length, wr.length);
-                                        let matrix_ok: bool = blocks? test_rope_matrix(@nr[0..nl], @wr[0..wl], tape);
+                                        let matrix_ok: bool8 = blocks? test_rope_matrix(@nr[0..nl], @wr[0..wl], tape);
                                         |bytes_mod|::buffer_close(move w_path);
                                         matrix_ok
                                     }
@@ -884,15 +884,15 @@ machine run_rope_controls(
         native_exe: @[u8],
         wide_exe: @[u8],
         tape: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
         let single_ff: [u8; 1] = [255u8];
-        let ok_ff: bool = blocks? check_one_rope_payload(native_exe, wide_exe, tape, @single_ff[..]);
-        let ok_256: bool = match ok_ff {
+        let ok_ff: bool8 = blocks? check_one_rope_payload(native_exe, wide_exe, tape, @single_ff[..]);
+        let ok_256: bool8 = match ok_ff {
             false -> false,
             true ->
                 match |bytes_mod|::buffer_open(256u64) {
@@ -906,7 +906,7 @@ machine run_rope_controls(
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as seq_buf } -> {
                                 let sr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@seq_buf.run);
                                 let sl: u64 = |bytes_mod|::min_u64(seq_buf.length, sr.length);
-                                let checked: bool = blocks? check_one_rope_payload(native_exe, wide_exe, tape, @sr[0..sl]);
+                                let checked: bool8 = blocks? check_one_rope_payload(native_exe, wide_exe, tape, @sr[0..sl]);
                                 |bytes_mod|::buffer_close(move seq_buf);
                                 checked
                             }
@@ -925,7 +925,7 @@ machine run_rope_controls(
             tape: @[u8],
             mixed: @[u8],
             prefix_length: u64
-        ) -> bool
+        ) -> bool8
             requires prefix_length <= mixed.length
             terminates?
             blocks?
@@ -948,7 +948,7 @@ machine run_rope_controls(
         wide_exe: @[u8],
         tape: @[u8],
         payload: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1006,7 +1006,7 @@ machine run_rope_controls(
             tape: @[u8],
             payload: @[u8],
             exp_buf: |bytes_mod|::ByteBuffer
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1015,12 +1015,12 @@ machine run_rope_controls(
             let er: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@exp_buf.run);
             let el: u64 = |bytes_mod|::min_u64(exp_buf.length, er.length);
             let expected: @[u8] = @er[0..el];
-            let ok_n: bool = blocks? execute_expect(native_exe, payload, 0u32, expected);
-            let ok_w: bool = match ok_n {
+            let ok_n: bool8 = blocks? execute_expect(native_exe, payload, 0u32, expected);
+            let ok_w: bool8 = match ok_n {
                 false -> false,
                 true -> blocks? execute_expect(wide_exe, payload, 0u32, expected)
             };
-            let ok_a: bool = match ok_w {
+            let ok_a: bool8 = match ok_w {
                 false -> false,
                 true -> observe_alpha_expect(tape, payload, 0u32, expected)
             };
@@ -1035,13 +1035,13 @@ machine run_rope_controls(
         packed_compiler: @[u8],
         packed_support: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let ok_end: bool = blocks? check_one_trap(
+        let ok_end: bool8 = blocks? check_one_trap(
             output_dir,
             gamma_exe,
             packed_compiler,
@@ -1072,7 +1072,7 @@ machine run_rope_controls(
             name: @[u8],
             source: @[u8],
             host_kind: u8
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1089,7 +1089,7 @@ machine run_rope_controls(
                         |bytes_mod|::BufferGrowOutcome::Ok { buffer as low_buf } -> {
                             let lr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@low_buf.run);
                             let ll: u64 = |bytes_mod|::min_u64(low_buf.length, lr.length);
-                            let built: bool = match |bytes_mod|::buffer_open(4096u64) {
+                            let built: bool8 = match |bytes_mod|::buffer_open(4096u64) {
                                 |bytes_mod|::BufferOpenOutcome::Failed -> false,
                                 |bytes_mod|::BufferOpenOutcome::Ok { buffer as elf_init } ->
                                     release_if_failed(blocks? |process_mod|::build_gamma_artifact(
@@ -1117,12 +1117,12 @@ machine run_rope_controls(
                                                     let er: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@exe_path.run);
                                                     let el: u64 = |bytes_mod|::min_u64(exe_path.length, er.length);
                                                     let exe: @[u8] = @er[0..el];
-                                                    let ok_empty: bool = blocks? execute_expect(exe, "", 249u32, "");
-                                                    let ok_x: bool = match ok_empty {
+                                                    let ok_empty: bool8 = blocks? execute_expect(exe, "", 249u32, "");
+                                                    let ok_x: bool8 = match ok_empty {
                                                         false -> false,
                                                         true -> blocks? execute_expect(exe, "X", 249u32, "")
                                                     };
-                                                    let ok_xy: bool = match ok_x {
+                                                    let ok_xy: bool8 = match ok_x {
                                                         false -> false,
                                                         true -> blocks? execute_expect(exe, "XY", 249u32, "")
                                                     };
@@ -1234,7 +1234,7 @@ public machine run_full_controls(
             true -> |bytes_mod|::BufferGrowOutcome::Ok { buffer: move cases_json },
             false -> {
                 let target_length: u64 = lengths[length_index];
-                let has_next: bool = length_index + 1u64 < lengths.length;
+                let has_next: bool8 = length_index + 1u64 < lengths.length;
                 match blocks? run_one_length_case(
                         output_dir,
                         gamma_exe,
@@ -1274,7 +1274,7 @@ public machine run_full_controls(
         stock_support: @[u8],
         packed_support: @[u8],
         target_length: u64,
-        trailing_comma: bool,
+        trailing_comma: bool8,
         host_kind: u8,
         cases_json: |bytes_mod|::ByteBuffer
     ) -> |bytes_mod|::BufferGrowOutcome
@@ -1361,7 +1361,7 @@ public machine run_full_controls(
         packed_support: @[u8],
         target_length: u64,
         decoded: @[u8],
-        trailing_comma: bool,
+        trailing_comma: bool8,
         host_kind: u8,
         cases_json: |bytes_mod|::ByteBuffer
     ) -> |bytes_mod|::BufferGrowOutcome
@@ -1449,7 +1449,7 @@ public machine run_full_controls(
         target_length: u64,
         decoded: @[u8],
         source: @[u8],
-        trailing_comma: bool,
+        trailing_comma: bool8,
         host_kind: u8,
         cases_json: |bytes_mod|::ByteBuffer
     ) -> |bytes_mod|::BufferGrowOutcome
@@ -1462,7 +1462,7 @@ public machine run_full_controls(
         mutable stock_elf_bytes: u64 = 0u64;
         mutable packed_gamma_bytes: u64 = 0u64;
         mutable packed_elf_bytes: u64 = 0u64;
-        let ok_stock: bool = blocks? compile_one_role(
+        let ok_stock: bool8 = blocks? compile_one_role(
             output_dir,
             gamma_exe,
             original_compiler,
@@ -1475,7 +1475,7 @@ public machine run_full_controls(
             @mutable stock_gamma_bytes,
             @mutable stock_elf_bytes
         );
-        let ok_packed: bool = match ok_stock {
+        let ok_packed: bool8 = match ok_stock {
             false -> false,
             true ->
                 blocks? compile_one_role(
@@ -1510,7 +1510,7 @@ public machine run_full_controls(
         host_kind: u8,
         gamma_bytes_out: @mutable u64,
         elf_bytes_out: @mutable u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1528,7 +1528,7 @@ public machine run_full_controls(
                         let lr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@low_buf.run);
                         let ll: u64 = |bytes_mod|::min_u64(low_buf.length, lr.length);
                         $gamma_bytes_out = ll;
-                        let built: bool = blocks? build_and_verify_role_bin(
+                        let built: bool8 = blocks? build_and_verify_role_bin(
                             output_dir,
                             gamma_exe,
                             @lr[0..ll],
@@ -1554,7 +1554,7 @@ public machine run_full_controls(
         decoded: @[u8],
         host_kind: u8,
         elf_bytes_out: @mutable u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1578,7 +1578,7 @@ public machine run_full_controls(
                                 let nr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@name_buf.run);
                                 let nl: u64 = |bytes_mod|::min_u64(name_buf.length, nr.length);
                                 let art_name: @[u8] = @nr[0..nl];
-                                let ok: bool = match |bytes_mod|::buffer_open(65536u64) {
+                                let ok: bool8 = match |bytes_mod|::buffer_open(65536u64) {
                                     |bytes_mod|::BufferOpenOutcome::Failed -> false,
                                     |bytes_mod|::BufferOpenOutcome::Ok { buffer as elf_init } ->
                                         match blocks? |process_mod|::build_gamma_artifact(output_dir, gamma_exe, lowered, art_name, host_kind, move elf_init) {
@@ -1605,7 +1605,7 @@ public machine run_full_controls(
         output_dir: @[u8],
         art_name: @[u8],
         decoded: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1620,7 +1620,7 @@ public machine run_full_controls(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as exe_path } -> {
-                        let ok: bool = match |bytes_mod|::buffer_open(256u64) {
+                        let ok: bool8 = match |bytes_mod|::buffer_open(256u64) {
                             |bytes_mod|::BufferOpenOutcome::Failed -> false,
                             |bytes_mod|::BufferOpenOutcome::Ok { buffer as s_init } ->
                                 match build_byte_range_256(move s_init) {
@@ -1631,7 +1631,7 @@ public machine run_full_controls(
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as s_buf } -> {
                                         let sr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@s_buf.run);
                                         let sl: u64 = |bytes_mod|::min_u64(s_buf.length, sr.length);
-                                        let res: bool = match |bytes_mod|::buffer_open(decoded.length +| sl) {
+                                        let res: bool8 = match |bytes_mod|::buffer_open(decoded.length +| sl) {
                                             |bytes_mod|::BufferOpenOutcome::Failed -> false,
                                             |bytes_mod|::BufferOpenOutcome::Ok { buffer as exp_init } ->
                                                 match |bytes_mod|::buffer_push_slice(move exp_init, decoded) {
@@ -1650,7 +1650,7 @@ public machine run_full_controls(
                                                                 let pl: u64 = |bytes_mod|::min_u64(exe_path.length, pr.length);
                                                                 let xr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@exp_buf.run);
                                                                 let xl: u64 = |bytes_mod|::min_u64(exp_buf.length, xr.length);
-                                                                let ok_run: bool = blocks? execute_expect(@pr[0..pl], @sr[0..sl], 0u32, @xr[0..xl]);
+                                                                let ok_run: bool8 = blocks? execute_expect(@pr[0..pl], @sr[0..sl], 0u32, @xr[0..xl]);
                                                                 |bytes_mod|::buffer_close(move exp_buf);
                                                                 ok_run
                                                             }
@@ -1676,7 +1676,7 @@ public machine run_full_controls(
         stock_elf_bytes: u64,
         packed_gamma_bytes: u64,
         packed_elf_bytes: u64,
-        trailing_comma: bool
+        trailing_comma: bool8
     ) -> |bytes_mod|::BufferGrowOutcome
         reaches |vm|::OsPageMemory
         crashes? Trap
@@ -1734,7 +1734,7 @@ public machine run_full_controls(
         crashes? Trap
         crashes? Abort {
         mutable lookup_hex: [u8; 64];
-        let lookup_ok: bool = blocks? check_indexed_lookup_and_alpha(
+        let lookup_ok: bool8 = blocks? check_indexed_lookup_and_alpha(
             repo_root,
             output_dir,
             gamma_exe,
@@ -1745,7 +1745,7 @@ public machine run_full_controls(
             host_kind,
             @mutable lookup_hex
         );
-        let misc_ok: bool = match lookup_ok {
+        let misc_ok: bool8 = match lookup_ok {
             false -> false,
             true -> blocks? check_profile1_and_refusals(original_compiler, packed_compiler, stock_support, packed_support, tail_size)
         };
@@ -1776,7 +1776,7 @@ public machine run_full_controls(
         packed_support: @[u8],
         host_kind: u8,
         lookup_hex_out: @mutable [u8; 64]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1784,8 +1784,8 @@ public machine run_full_controls(
         crashes? Abort {
         let content: @[u8] = "0123456789abcdefghijklmnopqrstuvwxyz";
         let source: @[u8] = "(def main ((in Bytes)) Bytes (bytes_single (bytes_get \"0123456789abcdefghijklmnopqrstuvwxyz\" (bytes_get in 0))))";
-        let ok_stock: bool = blocks? compile_lookup_role(output_dir, gamma_exe, original_compiler, stock_support, "stock-lookup", source, content, host_kind);
-        let ok_packed: bool = match ok_stock {
+        let ok_stock: bool8 = blocks? compile_lookup_role(output_dir, gamma_exe, original_compiler, stock_support, "stock-lookup", source, content, host_kind);
+        let ok_packed: bool8 = match ok_stock {
             false -> false,
             true -> blocks? compile_lookup_role(output_dir, gamma_exe, packed_compiler, packed_support, "packed-lookup", source, content, host_kind)
         };
@@ -1804,7 +1804,7 @@ public machine run_full_controls(
         source: @[u8],
         content: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1821,7 +1821,7 @@ public machine run_full_controls(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as low_buf } -> {
                         let lr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@low_buf.run);
                         let ll: u64 = |bytes_mod|::min_u64(low_buf.length, lr.length);
-                        let built: bool = match |bytes_mod|::buffer_open(65536u64) {
+                        let built: bool8 = match |bytes_mod|::buffer_open(65536u64) {
                             |bytes_mod|::BufferOpenOutcome::Failed -> false,
                             |bytes_mod|::BufferOpenOutcome::Ok { buffer as elf_init } ->
                                 release_if_failed(blocks? |process_mod|::build_gamma_artifact(
@@ -1848,7 +1848,7 @@ public machine run_full_controls(
                                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as exe_path } -> {
                                                 let er: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@exe_path.run);
                                                 let el: u64 = |bytes_mod|::min_u64(exe_path.length, er.length);
-                                                let ok: bool = blocks? test_lookup_indices(@er[0..el], content, 0u64);
+                                                let ok: bool8 = blocks? test_lookup_indices(@er[0..el], content, 0u64);
                                                 |bytes_mod|::buffer_close(move exe_path);
                                                 ok
                                             }
@@ -1864,7 +1864,7 @@ public machine run_full_controls(
         exe: @[u8],
         content: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= content.length
         terminates?
         blocks?
@@ -1896,7 +1896,7 @@ public machine run_full_controls(
         content: @[u8],
         host_kind: u8,
         lookup_hex_out: @mutable [u8; 64]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1913,7 +1913,7 @@ public machine run_full_controls(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as asrc_buf } -> {
                         let ar: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@asrc_buf.run);
                         let al: u64 = |bytes_mod|::min_u64(asrc_buf.length, ar.length);
-                        let built: bool = match |bytes_mod|::buffer_open(65536u64) {
+                        let built: bool8 = match |bytes_mod|::buffer_open(65536u64) {
                             |bytes_mod|::BufferOpenOutcome::Failed -> false,
                             |bytes_mod|::BufferOpenOutcome::Ok { buffer as elf_init } ->
                                 release_if_failed(blocks? |process_mod|::build_gamma_artifact(
@@ -1941,7 +1941,7 @@ public machine run_full_controls(
         content: @[u8],
         host_kind: u8,
         lookup_hex_out: @mutable [u8; 64]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1956,7 +1956,7 @@ public machine run_full_controls(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as alpha_prod_path } -> {
-                        let ok: bool = match |bytes_mod|::buffer_open(4096u64) {
+                        let ok: bool8 = match |bytes_mod|::buffer_open(4096u64) {
                             |bytes_mod|::BufferOpenOutcome::Failed -> false,
                             |bytes_mod|::BufferOpenOutcome::Ok { buffer as g_init } ->
                                 match make_binary_path(output_dir, "packed-lookup.gamma", move g_init) {
@@ -1993,7 +1993,7 @@ public machine run_full_controls(
                                                             0u64
                                                         );
                                                         |bytes_mod|::buffer_close(move g_buf);
-                                                        let ok_run: bool = match res.ok && !res.timed_out && res.exit_code == 0u32 && res.stdout.length > 0u64 {
+                                                        let ok_run: bool8 = match res.ok && !res.timed_out && res.exit_code == 0u32 && res.stdout.length > 0u64 {
                                                             false -> {
                                                                 |process_mod|::release_process_result(move res);
                                                                 false
@@ -2010,7 +2010,7 @@ public machine run_full_controls(
                                                                 let tr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@tape_buf.run);
                                                                 let tl: u64 = |bytes_mod|::min_u64(tape_buf.length, tr.length);
                                                                 let tape: @[u8] = @tr[0..tl];
-                                                                let checked: bool = |bytes_mod|::compute_sha256_hex(tape, lookup_hex_out) && blocks? stamp_and_check_lookup(
+                                                                let checked: bool8 = |bytes_mod|::compute_sha256_hex(tape, lookup_hex_out) && blocks? stamp_and_check_lookup(
                                                                     repo_root,
                                                                     output_dir,
                                                                     tape,
@@ -2042,7 +2042,7 @@ public machine run_full_controls(
         tape: @[u8],
         content: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2059,7 +2059,7 @@ public machine run_full_controls(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as t_path } -> {
                         let tpr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@t_path.run);
                         let tpl: u64 = |bytes_mod|::min_u64(t_path.length, tpr.length);
-                        let wrote_tape: bool = blocks? |bytes_mod|::write_file_exact(@tpr[0..tpl], tape);
+                        let wrote_tape: bool8 = blocks? |bytes_mod|::write_file_exact(@tpr[0..tpl], tape);
                         |bytes_mod|::buffer_close(move t_path);
                         match wrote_tape {
                             false -> false,
@@ -2075,8 +2075,8 @@ public machine run_full_controls(
                                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as a_path } -> {
                                                 let apr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@a_path.run);
                                                 let apl: u64 = |bytes_mod|::min_u64(a_path.length, apr.length);
-                                                let stamped: bool = blocks? |process_mod|::stamp_alpha_seed(repo_root, tape, @apr[0..apl], host_kind);
-                                                let ok: bool = match stamped {
+                                                let stamped: bool8 = blocks? |process_mod|::stamp_alpha_seed(repo_root, tape, @apr[0..apl], host_kind);
+                                                let ok: bool8 = match stamped {
                                                     false -> false,
                                                     true -> {
                                                         let sample_indices: [u64; 7] = [0u64, 6u64, 7u64, 12u64, 18u64, 35u64, 36u64];
@@ -2099,7 +2099,7 @@ public machine run_full_controls(
             content: @[u8],
             sample_indices: @[u64],
             slot_index: u64
-        ) -> bool
+        ) -> bool8
             requires slot_index <= sample_indices.length
             terminates?
             blocks?
@@ -2114,7 +2114,7 @@ public machine run_full_controls(
                         false -> false,
                         true -> {
                             let stdin_b: [u8; 1] = [target_idx as u8];
-                            let ok_one: bool = match target_idx < content.length {
+                            let ok_one: bool8 = match target_idx < content.length {
                                 true -> {
                                     let exp_b: [u8; 1] = [content[target_idx]];
                                     blocks? execute_expect(alpha_exe, @stdin_b[..], 0u32, @exp_b[..]) && observe_alpha_expect(
@@ -2143,7 +2143,7 @@ public machine run_full_controls(
         stock_support: @[u8],
         packed_support: @[u8],
         tail_size: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -2153,8 +2153,8 @@ public machine run_full_controls(
             false -> false,
             true -> {
                 let before_tail: u64 = stock_support.length - tail_size;
-                let p1_ok: bool = blocks? check_p1_equal(original_compiler, packed_compiler, @stock_support[0..before_tail]);
-                let bad_esc_ok: bool = match p1_ok {
+                let p1_ok: bool8 = blocks? check_p1_equal(original_compiler, packed_compiler, @stock_support[0..before_tail]);
+                let bad_esc_ok: bool8 = match p1_ok {
                     false -> false,
                     true -> blocks? check_malformed_escape_refusal(packed_compiler, packed_support)
                 };
@@ -2170,7 +2170,7 @@ public machine run_full_controls(
         original_compiler: @[u8],
         packed_compiler: @[u8],
         p1_support: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -2186,7 +2186,7 @@ public machine run_full_controls(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as s_buf } -> {
-                        let ok: bool = match |bytes_mod|::buffer_open(65536u64) {
+                        let ok: bool8 = match |bytes_mod|::buffer_open(65536u64) {
                             |bytes_mod|::BufferOpenOutcome::Failed -> false,
                             |bytes_mod|::BufferOpenOutcome::Ok { buffer as p_init } ->
                                 match blocks? compile_delta_source(packed_compiler, p1_support, source_bytes, 1u32, move p_init) {
@@ -2199,7 +2199,7 @@ public machine run_full_controls(
                                         let sl: u64 = |bytes_mod|::min_u64(s_buf.length, sr.length);
                                         let pr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@p_buf.run);
                                         let pl: u64 = |bytes_mod|::min_u64(p_buf.length, pr.length);
-                                        let eq: bool = |bytes_mod|::bytes_equal(@sr[0..sl], @pr[0..pl]);
+                                        let eq: bool8 = |bytes_mod|::bytes_equal(@sr[0..sl], @pr[0..pl]);
                                         |bytes_mod|::buffer_close(move p_buf);
                                         eq
                                     }
@@ -2215,7 +2215,7 @@ public machine run_full_controls(
     machine check_malformed_escape_refusal(
         packed_compiler: @[u8],
         packed_support: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -2238,7 +2238,7 @@ public machine run_full_controls(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as r_buf } -> {
                         let rr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@r_buf.run);
                         let rl: u64 = |bytes_mod|::min_u64(r_buf.length, rr.length);
-                        let ok: bool = blocks? execute_expect(packed_compiler, @rr[0..rl], 1u32, @expected[..]);
+                        let ok: bool8 = blocks? execute_expect(packed_compiler, @rr[0..rl], 1u32, @expected[..]);
                         |bytes_mod|::buffer_close(move r_buf);
                         ok
                     }
@@ -2250,7 +2250,7 @@ public machine run_full_controls(
         packed_compiler: @[u8],
         packed_support: @[u8],
         before_tail: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -2279,7 +2279,7 @@ public machine run_full_controls(
                                         let bsl: u64 = |bytes_mod|::min_u64(bad_sup_buf.length, bsr.length);
                                         let coord: u64 = 16u64 +| bad_src.length +| before_tail;
                                         let expected: [u8; 40] = |wide_mod|::encode_dcout_frame(1u8, 5u8, 2u32, coord, 0u64, 0u64);
-                                        let ok: bool = match |bytes_mod|::buffer_open(bad_src.length +| bsl +| 64u64) {
+                                        let ok: bool8 = match |bytes_mod|::buffer_open(bad_src.length +| bsl +| 64u64) {
                                             |bytes_mod|::BufferOpenOutcome::Failed -> false,
                                             |bytes_mod|::BufferOpenOutcome::Ok { buffer as rq_init } ->
                                                 match |process_mod|::delta_request(bad_src, @bsr[0..bsl], 2u32, move rq_init) {
@@ -2290,7 +2290,7 @@ public machine run_full_controls(
                                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as rq_buf } -> {
                                                         let rqr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@rq_buf.run);
                                                         let rql: u64 = |bytes_mod|::min_u64(rq_buf.length, rqr.length);
-                                                        let matched: bool = blocks? execute_expect(packed_compiler, @rqr[0..rql], 1u32, @expected[..]);
+                                                        let matched: bool8 = blocks? execute_expect(packed_compiler, @rqr[0..rql], 1u32, @expected[..]);
                                                         |bytes_mod|::buffer_close(move rq_buf);
                                                         matched
                                                     }
@@ -2333,7 +2333,7 @@ public machine run_full_controls(
                         let apr: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@ap_path.run);
                         let apl: u64 = |bytes_mod|::min_u64(ap_path.length, apr.length);
                         mutable rope_hex: [u8; 64];
-                        let rope_ok: bool = blocks? run_rope_controls(
+                        let rope_ok: bool8 = blocks? run_rope_controls(
                             repo_root,
                             output_dir,
                             gamma_exe,

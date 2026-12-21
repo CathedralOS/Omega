@@ -21,7 +21,7 @@ const PIPE_CHUNK_LIMIT: u64 = 16384u64;
 
 machine next_poll_millis(
     current_millis: u32,
-    drained_bytes: bool
+    drained_bytes: bool8
 ) -> u32
     reaches none {
     transition drained_bytes {
@@ -40,38 +40,38 @@ machine next_poll_millis(
 }
 
 public data ProcessRunResult [linear] {
-    ok: bool;
-    exited: bool;
+    ok: bool8;
+    exited: bool8;
     exit_code: u32;
-    signaled: bool;
+    signaled: bool8;
     signal_number: u32;
     stdout_buffer: |buffer_lib|::ByteBuffer;
     stderr_buffer: |buffer_lib|::ByteBuffer;
 }
 
 public data StreamingFileResult [linear] {
-    ok: bool;
-    exited: bool;
+    ok: bool8;
+    exited: bool8;
     exit_code: u32;
-    signaled: bool;
+    signaled: bool8;
     signal_number: u32;
     stdout_byte_count: u64;
     stderr_buffer: |buffer_lib|::ByteBuffer;
 }
 
 data DrainStep [linear] {
-    ok: bool;
+    ok: bool8;
     buffer: |buffer_lib|::ByteBuffer;
 }
 
 data DrainFileStep {
-    ok: bool;
+    ok: bool8;
     byte_count: u64;
 }
 
 data WritePipeOutcome [copy] {
-    ok: bool;
-    broken_pipe: bool;
+    ok: bool8;
+    broken_pipe: bool8;
 }
 
 public machine process_run_result_close(
@@ -336,13 +336,13 @@ machine drive_spawned_child(
 }
 
 data DualDrainResult [linear] {
-    ok: bool;
+    ok: bool8;
     stdout_buffer: |buffer_lib|::ByteBuffer;
     stderr_buffer: |buffer_lib|::ByteBuffer;
 }
 
 data FileDrainWriteResult [linear] {
-    ok: bool;
+    ok: bool8;
     byte_count: u64;
     stderr_buffer: |buffer_lib|::ByteBuffer;
 }
@@ -567,7 +567,7 @@ machine poll_child_until_exit(
         },
         |console_process|::WaitPollOutcome::Running { child as live_child } -> {
             let current_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
-            let timed_out: bool = max_ticks > 0u64 && (current_ticks < start_ticks || current_ticks - start_ticks >= max_ticks);
+            let timed_out: bool8 = max_ticks > 0u64 && (current_ticks < start_ticks || current_ticks - start_ticks >= max_ticks);
             transition !out_ok || !err_ok || timed_out {
                 true -> {
                     _ = blocks? |console_process|::ConsoleProcessService::terminate(move live_child);
@@ -711,7 +711,7 @@ machine read_exact_available(
 
 public machine chmod_executable(
     path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation {
     transition |byte_observation|::no_nul(path) {
@@ -721,7 +721,7 @@ public machine chmod_executable(
 
     machine apply_permissions(
         path: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_observation|::no_nul(path)
         blocks?
         reaches |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation {
@@ -752,7 +752,7 @@ public machine chmod_executable(
 public machine replace_file_atomic(
     destination_path: @[u8],
     payload: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -766,7 +766,7 @@ public machine replace_file_atomic(
     machine write_and_rename(
         destination_path: @[u8],
         payload: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_observation|::no_nul(destination_path)
         blocks?
         terminates?
@@ -783,7 +783,7 @@ public machine replace_file_atomic(
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as temp_buffer } -> {
                         let temp_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@temp_buffer.run);
-                        let result: bool = blocks? finish_temp_file(temp_buffer.length, temp_storage, destination_path, payload);
+                        let result: bool8 = blocks? finish_temp_file(temp_buffer.length, temp_storage, destination_path, payload);
                         |buffer_lib|::buffer_close(move temp_buffer);
                         result
                     }
@@ -797,7 +797,7 @@ public machine replace_file_atomic(
         temp_storage: @[u8],
         destination_path: @[u8],
         payload: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation {
@@ -814,11 +814,11 @@ public machine replace_file_atomic(
         temp_slice: @[u8],
         destination_path: @[u8],
         payload: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation {
-        let wrote: bool = blocks? |source_lib|::write_host_file(temp_slice, payload);
+        let wrote: bool8 = blocks? |source_lib|::write_host_file(temp_slice, payload);
         transition wrote {
             false -> false,
             true -> blocks? rename_with_retry(temp_slice, destination_path, 0u64)
@@ -829,7 +829,7 @@ public machine replace_file_atomic(
         temp_slice: @[u8],
         destination_path: @[u8],
         attempt: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         blocks?
         reaches |time_host|::TimeHost + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation {
@@ -886,7 +886,7 @@ public machine replace_file_atomic(
 
 public machine remove_directory_tree_if_exists(
     directory_path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration {
@@ -897,12 +897,12 @@ public machine remove_directory_tree_if_exists(
 
     machine delete_if_present(
         directory_path: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_observation|::no_nul(directory_path)
         blocks?
         terminates?
         reaches |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration {
-        let exists: bool = blocks? |filesystem|::Filesystem::exists(directory_path as + |filesystem_paths|::Path);
+        let exists: bool8 = blocks? |filesystem|::Filesystem::exists(directory_path as + |filesystem_paths|::Path);
         transition exists {
             false -> true,
             true -> {
@@ -1160,7 +1160,7 @@ public machine read_host_file_exact(
 
 public machine find_xtask_binary(
     repo_root: @[u8],
-    is_windows: bool,
+    is_windows: bool8,
     output: |buffer_lib|::ByteBuffer
 ) -> |source_lib|::ReadFileOutcome
     blocks?
@@ -1181,7 +1181,7 @@ public machine find_xtask_binary(
 
     machine resolve_xtask_under_repo(
         repo_root: @[u8],
-        is_windows: bool,
+        is_windows: bool8,
         active: |buffer_lib|::ByteBuffer
     ) -> |source_lib|::ReadFileOutcome
         blocks?
@@ -1197,7 +1197,7 @@ public machine find_xtask_binary(
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as release_path } -> {
                 let release_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@release_path.run);
-                let release_exists: bool = blocks? check_path_slice(@release_path, release_storage);
+                let release_exists: bool8 = blocks? check_path_slice(@release_path, release_storage);
                 transition release_exists {
                     true -> |source_lib|::ReadFileOutcome::Ok { buffer: move release_path },
                     false -> {
@@ -1218,7 +1218,7 @@ public machine find_xtask_binary(
     machine check_path_slice(
         path_buffer: @|buffer_lib|::ByteBuffer,
         raw_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |filesystem_auth|::FilesystemMetadataQuery {
         transition path_buffer.length <= raw_bytes.length {
@@ -1505,7 +1505,7 @@ machine poll_child_limited(
         },
         |console_process|::WaitPollOutcome::Running { child as live_child } -> {
             let current_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
-            let timed_out: bool = max_ticks > 0u64 && (current_ticks < start_ticks || current_ticks - start_ticks >= max_ticks);
+            let timed_out: bool8 = max_ticks > 0u64 && (current_ticks < start_ticks || current_ticks - start_ticks >= max_ticks);
             transition !out_ok || !err_ok || timed_out {
                 true -> {
                     _ = blocks? |console_process|::ConsoleProcessService::terminate(move live_child);
@@ -2504,7 +2504,7 @@ public machine execute_streaming_to_file(
         file: |filesystem|::File,
         bytes: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= bytes.length
         blocks?
         terminates?
@@ -2715,7 +2715,7 @@ public machine execute_streaming_to_file(
             },
             |console_process|::WaitPollOutcome::Running { child as live_child } -> {
                 let current_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
-                let timed_out: bool = max_ticks > 0u64 && (current_ticks < start_ticks || current_ticks - start_ticks >= max_ticks);
+                let timed_out: bool8 = max_ticks > 0u64 && (current_ticks < start_ticks || current_ticks - start_ticks >= max_ticks);
                 transition !drain_out.ok || !err_ok || timed_out {
                     true -> {
                         _ = blocks? |console_process|::ConsoleProcessService::terminate(move live_child);

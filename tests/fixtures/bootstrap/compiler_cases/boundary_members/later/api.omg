@@ -1,11 +1,11 @@
 use values.omg;
 public boundary trait External {}
 public boundary trait Execution {
-    machine supported() -> bool reaches none;
+    machine supported() -> bool8 reaches none;
     machine open_image(session: @mutable |values|::Session, index: u64, locator: @|values|::Locator) -> u64
         reaches External
         terminates?;
-    machine invoke(session: @mutable |values|::Session, request: @mutable |values|::Locator) -> bool
+    machine invoke(session: @mutable |values|::Session, request: @mutable |values|::Locator) -> bool8
         reaches External
         terminates?;
     machine finish(session: @mutable |values|::Session)
@@ -14,9 +14,9 @@ public boundary trait Execution {
 }
 public Offline satisfies Execution {
     machine finish(session: @mutable |values|::Session) reaches External {}
-    machine supported() -> bool reaches none { false }
+    machine supported() -> bool8 reaches none { false }
     machine open_image(session: @mutable |values|::Session, index: u64, locator: @|values|::Locator) -> u64
         reaches External { 0 }
-    machine invoke(session: @mutable |values|::Session, request: @mutable |values|::Locator) -> bool
+    machine invoke(session: @mutable |values|::Session, request: @mutable |values|::Locator) -> bool8
         reaches External { false }
 }

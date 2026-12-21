@@ -530,10 +530,10 @@ public machine compute_blake3_256(
             false -> 1024u64
         };
         let chunk_end: u64 = cursor + chunk_length;
-        let is_last: bool = chunk_end == total_bytes;
+        let is_last: bool8 = chunk_end == total_bytes;
         mutable chaining: [u32; 8];
         init_iv_array(@mutable chaining);
-        let root_direct: bool = is_last && $stack_depth == 0u64;
+        let root_direct: bool8 = is_last && $stack_depth == 0u64;
         compress_chunk_blocks(input, cursor, chunk_end, @mutable chaining, $chunk_counter, root_direct);
         transition is_last {
             true -> {
@@ -568,7 +568,7 @@ public machine compute_blake3_256(
         chunk_end: u64,
         chaining: @mutable [u32; 8],
         chunk_counter: u64,
-        root_direct: bool
+        root_direct: bool8
     )
         requires block_start < chunk_end
         requires chunk_end <= input.length
@@ -582,7 +582,7 @@ public machine compute_blake3_256(
             chunk_end: u64,
             chaining: @mutable [u32; 8],
             chunk_counter: u64,
-            root_direct: bool
+            root_direct: bool8
         )
             requires block_cursor < chunk_end
             requires chunk_end <= input.length
@@ -594,8 +594,8 @@ public machine compute_blake3_256(
                 false -> 64u64
             };
             let next_cursor: u64 = block_cursor + block_bytes;
-            let is_first_block: bool = block_cursor == chunk_origin;
-            let is_last_block: bool = next_cursor == chunk_end;
+            let is_first_block: bool8 = block_cursor == chunk_origin;
+            let is_last_block: bool8 = next_cursor == chunk_end;
             let flag_start: u32 = match is_first_block {
                 true -> 1u32,
                 false -> 0u32
@@ -674,7 +674,7 @@ public machine compute_blake3_256(
                     true -> {
                         mutable left_cv: [u32; 8];
                         copy_cv_from_stack(@mutable left_cv, merkle_stack, top_index);
-                        let is_root_merge: bool = top_index == 0u64;
+                        let is_root_merge: bool8 = top_index == 0u64;
                         let merge_flags: u32 = match is_root_merge {
                             true -> 12u32,
                             false -> 4u32

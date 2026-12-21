@@ -1,8 +1,8 @@
-data Cell { values: [bool; 2]; }
+data Cell { values: [bool8; 2]; }
 
 machine main() -> u8 {
     mutable c: Cell;
     c.values[1] = true;
-    let n: bool = c.values[1];
+    let n: bool8 = c.values[1];
     42
 }

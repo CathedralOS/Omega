@@ -1,14 +1,14 @@
 
 data OpenOut {
-    ok: bool;
-    needs_opening: bool;
+    ok: bool8;
+    needs_opening: bool8;
 }
 
 machine helper(x: u64) -> OpenOut {
     OpenOut { ok: true, needs_opening: x == 0u64 }
 }
 
-machine check_open(schemas: @[u64], sidx: u64, erased: bool) -> u64 {
+machine check_open(schemas: @[u64], sidx: u64, erased: bool8) -> u64 {
     mutable open_res: OpenOut = match sidx < schemas.length && !erased {
         true -> helper(sidx),
         _ -> OpenOut { ok: true, needs_opening: false }

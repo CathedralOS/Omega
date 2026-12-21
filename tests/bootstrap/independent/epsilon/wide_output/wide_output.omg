@@ -266,7 +266,7 @@ public machine deployment_input_gamma(
     machine has_helper_in_prog(
         helper_buf: @|bytes_mod|::ByteBuffer,
         program: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         let h_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@helper_buf.run);
         let h_len: u64 = |bytes_mod|::min_u64(helper_buf.length, h_raw.length);
@@ -302,7 +302,7 @@ public machine deployment_input_gamma(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let helper_in_prog: bool = has_helper_in_prog(@helper_buf, program);
+        let helper_in_prog: bool8 = has_helper_in_prog(@helper_buf, program);
         transition helper_in_prog {
             true -> {
                 let replaced: |bytes_mod|::BufferGrowOutcome = replace_direct_guard(@helper_buf, program, limit_value, move active_out);
@@ -581,7 +581,7 @@ public machine compact_construction_support(
 
 public machine path_is_file(
     path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemMetadataQuery {
     transition |byte_obs|::no_nul(path) {
@@ -596,7 +596,7 @@ public machine path_is_file(
 
 public machine create_fresh_directory(
     directory_path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
     transition |byte_obs|::no_nul(directory_path) {
@@ -642,7 +642,7 @@ public machine write_joined(
     base: @[u8],
     relative: @[u8],
     contents: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -659,7 +659,7 @@ public machine write_joined(
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready_path } -> {
                     let path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@ready_path.run);
                     let path_length: u64 = |bytes_mod|::min_u64(ready_path.length, path_raw.length);
-                    let wrote: bool = blocks? |bytes_mod|::write_file_exact(@path_raw[0..path_length], contents);
+                    let wrote: bool8 = blocks? |bytes_mod|::write_file_exact(@path_raw[0..path_length], contents);
                     |bytes_mod|::buffer_close(move ready_path);
                     wrote
                 }
@@ -717,7 +717,7 @@ public machine print_identity_line(
 public machine verify_stock_support(
     delta_dir: @[u8],
     support: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -734,7 +734,7 @@ public machine verify_stock_support(
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as rec_buf } -> {
                     let rec_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@rec_buf.run);
                     let rec_length: u64 = |bytes_mod|::min_u64(rec_buf.length, rec_raw.length);
-                    let ok: bool = verify_composed_fields(@rec_raw[0..rec_length], support);
+                    let ok: bool8 = verify_composed_fields(@rec_raw[0..rec_length], support);
                     |bytes_mod|::buffer_close(move rec_buf);
                     ok
                 }
@@ -744,7 +744,7 @@ public machine verify_stock_support(
     machine verify_composed_fields(
         record: @[u8],
         support: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none
         crashes? Trap
         crashes? Abort {
@@ -762,7 +762,7 @@ public machine verify_stock_support(
     machine verify_composed_sha(
         record: @[u8],
         support: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none
         crashes? Trap
         crashes? Abort {
@@ -836,7 +836,7 @@ machine verify_stages_report(
     repo_root: @[u8],
     source_bytes: @[u8],
     packed_bytes: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -851,7 +851,7 @@ machine verify_stages_report(
                     false
                 },
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as rep_buf } -> {
-                    let ok: bool = blocks? verify_report_with_files(repo_root, @rep_buf, source_bytes, packed_bytes);
+                    let ok: bool8 = blocks? verify_report_with_files(repo_root, @rep_buf, source_bytes, packed_bytes);
                     |bytes_mod|::buffer_close(move rep_buf);
                     ok
                 }
@@ -863,7 +863,7 @@ machine verify_stages_report(
         rep_buf: @|bytes_mod|::ByteBuffer,
         source_bytes: @[u8],
         packed_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -891,7 +891,7 @@ machine verify_stages_report(
         relative_path: @[u8],
         report: @[u8],
         key_token: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -908,7 +908,7 @@ machine verify_stages_report(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as file_buf } -> {
                         let f_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@file_buf.run);
                         let f_length: u64 = |bytes_mod|::min_u64(file_buf.length, f_raw.length);
-                        let matched: bool = verify_json_identity_prop(report, key_token, @f_raw[0..f_length]);
+                        let matched: bool8 = verify_json_identity_prop(report, key_token, @f_raw[0..f_length]);
                         |bytes_mod|::buffer_close(move file_buf);
                         matched
                     }
@@ -968,7 +968,7 @@ machine verify_stages_report(
         text: @[u8],
         key_token: @[u8],
         expected: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         match find_key_value_start(text, key_token, 0u64) {
             |bytes_mod|::FindOutcome::Missing -> false,
@@ -1017,7 +1017,7 @@ machine verify_stages_report(
         report: @[u8],
         key_token: @[u8],
         payload: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none
         crashes? Trap
         crashes? Abort {
@@ -1040,7 +1040,7 @@ machine verify_stages_report(
         machine verify_object_fields(
             obj_slice: @[u8],
             payload: @[u8]
-        ) -> bool
+        ) -> bool8
             reaches none
             crashes? Trap
             crashes? Abort {
@@ -1101,7 +1101,7 @@ public machine compile_with_gamma(
     source: @[u8],
     output_path: @[u8],
     host_kind: u8
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1125,7 +1125,7 @@ public machine compile_with_gamma(
             |bytes_mod|::buffer_close(move err_buf);
             let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@out_buf.run);
             let length: u64 = |bytes_mod|::min_u64(out_buf.length, raw.length);
-            let wrote: bool = blocks? |process_mod|::make_executable_file(output_path, @raw[0..length], host_kind);
+            let wrote: bool8 = blocks? |process_mod|::make_executable_file(output_path, @raw[0..length], host_kind);
             |bytes_mod|::buffer_close(move out_buf);
             wrote
         }
@@ -1239,7 +1239,7 @@ public machine locate_delta_root(
 
     machine check_composed_exists(
         dir_slice: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
         crashes? Trap
@@ -1255,7 +1255,7 @@ public machine locate_delta_root(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as composed_path } -> {
                         let c_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@composed_path.run);
                         let c_length: u64 = |bytes_mod|::min_u64(composed_path.length, c_raw.length);
-                        let found: bool = blocks? path_is_file(@c_raw[0..c_length]);
+                        let found: bool8 = blocks? path_is_file(@c_raw[0..c_length]);
                         |bytes_mod|::buffer_close(move composed_path);
                         found
                     }
@@ -1268,13 +1268,13 @@ public machine run_frame(
     repo_root: @[u8],
     observation_path: @[u8],
     output_dir: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    let dir_ok: bool = blocks? create_fresh_directory(output_dir);
+    let dir_ok: bool8 = blocks? create_fresh_directory(output_dir);
     transition dir_ok {
         false -> false,
         true ->
@@ -1287,7 +1287,7 @@ public machine run_frame(
                             false
                         },
                         |bytes_mod|::BufferGrowOutcome::Ok { buffer as obs_buf } -> {
-                            let ok: bool = blocks? process_observation(repo_root, @obs_buf, output_dir);
+                            let ok: bool8 = blocks? process_observation(repo_root, @obs_buf, output_dir);
                             |bytes_mod|::buffer_close(move obs_buf);
                             ok
                         }
@@ -1299,7 +1299,7 @@ public machine run_frame(
         repo_root: @[u8],
         obs_buf: @|bytes_mod|::ByteBuffer,
         output_dir: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1316,7 +1316,7 @@ public machine run_frame(
                     false -> false,
                     true -> {
                         let module_bytes: @[u8] = @obs_slice[module_start..obs_slice.length];
-                        let parts_ok: bool = blocks? check_parts_file(repo_root);
+                        let parts_ok: bool8 = blocks? check_parts_file(repo_root);
                         blocks? write_framed_outputs(repo_root, module_bytes, runtime, parts_ok, output_dir)
                     }
                 }
@@ -1325,7 +1325,7 @@ public machine run_frame(
 
     machine check_parts_file(
         repo_root: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery
         crashes? Trap
@@ -1341,7 +1341,7 @@ public machine run_frame(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as parts_path } -> {
                         let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@parts_path.run);
                         let p_length: u64 = |bytes_mod|::min_u64(parts_path.length, p_raw.length);
-                        let has_parts: bool = blocks? path_is_file(@p_raw[0..p_length]);
+                        let has_parts: bool8 = blocks? path_is_file(@p_raw[0..p_length]);
                         |bytes_mod|::buffer_close(move parts_path);
                         has_parts
                     }
@@ -1353,9 +1353,9 @@ public machine run_frame(
         repo_root: @[u8],
         module_bytes: @[u8],
         runtime: u8,
-        has_parts: bool,
+        has_parts: bool8,
         output_dir: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1372,10 +1372,10 @@ public machine run_frame(
         repo_root: @[u8],
         module_bytes: @[u8],
         runtime: u8,
-        has_parts: bool,
+        has_parts: bool8,
         output_dir: @[u8],
         driver_init: |bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1389,7 +1389,7 @@ public machine run_frame(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as target_buf } -> {
-                        let emitted: bool = blocks? emit_frame_artifacts(repo_root, module_bytes, @target_buf, output_dir);
+                        let emitted: bool8 = blocks? emit_frame_artifacts(repo_root, module_bytes, @target_buf, output_dir);
                         |bytes_mod|::buffer_close(move target_buf);
                         emitted
                     }
@@ -1421,7 +1421,7 @@ public machine run_frame(
                                         false
                                     },
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as target_buf } -> {
-                                        let emitted: bool = blocks? emit_frame_artifacts(repo_root, module_bytes, @target_buf, output_dir);
+                                        let emitted: bool8 = blocks? emit_frame_artifacts(repo_root, module_bytes, @target_buf, output_dir);
                                         |bytes_mod|::buffer_close(move target_buf);
                                         emitted
                                     }
@@ -1454,7 +1454,7 @@ public machine run_frame(
         module_bytes: @[u8],
         target_buf: @|bytes_mod|::ByteBuffer,
         output_dir: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1478,7 +1478,7 @@ public machine run_frame(
                                         false
                                     },
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as support_buf } -> {
-                                        let ok_dcreq: bool = blocks? emit_dcreq_file(module_bytes, target_slice, @support_buf, output_dir);
+                                        let ok_dcreq: bool8 = blocks? emit_dcreq_file(module_bytes, target_slice, @support_buf, output_dir);
                                         |bytes_mod|::buffer_close(move support_buf);
                                         ok_dcreq
                                     }
@@ -1493,7 +1493,7 @@ public machine run_frame(
         target_slice: @[u8],
         support_buf: @|bytes_mod|::ByteBuffer,
         output_dir: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1536,14 +1536,14 @@ public machine run_frame(
 public machine run_construct(
     repo_root: @[u8],
     output_dir: @[u8],
-    traverse: bool
-) -> bool
+    traverse: bool8
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    let dir_ok: bool = blocks? create_fresh_directory(output_dir);
+    let dir_ok: bool8 = blocks? create_fresh_directory(output_dir);
     transition dir_ok {
         false -> false,
         true ->
@@ -1556,7 +1556,7 @@ public machine run_construct(
                             false
                         },
                         |bytes_mod|::BufferGrowOutcome::Ok { buffer as delta_root_buf } -> {
-                            let built_ok: bool = blocks? construct_with_delta_root(repo_root, @delta_root_buf, output_dir, traverse);
+                            let built_ok: bool8 = blocks? construct_with_delta_root(repo_root, @delta_root_buf, output_dir, traverse);
                             |bytes_mod|::buffer_close(move delta_root_buf);
                             built_ok
                         }
@@ -1568,8 +1568,8 @@ public machine run_construct(
         repo_root: @[u8],
         delta_root_buf: @|bytes_mod|::ByteBuffer,
         output_dir: @[u8],
-        traverse: bool
-    ) -> bool
+        traverse: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1587,7 +1587,7 @@ public machine run_construct(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as support_buf } -> {
-                        let ok: bool = blocks? construct_loaded(repo_root, delta_dir, @support_buf, output_dir, traverse);
+                        let ok: bool8 = blocks? construct_loaded(repo_root, delta_dir, @support_buf, output_dir, traverse);
                         |bytes_mod|::buffer_close(move support_buf);
                         ok
                     }
@@ -1600,8 +1600,8 @@ public machine run_construct(
         delta_dir: @[u8],
         support_buf: @|bytes_mod|::ByteBuffer,
         output_dir: @[u8],
-        traverse: bool
-    ) -> bool
+        traverse: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1622,7 +1622,7 @@ public machine run_construct(
                                 false
                             },
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as adapter_buf } -> {
-                                let ok: bool = blocks? construct_with_adapter(repo_root, delta_dir, support, @adapter_buf, output_dir, traverse);
+                                let ok: bool8 = blocks? construct_with_adapter(repo_root, delta_dir, support, @adapter_buf, output_dir, traverse);
                                 |bytes_mod|::buffer_close(move adapter_buf);
                                 ok
                             }
@@ -1637,8 +1637,8 @@ public machine run_construct(
         support: @[u8],
         adapter_buf: @|bytes_mod|::ByteBuffer,
         output_dir: @[u8],
-        traverse: bool
-    ) -> bool
+        traverse: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1658,7 +1658,7 @@ public machine run_construct(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as expanded_base } ->
                         match !traverse {
                             true -> {
-                                let ok: bool = blocks? construct_emit_producers(repo_root, delta_dir, support, adapter, @expanded_base, output_dir);
+                                let ok: bool8 = blocks? construct_emit_producers(repo_root, delta_dir, support, adapter, @expanded_base, output_dir);
                                 |bytes_mod|::buffer_close(move expanded_base);
                                 ok
                             },
@@ -1669,7 +1669,7 @@ public machine run_construct(
                                         false
                                     },
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as expanded_buf } -> {
-                                        let ok: bool = blocks? construct_emit_producers(repo_root, delta_dir, support, adapter, @expanded_buf, output_dir);
+                                        let ok: bool8 = blocks? construct_emit_producers(repo_root, delta_dir, support, adapter, @expanded_buf, output_dir);
                                         |bytes_mod|::buffer_close(move expanded_buf);
                                         ok
                                     }
@@ -1761,7 +1761,7 @@ public machine run_construct(
         adapter: @[u8],
         expanded_buf: @|bytes_mod|::ByteBuffer,
         output_dir: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1779,7 +1779,7 @@ public machine run_construct(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as wide_sup_buf } -> {
-                        let ok: bool = blocks? build_producers_from_wide(repo_root, delta_dir, support, adapter, expanded, @wide_sup_buf, output_dir);
+                        let ok: bool8 = blocks? build_producers_from_wide(repo_root, delta_dir, support, adapter, expanded, @wide_sup_buf, output_dir);
                         |bytes_mod|::buffer_close(move wide_sup_buf);
                         ok
                     }
@@ -1795,7 +1795,7 @@ public machine run_construct(
         expanded: @[u8],
         wide_sup_buf: @|bytes_mod|::ByteBuffer,
         output_dir: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1813,7 +1813,7 @@ public machine run_construct(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as packed_buf } -> {
-                        let ok: bool = blocks? emit_all_six(repo_root, delta_dir, support, adapter, expanded, wide_support, @packed_buf, output_dir);
+                        let ok: bool8 = blocks? emit_all_six(repo_root, delta_dir, support, adapter, expanded, wide_support, @packed_buf, output_dir);
                         |bytes_mod|::buffer_close(move packed_buf);
                         ok
                     }
@@ -1830,7 +1830,7 @@ public machine run_construct(
         wide_support: @[u8],
         packed_buf: @|bytes_mod|::ByteBuffer,
         output_dir: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1848,7 +1848,7 @@ public machine run_construct(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as cust_buf } -> {
-                        let ok: bool = blocks? emit_with_custody(repo_root, delta_dir, support, adapter, expanded, wide_support, packed, @cust_buf, output_dir);
+                        let ok: bool8 = blocks? emit_with_custody(repo_root, delta_dir, support, adapter, expanded, wide_support, packed, @cust_buf, output_dir);
                         |bytes_mod|::buffer_close(move cust_buf);
                         ok
                     }
@@ -1866,7 +1866,7 @@ public machine run_construct(
         packed: @[u8],
         custody_buf: @|bytes_mod|::ByteBuffer,
         output_dir: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1890,7 +1890,7 @@ public machine run_construct(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as new_sum_buf } -> {
-                        let ok: bool = blocks? build_producer_and_reader(
+                        let ok: bool8 = blocks? build_producer_and_reader(
                             repo_root,
                             delta_dir,
                             support,
@@ -2053,7 +2053,7 @@ public machine run_construct(
         old_sum_buf: @|bytes_mod|::ByteBuffer,
         new_sum_buf: @|bytes_mod|::ByteBuffer,
         output_dir: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2097,7 +2097,7 @@ public machine run_construct(
                                         false
                                     },
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as producer_buf } -> {
-                                        let ok: bool = blocks? compile_and_write_outputs(
+                                        let ok: bool8 = blocks? compile_and_write_outputs(
                                             repo_root,
                                             delta_dir,
                                             support,
@@ -2129,7 +2129,7 @@ public machine run_construct(
         packed: @[u8],
         producer_buf: @|bytes_mod|::ByteBuffer,
         output_dir: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2172,7 +2172,7 @@ public machine run_construct(
         producer_gamma: @[u8],
         output_dir: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2187,7 +2187,7 @@ public machine run_construct(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as gamma_buf } -> {
-                        let ok: bool = blocks? compile_with_gamma_path(
+                        let ok: bool8 = blocks? compile_with_gamma_path(
                             repo_root,
                             delta_dir,
                             @gamma_buf,
@@ -2219,7 +2219,7 @@ public machine run_construct(
         producer_gamma: @[u8],
         output_dir: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2237,7 +2237,7 @@ public machine run_construct(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as out_prod_buf } -> {
-                        let ok: bool = blocks? compile_cand_and_reader(
+                        let ok: bool8 = blocks? compile_cand_and_reader(
                             repo_root,
                             delta_dir,
                             gamma_exe,
@@ -2271,7 +2271,7 @@ public machine run_construct(
         producer_gamma: @[u8],
         output_dir: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2280,7 +2280,7 @@ public machine run_construct(
         let op_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@out_prod_buf.run);
         let op_length: u64 = |bytes_mod|::min_u64(out_prod_buf.length, op_raw.length);
         let out_prod_exe: @[u8] = @op_raw[0..op_length];
-        let built_prod: bool = blocks? compile_with_gamma(gamma_exe, producer_gamma, out_prod_exe, host_kind);
+        let built_prod: bool8 = blocks? compile_with_gamma(gamma_exe, producer_gamma, out_prod_exe, host_kind);
         transition built_prod {
             false -> false,
             true ->
@@ -2293,7 +2293,7 @@ public machine run_construct(
                                 false
                             },
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as eps_src_buf } -> {
-                                let ok: bool = blocks? compile_candidate_gamma(
+                                let ok: bool8 = blocks? compile_candidate_gamma(
                                     repo_root,
                                     delta_dir,
                                     gamma_exe,
@@ -2324,7 +2324,7 @@ public machine run_construct(
         expanded: @[u8],
         packed: @[u8],
         candidate: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2344,7 +2344,7 @@ public machine run_construct(
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as delta_path } -> {
                                 let dp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@delta_path.run);
                                 let dp_len: u64 = |bytes_mod|::min_u64(delta_path.length, dp_raw.length);
-                                let ok: bool = blocks? compare_canonical(@dp_raw[0..dp_len], source, support, adapter, expanded, candidate);
+                                let ok: bool8 = blocks? compare_canonical(@dp_raw[0..dp_len], source, support, adapter, expanded, candidate);
                                 |bytes_mod|::buffer_close(move delta_path);
                                 ok
                             }
@@ -2359,7 +2359,7 @@ public machine run_construct(
             adapter: @[u8],
             expanded: @[u8],
             candidate: @[u8]
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -2374,7 +2374,7 @@ public machine run_construct(
                             false
                         },
                         |bytes_mod|::BufferGrowOutcome::Ok { buffer as canonical_buf } -> {
-                            let ok: bool = check_replaced_equal(@canonical_buf, adapter, expanded, candidate);
+                            let ok: bool8 = check_replaced_equal(@canonical_buf, adapter, expanded, candidate);
                             |bytes_mod|::buffer_close(move canonical_buf);
                             ok
                         }
@@ -2387,7 +2387,7 @@ public machine run_construct(
             adapter: @[u8],
             expanded: @[u8],
             candidate: @[u8]
-        ) -> bool
+        ) -> bool8
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
@@ -2404,7 +2404,7 @@ public machine run_construct(
                         |bytes_mod|::BufferGrowOutcome::Ok { buffer as exp_buf } -> {
                             let exp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@exp_buf.run);
                             let exp_len: u64 = |bytes_mod|::min_u64(exp_buf.length, exp_raw.length);
-                            let matched: bool = |bytes_mod|::bytes_equal(candidate, @exp_raw[0..exp_len]);
+                            let matched: bool8 = |bytes_mod|::bytes_equal(candidate, @exp_raw[0..exp_len]);
                             |bytes_mod|::buffer_close(move exp_buf);
                             matched
                         }
@@ -2427,7 +2427,7 @@ public machine run_construct(
         producer_gamma: @[u8],
         output_dir: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2447,7 +2447,7 @@ public machine run_construct(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as cand_buf } -> {
                         let cand_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@cand_buf.run);
                         let cand_len: u64 = |bytes_mod|::min_u64(cand_buf.length, cand_raw.length);
-                        let ok: bool = match blocks? verify_candidate_against_canonical(
+                        let ok: bool8 = match blocks? verify_candidate_against_canonical(
                                 repo_root,
                                 eps_source,
                                 support,
@@ -2487,7 +2487,7 @@ public machine run_construct(
         wide_support: @[u8],
         output_dir: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2513,7 +2513,7 @@ public machine run_construct(
         producer_gamma: @[u8],
         wide_support: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2530,7 +2530,7 @@ public machine run_construct(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as comp_p_buf } -> {
                         let cp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@comp_p_buf.run);
                         let cp_length: u64 = |bytes_mod|::min_u64(comp_p_buf.length, cp_raw.length);
-                        let ok_b: bool = blocks? compile_with_gamma(gamma_exe, candidate, @cp_raw[0..cp_length], host_kind);
+                        let ok_b: bool8 = blocks? compile_with_gamma(gamma_exe, candidate, @cp_raw[0..cp_length], host_kind);
                         |bytes_mod|::buffer_close(move comp_p_buf);
                         match ok_b {
                             false -> false,
@@ -2552,7 +2552,7 @@ public machine run_construct(
         packed: @[u8],
         output_dir: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2567,7 +2567,7 @@ public machine run_construct(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as req_buf } -> {
-                        let ok: bool = blocks? build_reader_from_buf(gamma_exe, packed, @req_buf, output_dir, host_kind);
+                        let ok: bool8 = blocks? build_reader_from_buf(gamma_exe, packed, @req_buf, output_dir, host_kind);
                         |bytes_mod|::buffer_close(move req_buf);
                         ok
                     }
@@ -2581,7 +2581,7 @@ public machine run_construct(
         req_buf: @|bytes_mod|::ByteBuffer,
         output_dir: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2599,7 +2599,7 @@ public machine run_construct(
                         false
                     },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as w1_buf } -> {
-                        let ok: bool = blocks? build_reader_widen_failure(gamma_exe, packed, req_orig, move w1_buf, output_dir, host_kind);
+                        let ok: bool8 = blocks? build_reader_widen_failure(gamma_exe, packed, req_orig, move w1_buf, output_dir, host_kind);
                         ok
                     }
                 }
@@ -2613,7 +2613,7 @@ public machine run_construct(
         w1_buf: |bytes_mod|::ByteBuffer,
         output_dir: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2653,7 +2653,7 @@ public machine run_construct(
         wider_buf: |bytes_mod|::ByteBuffer,
         output_dir: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2678,7 +2678,7 @@ public machine run_construct(
                         let rd_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@reader_buf.run);
                         let rd_length: u64 = |bytes_mod|::min_u64(reader_buf.length, rd_raw.length);
                         let reader_gamma: @[u8] = @rd_raw[0..rd_length];
-                        let ok_bin: bool = blocks? write_and_compile_reader(gamma_exe, reader_gamma, output_dir, host_kind);
+                        let ok_bin: bool8 = blocks? write_and_compile_reader(gamma_exe, reader_gamma, output_dir, host_kind);
                         |bytes_mod|::buffer_close(move reader_buf);
                         ok_bin
                     }
@@ -2690,7 +2690,7 @@ public machine run_construct(
     machine print_joined_identity(
         directory: @[u8],
         name: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2720,7 +2720,7 @@ public machine run_construct(
         reader_gamma: @[u8],
         output_dir: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -2740,7 +2740,7 @@ public machine run_construct(
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as rb_buf } -> {
                                 let rb_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@rb_buf.run);
                                 let rb_length: u64 = |bytes_mod|::min_u64(rb_buf.length, rb_raw.length);
-                                let compiled: bool = blocks? compile_with_gamma(gamma_exe, reader_gamma, @rb_raw[0..rb_length], host_kind);
+                                let compiled: bool8 = blocks? compile_with_gamma(gamma_exe, reader_gamma, @rb_raw[0..rb_length], host_kind);
                                 |bytes_mod|::buffer_close(move rb_buf);
                                 match compiled {
                                     false -> false,

@@ -1,15 +1,15 @@
-data Counter { changed: bool; }
+data Counter { changed: bool8; }
         machine main() -> u8 {
             mutable counter: Counter;
             run(@mutable counter)
         }
         machine run(counter: @mutable Counter) -> u8 {
             transition { advance(counter) -> selected(counter.changed), _ -> 7 }
-            machine advance(counter: @mutable Counter) -> bool {
+            machine advance(counter: @mutable Counter) -> bool8 {
                 counter.changed = !counter.changed;
                 counter.changed
             }
-            machine selected(changed: bool) -> u8 {
+            machine selected(changed: bool8) -> u8 {
                 transition changed { true -> 42, _ -> 7 }
             }
         }

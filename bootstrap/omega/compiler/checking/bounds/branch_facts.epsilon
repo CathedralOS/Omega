@@ -1874,7 +1874,7 @@ machine OmegaScalarCompiler::immutable_bool_cell(@mutable self, state: i32, root
     }
 }
 
-// An immutable by-value integer/bool, immutable record field, or slice descriptor
+// An immutable by-value integer/bool8, immutable record field, or slice descriptor
 // length retains a learned bound across enclosing statement matches. A mutable
 // or borrowed place retains an enclosing arm's bound only while no intervening
 // write or call overlaps it.

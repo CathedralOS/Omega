@@ -88,7 +88,7 @@ machine transfer_page_prefix(
     destination_slice: @mutable [u8],
     source_buffer: @PageBuffer,
     used_len: u64
-) -> bool
+) -> bool8
     reaches none {
     let source_slice: @[u8] = |run|::Run::as_slice::<u8 in ByteStorage, u8>(@source_buffer.storage);
     transition used_len <= source_slice.length && used_len <= destination_slice.length {
@@ -122,7 +122,7 @@ machine grow_page_buffer(
                 },
                 BufferAllocResult::Ready { buffer as fresh } -> {
                     mutable new_buf: PageBuffer = move fresh;
-                    let copied: bool = transfer_page_prefix(|run|::Run::as_mut_slice::<u8 in ByteStorage, u8>(@mutable new_buf.storage), @old_buf, used_len);
+                    let copied: bool8 = transfer_page_prefix(|run|::Run::as_mut_slice::<u8 in ByteStorage, u8>(@mutable new_buf.storage), @old_buf, used_len);
                     release_page_buffer(move old_buf);
                     transition copied {
                         true -> BufferAllocResult::Ready { buffer: move new_buf },

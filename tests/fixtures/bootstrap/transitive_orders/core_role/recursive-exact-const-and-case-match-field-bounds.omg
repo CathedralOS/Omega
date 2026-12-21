@@ -12,7 +12,7 @@ data Counts [copy] {
     lit_count: u64;
     kept_min: u64;
     instance_count: u64;
-    clean: bool;
+    clean: bool8;
 }
 machine scan_insts(
     xs: @[Inst],

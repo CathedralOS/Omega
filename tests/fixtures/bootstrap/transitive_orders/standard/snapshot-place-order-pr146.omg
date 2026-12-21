@@ -1,5 +1,5 @@
 data Tape { length: u64; }
-machine touch(t: @mutable Tape) -> bool { t.length = t.length; true }
+machine touch(t: @mutable Tape) -> bool8 { t.length = t.length; true }
 machine compute_len(base: u64, delta: u64) -> u64
     requires base <= 1000u64, delta <= 1000u64
 {

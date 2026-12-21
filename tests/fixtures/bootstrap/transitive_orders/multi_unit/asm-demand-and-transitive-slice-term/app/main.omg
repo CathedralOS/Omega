@@ -2,12 +2,12 @@
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega}/language/core/numeric/integer.omg as int_ops;
 
-machine is_non_decimal(src: @[u8], start: u64, end: u64) -> bool terminates? {
+machine is_non_decimal(src: @[u8], start: u64, end: u64) -> bool8 terminates? {
     transition start < 1000000000 && start + 1 < end && end <= src.length {
         true -> chk(src, start),
         _ -> false
     }
-    machine chk(src: @[u8], start: u64) -> bool
+    machine chk(src: @[u8], start: u64) -> bool8
     requires start < 1000000000, start + 1 < src.length terminates? {
         let b0: u8 = src[start];
         let b1: u8 = src[start + 1];
@@ -15,12 +15,12 @@ machine is_non_decimal(src: @[u8], start: u64, end: u64) -> bool terminates? {
     }
 }
 
-machine is_non_decimal_strict_end(src: @[u8], start: u64, end: u64) -> bool terminates? {
+machine is_non_decimal_strict_end(src: @[u8], start: u64, end: u64) -> bool8 terminates? {
     transition start < 1000000000 && start + 1 <= end && end < src.length {
         true -> chk(src, start),
         _ -> false
     }
-    machine chk(src: @[u8], start: u64) -> bool
+    machine chk(src: @[u8], start: u64) -> bool8
     requires start < 1000000000, start + 1 < src.length terminates? {
         src[start] == 48 && src[start + 1] == 120
     }
@@ -46,9 +46,9 @@ machine simd_probe() -> u32 terminates? {
 }
 
 machine main() -> u8 terminates? {
-    let ok1: bool = is_non_decimal("0x10", 0, 4);
-    let ok2: bool = !is_non_decimal("10", 0, 2);
-    let ok3: bool = is_non_decimal_strict_end("0x10", 0, 2);
+    let ok1: bool8 = is_non_decimal("0x10", 0, 4);
+    let ok2: bool8 = !is_non_decimal("10", 0, 2);
+    let ok3: bool8 = is_non_decimal_strict_end("0x10", 0, 2);
     let tz: u32 = simd_probe();
     transition ok1 && ok2 && ok3 && tz == 2u32 {
         true -> 42,

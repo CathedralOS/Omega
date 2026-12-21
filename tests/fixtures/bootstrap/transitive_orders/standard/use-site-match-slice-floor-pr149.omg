@@ -1,6 +1,6 @@
 machine encode_frame(output: @mutable [u8], tag: u8, space: u8, coord: u64, lim: u64) -> u64 {
-    let coord_ok: bool = coord <= 1000u64 && (space != 0u8 || coord == 0u64);
-    let lim_ok: bool = match tag == 2u8 {
+    let coord_ok: bool8 = coord <= 1000u64 && (space != 0u8 || coord == 0u64);
+    let lim_ok: bool8 = match tag == 2u8 {
         true -> lim < 1000u64,
         _ -> lim == 0u64
     };

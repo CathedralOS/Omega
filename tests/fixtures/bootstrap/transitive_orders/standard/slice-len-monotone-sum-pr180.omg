@@ -1,5 +1,5 @@
 
-machine cmp_loop(pool: @[u8], start: u64, text: @[u8], idx: u64) -> bool
+machine cmp_loop(pool: @[u8], start: u64, text: @[u8], idx: u64) -> bool8
     requires start <= pool.length && text.length <= pool.length - start && idx <= text.length
     terminates by text.length - idx
 {
@@ -11,7 +11,7 @@ machine cmp_loop(pool: @[u8], start: u64, text: @[u8], idx: u64) -> bool
         _ -> true
     }
 }
-machine check_eq(pool: @[u8], start: u64, len: u64, text: @[u8]) -> bool
+machine check_eq(pool: @[u8], start: u64, len: u64, text: @[u8]) -> bool8
     requires start <= pool.length && len <= pool.length - start
 {
     match text.length == len {

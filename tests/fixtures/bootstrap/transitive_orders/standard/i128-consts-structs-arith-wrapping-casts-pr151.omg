@@ -2,13 +2,13 @@ const I64_MIN_128: i128 = -9223372036854775808i128;
 const I64_MAX_128: i128 = 9223372036854775807i128;
 
 public data Interval [copy] {
-    known: bool;
+    known: bool8;
     minimum: i128;
     maximum: i128;
 }
 
 public data CheckedI64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: i64;
 }
 

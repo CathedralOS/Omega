@@ -1,4 +1,4 @@
-data Hit [copy] { found: bool; index: u64; }
+data Hit [copy] { found: bool8; index: u64; }
 machine find(bytes: @[u8]) -> Hit ensures !result.found || result.index < bytes.length {
     Hit { found: false, index: 0u64 }
 }

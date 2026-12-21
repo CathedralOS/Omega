@@ -2,4 +2,4 @@ machine main() -> u8 {
     let x: u64 = flag();
     42
 }
-machine flag() -> bool { true }
+machine flag() -> bool8 { true }

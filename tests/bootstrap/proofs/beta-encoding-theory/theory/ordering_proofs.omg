@@ -322,10 +322,10 @@ public machine emit_mutated_envelope(
         }
     };
 
-    let definitions_ok: bool = definitions.length <= 16777216;
-    let prop_ok: bool = prop_bytes <= 16777216;
-    let prefix_ok: bool = prefix_bytes <= 16777216;
-    let field_ok: bool = field_offset <= 4096;
+    let definitions_ok: bool8 = definitions.length <= 16777216;
+    let prop_ok: bool8 = prop_bytes <= 16777216;
+    let prefix_ok: bool8 = prefix_bytes <= 16777216;
+    let field_ok: bool8 = field_offset <= 4096;
     let definitions_bytes: u64 = match definitions_ok {
         true -> definitions.length,
         false -> 0

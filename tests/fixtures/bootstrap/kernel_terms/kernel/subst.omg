@@ -784,7 +784,7 @@ machine remap_preserves(
     kind: u8,
     h: u32,
     sc: u32
-) -> bool {
+) -> bool8 {
     transition h < |tm|::MAX_TERMS {
         true -> chk(ta, kind, h, sc),
         _ -> true
@@ -794,10 +794,10 @@ machine remap_preserves(
         kind: u8,
         h: u32,
         sc: u32
-    ) -> bool
+    ) -> bool8
         requires h < |tm|::MAX_TERMS
     {
-        let ok: bool = (ta.req_bind[h] as u32) <= sc;
+        let ok: bool8 = (ta.req_bind[h] as u32) <= sc;
         transition kind == REMAP_SHIFT || kind == REMAP_SUBST {
             true -> ok,
             _ -> chk_lvl(ta, kind, h)
@@ -807,10 +807,10 @@ machine remap_preserves(
         ta: @|tm|::TermArena,
         kind: u8,
         h: u32
-    ) -> bool
+    ) -> bool8
         requires h < |tm|::MAX_TERMS
     {
-        let ok: bool = ta.has_lparam[h] == 0;
+        let ok: bool8 = ta.has_lparam[h] == 0;
         transition kind == REMAP_LEVELS {
             true -> ok,
             _ -> false

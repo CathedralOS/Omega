@@ -1,6 +1,6 @@
 data Row [copy] { kind: u8; idx: u64; }
 machine bad(row: Row, a: @[u64], b: @[u64]) -> u64 {
-    let has_sym: bool = match row.kind == 1u8 { true -> row.idx < a.length, false -> row.idx < b.length };
+    let has_sym: bool8 = match row.kind == 1u8 { true -> row.idx < a.length, false -> row.idx < b.length };
     match has_sym {
         false -> 0u64,
         true -> match row.kind == 2u8 { true -> a[row.idx], false -> 0u64 }

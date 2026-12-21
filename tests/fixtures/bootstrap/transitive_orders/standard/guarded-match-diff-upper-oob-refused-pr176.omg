@@ -2,7 +2,7 @@
 public machine read_guarded(xs: @[u8], start: u64, end: u64, pos: u64) -> u8
     requires start <= xs.length
 {
-    let local_valid: bool = start <= end && end <= xs.length;
+    let local_valid: bool8 = start <= end && end <= xs.length;
     let count: u64 = match local_valid {
         true -> xs.length - start,
         false -> 1u64

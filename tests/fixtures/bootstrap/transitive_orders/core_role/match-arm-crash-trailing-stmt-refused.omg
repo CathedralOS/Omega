@@ -1,5 +1,5 @@
 public data Trap {}
-machine bad(cond: bool) crashes? Trap {
+machine bad(cond: bool8) crashes? Trap {
     mutable x: u64 = 0u64;
     match cond { true -> {}, false -> { crash Trap; x = 1u64; } };
 }

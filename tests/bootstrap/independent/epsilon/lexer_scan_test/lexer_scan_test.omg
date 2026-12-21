@@ -71,7 +71,7 @@ machine append_case(
     cursor: u8,
     selected: [u8; 10],
     whole: [u8; 10],
-    include_whole: bool
+    include_whole: bool8
 ) -> BatchOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -721,7 +721,7 @@ public machine build_punctuation_batch(
 
 public machine dump_batches(
     output_dir: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -742,7 +742,7 @@ public machine dump_batches(
         req_name: @[u8],
         exp_name: @[u8],
         outcome: BatchOutcome
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -751,7 +751,7 @@ public machine dump_batches(
         transition outcome {
             BatchOutcome::Failed -> false,
             BatchOutcome::Ok { request, expected } -> {
-                let e_ok: bool = blocks? write_both_buffers(output_dir, req_name, exp_name, @request, @expected);
+                let e_ok: bool8 = blocks? write_both_buffers(output_dir, req_name, exp_name, @request, @expected);
                 |bytes_mod|::buffer_close(move request);
                 |bytes_mod|::buffer_close(move expected);
                 e_ok
@@ -765,7 +765,7 @@ public machine dump_batches(
         exp_name: @[u8],
         request: @|bytes_mod|::ByteBuffer,
         expected: @|bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -781,7 +781,7 @@ public machine dump_batches(
         dir: @[u8],
         name: @[u8],
         source_buf: @|bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -800,7 +800,7 @@ public machine dump_batches(
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready_path } -> {
                         let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@ready_path.run);
                         let p_length: u64 = |bytes_mod|::min_u64(ready_path.length, p_raw.length);
-                        let wrote: bool = blocks? |bytes_mod|::write_file_exact(@p_raw[0..p_length], @s_raw[0..s_length]);
+                        let wrote: bool8 = blocks? |bytes_mod|::write_file_exact(@p_raw[0..p_length], @s_raw[0..s_length]);
                         |bytes_mod|::buffer_close(move ready_path);
                         wrote
                     }

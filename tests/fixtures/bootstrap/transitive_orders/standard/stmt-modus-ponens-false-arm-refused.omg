@@ -1,5 +1,5 @@
 machine main() -> u8 { 42u8 }
-machine bad(executes: bool, out_exec: @mutable [u64], exec_cap: u64, exec_len: u64) -> u64
+machine bad(executes: bool8, out_exec: @mutable [u64], exec_cap: u64, exec_len: u64) -> u64
     requires exec_cap <= out_exec.length && exec_len <= exec_cap
 {
     match executes && exec_len >= exec_cap {

@@ -1,5 +1,5 @@
 
 machine main() -> u8 {
-    let flag: bool = false;
+    let flag: bool8 = false;
     match flag { true -> 1u8, x -> 42u8 }
 }

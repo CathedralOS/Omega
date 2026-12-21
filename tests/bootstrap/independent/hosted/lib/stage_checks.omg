@@ -13,14 +13,14 @@ const SPAN_RECORD_BYTES: u64 = 16u64;
 const GROUP_META_RECORD_BYTES: u64 = 80u64;
 
 public data OptimizationControlPack [linear] {
-    valid: bool;
+    valid: bool8;
     payload: |buffer_lib|::ByteBuffer;
     body_spans: |buffer_lib|::ByteBuffer;
     case_count: u64;
 }
 
 public data TestGroupControlPack [linear] {
-    valid: bool;
+    valid: bool8;
     payload: |buffer_lib|::ByteBuffer;
     body_spans: |buffer_lib|::ByteBuffer;
     expected_records: |buffer_lib|::ByteBuffer;
@@ -85,14 +85,14 @@ public machine hosted_scope_path_at(
 
 public machine is_in_hosted_scope(
     candidate_path: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     scan_scope(candidate_path, 0u64)
 
     machine scan_scope(
         candidate_path: @[u8],
         entry_index: u64
-    ) -> bool
+    ) -> bool8
         requires entry_index <= HOSTED_SCOPE_COUNT
         reaches none
         terminates by HOSTED_SCOPE_COUNT - entry_index {
@@ -109,7 +109,7 @@ public machine is_in_hosted_scope(
 
 public machine is_canonical_relative_path(
     relative_path: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     let total_length: u64 = relative_path.length;
     transition total_length == 0u64 {
@@ -125,7 +125,7 @@ public machine is_canonical_relative_path(
         relative_path: @[u8],
         byte_index: u64,
         segment_start: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= relative_path.length
         requires segment_start <= byte_index
         reaches none
@@ -152,7 +152,7 @@ public machine is_canonical_relative_path(
 
     machine segment_valid(
         segment: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         match segment.length == 0u64 {
             true -> false,
@@ -235,7 +235,7 @@ machine append_control_case_record(
     spans_buffer: |buffer_lib|::ByteBuffer,
     case_body: @[u8],
     owner_name: @[u8],
-    ok_flag: @mutable [bool; 1]
+    ok_flag: @mutable [bool8; 1]
 ) -> PairPackOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
@@ -306,7 +306,7 @@ machine append_staged_optimization_body(
     operations: @[u8],
     helpers_text: @[u8],
     owner_name: @[u8],
-    ok_flag: @mutable [bool; 1]
+    ok_flag: @mutable [bool8; 1]
 ) -> PairPackOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
@@ -368,7 +368,7 @@ machine append_staged_optimization_body(
         spans_buffer: |buffer_lib|::ByteBuffer,
         body_buffer: @|buffer_lib|::ByteBuffer,
         owner_name: @[u8],
-        ok_flag: @mutable [bool; 1]
+        ok_flag: @mutable [bool8; 1]
     ) -> PairPackOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
@@ -401,7 +401,7 @@ public machine build_optimization_controls(
     let wrong_choice_call: @[u8] = "Optimizations::enable(@mutable builder.optimizations, Optimization::UnknownChoice);";
     let duplicate_calls: @[u8] = "Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup); Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);";
 
-    mutable ok_flag: [bool; 1] = [true];
+    mutable ok_flag: [bool8; 1] = [true];
     let payload_zero: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
     let spans_zero: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
 
@@ -515,7 +515,7 @@ public machine build_optimization_controls(
 }
 
 data TagMaskOutcome [copy] {
-    valid: bool;
+    valid: bool8;
     mask: u32;
 }
 
@@ -523,7 +523,7 @@ public machine verify_optimization_observations(
     controls: @OptimizationControlPack,
     observation_bytes: @[u8],
     expected_mask: u32
-) -> bool
+) -> bool8
     reaches none {
     transition controls.valid && controls.case_count == OPTIMIZATION_CONTROL_COUNT {
         false -> false,
@@ -546,7 +546,7 @@ public machine verify_optimization_observations(
         expected_mask: u32,
         case_index: u64,
         byte_offset: u64
-    ) -> bool
+    ) -> bool8
         requires case_index <= OPTIMIZATION_CONTROL_COUNT
         requires spans_slice.length == OPTIMIZATION_CONTROL_COUNT * SPAN_RECORD_BYTES
         requires byte_offset <= observation_bytes.length
@@ -570,7 +570,7 @@ public machine verify_optimization_observations(
                                 let span_offset: u64 = case_index * SPAN_RECORD_BYTES;
                                 let body_start: u64 = read_u64_le_safe(spans_slice, span_offset);
                                 let body_end: u64 = read_u64_le_safe(spans_slice, span_offset + 8u64);
-                                let coord_ok: bool = match tag_count == 0u64 {
+                                let coord_ok: bool8 = match tag_count == 0u64 {
                                     true -> true,
                                     false ->
                                         match first_coordinate < 0i32 || body_end < body_start || body_end > payload_slice.length {
@@ -587,7 +587,7 @@ public machine verify_optimization_observations(
                                         }
                                 };
                                 let mask_outcome: TagMaskOutcome = compute_tag_mask(observation_bytes, tags_offset, 0u64, tag_count, 0u32);
-                                let case_ok: bool = mask_outcome.valid && coord_ok && check_case_expectation(
+                                let case_ok: bool8 = mask_outcome.valid && coord_ok && check_case_expectation(
                                     case_index,
                                     accepted,
                                     observation_bytes,
@@ -643,10 +643,10 @@ public machine verify_optimization_observations(
         tag_count: u64,
         mask: u32,
         expected_mask: u32
-    ) -> bool
+    ) -> bool8
         requires tags_offset <= observation_bytes.length
         reaches none {
-        let single_tag_is_one: bool = tag_count == 1u64 && observation_bytes.length >= 4u64 && tags_offset <= observation_bytes.length - 4u64
+        let single_tag_is_one: bool8 = tag_count == 1u64 && observation_bytes.length >= 4u64 && tags_offset <= observation_bytes.length - 4u64
             && read_u32_le_safe(observation_bytes, tags_offset) == 1u32;
         transition case_index {
             0u64 -> accepted != 0u32 && mask == expected_mask,
@@ -671,7 +671,7 @@ machine push_group_expectation(
     expected_length: u64,
     fixture_start: u64,
     fixture_length: u64,
-    ok_flag: @mutable [bool; 1]
+    ok_flag: @mutable [bool8; 1]
 ) -> |buffer_lib|::ByteBuffer
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
@@ -694,7 +694,7 @@ machine push_group_expectation(
         records_buffer: |buffer_lib|::ByteBuffer,
         values: @[u64],
         value_index: u64,
-        ok_flag: @mutable [bool; 1]
+        ok_flag: @mutable [bool8; 1]
     ) -> |buffer_lib|::ByteBuffer
         requires value_index <= 10u64 && values.length == 10u64
         reaches |virtual_memory|::OsPageMemory
@@ -730,7 +730,7 @@ public machine build_test_group_controls(
     let stage_wrong_arity: @[u8] = "use fixtures.omg as fix; machine build(builder:@mutable BuildPlan){_ = builder.tests.group::<|fix|::Checks::exercise, |fix|::with_fixture, Third>();} ";
     let stage_value_operand: @[u8] = "use fixtures.omg as fix; machine build(builder:@mutable BuildPlan){_ = builder.tests.group::<42u8, |fix|::with_fixture>();} ";
 
-    mutable ok_flag: [bool; 1] = [true];
+    mutable ok_flag: [bool8; 1] = [true];
     let payload_zero: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
     let spans_zero: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
     let records_zero: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
@@ -884,7 +884,7 @@ public machine build_test_group_controls(
 public machine verify_test_group_observations(
     controls: @TestGroupControlPack,
     observation_bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition controls.valid && controls.case_count == TEST_GROUP_CONTROL_COUNT {
         false -> false,
@@ -918,7 +918,7 @@ public machine verify_test_group_observations(
         observation_bytes: @[u8],
         case_index: u64,
         byte_offset: u64
-    ) -> bool
+    ) -> bool8
         requires case_index <= TEST_GROUP_CONTROL_COUNT
         requires spans_slice.length == TEST_GROUP_CONTROL_COUNT * SPAN_RECORD_BYTES
         requires records_slice.length == TEST_GROUP_CONTROL_COUNT * GROUP_META_RECORD_BYTES
@@ -936,7 +936,7 @@ public machine verify_test_group_observations(
                         let record_offset: u64 = case_index * GROUP_META_RECORD_BYTES;
                         let expect_accepted: u64 = read_u64_le_safe(records_slice, record_offset);
                         let expect_count: u64 = read_u64_le_safe(records_slice, record_offset + 8u64);
-                        let accepted_matches: bool = match expect_accepted == 1u64 {
+                        let accepted_matches: bool8 = match expect_accepted == 1u64 {
                             true -> accepted != 0u32,
                             false -> accepted == 0u32
                         };
@@ -958,7 +958,7 @@ public machine verify_test_group_observations(
                                                     true -> false,
                                                     false -> {
                                                         let body_slice: @[u8] = @payload_slice[body_start..body_end];
-                                                        let spans_ok: bool = check_four_operand_spans(
+                                                        let spans_ok: bool8 = check_four_operand_spans(
                                                             body_slice,
                                                             records_slice,
                                                             record_offset + 16u64,
@@ -996,7 +996,7 @@ public machine verify_test_group_observations(
         expect_cursor: u64,
         observation_bytes: @[u8],
         coords_cursor: u64
-    ) -> bool
+    ) -> bool8
         requires records_slice.length >= 64u64 && expect_cursor <= records_slice.length - 64u64
         requires observation_bytes.length >= 32u64 && coords_cursor <= observation_bytes.length - 32u64
         reaches none {
@@ -1009,7 +1009,7 @@ public machine verify_test_group_observations(
             observation_bytes: @[u8],
             coords_cursor: u64,
             operand_index: u64
-        ) -> bool
+        ) -> bool8
             requires operand_index <= 4u64
             requires expect_cursor <= records_slice.length
             requires coords_cursor <= observation_bytes.length
@@ -1026,7 +1026,7 @@ public machine verify_test_group_observations(
                             let actual_end: u64 = read_u32_le_safe(observation_bytes, coords_cursor + 4u64) as u64;
                             let expect_start: u64 = read_u64_le_safe(records_slice, expect_cursor);
                             let expect_length: u64 = read_u64_le_safe(records_slice, expect_cursor + 8u64);
-                            let matched: bool = match expect_length == 0u64 {
+                            let matched: bool8 = match expect_length == 0u64 {
                                 true -> actual_start == 0u64 && actual_end == 0u64,
                                 false ->
                                     actual_start < actual_end && actual_end <= body_slice.length && expect_start <= body_slice.length && expect_length <= body_slice.length - expect_start

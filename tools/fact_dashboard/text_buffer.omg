@@ -9,16 +9,16 @@ public data ReportBuffer
     requires length <= 65536 {
     bytes: [u8; 65536];
     length: u64;
-    overflowed: bool; // Latches true on any push that would exceed 65,536 bytes so callers fail closed.
+    overflowed: bool8; // Latches true on any push that would exceed 65,536 bytes so callers fail closed.
 }
 
 public data ParsedUnsigned [copy] {
-    valid: bool;
+    valid: bool8;
     value: u64;
 }
 
 public data CheckedUnsigned [copy] {
-    valid: bool;
+    valid: bool8;
     value: u64;
 }
 
@@ -381,7 +381,7 @@ public machine saturating_inc_u64(
 public machine bytes_equal(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none
     terminates? {
     transition left.length == right.length {
@@ -393,7 +393,7 @@ public machine bytes_equal(
         left: @[u8],
         right: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length
         reaches none
         terminates? {
@@ -407,7 +407,7 @@ public machine bytes_equal(
         left: @[u8],
         right: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && byte_index < left.length
         reaches none
         terminates? {
@@ -421,7 +421,7 @@ public machine bytes_equal(
 public machine bytes_starts_with(
     haystack: @[u8],
     prefix: @[u8]
-) -> bool
+) -> bool8
     reaches none
     terminates? {
     transition prefix.length <= haystack.length {
@@ -433,7 +433,7 @@ public machine bytes_starts_with(
         haystack: @[u8],
         prefix: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires prefix.length <= haystack.length
         reaches none
         terminates? {
@@ -447,7 +447,7 @@ public machine bytes_starts_with(
         haystack: @[u8],
         prefix: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires prefix.length <= haystack.length && byte_index < prefix.length
         reaches none
         terminates? {
@@ -505,7 +505,7 @@ public machine find_byte(
 public machine contains_subslice(
     haystack: @[u8],
     needle: @[u8]
-) -> bool
+) -> bool8
     reaches none
     terminates? {
     transition needle.length == 0 {
@@ -516,7 +516,7 @@ public machine contains_subslice(
     machine check_length(
         haystack: @[u8],
         needle: @[u8]
-    ) -> bool
+    ) -> bool8
         requires needle.length > 0
         reaches none
         terminates? {
@@ -531,7 +531,7 @@ public machine contains_subslice(
         needle: @[u8],
         position: u64,
         last_start: u64
-    ) -> bool
+    ) -> bool8
         requires needle.length > 0 && needle.length <= haystack.length && last_start == haystack.length - needle.length
         reaches none
         terminates? {
@@ -546,7 +546,7 @@ public machine contains_subslice(
         needle: @[u8],
         position: u64,
         last_start: u64
-    ) -> bool
+    ) -> bool8
         requires needle.length > 0 && needle.length <= haystack.length && last_start == haystack.length - needle.length && position <= last_start
         reaches none
         terminates? {
@@ -561,7 +561,7 @@ public machine contains_subslice(
         needle: @[u8],
         position: u64,
         last_start: u64
-    ) -> bool
+    ) -> bool8
         requires needle.length > 0 && needle.length <= haystack.length && last_start == haystack.length - needle.length && position <= last_start
         reaches none
         terminates? {

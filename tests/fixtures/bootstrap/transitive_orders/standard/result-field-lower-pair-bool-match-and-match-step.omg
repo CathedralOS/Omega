@@ -36,7 +36,7 @@ machine scan_members(tokens: @[u32], token_index: u64, added: u64) -> ScanOut
     }
 }
 
-machine opt_step(after_kw: u64, has_label: bool, limit: u64) -> u64
+machine opt_step(after_kw: u64, has_label: bool8, limit: u64) -> u64
     requires after_kw < limit
     ensures result >= after_kw
     ensures result <= limit
@@ -66,7 +66,7 @@ machine driver(tokens: @[u32], idx: u64, reaches: u64, other: u64) -> DriverOut
             match tok {
                 10u32 -> {
                     let after_kw: u64 = idx + 1u64;
-                    let has_q: bool = match after_kw < n {
+                    let has_q: bool8 = match after_kw < n {
                         true -> tokens[after_kw] == 99u32,
                         false -> false
                     };

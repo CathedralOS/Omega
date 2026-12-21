@@ -29,7 +29,7 @@ public data ObservationListStepOutcome {
 }
 
 public data ObservationMeta [copy] {
-    ok: bool;
+    ok: bool8;
     label_start: u64;
     label_len: u64;
     request_start: u64;
@@ -87,7 +87,7 @@ public machine observation_list_meta(
     reaches none {
     let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@list.index_buffer.run);
     let offset: u64 = index *| OBSERVATION_RECORD_BYTES;
-    let valid_index: bool = list.index_buffer.length <= raw.length && raw.length >= OBSERVATION_RECORD_BYTES && list.index_buffer.length >= OBSERVATION_RECORD_BYTES
+    let valid_index: bool8 = list.index_buffer.length <= raw.length && raw.length >= OBSERVATION_RECORD_BYTES && list.index_buffer.length >= OBSERVATION_RECORD_BYTES
         && offset <= list.index_buffer.length - OBSERVATION_RECORD_BYTES && offset <= raw.length - OBSERVATION_RECORD_BYTES && offset <= 0x7FFFFFFFFFFFFFFFu64;
     transition valid_index {
         false ->
@@ -396,7 +396,7 @@ public machine read_epsilon_fixture(
 public machine closure_digest_bytes(
     closure_bytes: @[u8],
     out_digest: @mutable [u8; 32]
-) -> bool
+) -> bool8
     reaches none {
     mutable state: |sha256|::Sha256;
     |sha256|::digest_slice(@mutable state, closure_bytes);

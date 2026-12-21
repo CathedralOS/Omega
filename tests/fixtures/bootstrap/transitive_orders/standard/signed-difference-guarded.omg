@@ -1,8 +1,8 @@
 const DELTA_LIMIT: i128 = 1000000000000000000000000i128;
 public data Order [copy] {
-    less: bool;
-    equal: bool;
-    greater: bool;
+    less: bool8;
+    equal: bool8;
+    greater: bool8;
 }
 // Translate a dominating branch's relation on `(L + bl) vs (R + br)` to a
 // query on `(L + ql) vs (R + qr)` over exact mathematical integers.

@@ -1,4 +1,4 @@
-machine check_double(out_slots: @[u64], items: @[u64]) -> bool
+machine check_double(out_slots: @[u64], items: @[u64]) -> bool8
     requires out_slots.length >= items.length * 2u64
 {
     out_slots.length == 4u64 && items.length == 2u64

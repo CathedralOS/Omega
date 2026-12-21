@@ -70,7 +70,7 @@ machine check_syntax_case(
     expected_pos: u64,
     expected_limit: u64,
     expected_requested: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError
@@ -142,7 +142,7 @@ machine check_syntax_case(
         expected_pos: u64,
         expected_limit: u64,
         expected_requested: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError
@@ -170,7 +170,7 @@ machine check_syntax_case(
                         let out_len: u64 = |byte_buffer|::min_u64(res.stdout.length, out_raw.length);
                         let exp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exp_buf.run);
                         let exp_len: u64 = |byte_buffer|::min_u64(exp_buf.length, exp_raw.length);
-                        let matched: bool = res.ok && !res.timed_out && res.exit_code == expected_status && res.stderr.length == 0u64 && |byte_buffer|::bytes_equal(
+                        let matched: bool8 = res.ok && !res.timed_out && res.exit_code == expected_status && res.stderr.length == 0u64 && |byte_buffer|::bytes_equal(
                             @out_raw[0..out_len],
                             @exp_raw[0..exp_len]
                         );
@@ -186,7 +186,7 @@ machine check_syntax_case(
 machine print_profile_line(
     profile: u32,
     frames: u64
-) -> bool
+) -> bool8
     terminates?
     reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput
     crashes? Trap
@@ -226,7 +226,7 @@ machine print_profile_line(
                                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as ready } -> {
                                                     let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ready.run);
                                                     let byte_length: u64 = |byte_buffer|::min_u64(ready.length, raw.length);
-                                                    let wrote: bool = |byte_buffer|::write_stdout_exact(@raw[0..byte_length]);
+                                                    let wrote: bool8 = |byte_buffer|::write_stdout_exact(@raw[0..byte_length]);
                                                     |byte_buffer|::buffer_close(move ready);
                                                     wrote
                                                 }
@@ -303,8 +303,8 @@ public machine main()
                         let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@sup_buf.run);
                         let s_len: u64 = |byte_buffer|::min_u64(sup_buf.length, s_raw.length);
                         let support: @[u8] = @s_raw[0..s_len];
-                        let ok1: bool = blocks? check_profile(compiler_path, support, 1u32, 114294752u64);
-                        let ok2: bool = match ok1 {
+                        let ok1: bool8 = blocks? check_profile(compiler_path, support, 1u32, 114294752u64);
+                        let ok2: bool8 = match ok1 {
                             true -> blocks? check_profile(compiler_path, support, 2u32, 2147483648u64),
                             false -> false
                         };
@@ -323,18 +323,18 @@ public machine main()
         support: @[u8],
         profile: u32,
         limit: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
         let frames: u64 = limit / 120u64;
-        let ok_admit: bool = blocks? check_syntax_case(compiler_path, support, profile, frames, 1u32, 1u8, 4u32, frames, 0u64, 0u64);
+        let ok_admit: bool8 = blocks? check_syntax_case(compiler_path, support, profile, frames, 1u32, 1u8, 4u32, frames, 0u64, 0u64);
         transition ok_admit && frames < 153722867280912930u64 {
             false -> false,
             true -> {
-                let ok_refuse: bool = blocks? check_syntax_case(
+                let ok_refuse: bool8 = blocks? check_syntax_case(
                     compiler_path,
                     support,
                     profile,

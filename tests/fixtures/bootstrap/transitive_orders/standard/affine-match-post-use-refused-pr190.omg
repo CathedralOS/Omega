@@ -7,7 +7,7 @@ machine consume(t: Token) -> u8 {
     t.value
 }
 
-machine bad_reuse(flag: bool) -> u8 {
+machine bad_reuse(flag: bool8) -> u8 {
     let t1: Token = Token { value: 21u8 };
     let a: u8 = match flag {
         true -> consume(t1),

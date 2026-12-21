@@ -13,8 +13,8 @@ machine scan_span(pool: @[u64], start: u64, input: @[u64], len: u64, pos: u64) -
     }
 }
 machine verify_span(pool: @[u64], rec: SpanRec, input: @[u64]) -> u64 {
-    let valid_decl: bool = rec.start <= pool.length && rec.len <= pool.length - rec.start;
-    let same_len: bool = valid_decl && rec.len == input.length;
+    let valid_decl: bool8 = rec.start <= pool.length && rec.len <= pool.length - rec.start;
+    let same_len: bool8 = valid_decl && rec.len == input.length;
     match same_len {
         false -> 0u64,
         true -> {

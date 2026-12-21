@@ -49,22 +49,22 @@ public data FrameOutcome {
 }
 
 data DecimalFloatParts [copy] {
-    valid: bool;
-    negative: bool;
+    valid: bool8;
+    negative: bool8;
     mantissa: u64;
     exponent_ten: i64;
-    is_zero: bool;
+    is_zero: bool8;
 }
 
 data StdinDeliveryOutcome [copy] {
-    case Settled(broken_pipe: bool, write_error: bool, delivered_all: bool);
+    case Settled(broken_pipe: bool8, write_error: bool8, delivered_all: bool8);
     case TimedOut;
 }
 
 data StdinPumpOutcome [copy] {
     next_offset: u64;
-    broken_pipe: bool;
-    write_error: bool;
+    broken_pipe: bool8;
+    write_error: bool8;
 }
 
 public machine parse_timeout_duration(
@@ -95,8 +95,8 @@ public machine parse_timeout_duration(
             true -> invalid_parts(),
             false -> {
                 let first: u8 = text[0];
-                let negative: bool = first == 45;
-                let has_sign: bool = first == 43 || first == 45;
+                let negative: bool8 = first == 45;
+                let has_sign: bool8 = first == 43 || first == 45;
                 let start: u64 = match has_sign {
                     true -> 1,
                     false -> 0
@@ -121,13 +121,13 @@ public machine parse_timeout_duration(
     machine scan_mantissa(
         text: @[u8],
         position: u64,
-        seen_digit: bool,
-        seen_dot: bool,
+        seen_digit: bool8,
+        seen_dot: bool8,
         mantissa: u64,
         sig_digits: u64,
         frac_exponent: i64,
-        has_nonzero_overflow: bool,
-        negative: bool
+        has_nonzero_overflow: bool8,
+        negative: bool8
     ) -> DecimalFloatParts
         requires position <= text.length && mantissa <= 999999999999999999u64
         reaches none
@@ -189,7 +189,7 @@ public machine parse_timeout_duration(
                                                             true -> frac_exponent + 1i64,
                                                             false -> frac_exponent
                                                         };
-                                                        let next_ovf: bool = has_nonzero_overflow || digit != 0u64;
+                                                        let next_ovf: bool8 = has_nonzero_overflow || digit != 0u64;
                                                         scan_mantissa(text, position + 1, true, seen_dot, mantissa, sig_digits, next_exp, next_ovf, negative)
                                                     }
                                                 }
@@ -207,8 +207,8 @@ public machine parse_timeout_duration(
         position: u64,
         mantissa: u64,
         frac_exponent: i64,
-        has_nonzero_overflow: bool,
-        negative: bool
+        has_nonzero_overflow: bool8,
+        negative: bool8
     ) -> DecimalFloatParts
         requires position <= text.length
         reaches none {
@@ -216,8 +216,8 @@ public machine parse_timeout_duration(
             true -> invalid_parts(),
             false -> {
                 let first: u8 = text[position];
-                let exp_negative: bool = first == 45;
-                let has_sign: bool = first == 43 || first == 45;
+                let exp_negative: bool8 = first == 45;
+                let has_sign: bool8 = first == 43 || first == 45;
                 let digit_start: u64 = match has_sign {
                     true -> position + 1,
                     false -> position
@@ -233,12 +233,12 @@ public machine parse_timeout_duration(
     machine read_exp_digits(
         text: @[u8],
         position: u64,
-        exp_negative: bool,
+        exp_negative: bool8,
         exp_abs: i64,
         mantissa: u64,
         frac_exponent: i64,
-        has_nonzero_overflow: bool,
-        negative: bool
+        has_nonzero_overflow: bool8,
+        negative: bool8
     ) -> DecimalFloatParts
         requires position <= text.length && exp_abs >= 0i64
         reaches none
@@ -275,11 +275,11 @@ public machine parse_timeout_duration(
     machine finalize_parts(
         mantissa: u64,
         exponent_ten: i64,
-        has_nonzero_overflow: bool,
-        negative: bool
+        has_nonzero_overflow: bool8,
+        negative: bool8
     ) -> DecimalFloatParts
         reaches none {
-        let is_zero: bool = mantissa == 0u64 && !has_nonzero_overflow;
+        let is_zero: bool8 = mantissa == 0u64 && !has_nonzero_overflow;
         DecimalFloatParts {
             valid: true,
             negative: negative,
@@ -578,7 +578,7 @@ machine run_evaluator(
         duration: TimeoutDuration
     ) -> u64
         reaches none {
-        let has_nonzero: bool = duration.seconds > 0u64 || duration.subsec_nanos > 0u32;
+        let has_nonzero: bool8 = duration.seconds > 0u64 || duration.subsec_nanos > 0u32;
         transition !has_nonzero || ticks_per_second == 0u64 {
             true -> start_ticks,
             false -> {
@@ -598,8 +598,8 @@ machine run_evaluator(
         stdin_pipe: @|console_process|::PipeWriter,
         request: @[u8],
         request_offset: u64,
-        broken_pipe: bool,
-        write_error: bool,
+        broken_pipe: bool8,
+        write_error: bool8,
         remaining_writes: u64
     ) -> StdinPumpOutcome
         requires remaining_writes <= 16u64
@@ -674,10 +674,10 @@ machine run_evaluator(
         stdout_pipe: |console_process|::PipeReader,
         request: @[u8],
         request_offset: u64,
-        broken_pipe: bool,
-        write_error: bool,
+        broken_pipe: bool8,
+        write_error: bool8,
         output_buffer: |bytes|::DynamicBytes,
-        was_truncated: bool,
+        was_truncated: bool8,
         deadline_ticks: u64
     ) -> EvaluatorRunOutcome
         blocks?
@@ -691,7 +691,7 @@ machine run_evaluator(
             broken_pipe as broken_now,
             write_error as err_now
         } = pump_state;
-        let should_close_stdin: bool = |console_process|::pipe_writer_is_open(@stdin_pipe) && (next_request_offset >= request.length || broken_now || err_now);
+        let should_close_stdin: bool8 = |console_process|::pipe_writer_is_open(@stdin_pipe) && (next_request_offset >= request.length || broken_now || err_now);
         let active_stdin: |console_process|::PipeWriter = match should_close_stdin {
             true -> {
                 close_writer_if_open(move stdin_pipe);
@@ -810,7 +810,7 @@ machine run_evaluator(
                                 );
                                 let resumed_offset: u64 = match |console_process|::pipe_writer_is_open(@active_stdin) && next_request_offset < request.length {
                                     true -> {
-                                        let sent: bool = blocks? |console_process|::PipeProbe::wait_or_write(
+                                        let sent: bool8 = blocks? |console_process|::PipeProbe::wait_or_write(
                                             @still_running,
                                             @stdout_pipe,
                                             @active_stdin,
@@ -851,8 +851,8 @@ machine run_evaluator(
         stdin_pipe: @|console_process|::PipeWriter,
         request: @[u8],
         request_offset: u64,
-        broken_pipe: bool,
-        write_error: bool,
+        broken_pipe: bool8,
+        write_error: bool8,
         deadline_ticks: u64
     ) -> StdinDeliveryOutcome
         blocks?
@@ -915,15 +915,15 @@ public machine run_cli(
     crashes? Abort
     reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     mutable evaluator_arg_position: u64 = 0;
-    mutable has_evaluator: bool = false;
+    mutable has_evaluator: bool8 = false;
     mutable source_arg_position: u64 = 0;
-    mutable has_source: bool = false;
+    mutable has_source: bool8 = false;
     mutable input_arg_position: u64 = 0;
-    mutable has_input: bool = false;
+    mutable has_input: bool8 = false;
     mutable output_arg_position: u64 = 0;
-    mutable has_output: bool = false;
+    mutable has_output: bool8 = false;
     mutable timeout_duration: TimeoutDuration = TimeoutDuration { seconds: DEFAULT_TIMEOUT_SECONDS, subsec_nanos: 0u32 };
-    let parse_ok: bool = match arg_start <= arguments.count {
+    let parse_ok: bool8 = match arg_start <= arguments.count {
         true ->
             parse_args(
                 arguments,
@@ -991,15 +991,15 @@ public machine run_cli(
         arguments: @|slist|::DynamicStringList,
         index: u64,
         evaluator_arg_position: @mutable u64,
-        has_evaluator: @mutable bool,
+        has_evaluator: @mutable bool8,
         source_arg_position: @mutable u64,
-        has_source: @mutable bool,
+        has_source: @mutable bool8,
         input_arg_position: @mutable u64,
-        has_input: @mutable bool,
+        has_input: @mutable bool8,
         output_arg_position: @mutable u64,
-        has_output: @mutable bool,
+        has_output: @mutable bool8,
         timeout_duration: @mutable TimeoutDuration
-    ) -> bool
+    ) -> bool8
         reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory
         terminates? {
         transition index < arguments.count {
@@ -1253,7 +1253,7 @@ public machine run_cli(
                                                 let publish_code: i32 = match exit_code != 0 && captured_slice.length == 0 {
                                                     true -> exit_code,
                                                     false -> {
-                                                        let is_win: bool = |host_platform|::HostPlatform::is_windows();
+                                                        let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
                                                         match |bytes|::buffer_allocate(4096) {
                                                             |bytes|::BufferCreateOutcome::Failed -> 1,
                                                             |bytes|::BufferCreateOutcome::Ok { buffer as scratch } ->

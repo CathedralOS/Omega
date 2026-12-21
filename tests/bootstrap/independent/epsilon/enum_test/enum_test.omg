@@ -19,7 +19,7 @@ use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data WrongBaseResult [linear] {
-    ok: bool;
+    ok: bool8;
     offset: u64;
     source: |byte_buffer|::ByteBuffer;
 }
@@ -42,8 +42,8 @@ public machine byte_class_output_for_byte(
         true -> 1u8,
         false -> 0u8
     };
-    let is_alpha: bool = (byte_value >= 65u8 && byte_value <= 90u8) || (byte_value >= 97u8 && byte_value <= 122u8);
-    let is_digit: bool = byte_value >= 48u8 && byte_value <= 57u8;
+    let is_alpha: bool8 = (byte_value >= 65u8 && byte_value <= 90u8) || (byte_value >= 97u8 && byte_value <= 122u8);
+    let is_digit: bool8 = byte_value >= 48u8 && byte_value <= 57u8;
     let is_id_start: u8 = match is_alpha || byte_value == 95u8 {
         true -> 1u8,
         false -> 0u8
@@ -381,24 +381,24 @@ public machine run_enum_suite(
     compiler_exe: @[u8],
     delta_exe: @[u8],
     gamma_exe: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    let dir_ok: bool = blocks? ensure_work_dir(work_dir);
+    let dir_ok: bool8 = blocks? ensure_work_dir(work_dir);
     transition dir_ok {
         false -> false,
         true -> {
-            let _: bool = blocks? |controls_mod|::write_enum_state_json(work_dir, "running");
+            let _: bool8 = blocks? |controls_mod|::write_enum_state_json(work_dir, "running");
             let started_ticks: u64 = blocks? |time_host|::TimeHost::monotonic_ticks();
             let host_kind: u8 = blocks? |process_mod|::detect_host_kind();
-            let passed: bool = blocks? run_inner(repo_root, work_dir, compiler_exe, delta_exe, gamma_exe, host_kind, started_ticks);
+            let passed: bool8 = blocks? run_inner(repo_root, work_dir, compiler_exe, delta_exe, gamma_exe, host_kind, started_ticks);
             match passed {
                 true -> true,
                 false -> {
-                    let _: bool = blocks? |controls_mod|::write_enum_state_json(work_dir, "failed");
+                    let _: bool8 = blocks? |controls_mod|::write_enum_state_json(work_dir, "failed");
                     false
                 }
             }
@@ -407,7 +407,7 @@ public machine run_enum_suite(
 
     machine ensure_work_dir(
         directory_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         transition |byte_obs|::no_nul(directory_path) {
@@ -445,7 +445,7 @@ public machine run_enum_suite(
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as sup_path } -> {
                                 let sp_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@sup_path.run);
                                 let sp_length: u64 = |byte_buffer|::min_u64(sup_path.length, sp_raw.length);
-                                let exists: bool = blocks? |controls_mod|::file_exists(@sp_raw[0..sp_length]);
+                                let exists: bool8 = blocks? |controls_mod|::file_exists(@sp_raw[0..sp_length]);
                                 let loaded: |byte_buffer|::BufferGrowOutcome = blocks? choose_support_load(
                                     exists,
                                     @sp_raw[0..sp_length],
@@ -460,7 +460,7 @@ public machine run_enum_suite(
         }
 
         machine choose_support_load(
-            exists: bool,
+            exists: bool8,
             support_path: @[u8],
             repo_root: @[u8],
             output: |byte_buffer|::ByteBuffer
@@ -485,7 +485,7 @@ public machine run_enum_suite(
         gamma_exe: @[u8],
         host_kind: u8,
         started_ticks: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -502,7 +502,7 @@ public machine run_enum_suite(
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as sup_buf } -> {
                         let sup_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@sup_buf.run);
                         let sup_length: u64 = |byte_buffer|::min_u64(sup_buf.length, sup_raw.length);
-                        let ok: bool = blocks? load_evaluator_closure_and_exe(
+                        let ok: bool8 = blocks? load_evaluator_closure_and_exe(
                             repo_root,
                             work_dir,
                             compiler_exe,
@@ -528,7 +528,7 @@ public machine run_enum_suite(
         support: @[u8],
         host_kind: u8,
         started_ticks: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -546,8 +546,8 @@ public machine run_enum_suite(
                         let cl_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@closure_buf.run);
                         let cl_length: u64 = |byte_buffer|::min_u64(closure_buf.length, cl_raw.length);
                         let closure: @[u8] = @cl_raw[0..cl_length];
-                        let wrote_cl: bool = blocks? |controls_mod|::write_work_file(work_dir, "enum-evaluator.delta", closure);
-                        let ok: bool = match wrote_cl {
+                        let wrote_cl: bool8 = blocks? |controls_mod|::write_work_file(work_dir, "enum-evaluator.delta", closure);
+                        let ok: bool8 = match wrote_cl {
                             false -> false,
                             true ->
                                 blocks? resolve_or_build_evaluator(
@@ -579,7 +579,7 @@ public machine run_enum_suite(
         closure: @[u8],
         host_kind: u8,
         started_ticks: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -599,7 +599,7 @@ public machine run_enum_suite(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as parent_ev } -> {
-                        let ok: bool = blocks? dispatch_with_parent_ev(
+                        let ok: bool8 = blocks? dispatch_with_parent_ev(
                             repo_root,
                             work_dir,
                             compiler_exe,
@@ -625,12 +625,12 @@ public machine run_enum_suite(
             delta_exe: @[u8],
             gamma_exe: @[u8],
             parent_ev: @|byte_buffer|::ByteBuffer,
-            has_parent_dir: bool,
+            has_parent_dir: bool8,
             support: @[u8],
             closure: @[u8],
             host_kind: u8,
             started_ticks: u64
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -638,7 +638,7 @@ public machine run_enum_suite(
             crashes? Abort {
             let pe_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@parent_ev.run);
             let pe_length: u64 = |byte_buffer|::min_u64(parent_ev.length, pe_raw.length);
-            let has_parent_ev: bool = has_parent_dir && blocks? |controls_mod|::file_exists(@pe_raw[0..pe_length]);
+            let has_parent_ev: bool8 = has_parent_dir && blocks? |controls_mod|::file_exists(@pe_raw[0..pe_length]);
             transition has_parent_ev {
                 true ->
                     blocks? load_lexical_nominal_and_common(
@@ -702,7 +702,7 @@ public machine run_enum_suite(
             closure: @[u8],
             host_kind: u8,
             started_ticks: u64
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -719,7 +719,7 @@ public machine run_enum_suite(
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as ev_path } -> {
                             let ev_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ev_path.run);
                             let ev_length: u64 = |byte_buffer|::min_u64(ev_path.length, ev_raw.length);
-                            let built: bool = blocks? |process_mod|::build_delta_native(
+                            let built: bool8 = blocks? |process_mod|::build_delta_native(
                                 delta_exe,
                                 gamma_exe,
                                 support,
@@ -728,7 +728,7 @@ public machine run_enum_suite(
                                 @ev_raw[0..ev_length],
                                 host_kind
                             );
-                            let ok: bool = match built {
+                            let ok: bool8 = match built {
                                 false -> false,
                                 true ->
                                     blocks? load_lexical_nominal_and_common(
@@ -763,7 +763,7 @@ public machine run_enum_suite(
         closure: @[u8],
         host_kind: u8,
         started_ticks: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -812,7 +812,7 @@ public machine run_enum_suite(
                                                         false
                                                     },
                                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as common_buf } -> {
-                                                        let ok: bool = blocks? compile_with_loaded_slices(
+                                                        let ok: bool8 = blocks? compile_with_loaded_slices(
                                                             repo_root,
                                                             work_dir,
                                                             compiler_exe,
@@ -856,7 +856,7 @@ public machine run_enum_suite(
         common_buf: @|byte_buffer|::ByteBuffer,
         host_kind: u8,
         started_ticks: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -900,7 +900,7 @@ public machine run_enum_suite(
                                                                 false
                                                             },
                                                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as src_buf } -> {
-                                                                let ok: bool = blocks? compile_source_and_decode(
+                                                                let ok: bool8 = blocks? compile_source_and_decode(
                                                                     repo_root,
                                                                     work_dir,
                                                                     compiler_exe,
@@ -944,7 +944,7 @@ public machine run_enum_suite(
         src_buf: @|byte_buffer|::ByteBuffer,
         host_kind: u8,
         started_ticks: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -953,7 +953,7 @@ public machine run_enum_suite(
         let src_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@src_buf.run);
         let src_length: u64 = |byte_buffer|::min_u64(src_buf.length, src_raw.length);
         let source: @[u8] = @src_raw[0..src_length];
-        let wrote_src: bool = blocks? |controls_mod|::write_work_file(work_dir, "enum.epsilon", source);
+        let wrote_src: bool8 = blocks? |controls_mod|::write_work_file(work_dir, "enum.epsilon", source);
         let obs: |process_mod|::ProcessResult = blocks? |controls_mod|::run_simple_process(compiler_exe, source);
         transition wrote_src && obs.ok && obs.exit_code == 0u32 {
             false -> {
@@ -972,8 +972,8 @@ public machine run_enum_suite(
                 let obs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@obs_buf.run);
                 let obs_length: u64 = |byte_buffer|::min_u64(obs_buf.length, obs_raw.length);
                 let obs_slice: @[u8] = @obs_raw[0..obs_length];
-                let wrote_obs: bool = blocks? |controls_mod|::write_work_file(work_dir, "enum.observation", obs_slice);
-                let ok: bool = match wrote_obs {
+                let wrote_obs: bool8 = blocks? |controls_mod|::write_work_file(work_dir, "enum.observation", obs_slice);
+                let ok: bool8 = match wrote_obs {
                     false -> false,
                     true ->
                         match |composition_mod|::decode_module(obs_slice) {
@@ -1025,7 +1025,7 @@ public machine run_enum_suite(
         generated: @[u8],
         host_kind: u8,
         started_ticks: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1042,7 +1042,7 @@ public machine run_enum_suite(
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as drv_buf } -> {
                         let drv_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@drv_buf.run);
                         let drv_length: u64 = |byte_buffer|::min_u64(drv_buf.length, drv_raw.length);
-                        let ok: bool = match |byte_buffer|::buffer_open(generated.length +| drv_length +| 4096u64) {
+                        let ok: bool8 = match |byte_buffer|::buffer_open(generated.length +| drv_length +| 4096u64) {
                             |byte_buffer|::BufferOpenOutcome::Failed -> false,
                             |byte_buffer|::BufferOpenOutcome::Ok { buffer as p_init } ->
                                 match blocks? |composition_mod|::program_source(
@@ -1061,8 +1061,8 @@ public machine run_enum_suite(
                                         let tgt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@target_buf.run);
                                         let tgt_length: u64 = |byte_buffer|::min_u64(target_buf.length, tgt_raw.length);
                                         let target: @[u8] = @tgt_raw[0..tgt_length];
-                                        let wrote_tgt: bool = blocks? |controls_mod|::write_work_file(work_dir, "enum-target.delta", target);
-                                        let ran_ok: bool = match wrote_tgt {
+                                        let wrote_tgt: bool8 = blocks? |controls_mod|::write_work_file(work_dir, "enum-target.delta", target);
+                                        let ran_ok: bool8 = match wrote_tgt {
                                             false -> false,
                                             true ->
                                                 blocks? compile_delta_receipt_and_run_all(
@@ -1113,7 +1113,7 @@ public machine run_enum_suite(
         target: @[u8],
         host_kind: u8,
         started_ticks: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1130,7 +1130,7 @@ public machine run_enum_suite(
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as req_buf } -> {
                         let req_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@req_buf.run);
                         let req_length: u64 = |byte_buffer|::min_u64(req_buf.length, req_raw.length);
-                        let wrote_req: bool = blocks? |controls_mod|::write_work_file(work_dir, "enum-target.request", @req_raw[0..req_length]);
+                        let wrote_req: bool8 = blocks? |controls_mod|::write_work_file(work_dir, "enum-target.request", @req_raw[0..req_length]);
                         let d_res: |process_mod|::ProcessResult = blocks? |controls_mod|::run_simple_process(delta_exe, @req_raw[0..req_length]);
                         |byte_buffer|::buffer_close(move req_buf);
                         transition wrote_req && d_res.ok && d_res.exit_code == 0u32 {
@@ -1150,8 +1150,8 @@ public machine run_enum_suite(
                                 let rc_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@rcpt_buf.run);
                                 let rc_length: u64 = |byte_buffer|::min_u64(rcpt_buf.length, rc_raw.length);
                                 let receipt: @[u8] = @rc_raw[0..rc_length];
-                                let wrote_rc: bool = blocks? |controls_mod|::write_work_file(work_dir, "enum-target.gamma", receipt);
-                                let ok: bool = match wrote_rc {
+                                let wrote_rc: bool8 = blocks? |controls_mod|::write_work_file(work_dir, "enum-target.gamma", receipt);
+                                let ok: bool8 = match wrote_rc {
                                     false -> false,
                                     true ->
                                         blocks? compile_gamma_and_execute_all(
@@ -1197,7 +1197,7 @@ public machine run_enum_suite(
         receipt: @[u8],
         host_kind: u8,
         started_ticks: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1220,7 +1220,7 @@ public machine run_enum_suite(
                 |byte_buffer|::buffer_close(move err_buf);
                 let b_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@bin_buf.run);
                 let b_length: u64 = |byte_buffer|::min_u64(bin_buf.length, b_raw.length);
-                let ok: bool = match |byte_buffer|::buffer_open(4096u64) {
+                let ok: bool8 = match |byte_buffer|::buffer_open(4096u64) {
                     |byte_buffer|::BufferOpenOutcome::Failed -> false,
                     |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
                         match |byte_buffer|::join_path(work_dir, "enum-target", move path_init) {
@@ -1232,8 +1232,8 @@ public machine run_enum_suite(
                                 let ep_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exe_path.run);
                                 let ep_length: u64 = |byte_buffer|::min_u64(exe_path.length, ep_raw.length);
                                 let exe_slice: @[u8] = @ep_raw[0..ep_length];
-                                let made: bool = blocks? |process_mod|::make_executable_file(exe_slice, @b_raw[0..b_length], host_kind);
-                                let suite_ok: bool = match made {
+                                let made: bool8 = blocks? |process_mod|::make_executable_file(exe_slice, @b_raw[0..b_length], host_kind);
+                                let suite_ok: bool8 = match made {
                                     false -> false,
                                     true ->
                                         blocks? run_all_checks(
@@ -1283,7 +1283,7 @@ public machine run_enum_suite(
         receipt: @[u8],
         host_kind: u8,
         started_ticks: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1307,9 +1307,9 @@ public machine run_enum_suite(
                         let nat_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@nat_res.stdout.run);
                         let nat_length: u64 = |byte_buffer|::min_u64(nat_res.stdout.length, nat_raw.length);
                         let actual_256: @[u8] = @nat_raw[0..nat_length];
-                        let wrote_out: bool = blocks? |controls_mod|::write_work_file(work_dir, "enum.output", actual_256);
-                        let main_match: bool = wrote_out && nat_res.ok && nat_res.exit_code == 0u32 && |byte_buffer|::bytes_equal(actual_256, expected_256);
-                        let ref_ok: bool = match main_match {
+                        let wrote_out: bool8 = blocks? |controls_mod|::write_work_file(work_dir, "enum.output", actual_256);
+                        let main_match: bool8 = wrote_out && nat_res.ok && nat_res.exit_code == 0u32 && |byte_buffer|::bytes_equal(actual_256, expected_256);
+                        let ref_ok: bool8 = match main_match {
                             false -> false,
                             true ->
                                 blocks? verify_reference_and_edges(
@@ -1360,7 +1360,7 @@ public machine run_enum_suite(
         expected_output: @[u8],
         host_kind: u8,
         started_ticks: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1378,7 +1378,7 @@ public machine run_enum_suite(
                         let rs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@ref_src_buf.run);
                         let rs_length: u64 = |byte_buffer|::min_u64(ref_src_buf.length, rs_raw.length);
                         let ref_source: @[u8] = @rs_raw[0..rs_length];
-                        let main_ref_ok: bool = blocks? check_evaluator_frame(
+                        let main_ref_ok: bool8 = blocks? check_evaluator_frame(
                             work_dir,
                             evaluator_exe,
                             closure,
@@ -1387,7 +1387,7 @@ public machine run_enum_suite(
                             expected_output,
                             "enum-reference"
                         );
-                        let empty_ok: bool = match main_ref_ok {
+                        let empty_ok: bool8 = match main_ref_ok {
                             false -> false,
                             true -> blocks? check_edge_case(work_dir, evaluator_exe, target_exe, closure, ref_source, "", "", "enum-edge-empty")
                         };
@@ -1396,7 +1396,7 @@ public machine run_enum_suite(
                             false -> ""
                         };
                         let byte255_payload: [u8; 1] = [255u8];
-                        let byte255_ok: bool = match empty_ok && expected_output.length >= 12u64 {
+                        let byte255_ok: bool8 = match empty_ok && expected_output.length >= 12u64 {
                             false -> false,
                             true ->
                                 blocks? check_edge_case(
@@ -1410,7 +1410,7 @@ public machine run_enum_suite(
                                     "enum-edge-byte-255"
                                 )
                         };
-                        let wrong_base_ok: bool = match byte255_ok {
+                        let wrong_base_ok: bool8 = match byte255_ok {
                             false -> false,
                             true -> blocks? check_wrong_base_case(work_dir, compiler_exe, evaluator_exe, closure, ref_source)
                         };
@@ -1451,7 +1451,7 @@ public machine run_enum_suite(
         payload: @[u8],
         expected_tail: @[u8],
         label: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1470,7 +1470,7 @@ public machine run_enum_suite(
                         let o_length: u64 = |byte_buffer|::min_u64(obs_buf.length, o_raw.length);
                         let obs_slice: @[u8] = @o_raw[0..o_length];
                         let exit42: [u8; 5] = |controls_mod|::encode_exit42_prefix();
-                        let matched: bool = obs_slice.length >= 5u64 && |byte_buffer|::bytes_starts_with(obs_slice, @exit42[..]) && |byte_buffer|::bytes_equal(
+                        let matched: bool8 = obs_slice.length >= 5u64 && |byte_buffer|::bytes_starts_with(obs_slice, @exit42[..]) && |byte_buffer|::bytes_equal(
                             @obs_slice[5..obs_slice.length],
                             expected_tail
                         );
@@ -1490,7 +1490,7 @@ public machine run_enum_suite(
         edge_payload: @[u8],
         expected_tail: @[u8],
         label: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1499,7 +1499,7 @@ public machine run_enum_suite(
         let nat_res: |process_mod|::ProcessResult = blocks? |controls_mod|::run_simple_process(target_exe, edge_payload);
         let n_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@nat_res.stdout.run);
         let n_length: u64 = |byte_buffer|::min_u64(nat_res.stdout.length, n_raw.length);
-        let nat_ok: bool = nat_res.ok && nat_res.exit_code == 0u32 && |byte_buffer|::bytes_equal(@n_raw[0..n_length], expected_tail);
+        let nat_ok: bool8 = nat_res.ok && nat_res.exit_code == 0u32 && |byte_buffer|::bytes_equal(@n_raw[0..n_length], expected_tail);
         |process_mod|::release_process_result(move nat_res);
         transition nat_ok {
             false -> false,
@@ -1513,7 +1513,7 @@ public machine run_enum_suite(
         evaluator_exe: @[u8],
         closure: @[u8],
         ref_source: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1526,7 +1526,7 @@ public machine run_enum_suite(
                 let WrongBaseResult { ok as wb_ok, offset as wb_offset, source as wb_buf } = move wb_res;
                 let w_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@wb_buf.run);
                 let w_length: u64 = |byte_buffer|::min_u64(wb_buf.length, w_raw.length);
-                let check_ok: bool = match wb_ok {
+                let check_ok: bool8 = match wb_ok {
                     false -> false,
                     true ->
                         blocks? |controls_mod|::check_compiler_and_eval_rejection(
@@ -1565,18 +1565,18 @@ public machine run_enum_suite(
         expected_output: @[u8],
         host_kind: u8,
         started_ticks: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let alpha_ok: bool = blocks? |controls_mod|::verify_alpha_cross_check(repo_root, work_dir, gamma_exe, receipt, payload, expected_output, host_kind);
-        let invalid_ok: bool = match alpha_ok {
+        let alpha_ok: bool8 = blocks? |controls_mod|::verify_alpha_cross_check(repo_root, work_dir, gamma_exe, receipt, payload, expected_output, host_kind);
+        let invalid_ok: bool8 = match alpha_ok {
             false -> false,
             true -> blocks? |controls_mod|::check_invalid_controls(work_dir, compiler_exe, evaluator_exe, closure, source)
         };
-        let unsupported_ok: bool = match invalid_ok {
+        let unsupported_ok: bool8 = match invalid_ok {
             false -> false,
             true -> blocks? |controls_mod|::check_unsupported_controls(work_dir, compiler_exe, evaluator_exe, closure, source)
         };

@@ -19,8 +19,8 @@ use {system}/virtual_memory/virtual_memory.omg;
 // validates REPLAY EVALUATOR OUTPUT before directory creation, splices
 // `observe_root_group_join`, and verifies root test group join headers.
 data JoinCliOptions [linear] {
-    valid: bool;
-    show_help: bool;
+    valid: bool8;
+    show_help: bool8;
     timeout_seconds: u64;
     replay_dir: |buffer_lib|::ByteBuffer;
     evaluator_path: |buffer_lib|::ByteBuffer;
@@ -118,7 +118,7 @@ machine main()
                         fail_option(move options, "failed copying CLI argument")
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as argument_buffer } -> {
-                        let takes_value: bool = is_value_flag(@argument_buffer);
+                        let takes_value: bool8 = is_value_flag(@argument_buffer);
                         let next_options: JoinCliOptions = consume_arg(table, arg_index, arg_total, @argument_buffer, move options);
                         |buffer_lib|::buffer_close(move argument_buffer);
                         let remaining: u64 = arg_total - arg_index;
@@ -134,7 +134,7 @@ machine main()
 
     machine is_value_flag(
         argument_buffer: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         reaches none {
         let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@argument_buffer.run);
         let arg_length: u64 = argument_buffer.length;
@@ -556,7 +556,7 @@ machine main()
                         1i32
                     },
                     |source_lib|::ReadFileOutcome::Ok { buffer as roots_buffer } -> {
-                        let scope_ok: bool = |replay_loader|::verify_hosted_scope_buffer_with_roots(@bundle.packet_bytes, @roots_buffer);
+                        let scope_ok: bool8 = |replay_loader|::verify_hosted_scope_buffer_with_roots(@bundle.packet_bytes, @roots_buffer);
                         match scope_ok {
                             false -> {
                                 |buffer_lib|::buffer_close(move roots_buffer);
@@ -691,7 +691,7 @@ machine main()
                                 1i32
                             },
                             true -> {
-                                let join_ok: bool = blocks? execute_and_check_join(
+                                let join_ok: bool8 = blocks? execute_and_check_join(
                                     output_dir,
                                     evaluator_path,
                                     bundle,
@@ -740,7 +740,7 @@ machine main()
         driver_buffer: @|buffer_lib|::ByteBuffer,
         projected_packet: @|buffer_lib|::ByteBuffer,
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -758,7 +758,7 @@ machine main()
                     @pkt_storage[0..pkt_len],
                     timeout_seconds
                 );
-                let verified: bool = blocks? verify_join_stdout(output_dir, bundle, roots_buffer, @pkt_storage[0..pkt_len], @run_res);
+                let verified: bool8 = blocks? verify_join_stdout(output_dir, bundle, roots_buffer, @pkt_storage[0..pkt_len], @run_res);
                 |process_lib|::process_run_result_close(move run_res);
                 verified
             }
@@ -771,7 +771,7 @@ machine main()
         roots_buffer: @|buffer_lib|::ByteBuffer,
         projected_slice: @[u8],
         run_res: @|process_lib|::ProcessRunResult
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
@@ -786,7 +786,7 @@ machine main()
         transition out_len <= out_storage.length && roots_len <= roots_storage.length && groups_len <= groups_storage.length {
             false -> false,
             true -> {
-                let wrote_obs: bool = blocks? |replay_loader|::write_relative_to_dir(output_dir, "observation.bin", @out_storage[0..out_len]);
+                let wrote_obs: bool8 = blocks? |replay_loader|::write_relative_to_dir(output_dir, "observation.bin", @out_storage[0..out_len]);
                 match wrote_obs && run_res.ok && run_res.exited && run_res.exit_code == 0u32 {
                     false -> false,
                     true -> {
@@ -805,7 +805,7 @@ machine main()
                             true -> {
                                 let |packet_projection|::VerificationBufferOutcome { valid as _, output_buffer, error_message } = move verified;
                                 |buffer_lib|::buffer_close(move error_message);
-                                let wrote_res: bool = blocks? write_join_result_json(
+                                let wrote_res: bool8 = blocks? write_join_result_json(
                                     output_dir,
                                     bundle,
                                     projected_slice,
@@ -828,7 +828,7 @@ machine main()
         projected_slice: @[u8],
         observation_slice: @[u8],
         groups_json_buffer: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
@@ -851,7 +851,7 @@ machine main()
                 false
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as json_buffer } -> {
-                let wrote: bool = blocks? |replay_loader|::write_buffer_relative_to_dir(output_dir, "result.json", @json_buffer);
+                let wrote: bool8 = blocks? |replay_loader|::write_buffer_relative_to_dir(output_dir, "result.json", @json_buffer);
                 |buffer_lib|::buffer_close(move json_buffer);
                 wrote
             }

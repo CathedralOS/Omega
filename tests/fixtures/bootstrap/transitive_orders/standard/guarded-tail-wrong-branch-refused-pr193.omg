@@ -5,7 +5,7 @@ machine copy_tail(src: @[u64], dst: @mutable [u64])
     let _: u64 = dst.length;
 }
 
-machine bad_write(page: @mutable [u64], prefix: u64, items: @[u64]) -> bool
+machine bad_write(page: @mutable [u64], prefix: u64, items: @[u64]) -> bool8
     requires prefix <= page.length
 {
     let available: u64 = page.length - prefix;

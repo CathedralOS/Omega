@@ -6,7 +6,7 @@ machine bump(table: @mutable Tbl) -> u64 {
     table.pending = 1u64;
     0u64
 }
-machine bad_mut_sel(table: @mutable Tbl, val: u64) -> bool {
+machine bad_mut_sel(table: @mutable Tbl, val: u64) -> bool8 {
     table.rows[bump(@mutable table)] = val;
     true
 }

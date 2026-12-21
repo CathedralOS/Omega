@@ -11,14 +11,14 @@ machine bump(cell: @mutable u64, tag: @mutable u8) {
     $tag = 10;
 }
 machine peek(v: @u32) -> u32 { $v }
-machine run(env: @mutable Envelope) -> bool {
+machine run(env: @mutable Envelope) -> bool8 {
     fill_buf(@mutable env.buf, @mutable env.len, 9);
     bump(@mutable env.inner.count, @mutable env.inner.tag);
     env.len == 2 && env.inner.count == 30 && env.inner.tag == 10
 }
 machine main() -> u8 {
     mutable e: Envelope;
-    let ok: bool = run(@mutable e);
+    let ok: bool8 = run(@mutable e);
     let b: Bounded = Bounded { numerator: 5 };
     let seen: u32 = peek(@b.numerator);
     transition ok && e.buf[0] == 9 && e.buf[1] == 9 && seen == 5 { true -> 42, _ -> 7 }

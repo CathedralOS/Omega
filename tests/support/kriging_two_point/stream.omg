@@ -11,7 +11,7 @@ public machine next() -> i32 reaches |process|::StandardInput blocks? terminates
     }
 }
 
-public machine horizontal(byte: i32) -> bool {
+public machine horizontal(byte: i32) -> bool8 {
     byte == 32 || byte == 9
 }
 
@@ -22,12 +22,12 @@ public machine skip_space(byte: i32) -> i32 reaches |process|::StandardInput blo
     }
 }
 
-public machine literal(bytes: @[u8]) -> bool reaches |process|::StandardInput blocks? terminates? {
+public machine literal(bytes: @[u8]) -> bool8 reaches |process|::StandardInput blocks? terminates? {
     transition bytes.length > 0 {
         true -> blocks? check(bytes[0], bytes[1..]),
         false -> true
     }
-    machine check(expected: u8, tail: @[u8]) -> bool blocks? terminates? {
+    machine check(expected: u8, tail: @[u8]) -> bool8 blocks? terminates? {
         let observed: i32 = blocks? next();
         transition observed == (expected as i32) {
             true -> blocks? literal(tail),

@@ -1,8 +1,8 @@
-data Lookup [copy] { found: bool; position: u64; }
+data Lookup [copy] { found: bool8; position: u64; }
 machine find_s(n: u64) -> Lookup ensures !result.found || result.position < n {
     Lookup { found: false, position: 0u64 }
 }
-machine bad(n: u64, wc: u64, big: u64, flag: bool) -> u64 requires n <= 256u64 && wc <= 4u64 {
+machine bad(n: u64, wc: u64, big: u64, flag: bool8) -> u64 requires n <= 256u64 && wc <= 4u64 {
     let t: Lookup = find_s(n);
     let c: Lookup = match flag { true -> t, _ -> Lookup { found: true, position: big } };
     match c.found { true -> c.position * wc, _ -> 0u64 }

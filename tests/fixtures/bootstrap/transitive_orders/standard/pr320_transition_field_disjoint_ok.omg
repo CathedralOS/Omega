@@ -7,7 +7,7 @@ data Work [copy] {
 machine fill(
     work: @mutable Work,
     count: u64,
-    skip: bool
+    skip: bool8
 ) -> u8
     requires count <= 4u64
     reaches none {

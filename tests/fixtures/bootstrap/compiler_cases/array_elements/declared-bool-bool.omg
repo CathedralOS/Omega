@@ -1,6 +1,6 @@
-data Cell { values: [bool; 2]; }
+data Cell { values: [bool8; 2]; }
 
-machine fetch() -> bool { true }
+machine fetch() -> bool8 { true }
 
 machine main() -> u8 {
     mutable c: Cell;

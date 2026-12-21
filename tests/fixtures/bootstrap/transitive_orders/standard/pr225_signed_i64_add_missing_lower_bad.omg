@@ -1,5 +1,5 @@
 data AddResult [copy] {
-    ok: bool;
+    ok: bool8;
     value: i64;
 }
 

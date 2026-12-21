@@ -8,6 +8,6 @@ public data AlphaEmitter {
     marks: [u64; 65536];
     mark_count: u64;
     trap: u64;
-    layout: bool;
-    complete: bool;
+    layout: bool8;
+    complete: bool8;
 }

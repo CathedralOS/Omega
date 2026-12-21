@@ -118,7 +118,7 @@ the output directory.
 
 [The bootstrap compiler's coverage and storage contract](../../../../bootstrap/omega/compiler/README.md)
 is the source of truth for this gate. It accepts a nullary `u8` entry and checked
-`u8`, `u32`, bounded-literal `u64`, `bool`, and `u32 in Trapping` values in
+`u8`, `u32`, bounded-literal `u64`, `bool8`, and `u32 in Trapping` values in
 parameters, locals, free calls, and same-owner parameterized transfers, along
 with runtime comparisons and short-circuit Boolean logic. The compiler checks
 every body and arm before emitting code; recursive ordinary calls and

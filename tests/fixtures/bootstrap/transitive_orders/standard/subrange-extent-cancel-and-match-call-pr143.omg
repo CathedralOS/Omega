@@ -26,7 +26,7 @@ machine subrange_cancel(items: @[u64], low: u64, last_index: u64) -> u64
         false -> 0u64
     }
 }
-machine call_in_match(items: @[u64], flag: bool, start: u64, sp: Span) -> u64
+machine call_in_match(items: @[u64], flag: bool8, start: u64, sp: Span) -> u64
     requires items.length <= 16u64
     requires start <= 16u64
     requires sp.start <= sp.end

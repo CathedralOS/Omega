@@ -17,7 +17,7 @@ public machine push_clear_program_prefix(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let caller: @[u8] = "machine main() -> u8 {\n    mutable request: Request;\n    request.length = 1;\n    request.observed = 7;\n    request.bytes[65535] = 42;\n    clear(@mutable request);\n    let canary: u8 = request.bytes[65535];\n    let ok: bool = request.length == 0 && request.observed == 0 && remember(@mutable request, canary);\n    let result: u8 = request.bytes[0];\n    result\n}\nmachine remember(request: @mutable Request, canary: u8) -> bool {\n    request.bytes[0] = canary;\n    true\n}\n";
+    let caller: @[u8] = "machine main() -> u8 {\n    mutable request: Request;\n    request.length = 1;\n    request.observed = 7;\n    request.bytes[65535] = 42;\n    clear(@mutable request);\n    let canary: u8 = request.bytes[65535];\n    let ok: bool8 = request.length == 0 && request.observed == 0 && remember(@mutable request, canary);\n    let result: u8 = request.bytes[0];\n    result\n}\nmachine remember(request: @mutable Request, canary: u8) -> bool8 {\n    request.bytes[0] = canary;\n    true\n}\n";
     transition |byte_buffer|::bytes_find_from(request_product, "public machine clear(", 0u64) {
         |byte_buffer|::FindOutcome::Missing -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         |byte_buffer|::FindOutcome::Found { offset as clear_start } ->
@@ -68,7 +68,7 @@ public machine test_staging_packet_encoding()
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as full_buffer } -> {
                     let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@full_buffer.run);
-                    let ok: bool = full_buffer.length <= raw.length && |byte_buffer|::bytes_starts_with(@raw[0..full_buffer.length], fake_product);
+                    let ok: bool8 = full_buffer.length <= raw.length && |byte_buffer|::bytes_starts_with(@raw[0..full_buffer.length], fake_product);
                     |byte_buffer|::buffer_close(move full_buffer);
                     match ok {
                         true -> {},
@@ -104,7 +104,7 @@ public machine test_staging_packet_encoding()
                                 |wire|::AddRowOutcome::Ok { encoder as step3, index as _ } -> {
                                     let caller_span: |wire|::UnitDataSpan = |wire|::encoder_unit_data_span(@step3, 0u64);
                                     let product_span: |wire|::UnitDataSpan = |wire|::encoder_unit_data_span(@step3, 1u64);
-                                    let spans_ok: bool = caller_span.ok && caller_span.start == 16u64 && caller_span.len == 6u64 && product_span.ok
+                                    let spans_ok: bool8 = caller_span.ok && caller_span.start == 16u64 && caller_span.len == 6u64 && product_span.ok
                                         && product_span.start == 30u64 && product_span.len == 4u64;
                                     match spans_ok {
                                         false -> {
@@ -119,7 +119,7 @@ public machine test_staging_packet_encoding()
                                                 },
                                                 |wire|::EncodeOutcome::Ok { encoder as done_encoder } -> {
                                                     let packet_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@done_encoder.packet.run);
-                                                    let header_ok: bool = done_encoder.packet.length >= 36u64 && done_encoder.packet.length <= packet_raw.length
+                                                    let header_ok: bool8 = done_encoder.packet.length >= 36u64 && done_encoder.packet.length <= packet_raw.length
                                                         && |byte_buffer|::read_u32_le(@packet_raw[0..done_encoder.packet.length], 0u64) == 0u32
                                                         && |byte_buffer|::read_u32_le(@packet_raw[0..done_encoder.packet.length], 4u64) == 1u32
                                                         && |byte_buffer|::read_u32_le(@packet_raw[0..done_encoder.packet.length], 8u64) == 1u32

@@ -1,4 +1,4 @@
-public machine holds_references(syntax: @SyntaxTrees, typing: @Typing, handle: u64 in Trapping) -> bool
+public machine holds_references(syntax: @SyntaxTrees, typing: @Typing, handle: u64 in Trapping) -> bool8
 crashes? Trap
 {
     let zero: u64 in Trapping = 0 as +Trapping;
@@ -9,12 +9,12 @@ crashes? Trap
 }
 
 machine walk_reference_types(syntax: @SyntaxTrees, typing: @Typing,
-    handles: @mutable [u64 in Trapping; 9], offsets: @mutable [u64 in Trapping; 9]) -> bool
+    handles: @mutable [u64 in Trapping; 9], offsets: @mutable [u64 in Trapping; 9]) -> bool8
 crashes? Trap
 {
     transition { _ -> visit(syntax, typing, handles, offsets, 0 as +Trapping, 64u64) }
 
-    machine visit(syntax: @SyntaxTrees, typing: @Typing, handles: @mutable [u64 in Trapping; 9], offsets: @mutable [u64 in Trapping; 9], depth: u64 in Trapping, remaining: u64) -> bool
+    machine visit(syntax: @SyntaxTrees, typing: @Typing, handles: @mutable [u64 in Trapping; 9], offsets: @mutable [u64 in Trapping; 9], depth: u64 in Trapping, remaining: u64) -> bool8
     crashes? Trap
     requires depth < 9
     terminates by remaining
@@ -25,7 +25,7 @@ crashes? Trap
         }
     }
 
-    machine step(syntax: @SyntaxTrees, typing: @Typing, handles: @mutable [u64 in Trapping; 9], offsets: @mutable [u64 in Trapping; 9], depth: u64 in Trapping, remaining: u64) -> bool
+    machine step(syntax: @SyntaxTrees, typing: @Typing, handles: @mutable [u64 in Trapping; 9], offsets: @mutable [u64 in Trapping; 9], depth: u64 in Trapping, remaining: u64) -> bool8
     crashes? Trap
     requires depth < 9, remaining > 0u64
     terminates by remaining
@@ -42,7 +42,7 @@ crashes? Trap
         }
     }
 
-    machine array(syntax: @SyntaxTrees, typing: @Typing, handles: @mutable [u64 in Trapping; 9], offsets: @mutable [u64 in Trapping; 9], depth: u64 in Trapping, offset: u64 in Trapping, row: TypeRow, remaining: u64) -> bool
+    machine array(syntax: @SyntaxTrees, typing: @Typing, handles: @mutable [u64 in Trapping; 9], offsets: @mutable [u64 in Trapping; 9], depth: u64 in Trapping, offset: u64 in Trapping, row: TypeRow, remaining: u64) -> bool8
     crashes? Trap
     requires remaining > 0u64
     terminates by remaining
@@ -53,7 +53,7 @@ crashes? Trap
         }
     }
 
-    machine element(syntax: @SyntaxTrees, typing: @Typing, handles: @mutable [u64 in Trapping; 9], offsets: @mutable [u64 in Trapping; 9], depth: u64 in Trapping, offset: u64 in Trapping, row: TypeRow, remaining: u64) -> bool
+    machine element(syntax: @SyntaxTrees, typing: @Typing, handles: @mutable [u64 in Trapping; 9], offsets: @mutable [u64 in Trapping; 9], depth: u64 in Trapping, offset: u64 in Trapping, row: TypeRow, remaining: u64) -> bool8
     crashes? Trap
     requires depth < 8, remaining > 0u64
     terminates by remaining
@@ -64,7 +64,7 @@ crashes? Trap
         }
     }
 
-    machine data(syntax: @SyntaxTrees, typing: @Typing, handles: @mutable [u64 in Trapping; 9], offsets: @mutable [u64 in Trapping; 9], depth: u64 in Trapping, offset: u64 in Trapping, row: TypeRow, remaining: u64) -> bool
+    machine data(syntax: @SyntaxTrees, typing: @Typing, handles: @mutable [u64 in Trapping; 9], offsets: @mutable [u64 in Trapping; 9], depth: u64 in Trapping, offset: u64 in Trapping, row: TypeRow, remaining: u64) -> bool8
     crashes? Trap
     requires remaining > 0u64
     terminates by remaining
@@ -76,7 +76,7 @@ crashes? Trap
         }
     }
 
-    machine field(syntax: @SyntaxTrees, typing: @Typing, handles: @mutable [u64 in Trapping; 9], offsets: @mutable [u64 in Trapping; 9], depth: u64 in Trapping, offset: u64 in Trapping, row: TypeRow, item: DataItem, remaining: u64) -> bool
+    machine field(syntax: @SyntaxTrees, typing: @Typing, handles: @mutable [u64 in Trapping; 9], offsets: @mutable [u64 in Trapping; 9], depth: u64 in Trapping, offset: u64 in Trapping, row: TypeRow, item: DataItem, remaining: u64) -> bool8
     crashes? Trap
     requires depth < 8, remaining > 0u64
     terminates by remaining
@@ -87,7 +87,7 @@ crashes? Trap
         }
     }
 
-    machine field_type(syntax: @SyntaxTrees, typing: @Typing, handles: @mutable [u64 in Trapping; 9], offsets: @mutable [u64 in Trapping; 9], depth: u64 in Trapping, offset: u64 in Trapping, item: DataItem, remaining: u64) -> bool
+    machine field_type(syntax: @SyntaxTrees, typing: @Typing, handles: @mutable [u64 in Trapping; 9], offsets: @mutable [u64 in Trapping; 9], depth: u64 in Trapping, offset: u64 in Trapping, item: DataItem, remaining: u64) -> bool8
     crashes? Trap
     requires depth < 8, remaining > 0u64
     terminates by remaining
@@ -97,7 +97,7 @@ crashes? Trap
         transition { _ -> descend(syntax, typing, handles, offsets, depth, offset, handle, remaining) }
     }
 
-    machine argument(syntax: @SyntaxTrees, typing: @Typing, handles: @mutable [u64 in Trapping; 9], offsets: @mutable [u64 in Trapping; 9], depth: u64 in Trapping, offset: u64 in Trapping, row: TypeRow, fields: u64 in Trapping, remaining: u64) -> bool
+    machine argument(syntax: @SyntaxTrees, typing: @Typing, handles: @mutable [u64 in Trapping; 9], offsets: @mutable [u64 in Trapping; 9], depth: u64 in Trapping, offset: u64 in Trapping, row: TypeRow, fields: u64 in Trapping, remaining: u64) -> bool8
     crashes? Trap
     requires depth < 8, remaining > 0u64
     terminates by remaining
@@ -109,7 +109,7 @@ crashes? Trap
         }
     }
 
-    machine argument_type(syntax: @SyntaxTrees, typing: @Typing, handles: @mutable [u64 in Trapping; 9], offsets: @mutable [u64 in Trapping; 9], depth: u64 in Trapping, offset: u64 in Trapping, row: TypeRow, argument: u64 in Trapping, remaining: u64) -> bool
+    machine argument_type(syntax: @SyntaxTrees, typing: @Typing, handles: @mutable [u64 in Trapping; 9], offsets: @mutable [u64 in Trapping; 9], depth: u64 in Trapping, offset: u64 in Trapping, row: TypeRow, argument: u64 in Trapping, remaining: u64) -> bool8
     crashes? Trap
     requires depth < 8, remaining > 0u64
     terminates by remaining
@@ -118,7 +118,7 @@ crashes? Trap
         transition { _ -> descend(syntax, typing, handles, offsets, depth, offset, handle, remaining) }
     }
 
-    machine descend(syntax: @SyntaxTrees, typing: @Typing, handles: @mutable [u64 in Trapping; 9], offsets: @mutable [u64 in Trapping; 9], depth: u64 in Trapping, offset: u64 in Trapping, handle: u64 in Trapping, remaining: u64) -> bool
+    machine descend(syntax: @SyntaxTrees, typing: @Typing, handles: @mutable [u64 in Trapping; 9], offsets: @mutable [u64 in Trapping; 9], depth: u64 in Trapping, offset: u64 in Trapping, handle: u64 in Trapping, remaining: u64) -> bool8
     crashes? Trap
     requires depth < 8, remaining > 0u64
     terminates by remaining
@@ -132,7 +132,7 @@ crashes? Trap
         transition { _ -> visit(syntax, typing, handles, offsets, next_depth, remaining - 1u64) }
     }
 
-    machine finished(syntax: @SyntaxTrees, typing: @Typing, handles: @mutable [u64 in Trapping; 9], offsets: @mutable [u64 in Trapping; 9], depth: u64 in Trapping, remaining: u64) -> bool
+    machine finished(syntax: @SyntaxTrees, typing: @Typing, handles: @mutable [u64 in Trapping; 9], offsets: @mutable [u64 in Trapping; 9], depth: u64 in Trapping, remaining: u64) -> bool8
     crashes? Trap
     requires depth < 9, remaining > 0u64
     terminates by remaining
@@ -143,7 +143,7 @@ crashes? Trap
         }
     }
 
-    machine answer(holds: bool) -> bool {
+    machine answer(holds: bool8) -> bool8 {
         holds
     }
 }

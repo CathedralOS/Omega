@@ -53,7 +53,7 @@ machine guarded_mut_slice_len_div(
 machine guarded_sub_index(
     a: @[u64],
     b: @[u64],
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     flen: u64,
     x: u64
 ) -> u64 {
@@ -63,7 +63,7 @@ machine guarded_sub_index(
             match flen <= 1u64 {
                 true -> 0u64,
                 false -> {
-                    let top: bool = flags[flen - 1u64];
+                    let top: bool8 = flags[flen - 1u64];
                     flags[flen - 2u64] = top;
                     match flags[flen - 2u64] {
                         true -> 1u64,
@@ -99,7 +99,7 @@ machine main() -> u8 {
     mutable buf: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     let r1: u64 = guarded_slice_len_div(@lits[..], 2u64, @mutable buf[..]);
     let r2: u64 = guarded_mut_slice_len_div(@mutable buf[..], 2u64);
-    mutable flags: [bool; 3] = [false, false, true];
+    mutable flags: [bool8; 3] = [false, false, true];
     let r3: u64 = guarded_sub_index(@lits[..], @lits[..], @mutable flags[..], 3u64, 0u64);
     let r4: i64 = wide_pos_to_i64(1000000000000u64);
     let r5: i64 = wide_neg_and_add(-1000000000000i64, 500000000000i64);

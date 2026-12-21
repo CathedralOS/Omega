@@ -546,7 +546,7 @@ public machine closure_over_mask(
     ) -> u64
         requires i < 64
     {
-        let is_assump: bool = sa.body[i] == 0 && sa.kind[i] == |tm|::DECL_ORDINARY;
+        let is_assump: bool8 = sa.body[i] == 0 && sa.kind[i] == |tm|::DECL_ORDINARY;
         let nassump: u64 = match is_assump {
             true -> assumptions | bit,
             _ -> assumptions

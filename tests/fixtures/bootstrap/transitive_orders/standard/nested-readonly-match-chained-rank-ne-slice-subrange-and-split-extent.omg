@@ -3,7 +3,7 @@ data Found [copy] {
     pos: u64;
 }
 
-machine bytes_eq_loop(a: @[u8], b: @[u8], i: u64) -> bool
+machine bytes_eq_loop(a: @[u8], b: @[u8], i: u64) -> bool8
     requires a.length == b.length && i <= a.length
     terminates by a.length - i
 {
@@ -18,7 +18,7 @@ machine bytes_eq_loop(a: @[u8], b: @[u8], i: u64) -> bool
     }
 }
 
-machine bytes_eq(a: @[u8], b: @[u8]) -> bool {
+machine bytes_eq(a: @[u8], b: @[u8]) -> bool8 {
     transition a.length == b.length {
         true -> bytes_eq_loop(a, b, 0u64),
         _ -> false

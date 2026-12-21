@@ -47,7 +47,7 @@ const MUT_MAX_TOTAL_TERMS: u64 = 2250000;
 const MUT_STACK_WORDS: u64 = 2117232;
 
 data MutLayout [copy] {
-    ok: bool;
+    ok: bool8;
     request_length: u64;
     theory_off: u64;
     theory_bytes: u64;
@@ -65,7 +65,7 @@ data MutLayout [copy] {
 }
 
 data MutPatchSpec [copy] {
-    ok: bool;
+    ok: bool8;
     kind: u64; // 0 = checked, 1 = patch_word, 2 = extend
     patch_off: u64;
     patch_val: u32;
@@ -224,7 +224,7 @@ machine run_with_loaded_blobs(
     catalog: @|encoding|::TheoryCatalog,
     defs: @[u8],
     blobs: @|full_mod|::HistoricalBlobsDynamic,
-    live_mode: bool,
+    live_mode: bool8,
     eval_path: @[u8],
     checker: @[u8]
 ) -> i32
@@ -252,7 +252,7 @@ machine run_mut_with_arenas(
     defs: @[u8],
     src: @[u8],
     tape: @[u8],
-    live_mode: bool,
+    live_mode: bool8,
     eval_path: @[u8],
     checker: @[u8]
 ) -> i32
@@ -277,7 +277,7 @@ machine run_mut_with_arenas(
         catalog: @|encoding|::TheoryCatalog,
         request_buffer: @mutable [u8],
         sum: |full_mod|::FullSubjectSummary,
-        live_mode: bool,
+        live_mode: bool8,
         eval_path: @[u8],
         checker: @[u8]
     ) -> i32
@@ -296,7 +296,7 @@ machine run_mut_with_arenas(
         catalog: @|encoding|::TheoryCatalog,
         request_buffer: @mutable [u8],
         request_length: u64,
-        live_mode: bool,
+        live_mode: bool8,
         eval_path: @[u8],
         checker: @[u8]
     ) -> i32
@@ -311,7 +311,7 @@ machine run_mut_with_arenas(
             |stack_mod|::SecondaryByteArenaOutcome::Ok { arena } -> {
                 mutable secondary_arena: |stack_mod|::SecondaryByteArena = move arena;
                 let index_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::SecondaryArenaMemory, u8>(@mutable secondary_arena.storage);
-                let ok: bool = blocks? execute_mutations(catalog, request_buffer, request_length, index_buffer, live_mode, eval_path, checker);
+                let ok: bool8 = blocks? execute_mutations(catalog, request_buffer, request_length, index_buffer, live_mode, eval_path, checker);
                 |stack_mod|::release_secondary_byte_arena(move secondary_arena);
                 match ok {
                     true -> 0,
@@ -326,10 +326,10 @@ machine run_mut_with_arenas(
         request_buffer: @mutable [u8],
         request_length: u64,
         index_buffer: @mutable [u8],
-        live_mode: bool,
+        live_mode: bool8,
         eval_path: @[u8],
         checker: @[u8]
-    ) -> bool
+    ) -> bool8
         requires request_length <= request_buffer.length
         blocks?
         terminates?
@@ -345,10 +345,10 @@ machine run_mut_with_arenas(
                 false
             },
             true -> {
-                mutable zero_overflow: bool = false;
+                mutable zero_overflow: bool8 = false;
                 zero_idx_words(index_buffer, MUT_OFF_HASH_DONE, 0, MUT_MAX_TOTAL_TERMS, @mutable zero_overflow);
                 mutable specs: [MutPatchSpec; 18];
-                let built_ok: bool = !zero_overflow && build_18_specs(catalog, request_buffer, index_buffer, mut_layout, @mutable specs);
+                let built_ok: bool8 = !zero_overflow && build_18_specs(catalog, request_buffer, index_buffer, mut_layout, @mutable specs);
                 transition built_ok {
                     false -> {
                         |stderr|::ErrorConsole::write_line("mutations: failed to construct mutation vector");
@@ -365,10 +365,10 @@ machine run_mut_with_arenas(
         request_buffer: @mutable [u8],
         mut_layout: MutLayout,
         specs: @[MutPatchSpec; 18],
-        live_mode: bool,
+        live_mode: bool8,
         eval_path: @[u8],
         checker: @[u8]
-    ) -> bool
+    ) -> bool8
         requires index <= 18 && mut_layout.request_length <= request_buffer.length && mut_layout.request_length >= 24
         blocks?
         terminates?
@@ -386,7 +386,7 @@ machine run_mut_with_arenas(
             },
             true -> {
                 let spec: MutPatchSpec = specs[index];
-                let ok_one: bool = blocks? run_one_mutation(index, spec, request_buffer, mut_layout, live_mode, eval_path, checker);
+                let ok_one: bool8 = blocks? run_one_mutation(index, spec, request_buffer, mut_layout, live_mode, eval_path, checker);
                 transition ok_one {
                     false -> false,
                     true -> blocks? apply_loop(index + 1, request_buffer, mut_layout, specs, live_mode, eval_path, checker)
@@ -426,10 +426,10 @@ machine run_mut_with_arenas(
         spec: MutPatchSpec,
         request_buffer: @mutable [u8],
         mut_layout: MutLayout,
-        live_mode: bool,
+        live_mode: bool8,
         eval_path: @[u8],
         checker: @[u8]
-    ) -> bool
+    ) -> bool8
         requires mut_layout.request_length <= request_buffer.length && mut_layout.request_length >= 24
         blocks?
         terminates?
@@ -450,7 +450,7 @@ machine run_mut_with_arenas(
                                 transition saved != spec.patch_val && |wire_mod|::patch_u32_le(request_buffer, spec.patch_off, spec.patch_val) {
                                     false -> false,
                                     true -> {
-                                        let ok_run: bool = blocks? check_mutation_slice(
+                                        let ok_run: bool8 = blocks? check_mutation_slice(
                                             name,
                                             spec,
                                             request_buffer[0..mut_layout.request_length],
@@ -458,7 +458,7 @@ machine run_mut_with_arenas(
                                             eval_path,
                                             checker
                                         );
-                                        let ok_rest: bool = |wire_mod|::patch_u32_le(request_buffer, spec.patch_off, saved);
+                                        let ok_rest: bool8 = |wire_mod|::patch_u32_le(request_buffer, spec.patch_off, saved);
                                         ok_run && ok_rest
                                     }
                                 }
@@ -482,27 +482,27 @@ machine run_mut_with_arenas(
                                 let saved_proof_cnt: u32 = |wire_mod|::read_u32_le(request_buffer, mut_layout.proof_count_off);
                                 let new_cb: u32 = (mut_layout.cert_bytes + extra_bytes) as u32;
                                 let new_pc: u32 = (mut_layout.proof_count + 1) as u32;
-                                let patched_cert: bool = |wire_mod|::patch_u32_le(request_buffer, 16u64, new_cb);
-                                let patched_proofs: bool = |wire_mod|::patch_u32_le(request_buffer, mut_layout.proof_count_off, new_pc);
-                                let patched_word0: bool = |wire_mod|::patch_u32_le(request_buffer, mut_layout.request_length, spec.extra_w0);
-                                let patched_word1: bool = match spec.extra_count >= 2 {
+                                let patched_cert: bool8 = |wire_mod|::patch_u32_le(request_buffer, 16u64, new_cb);
+                                let patched_proofs: bool8 = |wire_mod|::patch_u32_le(request_buffer, mut_layout.proof_count_off, new_pc);
+                                let patched_word0: bool8 = |wire_mod|::patch_u32_le(request_buffer, mut_layout.request_length, spec.extra_w0);
+                                let patched_word1: bool8 = match spec.extra_count >= 2 {
                                     true -> |wire_mod|::patch_u32_le(request_buffer, mut_layout.request_length + 4, spec.extra_w1),
                                     false -> true
                                 };
-                                let patched_word2: bool = match spec.extra_count >= 3 {
+                                let patched_word2: bool8 = match spec.extra_count >= 3 {
                                     true -> |wire_mod|::patch_u32_le(request_buffer, mut_layout.request_length + 8, spec.extra_w2),
                                     false -> true
                                 };
-                                let patched_word3: bool = match spec.extra_count >= 4 {
+                                let patched_word3: bool8 = match spec.extra_count >= 4 {
                                     true -> |wire_mod|::patch_u32_le(request_buffer, mut_layout.request_length + 12, spec.extra_w3),
                                     false -> true
                                 };
                                 transition patched_cert && patched_proofs && patched_word0 && patched_word1 && patched_word2 && patched_word3 {
                                     false -> false,
                                     true -> {
-                                        let ok_run: bool = blocks? check_mutation_slice(name, spec, request_buffer[0..total_len], live_mode, eval_path, checker);
-                                        let restored_cert: bool = |wire_mod|::patch_u32_le(request_buffer, 16u64, saved_cert_bytes);
-                                        let restored_proofs: bool = |wire_mod|::patch_u32_le(request_buffer, mut_layout.proof_count_off, saved_proof_cnt);
+                                        let ok_run: bool8 = blocks? check_mutation_slice(name, spec, request_buffer[0..total_len], live_mode, eval_path, checker);
+                                        let restored_cert: bool8 = |wire_mod|::patch_u32_le(request_buffer, 16u64, saved_cert_bytes);
+                                        let restored_proofs: bool8 = |wire_mod|::patch_u32_le(request_buffer, mut_layout.proof_count_off, saved_proof_cnt);
                                         ok_run && restored_cert && restored_proofs
                                     }
                                 }
@@ -518,10 +518,10 @@ machine run_mut_with_arenas(
         name: @[u8],
         spec: MutPatchSpec,
         req: @[u8],
-        live_mode: bool,
+        live_mode: bool8,
         eval_path: @[u8],
         checker: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -555,7 +555,7 @@ machine run_mut_with_arenas(
                                     |gate_mod|::EvaluatorDynamicResult::Completed { ok, timed_out, exited, exit_code, stdout_buffer, stderr_buffer, elapsed_millis } -> {
                                         mutable live_out: |stack_mod|::DynamicBuffer = move stdout_buffer;
                                         mutable live_err: |stack_mod|::DynamicBuffer = move stderr_buffer;
-                                        let passed: bool = check_live_mut_out(
+                                        let passed: bool8 = check_live_mut_out(
                                             name,
                                             spec.exp_code,
                                             elapsed_millis,
@@ -609,15 +609,15 @@ machine run_mut_with_arenas(
             name: @[u8],
             exp_code: u64,
             elapsed_millis: u64,
-            ok: bool,
-            timed_out: bool,
-            exited: bool,
+            ok: bool8,
+            timed_out: bool8,
+            exited: bool8,
             exit_code: u32,
             head_buffer: @[u8],
-            head_ok: bool,
+            head_ok: bool8,
             live_out: @|stack_mod|::DynamicBuffer,
             live_err: @|stack_mod|::DynamicBuffer
-        ) -> bool
+        ) -> bool8
             requires head_buffer.length == 9
             reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError {
             let out_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_out.arena.storage);
@@ -767,7 +767,7 @@ machine run_mut_with_arenas(
                     transition limit >= 4 && position <= limit - 4 && position <= 0xFFFFFFFFu64 {
                         false -> 0,
                         true -> {
-                            mutable write_overflow: bool = false;
+                            mutable write_overflow: bool8 = false;
                             mut_set2(index_buffer, base_word, index, position as u32, @mutable write_overflow);
                             let rlen: u64 = (|wire_mod|::read_u32_le(req, position)) as u64;
                             transition !write_overflow && rlen <= 256 && 4 + (rlen * 4) <= limit - position {
@@ -787,7 +787,7 @@ machine run_mut_with_arenas(
         index_buffer: @mutable [u8],
         mut_layout: MutLayout,
         specs: @mutable [MutPatchSpec; 18]
-    ) -> bool
+    ) -> bool8
         requires mut_layout.proof_count <= MUT_MAX_PROOFS
             && mut_layout.owner_count <= MUT_MAX_OWNERS
             && mut_layout.witness_count <= MUT_MAX_WITNESSES
@@ -1051,7 +1051,7 @@ machine run_mut_with_arenas(
     machine all_specs_ok(
         specs: @[MutPatchSpec; 18],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= 18
         terminates by 18 - index {
         transition index < 18 {
@@ -1160,7 +1160,7 @@ machine run_mut_with_arenas(
                                         true -> {
                                             mutable env_lo: [u64; 64];
                                             mutable env_hi: [u64; 64];
-                                            let env_ok: bool = build_clause_env_hashes(
+                                            let env_ok: bool8 = build_clause_env_hashes(
                                                 catalog,
                                                 req,
                                                 index_buffer,
@@ -1175,7 +1175,7 @@ machine run_mut_with_arenas(
                                                 true -> {
                                                     mutable tmpl_lo: [u64; 256];
                                                     mutable tmpl_hi: [u64; 256];
-                                                    let eval_ok: bool = eval_tmpl_hashes(
+                                                    let eval_ok: bool8 = eval_tmpl_hashes(
                                                         catalog,
                                                         t_start,
                                                         t_count,
@@ -1560,7 +1560,7 @@ machine run_mut_with_arenas(
                                         true -> {
                                             mutable env_lo: [u64; 64];
                                             mutable env_hi: [u64; 64];
-                                            let env_ok: bool = build_clause_env_hashes(
+                                            let env_ok: bool8 = build_clause_env_hashes(
                                                 catalog,
                                                 req,
                                                 index_buffer,
@@ -1575,7 +1575,7 @@ machine run_mut_with_arenas(
                                                 true -> {
                                                     mutable tmpl_lo: [u64; 256];
                                                     mutable tmpl_hi: [u64; 256];
-                                                    let eval_ok: bool = eval_tmpl_hashes(
+                                                    let eval_ok: bool8 = eval_tmpl_hashes(
                                                         catalog,
                                                         t_start,
                                                         t_count,
@@ -1688,7 +1688,7 @@ machine run_mut_with_arenas(
                             let c_tag: u32 = req_word(req, congruence_offset + 4);
                             let c_sym: u32 = req_word(req, congruence_offset + OFF_SYMBOL);
                             let c_argc: u64 = req_word(req, congruence_offset + OFF_ARGC) as u64;
-                            let sel_ok: bool = match mode == 1u32 {
+                            let sel_ok: bool8 = match mode == 1u32 {
                                 false -> true,
                                 true ->
                                     match selected < c_argc && selected < 32 {
@@ -1725,7 +1725,7 @@ machine run_mut_with_arenas(
                                 true -> {
                                     mutable env_lo: [u64; 64];
                                     mutable env_hi: [u64; 64];
-                                    let env_ok: bool = build_clause_env_hashes(
+                                    let env_ok: bool8 = build_clause_env_hashes(
                                         catalog,
                                         req,
                                         index_buffer,
@@ -1760,7 +1760,7 @@ machine run_mut_with_arenas(
                                         true -> {
                                             mutable tmpl_lo: [u64; 256];
                                             mutable tmpl_hi: [u64; 256];
-                                            let eval_ok: bool = eval_tmpl_hashes(
+                                            let eval_ok: bool8 = eval_tmpl_hashes(
                                                 catalog,
                                                 t_start,
                                                 t_count,
@@ -1831,7 +1831,7 @@ machine run_mut_with_arenas(
                     true -> {
                         mutable cite_idx: u64 = 0;
                         mutable cite_field: u64 = 0;
-                        let found_cite: bool = find_first_citing_row(
+                        let found_cite: bool8 = find_first_citing_row(
                             req,
                             index_buffer,
                             mut_layout.proof_count,
@@ -1950,7 +1950,7 @@ machine run_mut_with_arenas(
             index: u64,
             out_idx: @mutable u64,
             out_field: @mutable u64
-        ) -> bool
+        ) -> bool8
             requires index <= total
             terminates by total - index {
             transition index < total {
@@ -1987,7 +1987,7 @@ machine run_mut_with_arenas(
         app_off: u64,
         env_lo: @mutable [u64],
         env_hi: @mutable [u64]
-    ) -> bool
+    ) -> bool8
         requires function_index < |encoding|::MAX_FUNCS && env_lo.length >= 64 && env_hi.length >= 64 {
         let mode: u32 = catalog.fn_mode[function_index];
         let selected: u64 = catalog.fn_selected[function_index] as u64;
@@ -2004,7 +2004,7 @@ machine run_mut_with_arenas(
                                 transition selected < argc {
                                     false -> false,
                                     true -> {
-                                        let ok_args: bool = copy_arg_hashes(req, index_buffer, mut_layout, app_off + 16, argc, selected, 0, env_lo, env_hi);
+                                        let ok_args: bool8 = copy_arg_hashes(req, index_buffer, mut_layout, app_off + 16, argc, selected, 0, env_lo, env_hi);
                                         let sel_ref: u32 = req_word(req, app_off + 16 + (selected * 4));
                                         let selected_offset: u64 = term_off(index_buffer, mut_layout, sel_ref);
                                         transition ok_args && selected_offset > 0 && selected_offset <= 0xFFFFFFFFu64 {
@@ -2046,7 +2046,7 @@ machine run_mut_with_arenas(
             index: u64,
             env_lo: @mutable [u64],
             env_hi: @mutable [u64]
-        ) -> bool
+        ) -> bool8
             requires base_off <= 0x100000010u64 && argc <= 32 && index <= argc && env_lo.length >= 64 && env_hi.length >= 64
             terminates by argc - index {
             transition index < argc {
@@ -2060,7 +2060,7 @@ machine run_mut_with_arenas(
                         },
                         false -> {
                             let cref: u32 = req_word(req, base_off + (index * 4));
-                            let ok_h: bool = ensure_ground_hash(req, index_buffer, mut_layout, cref);
+                            let ok_h: bool8 = ensure_ground_hash(req, index_buffer, mut_layout, cref);
                             transition ok_h && cref >= 1u32 && (cref as u64) <= MUT_MAX_TOTAL_TERMS {
                                 false -> false,
                                 true -> {
@@ -2085,7 +2085,7 @@ machine run_mut_with_arenas(
             index: u64,
             env_lo: @mutable [u64],
             env_hi: @mutable [u64]
-        ) -> bool
+        ) -> bool8
             requires base_off <= 0x100000010u64
                 && env_base <= 64
                 && c_argc <= 64
@@ -2098,7 +2098,7 @@ machine run_mut_with_arenas(
                 false -> true,
                 true -> {
                     let cref: u32 = req_word(req, base_off + (index * 4));
-                    let ok_h: bool = ensure_ground_hash(req, index_buffer, mut_layout, cref);
+                    let ok_h: bool8 = ensure_ground_hash(req, index_buffer, mut_layout, cref);
                     transition ok_h && cref >= 1u32 && (cref as u64) <= MUT_MAX_TOTAL_TERMS {
                         false -> false,
                         true -> {
@@ -2121,7 +2121,7 @@ machine run_mut_with_arenas(
         env_hi: @[u64],
         tmpl_lo: @mutable [u64],
         tmpl_hi: @mutable [u64]
-    ) -> bool
+    ) -> bool8
         requires offset <= t_count
             && t_count <= 256
             && t_start <= |encoding|::MAX_TEMPLATES
@@ -2153,7 +2153,7 @@ machine run_mut_with_arenas(
                         let cs: u64 = catalog.tmpl_child_start[ti] as u64;
                         let cc: u64 = catalog.tmpl_child_count[ti] as u64;
                         let head_hash: u64 = mix_tuple_head(tag, sym, cc);
-                        mutable mix_overflow: bool = false;
+                        mutable mix_overflow: bool8 = false;
                         let mixed_hash: u64 = mix_tmpl_children(catalog, cs, cc, 0, offset, tmpl_lo, tmpl_hi, head_hash, @mutable mix_overflow);
                         transition mix_overflow {
                             true -> false,
@@ -2177,7 +2177,7 @@ machine run_mut_with_arenas(
             tmpl_lo: @[u64],
             tmpl_hi: @[u64],
             acc: u64,
-            overflow: @mutable bool
+            overflow: @mutable bool8
         ) -> u64
             requires index <= cc && built_count <= 256 && tmpl_lo.length >= 256 && tmpl_hi.length >= 256
             terminates by cc - index {
@@ -2213,12 +2213,12 @@ machine run_mut_with_arenas(
         index_buffer: @mutable [u8],
         mut_layout: MutLayout,
         root_ref: u32
-    ) -> bool {
+    ) -> bool8 {
         transition mut_layout.owner_count <= MUT_MAX_OWNERS && mut_layout.witness_count <= MUT_MAX_WITNESSES && root_ref >= 1u32 && (root_ref as u64) <= mut_layout.owner_count + mut_layout.witness_count
                 && (root_ref as u64) <= MUT_MAX_TOTAL_TERMS {
             false -> false,
             true -> {
-                mutable hash_overflow: bool = false;
+                mutable hash_overflow: bool8 = false;
                 let already_done: u32 = mut_get_checked(index_buffer, MUT_OFF_HASH_DONE, (root_ref - 1u32) as u64, @mutable hash_overflow);
                 transition !hash_overflow && already_done == 1u32 {
                     true -> true,
@@ -2227,7 +2227,7 @@ machine run_mut_with_arenas(
                             true -> false,
                             false -> {
                                 mut_set2(index_buffer, MUT_OFF_STACK, 0, root_ref, @mutable hash_overflow);
-                                let dfs_ok: bool = !hash_overflow && dfs_hash(req, index_buffer, mut_layout, 1, 16777216u64, @mutable hash_overflow);
+                                let dfs_ok: bool8 = !hash_overflow && dfs_hash(req, index_buffer, mut_layout, 1, 16777216u64, @mutable hash_overflow);
                                 dfs_ok && !hash_overflow
                             }
                         }
@@ -2242,8 +2242,8 @@ machine run_mut_with_arenas(
             mut_layout: MutLayout,
             sp: u64,
             budget: u64,
-            overflow: @mutable bool
-        ) -> bool
+            overflow: @mutable bool8
+        ) -> bool8
             terminates by budget {
             transition budget > 0 && !$overflow {
                 false -> false,
@@ -2333,7 +2333,7 @@ machine run_mut_with_arenas(
             base_off: u64,
             argc: u64,
             index: u64,
-            overflow: @mutable bool
+            overflow: @mutable bool8
         ) -> u32
             requires base_off <= 0x100000010u64 && argc <= 64 && index <= argc
             terminates by argc - index {
@@ -2365,7 +2365,7 @@ machine run_mut_with_arenas(
             argc: u64,
             index: u64,
             acc: u64,
-            overflow: @mutable bool
+            overflow: @mutable bool8
         ) -> u64
             requires base_off <= 0x100000010u64 && argc <= 64 && index <= argc
             terminates by argc - index {
@@ -2649,7 +2649,7 @@ machine run_mut_with_arenas(
         buffer: @[u8],
         base: u64,
         offset: u64,
-        overflow: @mutable bool
+        overflow: @mutable bool8
     ) -> u32 {
         transition base <= 536870911u64 && offset <= 536870911u64 {
             false -> {
@@ -2683,7 +2683,7 @@ machine run_mut_with_arenas(
         base: u64,
         offset: u64,
         value: u32,
-        overflow: @mutable bool
+        overflow: @mutable bool8
     ) {
         transition base <= 536870911u64 && offset <= 536870911u64 {
             false -> {
@@ -2713,7 +2713,7 @@ machine run_mut_with_arenas(
         base: u64,
         index: u64,
         count: u64,
-        overflow: @mutable bool
+        overflow: @mutable bool8
     )
         requires index <= count
         terminates by count - index {

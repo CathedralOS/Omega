@@ -1,10 +1,10 @@
 
 data StepState [copy] {
-    ok: bool;
+    ok: bool8;
     tail: u64;
 }
 
-machine advance_one(cap: u64, bump: bool, st: StepState) -> StepState
+machine advance_one(cap: u64, bump: bool8, st: StepState) -> StepState
     requires st.tail <= cap
     ensures result.tail >= st.tail && result.tail <= cap
 {

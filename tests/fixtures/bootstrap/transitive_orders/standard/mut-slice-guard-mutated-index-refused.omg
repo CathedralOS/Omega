@@ -1,6 +1,6 @@
 machine main() -> u8 { 42u8 }
 data Step [copy] { permits: u64; }
-machine bad(available: @mutable [u64], init_target: u64, step: Step) -> bool {
+machine bad(available: @mutable [u64], init_target: u64, step: Step) -> bool8 {
     mutable target: u64 = init_target;
     match target < available.length && available[target] >= step.permits {
         true -> {

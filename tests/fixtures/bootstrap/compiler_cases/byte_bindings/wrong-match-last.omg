@@ -3,4 +3,4 @@ machine main() -> u8 {
     x
 }
 
-machine flag() -> bool { true }
+machine flag() -> bool8 { true }

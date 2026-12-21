@@ -98,7 +98,7 @@ public data LabelId [copy] {
 }
 
 public data TapeEmitter [linear] {
-    ok: bool;
+    ok: bool8;
     error_code: u8;
     capacity: u64;
     next_serial: u64;
@@ -249,7 +249,7 @@ public machine write_u64_le_at(
     buffer: @mutable |buffer_lib|::ByteBuffer,
     offset: u64,
     value: u64
-) -> bool
+) -> bool8
     reaches none {
     let encoded: [u8; 8] = [
         (value & 255u64) as u8,
@@ -433,7 +433,7 @@ machine append_fixup(
 machine ensure_room(
     emitter: @TapeEmitter,
     width: u64
-) -> bool
+) -> bool8
     reaches none {
     emitter.ok && emitter.code_bytes.length <= emitter.capacity && emitter.capacity - emitter.code_bytes.length >= width
 }
@@ -932,7 +932,7 @@ public machine emit_pop(
 public machine emit_slot(
     emitter: TapeEmitter,
     slot_offset: u64,
-    is_store: bool
+    is_store: bool8
 ) -> TapeEmitter
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
@@ -1070,7 +1070,7 @@ public machine tape_finish(
                         },
                         true -> {
                             mutable active_code: |buffer_lib|::ByteBuffer = move code_bytes;
-                            let patched_ok: bool = patch_all_fixups(
+                            let patched_ok: bool8 = patch_all_fixups(
                                 @mutable active_code,
                                 @labels_storage[0..labels.length],
                                 @fixups_storage[0..fixups.length],
@@ -1097,7 +1097,7 @@ public machine tape_finish(
         labels_bytes: @[u8],
         fixups_bytes: @[u8],
         entry_offset: u64
-    ) -> bool
+    ) -> bool8
         requires entry_offset <= fixups_bytes.length
         terminates by fixups_bytes.length - entry_offset
         reaches none {

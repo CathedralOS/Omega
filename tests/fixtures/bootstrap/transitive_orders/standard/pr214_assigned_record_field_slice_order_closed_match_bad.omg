@@ -5,7 +5,7 @@ machine step_le(counts: @mutable ScratchCounts, out: @mutable [u64]) -> u64
     requires counts.origin_count <= out.length {
     counts.origin_count
 }
-machine bad_closed(counts: @mutable ScratchCounts, out: @mutable [u64], flag: bool) -> u64 {
+machine bad_closed(counts: @mutable ScratchCounts, out: @mutable [u64], flag: bool8) -> u64 {
     match flag {
         true -> { counts.origin_count = 0u64; },
         false -> {}

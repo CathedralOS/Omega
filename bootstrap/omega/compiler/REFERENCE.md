@@ -788,7 +788,7 @@ remain outside this subset.
 [Record domain preconditions](../../../tests/fixtures/bootstrap/compiler_cases/extent_domains/cases.tsv)
 
 The emitted subset retains a nullary `u8` program entry. Free and nested
-machines may use plain unsigned `u1` through `u32`, `i32`, `i64`, `u64`, `bool`, `address`, `u32 in Trapping`,
+machines may use plain unsigned `u1` through `u32`, `i32`, `i64`, `u64`, `bool8`, `address`, `u32 in Trapping`,
 `u64 in Trapping`, `u64 in Wrapping`, copy records, copy sums with supported payloads,
 and Unit results. Omitted results independently mean Unit; a nested declaration
 never inherits its enclosing machine's result. Initialized and zero-established
@@ -1300,7 +1300,7 @@ anonymous landing within the supported literal range, and exact widening
 between these carriers. On `u32` or `u64`, `value as T +Trapping` checks
 the carrier conversion and then the destination domain, evaluating the
 operand once. A value already qualified by Trapping must first remove it.
-An explicit cast from `bool` to a supported plain integer checks the operand
+An explicit cast from `bool8` to a supported plain integer checks the operand
 as a Boolean. Its representation is already zero for false and one for true.
 The result needs at most one bit, including for a parameter or a call.
 [Boolean casts](../../../tests/fixtures/bootstrap/compiler_cases/boolean_integer_casts)
@@ -1903,7 +1903,7 @@ proof obligations.
 For `domain<T> T::Name;`, the constructor checks one unconstrained type
 binder with the same carrier, no indices, no policy and no predicates.
 It keeps a distinct scalar identity per declaration and carrier for
-`bool`, `u8`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`. Explicit
+`bool8`, `u8`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`. Explicit
 `as +Name`, `as -Name` and `as =Name` preserve the stored bits. Changing
 carriers requires removing the domain first. File-qualified applications
 resolve after indexing so an earlier file can name a later declaration.
@@ -2687,7 +2687,7 @@ executes the emitted tapes and checks operand refusals.
 The bootstrap Omega compiler now parses, validates, evaluates, and lowers
 top-level `[public] const NAME: Type = expr;` declarations across both
 single-unit and per-file multi-unit builds (`construction.active == 1`). It
-supports scalar carriers (`bool`, `u8`, `u32`, `i32` including `-2147483648`
+supports scalar carriers (`bool8`, `u8`, `u32`, `i32` including `-2147483648`
 and `-0`, and full 64-bit `u64` literals), constant-to-constant references
 across module and package boundaries, checked arithmetic (`+`, `-`, `*` with
 overflow/underflow rejection), unsigned division and remainder, and

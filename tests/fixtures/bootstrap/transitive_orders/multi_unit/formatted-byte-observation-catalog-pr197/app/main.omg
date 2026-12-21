@@ -2,7 +2,7 @@
 use {core}/collections/byte_observation.omg as obs;
 
 public machine main() -> u8 {
-    let ok: bool = |obs|::valid_utf8("omega") && |obs|::no_nul("omega") &&
+    let ok: bool8 = |obs|::valid_utf8("omega") && |obs|::no_nul("omega") &&
         |obs|::ascii_only("omega") && |obs|::non_empty("omega");
     match ok { true -> 42u8, _ -> 1u8 }
 }

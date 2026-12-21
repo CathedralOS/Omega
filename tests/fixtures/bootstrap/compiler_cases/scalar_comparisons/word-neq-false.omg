@@ -1,5 +1,5 @@
 machine main() -> u8 {
     let left: u64 = 1;
-    let right: bool = false;
+    let right: bool8 = false;
     transition left != right { true -> 0, _ -> 42 }
 }

@@ -1,5 +1,5 @@
 data K [copy] { case A; case B; }
-machine bad(k: K, flag: bool) -> u64 {
+machine bad(k: K, flag: bool8) -> u64 {
     match k {
         K::A -> {
             transition flag { true -> 1u64 }

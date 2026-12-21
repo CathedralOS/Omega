@@ -6,4 +6,4 @@ machine main() -> u8 {
     accept(c.values[1])
 }
 
-machine accept(n: bool) -> u8 { 42 }
+machine accept(n: bool8) -> u8 { 42 }

@@ -7,10 +7,10 @@ public trait RouteReportTests {
 
 machine check(
     text: @[u8],
-    expected: bool
+    expected: bool8
 )
     crashes? Trap {
-    let actual: bool = |report|::observed(
+    let actual: bool8 = |report|::observed(
         text,
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",

@@ -1,4 +1,4 @@
-machine loop_bad(bytes: @[u8], idx: u64) -> bool
+machine loop_bad(bytes: @[u8], idx: u64) -> bool8
     requires idx <= bytes.length
     reaches none
     terminates by bytes.length - idx

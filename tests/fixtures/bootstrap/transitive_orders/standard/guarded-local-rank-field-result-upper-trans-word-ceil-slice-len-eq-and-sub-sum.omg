@@ -1,10 +1,10 @@
 
 data Slot [copy] {
-    occupied: bool;
+    occupied: bool8;
     row_index: u64;
 }
 
-machine eq_u64(a: u64, b: u64) -> bool {
+machine eq_u64(a: u64, b: u64) -> bool8 {
     a == b
 }
 

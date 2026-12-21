@@ -17,9 +17,9 @@ const DIR_ENTRY_STRIDE: u64 = 24u64;
 data DirEntryRecord [copy] {
     name_start: u64;
     name_len: u64;
-    is_dir: bool;
-    is_file: bool;
-    matched: bool;
+    is_dir: bool8;
+    is_file: bool8;
+    matched: bool8;
 }
 
 machine dir_entry_count(
@@ -73,8 +73,8 @@ machine dir_entry_push(
     entries: |buf|::ByteBuffer,
     name_start: u64,
     name_len: u64,
-    is_dir: bool,
-    is_file: bool
+    is_dir: bool8,
+    is_file: bool8
 ) -> |buf|::BufferGrowOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -276,7 +276,7 @@ public machine load_fixture_suite(
                                         LoadSuiteOutcome::Failed { store: move failed_store }
                                     },
                                     LoadSuiteOutcome::Ok { store as ready_store } -> {
-                                        let all_matched: bool = check_all_suite_entries_matched(@entries_mut);
+                                        let all_matched: bool8 = check_all_suite_entries_matched(@entries_mut);
                                         |buf|::buffer_close(move entries_mut);
                                         match all_matched {
                                             true -> LoadSuiteOutcome::Ok { store: move ready_store },
@@ -409,7 +409,7 @@ public machine load_fixture_suite(
                     },
                     true -> {
                         let entry_name: @[u8] = @entry.name[0..len];
-                        let skip: bool = |buf|::bytes_equal(entry_name, ".") || |buf|::bytes_equal(entry_name, "..");
+                        let skip: bool8 = |buf|::bytes_equal(entry_name, ".") || |buf|::bytes_equal(entry_name, "..");
                         transition skip {
                             true -> blocks? scan_loop(directory, move entries_buf, move names_buf),
                             false -> {
@@ -442,7 +442,7 @@ public machine load_fixture_suite(
 
     machine check_all_suite_entries_matched(
         entries: @|buf|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         reaches none {
         let count: u64 = dir_entry_count(entries);
         check_loop(entries, count, 0u64)
@@ -451,7 +451,7 @@ public machine load_fixture_suite(
             entries: @|buf|::ByteBuffer,
             count: u64,
             index: u64
-        ) -> bool
+        ) -> bool8
             requires index <= count
             terminates by count - index
             reaches none {
@@ -576,9 +576,9 @@ public machine load_fixture_suite(
                         let col3_start: u64 = tab2 + 1u64;
                         let tab3: u64 = |run|::find_tab(row, col3_start);
                         let status_str: @[u8] = @row[col3_start..tab3];
-                        let is_exit: bool = |buf|::bytes_equal(outcome_str, "exit");
-                        let is_refuse: bool = |buf|::bytes_equal(outcome_str, "refuse");
-                        let valid_name: bool = |run|::is_valid_case_name(name);
+                        let is_exit: bool8 = |buf|::bytes_equal(outcome_str, "exit");
+                        let is_refuse: bool8 = |buf|::bytes_equal(outcome_str, "refuse");
+                        let valid_name: bool8 = |run|::is_valid_case_name(name);
                         let status_parsed: |buf|::ParseI32Outcome = |buf|::parse_i32(status_str);
                         transition (is_exit || is_refuse) && valid_name {
                             false -> {
@@ -705,8 +705,8 @@ public machine load_fixture_suite(
                                     find_matches(entries, count, dir_names, name, index + 1u64, found_kind, found_slot)
                                 },
                                 false -> {
-                                    let is_match_dir: bool = rec.is_dir && |buf|::bytes_equal(entry_name, name);
-                                    let is_match_file: bool = !rec.is_dir && rec.name_len >= 4u64 && rec.name_len - 4u64 == name.length && |buf|::bytes_starts_with(
+                                    let is_match_dir: bool8 = rec.is_dir && |buf|::bytes_equal(entry_name, name);
+                                    let is_match_file: bool8 = !rec.is_dir && rec.name_len >= 4u64 && rec.name_len - 4u64 == name.length && |buf|::bytes_starts_with(
                                         entry_name,
                                         name
                                     ) && |buf|::bytes_ends_with(entry_name, ".omg");
@@ -748,9 +748,9 @@ public machine load_fixture_suite(
         suite_dir: @[u8],
         default_role: u32,
         name: @[u8],
-        is_exit: bool,
+        is_exit: bool8,
         status_code: i32,
-        has_loc: bool,
+        has_loc: bool8,
         loc_unit: u64,
         loc_text: @[u8],
         entries: @mutable |buf|::ByteBuffer,
@@ -809,9 +809,9 @@ public machine load_fixture_suite(
         suite_dir: @[u8],
         default_role: u32,
         name: @[u8],
-        is_exit: bool,
+        is_exit: bool8,
         status_code: i32,
-        has_loc: bool,
+        has_loc: bool8,
         loc_unit: u64,
         loc_text: @[u8],
         store: |run|::CaseStore,
@@ -913,9 +913,9 @@ public machine load_fixture_suite(
         suite_dir: @[u8],
         default_role: u32,
         name: @[u8],
-        is_exit: bool,
+        is_exit: bool8,
         status_code: i32,
-        has_loc: bool,
+        has_loc: bool8,
         loc_unit: u64,
         loc_text: @[u8],
         store: |run|::CaseStore,
@@ -977,9 +977,9 @@ public machine load_fixture_suite(
         case_dir: @[u8],
         default_role: u32,
         name: @[u8],
-        is_exit: bool,
+        is_exit: bool8,
         status_code: i32,
-        has_loc: bool,
+        has_loc: bool8,
         loc_unit: u64,
         loc_text: @[u8],
         store: |run|::CaseStore,
@@ -1063,9 +1063,9 @@ public machine load_fixture_suite(
         case_dir: @[u8],
         default_role: u32,
         name: @[u8],
-        is_exit: bool,
+        is_exit: bool8,
         status_code: i32,
-        has_loc: bool,
+        has_loc: bool8,
         loc_unit: u64,
         loc_text: @[u8],
         store: |run|::CaseStore,
@@ -1093,7 +1093,7 @@ public machine load_fixture_suite(
                     },
                     true -> {
                         let c_names_slice: @[u8] = @c_names_raw[0..c_names.length];
-                        let main_found: bool = validate_and_sort_plain_dir(@mutable entries_buffer, c_names_slice);
+                        let main_found: bool8 = validate_and_sort_plain_dir(@mutable entries_buffer, c_names_slice);
                         transition main_found {
                             false -> {
                                 |buf|::buffer_close(move c_names);
@@ -1140,10 +1140,10 @@ public machine load_fixture_suite(
     machine validate_and_sort_plain_dir(
         entries: @mutable |buf|::ByteBuffer,
         c_names: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         let count: u64 = dir_entry_count(entries);
-        let ok: bool = check_all_omg(entries, c_names, count, 0u64, false);
+        let ok: bool8 = check_all_omg(entries, c_names, count, 0u64, false);
         match ok {
             true -> {
                 sort_dir_entries(entries, c_names, count);
@@ -1157,8 +1157,8 @@ public machine load_fixture_suite(
             c_names: @[u8],
             count: u64,
             index: u64,
-            saw_main: bool
-        ) -> bool
+            saw_main: bool8
+        ) -> bool8
             requires index <= count
             terminates by count - index
             reaches none {
@@ -1173,7 +1173,7 @@ public machine load_fixture_suite(
                             transition !rec.is_dir && |buf|::bytes_ends_with(entry_name, ".omg") {
                                 false -> false,
                                 true -> {
-                                    let is_main: bool = |buf|::bytes_equal(entry_name, "main.omg");
+                                    let is_main: bool8 = |buf|::bytes_equal(entry_name, "main.omg");
                                     check_all_omg(entries, c_names, count, index + 1u64, saw_main || is_main)
                                 }
                             }
@@ -1230,7 +1230,7 @@ public machine load_fixture_suite(
                             true -> {
                                 let left_name: @[u8] = @c_names[left_entry.name_start..left_entry.name_start + left_entry.name_len];
                                 let right_name: @[u8] = @c_names[right_entry.name_start..right_entry.name_start + right_entry.name_len];
-                                let swap: bool = match |buf|::bytes_equal(right_name, "main.omg") {
+                                let swap: bool8 = match |buf|::bytes_equal(right_name, "main.omg") {
                                     true -> !|buf|::bytes_equal(left_name, "main.omg"),
                                     false -> !|buf|::bytes_equal(left_name, "main.omg") && |buf|::bytes_compare(right_name, left_name) < 0i32
                                 };
@@ -1253,9 +1253,9 @@ public machine load_fixture_suite(
     machine add_plain_dir_units(
         case_dir: @[u8],
         name: @[u8],
-        is_exit: bool,
+        is_exit: bool8,
         status_code: i32,
-        has_loc: bool,
+        has_loc: bool8,
         loc_unit: u64,
         loc_text: @[u8],
         entries: @|buf|::ByteBuffer,
@@ -1332,9 +1332,9 @@ public machine load_fixture_suite(
 
     machine finish_encoded_case(
         name: @[u8],
-        is_exit: bool,
+        is_exit: bool8,
         status_code: i32,
-        has_loc: bool,
+        has_loc: bool8,
         loc_unit: u64,
         loc_text: @[u8],
         entry_unit: u32,
@@ -1350,7 +1350,7 @@ public machine load_fixture_suite(
                 LoadRowOutcome::Failed { store: move store }
             },
             |wire|::EncodeOutcome::Ok { encoder as ready } -> {
-                mutable loc_ok: bool = true;
+                mutable loc_ok: bool8 = true;
                 mutable resolved_coord: u32 = 0u32;
                 match has_loc {
                     true -> {
@@ -1370,7 +1370,7 @@ public machine load_fixture_suite(
                                         let u_bytes: @[u8] = @staged_raw[uspan.start..uspan.start + uspan.len];
                                         let row_start: u32 = |wire|::encoder_unit_data_start(@ready, loc_unit);
                                         mutable rel_off: u64 = 0u64;
-                                        mutable found_off: bool = false;
+                                        mutable found_off: bool8 = false;
                                         match loc_text.length > 1u64 && loc_text[0] == 64u8 {
                                             true ->
                                                 match |buf|::parse_u64(@loc_text[1..loc_text.length]) {

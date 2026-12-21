@@ -1,6 +1,6 @@
 machine bad(k0: u8, idx: u64, a: @[u64], b: @[u64]) -> u64 {
     mutable k: u8 = k0;
-    let has_sym: bool = match k == 1u8 { true -> idx < a.length, false -> idx < b.length };
+    let has_sym: bool8 = match k == 1u8 { true -> idx < a.length, false -> idx < b.length };
     match has_sym {
         false -> 0u64,
         true -> match k == 1u8 { true -> a[idx], false -> b[idx] }

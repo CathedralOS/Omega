@@ -147,7 +147,7 @@ machine eval_group_f_pair(
     edge0_alias: @[u8],
     edge1_scope: u32,
     edge1_alias: @[u8],
-    has_expected_exit: bool,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     reports_json: |bytes_mod|::ByteBuffer,
@@ -200,7 +200,7 @@ machine run_two_snaps_pair(
     dep_mod_src: @[u8],
     scope: u32,
     alias: @[u8],
-    has_expected_exit: bool,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     reports_json: |bytes_mod|::ByteBuffer,
@@ -279,7 +279,7 @@ machine run_path_case(
     alias: @[u8],
     scope: u32,
     dep_member: @[u8],
-    has_expected_exit: bool,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     reports_json: |bytes_mod|::ByteBuffer,
@@ -360,7 +360,7 @@ machine run_one_staged(
     prep_product: @[u8],
     run_src: @[u8],
     dep_snaps_buf: @|bytes_mod|::ByteBuffer,
-    has_expected_exit: bool,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     reports_json: |bytes_mod|::ByteBuffer,
@@ -553,7 +553,7 @@ machine run_scope_3(
     edge_count: u32,
     edge0_scope: u32,
     edge1_scope: u32,
-    has_expected_exit: bool,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     current_reports: |bytes_mod|::ByteBuffer,
@@ -1225,8 +1225,8 @@ machine run_supplier_case(
     label: @[u8],
     picks: @[u8],
     env_body: @[u8],
-    use_both_edges: bool,
-    has_expected_exit: bool,
+    use_both_edges: bool8,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     current_reports: |bytes_mod|::ByteBuffer,
@@ -1404,8 +1404,8 @@ machine run_supplier_indexed(
 machine append_service_calls_body(
     buffer: |bytes_mod|::ByteBuffer,
     service_index: u64,
-    corrupt_svc5: bool,
-    append_dup0: bool
+    corrupt_svc5: bool8,
+    append_dup0: bool8
 ) -> |bytes_mod|::BufferGrowOutcome
     requires service_index <= 12u64
     terminates by 12u64 - service_index
@@ -1419,7 +1419,7 @@ machine append_service_calls_body(
                 false -> |bytes_mod|::BufferGrowOutcome::Ok { buffer: move buffer }
             },
         true -> {
-            let is_svc5_missing: bool = corrupt_svc5 && service_index == 5u64;
+            let is_svc5_missing: bool8 = corrupt_svc5 && service_index == 5u64;
             let suffix: @[u8] = match is_svc5_missing {
                 true -> "::Target,|service5|::Missing>(builder,alpha_bootstrap);",
                 false ->
@@ -1551,10 +1551,10 @@ machine run_demand_case(
     digest: @[u8; 32],
     providers: @[u8],
     label: @[u8],
-    corrupt_svc5: bool,
-    append_dup0: bool,
+    corrupt_svc5: bool8,
+    append_dup0: bool8,
     svc5_body: @[u8],
-    has_expected_exit: bool,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     current_reports: |bytes_mod|::ByteBuffer,
@@ -2184,11 +2184,11 @@ machine run_svc_case(
     svc_mod: @[u8],
     label: @[u8],
     service_ref: @[u8],
-    grant_right: bool,
-    grant_left: bool,
-    is_transitive: bool,
-    onward_grant: bool,
-    has_expected_exit: bool,
+    grant_right: bool8,
+    grant_left: bool8,
+    is_transitive: bool8,
+    onward_grant: bool8,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     current_reports: |bytes_mod|::ByteBuffer,
@@ -2556,7 +2556,7 @@ machine finish_codec_pair(
     label: @[u8],
     dep_snap_count: u32,
     dep_snaps_buf: |bytes_mod|::ByteBuffer,
-    has_expected_exit: bool,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     current_reports: |bytes_mod|::ByteBuffer,
@@ -2624,7 +2624,7 @@ machine run_cross_file_case(
     record_src: @[u8],
     label: @[u8],
     origin_file: @[u8],
-    has_expected_exit: bool,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     current_reports: |bytes_mod|::ByteBuffer,
@@ -2706,7 +2706,7 @@ machine run_multi_op_fixture(
     contract_src: @[u8],
     reg_part_one: @[u8],
     reg_part_two: @[u8],
-    has_expected_exit: bool,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     current_reports: |bytes_mod|::ByteBuffer,
@@ -2795,7 +2795,7 @@ machine eval_val_case(
     definition: @[u8],
     caller: @[u8],
     padding_spaces: u64,
-    has_expected_exit: bool,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     step_reports: |bytes_mod|::ByteBuffer,
@@ -2887,9 +2887,9 @@ machine run_multi_op_inline_named(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    let missing_def: @[u8] = "public trait Values{machine flag()->bool;machine answer()->u8;}public Local satisfies Values{machine answer()->u8{42} }";
-    let dup_def: @[u8] = "public trait Values{machine flag()->bool;machine answer()->u8;}public Local satisfies Values{machine answer()->u8{42} machine answer()->bool{true}}";
-    let sig_def: @[u8] = "public trait Values{machine flag()->bool;machine answer()->u8;}public Local satisfies Values{machine answer()->u8{42} machine flag()->u8{12}}";
+    let missing_def: @[u8] = "public trait Values{machine flag()->bool8;machine answer()->u8;}public Local satisfies Values{machine answer()->u8{42} }";
+    let dup_def: @[u8] = "public trait Values{machine flag()->bool8;machine answer()->u8;}public Local satisfies Values{machine answer()->u8{42} machine answer()->bool8{true}}";
+    let sig_def: @[u8] = "public trait Values{machine flag()->bool8;machine answer()->u8;}public Local satisfies Values{machine answer()->u8{42} machine flag()->u8{12}}";
     let wrong_named: @[u8] = "use values.omg;machine main()->u8{result()}machine result()->u8 satisfies |values|::Values::flag {42}";
 
     match |bytes_mod|::buffer_open(512u64) {
@@ -3110,8 +3110,8 @@ machine run_group_h(
     let reg_run: @[u8] = "_ = builder.tests.group::<|ctest|::PublishTests::run, |ctest|::with_publish_bufs>();";
     let reg_limits: @[u8] = "_ = builder.tests.group::<|ctest|::PublishTests::constructor_limits, |ctest|::with_publish_bufs>();";
     let reg_missing: @[u8] = "_ = builder.tests.group::<|ctest|::PublishTests::constructor_missing, |ctest|::with_publish_bufs>();";
-    let val_trait: @[u8] = "public trait Values{machine flag()->bool;machine answer()->u8;}";
-    let val_block: @[u8] = "public Local satisfies Values{machine answer()->u8{42} machine flag()->bool{true}}";
+    let val_trait: @[u8] = "public trait Values{machine flag()->bool8;machine answer()->u8;}";
+    let val_block: @[u8] = "public Local satisfies Values{machine answer()->u8{42} machine flag()->bool8{true}}";
     let val_inline: @[u8] = "use values.omg;machine main()->u8{|values|::Local::answer()}";
     let val_named: @[u8] = "use values.omg;machine main()->u8{result()}machine result()->u8 satisfies |values|::Values::answer {42}";
 
@@ -3274,7 +3274,7 @@ machine eval_group_i_pair(
     declaration: @[u8],
     registration: @[u8],
     adapter: @[u8],
-    has_expected_exit: bool,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     step_reports: |bytes_mod|::ByteBuffer,
@@ -3369,7 +3369,7 @@ machine eval_group_i_pair(
         pkg_build_src: @[u8],
         app_build_src: @[u8],
         checks_src: @[u8],
-        has_expected_exit: bool,
+        has_expected_exit: bool8,
         expected_guest_exit: u32,
         host_kind: u8,
         step_reports: |bytes_mod|::ByteBuffer,
@@ -3465,7 +3465,7 @@ machine eval_group_i_pair(
         app_label: @[u8],
         app_build_src: @[u8],
         checks_src: @[u8],
-        has_expected_exit: bool,
+        has_expected_exit: bool8,
         expected_guest_exit: u32,
         host_kind: u8,
         step_reports: |bytes_mod|::ByteBuffer,
@@ -4075,7 +4075,7 @@ machine eval_host_case(
     digest: @[u8; 32],
     label: @[u8],
     operation_src: @[u8],
-    has_expected_exit: bool,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     cur_reports: |bytes_mod|::ByteBuffer,
@@ -4183,8 +4183,8 @@ machine eval_ind_case(
     read_src: @[u8],
     write_src: @[u8],
     main_src: @[u8],
-    include_main_io_edge: bool,
-    has_expected_exit: bool,
+    include_main_io_edge: bool8,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     cur_reports: |bytes_mod|::ByteBuffer,
@@ -4286,7 +4286,7 @@ machine eval_local_case(
     registration: @[u8],
     checks_src: @[u8],
     sibling_src: @[u8],
-    has_expected_exit: bool,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     cur_reports: |bytes_mod|::ByteBuffer,

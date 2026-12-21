@@ -1,6 +1,6 @@
 
 data Tok [copy] {
-    case Num(v: u64, flag: bool);
+    case Num(v: u64, flag: bool8);
     case Empty;
 }
 

@@ -1,7 +1,7 @@
 
-public data Carrier [copy] { integer: bool; fixed_width: bool; }
+public data Carrier [copy] { integer: bool8; fixed_width: bool8; }
 public machine carrier<T>() -> Carrier { Carrier { integer: false, fixed_width: false } }
-public machine is_fixed_width_integer<T>() -> bool
+public machine is_fixed_width_integer<T>() -> bool8
 ensures result == (carrier::<T>().integer && carrier::<T>().fixed_width)
 { carrier::<T>().integer && carrier::<T>().fixed_width }
 public machine trailing_zeros_u32(value: u32) -> u32 reaches none;

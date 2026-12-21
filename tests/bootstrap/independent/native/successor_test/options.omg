@@ -8,19 +8,19 @@ use {omega}/language/core/memory/run.omg as run_mod;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data SuccessorOptions [linear] {
-    valid: bool;
-    show_help: bool;
+    valid: bool8;
+    show_help: bool8;
     exit_code: i32;
-    reuse_constructed: bool;
-    has_seed_compiler: bool;
+    reuse_constructed: bool8;
+    has_seed_compiler: bool8;
     seed_compiler_path: |bytes_mod|::ByteBuffer;
     timeout_seconds: u64;
-    run_omega: bool;
-    run_omega_control: bool;
-    run_omega_utf8: bool;
-    run_literals: bool;
-    run_compile_epsilon: bool;
-    run_compile_omega: bool;
+    run_omega: bool8;
+    run_omega_control: bool8;
+    run_omega_utf8: bool8;
+    run_literals: bool8;
+    run_compile_epsilon: bool8;
+    run_compile_omega: bool8;
     error_message: |bytes_mod|::ByteBuffer;
 }
 
@@ -128,19 +128,19 @@ machine help_options(
 }
 
 public data ParsedTokenSummary [copy] {
-    valid: bool;
-    show_help: bool;
+    valid: bool8;
+    show_help: bool8;
     exit_code: i32;
-    reuse_constructed: bool;
-    has_seed_compiler: bool;
+    reuse_constructed: bool8;
+    has_seed_compiler: bool8;
     seed_token_index: u64;
     timeout_seconds: u64;
-    run_omega: bool;
-    run_omega_control: bool;
-    run_omega_utf8: bool;
-    run_literals: bool;
-    run_compile_epsilon: bool;
-    run_compile_omega: bool;
+    run_omega: bool8;
+    run_omega_control: bool8;
+    run_omega_utf8: bool8;
+    run_literals: bool8;
+    run_compile_epsilon: bool8;
+    run_compile_omega: bool8;
 }
 
 public machine parse_successor_token_summary(
@@ -193,16 +193,16 @@ public machine parse_successor_token_summary(
     machine step_summary(
         tokens: @[@[u8]],
         token_index: u64,
-        reuse_constructed: bool,
-        has_seed_compiler: bool,
+        reuse_constructed: bool8,
+        has_seed_compiler: bool8,
         seed_token_index: u64,
         timeout_seconds: u64,
-        run_omega: bool,
-        run_omega_control: bool,
-        run_omega_utf8: bool,
-        run_literals: bool,
-        run_compile_epsilon: bool,
-        run_compile_omega: bool
+        run_omega: bool8,
+        run_omega_control: bool8,
+        run_omega_utf8: bool8,
+        run_literals: bool8,
+        run_compile_epsilon: bool8,
+        run_compile_omega: bool8
     ) -> ParsedTokenSummary
         requires token_index <= tokens.length
         terminates by tokens.length - token_index
@@ -377,16 +377,16 @@ public machine parse_successor_token_summary(
     machine step_summary_value(
         tokens: @[@[u8]],
         token_index: u64,
-        reuse_constructed: bool,
-        has_seed_compiler: bool,
+        reuse_constructed: bool8,
+        has_seed_compiler: bool8,
         seed_token_index: u64,
         timeout_seconds: u64,
-        run_omega: bool,
-        run_omega_control: bool,
-        run_omega_utf8: bool,
-        run_literals: bool,
-        run_compile_epsilon: bool,
-        run_compile_omega: bool
+        run_omega: bool8,
+        run_omega_control: bool8,
+        run_omega_utf8: bool8,
+        run_literals: bool8,
+        run_compile_epsilon: bool8,
+        run_compile_omega: bool8
     ) -> ParsedTokenSummary
         requires token_index < tokens.length
         terminates by tokens.length - token_index
@@ -466,16 +466,16 @@ public machine parse_successor_tokens(
     machine step_token(
         tokens: @[@[u8]],
         token_index: u64,
-        reuse_constructed: bool,
-        has_seed_compiler: bool,
+        reuse_constructed: bool8,
+        has_seed_compiler: bool8,
         seed_buffer: |bytes_mod|::ByteBuffer,
         timeout_seconds: u64,
-        run_omega: bool,
-        run_omega_control: bool,
-        run_omega_utf8: bool,
-        run_literals: bool,
-        run_compile_epsilon: bool,
-        run_compile_omega: bool,
+        run_omega: bool8,
+        run_omega_control: bool8,
+        run_omega_utf8: bool8,
+        run_literals: bool8,
+        run_compile_epsilon: bool8,
+        run_compile_omega: bool8,
         error_buffer: |bytes_mod|::ByteBuffer
     ) -> SuccessorOptions
         requires token_index <= tokens.length
@@ -607,16 +607,16 @@ public machine parse_successor_tokens(
         tokens: @[@[u8]],
         token_index: u64,
         token: @[u8],
-        reuse_constructed: bool,
-        has_seed_compiler: bool,
+        reuse_constructed: bool8,
+        has_seed_compiler: bool8,
         seed_buffer: |bytes_mod|::ByteBuffer,
         timeout_seconds: u64,
-        run_omega: bool,
-        run_omega_control: bool,
-        run_omega_utf8: bool,
-        run_literals: bool,
-        run_compile_epsilon: bool,
-        run_compile_omega: bool,
+        run_omega: bool8,
+        run_omega_control: bool8,
+        run_omega_utf8: bool8,
+        run_literals: bool8,
+        run_compile_epsilon: bool8,
+        run_compile_omega: bool8,
         error_buffer: |bytes_mod|::ByteBuffer
     ) -> SuccessorOptions
         requires token_index < tokens.length
@@ -703,16 +703,16 @@ public machine parse_successor_tokens(
         tokens: @[@[u8]],
         token_index: u64,
         token: @[u8],
-        reuse_constructed: bool,
-        has_seed_compiler: bool,
+        reuse_constructed: bool8,
+        has_seed_compiler: bool8,
         seed_buffer: |bytes_mod|::ByteBuffer,
         timeout_seconds: u64,
-        run_omega: bool,
-        run_omega_control: bool,
-        run_omega_utf8: bool,
-        run_literals: bool,
-        run_compile_epsilon: bool,
-        run_compile_omega: bool,
+        run_omega: bool8,
+        run_omega_control: bool8,
+        run_omega_utf8: bool8,
+        run_literals: bool8,
+        run_compile_epsilon: bool8,
+        run_compile_omega: bool8,
         error_buffer: |bytes_mod|::ByteBuffer
     ) -> SuccessorOptions
         requires token_index < tokens.length
@@ -838,16 +838,16 @@ public machine parse_successor_process_arguments(
         arguments: @|bytes_mod|::ArgList,
         arena_bytes: @[u8],
         argument_index: u64,
-        reuse_constructed: bool,
-        has_seed_compiler: bool,
+        reuse_constructed: bool8,
+        has_seed_compiler: bool8,
         seed_buffer: |bytes_mod|::ByteBuffer,
         timeout_seconds: u64,
-        run_omega: bool,
-        run_omega_control: bool,
-        run_omega_utf8: bool,
-        run_literals: bool,
-        run_compile_epsilon: bool,
-        run_compile_omega: bool,
+        run_omega: bool8,
+        run_omega_control: bool8,
+        run_omega_utf8: bool8,
+        run_literals: bool8,
+        run_compile_epsilon: bool8,
+        run_compile_omega: bool8,
         error_buffer: |bytes_mod|::ByteBuffer
     ) -> SuccessorOptions
         terminates?
@@ -968,16 +968,16 @@ public machine parse_successor_process_arguments(
         arena_bytes: @[u8],
         argument_index: u64,
         token: @[u8],
-        reuse_constructed: bool,
-        has_seed_compiler: bool,
+        reuse_constructed: bool8,
+        has_seed_compiler: bool8,
         seed_buffer: |bytes_mod|::ByteBuffer,
         timeout_seconds: u64,
-        run_omega: bool,
-        run_omega_control: bool,
-        run_omega_utf8: bool,
-        run_literals: bool,
-        run_compile_epsilon: bool,
-        run_compile_omega: bool,
+        run_omega: bool8,
+        run_omega_control: bool8,
+        run_omega_utf8: bool8,
+        run_literals: bool8,
+        run_compile_epsilon: bool8,
+        run_compile_omega: bool8,
         error_buffer: |bytes_mod|::ByteBuffer
     ) -> SuccessorOptions
         requires argument_index < arguments.count
@@ -1089,16 +1089,16 @@ public machine parse_successor_process_arguments(
         arena_bytes: @[u8],
         argument_index: u64,
         token: @[u8],
-        reuse_constructed: bool,
-        has_seed_compiler: bool,
+        reuse_constructed: bool8,
+        has_seed_compiler: bool8,
         seed_buffer: |bytes_mod|::ByteBuffer,
         timeout_seconds: u64,
-        run_omega: bool,
-        run_omega_control: bool,
-        run_omega_utf8: bool,
-        run_literals: bool,
-        run_compile_epsilon: bool,
-        run_compile_omega: bool,
+        run_omega: bool8,
+        run_omega_control: bool8,
+        run_omega_utf8: bool8,
+        run_literals: bool8,
+        run_compile_epsilon: bool8,
+        run_compile_omega: bool8,
         error_buffer: |bytes_mod|::ByteBuffer
     ) -> SuccessorOptions
         requires argument_index < arguments.count

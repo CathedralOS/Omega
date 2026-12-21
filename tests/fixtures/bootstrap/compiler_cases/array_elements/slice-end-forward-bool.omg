@@ -11,4 +11,4 @@ machine read(s: @[u8]) -> u8 requires s.length > 0 {
     x
 }
 
-machine slot() -> bool { true }
+machine slot() -> bool8 { true }

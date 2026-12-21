@@ -14,7 +14,7 @@ blocks? terminates? {
         _ -> bad()
     }
     machine header() blocks? terminates? {
-        let ok: bool = blocks? |stream|::literal("tatus ordinary-kriging; decimal scientific tokens");
+        let ok: bool8 = blocks? |stream|::literal("tatus ordinary-kriging; decimal scientific tokens");
         transition ok {
             true -> blocks? newline(blocks? |stream|::line_end(blocks? |stream|::next())),
             false -> bad()
@@ -24,11 +24,11 @@ blocks? terminates? {
         transition byte == 10 { true -> blocks? rows(false), false -> bad() }
     }
     machine invalid_input() blocks? terminates? {
-        let ok: bool = blocks? |stream|::literal("rror invalid input\n");
+        let ok: bool8 = blocks? |stream|::literal("rror invalid input\n");
         let end: i32 = blocks? |stream|::next();
         transition ok && end == -1 { true -> |exit|::ProcessExit::exit_process(64), false -> bad() }
     }
-    machine rows(seen_query: bool) blocks? terminates? {
+    machine rows(seen_query: bool8) blocks? terminates? {
         let byte: i32 = blocks? |stream|::next();
         transition {
             byte == -1 && seen_query -> |exit|::ProcessExit::exit_process(0),
@@ -39,7 +39,7 @@ blocks? terminates? {
         transition byte == 113 { true -> blocks? query_label(), false -> bad() }
     }
     machine query_label() blocks? terminates? {
-        let ok: bool = blocks? |stream|::literal("uery");
+        let ok: bool8 = blocks? |stream|::literal("uery");
         transition ok { true -> blocks? query_numbers(), false -> bad() }
     }
     machine query_numbers() blocks? terminates? {
@@ -54,7 +54,7 @@ blocks? terminates? {
     }
     machine weight_label() blocks? terminates? {
         let first: i32 = blocks? |stream|::skip_space(blocks? |stream|::next());
-        let ok: bool = blocks? |stream|::literal("eights");
+        let ok: bool8 = blocks? |stream|::literal("eights");
         transition first == 119 && ok { true -> blocks? weights(), false -> bad() }
     }
     machine weights() blocks? terminates? {

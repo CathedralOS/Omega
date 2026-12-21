@@ -2,7 +2,7 @@
 const MAX_SLOTS: u64 = 16u64;
 
 data Arena {
-    occ: [bool; 16];
+    occ: [bool8; 16];
     gens: [u32; 16];
     arr: [u32; 4];
     c: u64;

@@ -1,10 +1,10 @@
 data Env { count: u64; vals: [u64; 128]; }
-machine helper(x: u64) -> bool { x == 1 }
+machine helper(x: u64) -> bool8 { x == 1 }
 machine find(env: @Env, i: u64) -> u64 terminates? {
     transition i < env.count && i < 128 {
         true -> {
             let v: u64 = env.vals[i];
-            let ok: bool = v == 9;
+            let ok: bool8 = v == 9;
             match ok || helper(v) {
                 true -> i,
                 false -> find(env, i + 1)

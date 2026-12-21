@@ -38,7 +38,7 @@ data Capture {
 data Cursor {
     position: u64; // Next unread byte index in `line`.
     separator: u8; // Delimiter byte consumed at the end of the last `number`/`mask`.
-    failed: bool; // Latched true on syntax, bounds, or lookup failure.
+    failed: bool8; // Latched true on syntax, bounds, or lookup failure.
 }
 
 // Parse an unsigned decimal up to 10 digits and consume its trailing delimiter
@@ -164,11 +164,11 @@ machine parse_views(
         false -> 0u64,
         true -> {
             let id: u64 = number(line, cursor);
-            let valid_id: bool = cursor.separator == 58u8 && lookup(@ids[0u64..index], id, 0u64) == 64u64;
+            let valid_id: bool8 = cursor.separator == 58u8 && lookup(@ids[0u64..index], id, 0u64) == 64u64;
             let read: u64 = mask(line, cursor, @ids[0u64..0u64], 0u64, 64u64);
-            let valid_read: bool = cursor.separator == 58u8;
+            let valid_read: bool8 = cursor.separator == 58u8;
             let write: u64 = mask(line, cursor, @ids[0u64..0u64], 0u64, 64u64);
-            let valid_write: bool = cursor.separator == 58u8;
+            let valid_write: bool8 = cursor.separator == 58u8;
             let saved: u64 = mask(line, cursor, @ids[0u64..0u64], 0u64, 64u64);
             ids[index] = id;
             views[index] = |exact|::ViewSpec { read_mask: read, write_mask: write, saved_mask: saved };
@@ -252,7 +252,7 @@ machine parse_homes(
     ids: @[u64],
     homes: @mutable [u64],
     index: u64
-) -> bool
+) -> bool8
     requires index <= homes.length
     terminates by homes.length - index {
     transition index < homes.length {
@@ -271,14 +271,14 @@ machine parse_homes(
 machine decimal(
     value: u64,
     divisor: u64,
-    started: bool,
+    started: bool8,
     remaining: u64
 )
     requires divisor > 0u64
     terminates by remaining
     reaches |process_authority|::StandardOutput {
     let digit: u64 = (value / divisor) % 10u64;
-    let visible: bool = started || digit > 0u64 || divisor == 1u64;
+    let visible: bool8 = started || digit > 0u64 || divisor == 1u64;
     match visible {
         true -> {
             |console|::Console::write_byte(48i32 +% (digit as i32));
@@ -377,7 +377,7 @@ machine broken_copies(
 machine replay(
     data_row: @mutable Capture,
     length: u64
-) -> bool
+) -> bool8
     requires length <= 131072u64
     reaches |process_authority|::StandardOutput {
     mutable cursor: Cursor;

@@ -2,7 +2,7 @@
 const I64_MIN: i64 = -9223372036854775808i64;
 const I64_MAX: i64 = 9223372036854775807i64;
 data Step [copy] { operand: i64; }
-machine bound_min(step: Step, is_signed: bool) -> i64 {
+machine bound_min(step: Step, is_signed: bool8) -> i64 {
     match step.operand == 0i64 {
         true -> 0i64,
         false -> {

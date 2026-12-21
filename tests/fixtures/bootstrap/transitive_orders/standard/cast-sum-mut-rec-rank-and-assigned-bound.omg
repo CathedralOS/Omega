@@ -3,7 +3,7 @@ data Table {
     entries: [u64; 8];
     slots: [u16; 8];
     entry_count: u64;
-    promoted: bool;
+    promoted: bool8;
 }
 
 machine shift_right_strict(v: u64, amt: u64) -> u64
@@ -62,7 +62,7 @@ machine promote_loop(table: @mutable Table, entry_index: u64)
     }
 }
 
-machine push_and_promote(table: @mutable Table, val: u64) -> bool {
+machine push_and_promote(table: @mutable Table, val: u64) -> bool8 {
     match table.entry_count < 8u64 {
         false -> false,
         true -> {
@@ -86,8 +86,8 @@ machine main() -> u8 {
     let b: u64 = mid_bits(256u64, 4u8, 4u8);
     let c: u64 = mid_bits(256u64, 8u8, 56u8);
     mutable t: Table;
-    let p1: bool = push_and_promote(@mutable t, 5u64);
-    let p2: bool = push_and_promote(@mutable t, 6u64);
+    let p1: bool8 = push_and_promote(@mutable t, 5u64);
+    let p2: bool8 = push_and_promote(@mutable t, 6u64);
     match a == 8u64 && b == 1u64 && c == 1u64 && p1 && p2 && t.promoted && t.entry_count == 2u64 && t.slots[6u64] == 1u16 && t.slots[5u64] == 2u16 {
         true -> 42u8,
         _ -> 1u8

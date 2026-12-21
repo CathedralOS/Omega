@@ -30,7 +30,7 @@ machine strict_add_need(x: u64, y: u64) -> u64
     requires x < y
 { x }
 
-machine test_add_pairs(kept: u64, idx: u64, flag: bool) -> u64
+machine test_add_pairs(kept: u64, idx: u64, flag: bool8) -> u64
     requires idx <= 10u64 && kept <= idx
 {
     let inc: u64 = match flag { true -> 1u64, false -> 0u64 };

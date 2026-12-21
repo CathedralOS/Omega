@@ -1,7 +1,7 @@
 machine main() -> u8 {
     let max64: i64 = 9223372036854775807i64;
     let min64: i64 = (0i64 - max64) - 1i64;
-    let ok_add64: bool =
+    let ok_add64: bool8 =
         ((max64 +| 1i64) == max64) &&
         ((max64 +| max64) == max64) &&
         ((min64 +| (-1i64)) == min64) &&
@@ -9,7 +9,7 @@ machine main() -> u8 {
         ((max64 +| min64) == (-1i64)) &&
         ((0i64 +| min64) == min64) &&
         ((10i64 +| (-3i64)) == 7i64);
-    let ok_sub64: bool =
+    let ok_sub64: bool8 =
         ((0i64 -| min64) == max64) &&
         (((-1i64) -| min64) == max64) &&
         ((min64 -| min64) == 0i64) &&
@@ -18,7 +18,7 @@ machine main() -> u8 {
         ((min64 -| max64) == min64) &&
         (((-1i64) -| max64) == min64) &&
         (((-2i64) -| max64) == min64);
-    let ok_mul64: bool =
+    let ok_mul64: bool8 =
         ((0i64 *| min64) == 0i64) &&
         ((min64 *| 0i64) == 0i64) &&
         ((min64 *| 1i64) == min64) &&
@@ -30,7 +30,7 @@ machine main() -> u8 {
         ((3037000500i64 *| 3037000500i64) == max64) &&
         (((-3037000499i64) *| 3037000499i64) == (-9223372030926249001i64)) &&
         (((-7i64) *| (-6i64)) == 42i64);
-    let ok_sub: bool =
+    let ok_sub: bool8 =
         ((120i8 +| 20i8) == 127i8) &&
         (((-120i8) -| 20i8) == (-128i8)) &&
         (((-128i8) *| (-1i8)) == 127i8) &&

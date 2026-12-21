@@ -1,7 +1,7 @@
 domain<T> T::Flag;
-data Flagged = bool in Flag;
-machine set(dst: @mutable bool in Flag) { $dst = true as +Flag; }
-machine test_flag(src: @Flagged) -> bool { $src as -Flag }
+data Flagged = bool8 in Flag;
+machine set(dst: @mutable bool8 in Flag) { $dst = true as +Flag; }
+machine test_flag(src: @Flagged) -> bool8 { $src as -Flag }
 machine main() -> u8 {
     mutable f: Flagged = false as +Flag;
     set(@mutable f);

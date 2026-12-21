@@ -6,10 +6,10 @@ use text.omg;
 use report.omg;
 
 data WorkloadRow [copy] {
-    found: bool;
+    found: bool8;
     name: [u8; 40];
     name_len: u64; // Active bytes in `name` (`<= 40`).
-    passed: bool;
+    passed: bool8;
     wall_ns: u64;
     cpu_ns: u64;
     rss_bytes: u64;
@@ -17,13 +17,13 @@ data WorkloadRow [copy] {
 }
 
 data StageEntry [copy] {
-    found: bool;
+    found: bool8;
     scope: [u8; 40];
     scope_len: u64; // Active bytes in `scope` (`<= 40`).
     stage: [u8; 84];
     stage_len: u64; // Active bytes in `stage` (`<= 84`).
     elapsed_us: u64;
-    has_input: bool;
+    has_input: bool8;
     input_units: u64;
     kind_start: u64; // Slice bounds of `in_kind` within the line slice `[line_start..line_end)`.
     kind_end: u64;
@@ -33,25 +33,25 @@ data StageEntry [copy] {
 }
 
 data SignedDelta [copy] {
-    valid: bool; // False when `base_val == 0` so ratios cannot be computed.
-    positive: bool; // True for `cand >= base`, false for `cand < base`.
+    valid: bool8; // False when `base_val == 0` so ratios cannot be computed.
+    positive: bool8; // True for `cand >= base`, false for `cand < base`.
     abs_tenths: u64; // Magnitude in tenths of a percent (per-mille).
 }
 
 data ScalingWalls [copy] {
     // Baseline (`b*`) and candidate (`c*`) wall times in ns for `scale_files` (`f_*`) and `scale_joins` (`j_*`).
-    f_has1: bool;
-    f_has4: bool;
-    f_has16: bool;
+    f_has1: bool8;
+    f_has4: bool8;
+    f_has16: bool8;
     f_b1: u64;
     f_b4: u64;
     f_b16: u64;
     f_c1: u64;
     f_c4: u64;
     f_c16: u64;
-    j_has1: bool;
-    j_has4: bool;
-    j_has16: bool;
+    j_has1: bool8;
+    j_has4: bool8;
+    j_has16: bool8;
     j_b1: u64;
     j_b4: u64;
     j_b16: u64;
@@ -139,7 +139,7 @@ machine strip_line_cr(
 machine parse_workload_line(
     line: @[u8],
     out: @mutable WorkloadRow
-) -> bool
+) -> bool8
     terminates? {
     out.found = false;
     transition line.length >= 2 && |text|::bytes_starts_with(line, "W\t") {
@@ -150,7 +150,7 @@ machine parse_workload_line(
     machine parse_fields(
         line: @[u8],
         out: @mutable WorkloadRow
-    ) -> bool
+    ) -> bool8
         requires line.length >= 2
         terminates? {
         let t1: u64 = |text|::find_byte(line, 2, 9);
@@ -164,7 +164,7 @@ machine parse_workload_line(
         line: @[u8],
         t1: u64,
         out: @mutable WorkloadRow
-    ) -> bool
+    ) -> bool8
         requires t1 >= 2 && t1 < line.length
         terminates? {
         let t2: u64 = |text|::find_byte(line, t1 + 1, 9);
@@ -179,7 +179,7 @@ machine parse_workload_line(
         t1: u64,
         t2: u64,
         out: @mutable WorkloadRow
-    ) -> bool
+    ) -> bool8
         requires t1 >= 2 && t1 < line.length && t2 < line.length
         terminates? {
         let t3: u64 = |text|::find_byte(line, t2 + 1, 9);
@@ -194,7 +194,7 @@ machine parse_workload_line(
         t1: u64,
         t3: u64,
         out: @mutable WorkloadRow
-    ) -> bool
+    ) -> bool8
         requires t1 >= 2 && t1 < line.length && t3 < line.length
         terminates? {
         let t4: u64 = |text|::find_byte(line, t3 + 1, 9);
@@ -209,7 +209,7 @@ machine parse_workload_line(
         t1: u64,
         t4: u64,
         out: @mutable WorkloadRow
-    ) -> bool
+    ) -> bool8
         requires t1 >= 2 && t1 < line.length && t4 < line.length
         terminates? {
         let s5: u64 = t4 + 1;
@@ -226,7 +226,7 @@ machine parse_workload_line(
         s5: u64,
         t5: u64,
         out: @mutable WorkloadRow
-    ) -> bool
+    ) -> bool8
         requires t1 >= 2 && t1 < line.length && s5 <= t5 && t5 < line.length
         terminates? {
         let s6: u64 = t5 + 1;
@@ -245,7 +245,7 @@ machine parse_workload_line(
         s6: u64,
         t6: u64,
         out: @mutable WorkloadRow
-    ) -> bool
+    ) -> bool8
         requires t1 >= 2 && t1 < line.length && s5 <= t5 && t5 < line.length && s6 <= t6 && t6 < line.length
         terminates? {
         let s7: u64 = t6 + 1;
@@ -266,7 +266,7 @@ machine parse_workload_line(
         s7: u64,
         t7: u64,
         out: @mutable WorkloadRow
-    ) -> bool
+    ) -> bool8
         requires t1 >= 2 && t1 < line.length && s5 <= t5 && t5 < line.length && s6 <= t6 && t6 < line.length && s7 <= t7 && t7 < line.length
         terminates? {
         let s8: u64 = t7 + 1;
@@ -295,7 +295,7 @@ machine parse_stage_line_for(
     line: @[u8],
     wanted_name: @[u8],
     out: @mutable StageEntry
-) -> bool
+) -> bool8
     terminates? {
     out.found = false;
     transition line.length >= 2 && |text|::bytes_starts_with(line, "S\t") {
@@ -307,7 +307,7 @@ machine parse_stage_line_for(
         line: @[u8],
         wanted_name: @[u8],
         out: @mutable StageEntry
-    ) -> bool
+    ) -> bool8
         requires line.length >= 2
         terminates? {
         let t1: u64 = |text|::find_byte(line, 2, 9);
@@ -321,7 +321,7 @@ machine parse_stage_line_for(
         line: @[u8],
         t1: u64,
         out: @mutable StageEntry
-    ) -> bool
+    ) -> bool8
         requires t1 < line.length
         terminates? {
         let s2: u64 = t1 + 1;
@@ -337,7 +337,7 @@ machine parse_stage_line_for(
         s2: u64,
         t2: u64,
         out: @mutable StageEntry
-    ) -> bool
+    ) -> bool8
         requires s2 <= t2 && t2 < line.length
         terminates? {
         let s3: u64 = t2 + 1;
@@ -355,7 +355,7 @@ machine parse_stage_line_for(
         s3: u64,
         t3: u64,
         out: @mutable StageEntry
-    ) -> bool
+    ) -> bool8
         requires s2 <= t2 && t2 < line.length && s3 <= t3 && t3 < line.length
         terminates? {
         let s4: u64 = t3 + 1;
@@ -375,7 +375,7 @@ machine parse_stage_line_for(
         s4: u64,
         t4: u64,
         out: @mutable StageEntry
-    ) -> bool
+    ) -> bool8
         requires s2 <= t2 && t2 < line.length && s3 <= t3 && t3 < line.length && s4 <= t4 && t4 < line.length
         terminates? {
         let s5: u64 = t4 + 1;
@@ -396,7 +396,7 @@ machine parse_stage_line_for(
         t4: u64,
         t5: u64,
         out: @mutable StageEntry
-    ) -> bool
+    ) -> bool8
         requires s2 <= t2 && t2 < line.length && s3 <= t3 && t3 < line.length && s4 <= t4 && t4 < line.length && t5 < line.length
         terminates? {
         let s6: u64 = t5 + 1;
@@ -418,7 +418,7 @@ machine parse_stage_line_for(
         s6: u64,
         t6: u64,
         out: @mutable StageEntry
-    ) -> bool
+    ) -> bool8
         requires s2 <= t2 && t2 < line.length && s3 <= t3 && t3 < line.length && s4 <= t4 && t4 < line.length && s6 <= t6 && t6 < line.length
         terminates? {
         let s7: u64 = t6 + 1;
@@ -460,7 +460,7 @@ machine parse_stage_line_matching(
     wanted_scope: @[u8],
     wanted_stage: @[u8],
     out: @mutable StageEntry
-) -> bool
+) -> bool8
     terminates? {
     out.found = false;
     transition line.length >= 2 && |text|::bytes_starts_with(line, "S\t") {
@@ -474,7 +474,7 @@ machine parse_stage_line_matching(
         wanted_scope: @[u8],
         wanted_stage: @[u8],
         out: @mutable StageEntry
-    ) -> bool
+    ) -> bool8
         requires line.length >= 2
         terminates? {
         let t1: u64 = |text|::find_byte(line, 2, 9);
@@ -490,7 +490,7 @@ machine parse_stage_line_matching(
         wanted_scope: @[u8],
         wanted_stage: @[u8],
         out: @mutable StageEntry
-    ) -> bool
+    ) -> bool8
         requires t1 < line.length
         terminates? {
         let s2: u64 = t1 + 1;
@@ -506,7 +506,7 @@ machine parse_stage_line_matching(
         t2: u64,
         wanted_stage: @[u8],
         out: @mutable StageEntry
-    ) -> bool
+    ) -> bool8
         requires t2 < line.length
         terminates? {
         let s3: u64 = t2 + 1;
@@ -521,7 +521,7 @@ machine parse_stage_line_matching(
         line: @[u8],
         t3: u64,
         out: @mutable StageEntry
-    ) -> bool
+    ) -> bool8
         requires t3 < line.length
         terminates? {
         let s4: u64 = t3 + 1;
@@ -537,7 +537,7 @@ machine parse_stage_line_matching(
         s4: u64,
         t4: u64,
         out: @mutable StageEntry
-    ) -> bool
+    ) -> bool8
         requires s4 <= t4 && t4 < line.length
         terminates? {
         let s5: u64 = t4 + 1;
@@ -554,7 +554,7 @@ machine parse_stage_line_matching(
         t4: u64,
         t5: u64,
         out: @mutable StageEntry
-    ) -> bool
+    ) -> bool8
         requires s4 <= t4 && t4 < line.length && t5 < line.length
         terminates? {
         let s6: u64 = t5 + 1;
@@ -572,7 +572,7 @@ machine parse_stage_line_matching(
         s6: u64,
         t6: u64,
         out: @mutable StageEntry
-    ) -> bool
+    ) -> bool8
         requires s4 <= t4 && t4 < line.length && s6 <= t6 && t6 < line.length
         terminates? {
         let s7: u64 = t6 + 1;
@@ -608,12 +608,12 @@ machine find_workload_row_from(
     start_pos: u64,
     wanted_name: @[u8],
     out: @mutable WorkloadRow
-) -> bool
+) -> bool8
     requires start_pos <= tsv_bytes.length
     terminates? {
     out.found = false;
     out.stages_pos = 0;
-    let forward: bool = walk(tsv_bytes, start_pos, tsv_bytes.length, wanted_name, out);
+    let forward: bool8 = walk(tsv_bytes, start_pos, tsv_bytes.length, wanted_name, out);
     transition forward {
         true -> true,
         false -> walk(tsv_bytes, 0, start_pos, wanted_name, out)
@@ -625,7 +625,7 @@ machine find_workload_row_from(
         limit: u64,
         wanted: @[u8],
         out: @mutable WorkloadRow
-    ) -> bool
+    ) -> bool8
         requires pos <= limit && limit <= buf.length
         terminates? {
         transition pos < limit {
@@ -640,7 +640,7 @@ machine find_workload_row_from(
         limit: u64,
         wanted: @[u8],
         out: @mutable WorkloadRow
-    ) -> bool
+    ) -> bool8
         requires pos < limit && limit <= buf.length
         terminates? {
         let nl: u64 = |text|::find_byte(buf, pos, 10);
@@ -662,13 +662,13 @@ machine find_workload_row_from(
         limit: u64,
         wanted: @[u8],
         out: @mutable WorkloadRow
-    ) -> bool
+    ) -> bool8
         requires pos <= nl && nl <= buf.length && next_pos <= limit && limit <= buf.length
         terminates? {
         let end: u64 = strip_line_cr(buf, pos, nl);
-        let ok: bool = parse_workload_line(@buf[pos..end], out);
+        let ok: bool8 = parse_workload_line(@buf[pos..end], out);
         let nlen: u64 = out.name_len;
-        let matched: bool = ok && nlen <= 40 && |text|::bytes_eq(@out.name[0..nlen], wanted);
+        let matched: bool8 = ok && nlen <= 40 && |text|::bytes_eq(@out.name[0..nlen], wanted);
         transition matched {
             true -> {
                 out.stages_pos = next_pos;
@@ -690,12 +690,12 @@ machine find_stage_entry(
     scope: @[u8],
     stage: @[u8],
     out: @mutable StageEntry
-) -> bool
+) -> bool8
     requires block_start <= hint_pos && hint_pos <= tsv_bytes.length
     terminates? {
     out.found = false;
     out.next_pos = hint_pos;
-    let forward: bool = scan_range(tsv_bytes, hint_pos, tsv_bytes.length, wanted_name, scope, stage, out);
+    let forward: bool8 = scan_range(tsv_bytes, hint_pos, tsv_bytes.length, wanted_name, scope, stage, out);
     transition forward {
         true -> true,
         false -> scan_range(tsv_bytes, block_start, hint_pos, wanted_name, scope, stage, out)
@@ -709,7 +709,7 @@ machine find_stage_entry(
         scope: @[u8],
         stage: @[u8],
         out: @mutable StageEntry
-    ) -> bool
+    ) -> bool8
         requires pos <= limit && limit <= buf.length
         terminates? {
         transition pos < limit {
@@ -726,7 +726,7 @@ machine find_stage_entry(
         scope: @[u8],
         stage: @[u8],
         out: @mutable StageEntry
-    ) -> bool
+    ) -> bool8
         requires pos < limit && limit <= buf.length
         terminates? {
         // Every workload's `S\t` rows end when the next `W\t` row starts.
@@ -744,7 +744,7 @@ machine find_stage_entry(
         scope: @[u8],
         stage: @[u8],
         out: @mutable StageEntry
-    ) -> bool
+    ) -> bool8
         requires pos < limit && limit <= buf.length
         terminates? {
         let nl: u64 = |text|::find_byte(buf, pos, 10);
@@ -753,7 +753,7 @@ machine find_stage_entry(
             true -> nl + 1,
             false -> limit
         };
-        let matched: bool = parse_stage_line_matching(@buf[pos..end], wanted, scope, stage, out);
+        let matched: bool8 = parse_stage_line_matching(@buf[pos..end], wanted, scope, stage, out);
         transition matched {
             true -> {
                 out.line_start = pos;
@@ -773,18 +773,18 @@ public machine run_diff(
     base_bytes: @[u8],
     cand_bytes: @[u8],
     buf: @mutable |text|::TextBuf
-) -> bool
+) -> bool8
     reaches |proc_auth|::StandardOutput
     terminates? {
-    let valid_base: bool = |text|::bytes_starts_with(base_bytes, "# omega-bench-results/1");
-    let valid_cand: bool = |text|::bytes_starts_with(cand_bytes, "# omega-bench-results/1");
+    let valid_base: bool8 = |text|::bytes_starts_with(base_bytes, "# omega-bench-results/1");
+    let valid_cand: bool8 = |text|::bytes_starts_with(cand_bytes, "# omega-bench-results/1");
     transition valid_base && valid_cand {
         true -> compare_all(base_bytes, cand_bytes, buf),
         false -> bad_header()
     }
 
     machine bad_header(
-    ) -> bool
+    ) -> bool8
         reaches |proc_auth|::StandardOutput
         terminates? {
         |console|::Console::write_line("diff error: both files must start with `# omega-bench-results/1`");
@@ -795,7 +795,7 @@ public machine run_diff(
         base_bytes: @[u8],
         cand_bytes: @[u8],
         buf: @mutable |text|::TextBuf
-    ) -> bool
+    ) -> bool8
         reaches |proc_auth|::StandardOutput
         terminates? {
         mutable sw: ScalingWalls;
@@ -868,7 +868,7 @@ public machine run_diff(
         terminates? {
         let end: u64 = strip_line_cr(cand_bytes, pos, nl);
         mutable cw: WorkloadRow;
-        let is_w: bool = parse_workload_line(@cand_bytes[pos..end], @mutable cw);
+        let is_w: bool8 = parse_workload_line(@cand_bytes[pos..end], @mutable cw);
         transition is_w && cw.name_len <= 40 {
             true -> diff_one_workload(base_bytes, cand_bytes, base_pos, @cw, next_pos, count, sw, buf),
             false -> walk_workloads(base_bytes, cand_bytes, base_pos, next_pos, count, sw, buf)
@@ -946,7 +946,7 @@ public machine run_diff(
         reaches |proc_auth|::StandardOutput
         terminates? {
         mutable bw: WorkloadRow;
-        let has_base: bool = find_workload_row_from(base_bytes, base_pos, @cw.name[0..cw.name_len], @mutable bw);
+        let has_base: bool8 = find_workload_row_from(base_bytes, base_pos, @cw.name[0..cw.name_len], @mutable bw);
         |text|::buf_clear(buf);
         |text|::buf_push_bytes(buf, "[diff] ");
         |text|::buf_push_bytes(buf, @cw.name[0..cw.name_len]);
@@ -1068,7 +1068,7 @@ public machine run_diff(
         let nl: u64 = |text|::find_byte(cand_bytes, pos, 10);
         let end: u64 = strip_line_cr(cand_bytes, pos, nl);
         let line: @[u8] = @cand_bytes[pos..end];
-        let ok: bool = parse_stage_line_for(line, wname, cs);
+        let ok: bool8 = parse_stage_line_for(line, wname, cs);
         let next_pos: u64 = match nl < cand_bytes.length {
             true -> nl + 1,
             false -> cand_bytes.length
@@ -1096,7 +1096,7 @@ public machine run_diff(
         ensures result >= base_block && result <= base_bytes.length
         reaches |proc_auth|::StandardOutput
         terminates? {
-        let has_base: bool = find_stage_entry(base_bytes, base_block, base_hint, wname, @cs.scope[0..cs.scope_len], @cs.stage[0..cs.stage_len], bs);
+        let has_base: bool8 = find_stage_entry(base_bytes, base_block, base_hint, wname, @cs.scope[0..cs.scope_len], @cs.stage[0..cs.stage_len], bs);
 
         |text|::buf_clear(buf);
         |text|::buf_push_bytes(buf, "  ");
@@ -1113,7 +1113,7 @@ public machine run_diff(
                 let d_wall: SignedDelta = compute_delta_pct(bs.elapsed_us, cs.elapsed_us);
                 push_delta_col(buf, d_wall, 7);
                 |text|::buf_push_bytes(buf, " | ");
-                let has_both_in: bool = match bs.has_input && cs.has_input && bs.line_start <= bs.line_end && bs.line_end <= base_bytes.length {
+                let has_both_in: bool8 = match bs.has_input && cs.has_input && bs.line_start <= bs.line_end && bs.line_end <= base_bytes.length {
                     true -> same_input_kind(@base_bytes[bs.line_start..bs.line_end], bs, candidate_line, cs),
                     false -> false
                 };
@@ -1158,7 +1158,7 @@ public machine run_diff(
         bs: @StageEntry,
         candidate: @[u8],
         cs: @StageEntry
-    ) -> bool
+    ) -> bool8
         terminates? {
         let b: u64 = bs.kind_start;
         let be: u64 = bs.kind_end;
@@ -1180,12 +1180,12 @@ public machine run_diff(
     )
         terminates? {
         // Require >5.0% change (`50` per-mille) and >=200 us on the slower side to filter timer noise.
-        let slowed: bool = d_wall.valid && d_wall.positive && d_wall.abs_tenths > 50 && cand_us >= 200;
-        let faster: bool = d_wall.valid && !d_wall.positive && d_wall.abs_tenths > 50 && base_us >= 200;
+        let slowed: bool8 = d_wall.valid && d_wall.positive && d_wall.abs_tenths > 50 && cand_us >= 200;
+        let faster: bool8 = d_wall.valid && !d_wall.positive && d_wall.abs_tenths > 50 && base_us >= 200;
         transition slowed || faster {
             true -> {
-                let input_changed: bool = d_in.valid && d_in.abs_tenths > 50 && d_in.positive == slowed;
-                let rate_changed: bool = d_rate.valid && d_rate.abs_tenths > 50 && d_rate.positive == faster;
+                let input_changed: bool8 = d_in.valid && d_in.abs_tenths > 50 && d_in.positive == slowed;
+                let rate_changed: bool8 = d_rate.valid && d_rate.abs_tenths > 50 && d_rate.positive == faster;
                 let label: @[u8] = match input_changed {
                     true ->
                         match rate_changed {
@@ -1237,8 +1237,8 @@ public machine run_diff(
         let cr1: u64 = |text|::scaled_tenths(c4, c1);
         let cr2: u64 = |text|::scaled_tenths(c16, c4);
         // Flag a regression if either step exceeds 5.0x outright or worsens by more than 25% (`cr * 4 > br * 5`).
-        let reg1: bool = |report|::exceeds_fivefold(c4, c1) || (br1 > 0 && br1 <= 1000000 && cr1 <= 1000000 && (cr1 * 4) >(br1 * 5));
-        let reg2: bool = |report|::exceeds_fivefold(c16, c4) || (br2 > 0 && br2 <= 1000000 && cr2 <= 1000000 && (cr2 * 4) >(br2 * 5));
+        let reg1: bool8 = |report|::exceeds_fivefold(c4, c1) || (br1 > 0 && br1 <= 1000000 && cr1 <= 1000000 && (cr1 * 4) >(br1 * 5));
+        let reg2: bool8 = |report|::exceeds_fivefold(c16, c4) || (br2 > 0 && br2 <= 1000000 && cr2 <= 1000000 && (cr2 * 4) >(br2 * 5));
 
         |text|::buf_clear(buf);
         |text|::buf_push_bytes(buf, "[diff-scaling] ");

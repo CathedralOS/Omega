@@ -1,28 +1,28 @@
-machine has_prefix_at(buf: @[u8], pos: u64, lit: @[u8]) -> bool terminates? {
+machine has_prefix_at(buf: @[u8], pos: u64, lit: @[u8]) -> bool8 terminates? {
     transition pos <= buf.length && lit.length <= buf.length - pos { true -> walk(buf, pos, lit, 0), _ -> false }
-    machine walk(buf: @[u8], pos: u64, lit: @[u8], i: u64) -> bool
+    machine walk(buf: @[u8], pos: u64, lit: @[u8], i: u64) -> bool8
     requires pos <= buf.length, lit.length <= buf.length - pos terminates? {
         transition i < lit.length { true -> step(buf, pos, lit, i), _ -> true }
     }
-    machine step(buf: @[u8], pos: u64, lit: @[u8], i: u64) -> bool
+    machine step(buf: @[u8], pos: u64, lit: @[u8], i: u64) -> bool8
     requires pos <= buf.length, lit.length <= buf.length - pos, i < lit.length terminates? {
         transition buf[pos + i] == lit[i] { true -> walk(buf, pos, lit, i + 1), _ -> false }
     }
 }
-machine contains_substr(buf: @[u8], needle: @[u8]) -> bool terminates? {
+machine contains_substr(buf: @[u8], needle: @[u8]) -> bool8 terminates? {
     transition needle.length > 0 && needle.length <= buf.length { true -> walk(buf, needle, 0), _ -> false }
-    machine walk(buf: @[u8], needle: @[u8], i: u64) -> bool
+    machine walk(buf: @[u8], needle: @[u8], i: u64) -> bool8
     requires needle.length > 0, needle.length <= buf.length terminates? {
         transition i <= buf.length - needle.length { true -> step(buf, needle, i), _ -> false }
     }
-    machine step(buf: @[u8], needle: @[u8], i: u64) -> bool
+    machine step(buf: @[u8], needle: @[u8], i: u64) -> bool8
     requires needle.length > 0, needle.length <= buf.length, i <= buf.length - needle.length terminates? {
         transition has_prefix_at(buf, i, needle) { true -> true, _ -> walk(buf, needle, i + 1) }
     }
 }
 machine main() -> u8 terminates? {
-    let a: bool = contains_substr("version = 4; assumed_binding", "assumed_binding");
-    let b: bool = contains_substr("version = 4", "assumed_binding");
-    let c: bool = contains_substr("abc", "xyz");
+    let a: bool8 = contains_substr("version = 4; assumed_binding", "assumed_binding");
+    let b: bool8 = contains_substr("version = 4", "assumed_binding");
+    let c: bool8 = contains_substr("abc", "xyz");
     match a && !b && !c { true -> 42, _ -> 7 }
 }

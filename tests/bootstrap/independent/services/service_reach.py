@@ -49,13 +49,13 @@ def terminal_cases():
     # Empty-brace arms complete a Unit result. Calling both choices makes
     # an accidental write on the early-return path observable.
     empty_arm = (b'data Cell [copy] {n:u8;} '
-                 b'machine choose(c:@mutable Cell,skip:bool){transition skip {true->{},_->put(c)} '
+                 b'machine choose(c:@mutable Cell,skip:bool8){transition skip {true->{},_->put(c)} '
                  b'machine put(c:@mutable Cell){c.n=42;}} '
                  b'machine main()->u8 {mutable early:Cell;early.n=7;mutable late:Cell;'
                  b'choose(@mutable early,true);choose(@mutable late,false);'
                  b'transition early.n==7 {true->late.n,_->1}}')
     yield trial('empty-arm-choice', empty_arm, 42, standalone=True)
-    nested = (b'machine choose(outer:bool, matched:bool, inner:bool)->u8 {'
+    nested = (b'machine choose(outer:bool8, matched:bool8, inner:bool8)->u8 {'
               b'transition outer {true -> match matched {true -> 3u8, false -> {'
               b'transition inner {true -> hit(), false -> miss()}}}, false -> 1u8} '
               b'machine hit()->u8{42} machine miss()->u8{7}} ')
@@ -72,7 +72,7 @@ def terminal_cases():
                 (1, 0, b'false}}}'), standalone=True)
     yield trial('empty-arm-entry', b'machine main(){transition {_-> { /* explicit Unit */ }}}',
                 0, standalone=True)
-    yield trial('empty-arm-value', b'machine f(flag:bool)->u8 {transition flag {true->42,_-> {}}} '
+    yield trial('empty-arm-value', b'machine f(flag:bool8)->u8 {transition flag {true->42,_-> {}}} '
                 b'machine main()->u8{42}', (1, 0, b'{}'), standalone=True)
     yield trial('nonempty-terminal-braces', b'machine main(){transition {_-> {42}}}',
                 (1, 0, b'42'), standalone=True)
@@ -89,7 +89,7 @@ def terminal_cases():
                 service=terminal.replace(b'reaches\n        ProcessExit', b'reaches none'))
     stop = b'machine stop()->|never|::Never crashes? Trap {crash Trap;}\n'
     relay = b'machine relay()->|never|::Never crashes? Trap {stop();}\n'
-    dispatch = (b'machine choose(stop_now:bool)->u8 crashes? Trap {'
+    dispatch = (b'machine choose(stop_now:bool8)->u8 crashes? Trap {'
                 b'transition stop_now {true -> stopped(), _ -> ordinary()} '
                 b'machine stopped()->u8 crashes? Trap {relay();} machine ordinary()->u8{42}}\n')
     body = import_never + stop + relay + dispatch

@@ -1,5 +1,5 @@
 machine main() -> u8 {
-    let answer: u8 = match false { false -> { let flag: bool = true; match flag { true -> 42, _ -> 41 } }, _ -> 0 };
+    let answer: u8 = match false { false -> { let flag: bool8 = true; match flag { true -> 42, _ -> 41 } }, _ -> 0 };
     answer
 }
 

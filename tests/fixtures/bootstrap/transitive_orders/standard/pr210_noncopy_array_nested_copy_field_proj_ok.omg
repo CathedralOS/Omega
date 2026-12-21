@@ -12,7 +12,7 @@ data Decl {
     alternative_count: u64;
     alternatives: [Alt; 4];
 }
-machine all_match(declaration: @Decl, idx: u64) -> bool
+machine all_match(declaration: @Decl, idx: u64) -> bool8
     requires declaration.alternative_count <= 4u64
     requires idx <= declaration.alternative_count
     terminates by declaration.alternative_count - idx {

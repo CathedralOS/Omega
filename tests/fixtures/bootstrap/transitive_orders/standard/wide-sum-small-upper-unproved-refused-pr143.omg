@@ -1,4 +1,4 @@
-machine bad_add_two(items: @[u64], total: u64, flag: bool) -> u64
+machine bad_add_two(items: @[u64], total: u64, flag: bool8) -> u64
     requires total < items.length
 {
     let inc: u64 = match flag { true -> 2u64, false -> 0u64 };

@@ -47,7 +47,7 @@ machine find_in_table(buckets: @[u64], target: u64) -> u64 {
     }
 }
 
-machine nested_case_arm_verdict(tag: Tag, b1: bool, b2: bool) -> Verdict {
+machine nested_case_arm_verdict(tag: Tag, b1: bool8, b2: bool8) -> Verdict {
     let v: Verdict = match tag {
         Tag::First -> {
             match b1 {
@@ -68,7 +68,7 @@ machine nested_case_arm_verdict(tag: Tag, b1: bool, b2: bool) -> Verdict {
 
 machine worklist_case_step(
     tag: Tag,
-    flag: bool,
+    flag: bool8,
     stack: @mutable [u64],
     sp: u64,
     out: @mutable [u64],
@@ -117,7 +117,7 @@ machine worklist_case_step(
     }
 }
 
-machine unbraced_nested_write(tag: Tag, ok: bool, buf: @mutable [u64], idx: u64) -> u64
+machine unbraced_nested_write(tag: Tag, ok: bool8, buf: @mutable [u64], idx: u64) -> u64
     requires idx <= buf.length
     terminates by buf.length - idx
 {
@@ -143,7 +143,7 @@ machine main() -> u8 {
     let table: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
     let slot: u64 = find_in_table(@table[..], 30u64);
     let v: Verdict = nested_case_arm_verdict(Tag::First, true, true);
-    let v_ok: bool = match v { Verdict::Yes -> true, _ -> false };
+    let v_ok: bool8 = match v { Verdict::Yes -> true, _ -> false };
     mutable stack: [u64; 4] = [11u64, 22u64, 0u64, 0u64];
     mutable out: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     let n: u64 = worklist_case_step(Tag::First, true, @mutable stack[..], 2u64, @mutable out[..], 0u64, 3u64);

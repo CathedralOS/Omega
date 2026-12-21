@@ -15,7 +15,7 @@ public trait OcreqMultifileTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     reaches none
     crashes? Trap {
@@ -52,7 +52,7 @@ machine verify_framing_and_collect_summary(
     expected_positives: @[@[u8]],
     min_cases: u64,
     min_refusals: u64
-) -> bool
+) -> bool8
     reaches none {
     let total: u64 = |case_table|::ocreq_case_list_count(cases);
     match total >= min_cases {
@@ -68,7 +68,7 @@ machine verify_framing_and_collect_summary(
         positive_cursor: u64,
         refusal_count: u64,
         min_refusals: u64
-    ) -> bool
+    ) -> bool8
         requires case_index <= total && positive_cursor <= expected_positives.length
         terminates by total - case_index
         reaches none {
@@ -77,7 +77,7 @@ machine verify_framing_and_collect_summary(
             false -> {
                 let meta: |case_table|::OcreqCaseMeta = |case_table|::ocreq_case_list_meta(cases, case_index);
                 let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@cases.data_buffer.run);
-                let bounds_ok: bool = meta.ok && meta.label_start <= raw.length && meta.label_length <= raw.length - meta.label_start && meta.request_start <= raw.length
+                let bounds_ok: bool8 = meta.ok && meta.label_start <= raw.length && meta.label_length <= raw.length - meta.label_start && meta.request_start <= raw.length
                     && meta.request_length <= raw.length - meta.request_start && meta.request_length >= 16u64;
                 transition bounds_ok {
                     false -> false,
@@ -86,7 +86,7 @@ machine verify_framing_and_collect_summary(
                         let payload: @[u8] = @raw[meta.request_start..meta.request_start + meta.request_length];
                         let subject_length: u64 = |byte_arena|::read_u32_le(payload, 8u64) as u64;
                         let invariant_length: u64 = |byte_arena|::read_u32_le(payload, 12u64) as u64;
-                        let framed_ok: bool = |byte_arena|::bytes_starts_with(payload, "OCREQ\x01\x00\x00") && (16u64 +| subject_length +| invariant_length == payload.length);
+                        let framed_ok: bool8 = |byte_arena|::bytes_starts_with(payload, "OCREQ\x01\x00\x00") && (16u64 +| subject_length +| invariant_length == payload.length);
                         transition framed_ok {
                             false -> false,
                             true ->
@@ -139,7 +139,7 @@ machine verify_group_range(
                     require_true(false);
                 },
                 |case_table|::OcreqCaseListStepOutcome::Ok { list as cases } -> {
-                    let summary_ok: bool = verify_framing_and_collect_summary(@cases, expected_positives, min_cases, min_refusals);
+                    let summary_ok: bool8 = verify_framing_and_collect_summary(@cases, expected_positives, min_cases, min_refusals);
                     |case_table|::ocreq_case_list_close(move cases);
                     require_true(summary_ok);
                 }
@@ -164,7 +164,7 @@ machine verify_group_0_case(
                     require_true(false);
                 },
                 |case_table|::OcreqCaseListStepOutcome::Ok { list as cases } -> {
-                    let summary_ok: bool = verify_framing_and_collect_summary(@cases, expected_positives, 1u64, min_refusals);
+                    let summary_ok: bool8 = verify_framing_and_collect_summary(@cases, expected_positives, 1u64, min_refusals);
                     |case_table|::ocreq_case_list_close(move cases);
                     require_true(summary_ok);
                 }

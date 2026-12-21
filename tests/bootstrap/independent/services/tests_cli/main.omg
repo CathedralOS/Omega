@@ -32,7 +32,7 @@ machine main()
             |process_exit|::ProcessExit::exit_process(1)
         },
         |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
-            let ok: bool = blocks? run_all_checks(@root_buffer);
+            let ok: bool8 = blocks? run_all_checks(@root_buffer);
             |buffer_lib|::buffer_close(move root_buffer);
             transition ok {
                 true -> {
@@ -49,7 +49,7 @@ machine main()
 
     machine run_all_checks(
         root_buffer: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
@@ -65,18 +65,18 @@ machine main()
 
     machine check_with_root(
         repo_root: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
         let bank: |runner|::HostFixtureBank = blocks? |runner|::load_services_fixture_bank(repo_root);
-        let count_ok: bool = |runner|::total_deployment_case_count() == 541u64;
-        let cases_ok: bool = verify_all_deployment_cases(@bank, 0u64, |runner|::total_deployment_case_count());
-        let embed_ok: bool = verify_embedding_and_lookup(@bank);
+        let count_ok: bool8 = |runner|::total_deployment_case_count() == 541u64;
+        let cases_ok: bool8 = verify_all_deployment_cases(@bank, 0u64, |runner|::total_deployment_case_count());
+        let embed_ok: bool8 = verify_embedding_and_lookup(@bank);
         |runner|::host_fixture_bank_close(move bank);
-        let authored_ok: bool = blocks? verify_authored_suites(repo_root);
+        let authored_ok: bool8 = blocks? verify_authored_suites(repo_root);
         count_ok && cases_ok && embed_ok && authored_ok
     }
 
@@ -84,7 +84,7 @@ machine main()
         bank: @|runner|::HostFixtureBank,
         case_index: u64,
         total_count: u64
-    ) -> bool
+    ) -> bool8
         requires case_index <= total_count
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
         crashes? Trap
@@ -94,7 +94,7 @@ machine main()
             true -> true,
             false -> {
                 let candidate: |suites|::DeploymentCase = |runner|::build_case_by_global_index(bank, case_index);
-                let ok: bool = |runner|::verify_case_packet_invariants(@candidate);
+                let ok: bool8 = |runner|::verify_case_packet_invariants(@candidate);
                 match ok {
                     true -> {},
                     false -> {
@@ -113,17 +113,17 @@ machine main()
 
     machine verify_embedding_and_lookup(
         bank: @|runner|::HostFixtureBank
-    ) -> bool
+    ) -> bool8
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
         crashes? Trap
         crashes? Abort {
         let lookup_case: |suites|::DeploymentCase = |runner|::find_case_by_name(bank, "build-selection-grants-no-domain");
-        let lookup_ok: bool = lookup_case.valid;
+        let lookup_ok: bool8 = lookup_case.valid;
         let eps_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.construct_omega_epsilon.run);
         let pkt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@lookup_case.wire_packet.run);
         let eps_len: u64 = bank.construct_omega_epsilon.length;
         let pkt_len: u64 = lookup_case.wire_packet.length;
-        let embed_ok: bool = match lookup_ok && eps_len <= eps_storage.length && pkt_len <= pkt_storage.length {
+        let embed_ok: bool8 = match lookup_ok && eps_len <= eps_storage.length && pkt_len <= pkt_storage.length {
             false -> false,
             true -> {
                 let embedded: |buffer_lib|::BufferGrowOutcome = |helpers|::build_constructor_embedding(
@@ -138,7 +138,7 @@ machine main()
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as full } -> {
-                        let non_empty: bool = full.length > eps_len;
+                        let non_empty: bool8 = full.length > eps_len;
                         |buffer_lib|::buffer_close(move full);
                         non_empty
                     }
@@ -151,7 +151,7 @@ machine main()
 
     machine verify_authored_suites(
         repo_root: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
@@ -196,7 +196,7 @@ machine main()
                                         false
                                     },
                                     |fixtures_lib|::LoadSuiteOutcome::Ok { store as final_store } -> {
-                                        let count_ok: bool = final_store.count > 0u64;
+                                        let count_ok: bool8 = final_store.count > 0u64;
                                         |case_runner|::case_store_close(move final_store);
                                         count_ok
                                     }

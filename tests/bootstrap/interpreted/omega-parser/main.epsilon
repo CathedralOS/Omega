@@ -36,8 +36,8 @@ machine Main::main(@mutable self) {
     self.check_implementation_parameters("public BuildLayout<T,const Width:u64> satisfies |layout|::Layout<T> { public machine plan(value:T)->T {value} } Private<'a> satisfies Device {} Plain satisfies Device {}");
     self.parser.parse_view("public Duplicate<T,T> satisfies Device {}");
     self.check_syntax_refused(19, 20);
-    self.check_membership_terms("machine test()->bool { pick() in A | B & Rules::C }");
-    self.parser.parse_view("machine test()->bool { pick() in A & }");
+    self.check_membership_terms("machine test()->bool8 { pick() in A | B & Rules::C }");
+    self.parser.parse_view("machine test()->bool8 { pick() in A & }");
     self.check_syntax_refused(37, 38);
     self.check_instruction_effects();
     self.parser.parse_view("machine enter(x: Extent in Extent::Granted) {}");
@@ -56,12 +56,12 @@ machine Main::main(@mutable self) {
     self.check_domain_terms("data Item { storage:@mutable |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, Source> & End; plain:u8 in Other; }");
     self.parser.parse_view("machine f(x:u8 in A & ) {}");
     self.check_syntax_refused(22, 23);
-    self.check_transition_block("machine read(flag:bool)->u8 {transition flag {true->{let item:u8=42; item},false->7}}");
+    self.check_transition_block("machine read(flag:bool8)->u8 {transition flag {true->{let item:u8=42; item},false->7}}");
     self.check_callback_destinations("boundary trait Registrar { machine install<const Chosen: Handler::run>(native callback head from Chosen, value:u8, native callback tail from Chosen); machine plain(value:u8); }");
     self.check_conformance_target("Layout satisfies |layout|::Layout<Box<Text>, 4> { }");
     self.parser.parse_view("Bad satisfies Layout<Text,> {}");
     self.check_syntax_refused(26, 27);
-    self.parser.parse_view("machine f<T>()->bool requires T == @[u8] {true}");
+    self.parser.parse_view("machine f<T>()->bool8 requires T == @[u8] {true}");
     self.check_complete();
     self.check_reference_layers("machine send<'a,'b>(items:@'a mutable @'b [u8], nested:@ @Box<@mutable @u8>, tail:u32) {}");
     self.check_argument_vector("machine send(arguments:@[@[u8]], tail:u32) {}");
@@ -88,7 +88,7 @@ machine Main::main(@mutable self) {
     self.check_applied_field("data Sample { value: |tag|::Pair<u8, List<@[u16]>>; }");
     self.parser.parse_view("data Bad { x: Box<u8,>; }");
     self.check_syntax_refused(21, 22);
-    self.parser.parse_view("machine less(x:u8)->bool{(x as u32) < 42}");
+    self.parser.parse_view("machine less(x:u8)->bool8{(x as u32) < 42}");
     self.check_complete();
     self.check_cast_value_argument("machine convert()->u8{17 as Buffer<4>}");
     self.check_value_arguments("data Sample { lanes: Pair<4u32, Box<f32, 0x10>, true, 0.5f32>; }");
@@ -114,7 +114,7 @@ machine Main::main(@mutable self) {
     self.check_invokes_rows("boundary trait Clock { machine sleep(ms:u32) reaches Clock invokes Raw invokes Other blocks crashes? Trap; machine idle(); } trait Reader { machine run() invokes First; } machine f(x:u8)->u8 requires x>0 invokes Last { 42 }");
     self.check_type_equalities("machine f()->u8 requires ((Left<[u8;2]>)) != |types|::Right<3> && true {42}");
     self.check_comparison_after_type_probe("machine f()->u8 requires a == b < c {42}");
-    self.check_type_operand("machine f<Kind,Element,const N:u64>()->bool requires Kind == [[Element;2];N] && true { true }");
+    self.check_type_operand("machine f<Kind,Element,const N:u64>()->bool8 requires Kind == [[Element;2];N] && true { true }");
     self.parser.parse_view("machine f()->u8{first([2, /* ; */ 3])}");
     self.check_complete();
     self.parser.parse_view("machine f()->u8{first([u8;])}");
@@ -324,13 +324,13 @@ machine Main::main(@mutable self) {
     self.parser.parse_view("machine p() { x = 7; y = Packet { tag: 1 }; z = value as +Trapping; transition 1 { 1 -> done() } machine done() {} }");
     self.check_machine_rows();
 
-    self.parser.parse_view("machine p(scalar: u32 in Trapping) -> bool { transition scalar == 95 { true -> true,_ -> other(scalar) } machine other(value: u32 in Trapping) -> bool { transition value < 128 { true -> false,_ -> true } } }");
+    self.parser.parse_view("machine p(scalar: u32 in Trapping) -> bool8 { transition scalar == 95 { true -> true,_ -> other(scalar) } machine other(value: u32 in Trapping) -> bool8 { transition value < 128 { true -> false,_ -> true } } }");
     self.check_transition_results();
 
     // The retired declaration is not an alias; the word remains an identifier.
     self.parser.parse_view("machine p() { state old() {} }");
     self.check_refused();
-    self.parser.parse_view("machine state() -> bool { true }");
+    self.parser.parse_view("machine state() -> bool8 { true }");
     self.check_complete();
 
     // A prior Result arm must not classify a later invocation's machine call.
@@ -365,13 +365,13 @@ machine Main::main(@mutable self) {
     assert self.parser.machine_clauses[0].end == 32;
 
     // Syntax records a declaration. Supply is checked against toolchain custody later.
-    self.parser.parse_view("public machine probe<'a>(input:@'a [u8])->bool reaches none;");
+    self.parser.parse_view("public machine probe<'a>(input:@'a [u8])->bool8 reaches none;");
     self.check_complete();
     assert self.parser.machine_count == 1;
     assert self.parser.machine_items[0].is_bodyless == 1;
     assert self.parser.machine_states[0].has_return_type == 1;
     assert self.parser.machine_states[0].statement_count == 0;
-    self.parser.parse_view("machine probe()->bool;");
+    self.parser.parse_view("machine probe()->bool8;");
     self.check_complete();
     assert self.parser.machine_items[0].is_bodyless == 1;
 
@@ -408,7 +408,7 @@ machine Main::main(@mutable self) {
 
     self.check_recast_target("machine p() { x = value as @u8; }");
 
-    self.parser.parse_view("data Bound [copy] requires self.b > 0 requires self.b in Positive requires b <= (3 + 6) || false { b: u32; } data Plain { value: u32; } data Flag requires ready { ready: bool; }");
+    self.parser.parse_view("data Bound [copy] requires self.b > 0 requires self.b in Positive requires b <= (3 + 6) || false { b: u32; } data Plain { value: u32; } data Flag requires ready { ready: bool8; }");
     self.check_requirement_owners();
 
     self.parser.parse_view("data Missing requires { value: u32; }");
@@ -420,7 +420,7 @@ machine Main::main(@mutable self) {
 
     // Calls retain their surrounding operators, prefixes and groups while
     // argument parsing temporarily reuses the active expression stacks.
-    self.parser.parse_view("machine p() { let x: bool = !(f(1) < g(2)) && h(); }");
+    self.parser.parse_view("machine p() { let x: bool8 = !(f(1) < g(2)) && h(); }");
     self.check_complete();
     assert self.parser.call_expression_count == 3;
     assert self.parser.binary_expression_count == 2;
@@ -455,7 +455,7 @@ machine Main::main(@mutable self) {
     self.check_syntax_refused(12, 13);
     self.check_opaque_parameters("public boundary data Ready<'storage, A, const Entry: |task|::Worker<A>> [linear]; public boundary data Raw<T>; data Next {}");
     self.check_suspension_contracts("public boundary machine park<T>(x:T)->T reaches none suspends?; trait Wait { machine wait() suspends blocks?; } machine outer() { 42 machine nested() requires true suspends? {} }");
-    self.check_applied_call_owner("machine f()->u8 { |layout|::Sink::<Box<u8>,4>::note::<Handler>(Outer::<bool>::read()); plain::<u32>(3) }");
+    self.check_applied_call_owner("machine f()->u8 { |layout|::Sink::<Box<u8>,4>::note::<Handler>(Outer::<bool8>::read()); plain::<u32>(3) }");
     self.check_applied_static_arguments("machine f()->u8 {choose::<left<[u8;2]>, right<Item<3>>, plain>(9)}");
     self.check_static_call_literals("machine p() { let x:u8 = |path_io|::Disk::encode::<4096, 0x2fu32, T, true, 0.5f32>(1); }");
     self.parser.parse_view("machine p() { let x:u8 = f::<3::bad>(1); }");
@@ -465,7 +465,7 @@ machine Main::main(@mutable self) {
     assert self.parser.call_statements[0].name_member_count == 2;
     assert self.parser.call_statements[0].machine_argument_count == 2;
     assert self.parser.call_statements[0].argument_count == 2;
-    self.parser.parse_view("machine p() { let x: bool = left < right; }");
+    self.parser.parse_view("machine p() { let x: bool8 = left < right; }");
     self.check_complete();
     assert self.parser.binary_expression_count == 1;
     assert self.parser.static_machine_argument_count == 0;
@@ -527,13 +527,13 @@ machine Main::main(@mutable self) {
     self.check_cast_kind(0, 3);
     self.parser.parse_view("machine p() { x = value as +");
     self.check_refused();
-    self.parser.parse_view("machine p() { let x: bool = scalar < \x01; }");
+    self.parser.parse_view("machine p() { let x: bool8 = scalar < \x01; }");
     self.check_lexical_failure();
 
     // Reusing the same receiver after failures must rebuild the same live rows.
     self.parser.parse_view("data R requires b <= 9 { a: [u8; 2]; b: u32; c: @u8; d: u32 in Domain; }");
     self.check_data_rows();
-    self.parser.parse_view("machine logical() -> bool { !false } machine negative() -> u8 { -1 } machine inverted() -> u8 { ~1 }");
+    self.parser.parse_view("machine logical() -> bool8 { !false } machine negative() -> u8 { -1 } machine inverted() -> u8 { ~1 }");
     self.check_complete();
     assert self.parser.machine_count == 3;
     assert self.parser.unary_expression_count == 3;
@@ -541,12 +541,12 @@ machine Main::main(@mutable self) {
     assert self.parser.expression_group_count == 0;
     self.check_call_stacks_empty();
 
-    self.parser.parse_view("machine p() -> bool { transition !f(1) && g(h(2)) { true -> true,_ -> false } } machine q() -> bool { transition compare(47) { true -> true,_ -> false } }");
+    self.parser.parse_view("machine p() -> bool8 { transition !f(1) && g(h(2)) { true -> true,_ -> false } } machine q() -> bool8 { transition compare(47) { true -> true,_ -> false } }");
     self.check_subject_call_rows();
 
     // These declarations and clear body are exact canonical source bytes;
     // the ordinary caller adds no parser-specific recognition or lowering.
-    self.parser.parse_view("public data SourceId [copy] {\n    value: u32 in Trapping;\n}\n\n\npublic data SourceUnit\nrequires\n    length <= 131072,\n{\n    id: SourceId;\n    bytes: [u8; 131072] in Trapping;\n    length: u64;\n    last_retained: bool;\n}\n\n\nmachine source_unit_clear(source_unit: @mutable SourceUnit, id: SourceId) {\n    source_unit.id = id;\n    source_unit.length = 0;\n    source_unit.last_retained = true;\n}\n\nmachine caller() { mutable unit: SourceUnit; let id: SourceId = SourceId { value: 42 as +Trapping }; source_unit_clear(@mutable unit, id); }");
+    self.parser.parse_view("public data SourceId [copy] {\n    value: u32 in Trapping;\n}\n\n\npublic data SourceUnit\nrequires\n    length <= 131072,\n{\n    id: SourceId;\n    bytes: [u8; 131072] in Trapping;\n    length: u64;\n    last_retained: bool8;\n}\n\n\nmachine source_unit_clear(source_unit: @mutable SourceUnit, id: SourceId) {\n    source_unit.id = id;\n    source_unit.length = 0;\n    source_unit.last_retained = true;\n}\n\nmachine caller() { mutable unit: SourceUnit; let id: SourceId = SourceId { value: 42 as +Trapping }; source_unit_clear(@mutable unit, id); }");
     self.check_source_unit_clear_rows();
 
     self.parser.parse_view("machine p(mutable: u8) { mutable value: u8 = mutable; let mutable: u8 = value; }");
@@ -700,7 +700,7 @@ machine Main::main(@mutable self) {
     self.parser.parse_view("machine p(){ let a:R = array[1..3]; let b:R = array[..3]; let c:R = array[..]; let d:R = array[1..]; let e:R = array[1..=3]; let f:R = array[lo()..(hi() - 1)]; }");
     self.check_index_ranges();
 
-    self.parser.parse_view("machine p(){ let yes:bool = !(flags[choose()] && check(bits[other()])); }");
+    self.parser.parse_view("machine p(){ let yes:bool8 = !(flags[choose()] && check(bits[other()])); }");
     self.check_index_prefix_context();
 
     self.parser.parse_view("machine p(){ before(); (value) = next(); }");
@@ -2891,7 +2891,7 @@ machine Main::check_applied_call_owner(@mutable self, source: @[u8]) {
     self.check_span(source, inner.target, "read");
     let inner_type: OmegaTypeReferenceSyntax = self.parser.type_references[self.equality_type(inner.receiver)];
     self.check_type_name(source, inner_type.payload0, "Outer");
-    self.check_type_name(source, inner_type.payload1, "bool");
+    self.check_type_name(source, inner_type.payload1, "bool8");
     assert outer.owner_type >= 0;
     self.check_span(source, self.parser.members[outer.target_member], "note");
     assert outer.machine_argument_count == 1;
@@ -3675,7 +3675,7 @@ machine Main::check_applied_type_node(@mutable self, node: i32) {
 }
 
 machine Main::check_mathematical_let_definitions(@mutable self) {
-    let source: @[u8] = "public let no_wrap(base: address, length: u64): |proof|::Strict<0> = embed(base) + embed(length) <= address::Bound; public let IsMere<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = P; boundary let Assume(x: u8): bool; public boundary let Exported(x: u8): bool;";
+    let source: @[u8] = "public let no_wrap(base: address, length: u64): |proof|::Strict<0> = embed(base) + embed(length) <= address::Bound; public let IsMere<v: |proof|::Level>(P: |proof|::Type<v>): |proof|::Type<v> = P; boundary let Assume(x: u8): bool8; public boundary let Exported(x: u8): bool8;";
     self.parser.parse_view(source);
     self.check_complete();
     assert self.parser.const_count == 4;
@@ -3684,11 +3684,11 @@ machine Main::check_mathematical_let_definitions(@mutable self) {
     self.check_math_let_row(source, 2, "Assume", 0, 1, 0, 1, 0);
     self.check_math_let_row(source, 3, "Exported", 1, 1, 0, 1, 0);
 
-    self.parser.parse_view("public let missing_body(x: u8): bool;");
+    self.parser.parse_view("public let missing_body(x: u8): bool8;");
     self.check_refused();
-    self.parser.parse_view("public boundary let has_body(x: u8): bool = true;");
+    self.parser.parse_view("public boundary let has_body(x: u8): bool8 = true;");
     self.check_refused();
-    self.parser.parse_view("public let bad_lt<'a>(x: u8): bool = true;");
+    self.parser.parse_view("public let bad_lt<'a>(x: u8): bool8 = true;");
     self.check_refused();
 }
 
@@ -3844,7 +3844,7 @@ machine Main::check_named_arm_blocks(@mutable self) {
 }
 
 machine Main::check_nested_transition_arm_blocks(@mutable self) {
-    let source: @[u8] = "machine skip(a: bool, b: bool, c: bool) -> u64 { transition a { true -> { transition { b -> { transition c { true -> 1, false -> 2 } }, _ -> 3 } }, false -> 4 } }";
+    let source: @[u8] = "machine skip(a: bool8, b: bool8, c: bool8) -> u64 { transition a { true -> { transition { b -> { transition c { true -> 1, false -> 2 } }, _ -> 3 } }, false -> 4 } }";
     self.parser.parse_view(source);
     self.check_complete();
     assert self.parser.transition_arm_depth == 0;
@@ -3853,20 +3853,20 @@ machine Main::check_nested_transition_arm_blocks(@mutable self) {
 
     // A match can keep a live frame while a statement in its braced arm owns
     // a different subject, guard list and acknowledged call targets.
-    self.parser.parse_view("machine f(a:bool,b:bool,c:bool)->u8 blocks? {transition a {true -> match b {true -> 3u8, false -> {transition c {true -> blocks? hit(), false -> blocks? miss()}}}, false -> 1u8}}");
+    self.parser.parse_view("machine f(a:bool8,b:bool8,c:bool8)->u8 blocks? {transition a {true -> match b {true -> 3u8, false -> {transition c {true -> blocks? hit(), false -> blocks? miss()}}}, false -> 1u8}}");
     self.check_complete();
     assert self.parser.transition_statement_count == 4;
     assert self.parser.match_depth == 0;
     assert self.parser.active_arm_scope == -1;
-    self.parser.parse_view("machine f(a:bool,b:bool,c:bool)->u8 {match a {true -> {match b {true -> {transition c {true -> 1, false -> 2}}, false -> 3}}, false -> 4}}");
+    self.parser.parse_view("machine f(a:bool8,b:bool8,c:bool8)->u8 {match a {true -> {match b {true -> {transition c {true -> 1, false -> 2}}, false -> 3}}, false -> 4}}");
     self.check_complete();
     assert self.parser.match_depth == 0;
-    self.parser.parse_view("machine f(a:bool,b:bool)->u8 {match a {true -> {transition b {true -> 1, false -> }}, false -> 2}}");
+    self.parser.parse_view("machine f(a:bool8,b:bool8)->u8 {match a {true -> {transition b {true -> 1, false -> }}, false -> 2}}");
     self.check_refused();
 
-    self.parser.parse_view("machine bad(a: bool) -> u64 { transition a { true -> { machine nested() {} }, false -> 0 } }");
+    self.parser.parse_view("machine bad(a: bool8) -> u64 { transition a { true -> { machine nested() {} }, false -> 0 } }");
     self.check_refused();
-    self.parser.parse_view("machine bad(a: bool) -> u64 { transition a { true -> { transition a { true -> 1 } } }");
+    self.parser.parse_view("machine bad(a: bool8) -> u64 { transition a { true -> { transition a { true -> 1 } } }");
     self.check_refused();
 }
 
@@ -3907,13 +3907,13 @@ machine Main::check_false_first_match_and_guarded_crashes(@mutable self) {
     self.parser.parse_view(bool_match);
     self.check_complete();
 
-    let bool_value: @[u8] = "machine choose(flag: bool) -> u64 { match flag { false -> 7, _ -> 9 } }";
+    let bool_value: @[u8] = "machine choose(flag: bool8) -> u64 { match flag { false -> 7, _ -> 9 } }";
     self.parser.parse_view(bool_value);
     self.check_complete();
 
-    self.parser.parse_view("machine dup_false(flag: bool) -> u64 { match flag { false -> 1, false -> 2 } }");
+    self.parser.parse_view("machine dup_false(flag: bool8) -> u64 { match flag { false -> 1, false -> 2 } }");
     self.check_refused();
-    self.parser.parse_view("machine dup_true(flag: bool) -> u64 { match flag { true -> 1, true -> 2 } }");
+    self.parser.parse_view("machine dup_true(flag: bool8) -> u64 { match flag { true -> 1, true -> 2 } }");
     self.check_refused();
 
     let guarded_boundary: @[u8] = "public boundary machine I8::from_f32(value: f32) -> i8 in |numeric_policy|::Trapping ensures result == FloatSemantics::to_i8(Float::meaning32(value)) crashes? Trap value != value || value <= -129.0f32 || value >= 128.0f32;";

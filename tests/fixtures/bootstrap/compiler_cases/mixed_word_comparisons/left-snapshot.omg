@@ -1,11 +1,11 @@
 machine replace(value: @mutable i64) -> u64 {
-    let first: bool = $value == 42i64;
+    let first: bool8 = $value == 42i64;
     $value = -1i64;
     transition first { true -> 42u64, _ -> 7u64 }
 }
 
 machine main() -> u8 {
     mutable number: i64 = 42i64;
-    let equal: bool = number == replace(@mutable number);
+    let equal: bool8 = number == replace(@mutable number);
     transition equal && number == -1i64 { true -> 42, _ -> 7 }
 }

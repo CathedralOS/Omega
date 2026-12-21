@@ -103,7 +103,7 @@ public machine test_all_59_substitution_vectors()
         |stack_mod|::ByteArenaOutcome::Ok { arena } -> {
             mutable live: |stack_mod|::ByteArena = move arena;
             let req_buf: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable live.storage);
-            let ok: bool = verify_loop(0u64, req_buf);
+            let ok: bool8 = verify_loop(0u64, req_buf);
             |stack_mod|::release_byte_arena(move live);
             transition ok {
                 true -> {},
@@ -117,7 +117,7 @@ public machine test_all_59_substitution_vectors()
     machine verify_loop(
         index: u64,
         req_buf: @mutable [u8]
-    ) -> bool
+    ) -> bool8
         requires index <= TOTAL_CASES
         terminates by TOTAL_CASES - index {
         transition index < TOTAL_CASES {
@@ -137,7 +137,7 @@ public machine test_all_59_substitution_vectors()
                     @mutable entry_index,
                     @mutable timeout_secs
                 );
-                let ok_case: bool = !req_state.overflow && !exp_state.overflow && name.length > 0 && entry_index < 9 && (timeout_secs == 60u64
+                let ok_case: bool8 = !req_state.overflow && !exp_state.overflow && name.length > 0 && entry_index < 9 && (timeout_secs == 60u64
                     || timeout_secs == 600u64) && exp_state.length > 0 && verify_unique_before(index, name, 0u64);
                 transition ok_case {
                     false -> false,
@@ -151,7 +151,7 @@ public machine test_all_59_substitution_vectors()
         current_index: u64,
         current_name: @[u8],
         prior_index: u64
-    ) -> bool
+    ) -> bool8
         requires prior_index <= current_index
         terminates by current_index - prior_index {
         transition prior_index < current_index {

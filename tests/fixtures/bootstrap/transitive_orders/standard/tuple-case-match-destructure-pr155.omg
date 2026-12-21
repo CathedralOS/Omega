@@ -9,7 +9,7 @@ data Tag [copy] {
     case Beta;
 }
 
-machine same_kind(first: Kind, second: Kind) -> bool {
+machine same_kind(first: Kind, second: Kind) -> bool8 {
     match (first, second) {
         (Kind::Lit { value as a }, Kind::Lit { value as b }) -> a == b,
         (Kind::Param { symbol as a }, Kind::Param { symbol as b }) -> a == b,
@@ -32,10 +32,10 @@ public machine main() -> u8 {
     let k3: Kind = Kind::Lit { value: 9u64 };
     let k4: Kind = Kind::Param { symbol: 3u32 };
     let k5: Kind = Kind::Empty;
-    let ok1: bool = same_kind(k1, k2);
-    let ok2: bool = !same_kind(k1, k3);
-    let ok3: bool = same_kind(k4, k5);
-    let ok4: bool = !same_kind(k5, k4);
+    let ok1: bool8 = same_kind(k1, k2);
+    let ok2: bool8 = !same_kind(k1, k3);
+    let ok3: bool8 = same_kind(k4, k5);
+    let ok4: bool8 = !same_kind(k5, k4);
     let s1: u8 = pair_score(Tag::Alpha, Tag::Alpha);
     let s2: u8 = pair_score(Tag::Alpha, Tag::Beta);
     let s3: u8 = pair_score(Tag::Beta, Tag::Alpha);

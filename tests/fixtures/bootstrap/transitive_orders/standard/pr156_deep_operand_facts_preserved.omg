@@ -1,6 +1,6 @@
 data Frame [copy] {
     cursor: u64;
-    flag: bool;
+    flag: bool8;
 }
 
 data Block [copy] {
@@ -44,22 +44,22 @@ machine deep_walk(s: @[u64], b: Block, frame_in: Frame, k: u64) -> u64 {
                                                                     transition k != 95u64 {
                                                                         false -> 0u64,
                                                                         true -> {
-                                                                            let a0: bool = frame.flag && k == 0u64;
-                                                                            let a1: bool = a0 && frame.cursor == 0u64;
-                                                                            let a2: bool = a1 && k != 1u64;
-                                                                            let a3: bool = a2 && k != 2u64;
-                                                                            let a4: bool = a3 && k != 3u64;
-                                                                            let a5: bool = a4 && k != 4u64;
-                                                                            let a6: bool = a5 && k != 5u64;
-                                                                            let a7: bool = a6 && k != 6u64;
-                                                                            let a8: bool = a7 && k != 7u64;
-                                                                            let a9: bool = a8 && k != 8u64;
-                                                                            let a10: bool = a9 && k != 9u64;
-                                                                            let a11: bool = a10 && k != 10u64;
-                                                                            let a12: bool = a11 && k != 11u64;
-                                                                            let a13: bool = a12 && k != 12u64;
-                                                                            let a14: bool = a13 && k != 13u64;
-                                                                            let a15: bool = a14 && k != 14u64;
+                                                                            let a0: bool8 = frame.flag && k == 0u64;
+                                                                            let a1: bool8 = a0 && frame.cursor == 0u64;
+                                                                            let a2: bool8 = a1 && k != 1u64;
+                                                                            let a3: bool8 = a2 && k != 2u64;
+                                                                            let a4: bool8 = a3 && k != 3u64;
+                                                                            let a5: bool8 = a4 && k != 4u64;
+                                                                            let a6: bool8 = a5 && k != 5u64;
+                                                                            let a7: bool8 = a6 && k != 6u64;
+                                                                            let a8: bool8 = a7 && k != 7u64;
+                                                                            let a9: bool8 = a8 && k != 8u64;
+                                                                            let a10: bool8 = a9 && k != 9u64;
+                                                                            let a11: bool8 = a10 && k != 10u64;
+                                                                            let a12: bool8 = a11 && k != 11u64;
+                                                                            let a13: bool8 = a12 && k != 12u64;
+                                                                            let a14: bool8 = a13 && k != 13u64;
+                                                                            let a15: bool8 = a14 && k != 14u64;
                                                                             transition a15 {
                                                                                 true -> use_slice(s, b.start, b.count),
                                                                                 false -> use_slice(s, b.start, b.count)

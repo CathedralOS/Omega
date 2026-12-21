@@ -14,7 +14,7 @@ data Span [copy] {
 
 machine touch(
     st: @mutable Scratch
-) -> bool {
+) -> bool8 {
     st.bytes = 7u64;
     true
 }
@@ -22,7 +22,7 @@ machine touch(
 machine contains_span(
     table: @OutTable,
     span: Span
-) -> bool
+) -> bool8
     ensures !result || (span.start <= table.rows.length && span.count <= table.rows.length - span.start) {
     transition {
         span.start > table.rows.length || span.count > table.rows.length - span.start -> false,
@@ -36,7 +36,7 @@ machine update_joined(
     count: u64
 ) -> u64 {
     let first: u64 = out.count;
-    let args_ok: bool = match count == 0u64 {
+    let args_ok: bool8 = match count == 0u64 {
         true -> {
             st.bytes = 0u64;
             true
@@ -59,7 +59,7 @@ machine update_swapped_zero(
     count: u64
 ) -> u64 {
     let first: u64 = out.count;
-    let args_ok: bool = match 0u64 == count {
+    let args_ok: bool8 = match 0u64 == count {
         true -> {
             st.bytes = 1u64;
             true

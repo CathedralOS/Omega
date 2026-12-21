@@ -146,7 +146,7 @@ machine build_constant_owners(
     request_state: @mutable |wire_mod|::ByteBufferState,
     left: u32,
     right: u32,
-    all_zeros: bool
+    all_zeros: bool8
 ) {
     let envelope_start: u64 = |wire_mod|::begin_envelope(request_buf, request_state);
     let theory_start: u64 = request_state.length;

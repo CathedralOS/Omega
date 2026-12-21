@@ -1,5 +1,5 @@
 data Ws { a: u64; b: [u32; 64]; }
-machine touch(ws: @mutable Ws) -> bool { ws.a = 1u64; true }
+machine touch(ws: @mutable Ws) -> bool8 { ws.a = 1u64; true }
 machine bad(ws: @mutable Ws, wl: @mutable u64) -> u64 {
     transition true {
         true -> match !touch(ws) || $wl < 64u64 {

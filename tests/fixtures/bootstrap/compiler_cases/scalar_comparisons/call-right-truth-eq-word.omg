@@ -2,4 +2,4 @@ machine main() -> u8 {
     transition 1 == fetch() { true -> 0, _ -> 42 }
 }
 
-machine fetch() -> bool { true }
+machine fetch() -> bool8 { true }

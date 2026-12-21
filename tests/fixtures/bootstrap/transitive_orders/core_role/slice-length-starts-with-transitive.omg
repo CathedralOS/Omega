@@ -1,15 +1,15 @@
-machine starts_with(s: @[u8], pref: @[u8]) -> bool terminates? {
+machine starts_with(s: @[u8], pref: @[u8]) -> bool8 terminates? {
     transition pref.length <= s.length { true -> walk(s, pref, 0), _ -> false }
-    machine walk(s: @[u8], pref: @[u8], i: u64) -> bool requires pref.length <= s.length terminates? {
+    machine walk(s: @[u8], pref: @[u8], i: u64) -> bool8 requires pref.length <= s.length terminates? {
         transition i < pref.length { true -> step(s, pref, i), _ -> true }
     }
-    machine step(s: @[u8], pref: @[u8], i: u64) -> bool requires pref.length <= s.length, i < pref.length terminates? {
+    machine step(s: @[u8], pref: @[u8], i: u64) -> bool8 requires pref.length <= s.length, i < pref.length terminates? {
         transition s[i] == pref[i] { true -> walk(s, pref, i + 1), _ -> false }
     }
 }
 machine main() -> u8 terminates? {
-    let a: bool = starts_with("https://cathedral", "https://");
-    let b: bool = starts_with("http://x", "https://");
-    let c: bool = starts_with("hi", "hello");
+    let a: bool8 = starts_with("https://cathedral", "https://");
+    let b: bool8 = starts_with("http://x", "https://");
+    let c: bool8 = starts_with("hi", "hello");
     match a && !b && !c { true -> 42, _ -> 7 }
 }

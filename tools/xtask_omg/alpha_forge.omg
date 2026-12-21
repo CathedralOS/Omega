@@ -179,7 +179,7 @@ machine table_append_bytes(
 }
 
 data ParsePassOutcome {
-    ok: bool;
+    ok: bool8;
     labels: TableBytes;
     fixups: TableBytes;
     image: |bytes|::DynamicBytes;
@@ -196,7 +196,7 @@ data HexParseOutcome [copy] {
 }
 
 data TokenSpan [copy] {
-    found: bool;
+    found: bool8;
     start: u64;
     end: u64;
     next_cursor: u64;
@@ -618,7 +618,7 @@ machine file_offset_to_rva(
 public machine forge_listing_bytes(
     listing: @[u8],
     image_out: |bytes|::DynamicBytes,
-    emit_diagnostics: bool
+    emit_diagnostics: bool8
 ) -> ForgeOutcome
     terminates?
     crashes? Trap
@@ -645,7 +645,7 @@ public machine forge_listing_bytes(
         labels: TableBytes,
         fixups: TableBytes,
         image: |bytes|::DynamicBytes,
-        emit_diagnostics: bool
+        emit_diagnostics: bool8
     ) -> ForgeOutcome
         terminates?
         crashes? Trap
@@ -669,7 +669,7 @@ public machine forge_listing_bytes(
                 let safe_img_len: u64 = |bytes|::min_u64(mutable_img.length, mutable_img.run.count);
                 let full_mut_img: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |bytes|::BufferStorage, u8>(@mutable mutable_img.run);
                 let safe_slice_len: u64 = |bytes|::min_u64(safe_img_len, full_mut_img.length);
-                let ok: bool = apply_pe_fixups(listing, @parsed_labels, @parsed_fixups, @mutable full_mut_img[0..safe_slice_len], emit_diagnostics);
+                let ok: bool8 = apply_pe_fixups(listing, @parsed_labels, @parsed_fixups, @mutable full_mut_img[0..safe_slice_len], emit_diagnostics);
                 table_release(move parsed_labels);
                 table_release(move parsed_fixups);
                 match ok {
@@ -686,7 +686,7 @@ public machine forge_listing_bytes(
         labels: TableBytes,
         fixups: TableBytes,
         image: |bytes|::DynamicBytes,
-        emit_diagnostics: bool
+        emit_diagnostics: bool8
     ) -> ParsePassOutcome
         terminates?
         crashes? Trap
@@ -885,8 +885,8 @@ public machine forge_listing_bytes(
         labels_table: @'labels TableBytes,
         fixups_table: @'fixups TableBytes,
         image: @'image mutable [u8],
-        emit_diagnostics: bool
-    ) -> bool
+        emit_diagnostics: bool8
+    ) -> bool8
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory {
@@ -923,7 +923,7 @@ public machine forge_listing_bytes(
                                                         let raw_sections: @[u8] = |run_mod|::Run::as_slice::<u8 in ForgeTableStorage, u8>(@ready_sections.run);
                                                         let sections_slice: @[u8] = @raw_sections[0..|bytes|::min_u64(ready_sections.length, raw_sections.length)];
                                                         let fixup_total: u64 = fixups_bytes.length / FIXUP_RECORD_BYTES;
-                                                        let applied: bool = apply_loop(
+                                                        let applied: bool8 = apply_loop(
                                                             listing,
                                                             labels_bytes,
                                                             fixups_bytes,
@@ -986,8 +986,8 @@ public machine forge_listing_bytes(
         image: @'image mutable [u8],
         index: u64,
         total_fixups: u64,
-        emit_diagnostics: bool
-    ) -> bool
+        emit_diagnostics: bool8
+    ) -> bool8
         requires index <= total_fixups && total_fixups <= (fixups_bytes.length / FIXUP_RECORD_BYTES)
         reaches |proc_auth|::StandardError
         terminates by total_fixups - index {
@@ -1099,7 +1099,7 @@ public machine forge_listing_bytes(
         labels: TableBytes,
         fixups: TableBytes,
         image: |bytes|::DynamicBytes,
-        emit_diagnostics: bool
+        emit_diagnostics: bool8
     ) -> ParsePassOutcome
         reaches |proc_auth|::StandardError {
         match emit_diagnostics {
@@ -1118,8 +1118,8 @@ public machine forge_listing_bytes(
 
     machine fail_err(
         message: @[u8],
-        emit_diagnostics: bool
-    ) -> bool
+        emit_diagnostics: bool8
+    ) -> bool8
         reaches |proc_auth|::StandardError {
         match emit_diagnostics {
             true -> {
@@ -1198,7 +1198,7 @@ public machine run_cli(
                                     ForgeOutcome::Ok { image as forged } -> {
                                         let raw_forged: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@forged.run);
                                         let forged_bytes: @[u8] = @raw_forged[0..|bytes|::min_u64(forged.length, raw_forged.length)];
-                                        let is_win: bool = |host_platform|::HostPlatform::is_windows();
+                                        let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
                                         let write_res: i32 = match |bytes|::buffer_allocate(4096) {
                                             |bytes|::BufferCreateOutcome::Failed -> 1,
                                             |bytes|::BufferCreateOutcome::Ok { buffer as scratch } ->

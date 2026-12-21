@@ -41,9 +41,9 @@ data AlphaVmPool {
 }
 
 public data AlphaVmOutcome [linear] {
-    ok: bool;
+    ok: bool8;
     exit_code: u32;
-    signaled: bool;
+    signaled: bool8;
     signal_number: u32;
     stdout_buffer: |buffer_lib|::ByteBuffer;
 }
@@ -105,7 +105,7 @@ public machine detect_native_target(
         let machine_args: [@[u8]; 1] = ["-m"];
         let uname_result: |process_lib|::ProcessRunResult = blocks? |process_lib|::invoke_command("uname", @machine_args[..], 10u64);
         let output_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@uname_result.stdout_buffer.run);
-        let is_x86_64: bool = check_x86_64_prefix(
+        let is_x86_64: bool8 = check_x86_64_prefix(
             uname_result.ok && uname_result.exited && uname_result.exit_code == 0u32,
             uname_result.stdout_buffer.length,
             output_storage
@@ -118,10 +118,10 @@ public machine detect_native_target(
     }
 
     machine check_x86_64_prefix(
-        process_ok: bool,
+        process_ok: bool8,
         stdout_length: u64,
         output_storage: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition process_ok && stdout_length <= output_storage.length {
             false -> false,
@@ -132,7 +132,7 @@ public machine detect_native_target(
 
 public machine alpha_seed_executable(
     target_kind: u8
-) -> bool
+) -> bool8
     reaches none {
     target_kind == TARGET_WINDOWS_X64 || target_kind == TARGET_LINUX_X64 || target_kind == TARGET_MACOS_ARM64
 }
@@ -442,7 +442,7 @@ public machine frame_epsilon_request(
     crashes? Trap
     crashes? Abort {
     mutable digest: [u8; 32];
-    let hashed: bool = |vector_lib|::compute_sha256(closure, @mutable digest);
+    let hashed: bool8 = |vector_lib|::compute_sha256(closure, @mutable digest);
     transition hashed && source_bytes.length <= 0xFFFFFFFFu64 && stdin_bytes.length <= 0xFFFFFFFFu64 {
         false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output },
         true -> {
@@ -774,7 +774,7 @@ public machine realize_native_executable(
     target_kind: u8,
     artifact_bytes: @[u8],
     executable_path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -783,14 +783,14 @@ public machine realize_native_executable(
     transition check_native_header(target_kind, artifact_bytes) {
         false -> false,
         true -> {
-            let written: bool = blocks? |process_lib|::replace_file_atomic(executable_path, artifact_bytes);
+            let written: bool8 = blocks? |process_lib|::replace_file_atomic(executable_path, artifact_bytes);
             transition written {
                 false -> false,
                 true ->
                     match target_kind == TARGET_WINDOWS_X64 {
                         true -> true,
                         false -> {
-                            let chmod_ok: bool = blocks? |process_lib|::chmod_executable(executable_path);
+                            let chmod_ok: bool8 = blocks? |process_lib|::chmod_executable(executable_path);
                             transition chmod_ok {
                                 false -> false,
                                 true ->
@@ -803,7 +803,7 @@ public machine realize_native_executable(
                                                 @sign_args[..],
                                                 60u64
                                             );
-                                            let signed_ok: bool = sign_result.ok && sign_result.exited && sign_result.exit_code == 0u32;
+                                            let signed_ok: bool8 = sign_result.ok && sign_result.exited && sign_result.exit_code == 0u32;
                                             |process_lib|::process_run_result_close(move sign_result);
                                             signed_ok
                                         }
@@ -818,7 +818,7 @@ public machine realize_native_executable(
     machine check_native_header(
         target_kind: u8,
         bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition target_kind == TARGET_WINDOWS_X64 {
             true ->
@@ -1077,7 +1077,7 @@ public machine run_alpha_tape_bytes(
                         stdout_buffer,
                         stderr_buffer
                     } = move run_result;
-                    let empty_stderr: bool = stderr_buffer.length == 0u64;
+                    let empty_stderr: bool8 = stderr_buffer.length == 0u64;
                     |buffer_lib|::buffer_close(move stderr_buffer);
                     AlphaVmOutcome {
                         ok: run_ok && (did_exit || signaled) && empty_stderr,
@@ -1126,8 +1126,8 @@ public machine verify_file_identity(
                 false -> |source_lib|::ReadFileOutcome::Failed { buffer: move loaded },
                 true -> {
                     mutable actual_hex: [u8; 64];
-                    let hashed: bool = |stamp_lib|::compute_sha256_hex(@loaded_storage[0..loaded.length], @mutable actual_hex);
-                    let eq: bool = |buffer_lib|::bytes_equal(@actual_hex[..], expected_sha256_hex);
+                    let hashed: bool8 = |stamp_lib|::compute_sha256_hex(@loaded_storage[0..loaded.length], @mutable actual_hex);
+                    let eq: bool8 = |buffer_lib|::bytes_equal(@actual_hex[..], expected_sha256_hex);
                     transition hashed && eq {
                         true -> |source_lib|::ReadFileOutcome::Ok { buffer: move loaded },
                         false -> |source_lib|::ReadFileOutcome::Failed { buffer: move loaded }
@@ -1140,13 +1140,13 @@ public machine verify_file_identity(
 
 public machine verify_epsilon_entry_receipt(
     receipt_bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition receipt_bytes.length == EPSILON_EVALUATOR_ENTRY_RECEIPT_SIZE {
         false -> false,
         true -> {
             mutable actual_hex: [u8; 64];
-            let hashed: bool = |stamp_lib|::compute_sha256_hex(receipt_bytes, @mutable actual_hex);
+            let hashed: bool8 = |stamp_lib|::compute_sha256_hex(receipt_bytes, @mutable actual_hex);
             hashed && |buffer_lib|::bytes_equal(@actual_hex[..], "8119a506dc92fba329abf9e1ad51796e2ebc8dc8a25d6f774ab035890ced8d5e")
         }
     }
@@ -1157,7 +1157,7 @@ public machine pack_source_closure(
     target_kind: u8,
     manifest_relative: @[u8],
     output_path: @[u8],
-    has_prefix: bool,
+    has_prefix: bool8,
     prefix_relative: @[u8],
     output_buffer: |buffer_lib|::ByteBuffer
 ) -> |source_lib|::ReadFileOutcome
@@ -1211,7 +1211,7 @@ public machine pack_source_closure(
         xtask_path: |buffer_lib|::ByteBuffer,
         manifest_path: |buffer_lib|::ByteBuffer,
         output_path: @[u8],
-        has_prefix: bool,
+        has_prefix: bool8,
         prefix_relative: @[u8],
         output_buffer: |buffer_lib|::ByteBuffer
     ) -> |source_lib|::ReadFileOutcome
@@ -1252,7 +1252,7 @@ public machine pack_source_closure(
         manifest_path: |buffer_lib|::ByteBuffer,
         prefix_path: |buffer_lib|::ByteBuffer,
         output_path: @[u8],
-        has_prefix: bool,
+        has_prefix: bool8,
         output_buffer: |buffer_lib|::ByteBuffer
     ) -> |source_lib|::ReadFileOutcome
         blocks?
@@ -1263,7 +1263,7 @@ public machine pack_source_closure(
         let xtask_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@xtask_path.run);
         let manifest_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@manifest_path.run);
         let prefix_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@prefix_path.run);
-        let invoked_ok: bool = blocks? invoke_xtask_if_in_bounds(
+        let invoked_ok: bool8 = blocks? invoke_xtask_if_in_bounds(
             xtask_path.length,
             xtask_storage,
             manifest_path.length,
@@ -1294,8 +1294,8 @@ public machine pack_source_closure(
         prefix_length: u64,
         prefix_storage: @[u8],
         output_path: @[u8],
-        has_prefix: bool
-    ) -> bool
+        has_prefix: bool8
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1314,7 +1314,7 @@ public machine pack_source_closure(
                     prefix_slice,
                     has_prefix
                 );
-                let ok_flag: bool = command_result.ok && command_result.exited && command_result.exit_code == 0u32;
+                let ok_flag: bool8 = command_result.ok && command_result.exited && command_result.exit_code == 0u32;
                 |process_lib|::process_run_result_close(move command_result);
                 ok_flag
             }
@@ -1326,7 +1326,7 @@ public machine pack_source_closure(
         manifest_slice: @[u8],
         output_path: @[u8],
         prefix_slice: @[u8],
-        has_prefix: bool
+        has_prefix: bool8
     ) -> |process_lib|::ProcessRunResult
         blocks?
         terminates?
@@ -1356,7 +1356,7 @@ public machine reconstruct_evaluators(
     repo_root: @[u8],
     work_directory: @[u8],
     timeout_seconds: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1373,7 +1373,7 @@ public machine reconstruct_evaluators(
         work_directory: @[u8],
         timeout_seconds: u64,
         cache: |stamp_lib|::SeedCache
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1437,7 +1437,7 @@ public machine reconstruct_evaluators(
         beta_tape: |buffer_lib|::ByteBuffer,
         gamma_source: |buffer_lib|::ByteBuffer,
         gamma_tape: |buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1594,13 +1594,13 @@ public machine reconstruct_evaluators(
         beta_tape: |buffer_lib|::ByteBuffer,
         gamma_source: |buffer_lib|::ByteBuffer,
         gamma_tape: |buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let ok_chain: bool = blocks? prepare_beta_seed_path(
+        let ok_chain: bool8 = blocks? prepare_beta_seed_path(
             repo_root,
             work_directory,
             timeout_seconds,
@@ -1655,7 +1655,7 @@ public machine reconstruct_evaluators(
         beta_tape: @|buffer_lib|::ByteBuffer,
         gamma_source: @|buffer_lib|::ByteBuffer,
         gamma_tape: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1668,7 +1668,7 @@ public machine reconstruct_evaluators(
                 false
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_beta_seed } -> {
-                let ok: bool = blocks? prepare_beta_path(
+                let ok: bool8 = blocks? prepare_beta_path(
                     repo_root,
                     work_directory,
                     timeout_seconds,
@@ -1695,7 +1695,7 @@ public machine reconstruct_evaluators(
         gamma_source: @|buffer_lib|::ByteBuffer,
         gamma_tape: @|buffer_lib|::ByteBuffer,
         path_beta_seed: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1708,7 +1708,7 @@ public machine reconstruct_evaluators(
                 false
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_beta } -> {
-                let ok: bool = blocks? prepare_reference_path(
+                let ok: bool8 = blocks? prepare_reference_path(
                     repo_root,
                     work_directory,
                     timeout_seconds,
@@ -1737,7 +1737,7 @@ public machine reconstruct_evaluators(
         gamma_tape: @|buffer_lib|::ByteBuffer,
         path_beta_seed: @|buffer_lib|::ByteBuffer,
         path_beta: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1750,7 +1750,7 @@ public machine reconstruct_evaluators(
                 false
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_reference } -> {
-                let ok: bool = blocks? prepare_beta_tape_path(
+                let ok: bool8 = blocks? prepare_beta_tape_path(
                     repo_root,
                     work_directory,
                     timeout_seconds,
@@ -1781,7 +1781,7 @@ public machine reconstruct_evaluators(
         path_beta_seed: @|buffer_lib|::ByteBuffer,
         path_beta: @|buffer_lib|::ByteBuffer,
         path_reference: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1794,7 +1794,7 @@ public machine reconstruct_evaluators(
                 false
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_beta_tape } -> {
-                let ok: bool = blocks? prepare_gamma_tape_path(
+                let ok: bool8 = blocks? prepare_gamma_tape_path(
                     repo_root,
                     work_directory,
                     timeout_seconds,
@@ -1827,7 +1827,7 @@ public machine reconstruct_evaluators(
         path_beta: @|buffer_lib|::ByteBuffer,
         path_reference: @|buffer_lib|::ByteBuffer,
         path_beta_tape: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1898,7 +1898,7 @@ public machine reconstruct_evaluators(
         let reference_path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_reference.run);
         let beta_tape_path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_beta_tape.run);
         let gamma_tape_path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_gamma_tape.run);
-        let lengths_valid: bool = beta_source.length <= beta_source_storage.length && beta_tape.length <= beta_tape_storage.length && gamma_source.length <= gamma_source_storage.length
+        let lengths_valid: bool8 = beta_source.length <= beta_source_storage.length && beta_tape.length <= beta_tape_storage.length && gamma_source.length <= gamma_source_storage.length
             && gamma_tape.length <= gamma_tape_storage.length && path_beta_seed.length <= beta_seed_path_storage.length && path_beta.length <= beta_path_storage.length
             && path_reference.length <= reference_path_storage.length && path_beta_tape.length <= beta_tape_path_storage.length && path_gamma_tape.length <= gamma_tape_path_storage.length;
         transition lengths_valid {
@@ -1970,7 +1970,7 @@ public machine reconstruct_evaluators(
         repo_root: @[u8],
         timeout_seconds: u64,
         cache: |stamp_lib|::SeedCache,
-        process_ok: bool,
+        process_ok: bool8,
         stdout_length: u64,
         beta_out_storage: @[u8],
         beta_tape_slice: @[u8],
@@ -1993,7 +1993,7 @@ public machine reconstruct_evaluators(
                 transition |buffer_lib|::bytes_equal(beta_produced, beta_tape_slice) {
                     false -> |stamp_lib|::StampOutcome::Failed { cache: move cache },
                     true -> {
-                        let wrote_beta: bool = blocks? |source_lib|::write_host_file(beta_tape_path, beta_produced);
+                        let wrote_beta: bool8 = blocks? |source_lib|::write_host_file(beta_tape_path, beta_produced);
                         transition wrote_beta {
                             false -> |stamp_lib|::StampOutcome::Failed { cache: move cache },
                             true ->
@@ -2055,7 +2055,7 @@ public machine reconstruct_evaluators(
     machine finish_gamma_stage(
         repo_root: @[u8],
         cache: |stamp_lib|::SeedCache,
-        process_ok: bool,
+        process_ok: bool8,
         stdout_length: u64,
         gamma_out_storage: @[u8],
         gamma_tape_slice: @[u8],
@@ -2074,7 +2074,7 @@ public machine reconstruct_evaluators(
                 transition |buffer_lib|::bytes_equal(gamma_produced, gamma_tape_slice) {
                     false -> |stamp_lib|::StampOutcome::Failed { cache: move cache },
                     true -> {
-                        let wrote_gamma: bool = blocks? |source_lib|::write_host_file(gamma_tape_path, gamma_produced);
+                        let wrote_gamma: bool8 = blocks? |source_lib|::write_host_file(gamma_tape_path, gamma_produced);
                         transition wrote_gamma {
                             false -> |stamp_lib|::StampOutcome::Failed { cache: move cache },
                             true -> blocks? |stamp_lib|::stamp_seed(repo_root, move cache, gamma_produced, reference_path)

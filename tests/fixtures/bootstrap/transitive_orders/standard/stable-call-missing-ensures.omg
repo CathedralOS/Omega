@@ -2,12 +2,12 @@ machine main() -> u8 { 42u8 }
 machine bad_step(kinds: @[u8], index: u64) -> u64 {
     index
 }
-machine scan_tail(kinds: @[u8], index: u64) -> bool
+machine scan_tail(kinds: @[u8], index: u64) -> bool8
     requires index <= kinds.length
 {
     index <= kinds.length
 }
-machine bad(kinds: @[u8], start: u64) -> bool
+machine bad(kinds: @[u8], start: u64) -> bool8
     requires start <= kinds.length
 {
     start <= kinds.length && scan_tail(kinds, bad_step(kinds, start))

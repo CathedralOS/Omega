@@ -1,5 +1,5 @@
 
-machine dot_or_dotdot(c: @[u8]) -> bool {
+machine dot_or_dotdot(c: @[u8]) -> bool8 {
     match c.length {
         0 -> true,
         1 -> c[0] == 46u8,
@@ -35,7 +35,7 @@ machine negate_above_i64_min(value: i64) -> i64 {
     }
 }
 
-machine seg_dotdot(bytes: @[u8], start: u64, end: u64) -> bool
+machine seg_dotdot(bytes: @[u8], start: u64, end: u64) -> bool8
     requires start <= end, end <= bytes.length
 {
     transition start < end {
@@ -56,7 +56,7 @@ machine seg_dotdot(bytes: @[u8], start: u64, end: u64) -> bool
     }
 }
 
-machine seg_tail_valid(pool: @[u8], start: u64, end_pos: u64) -> bool
+machine seg_tail_valid(pool: @[u8], start: u64, end_pos: u64) -> bool8
     requires start <= end_pos, end_pos <= pool.length
 {
     let len: u64 = end_pos - start;
@@ -83,7 +83,7 @@ machine need_eq_len(x: @[u64], y: @[u64]) -> u64
 }
 
 machine three_hop_eq(a: @[u64], b: @[u64], c: @[u64], d: @[u64]) -> u64 {
-    let ok: bool = a.length == b.length && a.length == c.length && d.length == c.length;
+    let ok: bool8 = a.length == b.length && a.length == c.length && d.length == c.length;
     transition ok {
         false -> 0u64,
         true -> need_eq_len(b, d)
@@ -94,11 +94,11 @@ machine main() -> u8 {
     let dot2: [u8; 2] = [46u8, 46u8];
     let pair: [u8; 4] = [10u8, 20u8, 3u8, 7u8];
     let w: [u64; 3] = [1u64, 2u64, 3u64];
-    let d1: bool = dot_or_dotdot(@dot2[..]);
+    let d1: bool8 = dot_or_dotdot(@dot2[..]);
     let s1: u8 = mul_pair_sum(@pair[..], 1u64);
     let m1: i64 = negate_above_i64_min(-17i64);
-    let sd: bool = seg_dotdot(@dot2[..], 0u64, 2u64);
-    let tv: bool = seg_tail_valid(@pair[..], 0u64, 2u64);
+    let sd: bool8 = seg_dotdot(@dot2[..], 0u64, 2u64);
+    let tv: bool8 = seg_tail_valid(@pair[..], 0u64, 2u64);
     let eq: u64 = three_hop_eq(@w[..], @w[..], @w[..], @w[..]);
     transition d1 && (s1 == 10u8) && (m1 == 17i64) && sd && tv && (eq == 3u64) {
         true -> 42u8,

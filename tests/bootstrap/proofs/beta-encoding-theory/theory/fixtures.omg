@@ -171,7 +171,7 @@ machine run_vector_range(
             mutable definitions_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
             |identity|::build_complete_theory(@mutable catalog, definitions_buffer, @mutable definitions_state);
             let definitions_readonly: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@definitions_arena.storage);
-            let ok_all: bool = match !catalog.overflow && !definitions_state.overflow && definitions_state.length == |identity|::FIXED_PACKAGE_BYTES
+            let ok_all: bool8 = match !catalog.overflow && !definitions_state.overflow && definitions_state.length == |identity|::FIXED_PACKAGE_BYTES
                     && definitions_state.length <= definitions_readonly.length {
                 false -> false,
                 true -> run_with_req_arena(start_index, end_index, definitions_readonly[0..|identity|::FIXED_PACKAGE_BYTES])
@@ -190,7 +190,7 @@ machine run_vector_range(
         start_index: u64,
         end_index: u64,
         definitions: @[u8]
-    ) -> bool
+    ) -> bool8
         requires start_index <= end_index && end_index <= TOTAL_CASES
         reaches |vm|::OsPageMemory
         crashes? Trap
@@ -200,7 +200,7 @@ machine run_vector_range(
             |stack_mod|::TertiaryByteArenaOutcome::Ok { arena } -> {
                 mutable request_arena: |stack_mod|::TertiaryByteArena = move arena;
                 let request_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::TertiaryArenaMemory, u8>(@mutable request_arena.storage);
-                let ok: bool = verify_loop(start_index, end_index, definitions, request_buffer);
+                let ok: bool8 = verify_loop(start_index, end_index, definitions, request_buffer);
                 |stack_mod|::release_tertiary_byte_arena(move request_arena);
                 ok
             }
@@ -212,7 +212,7 @@ machine run_vector_range(
         end_index: u64,
         definitions: @[u8],
         request_buffer: @mutable [u8]
-    ) -> bool
+    ) -> bool8
         requires index <= end_index && end_index <= TOTAL_CASES
         terminates by end_index - index
         reaches |vm|::OsPageMemory
@@ -225,7 +225,7 @@ machine run_vector_range(
                 mutable request_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
                 mutable exp_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
                 let name: @[u8] = build_case(index, definitions, request_buffer, @mutable request_state, @mutable expected_buffer[..], @mutable exp_state);
-                let ok_case: bool = !request_state.overflow && !exp_state.overflow && name.length > 0 && exp_state.length > 0 && request_state.length > 24;
+                let ok_case: bool8 = !request_state.overflow && !exp_state.overflow && name.length > 0 && exp_state.length > 0 && request_state.length > 24;
                 transition ok_case {
                     false -> false,
                     true -> verify_loop(index + 1, end_index, definitions, request_buffer)

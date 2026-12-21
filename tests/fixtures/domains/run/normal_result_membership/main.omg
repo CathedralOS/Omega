@@ -38,7 +38,7 @@ ensures result in Stamped {
 }
 machine record_value(number: u32) -> u32 requires number > 0u32 {
     let plain: Ticket = stamp(Ticket { number: number });
-    let stamped: bool = plain in Stamped;
+    let stamped: bool8 = plain in Stamped;
     let tagged: Ticket in Stamped = plain as +Stamped;
     transition stamped { true -> tagged.number, false -> 0u32 }
 }
@@ -50,7 +50,7 @@ machine stamp_word(number: u32) -> u32 ensures result in WordStamped {
 }
 machine scalar_value(number: u32) -> u32 {
     let plain: u32 = stamp_word(number);
-    let stamped: bool = plain in WordStamped;
+    let stamped: bool8 = plain in WordStamped;
     let tagged: u32 in WordStamped = plain as +WordStamped;
     let observed: u32 = tagged as -WordStamped;
     transition stamped { true -> observed, false -> 0u32 }

@@ -1,4 +1,4 @@
-data Row [copy] { ready: bool; }
+data Row [copy] { ready: bool8; }
 machine main()->u8 {
     let record:Row=Row{ready:true};
     transition record.ready&&|reader|::value()==42 {true->42,_ -> 1}

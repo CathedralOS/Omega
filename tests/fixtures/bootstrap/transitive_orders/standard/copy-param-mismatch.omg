@@ -1,4 +1,4 @@
-machine transfer<Item [copy]>(input: @[Item], output: @mutable [Item]) -> bool {
+machine transfer<Item [copy]>(input: @[Item], output: @mutable [Item]) -> bool8 {
     transition {
         input.length == 0 || output.length == 0 -> false,
         _ -> {

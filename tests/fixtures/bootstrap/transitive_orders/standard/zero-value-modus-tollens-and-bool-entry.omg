@@ -1,20 +1,20 @@
-data Row [copy] { tag: u32; active: bool; }
+data Row [copy] { tag: u32; active: bool8; }
 data Tag [copy] { case Empty; case Full(v: u64); }
 data Wrap [copy] { case Zero(count: u64); case Other; }
-data Step [copy] { is_case: bool; kind: u8; }
-data Stream [copy] { finished: bool; token_len: u64; }
+data Step [copy] { is_case: bool8; kind: u8; }
+data Stream [copy] { finished: bool8; token_len: u64; }
 // 1. zero_value::<T>() across scalars, fixed arrays, records, and sums
 machine test_zero_values() -> u8 {
     let z_u64: u64 = zero_value::<u64>();
-    let z_bool: bool = zero_value::<bool>();
-    let z_flags: [bool; 4] = zero_value::<[bool; 4]>();
+    let z_bool: bool8 = zero_value::<bool8>();
+    let z_flags: [bool8; 4] = zero_value::<[bool8; 4]>();
     let z_words: [u32; 4] = zero_value::<[u32; 4]>();
     let z_rows: [Row; 2] = zero_value::<[Row; 2]>();
     let z_row: Row = zero_value::<Row>();
     let z_tag: Tag = zero_value::<Tag>();
     let z_wrap: Wrap = zero_value::<Wrap>();
-    let tag_ok: bool = match z_tag { Tag::Empty -> true, _ -> false };
-    let wrap_ok: bool = match z_wrap { Wrap::Zero { count } -> count == 0u64, _ -> false };
+    let tag_ok: bool8 = match z_tag { Tag::Empty -> true, _ -> false };
+    let wrap_ok: bool8 = match z_wrap { Wrap::Zero { count } -> count == 0u64, _ -> false };
     match z_u64 == 0u64 && !z_bool && !z_flags[3u64] && z_words[2u64] == 0u32 &&
         z_rows[1u64].tag == 0u32 && !z_rows[1u64].active && !z_row.active && tag_ok && wrap_ok {
         true -> 10u8,
@@ -27,7 +27,7 @@ machine scan_steps(steps: @[Step], pos: u64) -> u8
     terminates by steps.length - pos
 {
     let step: Step = steps[pos];
-    let last: bool = pos + 1u64 == steps.length;
+    let last: bool8 = pos + 1u64 == steps.length;
     transition {
         step.is_case && (pos == 0u64 || last || steps[pos - 1u64].is_case) -> 0u8,
         step.is_case -> scan_steps(steps, pos + 1u64),
@@ -62,7 +62,7 @@ machine guard_finished(stream: @Stream) -> u8 {
     match stream.finished { true -> forward_finished(stream), false -> 0u8 }
 }
 machine need_unfinished(stream: @Stream) -> u8 requires !stream.finished { 5u8 }
-machine need_flag(ok: bool) -> u8 requires ok { 4u8 }
+machine need_flag(ok: bool8) -> u8 requires ok { 4u8 }
 machine main() -> u8 reaches none {
     let a: u8 = test_zero_values();
     let steps: [Step; 3] = [Step { is_case: false, kind: 1u8 }, Step { is_case: true, kind: 2u8 }, Step { is_case: false, kind: 7u8 }];

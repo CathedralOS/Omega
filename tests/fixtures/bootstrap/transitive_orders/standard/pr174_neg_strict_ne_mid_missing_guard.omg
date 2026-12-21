@@ -1,5 +1,5 @@
 
-machine check_sorted_bad(xs: @[u64], count: u64, idx: u64) -> bool
+machine check_sorted_bad(xs: @[u64], count: u64, idx: u64) -> bool8
     requires count <= xs.length && idx <= count
 {
     match idx == count {

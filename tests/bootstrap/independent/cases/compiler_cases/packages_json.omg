@@ -364,7 +364,7 @@ machine collect_local_sources(
                     false -> LocalWorkOutcome::Failed { queue_bytes: move queue_bytes, table: move table },
                     true -> {
                         let entry_name: @[u8] = @entry.name[0..name_len];
-                        let skip: bool = |buf|::bytes_equal(entry_name, ".") || |buf|::bytes_equal(entry_name, "..");
+                        let skip: bool8 = |buf|::bytes_equal(entry_name, ".") || |buf|::bytes_equal(entry_name, "..");
                         transition skip {
                             true -> blocks? walk_entries(fs_dir, rel_prefix, directory, move queue_bytes, move table),
                             false -> {
@@ -518,7 +518,7 @@ machine mark_local_source_matched(
     table: @mutable LocalSourcesTable,
     pkg_name: @[u8],
     fname: @[u8]
-) -> bool
+) -> bool8
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
@@ -531,7 +531,7 @@ machine mark_local_source_matched(
                     false
                 },
                 |buf|::BufferGrowOutcome::Ok { buffer as full_rel } -> {
-                    let marked: bool = apply_match_on_table(@full_rel, table);
+                    let marked: bool8 = apply_match_on_table(@full_rel, table);
                     |buf|::buffer_close(move full_rel);
                     marked
                 }
@@ -560,7 +560,7 @@ machine mark_local_source_matched(
     machine apply_match_on_table(
         full_rel: @|buf|::ByteBuffer,
         table: @mutable LocalSourcesTable
-    ) -> bool
+    ) -> bool8
         reaches none {
         let full_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@full_rel.run);
         transition full_rel.length <= full_raw.length {
@@ -604,7 +604,7 @@ machine mark_local_source_matched(
         paths_buf: @|buf|::ByteBuffer,
         records_buf: @|buf|::ByteBuffer,
         slot: u64
-    ) -> bool
+    ) -> bool8
         reaches none {
         let paths_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@paths_buf.run);
         let recs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@records_buf.run);
@@ -662,7 +662,7 @@ machine mark_local_source_matched(
 
 machine all_local_sources_matched(
     table: @LocalSourcesTable
-) -> bool
+) -> bool8
     reaches none {
     let recs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@table.records_buf.run);
     transition table.records_buf.length <= recs_raw.length {
@@ -678,7 +678,7 @@ machine all_local_sources_matched(
         recs_slice: @[u8],
         slot: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         requires slot <= count
         terminates by count - slot
         reaches none {
@@ -932,7 +932,7 @@ public machine load_packages_json_into_encoder(
             },
             true -> {
                 let record: |pjs|::PackageJsonRecord = |pjs|::parsed_record_get(parsed, pkg_index);
-                let bounds_ok: bool = record.name_start <= strs.length && record.name_len <= strs.length - record.name_start && record.root_start <= strs.length
+                let bounds_ok: bool8 = record.name_start <= strs.length && record.name_len <= strs.length - record.name_start && record.root_start <= strs.length
                     && record.root_len <= strs.length - record.root_start && record.entry_start <= strs.length && record.entry_len <= strs.length - record.entry_start
                     && pkg_index <= 4294967295u64 && record.files_first <= files_total && record.files_count <= files_total - record.files_first
                     && total_units <= 1000000000u64 && record.files_count <= 1000000000u64;
@@ -989,9 +989,9 @@ public machine load_packages_json_into_encoder(
             local_table: @mutable LocalSourcesTable,
             owner: u32,
             pkg_name: @[u8],
-            has_root: bool,
+            has_root: bool8,
             pkg_root: @[u8],
-            has_entry: bool,
+            has_entry: bool8,
             entry_file: @[u8],
             file_idx: u64,
             file_end: u64,
@@ -1088,7 +1088,7 @@ public machine load_packages_json_into_encoder(
             case_dir: @[u8],
             local_table: @mutable LocalSourcesTable,
             pkg_name: @[u8],
-            has_root: bool,
+            has_root: bool8,
             pkg_root: @[u8],
             fname: @[u8]
         ) -> |src|::ReadFileOutcome
@@ -1210,8 +1210,8 @@ public machine load_packages_json_into_encoder(
                                                         false -> |src|::ReadFileOutcome::Failed { buffer: move maintained_path },
                                                         true -> {
                                                             let maintained_slice: @[u8] = @maintained_raw[0..maintained_path.length];
-                                                            let maintained_exists: bool = blocks? |src|::host_path_exists(maintained_slice);
-                                                            let local_exists: bool = blocks? |src|::host_path_exists(local_path);
+                                                            let maintained_exists: bool8 = blocks? |src|::host_path_exists(maintained_slice);
+                                                            let local_exists: bool8 = blocks? |src|::host_path_exists(local_path);
                                                             transition maintained_exists && local_exists {
                                                                 true -> {
                                                                     |buf|::buffer_close(move maintained_path);

@@ -45,7 +45,7 @@ public machine usage_text(
 
 public machine is_valid_effort(
     effort: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     effort.length > 0u64 && check_chars(effort, 0u64, effort.length)
 
@@ -53,7 +53,7 @@ public machine is_valid_effort(
         effort: @[u8],
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= effort.length && index == effort.length - remaining
         reaches none
         terminates by remaining {
@@ -61,7 +61,7 @@ public machine is_valid_effort(
             false -> true,
             true -> {
                 let byte: u8 = effort[index];
-                let ok: bool = (byte >= 65u8 && byte <= 90u8) || (byte >= 97u8 && byte <= 122u8) || (byte >= 48u8 && byte <= 57u8) || byte == 45u8
+                let ok: bool8 = (byte >= 65u8 && byte <= 90u8) || (byte >= 97u8 && byte <= 122u8) || (byte >= 48u8 && byte <= 57u8) || byte == 45u8
                     || byte == 95u8;
                 match ok {
                     true -> check_chars(effort, index + 1u64, remaining - 1u64),
@@ -88,15 +88,15 @@ public machine clamp_exit_code_u8(
 
 data CodexParseState {
     parse_status: i32;
-    has_lane: bool;
+    has_lane: bool8;
     lane_buffer: |bytes|::DynamicBytes;
-    has_prompt: bool;
+    has_prompt: bool8;
     prompt_inline_buffer: |bytes|::DynamicBytes;
-    has_prompt_file: bool;
+    has_prompt_file: bool8;
     prompt_file_buffer: |bytes|::DynamicBytes;
     model_buffer: |bytes|::DynamicBytes;
     effort_buffer: |bytes|::DynamicBytes;
-    has_out_file: bool;
+    has_out_file: bool8;
     out_file_storage: |bytes|::DynamicBytes;
 }
 
@@ -326,7 +326,7 @@ public machine run_cli(
                     },
                 |bytes|::FindOutcome::NotFound -> raw_arg
             };
-            let has_inline: bool = match eq_pos {
+            let has_inline: bool8 = match eq_pos {
                 |bytes|::FindOutcome::Found { index as _ } -> true,
                 |bytes|::FindOutcome::NotFound -> false
             };
@@ -340,14 +340,14 @@ public machine run_cli(
                 },
                 |bytes|::FindOutcome::NotFound -> @raw_arg[0..0]
             };
-            let value_ok: bool = has_inline || (index + 1u64 < arguments.count);
-            let is_lane: bool = |bytes|::slice_equal(flag_name, "--lane");
-            let is_prompt: bool = |bytes|::slice_equal(flag_name, "--prompt");
-            let is_prompt_file: bool = |bytes|::slice_equal(flag_name, "--prompt-file");
-            let is_model: bool = |bytes|::slice_equal(flag_name, "--model");
-            let is_effort: bool = |bytes|::slice_equal(flag_name, "--effort");
-            let is_out_file: bool = |bytes|::slice_equal(flag_name, "--out-file");
-            let is_known: bool = is_lane || is_prompt || is_prompt_file || is_model || is_effort || is_out_file;
+            let value_ok: bool8 = has_inline || (index + 1u64 < arguments.count);
+            let is_lane: bool8 = |bytes|::slice_equal(flag_name, "--lane");
+            let is_prompt: bool8 = |bytes|::slice_equal(flag_name, "--prompt");
+            let is_prompt_file: bool8 = |bytes|::slice_equal(flag_name, "--prompt-file");
+            let is_model: bool8 = |bytes|::slice_equal(flag_name, "--model");
+            let is_effort: bool8 = |bytes|::slice_equal(flag_name, "--effort");
+            let is_out_file: bool8 = |bytes|::slice_equal(flag_name, "--out-file");
+            let is_known: bool8 = is_lane || is_prompt || is_prompt_file || is_model || is_effort || is_out_file;
             transition is_known {
                 false -> {
                     |stderr|::ErrorConsole::write("codex-run: unknown argument `");
@@ -584,15 +584,15 @@ public machine run_cli(
     }
 
     machine validate_and_run(
-        has_lane: bool,
+        has_lane: bool8,
         lane: @[u8],
-        has_prompt: bool,
+        has_prompt: bool8,
         prompt_inline: @[u8],
-        has_prompt_file: bool,
+        has_prompt_file: bool8,
         prompt_file: @[u8],
         model: @[u8],
         effort: @[u8],
-        has_out_file: bool,
+        has_out_file: bool8,
         explicit_out_file: @[u8]
     ) -> i32
         blocks?
@@ -653,12 +653,12 @@ public machine run_cli(
 
     machine load_prompt_and_exec(
         lane: @[u8],
-        has_prompt: bool,
+        has_prompt: bool8,
         prompt_inline: @[u8],
         prompt_file: @[u8],
         model: @[u8],
         effort: @[u8],
-        has_out_file: bool,
+        has_out_file: bool8,
         explicit_out_file: @[u8]
     ) -> i32
         blocks?
@@ -666,7 +666,7 @@ public machine run_cli(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |proc_list|::ProcessListHost + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        mutable prompt_loaded_ok: bool = true;
+        mutable prompt_loaded_ok: bool8 = true;
         let prompt_buffer: |bytes|::DynamicBytes = match has_prompt {
             true -> set_buffer(alloc_buffer(256u64), prompt_inline),
             false ->
@@ -747,7 +747,7 @@ public machine run_cli(
         prompt_bytes: @[u8],
         model: @[u8],
         effort: @[u8],
-        has_out_file: bool,
+        has_out_file: bool8,
         explicit_out_file: @[u8]
     ) -> i32
         blocks?
@@ -757,7 +757,7 @@ public machine run_cli(
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |proc_list|::ProcessListHost + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let fetch_args: [@[u8]; 2] = ["origin", "main"];
         let fetch_out: |execution|::CommandOutput = blocks? |repo|::with_git_fetch(wt_path, @fetch_args[..], alloc_buffer(512u64), alloc_buffer(512u64));
-        let fetch_ok: bool = fetch_out.succeeded;
+        let fetch_ok: bool8 = fetch_out.succeeded;
         |execution|::release_command_output(move fetch_out);
         transition fetch_ok {
             false -> {
@@ -769,7 +769,7 @@ public machine run_cli(
             true -> {
                 let co_args: [@[u8]; 3] = ["checkout", "--detach", "origin/main"];
                 let co_out: |execution|::CommandOutput = blocks? |repo|::run_git(wt_path, @co_args[..], alloc_buffer(512u64), alloc_buffer(512u64));
-                let co_ok: bool = co_out.succeeded;
+                let co_ok: bool8 = co_out.succeeded;
                 |execution|::release_command_output(move co_out);
                 match co_ok {
                     false -> {
@@ -786,7 +786,7 @@ public machine run_cli(
 
     machine resolve_out_file_buffer(
         lane: @[u8],
-        has_out_file: bool,
+        has_out_file: bool8,
         explicit_out_file: @[u8]
     ) -> |bytes|::DynamicBytes
         terminates?
@@ -796,7 +796,7 @@ public machine run_cli(
         transition has_out_file {
             true -> set_buffer(alloc_buffer(512u64), explicit_out_file),
             false -> {
-                let is_win: bool = |host_platform|::HostPlatform::is_windows();
+                let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
                 let temp_dir_buffer: |bytes|::DynamicBytes = match |fs_helpers|::read_temp_dir_to_buffer(is_win, alloc_buffer(512u64)) {
                     |fs_helpers|::EnvReadOutcome::Ok { buffer as byte_buffer } -> byte_buffer,
                     |fs_helpers|::EnvReadOutcome::Missing { buffer as byte_buffer } -> set_buffer(move byte_buffer, "."),
@@ -844,7 +844,7 @@ public machine run_cli(
         prompt_bytes: @[u8],
         model: @[u8],
         effort: @[u8],
-        has_out_file: bool,
+        has_out_file: bool8,
         explicit_out_file: @[u8]
     ) -> i32
         blocks?
@@ -855,7 +855,7 @@ public machine run_cli(
         let out_file_buffer: |bytes|::DynamicBytes = resolve_out_file_buffer(lane, has_out_file, explicit_out_file);
         let out_file_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@out_file_buffer.run);
         let out_file_slice: @[u8] = @out_file_bytes[0..|bytes|::min_u64(out_file_buffer.length, out_file_bytes.length)];
-        let parent_dir_ok: bool = match blocks? |fs_helpers|::ensure_parent_directory(out_file_slice) {
+        let parent_dir_ok: bool8 = match blocks? |fs_helpers|::ensure_parent_directory(out_file_slice) {
             |fs_helpers|::WriteOutcome::Ok -> true,
             |fs_helpers|::WriteOutcome::InvalidPath -> false,
             |fs_helpers|::WriteOutcome::Failed -> false

@@ -36,13 +36,13 @@ public data CoreDeploymentOutcome {
 }
 
 data CatalogLineOutcome {
-    ok: bool;
+    ok: bool8;
     next_offset: u64;
     catalog: |byte_buffer|::ByteBuffer;
 }
 
 data EntrySpan [copy] {
-    ok: bool;
+    ok: bool8;
     kind: u8;
     executable: u8;
     path_start: u64;
@@ -65,7 +65,7 @@ public machine library_tree_close(
 machine sha256_bytes32(
     input_bytes: @[u8],
     out_digest: @mutable [u8; 32]
-) -> bool
+) -> bool8
     reaches none {
     mutable hex_buffer: [u8; 64];
     transition |stamp|::compute_sha256_hex(input_bytes, @mutable hex_buffer) {
@@ -91,7 +91,7 @@ machine sha256_bytes32(
         hex_slice: @[u8],
         out_digest: @mutable [u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires hex_slice.length == 64u64 && byte_index <= 32u64
         terminates by 32u64 - byte_index
         reaches none {
@@ -186,7 +186,7 @@ machine write_record_at(
     records: @mutable [u8],
     index: u64,
     span: EntrySpan
-) -> bool
+) -> bool8
     reaches none {
     let offset: u64 = index *| 40u64;
     let off1: u64 = offset +| 1u64;
@@ -292,7 +292,7 @@ machine append_entry(
 machine has_entry_path(
     tree: @LibraryTree,
     target_path: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     let rec_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@tree.records_buffer.run);
     let paths_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@tree.paths_buffer.run);
@@ -308,7 +308,7 @@ machine has_entry_path(
         index: u64,
         count: u64,
         target_path: @[u8]
-    ) -> bool
+    ) -> bool8
         requires index <= count
         terminates by count - index
         reaches none {
@@ -316,7 +316,7 @@ machine has_entry_path(
             false -> false,
             true -> {
                 let span: EntrySpan = read_record(rec_slice, index);
-                let matched: bool = span.ok && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start
+                let matched: bool8 = span.ok && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start
                     && |byte_buffer|::bytes_equal(@paths_slice[span.path_start..(span.path_start + span.path_len)], target_path);
                 match matched {
                     true -> true,
@@ -338,7 +338,7 @@ machine sort_library_tree(
     let rec_len: u64 = records_buffer.length;
     let paths_len: u64 = paths_buffer.length;
     mutable updated_records: |byte_buffer|::ByteBuffer = move records_buffer;
-    let sorted_ok: bool = insertion_sort_outer(@mutable updated_records, rec_len, @paths_buffer, paths_len, 1u64, count);
+    let sorted_ok: bool8 = insertion_sort_outer(@mutable updated_records, rec_len, @paths_buffer, paths_len, 1u64, count);
     match sorted_ok {
         false -> {
             |byte_buffer|::buffer_close(move paths_buffer);
@@ -362,7 +362,7 @@ machine sort_library_tree(
         inner_index: u64,
         out_left: @mutable [EntrySpan; 1],
         out_right: @mutable [EntrySpan; 1]
-    ) -> bool
+    ) -> bool8
         requires inner_index > 0u64
         reaches none {
         let rec_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@records_buffer.run);
@@ -401,7 +401,7 @@ machine sort_library_tree(
         inner_index: u64,
         left: EntrySpan,
         right: EntrySpan
-    ) -> bool
+    ) -> bool8
         requires inner_index > 0u64
         reaches none {
         let rec_mut: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |byte_buffer|::Placement, u8>(@mutable records_buffer.run);
@@ -422,7 +422,7 @@ machine sort_library_tree(
         paths_len: u64,
         outer_index: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         terminates by count -| outer_index
         reaches none {
         transition outer_index < count {
@@ -441,7 +441,7 @@ machine sort_library_tree(
         paths_buffer: @|byte_buffer|::ByteBuffer,
         paths_len: u64,
         inner_index: u64
-    ) -> bool
+    ) -> bool8
         terminates by inner_index
         reaches none {
         transition inner_index == 0u64 {
@@ -489,7 +489,7 @@ machine sort_library_tree(
 }
 
 data DirQueueState [linear] {
-    ok: bool;
+    ok: bool8;
     tree: LibraryTree;
     pending_dirs: |byte_buffer|::ByteBuffer;
 }
@@ -553,7 +553,7 @@ machine walk_directory_into_tree(
         crashes? Trap
         crashes? Abort {
         let queue_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@pending_dirs.run);
-        let bounds_ok: bool = pending_dirs.length >= 4u64 && cursor <= pending_dirs.length - 4u64 && pending_dirs.length <= queue_slice.length;
+        let bounds_ok: bool8 = pending_dirs.length >= 4u64 && cursor <= pending_dirs.length - 4u64 && pending_dirs.length <= queue_slice.length;
         transition bounds_ok {
             false -> {
                 |byte_buffer|::buffer_close(move pending_dirs);
@@ -931,7 +931,7 @@ machine walk_directory_into_tree(
 machine compute_tree_identity(
     tree: @LibraryTree,
     out_digest: @mutable [u8; 32]
-) -> bool
+) -> bool8
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
@@ -947,7 +947,7 @@ machine compute_tree_identity(
             mutable count_bytes: [u8; 8];
             write_u64_le(@mutable count_bytes[..], count);
             |blake3_hash|::update_slice(@mutable hasher, @count_bytes[..]);
-            let walked: bool = feed_entries(
+            let walked: bool8 = feed_entries(
                 @mutable hasher,
                 @rec_raw[0..tree.records_buffer.length],
                 @paths_raw[0..tree.paths_buffer.length],
@@ -1010,7 +1010,7 @@ machine compute_tree_identity(
         data_slice: @[u8],
         index: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         requires index <= count
         terminates by count - index
         reaches none {
@@ -1018,7 +1018,7 @@ machine compute_tree_identity(
             false -> true,
             true -> {
                 let span: EntrySpan = read_record(rec_slice, index);
-                let bounds_ok: bool = span.ok && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start
+                let bounds_ok: bool8 = span.ok && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start
                     && span.data_start <= data_slice.length && span.data_len <= data_slice.length - span.data_start;
                 match bounds_ok {
                     false -> false,
@@ -1056,7 +1056,7 @@ machine compute_tree_identity(
 machine compute_snapshot_identity(
     tree: @LibraryTree,
     out_digest: @mutable [u8; 32]
-) -> bool
+) -> bool8
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
@@ -1085,7 +1085,7 @@ machine compute_snapshot_identity(
                         },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as stream_buffer } -> {
                             let stream_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@stream_buffer.run);
-                            let hashed: bool = match stream_buffer.length <= stream_raw.length {
+                            let hashed: bool8 = match stream_buffer.length <= stream_raw.length {
                                 false -> false,
                                 true -> sha256_bytes32(@stream_raw[0..stream_buffer.length], out_digest)
                             };
@@ -1140,7 +1140,7 @@ machine compute_snapshot_identity(
             false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
             true -> {
                 let span: EntrySpan = read_record(rec_slice, index);
-                let bounds_ok: bool = span.ok && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start
+                let bounds_ok: bool8 = span.ok && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start
                     && span.data_start <= data_slice.length && span.data_len <= data_slice.length - span.data_start && span.path_len <= 4294967295u64;
                 match bounds_ok {
                     false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
@@ -1232,7 +1232,7 @@ machine append_ocreq_snapshot(
             false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
             true -> {
                 let span: EntrySpan = read_record(rec_slice, index);
-                let bounds_ok: bool = span.ok && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start
+                let bounds_ok: bool8 = span.ok && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start
                     && span.data_start <= data_slice.length && span.data_len <= data_slice.length - span.data_start;
                 match bounds_ok {
                     false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
@@ -1274,7 +1274,7 @@ machine append_ocreq_snapshot(
 machine project_prefixed_tree(
     library: @LibraryTree,
     dir_prefix: @[u8],
-    only_omg_no_exec: bool
+    only_omg_no_exec: bool8
 ) -> LibraryTreeOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -1340,7 +1340,7 @@ machine project_prefixed_tree(
         paths_slice: @[u8],
         data_slice: @[u8],
         dir_prefix: @[u8],
-        only_omg_no_exec: bool,
+        only_omg_no_exec: bool8,
         index: u64,
         count: u64,
         tree: LibraryTree
@@ -1354,7 +1354,7 @@ machine project_prefixed_tree(
             false -> LibraryTreeOutcome::Ok { tree: move tree },
             true -> {
                 let span: EntrySpan = read_record(rec_slice, index);
-                let bounds_ok: bool = span.ok && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start
+                let bounds_ok: bool8 = span.ok && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start
                     && span.data_start <= data_slice.length && span.data_len <= data_slice.length - span.data_start;
                 match bounds_ok {
                     false -> {
@@ -1364,8 +1364,8 @@ machine project_prefixed_tree(
                     true -> {
                         let path_bytes: @[u8] = @paths_slice[span.path_start..(span.path_start + span.path_len)];
                         let content_bytes: @[u8] = @data_slice[span.data_start..(span.data_start + span.data_len)];
-                        let under_prefix: bool = path_bytes.length > dir_prefix.length && |byte_buffer|::bytes_starts_with(path_bytes, dir_prefix);
-                        let matched: bool = under_prefix && (!only_omg_no_exec || (span.kind == KIND_FILE && |byte_buffer|::bytes_ends_with(path_bytes, ".omg")));
+                        let under_prefix: bool8 = path_bytes.length > dir_prefix.length && |byte_buffer|::bytes_starts_with(path_bytes, dir_prefix);
+                        let matched: bool8 = under_prefix && (!only_omg_no_exec || (span.kind == KIND_FILE && |byte_buffer|::bytes_ends_with(path_bytes, ".omg")));
                         match matched {
                             false -> populate(rec_slice, paths_slice, data_slice, dir_prefix, only_omg_no_exec, index + 1u64, count, move tree),
                             true -> {
@@ -1411,7 +1411,7 @@ machine find_entry_bytes(
     target_path: @[u8],
     out_start: @mutable [u64; 1],
     out_len: @mutable [u64; 1]
-) -> bool
+) -> bool8
     reaches none {
     let rec_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@tree.records_buffer.run);
     let paths_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@tree.paths_buffer.run);
@@ -1429,7 +1429,7 @@ machine find_entry_bytes(
         out_len: @mutable [u64; 1],
         index: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         requires index <= count
         terminates by count - index
         reaches none {
@@ -1437,7 +1437,7 @@ machine find_entry_bytes(
             false -> false,
             true -> {
                 let span: EntrySpan = read_record(rec_slice, index);
-                let matched: bool = span.ok && span.kind == KIND_FILE && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start
+                let matched: bool8 = span.ok && span.kind == KIND_FILE && span.path_start <= paths_slice.length && span.path_len <= paths_slice.length - span.path_start
                     && |byte_buffer|::bytes_equal(@paths_slice[span.path_start..(span.path_start + span.path_len)], target_path);
                 match matched {
                     true -> {
@@ -1535,12 +1535,12 @@ public machine build_core_deployment(
                 let core_data_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@core_tree.data_buffer.run);
                 mutable def_start: [u64; 1] = [0u64];
                 mutable def_len: [u64; 1] = [0u64];
-                let has_default: bool = find_entry_bytes(@core_tree, "defaults/build.omg", @mutable def_start, @mutable def_len);
-                let has_local_build: bool = has_entry_path(@core_tree, "build.omg");
+                let has_default: bool8 = find_entry_bytes(@core_tree, "defaults/build.omg", @mutable def_start, @mutable def_len);
+                let has_local_build: bool8 = has_entry_path(@core_tree, "build.omg");
                 mutable core_id: [u8; 32];
                 mutable library_id: [u8; 32];
                 mutable default_id: [u8; 32];
-                let valid_core: bool = has_default && !has_local_build && def_start[0] <= core_data_raw.length && def_len[0] <= core_data_raw.length - def_start[0]
+                let valid_core: bool8 = has_default && !has_local_build && def_start[0] <= core_data_raw.length && def_len[0] <= core_data_raw.length - def_start[0]
                     && compute_snapshot_identity(@core_tree, @mutable core_id) && compute_tree_identity(library, @mutable library_id) && sha256_bytes32(
                     @core_data_raw[def_start[0]..(def_start[0] + def_len[0])],
                     @mutable default_id
@@ -1662,7 +1662,7 @@ public machine build_core_deployment(
         let lib_data_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@library.data_buffer.run);
         mutable tsv_start: [u64; 1] = [0u64];
         mutable tsv_len: [u64; 1] = [0u64];
-        let found_tsv: bool = find_entry_bytes(library, "packages.tsv", @mutable tsv_start, @mutable tsv_len);
+        let found_tsv: bool8 = find_entry_bytes(library, "packages.tsv", @mutable tsv_start, @mutable tsv_len);
         transition found_tsv && tsv_start[0] <= lib_data_raw.length && tsv_len[0] <= lib_data_raw.length - tsv_start[0] {
             false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_or_trap() },
             true ->
@@ -1723,7 +1723,7 @@ public machine build_core_deployment(
                 match |byte_buffer|::bytes_find_from(line, "\t", 0u64) {
                     |byte_buffer|::FindOutcome::Missing -> CatalogLineOutcome { ok: false, next_offset: limit, catalog: move catalog },
                     |byte_buffer|::FindOutcome::Found { offset as tab_pos } -> {
-                        let tab_ok: bool = tab_pos > 0u64 && tab_pos < line.length -| 1u64 && tab_pos <= line_limit - offset;
+                        let tab_ok: bool8 = tab_pos > 0u64 && tab_pos < line.length -| 1u64 && tab_pos <= line_limit - offset;
                         let pkg_end: u64 = offset +| tab_pos;
                         let rel_start: u64 = pkg_end +| 1u64;
                         match tab_ok && offset <= pkg_end && pkg_end <= line_limit && rel_start <= line_limit && line_limit <= lib_data_raw.length
@@ -1901,7 +1901,7 @@ public machine build_core_deployment(
         crashes? Trap
         crashes? Abort {
         mutable tree_digest: [u8; 32];
-        let has_tree: bool = compute_tree_identity(member_tree, @mutable tree_digest);
+        let has_tree: bool8 = compute_tree_identity(member_tree, @mutable tree_digest);
         let build_mode: u32 = match has_entry_path(member_tree, "build.omg") {
             true -> 1u32,
             false -> 2u32

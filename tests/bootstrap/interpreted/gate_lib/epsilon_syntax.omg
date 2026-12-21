@@ -386,7 +386,7 @@ public machine append_epsilon_syntax_controls(
         body: @[u8],
         reason: u8,
         anchor: @[u8],
-        search_body_only: bool
+        search_body_only: bool8
     ) -> |vectors|::ObservationListStepOutcome
         requires closure_digest.length == 32u64
         reaches |vm|::OsPageMemory

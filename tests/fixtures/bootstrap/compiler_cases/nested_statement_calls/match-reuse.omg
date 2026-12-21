@@ -1,4 +1,4 @@
-machine choose(flag: bool) -> u8 {
+machine choose(flag: bool8) -> u8 {
     let result: u8 = match flag {
         true -> { let n: u8 = 42; n },
         _ -> { let n: u8 = 7; n }

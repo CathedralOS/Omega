@@ -1,5 +1,5 @@
 
-machine walk_bad(entries: @[u64], entry_count: u64, cursor_index: u64) -> bool
+machine walk_bad(entries: @[u64], entry_count: u64, cursor_index: u64) -> bool8
     requires entry_count >= 1u64 && entry_count <= entries.length
     requires cursor_index <= entry_count - 1u64
     terminates by entry_count - cursor_index

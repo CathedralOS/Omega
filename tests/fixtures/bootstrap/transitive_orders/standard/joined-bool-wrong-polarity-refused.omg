@@ -1,6 +1,6 @@
 machine main() -> u8 { 42u8 }
 machine bad(ids: @[u32], id: u32) -> u32 {
-    let hit: bool = match id > 0u32 {
+    let hit: bool8 = match id > 0u32 {
         true -> {
             let p: u64 = (id - 1u32) as u64;
             p < ids.length

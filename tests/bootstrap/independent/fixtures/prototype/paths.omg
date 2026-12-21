@@ -1,7 +1,7 @@
 machine same_path(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length == right.length {
         true -> scan(left, right, 0),
         _ -> false
@@ -11,7 +11,7 @@ machine same_path(
         left: @[u8],
         right: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= left.length, left.length == right.length
         terminates by left.length - index
     {
@@ -29,7 +29,7 @@ machine same_path(
 
 machine relative_path_valid(
     path: @[u8]
-) -> bool {
+) -> bool8 {
     transition {
         _ -> scan(path, 0, 0)
     }
@@ -38,7 +38,7 @@ machine relative_path_valid(
         path: @[u8],
         start: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires start <= index && index <= path.length
         terminates by path.length - index
     {
@@ -62,7 +62,7 @@ machine relative_path_valid(
 
     machine component(
         part: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         part.length > 0 && !same_path(part, ".") && !same_path(part, "..")
     }
 }

@@ -1,5 +1,5 @@
 
-data Node [copy] { valid: bool; has_origin: bool; origin_index: u32; value: u8; }
+data Node [copy] { valid: bool8; has_origin: bool8; origin_index: u32; value: u8; }
 
 machine checked_add_u32(left: u32, right: u32) -> u32 reaches none {
     let max_u32: u32 = 4294967295u32;

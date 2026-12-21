@@ -8,7 +8,7 @@ machine sum_entries(state: @State, entries: @[u64], count: u64) -> u64
         false -> 0u64
     }
 }
-machine run_check(state: @mutable State, entries: @mutable [u64], flag: bool) -> u64 {
+machine run_check(state: @mutable State, entries: @mutable [u64], flag: bool8) -> u64 {
     mutable local_n: u64 = state.count;
     transition state.count > entries.length || local_n > entries.length {
         true -> 0u64,

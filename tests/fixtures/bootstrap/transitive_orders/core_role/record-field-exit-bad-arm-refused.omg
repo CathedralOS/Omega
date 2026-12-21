@@ -1,5 +1,5 @@
 data Pair [copy] { a: u64; b: u64; }
-machine bad(limit: u64, flag: bool) -> Pair
+machine bad(limit: u64, flag: bool8) -> Pair
     requires limit < 100u64
     ensures result.a <= limit
 {

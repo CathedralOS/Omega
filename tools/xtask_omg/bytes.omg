@@ -98,7 +98,7 @@ public machine copy_bytes<'destination, 'source>(
 public machine slice_equal(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition left.length == right.length {
         false -> false,
@@ -110,7 +110,7 @@ public machine slice_equal(
         right: @[u8],
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && remaining <= left.length && index == left.length - remaining
         reaches none
         terminates by remaining {
@@ -168,7 +168,7 @@ public machine slice_compare_lex(
 public machine starts_with(
     haystack: @[u8],
     prefix: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition haystack.length >= prefix.length {
         false -> false,
@@ -179,7 +179,7 @@ public machine starts_with(
 public machine ends_with(
     haystack: @[u8],
     suffix: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition haystack.length >= suffix.length {
         false -> false,
@@ -292,7 +292,7 @@ public machine find_subslice_from(
 
 public machine is_ascii_whitespace(
     byte: u8
-) -> bool
+) -> bool8
     reaches none {
     byte == 32 || byte == 9 || byte == 10 || byte == 13 || byte == 11 || byte == 12
 }
@@ -385,7 +385,7 @@ public machine trim_end_cr<'a>(
 
 public machine is_ascii_digit(
     byte: u8
-) -> bool
+) -> bool8
     reaches none
     ensures result == (byte >= 48 && byte <= 57) {
     byte >= 48 && byte <= 57
@@ -425,14 +425,14 @@ public machine parse_hex_byte(
 
 public machine is_lowercase_hex_byte(
     byte: u8
-) -> bool
+) -> bool8
     reaches none {
     (byte >= 48 && byte <= 57) || (byte >= 97 && byte <= 102)
 }
 
 public machine is_lowercase_hex_slice(
     bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     step(bytes, 0, bytes.length)
 
@@ -440,7 +440,7 @@ public machine is_lowercase_hex_slice(
         bytes: @[u8],
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= bytes.length && index == bytes.length - remaining
         reaches none
         terminates by remaining {
@@ -480,7 +480,7 @@ public machine parse_u64_decimal(
                     false -> U64ParseOutcome::Invalid,
                     true -> {
                         let digit: u64 = (byte - 48) as u64;
-                        let fits: bool = accumulator < 1844674407370955161u64 || (accumulator == 1844674407370955161u64 && digit <= 5u64);
+                        let fits: bool8 = accumulator < 1844674407370955161u64 || (accumulator == 1844674407370955161u64 && digit <= 5u64);
                         match fits {
                             false -> U64ParseOutcome::Invalid,
                             true -> step(bytes, index + 1, remaining - 1, (accumulator * 10u64) + digit)
@@ -1123,7 +1123,7 @@ public machine buffer_append_i64(
 
 public machine is_path_separator(
     byte: u8
-) -> bool
+) -> bool8
     reaches none {
     byte == 47 || byte == 92
 }
@@ -1206,7 +1206,7 @@ public machine path_join_to_buffer<'base, 'child>(
     buffer: DynamicBytes,
     base: @'base [u8],
     child: @'child [u8],
-    use_backslash: bool
+    use_backslash: bool8
 ) -> BufferAppendOutcome
     crashes? Trap
     crashes? Abort
@@ -1227,7 +1227,7 @@ public machine path_join_to_buffer<'base, 'child>(
             },
         false -> child
     };
-    let normalize_verbatim_slashes: bool = use_backslash && starts_with(trimmed_base, "\\\\?\\");
+    let normalize_verbatim_slashes: bool8 = use_backslash && starts_with(trimmed_base, "\\\\?\\");
     transition trimmed_base.length == 0 {
         true -> buffer_append_bytes(move buffer, child),
         false ->
@@ -1253,7 +1253,7 @@ public machine path_join_to_buffer<'base, 'child>(
     machine append_path_segment<'seg>(
         target_buffer: DynamicBytes,
         segment: @'seg [u8],
-        use_backslash: bool
+        use_backslash: bool8
     ) -> BufferAppendOutcome
         crashes? Trap
         crashes? Abort
@@ -1429,7 +1429,7 @@ public machine ascii_to_lower(
 public machine starts_with_ignore_ascii_case(
     bytes: @[u8],
     prefix: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition bytes.length >= prefix.length {
         false -> false,
@@ -1441,7 +1441,7 @@ public machine starts_with_ignore_ascii_case(
         prefix: @[u8],
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= prefix.length && index == prefix.length - remaining && prefix.length <= bytes.length
         reaches none
         terminates by remaining {
@@ -1459,7 +1459,7 @@ public machine starts_with_ignore_ascii_case(
 public machine equals_ignore_ascii_case(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition left.length == right.length {
         false -> false,
@@ -1470,7 +1470,7 @@ public machine equals_ignore_ascii_case(
 public machine slice_contains(
     haystack: @[u8],
     needle: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition needle.length == 0u64 {
         true -> true,
@@ -1527,7 +1527,7 @@ public machine parse_i64_decimal(
 
     machine parse_signed(
         digits: @[u8],
-        negative: bool
+        negative: bool8
     ) -> I64ParseOutcome
         reaches none {
         transition digits.length == 0u64 {
@@ -1559,7 +1559,7 @@ public machine parse_i64_decimal(
 
 public machine buffer_append_bool(
     buffer: DynamicBytes,
-    value: bool
+    value: bool8
 ) -> BufferAppendOutcome
     crashes? Trap
     crashes? Abort

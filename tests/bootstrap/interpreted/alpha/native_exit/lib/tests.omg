@@ -6,7 +6,7 @@ public trait NativeExitTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     reaches none

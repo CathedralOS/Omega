@@ -11,7 +11,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 // observation/reach checkers, and `test_group_join` full span verification
 // (`reaches` only `OsPageMemory`).
 public data WirePacketLayout [copy] {
-    valid: bool;
+    valid: bool8;
     purpose: u32;
     version: u32;
     package_count: u64;
@@ -31,7 +31,7 @@ public data WirePacketLayout [copy] {
 }
 
 public data ScopedProjectionOutcome [linear] {
-    valid: bool;
+    valid: bool8;
     projected_packet: |buffer_lib|::ByteBuffer;
     scoped_unit_spans: |buffer_lib|::ByteBuffer;
     scoped_paths_nul: |buffer_lib|::ByteBuffer;
@@ -39,7 +39,7 @@ public data ScopedProjectionOutcome [linear] {
 }
 
 public data PreparingRootOutcome [copy] {
-    valid: bool;
+    valid: bool8;
     successor_start: u64;
     successor_end: u64;
     registration_count: u64;
@@ -49,24 +49,24 @@ public data PreparingRootOutcome [copy] {
 }
 
 public data VerificationBufferOutcome [linear] {
-    valid: bool;
+    valid: bool8;
     output_buffer: |buffer_lib|::ByteBuffer;
     error_message: |buffer_lib|::ByteBuffer;
 }
 
 public data JsonU64Outcome [copy] {
-    valid: bool;
+    valid: bool8;
     value: u64;
 }
 
 public data SpanWindow [copy] {
-    valid: bool;
+    valid: bool8;
     start_offset: u64;
     end_offset: u64;
 }
 
 data ServiceDeclarationResult [copy] {
-    valid: bool;
+    valid: bool8;
     unit_index: u64;
     byte_in_file: u64;
     name_start: u64;
@@ -74,7 +74,7 @@ data ServiceDeclarationResult [copy] {
 }
 
 data OwnerRegsResult [linear] {
-    ok: bool;
+    ok: bool8;
     next_cursor: u64;
     seen_reach_edges: |buffer_lib|::ByteBuffer;
     observed_edges_buffer: |buffer_lib|::ByteBuffer;
@@ -82,17 +82,17 @@ data OwnerRegsResult [linear] {
 }
 
 data RegServicesResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_cursor: u64;
 }
 
 data FoldMaskOutcome [copy] {
-    valid: bool;
+    valid: bool8;
     mask: u32;
 }
 
 data OwnerGroupsOutcome [linear] {
-    valid: bool;
+    valid: bool8;
     buffer: |buffer_lib|::ByteBuffer;
 }
 
@@ -195,9 +195,9 @@ public machine parse_wire_packet(
             let entry_start: u32 = |buffer_lib|::read_u32_le(packet, 24u64);
             let entry_end: u32 = |buffer_lib|::read_u32_le(packet, 28u64);
             let arena_length: u64 = |buffer_lib|::read_u32_le(packet, 32u64) as u64;
-            let valid_purpose: bool = purpose <= |wire_v2|::PURPOSE_DEPLOYMENTS;
-            let valid_version: bool = version == 1u32 || version == 2u32;
-            let within_caps: bool = package_count <= |wire_v2|::MAX_PACKAGES && edge_count <= |wire_v2|::MAX_EDGES && unit_count <= |wire_v2|::MAX_TOTAL_UNITS;
+            let valid_purpose: bool8 = purpose <= |wire_v2|::PURPOSE_DEPLOYMENTS;
+            let valid_version: bool8 = version == 1u32 || version == 2u32;
+            let within_caps: bool8 = package_count <= |wire_v2|::MAX_PACKAGES && edge_count <= |wire_v2|::MAX_EDGES && unit_count <= |wire_v2|::MAX_TOTAL_UNITS;
             transition valid_purpose && valid_version && within_caps {
                 false -> invalid_layout(),
                 true ->
@@ -311,8 +311,8 @@ public machine parse_wire_packet(
         let build_source_offset: u64 = build_entry_offset +| build_entry_bytes;
         let arena_offset: u64 = build_source_offset +| build_source_bytes;
         let expected_length: u64 = arena_offset +| arena_length;
-        let entry_ok: bool = (entry_unit as u64) < unit_count && (entry_start as u64) <= (entry_end as u64) && (entry_end as u64) <= arena_length;
-        let bounds_ok: bool = header_bytes <= package_offset && package_offset <= edge_offset && edge_offset <= unit_offset && unit_offset <= build_entry_offset
+        let entry_ok: bool8 = (entry_unit as u64) < unit_count && (entry_start as u64) <= (entry_end as u64) && (entry_end as u64) <= arena_length;
+        let bounds_ok: bool8 = header_bytes <= package_offset && package_offset <= edge_offset && edge_offset <= unit_offset && unit_offset <= build_entry_offset
             && build_entry_offset <= build_source_offset && build_source_offset <= arena_offset && arena_offset <= expected_length && expected_length == packet_length;
         transition bounds_ok && entry_ok {
             false -> invalid_layout(),
@@ -444,7 +444,7 @@ machine unit_matches_repo_path(
     package_root: @[u8],
     unit_rel_path: @[u8],
     expected_repo_path: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition package_root.length == 0u64 {
         true -> |buffer_lib|::bytes_equal(unit_rel_path, expected_repo_path),
@@ -489,7 +489,7 @@ machine append_unit_repo_path(
 public machine verify_hosted_scope_with_roots(
     packet_bytes: @[u8],
     roots_nul: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     let layout: WirePacketLayout = parse_wire_packet(packet_bytes);
     let root_count: u64 = count_nul_entries(roots_nul);
@@ -503,7 +503,7 @@ public machine verify_hosted_scope_with_roots(
         layout: WirePacketLayout,
         roots_nul: @[u8],
         scope_index: u64
-    ) -> bool
+    ) -> bool8
         requires layout.arena_offset <= packet_bytes.length
         requires layout.arena_length <= packet_bytes.length - layout.arena_offset
         requires scope_index <= |stage_checks|::HOSTED_SCOPE_COUNT
@@ -527,7 +527,7 @@ public machine verify_hosted_scope_with_roots(
         roots_nul: @[u8],
         target_path: @[u8],
         unit_index: u64
-    ) -> bool
+    ) -> bool8
         requires layout.arena_offset <= packet_bytes.length
         requires layout.arena_length <= packet_bytes.length - layout.arena_offset
         requires unit_index <= layout.unit_count
@@ -561,7 +561,7 @@ public machine verify_hosted_scope_with_roots(
 public machine verify_sha256_hex(
     bytes: @[u8],
     expected_hex: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition expected_hex.length == 64u64 {
         false -> false,
@@ -726,7 +726,7 @@ machine skip_json_ws(
         true -> cursor,
         false -> {
             let byte_value: u8 = bytes[cursor];
-            let is_ws: bool = byte_value == 32u8 || byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8;
+            let is_ws: bool8 = byte_value == 32u8 || byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8;
             match is_ws {
                 true -> skip_json_ws(bytes, cursor + 1u64),
                 false -> cursor
@@ -814,7 +814,7 @@ public machine extract_json_u64_field(
         bytes: @[u8],
         cursor: u64,
         accumulated: u64,
-        saw_digit: bool
+        saw_digit: bool8
     ) -> JsonU64Outcome
         requires cursor <= bytes.length
         reaches none
@@ -842,7 +842,7 @@ public machine extract_json_u64_field(
 public machine verify_preparing_root_bytes_full(
     observation_bytes: @[u8],
     build_source: @[u8],
-    expected_zero_registrations: bool
+    expected_zero_registrations: bool8
 ) -> PreparingRootOutcome
     reaches none {
     let invalid_outcome: PreparingRootOutcome = PreparingRootOutcome {
@@ -999,7 +999,7 @@ public machine verify_successor_imports_against_plan(
                 let row_offset: u64 = layout.package_offset +| (package_index *| |wire_v2|::PACKAGE_ROW_BYTES);
                 let name_span: SpanWindow = read_packet_arena_span(packet_bytes, layout, row_offset, 0u64, 4u64);
                 let role: u32 = |stage_checks|::read_u32_le_safe(packet_bytes, row_offset +| 8u64);
-                let is_match: bool = role == |wire_v2|::ROLE_BUNDLED && span_bytes_equal(packet_bytes, name_span, target_name);
+                let is_match: bool8 = role == |wire_v2|::ROLE_BUNDLED && span_bytes_equal(packet_bytes, name_span, target_name);
                 match is_match && package_index <= 0x7FFFFFFFFFFFFFFFu64 {
                     true -> package_index as i64,
                     false -> find_bundled_package_index(packet_bytes, layout, target_name, package_index + 1u64)
@@ -1060,7 +1060,7 @@ public machine verify_successor_imports_against_plan(
                         let reg_hi: u64 = |stage_checks|::read_u32_le_safe(observation_bytes, cursor + 4u64) as u64;
                         let path_lo: u64 = |stage_checks|::read_u32_le_safe(observation_bytes, cursor + 8u64) as u64;
                         let path_hi: u64 = |stage_checks|::read_u32_le_safe(observation_bytes, cursor + 12u64) as u64;
-                        let is_system_reg: bool = reg_lo < reg_hi && slice_bytes_equal(successor_bytes, reg_lo, reg_hi, expected_registration);
+                        let is_system_reg: bool8 = reg_lo < reg_hi && slice_bytes_equal(successor_bytes, reg_lo, reg_hi, expected_registration);
                         transition is_system_reg {
                             false ->
                                 scan_import_records(
@@ -1169,8 +1169,8 @@ public machine verify_successor_imports_against_plan(
                 let row_offset: u64 = layout.unit_offset +| (unit_index *| |wire_v2|::UNIT_ROW_BYTES);
                 let owner: u64 = |stage_checks|::read_u32_le_safe(packet_bytes, row_offset) as u64;
                 let path_span: SpanWindow = read_packet_arena_span(packet_bytes, layout, row_offset, 12u64, 16u64);
-                let same_owner_rel: bool = owner == system_pkg_index && span_bytes_equal(packet_bytes, path_span, relative_path);
-                let same_full_repo: bool = path_span.valid && path_span.start_offset <= path_span.end_offset && path_span.end_offset <= packet_bytes.length
+                let same_owner_rel: bool8 = owner == system_pkg_index && span_bytes_equal(packet_bytes, path_span, relative_path);
+                let same_full_repo: bool8 = path_span.valid && path_span.start_offset <= path_span.end_offset && path_span.end_offset <= packet_bytes.length
                     && unit_matches_repo_path(system_root, relative_path, @packet_bytes[path_span.start_offset..path_span.end_offset]);
                 match same_owner_rel || same_full_repo {
                     true -> read_packet_arena_span(packet_bytes, layout, row_offset, 4u64, 8u64),
@@ -1185,7 +1185,7 @@ public machine verify_successor_imports_against_plan(
         expected_registration: @[u8],
         relative_path: @[u8],
         unit_hex: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
@@ -1197,7 +1197,7 @@ public machine verify_successor_imports_against_plan(
                 false
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as row_buffer } -> {
-                let found: bool = tsv_contains_exact_line_buffer(frozen_plan, @row_buffer);
+                let found: bool8 = tsv_contains_exact_line_buffer(frozen_plan, @row_buffer);
                 |buffer_lib|::buffer_close(move row_buffer);
                 found
             }
@@ -1277,7 +1277,7 @@ public machine verify_successor_imports_against_plan(
 public machine tsv_contains_exact_line(
     tsv_bytes: @[u8],
     needle_line: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     scan_lines(tsv_bytes, needle_line, 0u64)
 
@@ -1285,7 +1285,7 @@ public machine tsv_contains_exact_line(
         tsv_bytes: @[u8],
         needle_line: @[u8],
         line_start: u64
-    ) -> bool
+    ) -> bool8
         requires line_start <= tsv_bytes.length
         reaches none
         terminates by tsv_bytes.length - line_start {
@@ -1297,7 +1297,7 @@ public machine tsv_contains_exact_line(
                     true -> line_end - 1u64,
                     false -> line_end
                 };
-                let matched_here: bool = line_start <= clean_end && clean_end <= tsv_bytes.length && |buffer_lib|::bytes_equal(
+                let matched_here: bool8 = line_start <= clean_end && clean_end <= tsv_bytes.length && |buffer_lib|::bytes_equal(
                     @tsv_bytes[line_start..clean_end],
                     needle_line
                 );
@@ -1340,7 +1340,7 @@ public machine tsv_contains_exact_line(
 machine tsv_contains_exact_line_buffer(
     tsv_bytes: @[u8],
     needle_buffer: @|buffer_lib|::ByteBuffer
-) -> bool
+) -> bool8
     reaches none {
     let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@needle_buffer.run);
     let needle_len: u64 = needle_buffer.length;
@@ -1362,7 +1362,7 @@ public machine posix_relpath(
     let start_tail: u64 = advance_segments(start_path, 0u64, common_segments);
     let target_tail: u64 = advance_segments(target_path, 0u64, common_segments);
     let up_count: u64 = count_non_empty_segments(start_path, start_tail, 0u64);
-    let has_target_tail: bool = target_tail < target_path.length;
+    let has_target_tail: bool8 = target_tail < target_path.length;
     transition up_count == 0u64 && !has_target_tail {
         true -> |buffer_lib|::buffer_push_byte(move output, 46u8),
         false -> emit_relpath_parts(move output, up_count, target_path, target_tail, true)
@@ -1478,7 +1478,7 @@ public machine posix_relpath(
         remaining_ups: u64,
         target_path: @[u8],
         target_cursor: u64,
-        is_first: bool
+        is_first: bool8
     ) -> |buffer_lib|::BufferGrowOutcome
         requires target_cursor <= target_path.length
         reaches |virtual_memory|::OsPageMemory
@@ -1505,7 +1505,7 @@ public machine posix_relpath(
         destination: |buffer_lib|::ByteBuffer,
         target_path: @[u8],
         target_cursor: u64,
-        is_first: bool
+        is_first: bool8
     ) -> |buffer_lib|::BufferGrowOutcome
         requires target_cursor <= target_path.length
         reaches |virtual_memory|::OsPageMemory
@@ -1720,7 +1720,7 @@ public machine project_scoped_packet(
         unit_index: u64,
         selected_count: u64,
         entry_unit_out: u32,
-        found_entry: bool,
+        found_entry: bool8,
         found_scope_mask: u32,
         scoped_paths_nul: |buffer_lib|::ByteBuffer
     ) -> ScopedProjectionOutcome
@@ -1779,7 +1779,7 @@ public machine project_scoped_packet(
                                     },
                                     false -> {
                                         let unit_body: @[u8] = @packet_bytes[data_span.start_offset..data_span.end_offset];
-                                        let plan_match_ok: bool = check_optional_plan_unit(
+                                        let plan_match_ok: bool8 = check_optional_plan_unit(
                                             packet_bytes,
                                             layout,
                                             owner,
@@ -1814,7 +1814,7 @@ public machine project_scoped_packet(
                                                                 fail_projection("failed adding scoped unit to projected packet")
                                                             },
                                                             |wire_v2|::EncoderStepResult::Ok { encoder as next_encoder } -> {
-                                                                let is_entry: bool = unit_index == (layout.entry_unit as u64);
+                                                                let is_entry: bool8 = unit_index == (layout.entry_unit as u64);
                                                                 let next_entry_unit: u32 = match is_entry && selected_count <= 0xFFFFFFFFu64 {
                                                                     true -> selected_count as u32,
                                                                     false -> entry_unit_out
@@ -1906,7 +1906,7 @@ public machine project_scoped_packet(
         full_path_buffer: @|buffer_lib|::ByteBuffer,
         unit_body: @[u8],
         frozen_plan: @[u8]
-    ) -> bool
+    ) -> bool8
         requires layout.arena_offset <= packet_bytes.length
         requires layout.arena_length <= packet_bytes.length - layout.arena_offset
         reaches |virtual_memory|::OsPageMemory
@@ -1948,7 +1948,7 @@ public machine project_scoped_packet(
         full_path_buffer: @|buffer_lib|::ByteBuffer,
         unit_body: @[u8],
         frozen_plan: @[u8]
-    ) -> bool
+    ) -> bool8
         requires layout.arena_offset <= packet_bytes.length
         requires layout.arena_length <= packet_bytes.length - layout.arena_offset
         reaches |virtual_memory|::OsPageMemory
@@ -2002,7 +2002,7 @@ public machine project_scoped_packet(
                                                         false
                                                     },
                                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as expected_row } -> {
-                                                        let matched: bool = tsv_contains_exact_line_buffer(frozen_plan, @expected_row);
+                                                        let matched: bool8 = tsv_contains_exact_line_buffer(frozen_plan, @expected_row);
                                                         |buffer_lib|::buffer_close(move expected_row);
                                                         matched
                                                     }
@@ -2021,7 +2021,7 @@ public machine project_scoped_packet(
         encoder: |wire_v2|::DeploymentEncoder,
         selected_count: u64,
         entry_unit_out: u32,
-        found_entry: bool,
+        found_entry: bool8,
         found_scope_mask: u32,
         scoped_paths_nul: |buffer_lib|::ByteBuffer
     ) -> ScopedProjectionOutcome
@@ -2331,7 +2331,7 @@ public machine verify_test_group_join_full(
                 let row_offset: u64 = layout.build_source_offset +| (build_source_index *| |wire_v2|::BUILD_SOURCE_ROW_BYTES);
                 let supplier: u32 = |stage_checks|::read_u32_le_safe(packet_bytes, row_offset);
                 let path_span: SpanWindow = read_packet_arena_span(packet_bytes, layout, row_offset, 12u64, 16u64);
-                let is_root_build: bool = supplier == 0u32 && span_bytes_equal(packet_bytes, path_span, "product.omg");
+                let is_root_build: bool8 = supplier == 0u32 && span_bytes_equal(packet_bytes, path_span, "product.omg");
                 match is_root_build {
                     false -> find_unique_root_product_build(packet_bytes, layout, arena, build_source_index + 1u64),
                     true -> {
@@ -2478,7 +2478,7 @@ public machine verify_test_group_join_full(
         let site_hi_span: SpanWindow = get_tsv_field(req_line, 4u64);
         let req_expr_span: SpanWindow = get_tsv_field(req_line, 13u64);
         let adapter_expr_span: SpanWindow = get_tsv_field(req_line, 17u64);
-        let has_adapter: bool = adapter_expr_span.valid;
+        let has_adapter: bool8 = adapter_expr_span.valid;
         transition ordinal_span.valid && file_span.valid && site_lo_span.valid && site_hi_span.valid && req_expr_span.valid && ordinal_span.start_offset <= ordinal_span.end_offset
                 && ordinal_span.end_offset <= req_line.length && file_span.start_offset <= file_span.end_offset && file_span.end_offset <= req_line.length
                 && site_lo_span.start_offset <= site_lo_span.end_offset && site_lo_span.end_offset <= req_line.length && site_hi_span.start_offset <= site_hi_span.end_offset
@@ -2500,10 +2500,10 @@ public machine verify_test_group_join_full(
                 let iss_req_hi: u64 = |stage_checks|::read_u32_le_safe(issued_bytes, 20u64) as u64;
                 let iss_adp_lo: u64 = |stage_checks|::read_u32_le_safe(issued_bytes, 24u64) as u64;
                 let iss_adp_hi: u64 = |stage_checks|::read_u32_le_safe(issued_bytes, 28u64) as u64;
-                let site_ok: bool = |buffer_lib|::bytes_equal(filename, "source/application/product.omg") && site_lo.valid && site_hi.valid && row_site_lo == (build_start +| site_lo.value)
+                let site_ok: bool8 = |buffer_lib|::bytes_equal(filename, "source/application/product.omg") && site_lo.valid && site_hi.valid && row_site_lo == (build_start +| site_lo.value)
                     && row_site_hi == (build_start +| site_hi.value) && row_site_lo == iss_site_lo && row_site_hi == iss_site_hi;
-                let req_ok: bool = slice_bytes_equal(arena, iss_req_lo, iss_req_hi, req_expr);
-                let adp_ok: bool = check_adapter_match(has_adapter, req_line, adapter_expr_span, arena, iss_adp_lo, iss_adp_hi, row_bytes);
+                let req_ok: bool8 = slice_bytes_equal(arena, iss_req_lo, iss_req_hi, req_expr);
+                let adp_ok: bool8 = check_adapter_match(has_adapter, req_line, adapter_expr_span, arena, iss_adp_lo, iss_adp_hi, row_bytes);
                 transition site_ok && req_ok && adp_ok {
                     false -> {
                         |buffer_lib|::buffer_close(move json_out);
@@ -2532,7 +2532,7 @@ public machine verify_test_group_join_full(
         req_line: @[u8],
         ordinal_text: @[u8],
         req_expr: @[u8],
-        has_adapter: bool,
+        has_adapter: bool8,
         adapter_expr_span: SpanWindow,
         row_bytes: @[u8],
         arena: @[u8],
@@ -2549,15 +2549,15 @@ public machine verify_test_group_join_full(
         let prefix_span: SpanWindow = get_double_colon_part(req_expr, 0u64);
         let trait_span: SpanWindow = get_double_colon_part(req_expr, 1u64);
         let member_span: SpanWindow = get_double_colon_part(req_expr, 2u64);
-        let req_shape_ok: bool = check_req_shape(req_expr, req_part_count, prefix_span, trait_span, member_span);
+        let req_shape_ok: bool8 = check_req_shape(req_expr, req_part_count, prefix_span, trait_span, member_span);
         let decl_zero_lo: u64 = |stage_checks|::read_u32_le_safe(row_bytes, 8u64) as u64;
         let decl_zero_hi: u64 = |stage_checks|::read_u32_le_safe(row_bytes, 12u64) as u64;
         let decl_one_lo: u64 = |stage_checks|::read_u32_le_safe(row_bytes, 16u64) as u64;
         let decl_one_hi: u64 = |stage_checks|::read_u32_le_safe(row_bytes, 20u64) as u64;
-        let zero_bounds: bool = fixture_first <= decl_zero_lo && decl_zero_lo < decl_zero_hi && decl_zero_hi <= fixture_end && decl_zero_hi <= arena.length;
-        let one_bounds: bool = fixture_first <= decl_one_lo && decl_one_lo < decl_one_hi && decl_one_hi <= fixture_end && decl_one_hi <= arena.length;
-        let zero_ok: bool = req_shape_ok && decl_span_matches(arena, fixture_first, fixture_end, decl_zero_lo, decl_zero_hi, req_expr, trait_span);
-        let one_ok: bool = req_shape_ok && decl_span_matches(arena, fixture_first, fixture_end, decl_one_lo, decl_one_hi, req_expr, member_span);
+        let zero_bounds: bool8 = fixture_first <= decl_zero_lo && decl_zero_lo < decl_zero_hi && decl_zero_hi <= fixture_end && decl_zero_hi <= arena.length;
+        let one_bounds: bool8 = fixture_first <= decl_one_lo && decl_one_lo < decl_one_hi && decl_one_hi <= fixture_end && decl_one_hi <= arena.length;
+        let zero_ok: bool8 = req_shape_ok && decl_span_matches(arena, fixture_first, fixture_end, decl_zero_lo, decl_zero_hi, req_expr, trait_span);
+        let one_ok: bool8 = req_shape_ok && decl_span_matches(arena, fixture_first, fixture_end, decl_one_lo, decl_one_hi, req_expr, member_span);
         transition zero_bounds && one_bounds && zero_ok && one_ok {
             false -> {
                 |buffer_lib|::buffer_close(move json_out);
@@ -2594,9 +2594,9 @@ public machine verify_test_group_join_full(
                                 let adp_name: SpanWindow = get_double_colon_part(adp_expr, 1u64);
                                 let decl_two_lo: u64 = |stage_checks|::read_u32_le_safe(row_bytes, 24u64) as u64;
                                 let decl_two_hi: u64 = |stage_checks|::read_u32_le_safe(row_bytes, 28u64) as u64;
-                                let two_bounds: bool = fixture_first <= decl_two_lo && decl_two_lo < decl_two_hi && decl_two_hi <= fixture_end
+                                let two_bounds: bool8 = fixture_first <= decl_two_lo && decl_two_lo < decl_two_hi && decl_two_hi <= fixture_end
                                     && decl_two_hi <= arena.length;
-                                let two_ok: bool = check_adapter_decl_match(
+                                let two_ok: bool8 = check_adapter_decl_match(
                                     adp_expr,
                                     adp_parts,
                                     adp_prefix,
@@ -2646,7 +2646,7 @@ public machine verify_test_group_join_full(
         name_one: @[u8],
         start_one: u64,
         end_one: u64,
-        has_two: bool,
+        has_two: bool8,
         name_two: @[u8],
         start_two: u64,
         end_two: u64
@@ -2680,7 +2680,7 @@ public machine verify_test_group_join_full(
 
     machine append_decl(
         destination: |buffer_lib|::ByteBuffer,
-        prepend_comma: bool,
+        prepend_comma: bool8,
         name: @[u8],
         decl_start: u64,
         decl_end: u64
@@ -2789,7 +2789,7 @@ public machine verify_hosted_requests_observation_and_reach(
         package_count: u64,
         system_index: u64,
         pkg_index: u64
-    ) -> bool
+    ) -> bool8
         requires base_offset +| (package_count *| 4u64) <= observation_bytes.length
         requires pkg_index <= package_count
         reaches none
@@ -2934,10 +2934,10 @@ public machine verify_hosted_requests_observation_and_reach(
         terminates by owner_total - owner_step {
         transition owner_step == owner_total {
             true -> {
-                let tail_ok: bool = cursor == observation_bytes.length;
-                let root_groups_ok: bool = buffers_slice_equal(@root_groups_buffer, frozen_groups_tsv);
-                let edges_ok: bool = observed_edges_match_packet(projected_packet, layout, @observed_edges_buffer);
-                let all_reach_seen: bool = all_flags_one(@seen_reach_edges, reach_edge_total) && reach_keys_subset_of_edges(frozen_reach_tsv);
+                let tail_ok: bool8 = cursor == observation_bytes.length;
+                let root_groups_ok: bool8 = buffers_slice_equal(@root_groups_buffer, frozen_groups_tsv);
+                let edges_ok: bool8 = observed_edges_match_packet(projected_packet, layout, @observed_edges_buffer);
+                let all_reach_seen: bool8 = all_flags_one(@seen_reach_edges, reach_edge_total) && reach_keys_subset_of_edges(frozen_reach_tsv);
                 |buffer_lib|::buffer_close(move seen_owners);
                 |buffer_lib|::buffer_close(move seen_reach_edges);
                 |buffer_lib|::buffer_close(move root_groups_buffer);
@@ -2980,9 +2980,9 @@ public machine verify_hosted_requests_observation_and_reach(
                         let max_tags: u64 = (observation_bytes.length - tags_cursor) / 4u64;
                         let owner_row: u64 = layout.package_offset +| (owner *| |wire_v2|::PACKAGE_ROW_BYTES);
                         let owner_role: u32 = |stage_checks|::read_u32_le_safe(projected_packet, owner_row +| 8u64);
-                        let already_seen: bool = get_flag_byte(@seen_owners, owner) != 0u8;
+                        let already_seen: bool8 = get_flag_byte(@seen_owners, owner) != 0u8;
                         let after_tags_cursor: u64 = tags_cursor +| (opt_tag_count *| 4u64);
-                        let valid_owner: bool = owner < layout.package_count && owner <= 0xFFFFFFFFu64 && |wire_v2|::map_product_role(owner_role) == 0u32
+                        let valid_owner: bool8 = owner < layout.package_count && owner <= 0xFFFFFFFFu64 && |wire_v2|::map_product_role(owner_role) == 0u32
                             && !already_seen && opt_tag_count <= max_tags && opt_tag_count <= 0x3FFFFFFFFFFFFFFFu64 && after_tags_cursor >= tags_cursor
                             && after_tags_cursor <= observation_bytes.length;
                         transition valid_owner {
@@ -2998,7 +2998,7 @@ public machine verify_hosted_requests_observation_and_reach(
                                 mutable seen_mut: |buffer_lib|::ByteBuffer = move seen_owners;
                                 set_flag_byte(@mutable seen_mut, owner);
                                 let mask_outcome: FoldMaskOutcome = fold_opt_tags_mask(observation_bytes, tags_cursor, opt_tag_count, 0u64, 0u32);
-                                let mask_ok: bool = mask_outcome.valid && (owner != 0u64 || mask_outcome.mask == expected_opt_mask);
+                                let mask_ok: bool8 = mask_outcome.valid && (owner != 0u64 || mask_outcome.mask == expected_opt_mask);
                                 let owner_name_span: SpanWindow = read_packet_arena_span(projected_packet, layout, owner_row, 0u64, 4u64);
                                 let owner_root_span: SpanWindow = lookup_nul_entry(roots_nul, owner);
                                 let build_name: @[u8] = match owner == 0u64 {
@@ -3211,7 +3211,7 @@ public machine verify_hosted_requests_observation_and_reach(
                 let row_offset: u64 = layout.build_source_offset +| (scan_index *| |wire_v2|::BUILD_SOURCE_ROW_BYTES);
                 let supplier: u32 = |stage_checks|::read_u32_le_safe(packet, row_offset);
                 let path_span: SpanWindow = read_packet_arena_span(packet, layout, row_offset, 12u64, 16u64);
-                let matched: bool = supplier == owner && path_span.valid && |buffer_lib|::bytes_equal(
+                let matched: bool8 = supplier == owner && path_span.valid && |buffer_lib|::bytes_equal(
                     @packet[path_span.start_offset..path_span.end_offset],
                     build_name
                 );
@@ -3277,11 +3277,11 @@ public machine verify_hosted_requests_observation_and_reach(
                 let req_hi: u64 = |stage_checks|::read_u32_le_safe(observation_bytes, off +| 20u64) as u64;
                 let adp_lo: u64 = |stage_checks|::read_u32_le_safe(observation_bytes, off +| 24u64) as u64;
                 let adp_hi: u64 = |stage_checks|::read_u32_le_safe(observation_bytes, off +| 28u64) as u64;
-                let auth_ok: bool = build_start <= auth_lo && auth_lo < auth_hi && auth_hi <= build_end;
-                let site_ok: bool = build_start <= site_lo && site_lo < site_hi && site_hi <= build_end;
-                let req_ok: bool = build_start <= req_lo && req_lo < req_hi && req_hi <= build_end;
-                let adp_empty: bool = adp_lo == 0u64 && adp_hi == 0u64;
-                let adp_ok: bool = adp_empty || (build_start <= adp_lo && adp_lo < adp_hi && adp_hi <= build_end);
+                let auth_ok: bool8 = build_start <= auth_lo && auth_lo < auth_hi && auth_hi <= build_end;
+                let site_ok: bool8 = build_start <= site_lo && site_lo < site_hi && site_hi <= build_end;
+                let req_ok: bool8 = build_start <= req_lo && req_lo < req_hi && req_hi <= build_end;
+                let adp_empty: bool8 = adp_lo == 0u64 && adp_hi == 0u64;
+                let adp_ok: bool8 = adp_empty || (build_start <= adp_lo && adp_lo < adp_hi && adp_hi <= build_end);
                 transition auth_ok && site_ok && req_ok && adp_ok {
                     false -> OwnerGroupsOutcome { valid: false, buffer: move root_groups_buffer },
                     true ->
@@ -3351,7 +3351,7 @@ public machine verify_hosted_requests_observation_and_reach(
         site_hi: u64,
         req_lo: u64,
         req_hi: u64,
-        has_adp: bool,
+        has_adp: bool8,
         adp_lo: u64,
         adp_hi: u64
     ) -> |buffer_lib|::ByteBuffer
@@ -3560,7 +3560,7 @@ public machine verify_hosted_requests_observation_and_reach(
                                             true -> {
                                                 let sup_name: @[u8] = @projected_packet[sup_name_span.start_offset..sup_name_span.end_offset];
                                                 let edge_key_index: i64 = find_reach_edge_index(frozen_reach_tsv, owner_name, sup_name, sup_name, 0u64, 0u64);
-                                                let already_edge: bool = edge_key_index < 0i64 || get_flag_byte(@seen_reach_edges, edge_key_index as u64) != 0u8;
+                                                let already_edge: bool8 = edge_key_index < 0i64 || get_flag_byte(@seen_reach_edges, edge_key_index as u64) != 0u8;
                                                 transition already_edge {
                                                     true ->
                                                         OwnerRegsResult {
@@ -3659,7 +3659,7 @@ public machine verify_hosted_requests_observation_and_reach(
                 let role: u32 = |stage_checks|::read_u32_le_safe(packet, row_offset +| 8u64);
                 let name_span: SpanWindow = read_packet_arena_span(packet, layout, row_offset, 0u64, 4u64);
                 let root_span: SpanWindow = lookup_nul_entry(roots_nul, pkg_index);
-                let is_match: bool = check_single_supplier_match(packet, roots_nul, owner_root, reg_kind, location, role, name_span, root_span);
+                let is_match: bool8 = check_single_supplier_match(packet, roots_nul, owner_root, reg_kind, location, role, name_span, root_span);
                 match is_match {
                     false -> find_unique_supplier(packet, layout, roots_nul, owner_root, reg_kind, location, pkg_index + 1u64, matched_index),
                     true ->
@@ -3739,7 +3739,7 @@ public machine verify_hosted_requests_observation_and_reach(
         terminates by observation_bytes.length - cursor {
         transition svc_remaining == 0u64 {
             true -> {
-                let reach_ok: bool = compare_reach_for_registration(
+                let reach_ok: bool8 = compare_reach_for_registration(
                     projected_packet,
                     layout,
                     arena,
@@ -3902,7 +3902,7 @@ public machine verify_hosted_requests_observation_and_reach(
                     },
                     false -> {
                         let decl: ServiceDeclarationResult = service_declaration_at(projected_packet, layout, arena, parent_coord, 0u64);
-                        let dup_parent: bool = contains_decl(@parents_seen, decl);
+                        let dup_parent: bool8 = contains_decl(@parents_seen, decl);
                         transition decl.valid && parent_coord != child_coord && !dup_parent {
                             false -> {
                                 |buffer_lib|::buffer_close(move parents_seen);
@@ -3955,7 +3955,7 @@ public machine verify_hosted_requests_observation_and_reach(
     machine contains_decl(
         table: @|buffer_lib|::ByteBuffer,
         decl: ServiceDeclarationResult
-    ) -> bool
+    ) -> bool8
         reaches none {
         let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@table.run);
         let byte_length: u64 = table.length;
@@ -3968,7 +3968,7 @@ public machine verify_hosted_requests_observation_and_reach(
             slice: @[u8],
             decl: ServiceDeclarationResult,
             offset: u64
-        ) -> bool
+        ) -> bool8
             requires offset <= slice.length
             reaches none
             terminates by slice.length - offset {
@@ -4056,7 +4056,7 @@ public machine verify_hosted_requests_observation_and_reach(
         sup_name: @[u8],
         checked_decls: @|buffer_lib|::ByteBuffer,
         deferred_buffer: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         requires layout.arena_offset <= projected_packet.length
         requires layout.arena_length <= projected_packet.length - layout.arena_offset
         reaches |virtual_memory|::OsPageMemory
@@ -4069,8 +4069,8 @@ public machine verify_hosted_requests_observation_and_reach(
         transition (checked_count +| obs_deferred_count) == (ord_service_count +| ord_deferred_count) && obs_deferred_count == ord_deferred_count {
             false -> false,
             true -> {
-                let deferred_ok: bool = deferred_lists_match(frozen_reach_tsv, owner_name, sup_name, deferred_buffer);
-                let core_ok: bool = check_core_service_identities(
+                let deferred_ok: bool8 = deferred_lists_match(frozen_reach_tsv, owner_name, sup_name, deferred_buffer);
+                let core_ok: bool8 = check_core_service_identities(
                     projected_packet,
                     layout,
                     arena,
@@ -4104,7 +4104,7 @@ public machine verify_hosted_requests_observation_and_reach(
         owner_name: @[u8],
         sup_name: @[u8],
         deferred_buffer: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         reaches none {
         let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@deferred_buffer.run);
         let byte_length: u64 = deferred_buffer.length;
@@ -4122,7 +4122,7 @@ public machine verify_hosted_requests_observation_and_reach(
             sup_name: @[u8],
             def_nul: @[u8],
             line_start: u64
-        ) -> bool
+        ) -> bool8
             requires line_start <= tsv_bytes.length
             reaches none
             terminates by tsv_bytes.length - line_start {
@@ -4147,7 +4147,7 @@ public machine verify_hosted_requests_observation_and_reach(
                             let field_two: SpanWindow = get_tsv_field(row, 2u64);
                             let field_three: SpanWindow = get_tsv_field(row, 3u64);
                             let field_four: SpanWindow = get_tsv_field(row, 4u64);
-                            let is_target_def: bool = span_bytes_equal(row, field_zero, "deferred") && span_bytes_equal(row, field_one, owner_name)
+                            let is_target_def: bool8 = span_bytes_equal(row, field_zero, "deferred") && span_bytes_equal(row, field_one, owner_name)
                                 && span_bytes_equal(row, field_two, sup_name) && span_bytes_equal(row, field_three, sup_name) && field_four.valid
                                 && field_four.start_offset <= field_four.end_offset && field_four.end_offset <= row.length;
                             match is_target_def && field_four.valid && field_four.start_offset <= field_four.end_offset && field_four.end_offset <= row.length {
@@ -4200,7 +4200,7 @@ public machine verify_hosted_requests_observation_and_reach(
                             let field_two: SpanWindow = get_tsv_field(row, 2u64);
                             let field_three: SpanWindow = get_tsv_field(row, 3u64);
                             let field_four: SpanWindow = get_tsv_field(row, 4u64);
-                            let is_same: bool = span_bytes_equal(row, field_zero, "deferred") && span_bytes_equal(row, field_one, owner_name)
+                            let is_same: bool8 = span_bytes_equal(row, field_zero, "deferred") && span_bytes_equal(row, field_one, owner_name)
                                 && span_bytes_equal(row, field_two, sup_name) && span_bytes_equal(row, field_three, sup_name) && span_bytes_equal(
                                 row,
                                 field_four,
@@ -4255,7 +4255,7 @@ public machine verify_hosted_requests_observation_and_reach(
         checked_decls: @|buffer_lib|::ByteBuffer,
         decl_count: u64,
         decl_index: u64
-    ) -> bool
+    ) -> bool8
         requires layout.arena_offset <= projected_packet.length
         requires layout.arena_length <= projected_packet.length - layout.arena_offset
         requires decl_index <= decl_count
@@ -4289,7 +4289,7 @@ public machine verify_hosted_requests_observation_and_reach(
                                     false -> false,
                                     true -> {
                                         let pkg_root: @[u8] = @roots_nul[root_span.start_offset..root_span.end_offset];
-                                        let is_core: bool = |buffer_lib|::bytes_equal(pkg_root, "source/library/core");
+                                        let is_core: bool8 = |buffer_lib|::bytes_equal(pkg_root, "source/library/core");
                                         match is_core {
                                             false ->
                                                 check_core_service_identities(
@@ -4337,7 +4337,7 @@ public machine verify_hosted_requests_observation_and_reach(
         owner_name: @[u8],
         sup_name: @[u8],
         trait_name: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
@@ -4346,7 +4346,7 @@ public machine verify_hosted_requests_observation_and_reach(
         let id_full: |buffer_lib|::ByteBuffer = append_slice_or_empty(move id_mid, "\\)\\)),arguments(),lifetimes())");
         let id_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@id_full.run);
         let id_len: u64 = id_full.length;
-        let found: bool = match id_len <= id_storage.length {
+        let found: bool8 = match id_len <= id_storage.length {
             false -> false,
             true -> find_reach_service_match(frozen_reach_tsv, owner_name, sup_name, @id_storage[0..id_len], 0u64)
         };
@@ -4359,7 +4359,7 @@ public machine verify_hosted_requests_observation_and_reach(
             sup_name: @[u8],
             expected_id: @[u8],
             line_start: u64
-        ) -> bool
+        ) -> bool8
             requires line_start <= tsv_bytes.length
             reaches none
             terminates by tsv_bytes.length - line_start {
@@ -4384,7 +4384,7 @@ public machine verify_hosted_requests_observation_and_reach(
                             let field_two: SpanWindow = get_tsv_field(row, 2u64);
                             let field_three: SpanWindow = get_tsv_field(row, 3u64);
                             let field_four: SpanWindow = get_tsv_field(row, 4u64);
-                            let matched: bool = span_bytes_equal(row, field_zero, "service") && span_bytes_equal(row, field_one, owner_name) && span_bytes_equal(
+                            let matched: bool8 = span_bytes_equal(row, field_zero, "service") && span_bytes_equal(row, field_one, owner_name) && span_bytes_equal(
                                 row,
                                 field_two,
                                 sup_name
@@ -4423,7 +4423,7 @@ public machine verify_hosted_requests_observation_and_reach(
         packet: @[u8],
         layout: WirePacketLayout,
         observed_edges_buffer: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         requires layout.arena_offset <= packet.length
         requires layout.arena_length <= packet.length - layout.arena_offset
         reaches none {
@@ -4464,7 +4464,7 @@ public machine verify_hosted_requests_observation_and_reach(
             layout: WirePacketLayout,
             obs_slice: @[u8],
             edge_index: u64
-        ) -> bool
+        ) -> bool8
             requires layout.arena_offset <= packet.length
             requires layout.arena_length <= packet.length - layout.arena_offset
             requires edge_index <= layout.edge_count
@@ -4495,7 +4495,7 @@ public machine verify_hosted_requests_observation_and_reach(
             target_sup: u32,
             target_alias: @[u8],
             cursor: u64
-        ) -> bool
+        ) -> bool8
             requires cursor <= obs_slice.length
             reaches none
             terminates by obs_slice.length - cursor {
@@ -4509,7 +4509,7 @@ public machine verify_hosted_requests_observation_and_reach(
                     transition step >= 12u64 && step <= obs_slice.length - cursor && cursor + step <= obs_slice.length {
                         false -> false,
                         true -> {
-                            let same: bool = req == target_req && sup == target_sup && |buffer_lib|::bytes_equal(
+                            let same: bool8 = req == target_req && sup == target_sup && |buffer_lib|::bytes_equal(
                                 @obs_slice[cursor + 12u64..cursor + step],
                                 target_alias
                             );
@@ -4557,7 +4557,7 @@ public machine verify_hosted_requests_observation_and_reach(
                             false -> service_declaration_at(packet, layout, arena, coordinate, unit_index + 1u64),
                             true -> {
                                 let ident_end: u64 = scan_identifier_end(arena, coordinate, unit_end);
-                                let prefix_ok: bool = has_boundary_trait_prefix(arena, unit_start, coordinate);
+                                let prefix_ok: bool8 = has_boundary_trait_prefix(arena, unit_start, coordinate);
                                 match ident_end > coordinate && prefix_ok {
                                     false -> invalid_decl,
                                     true ->
@@ -4586,7 +4586,7 @@ public machine verify_hosted_requests_observation_and_reach(
         reaches none
         ensures result >= coordinate && result <= limit_end {
         let first_byte: u8 = arena[coordinate];
-        let valid_first: bool = (first_byte >= 65u8 && first_byte <= 90u8) || (first_byte >= 97u8 && first_byte <= 122u8) || first_byte == 95u8;
+        let valid_first: bool8 = (first_byte >= 65u8 && first_byte <= 90u8) || (first_byte >= 97u8 && first_byte <= 122u8) || first_byte == 95u8;
         match valid_first {
             false -> coordinate,
             true -> advance_ident(arena, coordinate + 1u64, limit_end)
@@ -4605,7 +4605,7 @@ public machine verify_hosted_requests_observation_and_reach(
                 true -> cursor,
                 false -> {
                     let current_byte: u8 = arena[cursor];
-                    let valid_cont: bool = (current_byte >= 65u8 && current_byte <= 90u8) || (current_byte >= 97u8 && current_byte <= 122u8) || (current_byte >= 48u8
+                    let valid_cont: bool8 = (current_byte >= 65u8 && current_byte <= 90u8) || (current_byte >= 97u8 && current_byte <= 122u8) || (current_byte >= 48u8
                         && current_byte <= 57u8) || current_byte == 95u8;
                     match valid_cont {
                         true -> advance_ident(arena, cursor + 1u64, limit_end),
@@ -4620,12 +4620,12 @@ public machine verify_hosted_requests_observation_and_reach(
         arena: @[u8],
         unit_start: u64,
         coordinate: u64
-    ) -> bool
+    ) -> bool8
         requires unit_start <= coordinate && coordinate <= arena.length
         reaches none {
         let before_ident: u64 = rewind_ws(arena, unit_start, coordinate);
-        let had_ws_after_trait: bool = before_ident < coordinate;
-        let has_trait: bool = had_ws_after_trait && before_ident >= unit_start && before_ident - unit_start >= 5u64 && |buffer_lib|::bytes_equal(
+        let had_ws_after_trait: bool8 = before_ident < coordinate;
+        let has_trait: bool8 = had_ws_after_trait && before_ident >= unit_start && before_ident - unit_start >= 5u64 && |buffer_lib|::bytes_equal(
             @arena[before_ident - 5u64..before_ident],
             "trait"
         );
@@ -4634,8 +4634,8 @@ public machine verify_hosted_requests_observation_and_reach(
             true -> {
                 let trait_start: u64 = before_ident - 5u64;
                 let before_trait: u64 = rewind_ws(arena, unit_start, trait_start);
-                let had_ws_after_boundary: bool = before_trait < trait_start;
-                let has_boundary: bool = had_ws_after_boundary && before_trait >= unit_start && before_trait - unit_start >= 8u64 && |buffer_lib|::bytes_equal(
+                let had_ws_after_boundary: bool8 = before_trait < trait_start;
+                let has_boundary: bool8 = had_ws_after_boundary && before_trait >= unit_start && before_trait - unit_start >= 8u64 && |buffer_lib|::bytes_equal(
                     @arena[before_trait - 8u64..before_trait],
                     "boundary"
                 );
@@ -4668,7 +4668,7 @@ public machine verify_hosted_requests_observation_and_reach(
                 true -> cursor,
                 false -> {
                     let prev: u8 = arena[cursor - 1u64];
-                    let is_ws: bool = prev == 32u8 || prev == 9u8 || prev == 10u8 || prev == 13u8;
+                    let is_ws: bool8 = prev == 32u8 || prev == 9u8 || prev == 10u8 || prev == 13u8;
                     match is_ws {
                         true -> rewind_ws(arena, floor_pos, cursor - 1u64),
                         false -> cursor
@@ -4746,7 +4746,7 @@ public machine verify_hosted_requests_observation_and_reach(
                         let field_one: SpanWindow = get_tsv_field(row, 1u64);
                         let field_two: SpanWindow = get_tsv_field(row, 2u64);
                         let field_three: SpanWindow = get_tsv_field(row, 3u64);
-                        let matched: bool = span_bytes_equal(row, field_zero, kind_text) && span_bytes_equal(row, field_one, owner_name) && span_bytes_equal(
+                        let matched: bool8 = span_bytes_equal(row, field_zero, kind_text) && span_bytes_equal(row, field_one, owner_name) && span_bytes_equal(
                             row,
                             field_two,
                             alias_name
@@ -4794,11 +4794,11 @@ public machine verify_hosted_requests_observation_and_reach(
                         let field_two: SpanWindow = get_tsv_field(row, 2u64);
                         let field_three: SpanWindow = get_tsv_field(row, 3u64);
                         let field_four: SpanWindow = get_tsv_field(row, 4u64);
-                        let is_edge: bool = span_bytes_equal(row, field_zero, "edge");
+                        let is_edge: bool8 = span_bytes_equal(row, field_zero, "edge");
                         match is_edge {
                             false -> find_reach_edge_index(tsv_bytes, owner_name, alias_name, sup_name, next_start, edge_ordinal),
                             true -> {
-                                let matched: bool = !field_four.valid && span_bytes_equal(row, field_one, owner_name) && span_bytes_equal(
+                                let matched: bool8 = !field_four.valid && span_bytes_equal(row, field_one, owner_name) && span_bytes_equal(
                                     row,
                                     field_two,
                                     alias_name
@@ -4817,14 +4817,14 @@ public machine verify_hosted_requests_observation_and_reach(
 
     machine reach_keys_subset_of_edges(
         frozen_reach_tsv: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         scan_non_edge_rows(frozen_reach_tsv, 0u64)
 
         machine scan_non_edge_rows(
             tsv_bytes: @[u8],
             line_start: u64
-        ) -> bool
+        ) -> bool8
             requires line_start <= tsv_bytes.length
             reaches none
             terminates by tsv_bytes.length - line_start {
@@ -4921,7 +4921,7 @@ public machine verify_hosted_requests_observation_and_reach(
     machine all_flags_one(
         flags_buffer: @|buffer_lib|::ByteBuffer,
         count: u64
-    ) -> bool
+    ) -> bool8
         reaches none {
         let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@flags_buffer.run);
         let byte_length: u64 = flags_buffer.length;
@@ -4933,7 +4933,7 @@ public machine verify_hosted_requests_observation_and_reach(
         machine scan_ones(
             slice: @[u8],
             pos: u64
-        ) -> bool
+        ) -> bool8
             requires pos <= slice.length
             reaches none
             terminates by slice.length - pos {
@@ -4951,7 +4951,7 @@ public machine verify_hosted_requests_observation_and_reach(
     machine buffers_slice_equal(
         buffer_ref: @|buffer_lib|::ByteBuffer,
         expected: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@buffer_ref.run);
         let byte_length: u64 = buffer_ref.length;
@@ -4965,7 +4965,7 @@ public machine verify_hosted_requests_observation_and_reach(
 machine span_bounds_ok(
     row: @[u8],
     span: SpanWindow
-) -> bool
+) -> bool8
     reaches none
     ensures result == (span.valid && span.start_offset <= span.end_offset && span.end_offset <= row.length) {
     span.valid && span.start_offset <= span.end_offset && span.end_offset <= row.length
@@ -5234,7 +5234,7 @@ machine slice_bytes_equal(
     start_pos: u64,
     end_pos: u64,
     expected: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition start_pos <= end_pos {
         false -> false,
@@ -5250,7 +5250,7 @@ machine span_bytes_equal(
     haystack: @[u8],
     span: SpanWindow,
     expected: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition span.valid {
         false -> false,
@@ -5259,14 +5259,14 @@ machine span_bytes_equal(
 }
 
 machine check_adapter_match(
-    has_adapter: bool,
+    has_adapter: bool8,
     req_line: @[u8],
     adapter_expr_span: SpanWindow,
     arena: @[u8],
     iss_adp_lo: u64,
     iss_adp_hi: u64,
     row_bytes: @[u8]
-) -> bool
+) -> bool8
     requires row_bytes.length == 32u64
     reaches none {
     transition has_adapter {
@@ -5289,7 +5289,7 @@ machine check_req_shape(
     prefix_span: SpanWindow,
     trait_span: SpanWindow,
     member_span: SpanWindow
-) -> bool
+) -> bool8
     reaches none {
     req_part_count == 3u64 && trait_span.valid && member_span.valid && span_bytes_equal(req_expr, prefix_span, "|app_fix|")
 }
@@ -5302,7 +5302,7 @@ machine decl_span_matches(
     decl_hi: u64,
     expr_slice: @[u8],
     name_span: SpanWindow
-) -> bool
+) -> bool8
     reaches none {
     transition name_span.valid && name_span.start_offset <= name_span.end_offset && name_span.end_offset <= expr_slice.length && fixture_first <= decl_lo
             && decl_lo < decl_hi && decl_hi <= fixture_end {
@@ -5321,7 +5321,7 @@ machine check_adapter_decl_match(
     fixture_end: u64,
     decl_two_lo: u64,
     decl_two_hi: u64
-) -> bool
+) -> bool8
     reaches none {
     transition adp_parts == 2u64 && span_bytes_equal(adp_expr, adp_prefix, "|app_fix|") {
         false -> false,
@@ -5338,7 +5338,7 @@ machine check_single_supplier_match(
     role: u32,
     name_span: SpanWindow,
     root_span: SpanWindow
-) -> bool
+) -> bool8
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
@@ -5355,7 +5355,7 @@ machine check_single_supplier_match(
                             false
                         },
                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as relative_buffer } -> {
-                            let eq: bool = check_buffer_equal(@relative_buffer, location);
+                            let eq: bool8 = check_buffer_equal(@relative_buffer, location);
                             |buffer_lib|::buffer_close(move relative_buffer);
                             eq
                         }
@@ -5367,7 +5367,7 @@ machine check_single_supplier_match(
     machine check_buffer_equal(
         buffer_ref: @|buffer_lib|::ByteBuffer,
         expected: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@buffer_ref.run);
         let byte_len: u64 = buffer_ref.length;
@@ -5376,7 +5376,7 @@ machine check_single_supplier_match(
 }
 
 public machine test_posix_relpath_case(
-) -> bool
+) -> bool8
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
@@ -5388,7 +5388,7 @@ public machine test_posix_relpath_case(
         },
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as relative_buffer } -> {
             let rel_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@relative_buffer.run);
-            let rel_ok: bool = slice_bytes_equal(rel_storage, 0u64, relative_buffer.length, "../library/core");
+            let rel_ok: bool8 = slice_bytes_equal(rel_storage, 0u64, relative_buffer.length, "../library/core");
             |buffer_lib|::buffer_close(move relative_buffer);
             rel_ok
         }
@@ -5396,7 +5396,7 @@ public machine test_posix_relpath_case(
 }
 
 public machine test_json_helpers_case(
-) -> bool
+) -> bool8
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
@@ -5411,7 +5411,7 @@ public machine test_json_helpers_case(
             let VerificationBufferOutcome { valid as _, output_buffer, error_message } = move rev_res;
             |buffer_lib|::buffer_close(move error_message);
             let rev_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@output_buffer.run);
-            let rev_ok: bool = slice_bytes_equal(rev_storage, 0u64, output_buffer.length, "abc123");
+            let rev_ok: bool8 = slice_bytes_equal(rev_storage, 0u64, output_buffer.length, "abc123");
             |buffer_lib|::buffer_close(move output_buffer);
             let mask_res: JsonU64Outcome = extract_json_u64_field(json_sample, "optimization_mask");
             rev_ok && mask_res.valid && mask_res.value == 2u64
@@ -5420,7 +5420,7 @@ public machine test_json_helpers_case(
 }
 
 public machine test_sha_part_case(
-) -> bool
+) -> bool8
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
@@ -5436,7 +5436,7 @@ public machine test_sha_part_case(
             |buffer_lib|::buffer_close(move error_message);
             let sha_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@output_buffer.run);
             let sha_len: u64 = output_buffer.length;
-            let empty_sha_ok: bool = match sha_len <= sha_storage.length {
+            let empty_sha_ok: bool8 = match sha_len <= sha_storage.length {
                 false -> false,
                 true -> verify_sha256_hex("", @sha_storage[0..sha_len])
             };
@@ -5447,19 +5447,19 @@ public machine test_sha_part_case(
 }
 
 public machine test_packet_projection_and_reach_suite(
-) -> bool
+) -> bool8
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
     test_synthetic_scope_projection()
 
     machine test_synthetic_scope_projection(
-    ) -> bool
+    ) -> bool8
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
         let test_packet: |buffer_lib|::ByteBuffer = build_hosted_scope_test_packet();
-        let ok: bool = match test_packet.length > 0u64 {
+        let ok: bool8 = match test_packet.length > 0u64 {
             false -> false,
             true -> run_projection_on_encoded(@test_packet)
         };
@@ -5647,7 +5647,7 @@ public machine build_hosted_scope_test_packet(
 
 machine run_projection_on_encoded(
     packet_bytes_buffer: @|buffer_lib|::ByteBuffer
-) -> bool
+) -> bool8
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
@@ -5659,9 +5659,9 @@ machine run_projection_on_encoded(
             let roots: @[u8] = "source/application\x00source/library/core\x00source/library/system\x00";
             let pkt_slice: @[u8] = @storage[0..byte_length];
             let bad_roots: @[u8] = "other/application\x00source/library/core\x00source/library/system\x00";
-            let scope_ok: bool = verify_hosted_scope_with_roots(pkt_slice, roots) && !verify_hosted_scope_with_roots(pkt_slice, bad_roots);
+            let scope_ok: bool8 = verify_hosted_scope_with_roots(pkt_slice, roots) && !verify_hosted_scope_with_roots(pkt_slice, bad_roots);
             let proj: ScopedProjectionOutcome = project_scoped_packet(pkt_slice, roots, "");
-            let proj_valid: bool = proj.valid && proj.scoped_unit_spans.length == (|stage_checks|::HOSTED_SCOPE_COUNT * 8u64);
+            let proj_valid: bool8 = proj.valid && proj.scoped_unit_spans.length == (|stage_checks|::HOSTED_SCOPE_COUNT * 8u64);
             scoped_projection_close(move proj);
             scope_ok && proj_valid
         }

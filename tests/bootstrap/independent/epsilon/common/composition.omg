@@ -11,12 +11,12 @@ public const RUNTIME_STORAGE: u8 = 1u8;
 
 public data DecodeModuleOutcome [copy] {
     case Ok(module_start: u64, runtime: u8);
-    case Refused(is_rejected: bool);
+    case Refused(is_rejected: bool8);
     case Invalid;
 }
 
 public data RejectedObservation [copy] {
-    valid: bool;
+    valid: bool8;
     code: u8;
     offset: u32;
 }
@@ -57,7 +57,7 @@ public machine parse_rejected_observation(
 }
 
 public data ManifestRow [copy] {
-    valid: bool;
+    valid: bool8;
     size: u64;
     digest_start: u64;
     digest_len: u64;
@@ -66,14 +66,14 @@ public data ManifestRow [copy] {
 }
 
 data ManifestVerifyOutcome [linear] {
-    ok: bool;
+    ok: bool8;
     manifest_buf: |byte_buffer|::ByteBuffer;
     path_buf: |byte_buffer|::ByteBuffer;
 }
 
 public machine is_ws(
     byte_value: u8
-) -> bool
+) -> bool8
     reaches none {
     byte_value == 32u8 || byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8
 }
@@ -144,7 +144,7 @@ public machine strip_trailing_cr(
 
 machine is_ignorable_manifest_line(
     line: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     let trimmed_start: u64 = skip_ws(line, 0u64);
     trimmed_start >= line.length || line[trimmed_start] == 35u8
@@ -195,13 +195,13 @@ public machine verify_member_bytes(
     bytes: @[u8],
     expected_size: u64,
     expected_digest_hex: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition bytes.length == expected_size && expected_digest_hex.length == 64u64 {
         false -> false,
         true -> {
             mutable actual_hex: [u8; 64];
-            let ok: bool = |byte_buffer|::compute_sha256_hex(bytes, @mutable actual_hex);
+            let ok: bool8 = |byte_buffer|::compute_sha256_hex(bytes, @mutable actual_hex);
             ok && |byte_buffer|::bytes_equal(@actual_hex[..], expected_digest_hex)
         }
     }
@@ -212,7 +212,7 @@ public machine verify_member_bytes(
 public machine pack_manifest(
     repo_root: @[u8],
     manifest_rel: @[u8],
-    has_prefix: bool,
+    has_prefix: bool8,
     prefix_rel: @[u8],
     output: |byte_buffer|::ByteBuffer
 ) -> |byte_buffer|::BufferGrowOutcome
@@ -247,7 +247,7 @@ public machine pack_manifest(
     machine run_pack(
         repo_root: @[u8],
         manifest_rel: @[u8],
-        has_prefix: bool,
+        has_prefix: bool8,
         prefix_rel: @[u8],
         output: |byte_buffer|::ByteBuffer,
         path_buf: |byte_buffer|::ByteBuffer,
@@ -555,11 +555,11 @@ public machine decode_module(
 public machine compose(
     repo_root: @[u8],
     parts_rel: @[u8],
-    has_packed: bool,
+    has_packed: bool8,
     packed_evaluator: @[u8],
-    has_generated: bool,
+    has_generated: bool8,
     generated: @[u8],
-    has_driver: bool,
+    has_driver: bool8,
     driver: @[u8],
     output: |byte_buffer|::ByteBuffer
 ) -> |byte_buffer|::BufferGrowOutcome
@@ -617,11 +617,11 @@ public machine compose(
     machine run_compose(
         repo_root: @[u8],
         parts_rel: @[u8],
-        has_packed: bool,
+        has_packed: bool8,
         packed_evaluator: @[u8],
-        has_generated: bool,
+        has_generated: bool8,
         generated: @[u8],
-        has_driver: bool,
+        has_driver: bool8,
         driver: @[u8],
         output: |byte_buffer|::ByteBuffer,
         path_buf: |byte_buffer|::ByteBuffer,
@@ -700,7 +700,7 @@ public machine compose(
 
     machine read_and_verify_manifest(
         repo_root: @[u8],
-        has_packed: bool,
+        has_packed: bool8,
         packed_evaluator: @[u8],
         manifest_buf: |byte_buffer|::ByteBuffer,
         path_buf: |byte_buffer|::ByteBuffer
@@ -730,7 +730,7 @@ public machine compose(
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_m } ->
                         ManifestVerifyOutcome { ok: false, manifest_buf: move kept_m, path_buf: move ready_p },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as loaded_m } -> {
-                        let valid_ok: bool = match has_packed {
+                        let valid_ok: bool8 = match has_packed {
                             false -> true,
                             true -> {
                                 let m_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@loaded_m.run);
@@ -752,7 +752,7 @@ public machine compose(
     machine verify_packed_manifest(
         manifest: @[u8],
         packed: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         let header_end: u64 = line_end_offset(manifest, 0u64);
         let first_row: u64 = match header_end < manifest.length {
@@ -766,7 +766,7 @@ public machine compose(
             cursor: u64,
             packed: @[u8],
             offset: u64
-        ) -> bool
+        ) -> bool8
             requires cursor <= manifest.length && offset <= packed.length
             terminates by manifest.length - cursor
             reaches none {
@@ -806,11 +806,11 @@ public machine compose(
         parts: @[u8],
         cursor: u64,
         manifest: @[u8],
-        has_packed: bool,
+        has_packed: bool8,
         packed_evaluator: @[u8],
-        has_generated: bool,
+        has_generated: bool8,
         generated: @[u8],
-        has_driver: bool,
+        has_driver: bool8,
         driver: @[u8],
         output: |byte_buffer|::ByteBuffer,
         path_buf: |byte_buffer|::ByteBuffer,
@@ -1001,11 +1001,11 @@ public machine compose(
         next_parts_cursor: u64,
         manifest: @[u8],
         member_name: @[u8],
-        has_packed: bool,
+        has_packed: bool8,
         packed_evaluator: @[u8],
-        has_generated: bool,
+        has_generated: bool8,
         generated: @[u8],
-        has_driver: bool,
+        has_driver: bool8,
         driver: @[u8],
         output: |byte_buffer|::ByteBuffer,
         path_buf: |byte_buffer|::ByteBuffer,
@@ -1050,11 +1050,11 @@ public machine compose(
         man_cursor: u64,
         packed_offset: u64,
         member_name: @[u8],
-        has_packed: bool,
+        has_packed: bool8,
         packed_evaluator: @[u8],
-        has_generated: bool,
+        has_generated: bool8,
         generated: @[u8],
-        has_driver: bool,
+        has_driver: bool8,
         driver: @[u8],
         output: |byte_buffer|::ByteBuffer,
         path_buf: |byte_buffer|::ByteBuffer,
@@ -1236,7 +1236,7 @@ public machine compose(
 
 public machine compiler_source(
     repo_root: @[u8],
-    has_packed: bool,
+    has_packed: bool8,
     packed_evaluator: @[u8],
     output: |byte_buffer|::ByteBuffer
 ) -> |byte_buffer|::BufferGrowOutcome
@@ -1251,7 +1251,7 @@ public machine compiler_source(
 public machine program_source(
     repo_root: @[u8],
     generated: @[u8],
-    has_driver: bool,
+    has_driver: bool8,
     driver: @[u8],
     runtime: u8,
     output: |byte_buffer|::ByteBuffer

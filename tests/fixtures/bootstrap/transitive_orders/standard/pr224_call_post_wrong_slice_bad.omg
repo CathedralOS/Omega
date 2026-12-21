@@ -1,5 +1,5 @@
 data Cur [copy] { run_count: u64; }
-machine bump(a: @mutable [u32], b: @mutable [u32], cursors: @mutable Cur) -> bool
+machine bump(a: @mutable [u32], b: @mutable [u32], cursors: @mutable Cur) -> bool8
     requires cursors.run_count <= a.length
     ensures cursors.run_count <= a.length {
     match cursors.run_count < a.length {

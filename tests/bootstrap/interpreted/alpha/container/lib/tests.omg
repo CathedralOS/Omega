@@ -7,7 +7,7 @@ public trait ContainerTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     reaches none
     crashes? Trap {
@@ -41,7 +41,7 @@ machine write_bytes_at(
             true -> {},
             false -> {
                 let write_at: u64 = offset +% index;
-                let unused: bool = match write_at < destination.length {
+                let unused: bool8 = match write_at < destination.length {
                     true -> {
                         destination[write_at] = source[index];
                         true

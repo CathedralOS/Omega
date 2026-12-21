@@ -4,7 +4,7 @@ data Res [copy] {
     pos: u64;
 }
 
-machine bounded_param(limit: u64, ok: bool) -> Res
+machine bounded_param(limit: u64, ok: bool8) -> Res
     reaches none
     ensures result.status != 2u8 || result.pos <= limit
 {

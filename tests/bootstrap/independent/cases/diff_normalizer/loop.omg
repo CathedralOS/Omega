@@ -1,7 +1,7 @@
 machine accept(first: u32, last: u32) -> u8 requires first <= last { 42 }
 machine main() -> u8 terminates? {
     transition true { true -> step(12, 10, 13, 12, true) }
-    machine step(first: u32, middle: u32, next: u32, last: u32, again: bool) -> u8
+    machine step(first: u32, middle: u32, next: u32, last: u32, again: bool8) -> u8
     requires first <= middle + 2, middle <= 100, next <= 100, last <= 100 terminates? {
         transition again {
             true -> step(first, middle, next, last, false),

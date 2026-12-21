@@ -12,13 +12,13 @@ use {omega}/language/core/memory/run.omg as run_mod;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data IdentityRecord [copy] {
-    present: bool;
+    present: bool8;
     byte_count: u64;
     sha256_hex: [u8; 64];
 }
 
 public data LexicalIdentities [copy] {
-    present: bool;
+    present: bool8;
     production_prefix: IdentityRecord;
     source: IdentityRecord;
     generated: IdentityRecord;
@@ -33,17 +33,17 @@ public data CompileReportState [copy] {
     target_runtime: IdentityRecord;
     empty_entry: IdentityRecord;
     lexical: LexicalIdentities;
-    has_scalar_obs: bool;
-    has_enum: bool;
-    has_stored: bool;
-    has_lexer_scan: bool;
+    has_scalar_obs: bool8;
+    has_enum: bool8;
+    has_stored: bool8;
+    has_lexer_scan: bool8;
 }
 
 public machine empty_identity(
 ) -> IdentityRecord
     reaches none {
     mutable empty_hex: [u8; 64];
-    let _: bool = |byte_buffer|::compute_sha256_hex("", @mutable empty_hex);
+    let _: bool8 = |byte_buffer|::compute_sha256_hex("", @mutable empty_hex);
     IdentityRecord { present: false, byte_count: 0u64, sha256_hex: empty_hex }
 }
 
@@ -84,7 +84,7 @@ public machine identity_from_slice(
 ) -> IdentityRecord
     reaches none {
     mutable hex_storage: [u8; 64];
-    let ok: bool = |byte_buffer|::compute_sha256_hex(data_bytes, @mutable hex_storage);
+    let ok: bool8 = |byte_buffer|::compute_sha256_hex(data_bytes, @mutable hex_storage);
     IdentityRecord {
         present: ok,
         byte_count: data_bytes.length,
@@ -214,7 +214,7 @@ public machine populate_compiler_report(
     compiler_source_bytes: @[u8],
     compiler_exe_path: @[u8],
     report: @mutable CompileReportState
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -235,7 +235,7 @@ public machine populate_compiler_report(
                     let rt_limit: u64 = |byte_buffer|::min_u64(runtime_ready.length, rt_raw.length);
                     let runtime_id: IdentityRecord = identity_from_slice(@rt_raw[0..rt_limit]);
                     |byte_buffer|::buffer_close(move runtime_ready);
-                    let ready: bool = source_id.present && image_id.present && runtime_id.present;
+                    let ready: bool8 = source_id.present && image_id.present && runtime_id.present;
                     match ready {
                         false -> false,
                         true -> {
@@ -253,7 +253,7 @@ public machine populate_compiler_report(
 public machine populate_empty_entry_identity(
     compiled_dir: @[u8],
     report: @mutable CompileReportState
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -273,7 +273,7 @@ public machine populate_lexical_identities(
     compiled_dir: @[u8],
     prefix_bytes: @[u8],
     report: @mutable CompileReportState
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -285,7 +285,7 @@ public machine populate_lexical_identities(
     let target_id: IdentityRecord = blocks? identity_from_dir_artifact(compiled_dir, "lexical-target", ".delta");
     let image_id: IdentityRecord = blocks? identity_from_dir_artifact(compiled_dir, "lexical-target", "");
     let output_id: IdentityRecord = blocks? identity_from_dir_artifact(compiled_dir, "lexical", ".output");
-    let ready: bool = prefix_id.present && source_id.present && generated_id.present && target_id.present && image_id.present && output_id.present;
+    let ready: bool8 = prefix_id.present && source_id.present && generated_id.present && target_id.present && image_id.present && output_id.present;
     transition ready {
         false -> false,
         true -> {
@@ -366,7 +366,7 @@ machine append_identity_record_field(
     depth: u64,
     key: @[u8],
     record: IdentityRecord,
-    trailing_comma: bool
+    trailing_comma: bool8
 ) -> |byte_buffer|::BufferGrowOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -387,7 +387,7 @@ machine append_dir_artifact_identity_field(
     suffix: @[u8],
     depth: u64,
     key: @[u8],
-    trailing_comma: bool,
+    trailing_comma: bool8,
     buffer: |byte_buffer|::ByteBuffer
 ) -> |byte_buffer|::BufferGrowOutcome
     blocks?
@@ -452,7 +452,7 @@ machine append_lexical_section(
 
 machine append_scalar_observations_section(
     compiled_dir: @[u8],
-    include_section: bool,
+    include_section: bool8,
     buffer: |byte_buffer|::ByteBuffer
 ) -> |byte_buffer|::BufferGrowOutcome
     blocks?
@@ -488,7 +488,7 @@ machine append_scalar_observations_section(
             false -> {
                 let control_name: @[u8] = |tables_mod|::scalar_control_name(control_index);
                 let obs_record: IdentityRecord = blocks? load_scalar_obs_identity(compiled_dir, control_name);
-                let has_more: bool = (control_index +| 1u64) < |tables_mod|::CONTROLS_COUNT;
+                let has_more: bool8 = (control_index +| 1u64) < |tables_mod|::CONTROLS_COUNT;
                 match |byte_buffer|::buffer_push_slice(move buffer, "    {\n") {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as item0 } ->
@@ -555,7 +555,7 @@ machine append_scalar_observations_section(
 
 machine append_enum_customer_section(
     compiled_dir: @[u8],
-    include_section: bool,
+    include_section: bool8,
     buffer: |byte_buffer|::ByteBuffer
 ) -> |byte_buffer|::BufferGrowOutcome
     blocks?
@@ -632,7 +632,7 @@ machine append_program_artifact_entry(
     compiled_dir: @[u8],
     key: @[u8],
     artifact_name: @[u8],
-    trailing_comma: bool,
+    trailing_comma: bool8,
     buffer: |byte_buffer|::ByteBuffer
 ) -> |byte_buffer|::BufferGrowOutcome
     blocks?
@@ -697,7 +697,7 @@ machine append_program_artifact_entry(
 
 machine append_stored_customers_section(
     compiled_dir: @[u8],
-    include_section: bool,
+    include_section: bool8,
     buffer: |byte_buffer|::ByteBuffer
 ) -> |byte_buffer|::BufferGrowOutcome
     blocks?
@@ -835,7 +835,7 @@ machine append_stored_customers_section(
 
 machine append_lexer_scan_section(
     compiled_dir: @[u8],
-    include_section: bool,
+    include_section: bool8,
     buffer: |byte_buffer|::ByteBuffer
 ) -> |byte_buffer|::BufferGrowOutcome
     blocks?
@@ -888,7 +888,7 @@ machine append_lexer_scan_section(
         compiled_dir: @[u8],
         key: @[u8],
         artifact_name: @[u8],
-        trailing_comma: bool,
+        trailing_comma: bool8,
         buffer: |byte_buffer|::ByteBuffer
     ) -> |byte_buffer|::BufferGrowOutcome
         blocks?
@@ -945,7 +945,7 @@ machine append_lexer_scan_section(
     machine append_scan_tail(
         compiled_dir: @[u8],
         artifact_name: @[u8],
-        trailing_comma: bool,
+        trailing_comma: bool8,
         buffer: |byte_buffer|::ByteBuffer
     ) -> |byte_buffer|::BufferGrowOutcome
         blocks?
@@ -993,7 +993,7 @@ public machine write_compile_checkpoint(
     refusal_controls: u64,
     native_transfers: u64,
     report: @CompileReportState
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |rusage_mod|::ChildResourceUsage + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1022,7 +1022,7 @@ public machine write_compile_checkpoint(
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as json_buf } -> {
                     let j_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@json_buf.run);
                     let j_limit: u64 = |byte_buffer|::min_u64(json_buf.length, j_raw.length);
-                    let wrote: bool = blocks? write_result_file(compiled_dir, @j_raw[0..j_limit]);
+                    let wrote: bool8 = blocks? write_result_file(compiled_dir, @j_raw[0..j_limit]);
                     |byte_buffer|::buffer_close(move json_buf);
                     wrote
                 }
@@ -1032,7 +1032,7 @@ public machine write_compile_checkpoint(
     machine write_result_file(
         compiled_dir: @[u8],
         contents: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1049,7 +1049,7 @@ public machine write_compile_checkpoint(
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as full_path } -> {
                         let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@full_path.run);
                         let limit: u64 = |byte_buffer|::min_u64(full_path.length, raw.length);
-                        let wrote: bool = blocks? |byte_buffer|::write_file_exact(@raw[0..limit], contents);
+                        let wrote: bool8 = blocks? |byte_buffer|::write_file_exact(@raw[0..limit], contents);
                         |byte_buffer|::buffer_close(move full_path);
                         wrote
                     }

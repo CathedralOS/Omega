@@ -1,4 +1,4 @@
-machine visit(value: @mutable u8, done: bool) -> u8 terminates? {
+machine visit(value: @mutable u8, done: bool8) -> u8 terminates? {
     mutable local: u8 = 7;
     $value = 42;
     transition done {

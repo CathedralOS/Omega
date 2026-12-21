@@ -282,7 +282,7 @@ public machine pack_source_closure(
         manifest_dir: @[u8],
         text: @[u8],
         cursor: u64,
-        is_header_line: bool,
+        is_header_line: bool8,
         output: |buffer_lib|::ByteBuffer
     ) -> |buffer_lib|::BufferGrowOutcome
         requires cursor <= text.length
@@ -349,7 +349,7 @@ public machine pack_source_closure(
         let tok3_end: u64 = find_space(line, tok3_start, line.length);
         let tok4_start: u64 = skip_spaces(line, tok3_end, line.length);
         let tok4_end: u64 = find_space(line, tok4_start, line.length);
-        let valid_tokens: bool = tok0_end > 0u64 && |buffer_lib|::bytes_equal(@line[0..tok0_end], "member") && tok1_start < tok1_end && tok2_start < tok2_end
+        let valid_tokens: bool8 = tok0_end > 0u64 && |buffer_lib|::bytes_equal(@line[0..tok0_end], "member") && tok1_start < tok1_end && tok2_start < tok2_end
             && tok3_start < tok3_end && tok4_start < tok4_end;
         transition valid_tokens {
             false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output },

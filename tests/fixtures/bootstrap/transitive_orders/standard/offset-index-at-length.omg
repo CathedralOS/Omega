@@ -8,10 +8,10 @@ requires start < 1000000000 terminates? {
     }
 }
 
-machine bare_and_strict(src: @[u8], start: u64) -> bool
+machine bare_and_strict(src: @[u8], start: u64) -> bool8
 requires start < 1000000000 terminates? {
-    let ok0: bool = start + 1 <= src.length && src[start] == 100;
-    let ok3: bool = start + 3 < src.length && src[start + 3] == 97;
+    let ok0: bool8 = start + 1 <= src.length && src[start] == 100;
+    let ok3: bool8 = start + 3 < src.length && src[start + 3] == 97;
     ok0 && ok3
 }
 
@@ -19,7 +19,7 @@ machine main() -> u8 terminates? {
     let k1: u8 = kw("asm", 0, 97, 115);
     let k2: u8 = kw("data!", 0, 100, 97);
     let k3: u8 = kw("da", 0, 100, 97);
-    let bs: bool = bare_and_strict("data!", 0);
+    let bs: bool8 = bare_and_strict("data!", 0);
     transition k1 == 1 && k2 == 2 && k3 == 0 && bs {
         true -> 42,
         _ -> 1

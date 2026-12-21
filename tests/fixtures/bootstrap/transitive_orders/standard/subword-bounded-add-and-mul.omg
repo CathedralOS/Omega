@@ -3,7 +3,7 @@ const UW_BASE: u8 = 16;
 const IW_BASE: u8 = 128;
 
 machine suf2(b0: u8, b1: u8) -> u8 terminates? {
-    let ok_d: bool = b1 >= 49 && b1 <= 57;
+    let ok_d: bool8 = b1 >= 49 && b1 <= 57;
     let w: u8 = match ok_d { true -> b1 - 48, _ -> 0 };
     transition {
         b0 == 117 && ok_d -> (UW_BASE + w),
@@ -13,7 +13,7 @@ machine suf2(b0: u8, b1: u8) -> u8 terminates? {
 }
 
 machine suf3(b0: u8, b1: u8, b2: u8) -> u8 terminates? {
-    let ok_d: bool = b1 >= 49 && b1 <= 54 && b2 >= 48 && b2 <= 57;
+    let ok_d: bool8 = b1 >= 49 && b1 <= 54 && b2 >= 48 && b2 <= 57;
     let w: u8 = match ok_d { true -> (b1 - 48) * 10 + (b2 - 48), _ -> 0 };
     transition {
         b0 == 117 && ok_d && w >= 10 && w <= 64 -> (UW_BASE + w),

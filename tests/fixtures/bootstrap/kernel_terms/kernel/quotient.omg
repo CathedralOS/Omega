@@ -850,7 +850,7 @@ machine lift_coherence(
 machine wrap_lift_binders(
     la: @mutable |lvl|::LevelArena,
     ta: @mutable |tm|::TermArena,
-    is_lam: bool,
+    is_lam: bool8,
     rest: u32
 ) -> u32 {
     let ty2: u32 = q_ty(la, ta, 2);

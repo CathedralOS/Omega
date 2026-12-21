@@ -1,8 +1,8 @@
 public data Carrier [copy] {
-    integer: bool;
-    signed: bool;
-    fixed_width: bool;
-    qualified: bool;
+    integer: bool8;
+    signed: bool8;
+    fixed_width: bool8;
+    qualified: bool8;
     width_bits: u64;
 }
 public machine carrier<T>(
@@ -16,7 +16,7 @@ public machine carrier<T>(
     }
 }
 public machine is_fixed_width_integer<T>(
-) -> bool
+) -> bool8
     ensures result == (carrier::<T>().integer && carrier::<T>().fixed_width) {
     carrier::<T>().integer && carrier::<T>().fixed_width
 }

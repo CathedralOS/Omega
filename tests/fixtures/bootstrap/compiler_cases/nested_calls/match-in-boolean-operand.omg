@@ -1,5 +1,5 @@
-machine yes()->bool{true}
+machine yes()->bool8{true}
         machine main()->u8{
-            let result:bool = false && (match yes() {true -> true, _ -> false});
+            let result:bool8 = false && (match yes() {true -> true, _ -> false});
             match result {true -> 40, _ -> 42}
         }

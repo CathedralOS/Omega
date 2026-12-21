@@ -1,7 +1,7 @@
 
 data SetBuf {
     len: u64;
-    spilled: bool;
+    spilled: bool8;
     items: [u64; 256];
     buckets: [u32; 64];
 }
@@ -11,7 +11,7 @@ machine spill_only(s: @mutable SetBuf) {
     s.spilled = true;
 }
 
-machine insert_nested(s: @mutable SetBuf, val: u64) -> bool {
+machine insert_nested(s: @mutable SetBuf, val: u64) -> bool8 {
     match s.len >= 256u64 {
         true -> false,
         _ -> {
@@ -32,7 +32,7 @@ machine insert_nested(s: @mutable SetBuf, val: u64) -> bool {
     }
 }
 
-machine bsearch_u64(arr: @[u64; 256], target: u64, lo: u64, hi: u64) -> bool
+machine bsearch_u64(arr: @[u64; 256], target: u64, lo: u64, hi: u64) -> bool8
     requires lo <= hi && hi <= 256u64
     terminates?
 {
@@ -52,7 +52,7 @@ machine bsearch_u64(arr: @[u64; 256], target: u64, lo: u64, hi: u64) -> bool
     }
 }
 
-machine bsearch_u32_shr(arr: @[u64; 256], target: u64, lo: u32, hi: u32) -> bool
+machine bsearch_u32_shr(arr: @[u64; 256], target: u64, lo: u32, hi: u32) -> bool8
     requires lo <= hi && hi <= 256u32
     terminates?
 {
@@ -91,12 +91,12 @@ machine main() -> u8
     mutable sb: SetBuf;
     sb.len = 0u64;
     sb.spilled = false;
-    let ok1: bool = insert_nested(@mutable sb, 10u64);
-    let ok2: bool = insert_nested(@mutable sb, 20u64);
-    let ok3: bool = insert_nested(@mutable sb, 30u64);
-    let f1: bool = bsearch_u64(@sb.items, 20u64, 0u64, 3u64);
-    let f2: bool = !bsearch_u64(@sb.items, 25u64, 0u64, 3u64);
-    let f3: bool = bsearch_u32_shr(@sb.items, 30u64, 0u32, 3u32);
+    let ok1: bool8 = insert_nested(@mutable sb, 10u64);
+    let ok2: bool8 = insert_nested(@mutable sb, 20u64);
+    let ok3: bool8 = insert_nested(@mutable sb, 30u64);
+    let f1: bool8 = bsearch_u64(@sb.items, 20u64, 0u64, 3u64);
+    let f2: bool8 = !bsearch_u64(@sb.items, 25u64, 0u64, 3u64);
+    let f3: bool8 = bsearch_u32_shr(@sb.items, 30u64, 0u32, 3u32);
     let rem: u64 = unbounded_mid_step(10u64, 20u64);
     let m32: u32 = mid_u32_incl(100u32, 200u32);
     match ok1 && ok2 && ok3 && sb.len == 3u64 && f1 && f2 && f3 && rem == 4u64 && m32 == 150u32 {

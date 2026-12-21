@@ -170,7 +170,7 @@ public machine push_invocation_custom(
     subject: @[u8],
     product_tag: u32,
     target_profile: @[u8],
-    has_commitment_override: bool,
+    has_commitment_override: bool8,
     commitment_override: @[u8]
 ) -> |byte_arena|::BufferGrowOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -217,7 +217,7 @@ public machine wrap_ocreq_subject_custom(
     subject: @[u8],
     product_tag: u32,
     target_profile: @[u8],
-    has_commitment_override: bool,
+    has_commitment_override: bool8,
     commitment_override: @[u8]
 ) -> |byte_arena|::BufferGrowOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -285,7 +285,7 @@ public machine push_ocreq_request(
     output: |byte_arena|::ByteBuffer,
     source: @[u8],
     snapshot_path: @[u8],
-    has_custom_lineage: bool,
+    has_custom_lineage: bool8,
     custom_lineage_field: @[u8]
 ) -> |byte_arena|::BufferGrowOutcome
     reaches |virtual_memory|::OsPageMemory
@@ -315,7 +315,7 @@ public machine push_ocreq_request(
 
     machine push_lineage_field(
         buffer: |byte_arena|::ByteBuffer,
-        has_custom_lineage: bool,
+        has_custom_lineage: bool8,
         custom_lineage_field: @[u8]
     ) -> |byte_arena|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
@@ -367,7 +367,7 @@ public machine push_ocreq_request(
         build_digest: @[u8; 32],
         source: @[u8],
         snapshot_path: @[u8],
-        has_custom_lineage: bool,
+        has_custom_lineage: bool8,
         custom_lineage_field: @[u8]
     ) -> |byte_arena|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
@@ -459,7 +459,7 @@ public machine blake3_package_key(
     package_name: @[u8],
     lineage_payload: @[u8],
     digest_out: @mutable [u8; 32]
-) -> bool
+) -> bool8
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
@@ -867,7 +867,7 @@ public machine ocreq_multi_builder_row_offset(
     reaches none {
     let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@builder.row_offsets_buffer.run);
     let byte_offset: u64 = row_index *| 8u64;
-    let valid: bool = builder.row_offsets_buffer.length <= raw.length && raw.length >= 8u64 && builder.row_offsets_buffer.length >= 8u64 && byte_offset <= builder.row_offsets_buffer.length - 8u64
+    let valid: bool8 = builder.row_offsets_buffer.length <= raw.length && raw.length >= 8u64 && builder.row_offsets_buffer.length >= 8u64 && byte_offset <= builder.row_offsets_buffer.length - 8u64
         && byte_offset <= raw.length - 8u64;
     transition valid {
         false -> 0u64,
@@ -1128,7 +1128,7 @@ public machine ocreq_multi_builder_finish(
     root_role: u32,
     product_tag: u32,
     target_profile: @[u8],
-    has_commitment_override: bool,
+    has_commitment_override: bool8,
     commitment_override: @[u8],
     output: |byte_arena|::ByteBuffer
 ) -> |byte_arena|::BufferGrowOutcome

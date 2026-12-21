@@ -13,5 +13,5 @@ public data TermArena [copy] {
     hc_dirty: [u16; 16384];
     hc_dirty_len: u32;
     count: u32;
-    dirty: bool;
+    dirty: bool8;
 }

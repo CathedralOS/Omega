@@ -78,7 +78,7 @@ public machine argument_table_equals_at(
     table: @ArgumentTable,
     argument_index: u64,
     expected: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     let spans_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@table.spans_buffer.run);
     let arena_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@table.bytes_arena.run);

@@ -1,6 +1,6 @@
 machine main() -> u8 {
     let x: u32 = flag();
-    let y: bool = flag();
+    let y: bool8 = flag();
     42
 }
-machine flag() -> bool { true }
+machine flag() -> bool8 { true }

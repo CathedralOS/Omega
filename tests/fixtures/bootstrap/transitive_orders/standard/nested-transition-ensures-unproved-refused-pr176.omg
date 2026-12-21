@@ -3,7 +3,7 @@ public data SliceRange [copy] {
     start: u64;
     end: u64;
 }
-public machine range_valid(r: SliceRange, pool_len: u64) -> bool
+public machine range_valid(r: SliceRange, pool_len: u64) -> bool8
     ensures !result || (r.start <= r.end && r.end <= pool_len)
 {
     transition r.start <= r.end {

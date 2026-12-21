@@ -1,6 +1,6 @@
 data Graph { limit: u64; slots: [u8; 4]; }
 machine read_after_write(g: @mutable Graph, idx: u64) -> u8 {
-    let valid: bool = g.limit > 0 && idx < 4;
+    let valid: bool8 = g.limit > 0 && idx < 4;
     transition valid {
         true -> { g.limit = 0; g.slots[idx] },
         _ -> 7

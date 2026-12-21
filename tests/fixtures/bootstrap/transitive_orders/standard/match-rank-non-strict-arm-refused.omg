@@ -1,4 +1,4 @@
-machine bad(s: @[u32], i: u64, flag: bool) -> u64 requires i <= s.length terminates by s.length - i {
+machine bad(s: @[u32], i: u64, flag: bool8) -> u64 requires i <= s.length terminates by s.length - i {
     transition i < s.length {
         false -> i,
         true -> {

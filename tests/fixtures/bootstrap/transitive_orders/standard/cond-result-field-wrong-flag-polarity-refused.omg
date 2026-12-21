@@ -1,4 +1,4 @@
-data Lookup [copy] { found: bool; position: u64; }
+data Lookup [copy] { found: bool8; position: u64; }
 machine main() -> u8 { 42u8 }
 machine find(items: @[u64], count: u64) -> Lookup
     requires count <= items.length

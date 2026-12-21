@@ -1,6 +1,6 @@
 const MAX_ABS: i64 = 1073741824i64;
 
-machine clamp_aligned(flag: bool, bytes: i64) -> i64
+machine clamp_aligned(flag: bool8, bytes: i64) -> i64
     requires bytes >= -MAX_ABS && bytes <= MAX_ABS
     ensures result >= -MAX_ABS - 16i64 && result <= MAX_ABS + 16i64 {
     match flag {
@@ -9,7 +9,7 @@ machine clamp_aligned(flag: bool, bytes: i64) -> i64
     }
 }
 
-machine aligned_diff(flag: bool, a: i64, b: i64) -> i64
+machine aligned_diff(flag: bool8, a: i64, b: i64) -> i64
     requires a >= -MAX_ABS && a <= MAX_ABS && b >= -MAX_ABS && b <= MAX_ABS {
     clamp_aligned(flag, a) - clamp_aligned(flag, b)
 }

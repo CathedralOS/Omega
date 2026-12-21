@@ -6,7 +6,7 @@ machine first_or_zero(items: @[u64]) -> u64 {
     }
 }
 
-machine update_after_view(stack: @mutable [u64], len: u64, flag: bool) -> u64
+machine update_after_view(stack: @mutable [u64], len: u64, flag: bool8) -> u64
     requires len <= stack.length && stack.length > 0u64
 {
     transition true {

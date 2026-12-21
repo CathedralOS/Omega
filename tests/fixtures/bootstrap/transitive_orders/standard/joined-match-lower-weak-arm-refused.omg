@@ -1,5 +1,5 @@
 machine g(a: u64, b: u64) -> u64 requires a <= b { b }
-machine f(buf: @mutable [u32], start: u64, cur: u64, flag: bool) -> u64 requires start <= cur && cur > 0u64 && buf.length > 0u64 {
+machine f(buf: @mutable [u32], start: u64, cur: u64, flag: bool8) -> u64 requires start <= cur && cur > 0u64 && buf.length > 0u64 {
     let next_cur: u64 = match flag { true -> { buf[0u64] = 1u32; cur - 1u64 }, false -> cur };
     g(start, next_cur)
 }

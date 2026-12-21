@@ -1,5 +1,5 @@
 
-machine is_plain(src: @[u8], idx: u64) -> bool
+machine is_plain(src: @[u8], idx: u64) -> bool8
 requires idx < src.length terminates? { src[idx] != 120 }
 
 machine take_end(src: @[u8], start: u64, end: u64) -> u8

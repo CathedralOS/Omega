@@ -6,11 +6,11 @@ machine need_pos(slots: @mutable [u64]) -> u8
     slots[0u64] = 42u64;
     42u8
 }
-public machine run(slots: @mutable [u64], row_count: u64, flag: bool) -> u8
+public machine run(slots: @mutable [u64], row_count: u64, flag: bool8) -> u8
     requires row_count < 100u64
 {
     let next_count: u64 = row_count + 1u64;
-    let needs_open: bool = flag || next_count > LIMIT;
+    let needs_open: bool8 = flag || next_count > LIMIT;
     match needs_open && slots.length < next_count {
         true -> 1u8,
         false -> need_pos(slots)

@@ -15,7 +15,7 @@ public trait HostedTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -132,7 +132,7 @@ public machine test_optimization_control_verification()
     let obs_final: |buffer_lib|::ByteBuffer = append_synthetic_opt_cases(move obs_init, 0u64);
     let obs_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@obs_final.run);
     let obs_length: u64 = obs_final.length;
-    let verified: bool = match obs_length <= obs_storage.length {
+    let verified: bool8 = match obs_length <= obs_storage.length {
         false -> false,
         true -> |stage_checks|::verify_optimization_observations(@controls, @obs_storage[0..obs_length], 2u32)
     };
@@ -218,7 +218,7 @@ public machine test_test_group_control_verification()
     let obs_done: |buffer_lib|::ByteBuffer = append_rejected_group_tail(move after_inactive_count, 5u64);
     let obs_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@obs_done.run);
     let obs_length: u64 = obs_done.length;
-    let verified: bool = match obs_length <= obs_storage.length {
+    let verified: bool8 = match obs_length <= obs_storage.length {
         false -> false,
         true -> |stage_checks|::verify_test_group_observations(@controls, @obs_storage[0..obs_length])
     };

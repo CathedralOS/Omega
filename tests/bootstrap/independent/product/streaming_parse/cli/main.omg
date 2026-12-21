@@ -17,14 +17,14 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 // Omega replacement for `tests/bootstrap/independent/product/streaming_parse.py`.
 
 data CliConfig {
-    ok: bool;
-    run_parser: bool;
-    run_compiler_pos: bool;
-    run_compiler_neg: bool;
-    all_units: bool;
-    controls_b: bool;
-    omega_ocreq: bool;
-    emit_requests: bool;
+    ok: bool8;
+    run_parser: bool8;
+    run_compiler_pos: bool8;
+    run_compiler_neg: bool8;
+    all_units: bool8;
+    controls_b: bool8;
+    omega_ocreq: bool8;
+    emit_requests: bool8;
     timeout_seconds: u64;
     evaluator_path: |byte_buffer|::ByteBuffer;
     emit_dir: |byte_buffer|::ByteBuffer;
@@ -47,7 +47,7 @@ machine write_work_file(
     work_dir: @[u8],
     file_name: @[u8],
     bytes: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -69,7 +69,7 @@ machine write_work_file(
                             false
                         },
                         true -> {
-                            let wrote: bool = blocks? |source_lib|::write_host_file(@raw[0..path_buffer.length], bytes);
+                            let wrote: bool8 = blocks? |source_lib|::write_host_file(@raw[0..path_buffer.length], bytes);
                             |byte_buffer|::buffer_close(move path_buffer);
                             wrote
                         }
@@ -97,8 +97,8 @@ machine get_work_dir_for_parent(
         |byte_buffer|::FindOutcome::Found { offset } -> offset,
         |byte_buffer|::FindOutcome::Missing -> evaluator_path.length
     };
-    let has_slash: bool = slash_offset < evaluator_path.length;
-    let has_backslash: bool = backslash_offset < evaluator_path.length;
+    let has_slash: bool8 = slash_offset < evaluator_path.length;
+    let has_backslash: bool8 = backslash_offset < evaluator_path.length;
     let parent_len: u64 = match has_slash && has_backslash {
         true ->
             match slash_offset > backslash_offset {
@@ -233,7 +233,7 @@ machine parse_cli(
         state: CliConfig
     ) -> CliConfig
         reaches none {
-        let has_target: bool = state.emit_requests || state.evaluator_path.length > 0u64;
+        let has_target: bool8 = state.emit_requests || state.evaluator_path.length > 0u64;
         transition has_target {
             true -> move state,
             false -> mark_failed(move state)
@@ -566,7 +566,7 @@ machine read_parser_sources(
 
 machine read_product_units_stdin(
     repo_root: @[u8],
-    include_extra: bool,
+    include_extra: bool8,
     output: |byte_buffer|::ByteBuffer
 ) -> |byte_buffer|::BufferGrowOutcome
     blocks?
@@ -823,11 +823,11 @@ machine run_parser_case(
     repo_root: @[u8],
     evaluator_path: @[u8],
     closure_bytes: @[u8],
-    include_extra: bool,
+    include_extra: bool8,
     timeout_seconds: u64,
-    emit_only: bool,
+    emit_only: bool8,
     emit_dir: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -864,7 +864,7 @@ machine run_parser_case(
                                             false
                                         },
                                         true -> {
-                                            let ok: bool = blocks? frame_and_exec_parser(
+                                            let ok: bool8 = blocks? frame_and_exec_parser(
                                                 evaluator_path,
                                                 closure_bytes,
                                                 @parser_raw[0..parser_source.length],
@@ -890,11 +890,11 @@ machine run_parser_case(
         closure_bytes: @[u8],
         source_slice: @[u8],
         stdin_slice: @[u8],
-        include_extra: bool,
+        include_extra: bool8,
         timeout_seconds: u64,
-        emit_only: bool,
+        emit_only: bool8,
         emit_dir: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -926,7 +926,7 @@ machine run_parser_case(
                                                         false
                                                     },
                                                     true -> {
-                                                        let req_ok: bool = blocks? write_work_file(emit_dir, "parser-all.eereq", @raw[0..req_buffer.length]);
+                                                        let req_ok: bool8 = blocks? write_work_file(emit_dir, "parser-all.eereq", @raw[0..req_buffer.length]);
                                                         |byte_buffer|::buffer_close(move req_buffer);
                                                         req_ok
                                                     }
@@ -938,14 +938,14 @@ machine run_parser_case(
                                                         false
                                                     },
                                                     true -> {
-                                                        let req_ok: bool = blocks? write_work_file(emit_dir, "parser.eereq", @raw[0..req_buffer.length]);
+                                                        let req_ok: bool8 = blocks? write_work_file(emit_dir, "parser.eereq", @raw[0..req_buffer.length]);
                                                         |byte_buffer|::buffer_close(move req_buffer);
                                                         req_ok
                                                     }
                                                 }
                                         },
                                     false -> {
-                                        let obs_ok: bool = blocks? run_expect_observation(
+                                        let obs_ok: bool8 = blocks? run_expect_observation(
                                             evaluator_path,
                                             @raw[0..req_buffer.length],
                                             timeout_seconds,
@@ -972,7 +972,7 @@ machine run_expect_observation(
     request_bytes: @[u8],
     timeout_seconds: u64,
     expected_bytes: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -981,7 +981,7 @@ machine run_expect_observation(
     let no_args: [@[u8]; 0] = [];
     let no_env: [@[u8]; 0] = [];
     let outcome: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_process(evaluator_path, @no_args[..], "", @no_env[..], request_bytes, timeout_seconds);
-    let stderr_empty: bool = outcome.stderr_buffer.length == 0u64;
+    let stderr_empty: bool8 = outcome.stderr_buffer.length == 0u64;
     |byte_buffer|::buffer_close(move outcome.stderr_buffer);
     let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@outcome.stdout_buffer.run);
     match outcome.ok && !outcome.timed_out && outcome.exited && outcome.exit_code == 0u32 && stderr_empty && outcome.stdout_buffer.length <= raw.length {
@@ -990,7 +990,7 @@ machine run_expect_observation(
             false
         },
         true -> {
-            let passed: bool = |byte_buffer|::bytes_equal(@raw[0..outcome.stdout_buffer.length], expected_bytes);
+            let passed: bool8 = |byte_buffer|::bytes_equal(@raw[0..outcome.stdout_buffer.length], expected_bytes);
             |byte_buffer|::buffer_close(move outcome.stdout_buffer);
             passed
         }
@@ -1004,9 +1004,9 @@ machine run_compiler_mode(
     closure_bytes: @[u8],
     mode_char: @[u8],
     timeout_seconds: u64,
-    emit_only: bool,
+    emit_only: bool8,
     emit_dir: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
@@ -1045,7 +1045,7 @@ machine run_compiler_mode(
                                     false
                                 },
                                 true -> {
-                                    let ok: bool = blocks? frame_and_run_compiler(
+                                    let ok: bool8 = blocks? frame_and_run_compiler(
                                         repo_root,
                                         evaluator_path,
                                         closure_bytes,
@@ -1071,15 +1071,15 @@ machine run_compiler_mode(
         source_slice: @[u8],
         mode_char: @[u8],
         timeout_seconds: u64,
-        emit_only: bool,
+        emit_only: bool8,
         emit_dir: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
-        let is_negative: bool = |byte_buffer|::bytes_equal(mode_char, "n");
+        let is_negative: bool8 = |byte_buffer|::bytes_equal(mode_char, "n");
         transition |byte_buffer|::buffer_open(closure_bytes.length +| source_slice.length +| 64u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as req_init } ->
@@ -1100,12 +1100,12 @@ machine run_compiler_mode(
                                     true ->
                                         match is_negative {
                                             true -> {
-                                                let wrote: bool = blocks? write_work_file(emit_dir, "compiler-neg.eereq", @req_raw[0..req_buffer.length]);
+                                                let wrote: bool8 = blocks? write_work_file(emit_dir, "compiler-neg.eereq", @req_raw[0..req_buffer.length]);
                                                 |byte_buffer|::buffer_close(move req_buffer);
                                                 wrote
                                             },
                                             false -> {
-                                                let wrote: bool = blocks? write_work_file(emit_dir, "compiler-pos.eereq", @req_raw[0..req_buffer.length]);
+                                                let wrote: bool8 = blocks? write_work_file(emit_dir, "compiler-pos.eereq", @req_raw[0..req_buffer.length]);
                                                 |byte_buffer|::buffer_close(move req_buffer);
                                                 wrote
                                             }
@@ -1113,7 +1113,7 @@ machine run_compiler_mode(
                                     false ->
                                         match is_negative {
                                             true -> {
-                                                let ok: bool = blocks? run_expect_observation(
+                                                let ok: bool8 = blocks? run_expect_observation(
                                                     evaluator_path,
                                                     @req_raw[0..req_buffer.length],
                                                     timeout_seconds,
@@ -1123,7 +1123,7 @@ machine run_compiler_mode(
                                                 ok
                                             },
                                             false -> {
-                                                let ok: bool = blocks? verify_positive_tape(
+                                                let ok: bool8 = blocks? verify_positive_tape(
                                                     repo_root,
                                                     evaluator_path,
                                                     @req_raw[0..req_buffer.length],
@@ -1145,7 +1145,7 @@ machine run_compiler_mode(
         evaluator_path: @[u8],
         request_bytes: @[u8],
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
@@ -1161,7 +1161,7 @@ machine run_compiler_mode(
             request_bytes,
             timeout_seconds
         );
-        let stderr_empty: bool = outcome.stderr_buffer.length == 0u64;
+        let stderr_empty: bool8 = outcome.stderr_buffer.length == 0u64;
         |byte_buffer|::buffer_close(move outcome.stderr_buffer);
         let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@outcome.stdout_buffer.run);
         match outcome.ok && !outcome.timed_out && outcome.exited && outcome.exit_code == 0u32 && stderr_empty && outcome.stdout_buffer.length > 6u64
@@ -1177,7 +1177,7 @@ machine run_compiler_mode(
                         false
                     },
                     true -> {
-                        let stamped: bool = blocks? stamp_positive_tape(repo_root, evaluator_path, @raw[6..outcome.stdout_buffer.length], timeout_seconds);
+                        let stamped: bool8 = blocks? stamp_positive_tape(repo_root, evaluator_path, @raw[6..outcome.stdout_buffer.length], timeout_seconds);
                         |byte_buffer|::buffer_close(move outcome.stdout_buffer);
                         match stamped {
                             true -> |stdout_svc|::Console::write_line("streaming_parse --compiler-positive PASSED"),
@@ -1194,13 +1194,13 @@ machine run_compiler_mode(
         evaluator_path: @[u8],
         tape_bytes: @[u8],
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
-        let is_windows: bool = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+        let is_windows: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
         transition |byte_buffer|::buffer_open(evaluator_path.length +| 64u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as work_init } ->
@@ -1236,14 +1236,14 @@ machine run_compiler_mode(
                                             true -> |source_lib|::join_path(work_slice, "per_file_effects.exe", move exe_init),
                                             false -> |source_lib|::join_path(work_slice, "per_file_effects", move exe_init)
                                         };
-                                        let ran: bool = match joined {
+                                        let ran: bool8 = match joined {
                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                                                 |byte_buffer|::buffer_close(move kept_buffer);
                                                 false
                                             },
                                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_path } -> {
                                                 let exe_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exe_path.run);
-                                                let ok: bool = match exe_path.length <= exe_raw.length {
+                                                let ok: bool8 = match exe_path.length <= exe_raw.length {
                                                     false -> false,
                                                     true ->
                                                         blocks? |ocreq|::run_alpha_tape(
@@ -1275,9 +1275,9 @@ machine run_omega_customer_case(
     work_dir: @[u8],
     evaluator_path: @[u8],
     closure_bytes: @[u8],
-    is_controls: bool,
+    is_controls: bool8,
     timeout_seconds: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
@@ -1335,10 +1335,10 @@ machine run_omega_customer_case(
         evaluator_path: @[u8],
         closure_bytes: @[u8],
         guest_buffer: |byte_buffer|::ByteBuffer,
-        is_controls: bool,
+        is_controls: bool8,
         timeout_seconds: u64,
         stdin_init: |byte_buffer|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
@@ -1364,7 +1364,7 @@ machine run_omega_customer_case(
                         false
                     },
                     true -> {
-                        let ran: bool = blocks? execute_customer(
+                        let ran: bool8 = blocks? execute_customer(
                             repo_root,
                             evaluator_path,
                             closure_bytes,
@@ -1431,9 +1431,9 @@ machine run_omega_customer_case(
         closure_bytes: @[u8],
         guest_slice: @[u8],
         stdin_slice: @[u8],
-        is_controls: bool,
+        is_controls: bool8,
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
@@ -1455,7 +1455,7 @@ machine run_omega_customer_case(
                                 false
                             },
                             true -> {
-                                let ok: bool = blocks? run_customer_request(
+                                let ok: bool8 = blocks? run_customer_request(
                                     repo_root,
                                     evaluator_path,
                                     @req_raw[0..req_buffer.length],
@@ -1475,9 +1475,9 @@ machine run_omega_customer_case(
         repo_root: @[u8],
         evaluator_path: @[u8],
         request_bytes: @[u8],
-        is_controls: bool,
+        is_controls: bool8,
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
@@ -1493,7 +1493,7 @@ machine run_omega_customer_case(
             request_bytes,
             timeout_seconds
         );
-        let stderr_empty: bool = outcome.stderr_buffer.length == 0u64;
+        let stderr_empty: bool8 = outcome.stderr_buffer.length == 0u64;
         |byte_buffer|::buffer_close(move outcome.stderr_buffer);
         let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@outcome.stdout_buffer.run);
         let expected_ctrl_tape: @[u8] = "\x13\x0b\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00*\x00\x00\x00\x00\x00\x00\x00\x14";
@@ -1524,7 +1524,7 @@ machine run_omega_customer_case(
                                     }
                                 },
                             false -> {
-                                let stamped: bool = blocks? stamp_customer_tape(
+                                let stamped: bool8 = blocks? stamp_customer_tape(
                                     repo_root,
                                     evaluator_path,
                                     @raw[5..outcome.stdout_buffer.length],
@@ -1543,13 +1543,13 @@ machine run_omega_customer_case(
         evaluator_path: @[u8],
         tape_bytes: @[u8],
         timeout_seconds: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
-        let is_windows: bool = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+        let is_windows: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
         transition |byte_buffer|::buffer_open(evaluator_path.length +| 64u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as work_init } ->
@@ -1567,7 +1567,7 @@ machine run_omega_customer_case(
                             },
                             true -> {
                                 let work_slice: @[u8] = @work_raw[0..work_dir.length];
-                                let ok: bool = match |byte_buffer|::buffer_open(work_dir.length +| 32u64) {
+                                let ok: bool8 = match |byte_buffer|::buffer_open(work_dir.length +| 32u64) {
                                     |byte_buffer|::BufferOpenOutcome::Failed -> false,
                                     |byte_buffer|::BufferOpenOutcome::Ok { buffer as exe_init } -> {
                                         let join_res: |byte_buffer|::BufferGrowOutcome = match is_windows {
@@ -1581,7 +1581,7 @@ machine run_omega_customer_case(
                                             },
                                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_path } -> {
                                                 let exe_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@exe_path.run);
-                                                let ran: bool = match exe_path.length <= exe_raw.length {
+                                                let ran: bool8 = match exe_path.length <= exe_raw.length {
                                                     false -> false,
                                                     true ->
                                                         blocks? |ocreq|::run_alpha_tape(
@@ -1632,8 +1632,8 @@ public machine main()
 
     machine close_config_blocking(
         config: CliConfig,
-        value: bool
-    ) -> bool
+        value: bool8
+    ) -> bool8
         blocks?
         reaches |vm|::OsPageMemory
         crashes? Trap
@@ -1670,14 +1670,14 @@ public machine main()
 
     machine run_validated_config(
         config: CliConfig
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
         let eval_raw_check: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.evaluator_path.run);
-        let eval_ready: bool = config.emit_requests || (config.evaluator_path.length <= eval_raw_check.length && blocks? |source_lib|::host_path_exists(@eval_raw_check[0..config.evaluator_path.length]));
+        let eval_ready: bool8 = config.emit_requests || (config.evaluator_path.length <= eval_raw_check.length && blocks? |source_lib|::host_path_exists(@eval_raw_check[0..config.evaluator_path.length]));
         transition eval_ready {
             false -> {
                 |stderr_svc|::ErrorConsole::write_line("streaming_parse: evaluator not found");
@@ -1706,7 +1706,7 @@ public machine main()
                                                 blocks? close_config_blocking(move config, false)
                                             },
                                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as work_buffer } -> {
-                                                let ok: bool = blocks? run_with_root_and_work(@root_buffer, @work_buffer, @config);
+                                                let ok: bool8 = blocks? run_with_root_and_work(@root_buffer, @work_buffer, @config);
                                                 |byte_buffer|::buffer_close(move work_buffer);
                                                 |byte_buffer|::buffer_close(move root_buffer);
                                                 blocks? close_config_blocking(move config, ok)
@@ -1722,7 +1722,7 @@ public machine main()
         root_buffer: @|byte_buffer|::ByteBuffer,
         work_buffer: @|byte_buffer|::ByteBuffer,
         config: @CliConfig
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
@@ -1730,7 +1730,7 @@ public machine main()
         crashes? Abort {
         let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@root_buffer.run);
         let work_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@work_buffer.run);
-        let inner_ok: bool = match root_buffer.length <= root_raw.length && work_buffer.length <= work_raw.length {
+        let inner_ok: bool8 = match root_buffer.length <= root_raw.length && work_buffer.length <= work_raw.length {
             false -> false,
             true -> {
                 let work_slice: @[u8] = @work_raw[0..work_buffer.length];
@@ -1754,7 +1754,7 @@ public machine main()
                                 let closure_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@closure_buffer.run);
                                 let eval_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.evaluator_path.run);
                                 let emit_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@config.emit_dir.run);
-                                let ran: bool = match closure_buffer.length <= closure_raw.length && config.evaluator_path.length <= eval_raw.length
+                                let ran: bool8 = match closure_buffer.length <= closure_raw.length && config.evaluator_path.length <= eval_raw.length
                                         && config.emit_dir.length <= emit_raw.length {
                                     false -> false,
                                     true ->
@@ -1791,7 +1791,7 @@ public machine main()
         closure_bytes: @[u8],
         emit_dir: @[u8],
         config: @CliConfig
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::DirectoryEnumeration
@@ -1816,15 +1816,15 @@ public machine main()
                         }
                 },
             false -> {
-                let want_all: bool = !(config.run_parser || config.run_compiler_pos || config.run_compiler_neg);
-                let base_ok: bool = match config.controls_b || config.omega_ocreq {
+                let want_all: bool8 = !(config.run_parser || config.run_compiler_pos || config.run_compiler_neg);
+                let base_ok: bool8 = match config.controls_b || config.omega_ocreq {
                     true -> blocks? ret_bool_blocking(true),
                     false -> {
-                        let parser_ok: bool = match config.run_parser || want_all {
+                        let parser_ok: bool8 = match config.run_parser || want_all {
                             false -> blocks? ret_bool_blocking(true),
                             true -> blocks? run_parser_case(repo_root, evaluator_path, closure_bytes, config.all_units, config.timeout_seconds, false, emit_dir)
                         };
-                        let pos_ok: bool = match parser_ok {
+                        let pos_ok: bool8 = match parser_ok {
                             false -> blocks? ret_bool_blocking(false),
                             true ->
                                 match config.run_compiler_pos || want_all {
@@ -1842,7 +1842,7 @@ public machine main()
                                         )
                                 }
                         };
-                        let neg_ok: bool = match pos_ok {
+                        let neg_ok: bool8 = match pos_ok {
                             false -> blocks? ret_bool_blocking(false),
                             true ->
                                 match config.run_compiler_neg || want_all {
@@ -1863,7 +1863,7 @@ public machine main()
                         neg_ok
                     }
                 };
-                let ctrl_ok: bool = match base_ok && config.controls_b {
+                let ctrl_ok: bool8 = match base_ok && config.controls_b {
                     false -> blocks? ret_bool_blocking(base_ok),
                     true -> blocks? run_omega_customer_case(repo_root, work_dir, evaluator_path, closure_bytes, true, config.timeout_seconds)
                 };
@@ -1876,8 +1876,8 @@ public machine main()
     }
 
     machine ret_bool_blocking(
-        value: bool
-    ) -> bool
+        value: bool8
+    ) -> bool8
         blocks?
         reaches none {
         value

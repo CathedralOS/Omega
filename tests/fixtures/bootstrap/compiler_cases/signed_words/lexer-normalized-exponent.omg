@@ -2,7 +2,7 @@ data Norm128 [copy] {
     hi: u64;
     lo: u64;
     exp2: i64;
-    sticky: bool;
+    sticky: bool8;
 }
 machine exponent(input: Norm128) -> i64 { input.exp2 }
 machine main() -> u8 {

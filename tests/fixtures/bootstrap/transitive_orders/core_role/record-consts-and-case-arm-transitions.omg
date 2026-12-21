@@ -46,7 +46,7 @@ machine sum_pair(p: Pair) -> u32
 }
 machine echo_env() -> Envelope { FULL_ENV }
 
-machine eval_kind_tail(window: @[u64], k: Kind, flag: bool) -> u64 {
+machine eval_kind_tail(window: @[u64], k: Kind, flag: bool8) -> u64 {
     transition window.length >= 2u64 {
         false -> 0u64,
         true -> {
@@ -88,7 +88,7 @@ machine eval_kind_tail(window: @[u64], k: Kind, flag: bool) -> u64 {
     }
 }
 
-machine nested_match_tail(flag: bool, k: Kind) -> u64 {
+machine nested_match_tail(flag: bool8, k: Kind) -> u64 {
     match flag {
         true ->
             match k {

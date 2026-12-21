@@ -29,7 +29,7 @@ machine bump(b: @mutable Box, x: u64) -> u64 requires x < 16 ensures result <= 1
     x + 1
 }
 
-machine match_call_arm(flag: bool, x: u64) -> u16 requires x < 16 {
+machine match_call_arm(flag: bool8, x: u64) -> u16 requires x < 16 {
     mutable b: Box = Box { v: 0 };
     let out: u64 = match flag {
         true -> bump(@mutable b, x),

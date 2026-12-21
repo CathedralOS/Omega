@@ -1,7 +1,7 @@
 public data Trap {}
 data Counts [copy] { written: u64; }
-data Choice [copy] { ok: bool; idx: u64; }
-machine assert_true(cond: bool) crashes? Trap {
+data Choice [copy] { ok: bool8; idx: u64; }
+machine assert_true(cond: bool8) crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -17,7 +17,7 @@ machine fill_b(buf: @mutable [u64], c: Counts) -> Counts
     requires c.written <= buf.length
     ensures result.written <= buf.length
 { c }
-machine read_via_order(buf: @mutable [u64], flag: bool, c: Choice) -> u64
+machine read_via_order(buf: @mutable [u64], flag: bool8, c: Choice) -> u64
     requires buf.length >= 2u64
     crashes? Trap {
     assert_true(true);

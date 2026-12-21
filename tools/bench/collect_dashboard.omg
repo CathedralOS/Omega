@@ -33,18 +33,18 @@ public data CollectConfig {
     date: [u8; 32];
     date_len: u64;
     build_wall_tenths: u64; // Host build wall time in tenths of a second.
-    has_build_wall: bool;
+    has_build_wall: bool8;
 
     // Optional binary paths or pre-computed 64-char lowercase hex SHA-256 digests.
     // Explicit `--*-sha256` takes precedence over hashing `--*-bin`.
     omega_bin: [u8; 128];
     omega_bin_len: u64;
     omega_sha256: [u8; 64];
-    has_omega_sha256: bool;
+    has_omega_sha256: bool8;
     rust_lexer_bin: [u8; 128];
     rust_lexer_bin_len: u64;
     rust_lexer_sha256: [u8; 64];
-    has_rust_lexer_sha256: bool;
+    has_rust_lexer_sha256: bool8;
 
     // Input TSVs and optional app carveout JSON files (`<= MAX_APP_FILES`).
     compile_tsv: [u8; 128];
@@ -54,11 +54,11 @@ public data CollectConfig {
     app_paths: [[u8; 128]; 8];
     app_path_lens: [u64; 8];
     app_path_count: u64;
-    replace_apps: bool; // False => preserve existing profile apps and upsert by `id`; true => replace list.
+    replace_apps: bool8; // False => preserve existing profile apps and upsert by `id`; true => replace list.
 }
 
 data AppRef [copy] {
-    from_doc: bool; // True => offsets index into the existing dashboard `doc`; false => into `apps_buf`.
+    from_doc: bool8; // True => offsets index into the existing dashboard `doc`; false => into `apps_buf`.
     start: u64; // Raw JSON object span `[start..end)`.
     end: u64;
     id_start: u64; // Quoted `"id"` token span `[id_start..id_end)` (unquoted slice is `id_start+1..id_end-1`).
@@ -71,9 +71,9 @@ data AppTable {
 }
 
 data WriteState {
-    has_sha: bool;
+    has_sha: bool8;
     sha_hex: [u8; 64];
-    has_rust_sha: bool;
+    has_rust_sha: bool8;
     rust_sha_hex: [u8; 64];
     history_count: u64; // Number of history points emitted, printed in the final summary line.
 }
@@ -114,7 +114,7 @@ public machine init_collect_config(
 machine parse_hex64(
     src: @[u8],
     dst: @mutable [u8; 64]
-) -> bool
+) -> bool8
     terminates? {
     transition src.length == 64 {
         true -> walk(src, dst, 0),
@@ -125,7 +125,7 @@ machine parse_hex64(
         src: @[u8],
         dst: @mutable [u8; 64],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires src.length == 64 && i <= 64
         terminates? {
         transition i < 64 {
@@ -138,13 +138,13 @@ machine parse_hex64(
         src: @[u8],
         dst: @mutable [u8; 64],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires src.length == 64 && i < 64
         terminates? {
         let ch: u8 = src[i];
-        let is_digit: bool = ch >= 48 && ch <= 57;
-        let is_lo: bool = ch >= 97 && ch <= 102;
-        let is_hi: bool = ch >= 65 && ch <= 70;
+        let is_digit: bool8 = ch >= 48 && ch <= 57;
+        let is_lo: bool8 = ch >= 97 && ch <= 102;
+        let is_hi: bool8 = ch >= 65 && ch <= 70;
         transition is_digit || is_lo || is_hi {
             true -> {
                 dst[i] = match is_hi {
@@ -162,7 +162,7 @@ public machine apply_collect_flag(
     flag: @[u8],
     val: @[u8],
     cfg: @mutable CollectConfig
-) -> bool
+) -> bool8
     terminates? {
     transition |text|::bytes_eq(flag, "--data-file") {
         true -> {
@@ -176,7 +176,7 @@ public machine apply_collect_flag(
         flag: @[u8],
         val: @[u8],
         cfg: @mutable CollectConfig
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition |text|::bytes_eq(flag, "--profile") {
             true -> {
@@ -191,7 +191,7 @@ public machine apply_collect_flag(
         flag: @[u8],
         val: @[u8],
         cfg: @mutable CollectConfig
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition |text|::bytes_eq(flag, "--profile-name") {
             true -> {
@@ -206,7 +206,7 @@ public machine apply_collect_flag(
         flag: @[u8],
         val: @[u8],
         cfg: @mutable CollectConfig
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition |text|::bytes_eq(flag, "--revision") {
             true -> {
@@ -221,7 +221,7 @@ public machine apply_collect_flag(
         flag: @[u8],
         val: @[u8],
         cfg: @mutable CollectConfig
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition |text|::bytes_eq(flag, "--date") {
             true -> {
@@ -236,7 +236,7 @@ public machine apply_collect_flag(
         flag: @[u8],
         val: @[u8],
         cfg: @mutable CollectConfig
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition |text|::bytes_eq(flag, "--build-wall-s") {
             true -> {
@@ -258,7 +258,7 @@ public machine apply_collect_flag(
         flag: @[u8],
         val: @[u8],
         cfg: @mutable CollectConfig
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition |text|::bytes_eq(flag, "--omega-bin") {
             true -> {
@@ -273,11 +273,11 @@ public machine apply_collect_flag(
         flag: @[u8],
         val: @[u8],
         cfg: @mutable CollectConfig
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition |text|::bytes_eq(flag, "--omega-sha256") {
             true -> {
-                let ok: bool = parse_hex64(val, @mutable cfg.omega_sha256);
+                let ok: bool8 = parse_hex64(val, @mutable cfg.omega_sha256);
                 cfg.has_omega_sha256 = ok;
                 ok
             },
@@ -289,7 +289,7 @@ public machine apply_collect_flag(
         flag: @[u8],
         val: @[u8],
         cfg: @mutable CollectConfig
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition |text|::bytes_eq(flag, "--rust-lexer-bin") {
             true -> {
@@ -304,11 +304,11 @@ public machine apply_collect_flag(
         flag: @[u8],
         val: @[u8],
         cfg: @mutable CollectConfig
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition |text|::bytes_eq(flag, "--rust-lexer-sha256") {
             true -> {
-                let ok: bool = parse_hex64(val, @mutable cfg.rust_lexer_sha256);
+                let ok: bool8 = parse_hex64(val, @mutable cfg.rust_lexer_sha256);
                 cfg.has_rust_lexer_sha256 = ok;
                 ok
             },
@@ -320,7 +320,7 @@ public machine apply_collect_flag(
         flag: @[u8],
         val: @[u8],
         cfg: @mutable CollectConfig
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition |text|::bytes_eq(flag, "--compile-tsv") {
             true -> {
@@ -335,7 +335,7 @@ public machine apply_collect_flag(
         flag: @[u8],
         val: @[u8],
         cfg: @mutable CollectConfig
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition |text|::bytes_eq(flag, "--runtime-tsv") {
             true -> {
@@ -350,7 +350,7 @@ public machine apply_collect_flag(
         flag: @[u8],
         val: @[u8],
         cfg: @mutable CollectConfig
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition |text|::bytes_eq(flag, "--app-json") {
             true -> {
@@ -375,7 +375,7 @@ machine read_whole_file(
     path: @[u8],
     dst: @mutable [u8],
     out_len: @mutable u64
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     terminates? {
@@ -389,14 +389,14 @@ machine read_whole_file(
         path: @[u8],
         dst: @mutable [u8],
         out_len: @mutable u64
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(path)
         blocks?
         terminates? {
         let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::open(path as + |paths|::Path);
         match opened {
             |fs|::OpenResult::Ok { file } -> {
-                let ok: bool = blocks? read_loop(file, dst, 0, out_len);
+                let ok: bool8 = blocks? read_loop(file, dst, 0, out_len);
                 let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
                 match closed {
                     |fs|::UnitResult::Ok -> ok,
@@ -412,7 +412,7 @@ machine read_whole_file(
         dst: @mutable [u8],
         used: u64,
         out_len: @mutable u64
-    ) -> bool
+    ) -> bool8
         requires used <= dst.length
         blocks?
         terminates? {
@@ -427,7 +427,7 @@ machine read_whole_file(
         dst: @mutable [u8],
         used: u64,
         out_len: @mutable u64
-    ) -> bool
+    ) -> bool8
         requires used < dst.length
         blocks?
         terminates? {
@@ -457,13 +457,13 @@ machine read_whole_file(
 machine load_compile_tsv(
     path: @[u8],
     out: @mutable |dtsv|::CompileSummary
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     terminates? {
     mutable buf: [u8; 262144];
     mutable n: u64 = 0;
-    let ok: bool = blocks? read_whole_file(path, @mutable buf[..], @mutable n);
+    let ok: bool8 = blocks? read_whole_file(path, @mutable buf[..], @mutable n);
     transition ok && n <= COMPILE_BUF_CAP {
         true -> {
             |dtsv|::parse_compile_tsv(@buf[0..n], out);
@@ -476,13 +476,13 @@ machine load_compile_tsv(
 machine load_runtime_tsv(
     path: @[u8],
     out: @mutable |dtsv|::RuntimeSummary
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     terminates? {
     mutable buf: [u8; 65536];
     mutable n: u64 = 0;
-    let ok: bool = blocks? read_whole_file(path, @mutable buf[..], @mutable n);
+    let ok: bool8 = blocks? read_whole_file(path, @mutable buf[..], @mutable n);
     transition ok && n <= RUNTIME_BUF_CAP {
         true -> {
             |dtsv|::parse_runtime_tsv(@buf[0..n], out);
@@ -497,7 +497,7 @@ machine app_id_eq(
     apps_buf: @[u8],
     r: AppRef,
     target: @[u8]
-) -> bool
+) -> bool8
     terminates? {
     transition r.from_doc {
         true -> {
@@ -672,7 +672,7 @@ machine load_extra_apps(
     apps_buf: @mutable [u8; 65536],
     apps_used: @mutable u64,
     table: @mutable AppTable
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     terminates? {
@@ -685,7 +685,7 @@ machine load_extra_apps(
         apps_buf: @mutable [u8; 65536],
         apps_used: @mutable u64,
         table: @mutable AppTable
-    ) -> bool
+    ) -> bool8
         requires i <= MAX_APP_FILES
         blocks?
         terminates? {
@@ -702,7 +702,7 @@ machine load_extra_apps(
         apps_buf: @mutable [u8; 65536],
         apps_used: @mutable u64,
         table: @mutable AppTable
-    ) -> bool
+    ) -> bool8
         requires i < MAX_APP_FILES
         blocks?
         terminates? {
@@ -712,7 +712,7 @@ machine load_extra_apps(
             true -> {
                 let path_buf: [u8; 128] = cfg.app_paths[i];
                 mutable got: u64 = 0;
-                let ok: bool = blocks? read_whole_file(@path_buf[0..plen], @mutable apps_buf[base..APPS_BUF_CAP], @mutable got);
+                let ok: bool8 = blocks? read_whole_file(@path_buf[0..plen], @mutable apps_buf[base..APPS_BUF_CAP], @mutable got);
                 transition ok && got <= APPS_BUF_CAP - base {
                     true -> {
                         let end: u64 = base + got;
@@ -752,7 +752,7 @@ machine load_extra_apps(
 
 machine write_kv_sep(
     w: @mutable |jw|::JsonWriter,
-    first: @mutable bool,
+    first: @mutable bool8,
     indent: u64
 )
     blocks?
@@ -1012,7 +1012,7 @@ machine emit_compile_json(
     )
         blocks?
         terminates? {
-        mutable first: bool = true;
+        mutable first: bool8 = true;
         blocks? |jw|::jw_byte(w, 123);
         blocks? walk_subs(w, wl, 0, @mutable first);
         transition first {
@@ -1024,7 +1024,7 @@ machine emit_compile_json(
             w: @mutable |jw|::JsonWriter,
             wl: @|dtsv|::WorkloadEntry,
             i: u64,
-            first: @mutable bool
+            first: @mutable bool8
         )
             requires i <= |dtsv|::SUB_STAGE_COUNT
             blocks?
@@ -1089,7 +1089,7 @@ machine emit_compile_json(
     )
         blocks?
         terminates? {
-        mutable first: bool = true;
+        mutable first: bool8 = true;
         blocks? |jw|::jw_byte(w, 123);
         blocks? walk_metrics(w, wl, 0, @mutable first);
         transition first {
@@ -1102,7 +1102,7 @@ machine emit_compile_json(
         w: @mutable |jw|::JsonWriter,
         wl: @|dtsv|::WorkloadEntry,
         i: u64,
-        first: @mutable bool
+        first: @mutable bool8
     )
         requires i <= |dtsv|::TOTAL_STAGES
         blocks?
@@ -1190,7 +1190,7 @@ machine emit_runtime_json(
         false -> blocks? |jw|::jw_bytes(w, "null")
     };
     blocks? |jw|::jw_bytes(w, ",\n        \"kernels\": [");
-    mutable kfirst: bool = true;
+    mutable kfirst: bool8 = true;
     blocks? emit_kernels(w, rt, 0, @mutable kfirst);
     transition kfirst {
         true -> blocks? |jw|::jw_bytes(w, "]\n      }"),
@@ -1269,7 +1269,7 @@ machine emit_runtime_json(
         w: @mutable |jw|::JsonWriter,
         rt: @|dtsv|::RuntimeSummary,
         i: u64,
-        first: @mutable bool
+        first: @mutable bool8
     )
         requires i <= |dtsv|::KERNEL_ORDER_COUNT
         blocks?
@@ -1452,8 +1452,8 @@ machine emit_history_entry(
 
     let om_idx: u64 = |dtsv|::find_runtime_row(rt, "omega_lexer");
     let rs_idx: u64 = |dtsv|::find_runtime_row(rt, "rust_psi00_lexer");
-    let has_om: bool = om_idx < |dtsv|::MAX_RUNTIME_ROWS && rt.rows[om_idx].kernel_ns > 0;
-    let has_rs: bool = has_om && rs_idx < |dtsv|::MAX_RUNTIME_ROWS && rt.rows[rs_idx].kernel_ns > 0;
+    let has_om: bool8 = om_idx < |dtsv|::MAX_RUNTIME_ROWS && rt.rows[om_idx].kernel_ns > 0;
+    let has_rs: bool8 = has_om && rs_idx < |dtsv|::MAX_RUNTIME_ROWS && rt.rows[rs_idx].kernel_ns > 0;
 
     blocks? |jw|::jw_bytes(w, ",\n      \"lexer_mibs\": ");
     match has_om && om_idx < |dtsv|::MAX_RUNTIME_ROWS {
@@ -1541,7 +1541,7 @@ machine emit_history_entry(
         blocks?
         terminates? {
         blocks? |jw|::jw_bytes(w, ",\n      \"wall_ms\": {\n");
-        mutable first: bool = true;
+        mutable first: bool8 = true;
         blocks? walk(w, cmp, 0, @mutable first);
         blocks? |jw|::jw_bytes(w, "\n      }");
 
@@ -1549,7 +1549,7 @@ machine emit_history_entry(
             w: @mutable |jw|::JsonWriter,
             cmp: @|dtsv|::CompileSummary,
             i: u64,
-            first: @mutable bool
+            first: @mutable bool8
         )
             requires i <= |dtsv|::MAX_WORKLOADS
             blocks?
@@ -1584,7 +1584,7 @@ machine emit_history_entry(
         blocks?
         terminates? {
         blocks? |jw|::jw_bytes(w, ",\n      \"rss_mib\": {\n");
-        mutable first: bool = true;
+        mutable first: bool8 = true;
         mutable peak: u64 = 0;
         blocks? walk(w, cmp, 0, @mutable first, @mutable peak);
         blocks? |jw|::jw_bytes(w, "\n      },\n      \"peak_rss_mib\": ");
@@ -1594,7 +1594,7 @@ machine emit_history_entry(
             w: @mutable |jw|::JsonWriter,
             cmp: @|dtsv|::CompileSummary,
             i: u64,
-            first: @mutable bool,
+            first: @mutable bool8,
             peak: @mutable u64
         )
             requires i <= |dtsv|::MAX_WORKLOADS
@@ -1640,7 +1640,7 @@ machine emit_history_entry(
     )
         blocks?
         terminates? {
-        mutable started: bool = false;
+        mutable started: bool8 = false;
         blocks? emit_app_bins(w, doc, apps_buf, apps, 0, @mutable started);
         let om_idx: u64 = |dtsv|::find_runtime_row(rt, "omega_lexer");
         match om_idx < |dtsv|::MAX_RUNTIME_ROWS && rt.rows[om_idx].kernel_ns > 0 {
@@ -1660,7 +1660,7 @@ machine emit_history_entry(
 
         machine begin_bin_entry(
             w: @mutable |jw|::JsonWriter,
-            started: @mutable bool
+            started: @mutable bool8
         )
             blocks?
             terminates? {
@@ -1679,7 +1679,7 @@ machine emit_history_entry(
             apps_buf: @[u8],
             apps: @AppTable,
             i: u64,
-            started: @mutable bool
+            started: @mutable bool8
         )
             requires i <= MAX_MERGED_APPS
             blocks?
@@ -1703,7 +1703,7 @@ machine emit_history_entry(
             doc: @[u8],
             apps_buf: @[u8],
             r: AppRef,
-            started: @mutable bool
+            started: @mutable bool8
         )
             blocks?
             terminates? {
@@ -1717,7 +1717,7 @@ machine emit_history_entry(
             w: @mutable |jw|::JsonWriter,
             src: @[u8],
             r: AppRef,
-            started: @mutable bool
+            started: @mutable bool8
         )
             blocks?
             terminates? {
@@ -1749,7 +1749,7 @@ machine emit_history_entry(
             w: @mutable |jw|::JsonWriter,
             rt: @|dtsv|::RuntimeSummary,
             i: u64,
-            started: @mutable bool
+            started: @mutable bool8
         )
             requires i <= |dtsv|::KERNEL_ORDER_COUNT
             blocks?
@@ -1778,7 +1778,7 @@ machine emit_history_entry(
             w: @mutable |jw|::JsonWriter,
             cmp: @|dtsv|::CompileSummary,
             i: u64,
-            started: @mutable bool
+            started: @mutable bool8
         )
             requires i <= |dtsv|::MAX_WORKLOADS
             blocks?
@@ -1813,10 +1813,10 @@ machine emit_history_entry(
     )
         blocks?
         terminates? {
-        mutable started: bool = false;
+        mutable started: bool8 = false;
         let om_idx: u64 = |dtsv|::find_runtime_row(rt, "omega_lexer");
         let rs_idx: u64 = |dtsv|::find_runtime_row(rt, "rust_psi00_lexer");
-        let has_om: bool = om_idx < |dtsv|::MAX_RUNTIME_ROWS && rt.rows[om_idx].kernel_ns > 0;
+        let has_om: bool8 = om_idx < |dtsv|::MAX_RUNTIME_ROWS && rt.rows[om_idx].kernel_ns > 0;
         match has_om && om_idx < |dtsv|::MAX_RUNTIME_ROWS {
             true -> {
                 blocks? begin_rate_entry(w, @mutable started);
@@ -1841,7 +1841,7 @@ machine emit_history_entry(
 
         machine begin_rate_entry(
             w: @mutable |jw|::JsonWriter,
-            started: @mutable bool
+            started: @mutable bool8
         )
             blocks?
             terminates? {
@@ -1858,7 +1858,7 @@ machine emit_history_entry(
             w: @mutable |jw|::JsonWriter,
             rt: @|dtsv|::RuntimeSummary,
             i: u64,
-            started: @mutable bool
+            started: @mutable bool8
         )
             requires i <= |dtsv|::KERNEL_ORDER_COUNT
             blocks?
@@ -1889,7 +1889,7 @@ machine emit_history_entry(
     )
         blocks?
         terminates? {
-        mutable outer_started: bool = false;
+        mutable outer_started: bool8 = false;
         blocks? walk_stages(w, cmp, 0, @mutable outer_started);
         blocks? walk_overhead(w, cmp, 0, @mutable outer_started);
         transition outer_started {
@@ -1901,7 +1901,7 @@ machine emit_history_entry(
             w: @mutable |jw|::JsonWriter,
             cmp: @|dtsv|::CompileSummary,
             ok: u64,
-            outer_started: @mutable bool
+            outer_started: @mutable bool8
         )
             requires ok <= |dtsv|::OVERHEAD_STAGE_COUNT
             blocks?
@@ -1919,7 +1919,7 @@ machine emit_history_entry(
                             };
                             blocks? |jw|::jw_bytes(w, |dtsv|::overhead_key_name(ok));
                             blocks? |jw|::jw_bytes(w, "\": {\n");
-                            mutable inner_first: bool = true;
+                            mutable inner_first: bool8 = true;
                             blocks? walk_ov_wl(w, cmp, ok, 0, @mutable inner_first);
                             blocks? |jw|::jw_bytes(w, "\n        }");
                         },
@@ -1935,7 +1935,7 @@ machine emit_history_entry(
             cmp: @|dtsv|::CompileSummary,
             ok: u64,
             wi: u64
-        ) -> bool
+        ) -> bool8
             requires ok < |dtsv|::OVERHEAD_STAGE_COUNT && wi <= |dtsv|::MAX_WORKLOADS
             terminates? {
             transition wi < cmp.total && wi < |dtsv|::MAX_WORKLOADS {
@@ -1954,7 +1954,7 @@ machine emit_history_entry(
             cmp: @|dtsv|::CompileSummary,
             ok: u64,
             wi: u64,
-            first: @mutable bool
+            first: @mutable bool8
         )
             requires ok < |dtsv|::OVERHEAD_STAGE_COUNT && wi <= |dtsv|::MAX_WORKLOADS
             blocks?
@@ -1972,7 +1972,7 @@ machine emit_history_entry(
             w: @mutable |jw|::JsonWriter,
             wl: @|dtsv|::WorkloadEntry,
             ok: u64,
-            first: @mutable bool
+            first: @mutable bool8
         )
             requires ok < |dtsv|::OVERHEAD_STAGE_COUNT
             blocks?
@@ -1997,7 +1997,7 @@ machine emit_history_entry(
             w: @mutable |jw|::JsonWriter,
             cmp: @|dtsv|::CompileSummary,
             sk: u64,
-            outer_started: @mutable bool
+            outer_started: @mutable bool8
         )
             requires sk <= |dtsv|::TOTAL_STAGES
             blocks?
@@ -2015,7 +2015,7 @@ machine emit_history_entry(
                             };
                             blocks? |jw|::jw_bytes(w, |dtsv|::stage_key_name(sk));
                             blocks? |jw|::jw_bytes(w, "\": {\n");
-                            mutable inner_first: bool = true;
+                            mutable inner_first: bool8 = true;
                             blocks? walk_wl(w, cmp, sk, 0, @mutable inner_first);
                             blocks? |jw|::jw_bytes(w, "\n        }");
                         },
@@ -2031,7 +2031,7 @@ machine emit_history_entry(
             cmp: @|dtsv|::CompileSummary,
             sk: u64,
             wi: u64
-        ) -> bool
+        ) -> bool8
             requires sk < |dtsv|::TOTAL_STAGES && wi <= |dtsv|::MAX_WORKLOADS
             terminates? {
             transition wi < cmp.total && wi < |dtsv|::MAX_WORKLOADS {
@@ -2050,7 +2050,7 @@ machine emit_history_entry(
             cmp: @|dtsv|::CompileSummary,
             sk: u64,
             wi: u64,
-            first: @mutable bool
+            first: @mutable bool8
         )
             requires sk < |dtsv|::TOTAL_STAGES && wi <= |dtsv|::MAX_WORKLOADS
             blocks?
@@ -2068,7 +2068,7 @@ machine emit_history_entry(
             w: @mutable |jw|::JsonWriter,
             wl: @|dtsv|::WorkloadEntry,
             sk: u64,
-            first: @mutable bool
+            first: @mutable bool8
         )
             requires sk < |dtsv|::TOTAL_STAGES
             blocks?
@@ -2117,7 +2117,7 @@ machine emit_history_entry(
     )
         blocks?
         terminates? {
-        mutable started: bool = false;
+        mutable started: bool8 = false;
         blocks? walk(w, doc, apps_buf, apps, 0, @mutable started);
         transition started {
             true -> blocks? |jw|::jw_bytes(w, "\n      }"),
@@ -2130,7 +2130,7 @@ machine emit_history_entry(
             apps_buf: @[u8],
             apps: @AppTable,
             i: u64,
-            started: @mutable bool
+            started: @mutable bool8
         )
             requires i <= MAX_MERGED_APPS
             blocks?
@@ -2154,7 +2154,7 @@ machine emit_history_entry(
             doc: @[u8],
             apps_buf: @[u8],
             r: AppRef,
-            started: @mutable bool
+            started: @mutable bool8
         )
             blocks?
             terminates? {
@@ -2168,7 +2168,7 @@ machine emit_history_entry(
             w: @mutable |jw|::JsonWriter,
             src: @[u8],
             r: AppRef,
-            started: @mutable bool
+            started: @mutable bool8
         )
             blocks?
             terminates? {
@@ -2192,7 +2192,7 @@ machine emit_history_entry(
                     blocks? emit_build_field(w, src, b, "rust_rss_mib", "rust_rss_mib", false);
                     blocks? |jw|::jw_bytes(w, ",\n          \"workloads\": {");
                     let wls: |jscan|::Span = |jscan|::object_get(src, r.start, r.end, "workloads");
-                    mutable wfirst: bool = true;
+                    mutable wfirst: bool8 = true;
                     match wls.ok {
                         true -> {
                             let cur: u64 = |jscan|::array_start(src, wls.start, wls.end);
@@ -2215,7 +2215,7 @@ machine emit_history_entry(
             b: |jscan|::Span,
             out_key: @[u8],
             in_key: @[u8],
-            is_first: bool
+            is_first: bool8
         )
             blocks?
             terminates? {
@@ -2236,7 +2236,7 @@ machine emit_history_entry(
             src: @[u8],
             pos: u64,
             arr_end: u64,
-            first: @mutable bool
+            first: @mutable bool8
         )
             requires pos <= arr_end && arr_end <= src.length
             blocks?
@@ -2291,13 +2291,13 @@ machine emit_updated_doc(
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     terminates? {
     blocks? |jw|::jw_bytes(w, "{\n");
-    mutable first: bool = true;
-    mutable wrote_rev: bool = false;
-    mutable wrote_date: bool = false;
-    mutable wrote_sha: bool = false;
-    mutable wrote_rust_sha: bool = false;
-    mutable wrote_profiles: bool = false;
-    mutable wrote_history: bool = false;
+    mutable first: bool8 = true;
+    mutable wrote_rev: bool8 = false;
+    mutable wrote_date: bool8 = false;
+    mutable wrote_sha: bool8 = false;
+    mutable wrote_rust_sha: bool8 = false;
+    mutable wrote_profiles: bool8 = false;
+    mutable wrote_history: bool8 = false;
     let cur: u64 = |jscan|::object_start(doc, doc_obj.start, doc_obj.end);
     blocks? walk_top(
         w,
@@ -2391,13 +2391,13 @@ machine emit_updated_doc(
         apps_buf: @[u8],
         apps: @AppTable,
         wst: @mutable WriteState,
-        first: @mutable bool,
-        wrote_rev: @mutable bool,
-        wrote_date: @mutable bool,
-        wrote_sha: @mutable bool,
-        wrote_rust_sha: @mutable bool,
-        wrote_profiles: @mutable bool,
-        wrote_history: @mutable bool
+        first: @mutable bool8,
+        wrote_rev: @mutable bool8,
+        wrote_date: @mutable bool8,
+        wrote_sha: @mutable bool8,
+        wrote_rust_sha: @mutable bool8,
+        wrote_profiles: @mutable bool8,
+        wrote_history: @mutable bool8
     )
         requires pos <= obj_end && obj_end <= doc.length
         blocks?
@@ -2465,12 +2465,12 @@ machine emit_updated_doc(
         apps_buf: @[u8],
         apps: @AppTable,
         wst: @mutable WriteState,
-        wrote_rev: @mutable bool,
-        wrote_date: @mutable bool,
-        wrote_sha: @mutable bool,
-        wrote_rust_sha: @mutable bool,
-        wrote_profiles: @mutable bool,
-        wrote_history: @mutable bool
+        wrote_rev: @mutable bool8,
+        wrote_date: @mutable bool8,
+        wrote_sha: @mutable bool8,
+        wrote_rust_sha: @mutable bool8,
+        wrote_profiles: @mutable bool8,
+        wrote_history: @mutable bool8
     ) -> u64
         requires kh.key_end >= 2 && kh.key_start <= kh.key_end - 2 && kh.key_end <= obj_end && kh.val_pos <= obj_end && obj_end <= doc.length
         ensures result <= obj_end
@@ -2513,11 +2513,11 @@ machine emit_updated_doc(
         apps_buf: @[u8],
         apps: @AppTable,
         wst: @mutable WriteState,
-        wrote_rev: @mutable bool,
-        wrote_date: @mutable bool,
-        wrote_sha: @mutable bool,
-        wrote_rust_sha: @mutable bool,
-        wrote_history: @mutable bool
+        wrote_rev: @mutable bool8,
+        wrote_date: @mutable bool8,
+        wrote_sha: @mutable bool8,
+        wrote_rust_sha: @mutable bool8,
+        wrote_history: @mutable bool8
     ) -> u64
         requires kh.key_end >= 2 && kh.key_start <= kh.key_end - 2 && kh.key_end <= obj_end && kh.val_pos <= obj_end && obj_end <= doc.length
         ensures result <= obj_end
@@ -2539,10 +2539,10 @@ machine emit_updated_doc(
         kh: |jscan|::KeyHeader,
         obj_end: u64,
         wst: @mutable WriteState,
-        wrote_rev: @mutable bool,
-        wrote_date: @mutable bool,
-        wrote_sha: @mutable bool,
-        wrote_rust_sha: @mutable bool
+        wrote_rev: @mutable bool8,
+        wrote_date: @mutable bool8,
+        wrote_sha: @mutable bool8,
+        wrote_rust_sha: @mutable bool8
     ) -> u64
         requires kh.key_end >= 2 && kh.key_start <= kh.key_end - 2 && kh.key_end <= obj_end && kh.val_pos <= obj_end && obj_end <= doc.length
         ensures result <= obj_end
@@ -2618,8 +2618,8 @@ machine emit_updated_doc(
         blocks?
         terminates? {
         blocks? |jw|::jw_bytes(w, "[\n");
-        mutable pfirst: bool = true;
-        mutable replaced: bool = false;
+        mutable pfirst: bool8 = true;
+        mutable replaced: bool8 = false;
         let cur: u64 = |jscan|::array_start(doc, arr_start, limit);
         let end_cur: u64 = blocks? walk_profs(w, cfg, cmp, rt, doc, cur, limit, apps_buf, apps, @mutable pfirst, @mutable replaced);
         match !replaced {
@@ -2645,8 +2645,8 @@ machine emit_updated_doc(
             limit: u64,
             apps_buf: @[u8],
             apps: @AppTable,
-            pfirst: @mutable bool,
-            replaced: @mutable bool
+            pfirst: @mutable bool8,
+            replaced: @mutable bool8
         ) -> u64
             requires pos <= limit && limit <= doc.length
             ensures result <= limit
@@ -2663,7 +2663,7 @@ machine emit_updated_doc(
                     };
                     let id_span: |jscan|::Span = |jscan|::object_get(doc, elem.val_start, elem.val_end, "id");
                     let plen: u64 = cfg.profile_len;
-                    let is_match: bool = plen <= 64 && id_span.ok && id_span.end >= 2 && id_span.start <= id_span.end - 2 && |jscan|::string_eq(
+                    let is_match: bool8 = plen <= 64 && id_span.ok && id_span.end >= 2 && id_span.start <= id_span.end - 2 && |jscan|::string_eq(
                         doc,
                         id_span.start,
                         id_span.end,
@@ -2703,8 +2703,8 @@ machine emit_updated_doc(
         blocks?
         terminates? {
         blocks? |jw|::jw_bytes(w, "[\n");
-        mutable hfirst: bool = true;
-        mutable replaced: bool = false;
+        mutable hfirst: bool8 = true;
+        mutable replaced: bool8 = false;
         wst.history_count = 0;
         let cur: u64 = |jscan|::array_start(doc, arr_start, limit);
         let end_cur: u64 = blocks? walk_hist(w, cfg, cmp, rt, doc, cur, limit, apps_buf, apps, wst, @mutable hfirst, @mutable replaced);
@@ -2733,8 +2733,8 @@ machine emit_updated_doc(
             apps_buf: @[u8],
             apps: @AppTable,
             wst: @mutable WriteState,
-            hfirst: @mutable bool,
-            replaced: @mutable bool
+            hfirst: @mutable bool8,
+            replaced: @mutable bool8
         ) -> u64
             requires pos <= limit && limit <= doc.length
             ensures result <= limit
@@ -2753,7 +2753,7 @@ machine emit_updated_doc(
                     let prof_s: |jscan|::Span = |jscan|::object_get(doc, elem.val_start, elem.val_end, "profile");
                     let rlen: u64 = cfg.revision_len;
                     let plen: u64 = cfg.profile_len;
-                    let is_match: bool = rlen <= 64 && plen <= 64 && rev_s.ok && rev_s.end >= 2 && rev_s.start <= rev_s.end - 2 && prof_s.ok && prof_s.end >= 2
+                    let is_match: bool8 = rlen <= 64 && plen <= 64 && rev_s.ok && rev_s.end >= 2 && rev_s.start <= rev_s.end - 2 && prof_s.ok && prof_s.end >= 2
                         && prof_s.start <= prof_s.end - 2 && |jscan|::string_eq(doc, rev_s.start, rev_s.end, @cfg.revision[0..rlen]) && |jscan|::string_eq(
                         doc,
                         prof_s.start,
@@ -2813,7 +2813,7 @@ public machine cmd_collect_dashboard(
         reaches |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
         mutable cmp: |dtsv|::CompileSummary;
-        let ok_c: bool = blocks? load_compile_tsv(compile_path, @mutable cmp);
+        let ok_c: bool8 = blocks? load_compile_tsv(compile_path, @mutable cmp);
         transition !ok_c {
             true -> {
                 |console|::Console::write_line("collect-dashboard error: cannot read compile TSV");
@@ -2835,7 +2835,7 @@ public machine cmd_collect_dashboard(
         reaches |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
         mutable rt: |dtsv|::RuntimeSummary;
-        let ok_r: bool = blocks? load_runtime_tsv(runtime_path, @mutable rt);
+        let ok_r: bool8 = blocks? load_runtime_tsv(runtime_path, @mutable rt);
         transition !ok_r {
             true -> {
                 |console|::Console::write_line("collect-dashboard error: cannot read runtime TSV");
@@ -2858,7 +2858,7 @@ public machine cmd_collect_dashboard(
         terminates? {
         mutable doc_buf: [u8; 2097152];
         mutable doc_len: u64 = 0;
-        let ok_d: bool = blocks? read_whole_file(data_path, @mutable doc_buf[..], @mutable doc_len);
+        let ok_d: bool8 = blocks? read_whole_file(data_path, @mutable doc_buf[..], @mutable doc_len);
         transition !ok_d || doc_len > DOC_BUF_CAP {
             true -> {
                 |console|::Console::write_line("collect-dashboard error: cannot read data JSON file");
@@ -2895,7 +2895,7 @@ public machine cmd_collect_dashboard(
                     true -> collect_existing_apps(doc, doc_obj, profile_id, @mutable apps, @apps_buf[0..0]),
                     false -> {}
                 };
-                let ok_a: bool = blocks? load_extra_apps(cfg, doc, @mutable apps_buf, @mutable apps_used, @mutable apps);
+                let ok_a: bool8 = blocks? load_extra_apps(cfg, doc, @mutable apps_buf, @mutable apps_used, @mutable apps);
                 transition !ok_a || apps_used > APPS_BUF_CAP {
                     true -> {
                         |console|::Console::write_line("collect-dashboard error: cannot read --app-json file");
@@ -2987,7 +2987,7 @@ public machine cmd_collect_dashboard(
                 mutable writer: |jw|::JsonWriter = |jw|::jw_init(file);
                 blocks? emit_updated_doc(@mutable writer, cfg, cmp, rt, doc, doc_obj, apps_buf, apps, wst);
                 blocks? |jw|::jw_flush(@mutable writer);
-                let ok_w: bool = writer.ok;
+                let ok_w: bool8 = writer.ok;
                 let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(writer.file);
                 match ok_w {
                     true ->

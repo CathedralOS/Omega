@@ -177,7 +177,7 @@ machine push_ordinary_zero(
 machine build_mode_zero_identity(
     request_buf: @mutable [u8],
     request_state: @mutable |wire_mod|::ByteBufferState,
-    with_proof: bool
+    with_proof: bool8
 ) {
     let envelope_start: u64 = |wire_mod|::begin_envelope(request_buf, request_state);
     let theory_start: u64 = request_state.length;
@@ -354,7 +354,7 @@ machine build_nested_ctor_template(
 machine build_defined_template_app(
     request_buf: @mutable [u8],
     request_state: @mutable |wire_mod|::ByteBufferState,
-    include_app_owner: bool
+    include_app_owner: bool8
 ) {
     let envelope_start: u64 = |wire_mod|::begin_envelope(request_buf, request_state);
     let theory_start: u64 = request_state.length;
@@ -496,7 +496,7 @@ machine build_mode1_child(
     request_state: @mutable |wire_mod|::ByteBufferState,
     left: u32,
     right: u32,
-    middle_is_app: bool
+    middle_is_app: bool8
 ) {
     let envelope_start: u64 = |wire_mod|::begin_envelope(request_buf, request_state);
     let theory_start: u64 = request_state.length;

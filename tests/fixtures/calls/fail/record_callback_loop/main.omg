@@ -7,10 +7,10 @@ Selected satisfies Operations {
 }
 machine dispatch<const Operation: Operations>(counter: @mutable Counter) reaches none {
     first(counter, true)
-    machine first(counter: @mutable Counter, again: bool) reaches none {
+    machine first(counter: @mutable Counter, again: bool8) reaches none {
         transition again { true -> second(counter, false), false -> done() }
     }
-    machine second(counter: @mutable Counter, again: bool) reaches none {
+    machine second(counter: @mutable Counter, again: bool8) reaches none {
         Operation::apply(counter);
         first(counter, again)
     }

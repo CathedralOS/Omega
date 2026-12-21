@@ -4,13 +4,13 @@ data PathRow [copy] {
     path_len: u64;
 }
 
-machine need_64_rem(input: @[u8], off: u64) -> bool
+machine need_64_rem(input: @[u8], off: u64) -> bool8
     requires off <= input.length && 64u64 <= input.length - off
 {
     input[off + 63u64] >= 0u8
 }
 
-machine need_len_m1(blocks: @[u64], i: u64) -> bool
+machine need_len_m1(blocks: @[u64], i: u64) -> bool8
     requires blocks.length > 1u64 && i <= blocks.length - 1u64
 {
     blocks[i] >= 0u64
@@ -23,8 +23,8 @@ machine need_eq_plus1(s: @[u64], n: u64) -> u64
 }
 
 machine check_const_extents(buf: @[u8], blocks: @[u64]) -> u64 {
-    let ok1: bool = buf.length != 64u64 || !need_64_rem(buf, 0u64);
-    let ok2: bool = match blocks.length <= 1u64 {
+    let ok1: bool8 = buf.length != 64u64 || !need_64_rem(buf, 0u64);
+    let ok2: bool8 = match blocks.length <= 1u64 {
         true -> false,
         _ -> need_len_m1(blocks, 0u64)
     };
@@ -72,7 +72,7 @@ machine sum_order_eq_field(seg: @[u8], a: PathRow, b: PathRow) -> u64 {
     match a.path_start <= 4096u64 && a.path_len <= 4096u64 && b.path_len <= 4096u64 {
         false -> 0u64,
         true -> {
-            let ok: bool = a.path_len == b.path_len;
+            let ok: bool8 = a.path_len == b.path_len;
             let r1: u64 = match ok {
                 true -> match a.path_start + a.path_len <= seg.length {
                     true -> need_span(seg, a.path_start, b.path_len),

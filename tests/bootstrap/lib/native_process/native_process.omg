@@ -6,10 +6,10 @@ use {system}/virtual_memory/virtual_memory.omg;
 // intentionally abstracts handles or limits (`INVALID_HANDLE_VALUE` / closed fds,
 // `RLIMIT_AS`, child `ru_maxrss` peak memory, and POSIX `symlink`).
 public data SpecialProcessOutcome {
-    ok: bool;
-    exited: bool;
+    ok: bool8;
+    exited: bool8;
     exit_code: u32;
-    signaled: bool;
+    signaled: bool8;
     signal_number: u32;
     max_rss_kib: u64;
     stdout_byte_count: u64;
@@ -19,8 +19,8 @@ public boundary trait NativeProcessHost {
     machine run_special(
         executable: @[u8],
         stdin_bytes: @[u8],
-        close_stdin: bool,
-        close_stdout: bool,
+        close_stdin: bool8,
+        close_stdout: bool8,
         memory_limit_bytes: u64
     ) -> SpecialProcessOutcome
         blocks?
@@ -32,7 +32,7 @@ public boundary trait NativeProcessHost {
     machine create_symlink(
         target_path: @[u8],
         link_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap

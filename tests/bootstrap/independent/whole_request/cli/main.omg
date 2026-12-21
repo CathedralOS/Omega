@@ -24,14 +24,14 @@ use {system}/virtual_memory/virtual_memory.omg;
 // Native CLI for whole-request hosted build, deployment constructor packing,
 // Delta/Epsilon request framing, and OCREQ inspection (`whole_request.py` replacement).
 data WholeOptions [linear] {
-    valid: bool;
-    show_help: bool;
-    has_output_dir: bool;
-    entry_control: bool;
-    pack_spaces: bool;
-    has_plan_target: bool;
-    has_probe_target: bool;
-    has_target_override: bool;
+    valid: bool8;
+    show_help: bool8;
+    has_output_dir: bool8;
+    entry_control: bool8;
+    pack_spaces: bool8;
+    has_plan_target: bool8;
+    has_probe_target: bool8;
+    has_target_override: bool8;
     output_dir: |buffer_lib|::ByteBuffer;
     receipt_path: |buffer_lib|::ByteBuffer;
     frame_result_path: |buffer_lib|::ByteBuffer;
@@ -238,9 +238,9 @@ machine main()
         transition options.show_help || !options.valid {
             true -> move options,
             false -> {
-                let rev_set: bool = options.deployment_revision.length > 0u64;
-                let frame_set: bool = options.frame_result_path.length > 0u64;
-                let receipt_set: bool = options.receipt_path.length > 0u64;
+                let rev_set: bool8 = options.deployment_revision.length > 0u64;
+                let frame_set: bool8 = options.frame_result_path.length > 0u64;
+                let receipt_set: bool8 = options.receipt_path.length > 0u64;
                 transition options.has_plan_target && options.has_probe_target {
                     true -> fail_parse(move options, "--plan-target and --probe-target are mutually exclusive"),
                     false ->
@@ -334,9 +334,9 @@ machine main()
             },
             true -> {
                 let token: @[u8] = @flag_storage[0..flag_len];
-                let is_help: bool = |buffer_lib|::bytes_equal(token, "--help") || |buffer_lib|::bytes_equal(token, "-h");
-                let is_entry_ctrl: bool = |buffer_lib|::bytes_equal(token, "--entry-control");
-                let is_pack_spaces: bool = |buffer_lib|::bytes_equal(token, "--pack-spaces");
+                let is_help: bool8 = |buffer_lib|::bytes_equal(token, "--help") || |buffer_lib|::bytes_equal(token, "-h");
+                let is_entry_ctrl: bool8 = |buffer_lib|::bytes_equal(token, "--entry-control");
+                let is_pack_spaces: bool8 = |buffer_lib|::bytes_equal(token, "--pack-spaces");
                 transition is_help {
                     true -> {
                         |buffer_lib|::buffer_close(move flag_buffer);
@@ -350,7 +350,7 @@ machine main()
                                 parse_loop(table, arg_count, index + 1u64, move updated)
                             },
                             false -> {
-                                let is_flag: bool = token.length > 0u64 && token[0] == 45u8;
+                                let is_flag: bool8 = token.length > 0u64 && token[0] == 45u8;
                                 transition is_flag {
                                     false -> {
                                         let updated: WholeOptions = apply_positional_output(move options, token);
@@ -361,7 +361,7 @@ machine main()
                                         }
                                     },
                                     true -> {
-                                        let has_value: bool = index + 1u64 < arg_count;
+                                        let has_value: bool8 = index + 1u64 < arg_count;
                                         transition has_value {
                                             false -> {
                                                 |buffer_lib|::buffer_close(move flag_buffer);
@@ -463,8 +463,8 @@ machine main()
 
     machine apply_bool(
         options: WholeOptions,
-        is_entry_ctrl: bool,
-        is_pack_spaces: bool
+        is_entry_ctrl: bool8,
+        is_pack_spaces: bool8
     ) -> WholeOptions
         reaches none {
         let WholeOptions {
@@ -834,14 +834,14 @@ machine main()
     machine apply_whole_dir_flag(
         flag: @[u8],
         argument_value: @[u8],
-        valid: bool,
-        show_help: bool,
-        has_output_dir: bool,
-        entry_control: bool,
-        pack_spaces: bool,
-        has_plan_target: bool,
-        has_probe_target: bool,
-        has_target_override: bool,
+        valid: bool8,
+        show_help: bool8,
+        has_output_dir: bool8,
+        entry_control: bool8,
+        pack_spaces: bool8,
+        has_plan_target: bool8,
+        has_probe_target: bool8,
+        has_target_override: bool8,
         output_dir: |buffer_lib|::ByteBuffer,
         receipt_path: |buffer_lib|::ByteBuffer,
         frame_result_path: |buffer_lib|::ByteBuffer,
@@ -1236,14 +1236,14 @@ machine main()
                         },
                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as request_buffer } -> {
                             let root_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@request_buffer.run);
-                            let ok_delta: bool = blocks? write_dir_file(out_dir, "omega.delta", p_slice);
+                            let ok_delta: bool8 = blocks? write_dir_file(out_dir, "omega.delta", p_slice);
                             transition ok_delta && request_buffer.length <= root_backing.length {
                                 false -> {
                                     |buffer_lib|::buffer_close(move request_buffer);
                                     1i32
                                 },
                                 true -> {
-                                    let ok_req: bool = blocks? write_dir_file(out_dir, "omega.dcreq", @root_backing[0..request_buffer.length]);
+                                    let ok_req: bool8 = blocks? write_dir_file(out_dir, "omega.dcreq", @root_backing[0..request_buffer.length]);
                                     |buffer_lib|::buffer_close(move request_buffer);
                                     match ok_req {
                                         true -> 0i32,
@@ -1262,7 +1262,7 @@ machine main()
         dir_path: @[u8],
         file_name: @[u8],
         payload: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
@@ -1283,7 +1283,7 @@ machine main()
                         false
                     },
                     true -> {
-                        let wrote: bool = blocks? |git_ops|::write_host_file_exact(@input_source_bytes[0..path_length], payload);
+                        let wrote: bool8 = blocks? |git_ops|::write_host_file_exact(@input_source_bytes[0..path_length], payload);
                         |buffer_lib|::buffer_close(move path_buffer);
                         transition wrote {
                             true -> {
@@ -1399,7 +1399,7 @@ machine main()
 
     machine check_receipt_identity(
         receipt_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -1419,7 +1419,7 @@ machine main()
                         false
                     },
                     true -> {
-                        let ok: bool = |request_lib|::verify_epsilon_entry_receipt(@input_source_bytes[0..receipt_buffer.length]);
+                        let ok: bool8 = |request_lib|::verify_epsilon_entry_receipt(@input_source_bytes[0..receipt_buffer.length]);
                         |buffer_lib|::buffer_close(move receipt_buffer);
                         ok
                     }
@@ -1676,7 +1676,7 @@ machine main()
                                                                 1i32
                                                             },
                                                             true -> {
-                                                                let wrote_man: bool = blocks? write_dir_file(
+                                                                let wrote_man: bool8 = blocks? write_dir_file(
                                                                     out_dir,
                                                                     "product.json",
                                                                     @manifest_backing[0..manifest_buffer.length]
@@ -2094,7 +2094,7 @@ machine main()
                                         1i32
                                     },
                                     true -> {
-                                        let ok_comp: bool = blocks? write_dir_file(out_dir, "compiler.dcreq", @root_backing[0..request_buffer.length]);
+                                        let ok_comp: bool8 = blocks? write_dir_file(out_dir, "compiler.dcreq", @root_backing[0..request_buffer.length]);
                                         |buffer_lib|::buffer_close(move request_buffer);
                                         transition ok_comp {
                                             false -> 1i32,
@@ -2154,7 +2154,7 @@ machine main()
                                             1i32
                                         },
                                         true -> {
-                                            let ok_eval: bool = blocks? write_dir_file(out_dir, "evaluator.dcreq", @root_backing[0..request_buffer.length]);
+                                            let ok_eval: bool8 = blocks? write_dir_file(out_dir, "evaluator.dcreq", @root_backing[0..request_buffer.length]);
                                             |buffer_lib|::buffer_close(move request_buffer);
                                             match ok_eval {
                                                 false -> 1i32,
@@ -2176,7 +2176,7 @@ machine main()
                                                                             1i32
                                                                         },
                                                                         true -> {
-                                                                            let ok_ee: bool = blocks? write_dir_file(
+                                                                            let ok_ee: bool8 = blocks? write_dir_file(
                                                                                 out_dir,
                                                                                 "whole.eereq",
                                                                                 @entry_epsilon_backing[0..eereq_buffer.length]
@@ -2271,7 +2271,7 @@ machine main()
         root_slice: @[u8],
         out_dir: @[u8],
         options: @WholeOptions
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
@@ -2306,7 +2306,7 @@ machine main()
                                 false
                             },
                             |source_lib|::ReadFileOutcome::Ok { buffer as adapter_buffer } -> {
-                                let ok_emit: bool = blocks? emit_wide_from_buffers(out_dir, @receipt_buffer, @adapter_buffer);
+                                let ok_emit: bool8 = blocks? emit_wide_from_buffers(out_dir, @receipt_buffer, @adapter_buffer);
                                 |buffer_lib|::buffer_close(move adapter_buffer);
                                 |buffer_lib|::buffer_close(move receipt_buffer);
                                 ok_emit
@@ -2321,7 +2321,7 @@ machine main()
             out_dir: @[u8],
             receipt_buffer: @|buffer_lib|::ByteBuffer,
             adapter_buffer: @|buffer_lib|::ByteBuffer
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
@@ -2363,7 +2363,7 @@ machine main()
                                                     false
                                                 },
                                                 true -> {
-                                                    let w_ok: bool = blocks? write_dir_file(out_dir, "epsilon-8m.gamma", @ogr[0..out_gamma.length]);
+                                                    let w_ok: bool8 = blocks? write_dir_file(out_dir, "epsilon-8m.gamma", @ogr[0..out_gamma.length]);
                                                     |buffer_lib|::buffer_close(move out_gamma);
                                                     w_ok
                                                 }
@@ -2607,7 +2607,7 @@ machine main()
         machine write_standalone_epsilon_source(
             root_slice: @[u8],
             epsilon_out_path: @[u8]
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
@@ -2622,7 +2622,7 @@ machine main()
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as omega_lib_buffer } -> {
                     let omega_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@omega_lib_buffer.run);
                     let omega_len: u64 = omega_lib_buffer.length;
-                    let guest_ok: bool = match omega_len <= omega_backing.length {
+                    let guest_ok: bool8 = match omega_len <= omega_backing.length {
                         false -> false,
                         true -> {
                             let guest_init: |buffer_lib|::ByteBuffer = open_text("");
@@ -2633,7 +2633,7 @@ machine main()
                                 },
                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as guest_buffer } -> {
                                     let guest_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@guest_buffer.run);
-                                    let wrote: bool = match guest_buffer.length <= guest_backing.length {
+                                    let wrote: bool8 = match guest_buffer.length <= guest_backing.length {
                                         true -> blocks? |git_ops|::write_host_file_exact(epsilon_out_path, @guest_backing[0..guest_buffer.length]),
                                         false -> false
                                     };

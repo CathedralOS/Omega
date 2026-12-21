@@ -2,7 +2,7 @@
 data OutputCounts [copy] {
     written_count: u64;
     required_count: u64;
-    count_overflow: bool;
+    count_overflow: bool8;
 }
 
 machine include_row(counts: OutputCounts, capacity: u64) -> OutputCounts

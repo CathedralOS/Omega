@@ -1,3 +1,3 @@
-machine byte(flag: bool) -> u8 { flag as u8 }
+machine byte(flag: bool8) -> u8 { flag as u8 }
 
 machine main() -> u8 { byte(true) }

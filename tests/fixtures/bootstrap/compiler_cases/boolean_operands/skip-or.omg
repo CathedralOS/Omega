@@ -1,11 +1,11 @@
 data Cell { value: u8; }
-machine change(cell: @mutable Cell) -> bool {
+machine change(cell: @mutable Cell) -> bool8 {
     cell.value = 7;
     true
 }
 machine main() -> u8 {
     mutable cell: Cell;
     cell.value = 42;
-    let answer: bool = true || change(@mutable cell);
+    let answer: bool8 = true || change(@mutable cell);
     cell.value
 }

@@ -1,5 +1,5 @@
 data Prog { function_count: u64; functions: [u64; 16]; }
-machine valid(program: @Prog) -> bool
+machine valid(program: @Prog) -> bool8
     ensures !result || (program.function_count > 0u64 && program.function_count <= program.functions.length)
 {
     transition {

@@ -10,7 +10,7 @@ public data JsonWriter {
     file: |fs|::File; // Open writable output handle; caller is responsible for closing after `jw_flush`.
     buf: [u8; 8192]; // Pending write buffer; flushed automatically when a write would exceed `JW_BUF_CAP`.
     len: u64; // Active bytes in `buf` (`<= JW_BUF_CAP`).
-    ok: bool; // Latches `false` on the first short or failed write so later writes become no-ops.
+    ok: bool8; // Latches `false` on the first short or failed write so later writes become no-ops.
 }
 
 public machine jw_init(
@@ -245,7 +245,7 @@ public machine jw_json_str(
         transition i < src.length {
             true -> {
                 let ch: u8 = src[i];
-                let clean: bool = ch >= 32 && ch < 127 && ch != 34 && ch != 92;
+                let clean: bool8 = ch >= 32 && ch < 127 && ch != 34 && ch != 92;
                 transition clean {
                     true -> scan_clean(src, i + 1),
                     false -> i

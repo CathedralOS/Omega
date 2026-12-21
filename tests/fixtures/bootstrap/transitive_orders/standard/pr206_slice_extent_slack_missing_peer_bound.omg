@@ -1,4 +1,4 @@
-machine write_tail(params: @[u64], idx: u64, out_values: @mutable [u64], has_result: bool) -> u64
+machine write_tail(params: @[u64], idx: u64, out_values: @mutable [u64], has_result: bool8) -> u64
     requires idx <= 1000u64
     requires params.length <= 1000u64
     requires params.length + 3u64 <= out_values.length {

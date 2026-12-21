@@ -1,4 +1,4 @@
-machine bad(flag: bool) -> u64 {
+machine bad(flag: bool8) -> u64 {
     let x: u64 = match flag {
         true -> {
             transition flag { true -> 1u64, _ -> 2u64 }

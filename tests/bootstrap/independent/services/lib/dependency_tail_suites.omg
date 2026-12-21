@@ -407,7 +407,7 @@ public machine suite_dependency_tail_case(
             true -> 0u32,
             false -> 2u32
         };
-        let accepts: bool = sub_index == 0u64 || sub_index == 2u64 || sub_index == 7u64;
+        let accepts: bool8 = sub_index == 0u64 || sub_index == 2u64 || sub_index == 7u64;
         let name: @[u8] = match sub_index {
             0u64 -> "stage-hosted-registration",
             1u64 -> "stage-missing-imported-file",
@@ -485,7 +485,7 @@ public machine suite_dependency_tail_case(
             preparing_ref: @|buffer_lib|::ByteBuffer,
             terminal_ref: @|buffer_lib|::ByteBuffer,
             system_role: u32,
-            accepts: bool,
+            accepts: bool8,
             core_default_build_bytes: @[u8]
         ) -> |suites|::DeploymentCase
             reaches |virtual_memory|::OsPageMemory
@@ -571,9 +571,9 @@ public machine suite_dependency_tail_case(
         left_body: @[u8],
         left_role: u32,
         right_role: u32,
-        with_second_edge: bool,
+        with_second_edge: bool8,
         roots_buffer: @|buffer_lib|::ByteBuffer,
-        accepted: bool,
+        accepted: bool8,
         refusal_code: u32,
         refusal_token: @[u8],
         core_default_build_bytes: @[u8]
@@ -866,8 +866,8 @@ public machine suite_dependency_tail_case(
             true -> left_reg,
             false -> ""
         };
-        let with_second_edge: bool = sub_index != 31u64;
-        let accepted: bool = sub_index == 0u64 || sub_index == 1u64 || sub_index == 6u64 || sub_index == 7u64 || sub_index == 8u64 || sub_index == 12u64
+        let with_second_edge: bool8 = sub_index != 31u64;
+        let accepted: bool8 = sub_index == 0u64 || sub_index == 1u64 || sub_index == 6u64 || sub_index == 7u64 || sub_index == 8u64 || sub_index == 12u64
             || sub_index == 14u64 || sub_index == 16u64 || sub_index == 17u64 || sub_index == 18u64 || sub_index == 19u64 || sub_index == 20u64;
         let name: @[u8] = match sub_index {
             0u64 -> "local-source",
@@ -941,8 +941,8 @@ public machine suite_dependency_tail_case(
         let entry_audit: @[u8] = "use {left}/one.omg; use {right}/two.omg; public machine entry_start()->u8 reaches |one|::Audit { |two|::two(|one|::one()) }";
         let entry_both_audit: @[u8] = "use {left}/one.omg; use {right}/two.omg; public machine entry_start()->u8 reaches |one|::Audit, |two|::Audit { |two|::two(|one|::one()) }";
         let entry_plain: @[u8] = "use {left}/one.omg; use {right}/two.omg; public machine entry_start()->u8 { |two|::two(|one|::one()) }";
-        let is_invalid_product: bool = sub_index == 19u64;
-        let is_reached_missing: bool = sub_index == 18u64;
+        let is_invalid_product: bool8 = sub_index == 19u64;
+        let is_reached_missing: bool8 = sub_index == 18u64;
         let build_uses: @[u8] = match is_invalid_product {
             true -> "",
             false ->
@@ -1089,7 +1089,7 @@ public machine suite_dependency_tail_case(
             18u64 -> "reached-missing-deferred-service",
             _ -> "invalid-product"
         };
-        let accepted: bool = sub_index == 0u64 || sub_index == 3u64 || sub_index == 5u64 || sub_index == 6u64 || sub_index == 9u64 || sub_index == 11u64
+        let accepted: bool8 = sub_index == 0u64 || sub_index == 3u64 || sub_index == 5u64 || sub_index == 6u64 || sub_index == 9u64 || sub_index == 11u64
             || sub_index == 12u64;
         let refusal_code: u32 = match sub_index == 13u64 || sub_index == 14u64 {
             true -> 2u32,
@@ -1131,8 +1131,8 @@ public machine suite_dependency_tail_case(
             entry_source: @[u8],
             left_source: @[u8],
             right_source: @[u8],
-            accepted: bool,
-            is_invalid_product: bool,
+            accepted: bool8,
+            is_invalid_product: bool8,
             refusal_code: u32,
             refusal_token: @[u8],
             core_default_build_bytes: @[u8]
@@ -1462,7 +1462,7 @@ public machine suite_dependency_tail_case(
                 4u64 -> "test-group-supplier-product-authored-service",
                 _ -> "test-group-supplier-product-inferred-service"
             };
-            let accepts: bool = prod_index < 4u64;
+            let accepts: bool8 = prod_index < 4u64;
             let token: @[u8] = match prod_index == 4u64 {
                 true -> "test()",
                 false -> "record();"
@@ -1485,10 +1485,10 @@ public machine suite_dependency_tail_case(
             checks_decl: @[u8],
             left_source: @[u8],
             left_op: @[u8],
-            accepts: bool,
+            accepts: bool8,
             refusal_code: u32,
             token: @[u8],
-            from_end: bool,
+            from_end: bool8,
             core_default_build_bytes: @[u8]
         ) -> |suites|::DeploymentCase
             reaches |virtual_memory|::OsPageMemory
@@ -1732,10 +1732,10 @@ public machine suite_dependency_tail_case(
             extra_source: @[u8],
             left_source: @[u8],
             app_build_uses: @[u8],
-            accepts: bool,
+            accepts: bool8,
             refusal_code: u32,
             refusal_token: @[u8],
-            use_unit_start: bool,
+            use_unit_start: bool8,
             core_default_build_bytes: @[u8]
         ) -> |suites|::DeploymentCase
             reaches |virtual_memory|::OsPageMemory
@@ -1845,7 +1845,7 @@ public machine suite_dependency_tail_case(
         machine encode_wide_retained(
             name: @[u8],
             leaf_value: @[u8],
-            accepts: bool,
+            accepts: bool8,
             core_default_build_bytes: @[u8]
         ) -> |suites|::DeploymentCase
             reaches |virtual_memory|::OsPageMemory
@@ -1859,7 +1859,7 @@ public machine suite_dependency_tail_case(
             machine add_wide_chain(
                 name: @[u8],
                 leaf_value: @[u8],
-                accepts: bool,
+                accepts: bool8,
                 core_default_build_bytes: @[u8],
                 encoder: |wire_v2|::DeploymentEncoder
             ) -> |suites|::DeploymentCase
@@ -1940,7 +1940,7 @@ public machine suite_dependency_tail_case(
         machine encode_retained_604(
             name: @[u8],
             leaf_value: @[u8],
-            accepts: bool,
+            accepts: bool8,
             core_default_build_bytes: @[u8]
         ) -> |suites|::DeploymentCase
             reaches |virtual_memory|::OsPageMemory
@@ -1954,7 +1954,7 @@ public machine suite_dependency_tail_case(
             machine add_604_units(
                 name: @[u8],
                 leaf_value: @[u8],
-                accepts: bool,
+                accepts: bool8,
                 core_default_build_bytes: @[u8],
                 encoder: |wire_v2|::DeploymentEncoder
             ) -> |suites|::DeploymentCase
@@ -2181,7 +2181,7 @@ public machine suite_dependency_tail_case(
             name: @[u8],
             encoder_step: |wire_v2|::EncoderStepResult,
             leaf_ref: @|buffer_lib|::ByteBuffer,
-            accepts: bool,
+            accepts: bool8,
             core_default_build_bytes: @[u8]
         ) -> |suites|::DeploymentCase
             reaches |virtual_memory|::OsPageMemory
@@ -2274,7 +2274,7 @@ public machine suite_dependency_tail_case(
                 name: @[u8],
                 finished: |wire_v2|::DeploymentEncoder,
                 leaf_ref: @|buffer_lib|::ByteBuffer,
-                accepts: bool
+                accepts: bool8
             ) -> |suites|::DeploymentCase
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
@@ -2313,7 +2313,7 @@ public machine suite_dependency_tail_case(
 
         machine encode_deferred_native_helper(
             name: @[u8],
-            is_alpha_helper: bool,
+            is_alpha_helper: bool8,
             core_default_build_bytes: @[u8],
             external_binding_decls_bytes: @[u8]
         ) -> |suites|::DeploymentCase
@@ -2504,7 +2504,7 @@ public machine suite_dependency_tail_case(
                 9u64 -> "build-group-provider-duplicate",
                 _ -> "build-group-provider-hidden-target"
             };
-            let accepts: bool = gp_index < 4u64;
+            let accepts: bool8 = gp_index < 4u64;
             let case_out: |suites|::DeploymentCase = encode_group_provider_packet(
                 name,
                 @body_buffer,
@@ -2523,7 +2523,7 @@ public machine suite_dependency_tail_case(
                 helper_text: @[u8],
                 clocks: @[u8],
                 checks: @[u8],
-                accepts: bool,
+                accepts: bool8,
                 core_default_build_bytes: @[u8]
             ) -> |suites|::DeploymentCase
                 reaches |virtual_memory|::OsPageMemory
@@ -2667,7 +2667,7 @@ public machine suite_dependency_tail_case(
         }
 
         machine build_numeric_policy_case(
-            is_valid: bool,
+            is_valid: bool8,
             core_default_build_bytes: @[u8],
             core_numeric_policy_bytes: @[u8],
             core_numeric_integer_bytes: @[u8]
@@ -2803,7 +2803,7 @@ public machine suite_dependency_tail_case(
         }
 
         machine build_match_arm_exit_case(
-            is_valid: bool,
+            is_valid: bool8,
             core_default_build_bytes: @[u8],
             sys_process_exit_bytes: @[u8],
             core_exit_bytes: @[u8],
@@ -2813,8 +2813,8 @@ public machine suite_dependency_tail_case(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let entry_ok: @[u8] = "use {omega}/language/core/process/process_exit.omg; machine finish(flag: bool) reaches |process_exit|::ProcessExit { match flag { true -> { |process_exit|::ProcessExit::exit_process(42); }, _ -> {} }; |process_exit|::ProcessExit::exit_process(7); } public machine entry_start() reaches |process_exit|::ProcessExit { finish(true); }";
-            let entry_bad: @[u8] = "use {omega}/language/core/process/process_exit.omg; machine finish(flag: bool) reaches none { match flag { true -> { |process_exit|::ProcessExit::exit_process(42); }, _ -> {} }; } public machine entry_start() reaches |process_exit|::ProcessExit { finish(true); }";
+            let entry_ok: @[u8] = "use {omega}/language/core/process/process_exit.omg; machine finish(flag: bool8) reaches |process_exit|::ProcessExit { match flag { true -> { |process_exit|::ProcessExit::exit_process(42); }, _ -> {} }; |process_exit|::ProcessExit::exit_process(7); } public machine entry_start() reaches |process_exit|::ProcessExit { finish(true); }";
+            let entry_bad: @[u8] = "use {omega}/language/core/process/process_exit.omg; machine finish(flag: bool8) reaches none { match flag { true -> { |process_exit|::ProcessExit::exit_process(42); }, _ -> {} }; } public machine entry_start() reaches |process_exit|::ProcessExit { finish(true); }";
             let chosen_entry: @[u8] = match is_valid {
                 true -> entry_ok,
                 false -> entry_bad
@@ -2913,7 +2913,7 @@ public machine suite_dependency_tail_case(
             crashes? Abort {
             let entry_source: @[u8] = match sub_index {
                 2u64 ->
-                    "use {left}/one.omg; use {right}/two.omg; machine narrow_i32(val: i32)->u8 requires val >= 0 && val <= 255 { val as u8 } machine narrow_u64(code: u64)->i32 requires code <= 255 { code as i32 } machine div_var(dividend: u64, divisor: u64)->u64 requires divisor >= 1 { dividend / divisor } machine mod_var(dividend: u64, divisor: u64)->u64 requires divisor >= 1 { dividend % divisor } public machine entry_start()->u8 { let big: u64 = 18446744073709551615; let q_big: u64 = big / 256; let r_big: u8 = (big % 256) as u8; let q_hi: u64 = big / 9223372036854775808; let r_hi: u64 = big % 9223372036854775808; let q_var: u64 = div_var(1000042, 1000000); let r_var: u64 = mod_var(1000042, 1000000); let small_val: i32 = narrow_u64(r_var % 256); let narrowed: u8 = narrow_i32(42); let ok: bool = (q_big == 72057594037927935) && (r_big == 255) && (q_hi == 1) && (r_hi == 9223372036854775807) && (q_var == 1) && (r_var == 42) && (small_val == 42) && (narrowed == 42); transition ok { true -> |two|::two(|one|::one()), _ -> |two|::two(0) } }",
+                    "use {left}/one.omg; use {right}/two.omg; machine narrow_i32(val: i32)->u8 requires val >= 0 && val <= 255 { val as u8 } machine narrow_u64(code: u64)->i32 requires code <= 255 { code as i32 } machine div_var(dividend: u64, divisor: u64)->u64 requires divisor >= 1 { dividend / divisor } machine mod_var(dividend: u64, divisor: u64)->u64 requires divisor >= 1 { dividend % divisor } public machine entry_start()->u8 { let big: u64 = 18446744073709551615; let q_big: u64 = big / 256; let r_big: u8 = (big % 256) as u8; let q_hi: u64 = big / 9223372036854775808; let r_hi: u64 = big % 9223372036854775808; let q_var: u64 = div_var(1000042, 1000000); let r_var: u64 = mod_var(1000042, 1000000); let small_val: i32 = narrow_u64(r_var % 256); let narrowed: u8 = narrow_i32(42); let ok: bool8 = (q_big == 72057594037927935) && (r_big == 255) && (q_hi == 1) && (r_hi == 9223372036854775807) && (q_var == 1) && (r_var == 42) && (small_val == 42) && (narrowed == 42); transition ok { true -> |two|::two(|one|::one()), _ -> |two|::two(0) } }",
                 3u64 -> "use {left}/one.omg; use {right}/two.omg; public machine entry_start()->u8 { let bad: u64 = 10 / 0; |two|::two(|one|::one()) }",
                 4u64 ->
                     "use {left}/one.omg; use {right}/two.omg; machine func(dividend: u64, divisor: u64)->u64 { dividend % divisor } public machine entry_start()->u8 { |two|::two(|one|::one()) }",
@@ -2959,7 +2959,7 @@ public machine suite_dependency_tail_case(
                 17u64 -> "u32-le-bytes-overflow-refused",
                 _ -> "u32-le-bytes-plus-one-refused"
             };
-            let accepts: bool = sub_index == 2u64 || sub_index == 9u64 || sub_index == 12u64 || sub_index == 16u64;
+            let accepts: bool8 = sub_index == 2u64 || sub_index == 9u64 || sub_index == 12u64 || sub_index == 16u64;
             let refusal_code: u32 = match sub_index == 3u64 {
                 true -> 1u32,
                 false -> 2u32
@@ -3204,7 +3204,7 @@ public machine suite_dependency_tail_case(
         }
 
         machine build_same_path_branch_case(
-            is_shared: bool,
+            is_shared: bool8,
             core_default_build_bytes: @[u8]
         ) -> |suites|::DeploymentCase
             reaches |virtual_memory|::OsPageMemory
@@ -3334,7 +3334,7 @@ public machine suite_dependency_tail_case(
         }
 
         machine build_back_or_disconnected_cycle(
-            is_back_to_root: bool,
+            is_back_to_root: bool8,
             core_default_build_bytes: @[u8]
         ) -> |suites|::DeploymentCase
             reaches |virtual_memory|::OsPageMemory
@@ -3516,7 +3516,7 @@ public machine suite_dependency_tail_case(
             let grant_leaf_shared: @[u8] = "let leaf_src: Source = Source::Path { location: \"../leaf\" }; let leaf_desc: DependencyDescription = |dependency|::from_source(leaf_src); let leaf_allow: [BoundaryServiceReference; 1] = [Build::service::<|perms|::Audit>(builder)]; let grants: @[BoundaryServiceReference] = @leaf_allow[..]; _ = |dependency|::add(builder, leaf_desc, grants);";
             let grant_leaf_mutable: @[u8] = "let leaf_src: Source = Source::Path { location: \"../leaf\" }; let leaf_desc: DependencyDescription = |dependency|::from_source(leaf_src); let leaf_allow: [BoundaryServiceReference; 1] = [Build::service::<|perms|::Audit>(builder)]; let grants: @mutable [BoundaryServiceReference] = @leaf_allow[..]; _ = |dependency|::add(builder, leaf_desc, grants);";
             let grant_leaf_wrong: @[u8] = "let leaf_src: Source = Source::Path { location: \"../leaf\" }; let leaf_desc: DependencyDescription = |dependency|::from_source(leaf_src); let leaf_allow: [BoundaryServiceReference; 1] = [Build::service::<|perms|::Audit>(builder)]; let grants: @[Source] = @leaf_allow[..]; _ = |dependency|::add(builder, leaf_desc, grants);";
-            let is_ceilings: bool = sub_index >= 4u64 && sub_index <= 12u64;
+            let is_ceilings: bool8 = sub_index >= 4u64 && sub_index <= 12u64;
             let app_uses: @[u8] = match sub_index == 4u64 || sub_index == 5u64 || sub_index == 7u64 || sub_index == 9u64 || sub_index == 10u64
                     || sub_index == 11u64 || sub_index == 12u64 {
                 true -> "use {leaf}/leaf.omg as perms;",
@@ -3584,7 +3584,7 @@ public machine suite_dependency_tail_case(
 
         machine encode_chain_variant(
             sub_index: u64,
-            is_ceilings: bool,
+            is_ceilings: bool8,
             app_uses: @[u8],
             app_body: @[u8],
             mid_uses: @[u8],
@@ -3901,7 +3901,7 @@ public machine suite_dependency_tail_case(
                 packet_res: |helpers|::PacketBuildOutcome,
                 roots: @[u8],
                 new_role: u8,
-                also_third: bool
+                also_third: bool8
             ) -> |suites|::DeploymentCase
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
@@ -3921,7 +3921,7 @@ public machine suite_dependency_tail_case(
                 machine patch_role(
                     packet_buffer: @mutable |buffer_lib|::ByteBuffer,
                     new_role: u8,
-                    also_third: bool
+                    also_third: bool8
                 )
                     reaches none {
                     let st_mut: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable packet_buffer.run);
@@ -3953,7 +3953,7 @@ public machine suite_dependency_tail_case(
                 true -> 128u64,
                 false -> 2048u64
             };
-            let is_valid: bool = deep_index == 0u64 || deep_index == 2u64;
+            let is_valid: bool8 = deep_index == 0u64 || deep_index == 2u64;
             let leaf_value: @[u8] = match is_valid {
                 true -> "42",
                 false -> "true"
@@ -3973,9 +3973,9 @@ public machine suite_dependency_tail_case(
             machine encode_chain_graph(
                 name: @[u8],
                 pkg_count: u64,
-                staged: bool,
+                staged: bool8,
                 leaf_value: @[u8],
-                is_valid: bool,
+                is_valid: bool8,
                 app_build_root_bytes: @[u8],
                 encoder: |wire_v2|::DeploymentEncoder
             ) -> |suites|::DeploymentCase
@@ -4099,7 +4099,7 @@ public machine suite_dependency_tail_case(
 
             machine add_chain_edges(
                 encoder: |wire_v2|::DeploymentEncoder,
-                staged: bool,
+                staged: bool8,
                 pkg_count: u64
             ) -> |wire_v2|::EncoderStepResult
                 requires pkg_count >= 3u64 && pkg_count <= 2048u64
@@ -4246,7 +4246,7 @@ public machine suite_dependency_tail_case(
 
             machine add_chain_builds(
                 encoder: |wire_v2|::DeploymentEncoder,
-                staged: bool,
+                staged: bool8,
                 pkg_count: u64,
                 app_build_root_bytes: @[u8]
             ) -> |wire_v2|::EncoderStepResult
@@ -4285,7 +4285,7 @@ public machine suite_dependency_tail_case(
 
             machine add_child_builds(
                 encoder: |wire_v2|::DeploymentEncoder,
-                staged: bool,
+                staged: bool8,
                 pkg_index: u64,
                 pkg_count: u64
             ) -> |wire_v2|::EncoderStepResult
@@ -4316,7 +4316,7 @@ public machine suite_dependency_tail_case(
 
             machine append_child_deps(
                 target: |buffer_lib|::ByteBuffer,
-                staged: bool,
+                staged: bool8,
                 pkg_index: u64,
                 pkg_count: u64
             ) -> |buffer_lib|::ByteBuffer
@@ -4390,7 +4390,7 @@ public machine suite_dependency_tail_case(
                 enc_step: |wire_v2|::EncoderStepResult,
                 roots_buffer: @|buffer_lib|::ByteBuffer,
                 leaf_source_buffer: @|buffer_lib|::ByteBuffer,
-                is_valid: bool
+                is_valid: bool8
             ) -> |suites|::DeploymentCase
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
@@ -4424,7 +4424,7 @@ public machine suite_dependency_tail_case(
                 finished: |wire_v2|::DeploymentEncoder,
                 roots_buffer: @|buffer_lib|::ByteBuffer,
                 leaf_source_buffer: @|buffer_lib|::ByteBuffer,
-                is_valid: bool
+                is_valid: bool8
             ) -> |suites|::DeploymentCase
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap

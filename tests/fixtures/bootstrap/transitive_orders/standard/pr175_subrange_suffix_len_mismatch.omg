@@ -1,11 +1,11 @@
 
-machine bytes_eq(a: @[u8], b: @[u8]) -> bool
+machine bytes_eq(a: @[u8], b: @[u8]) -> bool8
     requires a.length == b.length
 {
     a.length == b.length
 }
 
-machine check_views(a: @[u8], b: @[u8]) -> bool {
+machine check_views(a: @[u8], b: @[u8]) -> bool8 {
     match a.length < b.length || b.length == 0u64 {
         true -> false,
         false -> {

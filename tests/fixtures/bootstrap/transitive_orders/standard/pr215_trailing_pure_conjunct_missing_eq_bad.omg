@@ -2,7 +2,7 @@ data Scratch [copy] {
     joined_q_count: u64;
     folded_count: u64;
 }
-machine push_other(counts: @mutable Scratch) -> bool {
+machine push_other(counts: @mutable Scratch) -> bool8 {
     counts.folded_count = 99u64;
     true
 }

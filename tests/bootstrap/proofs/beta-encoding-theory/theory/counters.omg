@@ -320,7 +320,7 @@ public machine successor_expected_byte(
 public machine build_successor_rows(
     rows: @mutable |literal_rows|::LiteralRows,
     values: @[u64],
-    expected_present: bool,
+    expected_present: bool8,
     expected: @[u64],
     carries: u64
 ) -> SuccessorMarkers
@@ -471,7 +471,7 @@ public machine build_successor_rows(
                     false -> |literal_rows|::intern_term(rows, 2u32, (34 - position) as u32, @carried[..])
                 };
                 let choice: u32 = |literal_rows|::intern_term3(rows, 2u32, 27u32, cond, succ_term, fallback);
-                let is_carry: bool = position < carries;
+                let is_carry: bool8 = position < carries;
                 let bool_ctor: u32 = match is_carry {
                     true -> 258u32,
                     false -> 257u32
@@ -667,7 +667,7 @@ public machine build_counters_case(
             true -> 0,
             false -> 128
         };
-        let is_wrong: bool = (index % 2) == 1;
+        let is_wrong: bool8 = (index % 2) == 1;
 
         mutable rows: |literal_rows|::LiteralRows = |literal_rows|::LiteralRows { .. };
         |literal_rows|::reset_literal_rows(@mutable rows);
@@ -712,8 +712,8 @@ public machine build_counters_case(
             }
         };
 
-        let definitions_ok: bool = definitions.length <= 16777216;
-        let prop_ok: bool = prop_bytes <= 16777216;
+        let definitions_ok: bool8 = definitions.length <= 16777216;
+        let prop_ok: bool8 = prop_bytes <= 16777216;
         let definitions_bytes: u64 = match definitions_ok {
             true -> definitions.length,
             false -> 0
@@ -887,7 +887,7 @@ public machine build_counters_case(
                     expected_state.overflow = true;
                 },
                 true -> {
-                    let expected_present: bool = carries < 8;
+                    let expected_present: bool8 = carries < 8;
                     mutable rows: |literal_rows|::LiteralRows = |literal_rows|::LiteralRows { .. };
                     let markers: SuccessorMarkers = build_successor_rows(@mutable rows, @values[..], expected_present, @expected[..], carries);
 
@@ -924,9 +924,9 @@ public machine build_counters_case(
                         }
                     };
 
-                    let definitions_ok: bool = definitions.length <= 16777216;
-                    let prop_ok: bool = prop_bytes <= 16777216;
-                    let offset_ok: bool = mut_result.byte_offset <= 16777216;
+                    let definitions_ok: bool8 = definitions.length <= 16777216;
+                    let prop_ok: bool8 = prop_bytes <= 16777216;
+                    let offset_ok: bool8 = mut_result.byte_offset <= 16777216;
                     let definitions_bytes: u64 = match definitions_ok {
                         true -> definitions.length,
                         false -> 0
@@ -1084,7 +1084,7 @@ public machine build_counters_case(
 
         machine apply_succ_mutation(
             mut_kind: u64,
-            expected_present: bool,
+            expected_present: bool8,
             carries: u64,
             values: @[u64],
             expected: @[u64],

@@ -1,4 +1,4 @@
-data C [copy] { ok: bool; }
+data C [copy] { ok: bool8; }
 machine helper() -> C reaches none ensures result.ok == false { C { ok: false } }
 machine bad() -> C reaches none ensures result.ok == true { helper() }
 machine main() -> u8 reaches none { 42u8 }

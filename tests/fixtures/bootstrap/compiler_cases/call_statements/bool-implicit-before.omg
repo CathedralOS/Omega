@@ -1,4 +1,4 @@
-machine fetch() -> bool { true }
+machine fetch() -> bool8 { true }
 
 machine main() -> u8 {
     fetch();

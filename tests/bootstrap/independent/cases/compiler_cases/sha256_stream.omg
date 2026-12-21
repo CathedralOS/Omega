@@ -503,7 +503,7 @@ public machine append_sha256_hex(
 
 public machine is_lower_hex_64(
     text: @[u8]
-) -> bool {
+) -> bool8 {
     transition text.length == 64u64 {
         true -> scan(text, 0u64),
         false -> false
@@ -512,14 +512,14 @@ public machine is_lower_hex_64(
     machine scan(
         text: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires text.length == 64u64 && offset <= 64u64
         terminates by 64u64 - offset {
         transition offset < 64u64 {
             true -> {
                 let byte_value: u8 = text[offset];
-                let is_digit: bool = byte_value >= 48u8 && byte_value <= 57u8;
-                let is_hex_lower: bool = byte_value >= 97u8 && byte_value <= 102u8;
+                let is_digit: bool8 = byte_value >= 48u8 && byte_value <= 57u8;
+                let is_hex_lower: bool8 = byte_value >= 97u8 && byte_value <= 102u8;
                 transition is_digit || is_hex_lower {
                     true -> scan(text, offset + 1u64),
                     false -> false
@@ -533,14 +533,14 @@ public machine is_lower_hex_64(
 public machine digests_equal(
     left: @[u8; 32],
     right: @[u8; 32]
-) -> bool {
+) -> bool8 {
     scan(left, right, 0u64)
 
     machine scan(
         left: @[u8; 32],
         right: @[u8; 32],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= 32u64
         terminates by 32u64 - offset {
         transition offset < 32u64 {

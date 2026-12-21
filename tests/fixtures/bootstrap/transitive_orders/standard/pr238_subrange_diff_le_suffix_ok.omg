@@ -12,12 +12,12 @@ public machine save_subject(table: @mutable Table) -> u32 {
     1u32
 }
 
-public machine copy_fields(output: @mutable [u64], items: @[u64], index: u64) -> bool
+public machine copy_fields(output: @mutable [u64], items: @[u64], index: u64) -> bool8
     requires index <= items.length, items.length <= output.length {
     true
 }
 
-public machine publish(table: @mutable Table, pending: @mutable Pending, first: u64, tuple: bool) -> bool {
+public machine publish(table: @mutable Table, pending: @mutable Pending, first: u64, tuple: bool8) -> bool8 {
     let end: u64 = pending.used;
     let base: u32 = table.match_field_count;
     let used: u64 = base as u64;

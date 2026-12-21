@@ -93,7 +93,7 @@ machine main() -> u8 terminates? {
     let r1: u64 = classify_block_first(@mutable c, 1u8);
     let r0: u64 = classify_block_first(@mutable c, 0u8);
     let r9: u64 = classify_block_first(@mutable c, 9u8);
-    let single_eval: bool = c.calls == 4 && r2 == 12 && r1 == 20 && r0 == 30 && r9 == 40;
+    let single_eval: bool8 = c.calls == 4 && r2 == 12 && r1 == 20 && r0 == 30 && r9 == 40;
 
     let p0: u64 = classify_plain_then_block(0);
     let p2: u64 = classify_plain_then_block(2);
@@ -101,16 +101,16 @@ machine main() -> u8 terminates? {
     let j0: u64 = classify_let_joined_int(0);
     let j2: u64 = classify_let_joined_int(2);
     let j5: u64 = classify_let_joined_int(5);
-    let plain_then_block_ok: bool = p0 == 1 && p2 == 5 && p5 == 9 && j0 == 1 && j2 == 5 && j5 == 9;
+    let plain_then_block_ok: bool8 = p0 == 1 && p2 == 5 && p5 == 9 && j0 == 1 && j2 == 5 && j5 == 9;
 
     let g1: u64 = classify_guarded_blocks(4, 100);
     let g2: u64 = classify_guarded_blocks(50, 15);
     let g3: u64 = classify_guarded_blocks(50, 50);
-    let guarded_ok: bool = g1 == 6 && g2 == 5 && g3 == 3;
+    let guarded_ok: bool8 = g1 == 6 && g2 == 5 && g3 == 3;
 
     mutable buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
     fill_mut_slice(@mutable buf[..], 4);
-    let slice_ok: bool = buf[0] == 7u8 && buf[1] == 7u8 && buf[2] == 7u8 && buf[3] == 7u8;
+    let slice_ok: bool8 = buf[0] == 7u8 && buf[1] == 7u8 && buf[2] == 7u8 && buf[3] == 7u8;
 
     match single_eval && plain_then_block_ok && guarded_ok && slice_ok {
         true -> 42,

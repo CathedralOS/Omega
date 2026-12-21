@@ -18,9 +18,9 @@ machine encode_core_pair(
     unit1_src: @[u8],
     unit1_path: @[u8],
     role: u32,
-    use_edge: bool,
+    use_edge: bool8,
     edge_alias: @[u8],
-    is_exit: bool,
+    is_exit: bool8,
     expected_code: i32
 ) -> |run|::StoreAndEncoderOutcome
     reaches |vm|::OsPageMemory
@@ -62,7 +62,7 @@ machine encode_core_pair(
         driver: @[u8],
         unit1_src: @[u8],
         unit1_path: @[u8],
-        is_exit: bool,
+        is_exit: bool8,
         expected_code: i32
     ) -> |run|::StoreAndEncoderOutcome
         reaches |vm|::OsPageMemory
@@ -95,7 +95,7 @@ machine encode_core_pair(
         ready: @|wire|::PacketEncoder,
         store: |run|::CaseStore,
         case_name: @[u8],
-        is_exit: bool,
+        is_exit: bool8,
         expected_code: i32
     ) -> |run|::StoreAddOutcome
         reaches |vm|::OsPageMemory
@@ -146,7 +146,7 @@ machine step_single_refuse(
 data CheckRow [copy] {
     data_start: u64;
     data_len: u64;
-    expected: bool;
+    expected: bool8;
 }
 
 machine push_byte_list(
@@ -229,7 +229,7 @@ machine append_pred(
     operation: @[u8],
     row_index: u64,
     data_len: u64,
-    expected: bool
+    expected: bool8
 ) -> |buf|::BufferGrowOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -540,7 +540,7 @@ machine populate_all(
     let s13: |run|::StoreAndEncoderOutcome = step_single_exit(
         move s12,
         "same-name-authored-body",
-        "machine valid_utf8(value:@[u8])->bool{false} machine main()->u8{match valid_utf8(\"ascii\"){true->7,_->42}}"
+        "machine valid_utf8(value:@[u8])->bool8{false} machine main()->u8{match valid_utf8(\"ascii\"){true->7,_->42}}"
     );
     let demanded_driver: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as obs;machine main()->u8 {match |obs|::valid_utf8(\"a\"){true->42,_->7}}";
     let s14: |run|::StoreAndEncoderOutcome = add_edited_catalog(move s13, demanded_driver, catalog);
@@ -585,7 +585,7 @@ machine populate_all(
         "boundary trait Fetch { machine get(x:u8)->u8 requires x < 5,; } machine main()->u8 {42}"
     );
 
-    let int_driver: @[u8] = "use {omega}/language/core/numeric/integer.omg as ints;\nmachine main() -> u8 terminates? {\n    let ok_ctz32: bool = |ints|::trailing_zeros_u32(0u32) == 32u32\n        && |ints|::trailing_zeros_u32(1u32) == 0u32\n        && |ints|::trailing_zeros_u32(16u32) == 4u32\n        && |ints|::trailing_zeros_u32(2147483648u32) == 31u32;\n    let ok_ctz64: bool = |ints|::trailing_zeros_u64(0u64) == 64u64\n        && |ints|::trailing_zeros_u64(1u64) == 0u64\n        && |ints|::trailing_zeros_u64(9223372036854775808u64) == 63u64\n        && |ints|::trailing_zeros_u64(18446744073709551615u64) == 0u64;\n    let ok_clz32: bool = |ints|::leading_zeros_u32(0u32) == 32u32\n        && |ints|::leading_zeros_u32(1u32) == 31u32\n        && |ints|::leading_zeros_u32(2147483648u32) == 0u32;\n    let ok_clz64: bool = |ints|::leading_zeros_u64(0u64) == 64u64\n        && |ints|::leading_zeros_u64(1u64) == 63u64\n        && |ints|::leading_zeros_u64(9223372036854775808u64) == 0u64\n        && |ints|::leading_zeros_u64(18446744073709551615u64) == 0u64;\n    let ok_bswap32: bool = |ints|::swap_bytes_u32(305419896u32) == 2018915346u32\n        && |ints|::swap_bytes_u32(2147483649u32) == 16777344u32;\n    let ok_bswap64: bool = |ints|::swap_bytes_u64(81985529216486895u64) == 17279655951921914625u64\n        && |ints|::swap_bytes_u64(9223372036854775809u64) == 72057594037928064u64;\n    match ok_ctz32 && ok_ctz64 && ok_clz32 && ok_clz64 && ok_bswap32 && ok_bswap64 {\n        true -> 42,\n        _ -> 7\n    }\n}\n";
+    let int_driver: @[u8] = "use {omega}/language/core/numeric/integer.omg as ints;\nmachine main() -> u8 terminates? {\n    let ok_ctz32: bool8 = |ints|::trailing_zeros_u32(0u32) == 32u32\n        && |ints|::trailing_zeros_u32(1u32) == 0u32\n        && |ints|::trailing_zeros_u32(16u32) == 4u32\n        && |ints|::trailing_zeros_u32(2147483648u32) == 31u32;\n    let ok_ctz64: bool8 = |ints|::trailing_zeros_u64(0u64) == 64u64\n        && |ints|::trailing_zeros_u64(1u64) == 0u64\n        && |ints|::trailing_zeros_u64(9223372036854775808u64) == 63u64\n        && |ints|::trailing_zeros_u64(18446744073709551615u64) == 0u64;\n    let ok_clz32: bool8 = |ints|::leading_zeros_u32(0u32) == 32u32\n        && |ints|::leading_zeros_u32(1u32) == 31u32\n        && |ints|::leading_zeros_u32(2147483648u32) == 0u32;\n    let ok_clz64: bool8 = |ints|::leading_zeros_u64(0u64) == 64u64\n        && |ints|::leading_zeros_u64(1u64) == 63u64\n        && |ints|::leading_zeros_u64(9223372036854775808u64) == 0u64\n        && |ints|::leading_zeros_u64(18446744073709551615u64) == 0u64;\n    let ok_bswap32: bool8 = |ints|::swap_bytes_u32(305419896u32) == 2018915346u32\n        && |ints|::swap_bytes_u32(2147483649u32) == 16777344u32;\n    let ok_bswap64: bool8 = |ints|::swap_bytes_u64(81985529216486895u64) == 17279655951921914625u64\n        && |ints|::swap_bytes_u64(9223372036854775809u64) == 72057594037928064u64;\n    match ok_ctz32 && ok_ctz64 && ok_clz32 && ok_clz64 && ok_bswap32 && ok_bswap64 {\n        true -> 42,\n        _ -> 7\n    }\n}\n";
     let s21: |run|::StoreAndEncoderOutcome = encode_core_pair(
         move s20,
         "core-integer-bit-primitives",
@@ -883,7 +883,7 @@ machine populate_all(
         move s45,
         "feature-altered",
         "use {omega}/language/core/hardware/aarch64.omg as chip;machine main()->u8{match |chip|::cpu_supports(|chip|::Feature::Neon) {true->7, false->42}}",
-        "public data Feature [copy] { case Neon; } public machine cpu_supports(feature: Feature) -> bool reaches none;",
+        "public data Feature [copy] { case Neon; } public machine cpu_supports(feature: Feature) -> bool8 reaches none;",
         "hardware/aarch64.omg",
         1u32,
         false,
@@ -894,7 +894,7 @@ machine populate_all(
     step_single_exit(
         move s46,
         "feature-authored",
-        "machine cpu_supports(f:u8)->bool{f==3u8} machine main()->u8{match cpu_supports(3u8){true->42,false->7}}"
+        "machine cpu_supports(f:u8)->bool8{f==3u8} machine main()->u8{match cpu_supports(3u8){true->42,false->7}}"
     )
 
     machine feature_case(
@@ -902,9 +902,9 @@ machine populate_all(
         state: |run|::StoreAndEncoderOutcome,
         case_name: @[u8],
         driver: @[u8],
-        arm: bool,
+        arm: bool8,
         role: u32,
-        is_exit: bool,
+        is_exit: bool8,
         expected_code: i32
     ) -> |run|::StoreAndEncoderOutcome
         blocks?
@@ -959,7 +959,7 @@ machine populate_all(
         driver: @[u8],
         path: @[u8],
         role: u32,
-        is_exit: bool,
+        is_exit: bool8,
         expected_code: i32
     ) -> |run|::StoreAndEncoderOutcome
         reaches |vm|::OsPageMemory

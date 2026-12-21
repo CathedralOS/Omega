@@ -20,7 +20,7 @@ machine add_replaced_single(
     needle: @[u8],
     replacement: @[u8],
     tail_src: @[u8],
-    is_exit: bool,
+    is_exit: bool8,
     code: i32
 ) -> |run|::StoreAndEncoderOutcome
     reaches |vm|::OsPageMemory
@@ -59,7 +59,7 @@ machine add_replaced_single(
         store: |run|::CaseStore,
         encoder: |wire|::PacketEncoder,
         name: @[u8],
-        is_exit: bool,
+        is_exit: bool8,
         code: i32
     ) -> |run|::StoreAndEncoderOutcome
         reaches |vm|::OsPageMemory

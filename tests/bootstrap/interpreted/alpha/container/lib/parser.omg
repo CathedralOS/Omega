@@ -45,7 +45,7 @@ public data ContainerFormat [copy] {
 }
 
 public data Section [copy] {
-    is_tape: bool;
+    is_tape: bool8;
     address: u64;
     span: u64;
     raw_offset: u64;
@@ -187,7 +187,7 @@ machine ascii_lower(
 machine bytes_eq_ci(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition left.length == right.length {
         false -> false,
@@ -198,7 +198,7 @@ machine bytes_eq_ci(
         left: @[u8],
         right: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length, index <= left.length
         reaches none
         terminates by left.length - index {
@@ -216,7 +216,7 @@ machine bytes_eq_ci(
 machine bytes_eq(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition left.length == right.length {
         false -> false,
@@ -227,7 +227,7 @@ machine bytes_eq(
         left: @[u8],
         right: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length, index <= left.length
         reaches none
         terminates by left.length - index {
@@ -245,7 +245,7 @@ machine bytes_eq(
 machine bytes_contains(
     haystack: @[u8],
     needle: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition needle.length == 0u64 {
         true -> true,
@@ -262,7 +262,7 @@ machine bytes_contains(
         needle: @[u8],
         start: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires needle.length > 0u64, haystack.length >= needle.length
         reaches none
         terminates by remaining {
@@ -279,7 +279,7 @@ machine bytes_contains(
 
 machine fixed_name_is_tape(
     raw: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     let nul_pos: u64 = find_nul(raw, 0u64);
     let trimmed: @[u8] = @raw[0..nul_pos];
@@ -306,7 +306,7 @@ machine fixed_name_is_tape(
 
 machine fixed_name_is_linkedit(
     raw: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     let end_pos: u64 = trim_trailing_nul(raw, raw.length);
     bytes_eq(@raw[0..end_pos], "__LINKEDIT")
@@ -334,7 +334,7 @@ machine slice_all_zero(
     bytes: @[u8],
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires start <= end, end <= bytes.length
     reaches none
     terminates by end - start {
@@ -351,7 +351,7 @@ machine slice_all_zero(
 machine add_section(
     sections: @mutable SectionTable,
     entry: Section
-) -> bool
+) -> bool8
     reaches none {
     let slot_index: u64 = sections.count;
     transition slot_index < MAX_SECTIONS {
@@ -367,7 +367,7 @@ machine add_section(
 machine parse_pe(
     data: @[u8],
     sections: @mutable SectionTable
-) -> bool
+) -> bool8
     reaches none {
     sections.count = 0u64;
     match read_u16_le(data, 0u64) {
@@ -397,7 +397,7 @@ machine parse_pe(
         data: @[u8],
         coff: u64,
         sections: @mutable SectionTable
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition data.length >= 20u64 && coff <= data.length - 20u64 {
             false -> false,
@@ -418,10 +418,10 @@ machine parse_pe(
                                         match chars_r {
                                             U16Read::OutOfBounds -> false,
                                             U16Read::Ok { value as chars } -> {
-                                                let is_amd64: bool = machine_type == IMAGE_FILE_MACHINE_AMD64;
-                                                let is_exec: bool = (chars & IMAGE_FILE_EXECUTABLE_IMAGE) != 0u16;
-                                                let not_dll: bool = (chars & IMAGE_FILE_DLL) == 0u16;
-                                                let is_laa: bool = (chars & IMAGE_FILE_LARGE_ADDRESS_AWARE) != 0u16;
+                                                let is_amd64: bool8 = machine_type == IMAGE_FILE_MACHINE_AMD64;
+                                                let is_exec: bool8 = (chars & IMAGE_FILE_EXECUTABLE_IMAGE) != 0u16;
+                                                let not_dll: bool8 = (chars & IMAGE_FILE_DLL) == 0u16;
+                                                let is_laa: bool8 = (chars & IMAGE_FILE_LARGE_ADDRESS_AWARE) != 0u16;
                                                 let opt_size: u64 = opt_size_u16 as u64;
                                                 let optional: u64 = coff + 20u64;
                                                 transition is_amd64 && is_exec && not_dll && is_laa && opt_size >= 0xF0u64 && opt_size <= data.length
@@ -444,7 +444,7 @@ machine parse_pe(
         opt_size: u64,
         section_count: u64,
         sections: @mutable SectionTable
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition optional <= data.length && opt_size >= 0xF0u64 && opt_size <= data.length - optional {
             false -> false,
@@ -531,7 +531,7 @@ machine parse_pe(
         entry_rva: u64,
         import_rva: u64,
         sections: @mutable SectionTable
-    ) -> bool
+    ) -> bool8
         requires sec_align > 0u64, section_count <= MAX_SECTIONS, table <= data.length
         reaches none {
         walk_sections(data, table, section_count, sec_align, img_size, entry_rva, import_rva, sections, 0u64, 0u64, false)
@@ -547,8 +547,8 @@ machine parse_pe(
             sections: @mutable SectionTable,
             index: u64,
             top_of_image: u64,
-            entry_ok: bool
-        ) -> bool
+            entry_ok: bool8
+        ) -> bool8
             requires sec_align > 0u64, section_count <= MAX_SECTIONS, index <= section_count
             reaches none
             terminates by section_count - index {
@@ -584,7 +584,7 @@ machine parse_pe(
                                                                     let rsize: u64 = rsize_u32 as u64;
                                                                     let roff: u64 = roff_u32 as u64;
                                                                     let name_end: u64 = base +% 8u64;
-                                                                    let is_tape: bool = match base <= name_end && name_end <=
+                                                                    let is_tape: bool8 = match base <= name_end && name_end <=
                                                                     data.length {
                                                                         true -> fixed_name_is_tape(@data [base..name_end]), false -> false
                                                                     }
@@ -598,13 +598,13 @@ machine parse_pe(
                                                                         true -> end_vaddr,
                                                                         false -> top_of_image
                                                                     };
-                                                                    let exec_hit: bool = ((flags_u32 & IMAGE_SCN_MEM_EXECUTE) != 0u32) && (vaddr <= entry_rva
+                                                                    let exec_hit: bool8 = ((flags_u32 & IMAGE_SCN_MEM_EXECUTE) != 0u32) && (vaddr <= entry_rva
                                                                         && entry_rva < end_vaddr);
-                                                                    let next_entry_ok: bool = entry_ok || exec_hit;
+                                                                    let next_entry_ok: bool8 = entry_ok || exec_hit;
                                                                     transition (vaddr % sec_align) == 0u64 && roff <= data.length && rsize <= data.length - roff {
                                                                         false -> false,
                                                                         true -> {
-                                                                            let added: bool = add_section(
+                                                                            let added: bool8 = add_section(
                                                                                 sections,
                                                                                 Section {
                                                                                     is_tape: is_tape,
@@ -689,7 +689,7 @@ machine parse_pe(
         data: @[u8],
         sections: @SectionTable,
         import_rva: u64
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition import_rva == 0u64 {
             true -> false,
@@ -698,7 +698,7 @@ machine parse_pe(
                     U64Read::OutOfBounds -> false,
                     U64Read::Ok { value as desc_off } -> {
                         mutable found_mask: [u32; 1] = [0u32];
-                        let ok: bool = walk_descriptors(data, sections, desc_off, @mutable found_mask, 4096u64);
+                        let ok: bool8 = walk_descriptors(data, sections, desc_off, @mutable found_mask, 4096u64);
                         ok && found_mask[0] == 0x3Fu32
                     }
                 }
@@ -710,7 +710,7 @@ machine parse_pe(
             cursor: u64,
             found_mask: @mutable [u32; 1],
             remaining: u64
-        ) -> bool
+        ) -> bool8
             reaches none
             terminates by remaining {
             transition remaining == 0u64 {
@@ -737,7 +737,7 @@ machine parse_pe(
                                                                     transition start <= end && end <= data.length {
                                                                         false -> false,
                                                                         true -> {
-                                                                            let is_k32: bool = bytes_eq_ci(@data [start..end], "kernel32.dll");
+                                                                            let is_k32: bool8 = bytes_eq_ci(@data [start..end], "kernel32.dll");
                                                                             let table_rva: u64 = match lookup_rva != 0u32 {
                                                                                 true -> lookup_rva as u64,
                                                                                 false -> thunk_rva as u64
@@ -779,10 +779,10 @@ machine parse_pe(
             data: @[u8],
             sections: @SectionTable,
             cursor: u64,
-            is_k32: bool,
+            is_k32: bool8,
             found_mask: @mutable [u32; 1],
             remaining: u64
-        ) -> bool
+        ) -> bool8
             reaches none
             terminates by remaining {
             transition remaining == 0u64 {
@@ -862,7 +862,7 @@ machine parse_pe(
 machine parse_macho(
     data: @[u8],
     sections: @mutable SectionTable
-) -> bool
+) -> bool8
     reaches none {
     sections.count = 0u64;
     let magic_r: U32Read = read_u32_le(data, 0u64);
@@ -918,14 +918,14 @@ machine parse_macho(
         commands_end: u64,
         remaining: u64,
         sections: @mutable SectionTable,
-        has_entry: bool,
+        has_entry: bool8,
         entry_offset: u64,
-        has_sig: bool,
+        has_sig: bool8,
         sig_offset: u64,
         sig_size: u64,
-        has_libsystem: bool,
-        has_zerofill: bool
-    ) -> bool
+        has_libsystem: bool8,
+        has_zerofill: bool8
+    ) -> bool8
         requires commands_end <= data.length, cursor <= commands_end
         reaches none
         terminates by remaining {
@@ -981,14 +981,14 @@ machine parse_macho(
         remaining: u64,
         sections: @mutable SectionTable,
         cmd: u32,
-        has_entry: bool,
+        has_entry: bool8,
         entry_offset: u64,
-        has_sig: bool,
+        has_sig: bool8,
         sig_offset: u64,
         sig_size: u64,
-        has_libsystem: bool,
-        has_zerofill: bool
-    ) -> bool
+        has_libsystem: bool8,
+        has_zerofill: bool8
+    ) -> bool8
         requires commands_end <= data.length, cursor <= commands_end, command_size >= 8u64, command_size <= commands_end - cursor, remaining >= 1u64
         reaches none
         terminates by remaining {
@@ -1014,7 +1014,7 @@ machine parse_macho(
                                                         && sect_bytes <= commands_end - sect_base {
                                                     false -> false,
                                                     true -> {
-                                                        mutable zf: [bool; 1] = [has_zerofill];
+                                                        mutable zf: [bool8; 1] = [has_zerofill];
                                                         match parse_macho_sections(data, sect_base, nsects, sections, @mutable zf, 0u64) {
                                                             false -> false,
                                                             true ->
@@ -1096,7 +1096,7 @@ machine parse_macho(
                                 }
                             },
                             false -> {
-                                let is_dylib: bool = cmd == LC_LOAD_DYLIB || cmd == LC_LOAD_WEAK_DYLIB || cmd == LC_REEXPORT_DYLIB || cmd == LC_LOAD_UPWARD_DYLIB;
+                                let is_dylib: bool8 = cmd == LC_LOAD_DYLIB || cmd == LC_LOAD_WEAK_DYLIB || cmd == LC_REEXPORT_DYLIB || cmd == LC_LOAD_UPWARD_DYLIB;
                                 transition is_dylib {
                                     false ->
                                         walk_commands(
@@ -1123,7 +1123,7 @@ machine parse_macho(
                                                         transition start <= end && end <= data.length {
                                                             false -> false,
                                                             true -> {
-                                                                let next_lib: bool = has_libsystem || bytes_contains(@data [start..end], "libSystem");
+                                                                let next_lib: bool8 = has_libsystem || bytes_contains(@data [start..end], "libSystem");
                                                                 walk_commands(
                                                                     data,
                                                                     next_cursor,
@@ -1157,9 +1157,9 @@ machine parse_macho(
         sect_base: u64,
         nsects: u64,
         sections: @mutable SectionTable,
-        has_zerofill: @mutable [bool; 1],
+        has_zerofill: @mutable [bool8; 1],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires nsects <= MAX_SECTIONS, index <= nsects
         reaches none
         terminates by nsects - index {
@@ -1187,15 +1187,15 @@ machine parse_macho(
                                                             true -> 0u64,
                                                             false -> span
                                                         };
-                                                        let is_zf: bool = stype == SECTION_TYPE_ZEROFILL || stype == 0x0Cu32;
+                                                        let is_zf: bool8 = stype == SECTION_TYPE_ZEROFILL || stype == 0x0Cu32;
                                                         has_zerofill[0] = has_zerofill[0] || is_zf;
                                                         let name_end: u64 = base +% 16u64;
-                                                        let is_tape: bool = match base <= name_end && name_end <=
+                                                        let is_tape: bool8 = match base <= name_end && name_end <=
                                                         data.length {
                                                             true -> fixed_name_is_tape(@data [base..name_end]), false -> false
                                                         }
                                                         ;
-                                                        let added: bool = add_section(
+                                                        let added: bool8 = add_section(
                                                             sections,
                                                             Section {
                                                                 is_tape: is_tape,
@@ -1228,22 +1228,22 @@ machine parse_macho(
     machine finish_macho(
         data: @[u8],
         sections: @SectionTable,
-        has_entry: bool,
+        has_entry: bool8,
         entry_offset: u64,
-        has_sig: bool,
+        has_sig: bool8,
         sig_offset: u64,
         sig_size: u64,
-        has_libsystem: bool,
-        has_zerofill: bool
-    ) -> bool
+        has_libsystem: bool8,
+        has_zerofill: bool8
+    ) -> bool8
         reaches none {
         let count: u64 = match sections.count <= MAX_SECTIONS {
             true -> sections.count,
             false -> MAX_SECTIONS
         };
-        let entry_ok: bool = has_entry && macho_entry_in_exec(sections, count, entry_offset, 0u64);
-        let sig_bounds_ok: bool = has_sig && sig_offset <= data.length && sig_size <= data.length - sig_offset;
-        let sig_magic_ok: bool = match sig_bounds_ok {
+        let entry_ok: bool8 = has_entry && macho_entry_in_exec(sections, count, entry_offset, 0u64);
+        let sig_bounds_ok: bool8 = has_sig && sig_offset <= data.length && sig_size <= data.length - sig_offset;
+        let sig_magic_ok: bool8 = match sig_bounds_ok {
             false -> false,
             true ->
                 match read_u32_be(data, sig_offset) {
@@ -1258,7 +1258,7 @@ machine parse_macho(
             count: u64,
             entry_offset: u64,
             index: u64
-        ) -> bool
+        ) -> bool8
             requires count <= MAX_SECTIONS, index <= count
             reaches none
             terminates by count - index {
@@ -1267,8 +1267,8 @@ machine parse_macho(
                 false -> {
                     let sec: Section = sections.items[index];
                     let exec_mask: u64 = (S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS) as u64;
-                    let is_exec: bool = (sec.flags & exec_mask) != 0u64;
-                    let in_range: bool = sec.raw_offset <= entry_offset && entry_offset < sec.raw_offset +% sec.raw_size;
+                    let is_exec: bool8 = (sec.flags & exec_mask) != 0u64;
+                    let in_range: bool8 = sec.raw_offset <= entry_offset && entry_offset < sec.raw_offset +% sec.raw_size;
                     match is_exec && in_range {
                         true -> true,
                         false -> macho_entry_in_exec(sections, count, entry_offset, index + 1u64)
@@ -1282,7 +1282,7 @@ machine parse_macho(
 machine parse_elf(
     data: @[u8],
     sections: @mutable SectionTable
-) -> bool
+) -> bool8
     reaches none {
     sections.count = 0u64;
     transition data.length >= 64u64 {
@@ -1328,10 +1328,10 @@ machine parse_elf(
                                                                                                     let shstr: u64 = shstr_u16 as u64;
                                                                                                     let ph_bytes: u64 = phent *% phnum;
                                                                                                     let sh_bytes: u64 = shent *% shnum;
-                                                                                                    let ok_hdr: bool = etype == ET_EXEC && mach == EM_X86_64
+                                                                                                    let ok_hdr: bool8 = etype == ET_EXEC && mach == EM_X86_64
                                                                                                         && phnum > 0u64 && phent >= 56u64 && shnum > 0u64
                                                                                                         && shent >= 64u64 && shstr < shnum;
-                                                                                                    let ok_bounds: bool = phoff <= data.length
+                                                                                                    let ok_bounds: bool8 = phoff <= data.length
                                                                                                         && ph_bytes <= data.length - phoff && shoff <= data.length
                                                                                                         && sh_bytes <= data.length - shoff;
                                                                                                     transition ok_hdr && ok_bounds {
@@ -1386,10 +1386,10 @@ machine parse_elf(
         shnum: u64,
         shstr: u64,
         sections: @mutable SectionTable
-    ) -> bool
+    ) -> bool8
         requires phnum > 0u64, shnum > 0u64, shstr < shnum
         reaches none {
-        let ph_ok: bool = walk_phdrs(data, entry, phoff, phent, phnum, 0u64, false);
+        let ph_ok: bool8 = walk_phdrs(data, entry, phoff, phent, phnum, 0u64, false);
         transition ph_ok {
             false -> false,
             true -> parse_elf_sections(data, shoff, shent, shnum, shstr, sections)
@@ -1402,8 +1402,8 @@ machine parse_elf(
             phent: u64,
             phnum: u64,
             index: u64,
-            entry_ok: bool
-        ) -> bool
+            entry_ok: bool8
+        ) -> bool8
             requires index <= phnum
             reaches none
             terminates by phnum - index {
@@ -1439,10 +1439,10 @@ machine parse_elf(
                                                                                         false ->
                                                                                             walk_phdrs(data, entry, phoff, phent, phnum, index + 1u64, entry_ok),
                                                                                         true -> {
-                                                                                            let congruent: bool = ((poff -% pvaddr) & 0xFFFu64) == 0u64;
-                                                                                            let valid_load: bool = pfilesz <= pmemsz && poff <= data.length
+                                                                                            let congruent: bool8 = ((poff -% pvaddr) & 0xFFFu64) == 0u64;
+                                                                                            let valid_load: bool8 = pfilesz <= pmemsz && poff <= data.length
                                                                                                 && pfilesz <= data.length - poff && congruent;
-                                                                                            let exec_hit: bool = ((pflags & PF_X) != 0u32) && (pvaddr <= entry
+                                                                                            let exec_hit: bool8 = ((pflags & PF_X) != 0u32) && (pvaddr <= entry
                                                                                                 && entry < pvaddr +% pfilesz);
                                                                                             match valid_load {
                                                                                                 false -> false,
@@ -1487,7 +1487,7 @@ machine parse_elf(
             shnum: u64,
             shstr: u64,
             sections: @mutable SectionTable
-        ) -> bool
+        ) -> bool8
             requires shstr < shnum
             reaches none {
             let strtab_base: u64 = shoff +% (shent *% shstr);
@@ -1516,7 +1516,7 @@ machine parse_elf(
             strtab_off: u64,
             sections: @mutable SectionTable,
             index: u64
-        ) -> bool
+        ) -> bool8
             requires shnum <= MAX_SECTIONS, index <= shnum
             reaches none
             terminates by shnum - index {
@@ -1552,9 +1552,9 @@ machine parse_elf(
                                                                                     transition soff <= data.length && ssz <= data.length - soff {
                                                                                         false -> false,
                                                                                         true -> {
-                                                                                            let is_tape: bool = bytes_eq(@data [start..end], ".tape")
+                                                                                            let is_tape: bool8 = bytes_eq(@data [start..end], ".tape")
                                                                                                 || bytes_eq(@data [start..end], "__tape");
-                                                                                            let added: bool = add_section(
+                                                                                            let added: bool8 = add_section(
                                                                                                 sections,
                                                                                                 Section {
                                                                                                     is_tape: is_tape,
@@ -1609,15 +1609,15 @@ public machine validate_container(
     hole_off: u64,
     hole_size: u64,
     max_tape: u64,
-    stamped: bool,
-    has_tape: bool,
+    stamped: bool8,
+    has_tape: bool8,
     tape: @[u8],
-    has_pristine: bool,
+    has_pristine: bool8,
     pristine: @[u8]
 ) -> CheckOutcome
     reaches none {
     mutable sections: SectionTable;
-    let parsed: bool = match format {
+    let parsed: bool8 = match format {
         ContainerFormat::Pe -> parse_pe(data, @mutable sections),
         ContainerFormat::MachO -> parse_macho(data, @mutable sections),
         ContainerFormat::Elf -> parse_elf(data, @mutable sections)
@@ -1652,10 +1652,10 @@ public machine validate_container(
         hole_off: u64,
         hole_size: u64,
         max_tape: u64,
-        stamped: bool,
-        has_tape: bool,
+        stamped: bool8,
+        has_tape: bool8,
         tape: @[u8],
-        has_pristine: bool,
+        has_pristine: bool8,
         pristine: @[u8]
     ) -> CheckOutcome
         reaches none {
@@ -1684,12 +1684,12 @@ public machine validate_container(
 
     machine tape_payload_matches(
         data: @[u8],
-        has_tape: bool,
+        has_tape: bool8,
         tape: @[u8],
         payload_start: u64,
         tail_start: u64,
         length: u64
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition has_tape {
             false -> true,
@@ -1709,9 +1709,9 @@ public machine validate_container(
         payload_start: u64,
         tail_start: u64,
         length: u64,
-        has_tape: bool,
+        has_tape: bool8,
         tape: @[u8],
-        has_pristine: bool,
+        has_pristine: bool8,
         pristine: @[u8]
     ) -> CheckOutcome
         requires hole_off <= payload_start, payload_start <= tail_start, tail_start <= hole_end, hole_end <= data.length
@@ -1732,10 +1732,10 @@ public machine validate_container(
         hole_off: u64,
         hole_size: u64,
         max_tape: u64,
-        stamped: bool,
-        has_tape: bool,
+        stamped: bool8,
+        has_tape: bool8,
         tape: @[u8],
-        has_pristine: bool,
+        has_pristine: bool8,
         pristine: @[u8]
     ) -> CheckOutcome
         requires data.length >= 4u64, hole_off <= data.length - 4u64, hole_off <= data.length, hole_size <= data.length - hole_off, hole_size >= 4u64
@@ -1770,7 +1770,7 @@ public machine validate_container(
         hole_off: u64,
         hole_end: u64,
         length: u64,
-        has_pristine: bool,
+        has_pristine: bool8,
         pristine: @[u8]
     ) -> CheckOutcome
         requires hole_off <= hole_end, hole_end <= data.length
@@ -1781,8 +1781,8 @@ public machine validate_container(
                 transition pristine.length == data.length {
                     false -> CheckOutcome::PristineSizeMismatch,
                     true -> {
-                        let prefix_ok: bool = bytes_eq(@pristine[0..hole_off], @data [0..hole_off]);
-                        let suffix_ok: bool = bytes_eq(@pristine[hole_end..data.length], @data [hole_end..data.length]);
+                        let prefix_ok: bool8 = bytes_eq(@pristine[0..hole_off], @data [0..hole_off]);
+                        let suffix_ok: bool8 = bytes_eq(@pristine[hole_end..data.length], @data [hole_end..data.length]);
                         match prefix_ok && suffix_ok {
                             true -> CheckOutcome::Ok { stamped_length: length },
                             false -> CheckOutcome::PristineOutsideHoleChanged
@@ -1816,7 +1816,7 @@ machine zero_range(
 // provenance comparison after `codesign --remove-signature`.
 public machine normalize_macho_in_place(
     data: @mutable [u8]
-) -> bool
+) -> bool8
     reaches none {
     transition data.length >= 32u64 {
         false -> false,
@@ -1830,7 +1830,7 @@ public machine normalize_macho_in_place(
         data: @mutable [u8],
         off: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         terminates by remaining {
         transition remaining == 0u64 {
@@ -1845,7 +1845,7 @@ public machine normalize_macho_in_place(
                         transition size >= 8u64 && off <= data.length && size <= data.length - off {
                             false -> false,
                             true -> {
-                                let ok: bool = apply_norm(data, off, size, cmd);
+                                let ok: bool8 = apply_norm(data, off, size, cmd);
                                 match ok {
                                     false -> false,
                                     true -> walk_norm(data, off + size, remaining - 1u64)
@@ -1862,7 +1862,7 @@ public machine normalize_macho_in_place(
         data: @mutable [u8],
         start: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition start <= end && end <= data.length {
             false -> false,
@@ -1878,7 +1878,7 @@ public machine normalize_macho_in_place(
         off: u64,
         size: u64,
         cmd: u32
-    ) -> bool
+    ) -> bool8
         requires off <= data.length, size <= data.length - off
         reaches none {
         transition cmd == LC_UUID {
@@ -1910,8 +1910,8 @@ public machine normalize_macho_in_place(
                                                 match fixed_name_is_linkedit(@data [name_start..name_end]) {
                                                     false -> true,
                                                     true -> {
-                                                        let ok_vm: bool = zero_subrange(data, off +% 32u64, off +% 40u64);
-                                                        let ok_fs: bool = zero_subrange(data, off +% 48u64, off +% 56u64);
+                                                        let ok_vm: bool8 = zero_subrange(data, off +% 32u64, off +% 40u64);
+                                                        let ok_fs: bool8 = zero_subrange(data, off +% 48u64, off +% 56u64);
                                                         ok_vm && ok_fs
                                                     }
                                                 }

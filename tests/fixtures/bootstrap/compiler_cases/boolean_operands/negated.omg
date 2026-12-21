@@ -1,4 +1,4 @@
 machine main() -> u8 {
-    let active: bool = !(false || false);
+    let active: bool8 = !(false || false);
     transition active { true -> 42, _ -> 7 }
 }

@@ -21,9 +21,9 @@ const CHUNK_READ_SIZE: u64 = 4096u64;
 const DEFAULT_TIMEOUT_SECONDS: u64 = 300u64;
 
 data BulkOptions [linear] {
-    valid: bool;
+    valid: bool8;
     exit_code: i32;
-    has_host_directory: bool;
+    has_host_directory: bool8;
     host_directory: |buffer_lib|::ByteBuffer;
 }
 
@@ -112,7 +112,7 @@ machine parse_bulk_options(
 
     machine parse_step(
         argument_index: u64,
-        has_host_directory: bool,
+        has_host_directory: bool8,
         host_directory: |buffer_lib|::ByteBuffer
     ) -> BulkOptions
         terminates?
@@ -141,7 +141,7 @@ machine parse_bulk_options(
                         bad_bulk_options(move host_directory, "empty argument")
                     },
                     true -> {
-                        let is_host_flag: bool = |buffer_lib|::bytes_equal(@argument_storage[0..argument_buffer.length], "--host");
+                        let is_host_flag: bool8 = |buffer_lib|::bytes_equal(@argument_storage[0..argument_buffer.length], "--host");
                         |buffer_lib|::buffer_close(move argument_buffer);
                         transition !is_host_flag {
                             true -> bad_bulk_options(move host_directory, "unrecognized argument"),
@@ -170,7 +170,7 @@ machine compile_gamma_binary(
     compiler_path: @[u8],
     source_bytes: @[u8],
     output_path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -185,7 +185,7 @@ machine compile_gamma_binary(
             false
         },
         true -> {
-            let realized: bool = blocks? |request_lib|::realize_native_executable(
+            let realized: bool8 = blocks? |request_lib|::realize_native_executable(
                 |request_lib|::TARGET_LINUX_X64,
                 @stdout_storage[0..run_result.stdout_buffer.length],
                 output_path
@@ -200,7 +200,7 @@ machine verify_echo_payload(
     echo_path: @[u8],
     label: @[u8],
     payload: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -208,7 +208,7 @@ machine verify_echo_payload(
     crashes? Abort {
     let run_result: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(echo_path, payload, DEFAULT_TIMEOUT_SECONDS);
     let stdout_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_result.stdout_buffer.run);
-    let matched: bool = run_result.ok && run_result.exited && run_result.exit_code == 0u32 && run_result.stderr_buffer.length == 0u64 && run_result.stdout_buffer.length == payload.length
+    let matched: bool8 = run_result.ok && run_result.exited && run_result.exit_code == 0u32 && run_result.stderr_buffer.length == 0u64 && run_result.stdout_buffer.length == payload.length
         && run_result.stdout_buffer.length <= stdout_storage.length && |buffer_lib|::bytes_equal(@stdout_storage[0..run_result.stdout_buffer.length], payload);
     |process_lib|::process_run_result_close(move run_result);
     transition !matched {
@@ -261,7 +261,7 @@ machine fill_pattern(
 
 machine verify_chunked_pipe(
     echo_path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -280,7 +280,7 @@ machine verify_chunked_pipe(
                     false
                 },
                 true -> {
-                    let matched: bool = blocks? verify_pattern_chunks_roundtrip(echo_path, @pattern_storage[0..PATTERN_BYTE_COUNT]);
+                    let matched: bool8 = blocks? verify_pattern_chunks_roundtrip(echo_path, @pattern_storage[0..PATTERN_BYTE_COUNT]);
                     |buffer_lib|::buffer_close(move pattern_buffer);
                     transition !matched {
                         true -> false,
@@ -297,7 +297,7 @@ machine verify_chunked_pipe(
     machine verify_pattern_chunks_roundtrip(
         echo_path: @[u8],
         pattern: @[u8]
-    ) -> bool
+    ) -> bool8
         requires pattern.length == PATTERN_BYTE_COUNT
         blocks?
         terminates?
@@ -320,7 +320,7 @@ machine verify_chunked_pipe(
             DEFAULT_TIMEOUT_SECONDS
         );
         let stdout_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@chunked_run.stdout_buffer.run);
-        let matched: bool = chunked_run.ok && chunked_run.exited && chunked_run.exit_code == 0u32 && chunked_run.stderr_buffer.length == 0u64
+        let matched: bool8 = chunked_run.ok && chunked_run.exited && chunked_run.exit_code == 0u32 && chunked_run.stderr_buffer.length == 0u64
             && chunked_run.stdout_buffer.length == PATTERN_BYTE_COUNT && chunked_run.stdout_buffer.length <= stdout_storage.length && |buffer_lib|::bytes_equal(
             @stdout_storage[0..PATTERN_BYTE_COUNT],
             pattern
@@ -332,7 +332,7 @@ machine verify_chunked_pipe(
 
 machine verify_closed_fd_cases(
     echo_path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch
@@ -345,7 +345,7 @@ machine verify_closed_fd_cases(
         false,
         0u64
     );
-    let stdin_ok: bool = closed_stdin.ok && closed_stdin.exited && closed_stdin.exit_code == 3u32 && closed_stdin.stdout_byte_count == 0u64;
+    let stdin_ok: bool8 = closed_stdin.ok && closed_stdin.exited && closed_stdin.exit_code == 3u32 && closed_stdin.stdout_byte_count == 0u64;
     transition !stdin_ok {
         true -> false,
         false -> {
@@ -357,7 +357,7 @@ machine verify_closed_fd_cases(
                 true,
                 0u64
             );
-            let nonempty_ok: bool = closed_stdout_nonempty.ok && closed_stdout_nonempty.exited && closed_stdout_nonempty.exit_code == 3u32 && closed_stdout_nonempty.stdout_byte_count == 0u64;
+            let nonempty_ok: bool8 = closed_stdout_nonempty.ok && closed_stdout_nonempty.exited && closed_stdout_nonempty.exit_code == 3u32 && closed_stdout_nonempty.stdout_byte_count == 0u64;
             transition !nonempty_ok {
                 true -> false,
                 false -> {
@@ -369,7 +369,7 @@ machine verify_closed_fd_cases(
                         true,
                         0u64
                     );
-                    let empty_ok: bool = closed_stdout_empty.ok && closed_stdout_empty.exited && closed_stdout_empty.exit_code == 0u32 && closed_stdout_empty.stdout_byte_count == 0u64;
+                    let empty_ok: bool8 = closed_stdout_empty.ok && closed_stdout_empty.exited && closed_stdout_empty.exit_code == 0u32 && closed_stdout_empty.stdout_byte_count == 0u64;
                     transition !empty_ok {
                         true -> false,
                         false -> {
@@ -387,7 +387,7 @@ machine run_bulk_suite(
     repository_root: @[u8],
     host_directory: @[u8],
     work_directory: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -415,7 +415,7 @@ machine run_bulk_suite(
                             false
                         },
                         true -> {
-                            let ok: bool = blocks? run_suite_with_sources(
+                            let ok: bool8 = blocks? run_suite_with_sources(
                                 host_directory,
                                 work_directory,
                                 @native_storage[0..native_source_buffer.length],
@@ -436,7 +436,7 @@ machine run_bulk_suite(
         work_directory: @[u8],
         native_source: @[u8],
         alpha_source: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -486,7 +486,7 @@ machine run_bulk_suite(
                                                 false
                                             },
                                             true -> {
-                                                let ok: bool = blocks? verify_fixpoint_and_bulk_io(
+                                                let ok: bool8 = blocks? verify_fixpoint_and_bulk_io(
                                                     work_directory,
                                                     native_source,
                                                     alpha_source,
@@ -520,7 +520,7 @@ machine run_bulk_suite(
         gamma_one_path: @[u8],
         gamma_two_path: @[u8],
         gamma_three_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -548,7 +548,7 @@ machine run_bulk_suite(
                             |source_lib|::ReadFileOutcome::Ok { buffer as three_bytes } -> {
                                 let two_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@two_bytes.run);
                                 let three_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@three_bytes.run);
-                                let equal_fixpoint: bool = two_bytes.length == three_bytes.length && two_bytes.length <= two_storage.length && three_bytes.length <= three_storage.length
+                                let equal_fixpoint: bool8 = two_bytes.length == three_bytes.length && two_bytes.length <= two_storage.length && three_bytes.length <= three_storage.length
                                     && |buffer_lib|::bytes_equal(@two_storage[0..two_bytes.length], @three_storage[0..three_bytes.length]);
                                 let byte_count: u64 = two_bytes.length;
                                 |buffer_lib|::buffer_close(move three_bytes);
@@ -574,7 +574,7 @@ machine run_bulk_suite(
         work_directory: @[u8],
         alpha_source: @[u8],
         gamma_two_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -624,7 +624,7 @@ machine run_bulk_suite(
                                                 false
                                             },
                                             true -> {
-                                                let ok: bool = blocks? execute_bulk_io_checks(
+                                                let ok: bool8 = blocks? execute_bulk_io_checks(
                                                     alpha_source,
                                                     gamma_two_path,
                                                     @alpha_storage[0..alpha_path_buffer.length],
@@ -656,7 +656,7 @@ machine run_bulk_suite(
         echo_path: @[u8],
         scalar_path: @[u8],
         length_app_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -671,7 +671,7 @@ machine run_bulk_suite(
                     tiny_scalar,
                     DEFAULT_TIMEOUT_SECONDS
                 );
-                let tape_ok: bool = alpha_tape_run.ok && alpha_tape_run.exited && alpha_tape_run.exit_code == 0u32 && alpha_tape_run.stderr_buffer.length == 0u64
+                let tape_ok: bool8 = alpha_tape_run.ok && alpha_tape_run.exited && alpha_tape_run.exit_code == 0u32 && alpha_tape_run.stderr_buffer.length == 0u64
                     && alpha_tape_run.stdout_buffer.length > 0u64;
                 let tape_bytes_count: u64 = alpha_tape_run.stdout_buffer.length;
                 |process_lib|::process_run_result_close(move alpha_tape_run);
@@ -687,7 +687,7 @@ machine run_bulk_suite(
                             false -> {
                                 let zero_byte: [u8; 1] = [0u8];
                                 let high_byte: [u8; 1] = [255u8];
-                                let mut_all_bytes_ok: bool = blocks? verify_echo_payload(echo_path, "empty", "") && blocks? verify_echo_payload(
+                                let mut_all_bytes_ok: bool8 = blocks? verify_echo_payload(echo_path, "empty", "") && blocks? verify_echo_payload(
                                     echo_path,
                                     "zero-byte",
                                     @zero_byte[..]
@@ -705,7 +705,7 @@ machine run_bulk_suite(
                                                     DEFAULT_TIMEOUT_SECONDS
                                                 );
                                                 let scalar_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@scalar_run.stdout_buffer.run);
-                                                let scalar_ok: bool = scalar_run.ok && scalar_run.exited && scalar_run.exit_code == 0u32 && scalar_run.stderr_buffer.length == 0u64
+                                                let scalar_ok: bool8 = scalar_run.ok && scalar_run.exited && scalar_run.exit_code == 0u32 && scalar_run.stderr_buffer.length == 0u64
                                                     && scalar_run.stdout_buffer.length == 1u64 && scalar_run.stdout_buffer.length <= scalar_storage.length
                                                     && |buffer_lib|::bytes_equal(@scalar_storage[0..1], "*");
                                                 |process_lib|::process_run_result_close(move scalar_run);
@@ -730,7 +730,7 @@ machine run_bulk_suite(
 
     machine verify_all_octets_echo(
         echo_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -762,7 +762,7 @@ machine run_bulk_suite(
         echo_path: @[u8],
         scalar_path: @[u8],
         length_app_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -782,7 +782,7 @@ machine run_bulk_suite(
                 );
                 let exact_expected: [u8; 4] = [0u8, 0u8, 48u8, 8u8];
                 let exact_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@exact_run.stdout_buffer.run);
-                let exact_ok: bool = exact_run.ok && exact_run.exited && exact_run.exit_code == 0u32 && exact_run.stderr_buffer.length == 0u64
+                let exact_ok: bool8 = exact_run.ok && exact_run.exited && exact_run.exit_code == 0u32 && exact_run.stderr_buffer.length == 0u64
                     && exact_run.stdout_buffer.length == 4u64 && exact_run.stdout_buffer.length <= exact_storage.length && |buffer_lib|::bytes_equal(
                     @exact_storage[0..4],
                     @exact_expected[..]
@@ -800,7 +800,7 @@ machine run_bulk_suite(
                             "B",
                             DEFAULT_TIMEOUT_SECONDS
                         );
-                        let overflow_app_ok: bool = overflow_app_run.ok && overflow_app_run.exited && overflow_app_run.exit_code == 253u32 && overflow_app_run.stdout_buffer.length == 0u64
+                        let overflow_app_ok: bool8 = overflow_app_run.ok && overflow_app_run.exited && overflow_app_run.exit_code == 253u32 && overflow_app_run.stdout_buffer.length == 0u64
                             && overflow_app_run.stderr_buffer.length == 0u64;
                         |process_lib|::process_run_result_close(move overflow_app_run);
                         transition !overflow_app_ok {
@@ -815,7 +815,7 @@ machine run_bulk_suite(
                                     "B",
                                     DEFAULT_TIMEOUT_SECONDS
                                 );
-                                let overflow_scalar_ok: bool = overflow_scalar_run.ok && overflow_scalar_run.exited && overflow_scalar_run.exit_code == 3u32
+                                let overflow_scalar_ok: bool8 = overflow_scalar_run.ok && overflow_scalar_run.exited && overflow_scalar_run.exit_code == 3u32
                                     && overflow_scalar_run.stdout_buffer.length == 0u64 && overflow_scalar_run.stderr_buffer.length == 0u64;
                                 |process_lib|::process_run_result_close(move overflow_scalar_run);
                                 transition !overflow_scalar_ok {
@@ -853,7 +853,7 @@ machine resolve_work_directory(
                     transition full_path.length <= full_storage.length {
                         false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move full_path },
                         true -> {
-                            let created: bool = blocks? |source_lib|::host_ensure_dir_all(@full_storage[0..full_path.length]);
+                            let created: bool8 = blocks? |source_lib|::host_ensure_dir_all(@full_storage[0..full_path.length]);
                             transition created {
                                 true -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move full_path },
                                 false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move full_path }
@@ -905,7 +905,7 @@ machine run_with_options(
                                 },
                                 true -> {
                                     let work_directory: @[u8] = @work_storage[0..work_buffer.length];
-                                    let ok: bool = blocks? drive_with_host(repository_root, work_directory, options);
+                                    let ok: bool8 = blocks? drive_with_host(repository_root, work_directory, options);
                                     _ = blocks? |process_lib|::remove_directory_tree_if_exists(work_directory);
                                     |buffer_lib|::buffer_close(move work_buffer);
                                     |buffer_lib|::buffer_close(move repository_buffer);
@@ -926,7 +926,7 @@ machine run_with_options(
         repository_root: @[u8],
         work_directory: @[u8],
         options: @BulkOptions
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -970,9 +970,9 @@ machine run_with_options(
                                             @command_args[..],
                                             300u64
                                         );
-                                        let bootstrapped: bool = bootstrap_run.ok && bootstrap_run.exited && bootstrap_run.exit_code == 0u32;
+                                        let bootstrapped: bool8 = bootstrap_run.ok && bootstrap_run.exited && bootstrap_run.exit_code == 0u32;
                                         |process_lib|::process_run_result_close(move bootstrap_run);
-                                        let ok: bool = blocks? finish_bootstrapped_suite(bootstrapped, repository_root, host_slice, work_directory);
+                                        let ok: bool8 = blocks? finish_bootstrapped_suite(bootstrapped, repository_root, host_slice, work_directory);
                                         |buffer_lib|::buffer_close(move generated_host_buffer);
                                         |buffer_lib|::buffer_close(move bootstrap_buffer);
                                         ok
@@ -987,11 +987,11 @@ machine run_with_options(
     }
 
     machine finish_bootstrapped_suite(
-        bootstrapped: bool,
+        bootstrapped: bool8,
         repository_root: @[u8],
         host_slice: @[u8],
         work_directory: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation

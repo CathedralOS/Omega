@@ -1,7 +1,7 @@
 
 data Pos [copy] {
     index: u64;
-    found: bool;
+    found: bool8;
 }
 
 machine find_pos(entries: @[u64], key: u64) -> Pos

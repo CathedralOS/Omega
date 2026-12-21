@@ -1,8 +1,8 @@
 const MAX_TOO_BIG: u64 = 9223372036854775808u64;
-machine count_lits(flags: @[bool]) -> u64
+machine count_lits(flags: @[bool8]) -> u64
     ensures result <= flags.length
 { flags.length }
-machine bad(def_count: u64, flags: @[bool]) -> u64 {
+machine bad(def_count: u64, flags: @[bool8]) -> u64 {
     transition def_count != flags.length || def_count > MAX_TOO_BIG {
         true -> 0u64,
         false -> {
@@ -11,4 +11,4 @@ machine bad(def_count: u64, flags: @[bool]) -> u64 {
         }
     }
 }
-machine main() -> u8 { let f: [bool; 1] = [true]; let _: u64 = bad(1u64, @f[..]); 0u8 }
+machine main() -> u8 { let f: [bool8; 1] = [true]; let _: u64 = bad(1u64, @f[..]); 0u8 }

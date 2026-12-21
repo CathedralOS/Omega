@@ -32,9 +32,9 @@ machine push_ocreq_case_from_buffer(
     list: |case_table|::OcreqCaseList,
     label: @[u8],
     request_buffer: |byte_arena|::ByteBuffer,
-    has_expected_value: bool,
+    has_expected_value: bool8,
     expected_value: u64,
-    has_key: bool,
+    has_key: bool8,
     key_bytes: @[u8]
 ) -> |case_table|::OcreqCaseListStepOutcome
     requires !has_key || key_bytes.length == 32u64
@@ -86,7 +86,7 @@ public machine append_ocreq_provenance_cases(
         edges_count: u32,
         edges_bytes: @[u8],
         root_index: u32,
-        has_expected: bool,
+        has_expected: bool8,
         expected_offset: u64
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
@@ -206,7 +206,7 @@ public machine append_ocreq_provenance_cases(
         role: u32,
         file_count: u32,
         file_bytes: @[u8],
-        has_expected: bool,
+        has_expected: bool8,
         expected_offset: u64
     ) -> |case_table|::OcreqCaseListStepOutcome
         requires core_digest.length == 32u64 && default_digest.length == 32u64
@@ -991,7 +991,7 @@ public machine append_ocreq_provenance_cases(
         edges_count: u32,
         edges_bytes: @[u8],
         root_index: u32,
-        has_expected: bool,
+        has_expected: bool8,
         expected_offset: u64
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
@@ -1033,7 +1033,7 @@ public machine append_ocreq_provenance_cases(
         row_b: @[u8],
         row_c: @[u8],
         root_index: u32,
-        has_expected: bool,
+        has_expected: bool8,
         expected_offset: u64
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
@@ -1244,7 +1244,7 @@ public machine append_ocreq_provenance_cases(
         alias_second: @[u8],
         target_second: u32,
         root_index: u32,
-        has_expected: bool,
+        has_expected: bool8,
         expected_offset: u64
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
@@ -1294,7 +1294,7 @@ public machine append_ocreq_provenance_cases(
         alias: @[u8],
         target: u32,
         root_index: u32,
-        has_expected: bool,
+        has_expected: bool8,
         expected_offset: u64
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
@@ -1425,9 +1425,9 @@ public machine append_ocreq_lineage_payloads(
         label: @[u8],
         tag: u8,
         digest_slice: @[u8],
-        has_path: bool,
+        has_path: bool8,
         path_text: @[u8],
-        has_expected: bool,
+        has_expected: bool8,
         expected_offset: u64,
         dummy_key: @[u8]
     ) -> |case_table|::OcreqCaseListStepOutcome
@@ -1473,7 +1473,7 @@ public machine append_ocreq_lineage_payloads(
         header: @[u8],
         host_field: @[u8],
         trailing_bytes: @[u8],
-        has_expected: bool,
+        has_expected: bool8,
         expected_offset: u64,
         dummy_key: @[u8]
     ) -> |case_table|::OcreqCaseListStepOutcome
@@ -1780,7 +1780,7 @@ public machine append_ocreq_lineage_cases(
             false -> {
                 let meta: |case_table|::OcreqCaseMeta = |case_table|::ocreq_case_list_meta(payloads, case_index);
                 let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@payloads.data_buffer.run);
-                let valid: bool = meta.ok && meta.label_start <= raw.length && meta.label_length <= raw.length - meta.label_start && meta.request_start <= raw.length
+                let valid: bool8 = meta.ok && meta.label_start <= raw.length && meta.label_length <= raw.length - meta.label_start && meta.request_start <= raw.length
                     && meta.request_length <= raw.length - meta.request_start;
                 transition valid {
                     false -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
@@ -1807,8 +1807,8 @@ public machine append_ocreq_lineage_cases(
         list: |case_table|::OcreqCaseList,
         label: @[u8],
         lineage_payload: @[u8],
-        frame_u32_length: bool,
-        has_expected: bool,
+        frame_u32_length: bool8,
+        has_expected: bool8,
         expected_value: u64,
         dummy_key: @[u8]
     ) -> |case_table|::OcreqCaseListStepOutcome
@@ -1844,7 +1844,7 @@ public machine append_ocreq_lineage_cases(
         machine pack_framed_lin(
             list: |case_table|::OcreqCaseList,
             label: @[u8],
-            has_expected: bool,
+            has_expected: bool8,
             expected_value: u64,
             dummy_key: @[u8],
             lin_buffer: |byte_arena|::ByteBuffer
@@ -1924,15 +1924,15 @@ public machine append_ocreq_phase3_lineage_cases(
         revision: @[u8],
         tree: @[u8],
         content: @[u8],
-        compute_key: bool,
-        has_expected: bool,
+        compute_key: bool8,
+        has_expected: bool8,
         expected_offset: u64
     ) -> |case_table|::OcreqCaseListStepOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
         mutable key_bytes: [u8; 32];
-        let key_ok: bool = match compute_key {
+        let key_ok: bool8 = match compute_key {
             false -> true,
             true -> |ocreq|::blake3_package_key(package_name, lineage_payload, @mutable key_bytes)
         };
@@ -2119,16 +2119,16 @@ public machine append_ocreq_phase3_lineage_cases(
         second_payload: @[u8],
         second_rev_bytes: @[u8],
         second_role: u32,
-        has_edge: bool,
+        has_edge: bool8,
         edge_req: u32,
         edge_alias: @[u8],
         edge_target: u32,
         root_package: u32,
-        has_commitment_override: bool,
+        has_commitment_override: bool8,
         commitment_override: @[u8],
-        compute_key: bool,
+        compute_key: bool8,
         key_bytes: @[u8],
-        fail_at_second_row: bool
+        fail_at_second_row: bool8
     ) -> |case_table|::OcreqCaseListStepOutcome
         requires key_bytes.length == 32u64 && (has_commitment_override == false || commitment_override.length == 32u64)
         reaches |virtual_memory|::OsPageMemory
@@ -2203,10 +2203,10 @@ public machine append_ocreq_phase3_lineage_cases(
             label: @[u8],
             ready: |ocreq|::OcreqMultiBuilder,
             root_package: u32,
-            has_commitment_override: bool,
+            has_commitment_override: bool8,
             commitment_override: @[u8],
-            fail_at_second_row: bool,
-            compute_key: bool,
+            fail_at_second_row: bool8,
+            compute_key: bool8,
             key_bytes: @[u8]
         ) -> |case_table|::OcreqCaseListStepOutcome
             requires key_bytes.length == 32u64 && (has_commitment_override == false || commitment_override.length == 32u64)
@@ -2258,7 +2258,7 @@ public machine append_ocreq_phase3_lineage_cases(
         mutable ssh_key: [u8; 32];
         mutable zero_commit: [u8; 32];
         |ocreq|::fill_repeated_32(@mutable zero_commit, 0u8);
-        let keys_ok: bool = |ocreq|::blake3_package_key("program", github_payload, @mutable gh_key) && |ocreq|::blake3_package_key(
+        let keys_ok: bool8 = |ocreq|::blake3_package_key("program", github_payload, @mutable gh_key) && |ocreq|::blake3_package_key(
             "program",
             git_ssh_payload,
             @mutable ssh_key
@@ -2759,7 +2759,7 @@ public machine append_ocreq_service_cases(
     machine push_register(
         buffer: |byte_arena|::ByteBuffer,
         name: @[u8],
-        granted: bool
+        granted: bool8
     ) -> |byte_arena|::BufferGrowOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
@@ -2837,7 +2837,7 @@ public machine append_ocreq_service_cases(
     }
 
     machine build_left_transitive_snapshots(
-        onward_grant: bool
+        onward_grant: bool8
     ) -> |byte_arena|::BufferOpenOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
@@ -2905,7 +2905,7 @@ public machine append_ocreq_service_cases(
     machine build_app_snapshots(
         service: @[u8],
         granted: @[u8],
-        transitive: bool
+        transitive: bool8
     ) -> |byte_arena|::BufferOpenOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
@@ -2915,8 +2915,8 @@ public machine append_ocreq_service_cases(
             true -> "use {right}/mod.omg as leaf; use {left}/mod.omg; public machine start()->u8 reaches |leaf|::Audit { |mod|::answer() }"
         };
         let build_head: @[u8] = "use {omega}/build/dependency.omg; use run.omg; use {left}/mod.omg as one; use {right}/mod.omg as two; machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::bind(builder,alpha_bootstrap::ProgramEntry,|run|::start);let allowed:[BoundaryServiceReference;1]=[Build::service::<";
-        let grant_right: bool = |byte_arena|::bytes_equal(granted, "right");
-        let grant_left: bool = |byte_arena|::bytes_equal(granted, "left");
+        let grant_right: bool8 = |byte_arena|::bytes_equal(granted, "right");
+        let grant_left: bool8 = |byte_arena|::bytes_equal(granted, "left");
 
         match |byte_arena|::buffer_open(1024u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |byte_arena|::BufferOpenOutcome::Failed,
@@ -2991,15 +2991,15 @@ public machine append_ocreq_service_cases(
         service: @[u8],
         granted: @[u8],
         onward_grant_mode: u8,
-        has_expected: bool,
+        has_expected: bool8,
         expected_exit: u64
     ) -> |case_table|::OcreqCaseListStepOutcome
         requires ws_digest.length == 32u64
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let transitive: bool = onward_grant_mode != 0u8;
-        let onward_grant: bool = onward_grant_mode == 2u8;
+        let transitive: bool8 = onward_grant_mode != 0u8;
+        let onward_grant: bool8 = onward_grant_mode == 2u8;
 
         match |byte_arena|::buffer_open(64u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
@@ -3069,9 +3069,9 @@ public machine append_ocreq_service_cases(
         label: @[u8],
         service: @[u8],
         granted: @[u8],
-        transitive: bool,
-        onward_grant: bool,
-        has_expected: bool,
+        transitive: bool8,
+        onward_grant: bool8,
+        has_expected: bool8,
         expected_exit: u64,
         app_lineage: @|byte_arena|::ByteBuffer,
         left_lineage: @|byte_arena|::ByteBuffer,
@@ -3090,7 +3090,7 @@ public machine append_ocreq_service_cases(
         mutable app_key: [u8; 32];
         mutable left_key: [u8; 32];
         mutable right_key: [u8; 32];
-        let keys_ok: bool = |ocreq|::blake3_package_key("app", app_lin, @mutable app_key) && |ocreq|::blake3_package_key("left", left_lin, @mutable left_key)
+        let keys_ok: bool8 = |ocreq|::blake3_package_key("app", app_lin, @mutable app_key) && |ocreq|::blake3_package_key("left", left_lin, @mutable left_key)
             && |ocreq|::blake3_package_key("right", right_lin, @mutable right_key);
         transition keys_ok {
             false -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move list },
@@ -3179,8 +3179,8 @@ public machine append_ocreq_service_cases(
         machine after_left_snaps(
             list: |case_table|::OcreqCaseList,
             label: @[u8],
-            transitive: bool,
-            has_expected: bool,
+            transitive: bool8,
+            has_expected: bool8,
             expected_exit: u64,
             app_lin: @[u8],
             left_lin: @[u8],
@@ -3280,7 +3280,7 @@ public machine append_ocreq_service_cases(
 
     machine add_3pkg_edges_sorted(
         builder: |ocreq|::OcreqMultiBuilder,
-        transitive: bool,
+        transitive: bool8,
         rank_app: u32,
         rank_left: u32,
         rank_right: u32
@@ -3334,8 +3334,8 @@ public machine append_ocreq_service_cases(
     machine assemble_3pkg_request(
         list: |case_table|::OcreqCaseList,
         label: @[u8],
-        transitive: bool,
-        has_expected: bool,
+        transitive: bool8,
+        has_expected: bool8,
         expected_exit: u64,
         app_lin: @[u8],
         left_lin: @[u8],

@@ -1,20 +1,20 @@
-data Lookup [copy] { found: bool; position: u64; }
+data Lookup [copy] { found: bool8; position: u64; }
 data Workspace { slot: u64; }
 machine need_words(wc: u64) -> u64 requires wc >= 1u64 && wc <= 4u64 ensures result <= 4u64 { wc }
 machine need_ge3(q: u64) -> u64 requires q >= 3u64 && q <= 10u64 ensures result <= 10u64 { q }
-machine find_scalar(n: u64, hit: bool) -> Lookup
+machine find_scalar(n: u64, hit: bool8) -> Lookup
     requires n > 0u64
     ensures !result.found || result.position < n
 {
     match hit { true -> Lookup { found: true, position: n - 1u64 }, _ -> Lookup { found: false, position: 0u64 } }
 }
-machine find_slice(items: @[u64], hit: bool) -> Lookup
+machine find_slice(items: @[u64], hit: bool8) -> Lookup
     requires items.length > 0u64
     ensures !result.found || result.position < items.length
 {
     match hit { true -> Lookup { found: true, position: items.length - 1u64 }, _ -> Lookup { found: false, position: 0u64 } }
 }
-machine check_div_and_cond(n: u64, x: u64, items: @[u64], same: bool) -> u64
+machine check_div_and_cond(n: u64, x: u64, items: @[u64], same: bool8) -> u64
     requires n <= 256u64 && x >= 24u64 && x <= 80u64 && items.length > 0u64 && items.length <= 256u64
 {
     match n == 0u64 {
@@ -44,7 +44,7 @@ machine check_div_and_cond(n: u64, x: u64, items: @[u64], same: bool) -> u64
         }
     }
 }
-machine mut_scalar_step(ws: @mutable Workspace, walk_len: @mutable u64) -> bool {
+machine mut_scalar_step(ws: @mutable Workspace, walk_len: @mutable u64) -> bool8 {
     transition $walk_len > 0u64 && $walk_len <= 64u64 {
         true -> {
             ws.slot = 10u64;
@@ -60,6 +60,6 @@ machine main() -> u8 {
     let b: u64 = check_div_and_cond(5u64, 24u64, @arr[..], false);
     mutable ws: Workspace = Workspace { slot: 0u64 };
     mutable wl: u64 = 5u64;
-    let c: bool = mut_scalar_step(@mutable ws, @mutable wl);
+    let c: bool8 = mut_scalar_step(@mutable ws, @mutable wl);
     match a == 14u64 && b == 14u64 && c { true -> 42u8, _ -> 7u8 }
 }

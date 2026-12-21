@@ -1,6 +1,6 @@
 machine use_radix(r: u8) -> u8 requires r == 2u8 || r == 8u8 || r == 10u8 || r == 16u8 { r }
 machine check_radix(r: u8) -> u8 {
-    let valid: bool = r == 2u8 || r == 12u8 || r == 16u8;
+    let valid: bool8 = r == 2u8 || r == 12u8 || r == 16u8;
     match !valid {
         true -> 0u8,
         _ -> use_radix(r)

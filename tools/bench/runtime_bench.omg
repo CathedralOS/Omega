@@ -22,9 +22,9 @@ public data RuntimeConfig [copy] {
     runs: u64; // Timed sample count per kernel (`1..=MAX_RUNS`).
     warmup: u64; // Discarded warmup count (`0..=MAX_WARMUP`).
     iters_override: u64; // 0 => use `kernel_default_iters(idx)`.
-    skip_verify: bool; // Skip native/Psi agreement check for all kernels.
-    omega_lexer_verified: bool; // Mark `omega_lexer` (idx 0) as `AGREE` without re-running Psi verify.
-    skip_rust_lexer: bool; // Skip optional `/tools/rust_lexer` head-to-head parity run.
+    skip_verify: bool8; // Skip native/Psi agreement check for all kernels.
+    omega_lexer_verified: bool8; // Mark `omega_lexer` (idx 0) as `AGREE` without re-running Psi verify.
+    skip_rust_lexer: bool8; // Skip optional `/tools/rust_lexer` head-to-head parity run.
     only: [u8; 128];
     only_len: u64; // 0 => run every kernel in `0..KERNEL_COUNT`.
     out_path: [u8; 128];
@@ -32,7 +32,7 @@ public data RuntimeConfig [copy] {
 }
 
 data ParsedKernelOut [copy] {
-    ok: bool;
+    ok: bool8;
     iters: u64;
     work_units: u64;
     work_kind: [u8; 24];
@@ -45,7 +45,7 @@ data ParsedKernelOut [copy] {
 machine same_timed_observation(
     first: @ParsedKernelOut,
     sample: @ParsedKernelOut
-) -> bool
+) -> bool8
     terminates? {
     let n: u64 = first.work_kind_len;
     let m: u64 = sample.work_kind_len;
@@ -57,7 +57,7 @@ machine same_timed_observation(
 }
 
 data RuntimeMeasurement [copy] {
-    ok: bool;
+    ok: bool8;
     verify_status: u64; // 0=SKIP, 1=AGREE, 2=MISMATCH, 3=PSI_FAIL, 4=NATIVE_FAIL
     runs: u64;
     warmup: u64;
@@ -82,7 +82,7 @@ data KernelScratch {
     nat_result_line: [u8; 512]; // Captured `"RESULT ..."` line from native binary verify run.
     nat_result_len: u64;
     last_err_len: u64;
-    out_open: bool;
+    out_open: bool8;
     out_file: |fs|::File; // Valid only when `out_open` is true.
     ran_count: u64;
     fail_count: u64;
@@ -463,7 +463,7 @@ machine parse_kv_word(
 machine parse_kernel_stdout(
     stdout: @[u8],
     out: @mutable ParsedKernelOut
-) -> bool
+) -> bool8
     terminates? {
     out.ok = false;
     out.iters = 0;
@@ -503,7 +503,7 @@ machine parse_kernel_stdout(
 machine parse_rust_lexer_stdout(
     stdout: @[u8],
     out: @mutable ParsedKernelOut
-) -> bool
+) -> bool8
     terminates? {
     out.ok = false;
     out.iters = 0;
@@ -580,7 +580,7 @@ machine parse_rust_lexer_stdout(
 
 machine run_result_exited_zero(
     res: |plaunch|::RunResult
-) -> bool
+) -> bool8
     terminates? {
     match res {
         |plaunch|::RunResult::Exited { status } -> status == 0,
@@ -590,7 +590,7 @@ machine run_result_exited_zero(
 
 machine run_result_start_failed(
     res: |plaunch|::RunResult
-) -> bool
+) -> bool8
     terminates? {
     match res {
         |plaunch|::RunResult::StartFailed -> true,
@@ -615,7 +615,7 @@ machine verify_kernel_agreement(
         true -> psi_cap.stderr_len,
         false -> CAPTURE_ERR_CAP
     };
-    let psi_ok: bool = run_result_exited_zero(psi_cap.outcome);
+    let psi_ok: bool8 = run_result_exited_zero(psi_cap.outcome);
     let psi_out_len: u64 = match psi_cap.stdout_len <= CAPTURE_OUT_CAP {
         true -> psi_cap.stdout_len,
         false -> CAPTURE_OUT_CAP
@@ -675,7 +675,7 @@ machine verify_kernel_agreement(
             true -> nat_cap.stderr_len,
             false -> CAPTURE_ERR_CAP
         };
-        let nat_ok: bool = run_result_exited_zero(nat_cap.outcome);
+        let nat_ok: bool8 = run_result_exited_zero(nat_cap.outcome);
         let nat_out_len: u64 = match nat_cap.stdout_len <= CAPTURE_OUT_CAP {
             true -> nat_cap.stdout_len,
             false -> CAPTURE_OUT_CAP
@@ -958,7 +958,7 @@ machine render_runtime_tsv_row(
 machine open_runtime_out(
     cfg: @RuntimeConfig,
     ks: @mutable KernelScratch
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     terminates? {
@@ -972,7 +972,7 @@ machine open_runtime_out(
     machine check_nul(
         path: @[u8],
         ks: @mutable KernelScratch
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
@@ -985,7 +985,7 @@ machine open_runtime_out(
     machine do_create(
         path: @[u8],
         ks: @mutable KernelScratch
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(path)
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1056,11 +1056,11 @@ machine run_rust_lexer_head_to_head(
     mutable c_ns: [u64; 16];
     mutable rsss: [u64; 16];
     mutable parsed: ParsedKernelOut;
-    mutable started: bool = true;
+    mutable started: bool8 = true;
 
-    let warm_ok: bool = blocks? warmup_rust(0, warmup, @iters_buf[0..iters_len], @mutable started, stdout_buf, stderr_buf);
+    let warm_ok: bool8 = blocks? warmup_rust(0, warmup, @iters_buf[0..iters_len], @mutable started, stdout_buf, stderr_buf);
 
-    let ok: bool = match warm_ok {
+    let ok: bool8 = match warm_ok {
         true ->
             blocks? loop_runs(
                 0,
@@ -1090,10 +1090,10 @@ machine run_rust_lexer_head_to_head(
         k: u64,
         w: u64,
         iters_s: @[u8],
-        started: @mutable bool,
+        started: @mutable bool8,
         stdout_buf: @mutable [u8; 8192],
         stderr_buf: @mutable [u8; 65536]
-    ) -> bool
+    ) -> bool8
         requires w <= MAX_WARMUP && k <= w
         blocks?
         reaches |prog_auth|::ProgramLaunch
@@ -1126,7 +1126,7 @@ machine run_rust_lexer_head_to_head(
                             false -> CAPTURE_OUT_CAP
                         };
                         mutable sample: ParsedKernelOut;
-                        let ok: bool = run_result_exited_zero(cap.outcome) && parse_rust_lexer_stdout(@stdout_buf[0..olen], @mutable sample);
+                        let ok: bool8 = run_result_exited_zero(cap.outcome) && parse_rust_lexer_stdout(@stdout_buf[0..olen], @mutable sample);
                         transition ok {
                             true -> blocks? warmup_rust(k + 1, w, iters_s, started, stdout_buf, stderr_buf),
                             false -> false
@@ -1147,10 +1147,10 @@ machine run_rust_lexer_head_to_head(
         c_ns: @mutable [u64; 16],
         rsss: @mutable [u64; 16],
         parsed: @mutable ParsedKernelOut,
-        started: @mutable bool,
+        started: @mutable bool8,
         stdout_buf: @mutable [u8; 8192],
         stderr_buf: @mutable [u8; 65536]
-    ) -> bool
+    ) -> bool8
         requires n <= MAX_RUNS && k <= n
         blocks?
         reaches |prog_auth|::ProgramLaunch
@@ -1170,10 +1170,10 @@ machine run_rust_lexer_head_to_head(
         c_ns: @mutable [u64; 16],
         rsss: @mutable [u64; 16],
         parsed: @mutable ParsedKernelOut,
-        started: @mutable bool,
+        started: @mutable bool8,
         stdout_buf: @mutable [u8; 8192],
         stderr_buf: @mutable [u8; 65536]
-    ) -> bool
+    ) -> bool8
         requires n <= MAX_RUNS && k < n
         blocks?
         reaches |prog_auth|::ProgramLaunch
@@ -1212,10 +1212,10 @@ machine run_rust_lexer_head_to_head(
         c_ns: @mutable [u64; 16],
         rsss: @mutable [u64; 16],
         parsed: @mutable ParsedKernelOut,
-        started: @mutable bool,
+        started: @mutable bool8,
         stdout_buf: @mutable [u8; 8192],
         stderr_buf: @mutable [u8; 65536]
-    ) -> bool
+    ) -> bool8
         requires n <= MAX_RUNS && k < n
         blocks?
         reaches |prog_auth|::ProgramLaunch
@@ -1225,8 +1225,8 @@ machine run_rust_lexer_head_to_head(
             false -> CAPTURE_OUT_CAP
         };
         mutable sample: ParsedKernelOut;
-        let ok: bool = run_result_exited_zero(cap.outcome) && parse_rust_lexer_stdout(@stdout_buf[0..olen], @mutable sample);
-        let consistent: bool = k == 0 || same_timed_observation(parsed, @sample);
+        let ok: bool8 = run_result_exited_zero(cap.outcome) && parse_rust_lexer_stdout(@stdout_buf[0..olen], @mutable sample);
+        let consistent: bool8 = k == 0 || same_timed_observation(parsed, @sample);
         transition ok && consistent {
             true -> {
                 $parsed = sample;
@@ -1241,7 +1241,7 @@ machine run_rust_lexer_head_to_head(
     }
 
     machine emit_rust_result(
-        ok: bool,
+        ok: bool8,
         runs: u64,
         warmup: u64,
         iters: u64,
@@ -1260,7 +1260,7 @@ machine run_rust_lexer_head_to_head(
         terminates? {
         let rust_bin_bytes: u64 = blocks? query_rust_lexer_bin_bytes();
         mutable rmeas: RuntimeMeasurement;
-        let bytes: bool = omega_meas.work_kind_len == 5 && |text|::bytes_eq(@omega_meas.work_kind[0..5], "bytes");
+        let bytes: bool8 = omega_meas.work_kind_len == 5 && |text|::bytes_eq(@omega_meas.work_kind[0..5], "bytes");
         rmeas.ok = ok && bytes && omega_meas.ok && parsed.work_units == omega_meas.work_units && parsed.tokens == omega_meas.tokens && parsed.checksum == omega_meas.checksum;
         rmeas.verify_status = 0;
         rmeas.runs = runs;
@@ -1364,7 +1364,7 @@ machine run_one_kernel(
                 false -> blocks? verify_kernel_agreement(idx, stdout_buf, stderr_buf, ks)
             }
     };
-    let verify_ok: bool = vstat == 0 || vstat == 1;
+    let verify_ok: bool8 = vstat == 0 || vstat == 1;
 
     mutable k_ns: [u64; 16];
     mutable w_ns: [u64; 16];
@@ -1378,12 +1378,12 @@ machine run_one_kernel(
         true -> cfg.warmup,
         false -> MAX_WARMUP
     };
-    let warmup_ok: bool = match verify_ok {
+    let warmup_ok: bool8 = match verify_ok {
         true -> blocks? warmup_loop(idx, 0, eff_warmup, @iters_buf[0..iters_len], stdout_buf, stderr_buf),
         false -> false
     };
 
-    let timed_ok: bool = match warmup_ok {
+    let timed_ok: bool8 = match warmup_ok {
         true ->
             blocks? timed_loop(
                 idx,
@@ -1472,7 +1472,7 @@ machine run_one_kernel(
         iters_s: @[u8],
         stdout_buf: @mutable [u8; 8192],
         stderr_buf: @mutable [u8; 65536]
-    ) -> bool
+    ) -> bool8
         requires idx < KERNEL_COUNT && w <= MAX_WARMUP && k <= w
         blocks?
         reaches |prog_auth|::ProgramLaunch
@@ -1485,7 +1485,7 @@ machine run_one_kernel(
                     false -> CAPTURE_OUT_CAP
                 };
                 mutable cur: ParsedKernelOut;
-                let ok: bool = run_result_exited_zero(cap.outcome) && parse_kernel_stdout(@stdout_buf[0..olen], @mutable cur);
+                let ok: bool8 = run_result_exited_zero(cap.outcome) && parse_kernel_stdout(@stdout_buf[0..olen], @mutable cur);
                 transition ok {
                     true -> blocks? warmup_loop(idx, k + 1, w, iters_s, stdout_buf, stderr_buf),
                     false -> false
@@ -1507,7 +1507,7 @@ machine run_one_kernel(
         first_parsed: @mutable ParsedKernelOut,
         stdout_buf: @mutable [u8; 8192],
         stderr_buf: @mutable [u8; 65536]
-    ) -> bool
+    ) -> bool8
         requires idx < KERNEL_COUNT && n <= MAX_RUNS && k <= n
         blocks?
         reaches |prog_auth|::ProgramLaunch
@@ -1530,7 +1530,7 @@ machine run_one_kernel(
         first_parsed: @mutable ParsedKernelOut,
         stdout_buf: @mutable [u8; 8192],
         stderr_buf: @mutable [u8; 65536]
-    ) -> bool
+    ) -> bool8
         requires idx < KERNEL_COUNT && n <= MAX_RUNS && k < n
         blocks?
         reaches |prog_auth|::ProgramLaunch
@@ -1541,8 +1541,8 @@ machine run_one_kernel(
             false -> CAPTURE_OUT_CAP
         };
         mutable cur: ParsedKernelOut;
-        let ok: bool = run_result_exited_zero(cap.outcome) && parse_kernel_stdout(@stdout_buf[0..olen], @mutable cur);
-        let chk_match: bool = match k == 0 {
+        let ok: bool8 = run_result_exited_zero(cap.outcome) && parse_kernel_stdout(@stdout_buf[0..olen], @mutable cur);
+        let chk_match: bool8 = match k == 0 {
             true -> cur.iters == first_parsed.iters,
             false -> same_timed_observation(first_parsed, @cur)
         };
@@ -1578,7 +1578,7 @@ public machine cmd_runtime(
     mutable ks: KernelScratch;
     ks.ran_count = 0;
     ks.fail_count = 0;
-    let out_ok: bool = blocks? open_runtime_out(cfg, @mutable ks);
+    let out_ok: bool8 = blocks? open_runtime_out(cfg, @mutable ks);
     transition out_ok {
         true -> blocks? loop_kernels(cfg, 0, stdout_buf, stderr_buf, text_buf, @mutable ks),
         false -> {
@@ -1618,7 +1618,7 @@ public machine cmd_runtime(
         reaches |prog_auth|::ProgramLaunch + |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery
         terminates? {
         let flen: u64 = cfg.only_len;
-        let selected: bool = match flen == 0 {
+        let selected: bool8 = match flen == 0 {
             true -> true,
             false ->
                 match flen <= 128 {
@@ -1670,10 +1670,10 @@ public machine cmd_runtime(
 // --- Paired `# omega-runtime-bench-results/1` TSV diff ---
 
 data RuntimeRow [copy] {
-    found: bool;
+    found: bool8;
     name: [u8; 40];
     name_len: u64;
-    passed: bool;
+    passed: bool8;
     iters: u64;
     work_units: u64;
     work_kind: [u8; 24];
@@ -1687,8 +1687,8 @@ data RuntimeRow [copy] {
 }
 
 data SignedPct [copy] {
-    valid: bool;
-    positive: bool;
+    valid: bool8;
+    positive: bool8;
     abs_tenths: u64;
 }
 
@@ -1743,7 +1743,7 @@ machine push_pct_delta(
 machine parse_runtime_tsv_line(
     line: @[u8],
     out: @mutable RuntimeRow
-) -> bool
+) -> bool8
     terminates? {
     out.found = false;
     transition line.length >= 2 && |text|::bytes_starts_with(line, "R\t") {
@@ -1754,7 +1754,7 @@ machine parse_runtime_tsv_line(
     machine f1(
         line: @[u8],
         out: @mutable RuntimeRow
-    ) -> bool
+    ) -> bool8
         requires line.length >= 2
         terminates? {
         let t1: u64 = |text|::find_byte(line, 2, 9);
@@ -1768,7 +1768,7 @@ machine parse_runtime_tsv_line(
         line: @[u8],
         t1: u64,
         out: @mutable RuntimeRow
-    ) -> bool
+    ) -> bool8
         requires t1 >= 2 && t1 < line.length
         terminates? {
         let s2: u64 = t1 + 1;
@@ -1785,7 +1785,7 @@ machine parse_runtime_tsv_line(
         s2: u64,
         t2: u64,
         out: @mutable RuntimeRow
-    ) -> bool
+    ) -> bool8
         requires t1 >= 2 && t1 < line.length && s2 <= t2 && t2 < line.length
         terminates? {
         let t3: u64 = |text|::find_byte(line, t2 + 1, 9); // verify
@@ -1802,7 +1802,7 @@ machine parse_runtime_tsv_line(
         t2: u64,
         t3: u64,
         out: @mutable RuntimeRow
-    ) -> bool
+    ) -> bool8
         requires t1 >= 2 && t1 < line.length && s2 <= t2 && t2 < line.length && t3 < line.length
         terminates? {
         let t4: u64 = |text|::find_byte(line, t3 + 1, 9); // runs
@@ -1819,7 +1819,7 @@ machine parse_runtime_tsv_line(
         t2: u64,
         t4: u64,
         out: @mutable RuntimeRow
-    ) -> bool
+    ) -> bool8
         requires t1 >= 2 && t1 < line.length && s2 <= t2 && t2 < line.length && t4 < line.length
         terminates? {
         let t5: u64 = |text|::find_byte(line, t4 + 1, 9); // iters
@@ -1840,7 +1840,7 @@ machine parse_runtime_tsv_line(
         t2: u64,
         t5: u64,
         out: @mutable RuntimeRow
-    ) -> bool
+    ) -> bool8
         requires t1 >= 2 && t1 < line.length && s2 <= t2 && t2 < line.length && t5 < line.length
         terminates? {
         let s6: u64 = t5 + 1;
@@ -1859,7 +1859,7 @@ machine parse_runtime_tsv_line(
         s6: u64,
         t6: u64,
         out: @mutable RuntimeRow
-    ) -> bool
+    ) -> bool8
         requires t1 >= 2 && t1 < line.length && s2 <= t2 && t2 < line.length && s6 <= t6 && t6 < line.length
         terminates? {
         let t7: u64 = |text|::find_byte(line, t6 + 1, 9); // work_kind
@@ -1882,7 +1882,7 @@ machine parse_runtime_tsv_line(
         t6: u64,
         t7: u64,
         out: @mutable RuntimeRow
-    ) -> bool
+    ) -> bool8
         requires t1 >= 2 && t1 < line.length && s2 <= t2 && t2 < line.length && s6 <= t6 && t6 < line.length && t7 < line.length
         terminates? {
         let t8: u64 = |text|::find_byte(line, t7 + 1, 9); // tokens
@@ -1905,7 +1905,7 @@ machine parse_runtime_tsv_line(
         t6: u64,
         t8: u64,
         out: @mutable RuntimeRow
-    ) -> bool
+    ) -> bool8
         requires t1 >= 2 && t1 < line.length && s2 <= t2 && t2 < line.length && s6 <= t6 && t6 < line.length && t8 < line.length
         terminates? {
         let s9: u64 = t8 + 1;
@@ -1926,7 +1926,7 @@ machine parse_runtime_tsv_line(
         s9: u64,
         t9: u64,
         out: @mutable RuntimeRow
-    ) -> bool
+    ) -> bool8
         requires t1 >= 2 && t1 < line.length && s2 <= t2 && t2 < line.length && s6 <= t6 && t6 < line.length && s9 <= t9 && t9 < line.length
         terminates? {
         let s10: u64 = t9 + 1;
@@ -1949,7 +1949,7 @@ machine parse_runtime_tsv_line(
         s10: u64,
         t10: u64,
         out: @mutable RuntimeRow
-    ) -> bool
+    ) -> bool8
         requires t1 >= 2
             && t1 < line.length
             && s2 <= t2
@@ -1983,7 +1983,7 @@ machine parse_runtime_tsv_line(
         s11: u64,
         t11: u64,
         out: @mutable RuntimeRow
-    ) -> bool
+    ) -> bool8
         requires t1 >= 2
             && t1 < line.length
             && s2 <= t2
@@ -2019,7 +2019,7 @@ machine parse_runtime_tsv_line(
         t11: u64,
         t12: u64,
         out: @mutable RuntimeRow
-    ) -> bool
+    ) -> bool8
         requires t1 >= 2
             && t1 < line.length
             && s2 <= t2
@@ -2058,7 +2058,7 @@ machine parse_runtime_tsv_line(
         s13: u64,
         t13: u64,
         out: @mutable RuntimeRow
-    ) -> bool
+    ) -> bool8
         requires t1 >= 2
             && t1 < line.length
             && s2 <= t2
@@ -2103,7 +2103,7 @@ machine parse_runtime_tsv_line(
 machine same_runtime_work(
     base: @RuntimeRow,
     cand: @RuntimeRow
-) -> bool
+) -> bool8
     terminates? {
     let n: u64 = base.work_kind_len;
     let m: u64 = cand.work_kind_len;
@@ -2145,7 +2145,7 @@ machine find_runtime_row(
     tsv: @[u8],
     wanted: @[u8],
     out: @mutable RuntimeRow
-) -> bool
+) -> bool8
     terminates? {
     out.found = false;
     walk(tsv, 0, wanted, out)
@@ -2155,7 +2155,7 @@ machine find_runtime_row(
         pos: u64,
         wanted: @[u8],
         out: @mutable RuntimeRow
-    ) -> bool
+    ) -> bool8
         requires pos <= tsv.length
         terminates? {
         transition pos < tsv.length {
@@ -2169,7 +2169,7 @@ machine find_runtime_row(
         pos: u64,
         wanted: @[u8],
         out: @mutable RuntimeRow
-    ) -> bool
+    ) -> bool8
         requires pos < tsv.length
         terminates? {
         let nl: u64 = |text|::find_byte(tsv, pos, 10);
@@ -2178,7 +2178,7 @@ machine find_runtime_row(
             true -> nl + 1,
             false -> tsv.length
         };
-        let mut_ok: bool = parse_runtime_tsv_line(@tsv[pos..end], out);
+        let mut_ok: bool8 = parse_runtime_tsv_line(@tsv[pos..end], out);
         let nlen: u64 = out.name_len;
         transition mut_ok && nlen <= 40 && |text|::bytes_eq(@out.name[0..nlen], wanted) {
             true -> true,
@@ -2199,7 +2199,7 @@ public machine run_runtime_diff(
     base: @[u8],
     cand: @[u8],
     buf: @mutable |text|::TextBuf
-) -> bool
+) -> bool8
     reaches |proc_auth|::StandardOutput
     terminates? {
     transition |text|::bytes_starts_with(base, "# omega-runtime-bench-results/1") && |text|::bytes_starts_with(cand, "# omega-runtime-bench-results/1") {
@@ -2214,11 +2214,11 @@ public machine run_runtime_diff(
         base: @[u8],
         cand: @[u8],
         buf: @mutable |text|::TextBuf
-    ) -> bool
+    ) -> bool8
         reaches |proc_auth|::StandardOutput
         terminates? {
-        let candidate_ok: bool = walk(cand, base, RuntimeDiffPass::CandidateRoster, 0, true, false, buf);
-        let baseline_ok: bool = walk(base, cand, RuntimeDiffPass::BaselineRoster, 0, true, false, buf);
+        let candidate_ok: bool8 = walk(cand, base, RuntimeDiffPass::CandidateRoster, 0, true, false, buf);
+        let baseline_ok: bool8 = walk(base, cand, RuntimeDiffPass::BaselineRoster, 0, true, false, buf);
         transition candidate_ok && baseline_ok {
             true -> {
                 |console|::Console::write_line("[runtime-diff] Kernel             | Base ms | Cand ms |  dKernel |    dRate |     dBin | Status");
@@ -2234,14 +2234,14 @@ public machine run_runtime_diff(
         peer: @[u8],
         pass: RuntimeDiffPass,
         pos: u64,
-        all_ok: bool,
-        saw_row: bool,
+        all_ok: bool8,
+        saw_row: bool8,
         buf: @mutable |text|::TextBuf
-    ) -> bool
+    ) -> bool8
         requires pos <= rows.length
         reaches |proc_auth|::StandardOutput
         terminates? {
-        let success: bool = all_ok && saw_row;
+        let success: bool8 = all_ok && saw_row;
         transition pos < rows.length {
             true -> step(rows, peer, pass, pos, all_ok, saw_row, buf),
             false -> success
@@ -2253,10 +2253,10 @@ public machine run_runtime_diff(
         peer: @[u8],
         pass: RuntimeDiffPass,
         pos: u64,
-        all_ok: bool,
-        saw_row: bool,
+        all_ok: bool8,
+        saw_row: bool8,
         buf: @mutable |text|::TextBuf
-    ) -> bool
+    ) -> bool8
         requires pos < rows.length
         reaches |proc_auth|::StandardOutput
         terminates? {
@@ -2268,8 +2268,8 @@ public machine run_runtime_diff(
         };
         let line: @[u8] = @rows[pos..end];
         mutable row: RuntimeRow;
-        let parsed: bool = parse_runtime_tsv_line(line, @mutable row);
-        let valid: bool = match parsed {
+        let parsed: bool8 = parse_runtime_tsv_line(line, @mutable row);
+        let valid: bool8 = match parsed {
             true -> check_row(@row, @rows[0..pos], peer, pass, buf),
             false ->
                 match |text|::bytes_starts_with(line, "R\t") {
@@ -2294,7 +2294,7 @@ public machine run_runtime_diff(
         peer: @[u8],
         pass: RuntimeDiffPass,
         buf: @mutable |text|::TextBuf
-    ) -> bool
+    ) -> bool8
         reaches |proc_auth|::StandardOutput
         terminates? {
         let n: u64 = row.name_len;
@@ -2314,8 +2314,8 @@ public machine run_runtime_diff(
         name: @[u8],
         earlier: @[u8],
         peer: @[u8],
-        candidate: bool
-    ) -> bool
+        candidate: bool8
+    ) -> bool8
         reaches |proc_auth|::StandardOutput
         terminates? {
         mutable other: RuntimeRow;
@@ -2352,11 +2352,11 @@ public machine run_runtime_diff(
         name: @[u8],
         cand: @[u8],
         buf: @mutable |text|::TextBuf
-    ) -> bool
+    ) -> bool8
         reaches |proc_auth|::StandardOutput
         terminates? {
         mutable crow: RuntimeRow;
-        let found: bool = find_runtime_row(cand, name, @mutable crow);
+        let found: bool8 = find_runtime_row(cand, name, @mutable crow);
         |text|::buf_clear(buf);
         |text|::buf_push_bytes(buf, "               ");
         |report|::push_truncated_left(buf, name, 18);
@@ -2401,7 +2401,7 @@ public machine run_runtime_diff(
                 let db: SignedPct = delta_pct(brow.bin_bytes, crow.bin_bytes);
                 push_pct_delta(buf, db, 8);
                 |text|::buf_push_bytes(buf, " | ");
-                let chk_ok: bool = brow.checksum == crow.checksum && brow.passed && crow.passed;
+                let chk_ok: bool8 = brow.checksum == crow.checksum && brow.passed && crow.passed;
                 match chk_ok {
                     true -> {
                         match dk.valid && dk.positive && dk.abs_tenths >= 50 {

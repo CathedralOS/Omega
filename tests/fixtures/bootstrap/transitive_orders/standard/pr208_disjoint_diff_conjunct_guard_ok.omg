@@ -2,7 +2,7 @@ public data PairTables [copy] {
     first_count: u64;
     second_count: u64;
 }
-machine bump_both(tables: @mutable PairTables, delta: u64, skip: bool) -> u64 {
+machine bump_both(tables: @mutable PairTables, delta: u64, skip: bool8) -> u64 {
     match skip {
         true -> 0u64,
         false -> {

@@ -1,4 +1,4 @@
-public machine check_bits(v: i64, w: i32) -> bool {
+public machine check_bits(v: i64, w: i32) -> bool8 {
     let m: i64 = (v & 255i64) | 32i64;
     let x: i32 = (w ^ 15i32) & 255i32;
     m == 42i64 && x == 42i32

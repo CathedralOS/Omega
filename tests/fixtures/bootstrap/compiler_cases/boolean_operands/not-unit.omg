@@ -1,5 +1,5 @@
 machine main() -> u8 {
-    let active: bool = !nothing();
+    let active: bool8 = !nothing();
     transition active { true -> 42, _ -> 7 }
 }
 machine nothing() {}

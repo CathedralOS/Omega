@@ -1,5 +1,5 @@
 
-machine ok_slice(x: @[u8]) -> bool terminates? { x.length > 0u64 }
+machine ok_slice(x: @[u8]) -> bool8 terminates? { x.length > 0u64 }
 machine bad(pool: @[u8], l: u64) -> u64 requires l <= 10u64 terminates? {
     mutable s: u64 = 100u64;
     let e: u64 = s + l;

@@ -23,7 +23,7 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine check_no_extra_arg(
     index: u64
-) -> bool
+) -> bool8
     terminates?
     crashes? Trap
     crashes? Abort
@@ -562,7 +562,7 @@ machine run_check_identity(
             |identity|::build_complete_theory(@mutable catalog, buffer, @mutable state);
 
             mutable hex_out: [u8; 64];
-            let ok_sha: bool = compute_defs_sha(buffer, state.length, @mutable hex_out);
+            let ok_sha: bool8 = compute_defs_sha(buffer, state.length, @mutable hex_out);
 
             |console|::Console::write("overflow=");
             |runner_gate|::console_write_u64(
@@ -612,7 +612,7 @@ machine run_check_identity(
         buffer: @[u8],
         length: u64,
         hex_out: @mutable [u8; 64]
-    ) -> bool {
+    ) -> bool8 {
         transition length <= buffer.length {
             true -> |gate_mod|::sha256_hex(buffer[0..length], hex_out),
             false -> false
@@ -638,7 +638,7 @@ machine run_emit_gamma(
                     let buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable live.storage);
                     mutable catalog: |encoding|::TheoryCatalog = |encoding|::TheoryCatalog { .. };
                     |identity|::populate_complete_theory(@mutable catalog);
-                    let ok_all: bool = blocks? emit_catalog_files(@catalog, definitions_dir, buffer);
+                    let ok_all: bool8 = blocks? emit_catalog_files(@catalog, definitions_dir, buffer);
                     |stack_mod|::release_byte_arena(move live);
                     match ok_all {
                         true -> 0,
@@ -653,7 +653,7 @@ machine run_emit_gamma(
         catalog: @|encoding|::TheoryCatalog,
         definitions_dir: @[u8],
         buffer: @mutable [u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |proc_auth|::StandardOutput + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery
@@ -662,7 +662,7 @@ machine run_emit_gamma(
         transition catalog.overflow {
             true -> false,
             false -> {
-                let ok_groups: bool = blocks? emit_groups_loop(catalog, definitions_dir, 0u64, buffer);
+                let ok_groups: bool8 = blocks? emit_groups_loop(catalog, definitions_dir, 0u64, buffer);
                 match ok_groups {
                     false -> false,
                     true -> blocks? emit_dispatcher(definitions_dir, buffer)
@@ -676,7 +676,7 @@ machine run_emit_gamma(
         dir: @[u8],
         group_idx: u64,
         buffer: @mutable [u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         requires group_idx <= |emit_gamma|::GROUP_COUNT
@@ -702,11 +702,11 @@ machine run_emit_gamma(
                                     |stack_mod|::DynamicBufferOutcome::Failed -> false,
                                     |stack_mod|::DynamicBufferOutcome::Ok { buffer as enc_buffer } -> {
                                         mutable live_enc: |stack_mod|::DynamicBuffer = move enc_buffer;
-                                        let dir_ok: bool = match group_idx == 0u64 {
+                                        let dir_ok: bool8 = match group_idx == 0u64 {
                                             true -> blocks? ensure_enc_dir(@live_enc),
                                             false -> true
                                         };
-                                        let wrote: bool = match dir_ok {
+                                        let wrote: bool8 = match dir_ok {
                                             false -> false,
                                             true -> blocks? write_group_in_enc(dir, @live_enc, @name_buffer[0..name_state.length], buffer[0..state.length])
                                         };
@@ -727,7 +727,7 @@ machine run_emit_gamma(
 
     machine ensure_enc_dir(
         enc_buffer: @|stack_mod|::DynamicBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery {
@@ -743,7 +743,7 @@ machine run_emit_gamma(
         enc_buffer: @|stack_mod|::DynamicBuffer,
         filename: @[u8],
         payload: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -757,7 +757,7 @@ machine run_emit_gamma(
                     |stack_mod|::DynamicBufferOutcome::Failed -> false,
                     |stack_mod|::DynamicBufferOutcome::Ok { buffer as path_buffer } -> {
                         mutable live_path: |stack_mod|::DynamicBuffer = move path_buffer;
-                        let wrote: bool = blocks? write_to_dynamic_path(@live_path, payload);
+                        let wrote: bool8 = blocks? write_to_dynamic_path(@live_path, payload);
                         |stack_mod|::release_dynamic_buffer(move live_path);
                         wrote
                     }
@@ -769,7 +769,7 @@ machine run_emit_gamma(
     machine write_to_dynamic_path(
         path_buffer: @|stack_mod|::DynamicBuffer,
         payload: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -785,7 +785,7 @@ machine run_emit_gamma(
     machine emit_dispatcher(
         dir: @[u8],
         buffer: @mutable [u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -800,7 +800,7 @@ machine run_emit_gamma(
                     |stack_mod|::DynamicBufferOutcome::Failed -> false,
                     |stack_mod|::DynamicBufferOutcome::Ok { buffer as path_buffer } -> {
                         mutable live_path: |stack_mod|::DynamicBuffer = move path_buffer;
-                        let wrote: bool = blocks? write_to_dynamic_path(@live_path, buffer[0..state.length]);
+                        let wrote: bool8 = blocks? write_to_dynamic_path(@live_path, buffer[0..state.length]);
                         |stack_mod|::release_dynamic_buffer(move live_path);
                         wrote
                     }

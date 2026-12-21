@@ -1,6 +1,6 @@
 
 const MAX_SLOTS: u64 = 16u64;
-data Arena { occ: [bool; 16]; }
+data Arena { occ: [bool8; 16]; }
 machine bad(a: @mutable Arena, ai: u32) -> u64 {
     match ai >= 1u32 && ((ai - 1u32) as u64) <= MAX_SLOTS {
         true -> {

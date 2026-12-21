@@ -24,7 +24,7 @@ public data HeaderKind [copy] {
 }
 
 data PackedPin [copy] {
-    present: bool;
+    present: bool8;
     length_start: u64;
     length_end: u64;
     digest_start: u64;
@@ -74,7 +74,7 @@ machine classify_header(
 
 machine is_allowed_source_byte(
     byte: u8
-) -> bool
+) -> bool8
     reaches none {
     byte == 9 || byte == 10 || byte == 13 || (byte >= 32 && byte <= 126)
 }
@@ -106,7 +106,7 @@ public machine find_forbidden_byte(
 
 public machine all_ascii_bytes(
     bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     scan(bytes, 0, bytes.length)
 
@@ -114,7 +114,7 @@ public machine all_ascii_bytes(
         bytes: @[u8],
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= bytes.length && index == bytes.length - remaining
         reaches none
         terminates by remaining {
@@ -131,14 +131,14 @@ public machine all_ascii_bytes(
 
 public machine is_identity_hex(
     text: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     text.length == 64 && |bytes|::is_lowercase_hex_slice(text)
 }
 
 public machine is_canonical_decimal(
     text: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition text.length == 0 {
         true -> false,
@@ -157,7 +157,7 @@ public machine is_canonical_decimal(
         text: @[u8],
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= text.length && index == text.length - remaining
         reaches none
         terminates by remaining {
@@ -237,7 +237,7 @@ machine path_extension<'a>(
 
 machine is_source_inventory_suffix(
     ext: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |bytes|::slice_equal(ext, ".beta") || |bytes|::slice_equal(ext, ".gamma") || |bytes|::slice_equal(ext, ".delta") || |bytes|::slice_equal(ext, ".epsilon")
         || |bytes|::slice_equal(ext, ".omg")
@@ -245,7 +245,7 @@ machine is_source_inventory_suffix(
 
 public machine is_canonical_posix_member_path(
     spelling: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition spelling.length == 0 {
         true -> false,
@@ -260,7 +260,7 @@ public machine is_canonical_posix_member_path(
         spelling: @[u8],
         start: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires start <= limit && limit == spelling.length
         reaches none
         terminates by limit - start {
@@ -297,7 +297,7 @@ public machine is_canonical_posix_member_path(
         segment: @[u8],
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= segment.length && index == segment.length - remaining
         reaches none
         terminates by remaining {
@@ -335,7 +335,7 @@ machine refuse_write_with(
 machine ensure_regular_file(
     path: @[u8],
     label: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery {
     transition |byte_obs|::no_nul(path) {
@@ -367,13 +367,13 @@ data MemberPassOutcome {
 }
 
 data WalkOutcome {
-    ok: bool;
+    ok: bool8;
     inventory: |slist|::DynamicStringList;
     dir_stack: |slist|::DynamicStringList;
 }
 
 data PopDirOutcome {
-    ok: bool;
+    ok: bool8;
     dir_stack: |slist|::DynamicStringList;
     rel_dir: |bytes|::DynamicBytes;
 }
@@ -405,8 +405,8 @@ machine verify_member_path_no_symlinks(
     root_dir: @[u8],
     spelling: @[u8],
     expected_suffix: @[u8],
-    is_win: bool
-) -> bool
+    is_win: bool8
+) -> bool8
     blocks?
     terminates?
     crashes? Trap
@@ -430,7 +430,7 @@ machine verify_member_path_no_symlinks(
                     match |bytes|::buffer_allocate(4096) {
                         |bytes|::BufferCreateOutcome::Failed -> false,
                         |bytes|::BufferCreateOutcome::Ok { buffer as path_storage } -> {
-                            let ok: bool = blocks? walk_components(root_dir, spelling, 0, is_win, move path_storage);
+                            let ok: bool8 = blocks? walk_components(root_dir, spelling, 0, is_win, move path_storage);
                             ok
                         }
                     }
@@ -441,9 +441,9 @@ machine verify_member_path_no_symlinks(
         root_dir: @[u8],
         spelling: @[u8],
         segment_start: u64,
-        is_win: bool,
+        is_win: bool8,
         candidate_buffer: |bytes|::DynamicBytes
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -467,9 +467,9 @@ machine verify_member_path_no_symlinks(
         root_dir: @[u8],
         spelling: @[u8],
         segment_start: u64,
-        is_win: bool,
+        is_win: bool8,
         prefix_buffer: |bytes|::DynamicBytes
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -479,7 +479,7 @@ machine verify_member_path_no_symlinks(
             false -> {
                 let raw_prefix: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@prefix_buffer.run);
                 let final_path: @[u8] = @raw_prefix[0..|bytes|::min_u64(prefix_buffer.length, raw_prefix.length)];
-                let is_reg: bool = blocks? path_is_symlink_regular_file(final_path);
+                let is_reg: bool8 = blocks? path_is_symlink_regular_file(final_path);
                 |bytes|::buffer_release(move prefix_buffer);
                 match is_reg {
                     true -> true,
@@ -507,7 +507,7 @@ machine verify_member_path_no_symlinks(
                         };
                         let previous_backing_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@prefix_buffer.run);
                         let prev_slice: @[u8] = @previous_backing_bytes[0..|bytes|::min_u64(prefix_buffer.length, previous_backing_bytes.length)];
-                        let need_sep: bool = prev_slice.length > 0 && !|bytes|::is_path_separator(prev_slice[prev_slice.length - 1]);
+                        let need_sep: bool8 = prev_slice.length > 0 && !|bytes|::is_path_separator(prev_slice[prev_slice.length - 1]);
                         match need_sep {
                             false -> blocks? append_part_and_check(root_dir, spelling, slash, part, is_win, move prefix_buffer),
                             true ->
@@ -531,9 +531,9 @@ machine verify_member_path_no_symlinks(
         spelling: @[u8],
         slash: u64,
         part: @[u8],
-        is_win: bool,
+        is_win: bool8,
         prefix_buffer: |bytes|::DynamicBytes
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -547,7 +547,7 @@ machine verify_member_path_no_symlinks(
             |bytes|::BufferAppendOutcome::Ok { buffer as next_storage } -> {
                 let raw_prefix_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@next_storage.run);
                 let current_path: @[u8] = @raw_prefix_bytes[0..|bytes|::min_u64(next_storage.length, raw_prefix_bytes.length)];
-                let sym_ok: bool = blocks? check_no_symlink_at_path(current_path, spelling);
+                let sym_ok: bool8 = blocks? check_no_symlink_at_path(current_path, spelling);
                 match sym_ok {
                     false -> {
                         |bytes|::buffer_release(move next_storage);
@@ -567,7 +567,7 @@ machine verify_member_path_no_symlinks(
 
     machine path_is_symlink_regular_file(
         path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |fs_auth|::FilesystemMetadataQuery {
         transition |byte_obs|::no_nul(path) {
@@ -587,7 +587,7 @@ machine verify_member_path_no_symlinks(
     machine check_no_symlink_at_path(
         cur_path: @[u8],
         spelling: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery {
         transition |byte_obs|::no_nul(cur_path) {
@@ -639,8 +639,8 @@ machine verify_member_path_no_symlinks(
 machine collect_and_check_inventory(
     root_dir: @[u8],
     members: |slist|::DynamicStringList,
-    is_win: bool
-) -> bool
+    is_win: bool8
+) -> bool8
     blocks?
     terminates?
     crashes? Trap
@@ -688,7 +688,7 @@ machine collect_and_check_inventory(
                                     mutable mut_inventory: |slist|::DynamicStringList = move walked_inv;
                                     |slist|::list_sort_lexicographical(@mutable mut_members);
                                     |slist|::list_sort_lexicographical(@mutable mut_inventory);
-                                    let exact: bool = compare_sorted_inventories(@mut_members, @mut_inventory);
+                                    let exact: bool8 = compare_sorted_inventories(@mut_members, @mut_inventory);
                                     |slist|::list_release(move mut_inventory);
                                     |slist|::list_release(move mut_members);
                                     exact
@@ -703,7 +703,7 @@ machine collect_and_check_inventory(
         root_dir: @[u8],
         inventory: |slist|::DynamicStringList,
         dir_stack: |slist|::DynamicStringList,
-        is_win: bool
+        is_win: bool8
     ) -> WalkOutcome
         blocks?
         terminates?
@@ -790,7 +790,7 @@ machine collect_and_check_inventory(
         rel_buffer: |bytes|::DynamicBytes,
         inventory: |slist|::DynamicStringList,
         dir_stack: |slist|::DynamicStringList,
-        is_win: bool,
+        is_win: bool8,
         full_dir_buffer: |bytes|::DynamicBytes
     ) -> WalkOutcome
         blocks?
@@ -852,7 +852,7 @@ machine collect_and_check_inventory(
         dir_handle: @mutable |filesystem|::ReadDir,
         inventory: |slist|::DynamicStringList,
         dir_stack: |slist|::DynamicStringList,
-        is_win: bool
+        is_win: bool8
     ) -> WalkOutcome
         blocks?
         terminates?
@@ -905,7 +905,7 @@ machine collect_and_check_inventory(
         entry_name: @[u8],
         inventory: |slist|::DynamicStringList,
         dir_stack: |slist|::DynamicStringList,
-        is_win: bool
+        is_win: bool8
     ) -> WalkOutcome
         blocks?
         crashes? Trap
@@ -966,11 +966,11 @@ machine collect_and_check_inventory(
                         }
                     },
                     |filesystem|::MetadataResult::Ok { meta } -> {
-                        let is_symlink: bool = match meta.kind {
+                        let is_symlink: bool8 = match meta.kind {
                             |filesystem|::FileKind::Symlink -> true,
                             _ -> false
                         };
-                        let is_dir: bool = match is_symlink {
+                        let is_dir: bool8 = match is_symlink {
                             false ->
                                 match meta.kind {
                                     |filesystem|::FileKind::Directory -> true,
@@ -1145,7 +1145,7 @@ machine collect_and_check_inventory(
     machine compare_sorted_inventories(
         members: @|slist|::DynamicStringList,
         inventory: @|slist|::DynamicStringList
-    ) -> bool
+    ) -> bool8
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory {
@@ -1181,7 +1181,7 @@ machine collect_and_check_inventory(
                     |bytes|::BufferAppendOutcome::Ok { buffer as finished_diff } -> {
                         let raw_diff: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@finished_diff.run);
                         let diff_slice: @[u8] = @raw_diff[0..|bytes|::min_u64(finished_diff.length, raw_diff.length)];
-                        let exact_match: bool = diff_slice.length == 0;
+                        let exact_match: bool8 = diff_slice.length == 0;
                         match exact_match {
                             true -> {},
                             false -> {
@@ -1209,7 +1209,7 @@ machine collect_and_check_inventory(
         inv_count: u64,
         member_index: u64,
         mem_count: u64,
-        first_item: bool,
+        first_item: bool8,
         diff_buffer: |bytes|::DynamicBytes,
         remaining: u64
     ) -> |bytes|::BufferAppendOutcome
@@ -1352,7 +1352,7 @@ machine collect_and_check_inventory(
     machine append_quoted_item(
         buffer: |bytes|::DynamicBytes,
         item: @[u8],
-        first_item: bool
+        first_item: bool8
     ) -> |bytes|::BufferAppendOutcome
         crashes? Trap
         crashes? Abort
@@ -1452,8 +1452,8 @@ public machine materialize_manifest(
         let span_bounds_2: |bytes|::ByteSpan = |bytes|::path_file_name_span(span_src_2);
         let span_slice_2: @[u8] = @span_src_2[span_bounds_2.start..span_bounds_2.end];
         let manifest_name: @[u8] = span_slice_2;
-        let requires_pin: bool = |bytes|::slice_equal(manifest_name, "omega_compiler.epsilon.sources");
-        let has_second_line: bool = after_header < manifest_bytes.length;
+        let requires_pin: bool8 = |bytes|::slice_equal(manifest_name, "omega_compiler.epsilon.sources");
+        let has_second_line: bool8 = after_header < manifest_bytes.length;
         let second_split: LineSplit = match has_second_line {
             true -> next_line(manifest_bytes, after_header),
             false -> LineSplit {
@@ -1463,7 +1463,7 @@ public machine materialize_manifest(
                 }
         };
         let second_line: @[u8] = @manifest_bytes[second_split.line_start..second_split.line_end];
-        let starts_packed: bool = has_second_line && |bytes|::starts_with(second_line, "# packed");
+        let starts_packed: bool8 = has_second_line && |bytes|::starts_with(second_line, "# packed");
         transition requires_pin || starts_packed {
             false ->
                 blocks? parse_and_pack(
@@ -1481,7 +1481,7 @@ public machine materialize_manifest(
                     move packed_out
                 ),
             true -> {
-                let is_epsilon: bool = match header_kind {
+                let is_epsilon: bool8 = match header_kind {
                     HeaderKind::Epsilon -> true,
                     _ -> false
                 };
@@ -1609,7 +1609,7 @@ public machine materialize_manifest(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let is_win: bool = |host_platform|::HostPlatform::is_windows();
+        let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
         let suffix: @[u8] = header_suffix(header_kind);
         mutable prior_id: [u8; 64];
         let member_pass: MemberPassOutcome = blocks? member_loop(
@@ -1632,7 +1632,7 @@ public machine materialize_manifest(
                 ClosureVerifyOutcome::Error { packed: move err_buffer }
             },
             ClosureVerifyOutcome::Ok { packed as body_buffer, suffix_kind as verified_kind } -> {
-                let inv_ok: bool = blocks? collect_and_check_inventory(manifest_dir, move filled_members, is_win);
+                let inv_ok: bool8 = blocks? collect_and_check_inventory(manifest_dir, move filled_members, is_win);
                 match inv_ok {
                     false -> ClosureVerifyOutcome::Error { packed: move body_buffer },
                     true ->
@@ -1680,8 +1680,8 @@ public machine materialize_manifest(
         line_number: u64,
         suffix: @[u8],
         prior_id: @mutable [u8; 64],
-        has_prior: bool,
-        is_win: bool,
+        has_prior: bool8,
+        is_win: bool8,
         members: |slist|::DynamicStringList,
         packed_out: |bytes|::DynamicBytes,
         header_kind: HeaderKind
@@ -1830,9 +1830,9 @@ public machine materialize_manifest(
         spelling: @[u8],
         line_number: u64,
         prior_id: @[u8; 64],
-        has_prior: bool,
+        has_prior: bool8,
         members: @|slist|::DynamicStringList
-    ) -> bool
+    ) -> bool8
         reaches |proc_auth|::StandardError {
         mutable digits: [u8; 24];
         let count: u64 = |bytes|::format_u64(line_number, @mutable digits[..]);
@@ -1879,7 +1879,7 @@ public machine materialize_manifest(
         spelling: @[u8],
         length_text: @[u8],
         expected_digest: @[u8],
-        is_win: bool,
+        is_win: bool8,
         packed_out: |bytes|::DynamicBytes
     ) -> |bytes|::BufferAppendOutcome
         blocks?
@@ -2060,7 +2060,7 @@ public machine run_cli(
     machine publish_closure(
         manifest_path: @[u8],
         output_path: @[u8],
-        has_prefix: bool,
+        has_prefix: bool8,
         prefix_path: @[u8]
     ) -> i32
         blocks?
@@ -2106,7 +2106,7 @@ public machine run_cli(
         body_buffer: |bytes|::DynamicBytes,
         suffix_kind: HeaderKind,
         output_path: @[u8],
-        has_prefix: bool,
+        has_prefix: bool8,
         prefix_path: @[u8]
     ) -> i32
         blocks?
@@ -2210,7 +2210,7 @@ public machine run_cli(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        let is_win: bool = |host_platform|::HostPlatform::is_windows();
+        let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
         let write_status: i32 = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> 1,
             |bytes|::BufferCreateOutcome::Ok { buffer as scratch } -> {

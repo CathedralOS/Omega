@@ -47,13 +47,13 @@ public data ExtentLedger [copy] {
     active_extents: u64;
     next_extent_id: u32;
     err_code: u8;
-    ok: bool;
+    ok: bool8;
 }
 
 public data SlabExtent [copy] {
     id: u32;
     bytes: u64;
-    in_use: bool;
+    in_use: bool8;
 }
 
 public machine extent_ledger_init(
@@ -108,7 +108,7 @@ public machine extent_grant(
 public machine extent_release(
     ledger: @mutable ExtentLedger,
     ext: @mutable SlabExtent
-) -> bool
+) -> bool8
     terminates? {
     transition ledger.ok && ext.in_use && ext.id > 0 && ledger.active_extents > 0 && ledger.active_bytes >= ext.bytes && ledger.released_bytes <= 18446744073709551615 - ext.bytes {
         true -> do_release(ledger, ext),
@@ -118,7 +118,7 @@ public machine extent_release(
     machine do_release(
         ledger: @mutable ExtentLedger,
         ext: @mutable SlabExtent
-    ) -> bool
+    ) -> bool8
         requires ledger.active_extents > 0, ledger.active_bytes >= ext.bytes, ledger.released_bytes <= 18446744073709551615 - ext.bytes
         terminates? {
         ledger.active_bytes = ledger.active_bytes - ext.bytes;
@@ -130,7 +130,7 @@ public machine extent_release(
 
     machine fail_release(
         ledger: @mutable ExtentLedger
-    ) -> bool
+    ) -> bool8
         terminates? {
         ledger.ok = false;
         ledger.err_code = SLAB_ERR_DOUBLE_FREE;
@@ -176,7 +176,7 @@ public machine extent_verify_conservation(
     ledger: @ExtentLedger
 ) -> u8
     terminates? {
-    let conserved: bool = ledger.ok && ledger.active_extents == 0 && ledger.active_bytes == 0 && ledger.released_bytes == ledger.granted_bytes;
+    let conserved: bool8 = ledger.ok && ledger.active_extents == 0 && ledger.active_bytes == 0 && ledger.released_bytes == ledger.granted_bytes;
     transition conserved {
         true -> 0,
         _ -> |arena|::CHK_SLAB_CONSERVATION
@@ -192,7 +192,7 @@ public data TokenStreamView [copy] {
     growth_count: u32;
     extent_id: u32;
     err_code: u8;
-    ok: bool;
+    ok: bool8;
 }
 
 public machine ts_view_init(
@@ -231,7 +231,7 @@ public machine ts_view_push(
     kind: u16,
     start: u64,
     len: u64
-) -> bool
+) -> bool8
     terminates? {
     transition view.ok && view.count < 18446744073709551615 {
         true -> check_cap(view, kinds, starts, lens, kind, start, len),
@@ -246,7 +246,7 @@ public machine ts_view_push(
         kind: u16,
         start: u64,
         len: u64
-    ) -> bool
+    ) -> bool8
         requires view.count < 18446744073709551615
         terminates? {
         let next_idx: u64 = view.count + 1;
@@ -265,7 +265,7 @@ public machine ts_view_push(
         kind: u16,
         start: u64,
         len: u64
-    ) -> bool
+    ) -> bool8
         requires idx < kinds.length, idx < starts.length, idx < lens.length
         terminates? {
         kinds[idx] = kind;
@@ -277,7 +277,7 @@ public machine ts_view_push(
 
     machine fail_push(
         view: @mutable TokenStreamView
-    ) -> bool
+    ) -> bool8
         terminates? {
         view.ok = false;
         view.err_code = SLAB_ERR_CAPACITY;
@@ -294,7 +294,7 @@ public machine ts_view_grow_copy(
     dst_starts: @mutable [u64],
     dst_lens: @mutable [u64],
     new_extent_id: u32
-) -> bool
+) -> bool8
     terminates? {
     let new_cap: u64 = dst_kinds.length;
     transition view.ok && new_cap > view.cap && new_cap <= dst_starts.length && new_cap <= dst_lens.length && view.count < src_kinds.length && view.count < src_starts.length
@@ -314,7 +314,7 @@ public machine ts_view_grow_copy(
         i: u64,
         new_cap: u64,
         new_eid: u32
-    ) -> bool
+    ) -> bool8
         requires view.count < sk.length, view.count < ss.length, view.count < sl.length, new_cap <= dk.length, new_cap <= ds.length, new_cap <= dl.length, view.count < new_cap
         terminates? {
         transition i <= view.count {
@@ -334,7 +334,7 @@ public machine ts_view_grow_copy(
         i: u64,
         new_cap: u64,
         new_eid: u32
-    ) -> bool
+    ) -> bool8
         requires i <= view.count, view.count < sk.length, view.count < ss.length, view.count < sl.length, new_cap <= dk.length, new_cap <= ds.length, new_cap <= dl.length, view.count < new_cap
         terminates? {
         dk[i] = sk[i];
@@ -349,7 +349,7 @@ public machine ts_view_grow_copy(
         view: @mutable TokenStreamView,
         new_cap: u64,
         new_eid: u32
-    ) -> bool
+    ) -> bool8
         terminates? {
         view.cap = new_cap;
         view.extent_id = new_eid;
@@ -362,7 +362,7 @@ public machine ts_view_grow_copy(
 
     machine fail_grow(
         view: @mutable TokenStreamView
-    ) -> bool
+    ) -> bool8
         terminates? {
         view.ok = false;
         view.err_code = SLAB_ERR_INVALID_GROW;
@@ -380,7 +380,7 @@ public data ProgramView [copy] {
     growth_count: u32;
     extent_id: u32;
     err_code: u8;
-    ok: bool;
+    ok: bool8;
 }
 
 public machine prog_view_init(
@@ -390,7 +390,7 @@ public machine prog_view_init(
     extent_id: u32
 ) -> ProgramView
     terminates? {
-    let pow2: bool = bucket_cap >= 2 && ((bucket_cap & (bucket_cap - 1)) == 0);
+    let pow2: bool8 = bucket_cap >= 2 && ((bucket_cap & (bucket_cap - 1)) == 0);
     transition decl_cap >= 2 && pow2 {
         true ->
             ProgramView {
@@ -604,7 +604,7 @@ public data OutputView [copy] {
     growth_count: u32;
     extent_id: u32;
     err_code: u8;
-    ok: bool;
+    ok: bool8;
 }
 
 public machine out_view_init(
@@ -645,7 +645,7 @@ public machine out_view_push_u8(
     view: @mutable OutputView,
     bytes: @mutable [u8],
     b: u8
-) -> bool
+) -> bool8
     terminates? {
     transition view.ok && view.len < view.cap && view.len < bytes.length {
         true -> do_w(view, bytes, b),
@@ -656,7 +656,7 @@ public machine out_view_push_u8(
         view: @mutable OutputView,
         bytes: @mutable [u8],
         b: u8
-    ) -> bool
+    ) -> bool8
         requires view.len < bytes.length
         terminates? {
         let pos: u64 = view.len;
@@ -667,7 +667,7 @@ public machine out_view_push_u8(
 
     machine fail_w(
         view: @mutable OutputView
-    ) -> bool
+    ) -> bool8
         terminates? {
         view.ok = false;
         view.err_code = SLAB_ERR_CAPACITY;
@@ -679,7 +679,7 @@ public machine out_view_push_u32_le(
     view: @mutable OutputView,
     bytes: @mutable [u8],
     v: u32
-) -> bool
+) -> bool8
     terminates? {
     out_view_push_u8(view, bytes, (v & 255) as u8) && out_view_push_u8(view, bytes, ((v >> 8) & 255) as u8) && out_view_push_u8(
         view,
@@ -696,7 +696,7 @@ public machine out_view_push_fixup(
     kind: u8,
     patch_pos: u32,
     target_id: u32
-) -> bool
+) -> bool8
     terminates? {
     let idx: u64 = view.fixup_count;
     transition view.ok && idx < view.fixup_cap && idx < fix_kind.length && idx < fix_pos.length && idx < fix_target.length {
@@ -713,7 +713,7 @@ public machine out_view_push_fixup(
         kind: u8,
         patch_pos: u32,
         target_id: u32
-    ) -> bool
+    ) -> bool8
         requires idx < fix_kind.length, idx < fix_pos.length, idx < fix_target.length
         terminates? {
         fix_kind[idx] = kind;
@@ -725,7 +725,7 @@ public machine out_view_push_fixup(
 
     machine fail_f(
         view: @mutable OutputView
-    ) -> bool
+    ) -> bool8
         terminates? {
         view.ok = false;
         view.err_code = SLAB_ERR_CAPACITY;
@@ -738,7 +738,7 @@ public machine out_view_append_slice(
     bytes: @mutable [u8],
     src: @[u8],
     src_len: u64
-) -> bool
+) -> bool8
     terminates? {
     let dst_pos: u64 = view.len;
     transition view.ok && src_len <= SLAB_MAX_IMAGE_BYTES && dst_pos <= SLAB_MAX_IMAGE_BYTES && src_len <= src.length && dst_pos <= view.cap && src_len <= view.cap - dst_pos
@@ -754,7 +754,7 @@ public machine out_view_append_slice(
         src: @[u8],
         src_len: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires src_len <= SLAB_MAX_IMAGE_BYTES, dst_pos <= SLAB_MAX_IMAGE_BYTES, src_len <= src.length, dst_pos <= bytes.length, src_len <= bytes.length - dst_pos
         terminates? {
         transition {
@@ -773,7 +773,7 @@ public machine out_view_append_slice(
         src_len: u64,
         i: u64,
         d: u64
-    ) -> bool
+    ) -> bool8
         requires src_len <= SLAB_MAX_IMAGE_BYTES, dst_pos <= SLAB_MAX_IMAGE_BYTES, src_len >= 8, i <= src_len - 8, src_len <= src.length, dst_pos <= bytes.length, src_len <= bytes.length - dst_pos, bytes.length >= 8, d <= bytes.length - 8, d <= 536870912
         terminates? {
         bytes[d] = src[i];
@@ -797,7 +797,7 @@ public machine out_view_append_slice(
         src: @[u8],
         src_len: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires src_len <= SLAB_MAX_IMAGE_BYTES, dst_pos <= SLAB_MAX_IMAGE_BYTES, i < src_len, src_len <= src.length, dst_pos <= bytes.length, src_len <= bytes.length - dst_pos
         terminates? {
         bytes[dst_pos + i] = src[i];
@@ -809,7 +809,7 @@ public machine out_view_append_slice(
     machine finish(
         view: @mutable OutputView,
         new_len: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         view.len = new_len;
         true
@@ -817,7 +817,7 @@ public machine out_view_append_slice(
 
     machine fail_app(
         view: @mutable OutputView
-    ) -> bool
+    ) -> bool8
         terminates? {
         view.ok = false;
         view.err_code = SLAB_ERR_CAPACITY;
@@ -830,7 +830,7 @@ public machine out_view_put_u32_le(
     bytes: @mutable [u8],
     pos: u64,
     v: u32
-) -> bool
+) -> bool8
     terminates? {
     transition view.ok && pos <= SLAB_MAX_IMAGE_BYTES && pos + 4 <= view.len && pos + 4 <= bytes.length {
         true -> do_p32(bytes, pos, v),
@@ -841,7 +841,7 @@ public machine out_view_put_u32_le(
         bytes: @mutable [u8],
         pos: u64,
         v: u32
-    ) -> bool
+    ) -> bool8
         requires pos <= SLAB_MAX_IMAGE_BYTES, pos + 4 <= bytes.length
         terminates? {
         bytes[pos] = (v & 255) as u8;
@@ -853,7 +853,7 @@ public machine out_view_put_u32_le(
 
     machine fail_p32(
         view: @mutable OutputView
-    ) -> bool
+    ) -> bool8
         terminates? {
         view.ok = false;
         view.err_code = SLAB_ERR_CAPACITY;
@@ -866,7 +866,7 @@ public machine out_view_grow_copy(
     src_bytes: @[u8],
     dst_bytes: @mutable [u8],
     new_extent_id: u32
-) -> bool
+) -> bool8
     terminates? {
     let cur_len: u64 = view.len;
     let new_cap: u64 = dst_bytes.length;
@@ -883,7 +883,7 @@ public machine out_view_grow_copy(
         new_cap: u64,
         new_eid: u32,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires cur_len <= SLAB_MAX_IMAGE_BYTES, cur_len <= sb.length, cur_len <= db.length
         terminates? {
         transition {
@@ -901,7 +901,7 @@ public machine out_view_grow_copy(
         new_cap: u64,
         new_eid: u32,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires cur_len <= SLAB_MAX_IMAGE_BYTES, cur_len >= 8, i <= cur_len - 8, cur_len <= sb.length, cur_len <= db.length
         terminates? {
         db[i] = sb[i];
@@ -926,7 +926,7 @@ public machine out_view_grow_copy(
         new_cap: u64,
         new_eid: u32,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires cur_len <= SLAB_MAX_IMAGE_BYTES, i < cur_len, cur_len <= sb.length, cur_len <= db.length
         terminates? {
         db[i] = sb[i];
@@ -939,7 +939,7 @@ public machine out_view_grow_copy(
         view: @mutable OutputView,
         new_cap: u64,
         new_eid: u32
-    ) -> bool
+    ) -> bool8
         terminates? {
         view.cap = new_cap;
         view.extent_id = new_eid;
@@ -952,7 +952,7 @@ public machine out_view_grow_copy(
 
     machine fail_og(
         view: @mutable OutputView
-    ) -> bool
+    ) -> bool8
         terminates? {
         view.ok = false;
         view.err_code = SLAB_ERR_INVALID_GROW;
@@ -968,7 +968,7 @@ public machine out_view_grow_fixups(
     dst_kind: @mutable [u8],
     dst_pos: @mutable [u32],
     dst_target: @mutable [u32]
-) -> bool
+) -> bool8
     terminates? {
     let fcnt: u64 = view.fixup_count;
     let new_cap: u64 = dst_kind.length;
@@ -989,7 +989,7 @@ public machine out_view_grow_fixups(
         fcnt: u64,
         new_cap: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires fcnt <= SLAB_MAX_IMAGE_BYTES, fcnt <= sk.length, fcnt <= sp.length, fcnt <= st.length, fcnt <= dk.length, fcnt <= dp.length, fcnt <= dt.length
         terminates? {
         transition i < fcnt {
@@ -1009,7 +1009,7 @@ public machine out_view_grow_fixups(
         fcnt: u64,
         new_cap: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires fcnt <= SLAB_MAX_IMAGE_BYTES, i < fcnt, fcnt <= sk.length, fcnt <= sp.length, fcnt <= st.length, fcnt <= dk.length, fcnt <= dp.length, fcnt <= dt.length
         terminates? {
         dk[i] = sk[i];
@@ -1023,7 +1023,7 @@ public machine out_view_grow_fixups(
     machine finish(
         view: @mutable OutputView,
         new_cap: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         view.fixup_cap = new_cap;
         view.growth_count = match view.growth_count < 4294967295 {
@@ -1035,7 +1035,7 @@ public machine out_view_grow_fixups(
 
     machine fail_fg(
         view: @mutable OutputView
-    ) -> bool
+    ) -> bool8
         terminates? {
         view.ok = false;
         view.err_code = SLAB_ERR_INVALID_GROW;
@@ -1051,7 +1051,7 @@ public data ImageView [copy] {
     cap: u64;
     extent_id: u32;
     err_code: u8;
-    ok: bool;
+    ok: bool8;
 }
 
 public machine img_view_init(
@@ -1085,7 +1085,7 @@ public machine img_view_put_u8(
     bytes: @mutable [u8],
     pos: u64,
     v: u8
-) -> bool
+) -> bool8
     terminates? {
     transition view.ok && pos < view.cap && pos < bytes.length {
         true -> do_put(bytes, pos, v),
@@ -1096,7 +1096,7 @@ public machine img_view_put_u8(
         bytes: @mutable [u8],
         pos: u64,
         v: u8
-    ) -> bool
+    ) -> bool8
         requires pos < bytes.length
         terminates? {
         bytes[pos] = v;
@@ -1105,7 +1105,7 @@ public machine img_view_put_u8(
 
     machine fail_put(
         view: @mutable ImageView
-    ) -> bool
+    ) -> bool8
         terminates? {
         view.ok = false;
         view.err_code = SLAB_ERR_CAPACITY;
@@ -1118,7 +1118,7 @@ public machine img_view_put_u16_le(
     bytes: @mutable [u8],
     pos: u64,
     v: u16
-) -> bool
+) -> bool8
     terminates? {
     transition view.ok && pos <= SLAB_MAX_IMAGE_BYTES && pos + 2 <= view.cap && pos + 2 <= bytes.length {
         true -> do_w16(bytes, pos, v),
@@ -1129,7 +1129,7 @@ public machine img_view_put_u16_le(
         bytes: @mutable [u8],
         pos: u64,
         v: u16
-    ) -> bool
+    ) -> bool8
         requires pos <= SLAB_MAX_IMAGE_BYTES, pos + 2 <= bytes.length
         terminates? {
         bytes[pos] = (v & 255) as u8;
@@ -1139,7 +1139,7 @@ public machine img_view_put_u16_le(
 
     machine fail_w16(
         view: @mutable ImageView
-    ) -> bool
+    ) -> bool8
         terminates? {
         view.ok = false;
         view.err_code = SLAB_ERR_CAPACITY;
@@ -1152,7 +1152,7 @@ public machine img_view_put_u32_le(
     bytes: @mutable [u8],
     pos: u64,
     v: u32
-) -> bool
+) -> bool8
     terminates? {
     transition view.ok && pos <= SLAB_MAX_IMAGE_BYTES && pos + 4 <= view.cap && pos + 4 <= bytes.length {
         true -> do_w32(bytes, pos, v),
@@ -1163,7 +1163,7 @@ public machine img_view_put_u32_le(
         bytes: @mutable [u8],
         pos: u64,
         v: u32
-    ) -> bool
+    ) -> bool8
         requires pos <= SLAB_MAX_IMAGE_BYTES, pos + 4 <= bytes.length
         terminates? {
         bytes[pos] = (v & 255) as u8;
@@ -1175,7 +1175,7 @@ public machine img_view_put_u32_le(
 
     machine fail_w32(
         view: @mutable ImageView
-    ) -> bool
+    ) -> bool8
         terminates? {
         view.ok = false;
         view.err_code = SLAB_ERR_CAPACITY;
@@ -1188,7 +1188,7 @@ public machine img_view_put_u64_le(
     bytes: @mutable [u8],
     pos: u64,
     v: u64
-) -> bool
+) -> bool8
     terminates? {
     transition view.ok && pos <= SLAB_MAX_IMAGE_BYTES && pos + 8 <= view.cap && pos + 8 <= bytes.length {
         true -> do_w64(bytes, pos, v),
@@ -1199,7 +1199,7 @@ public machine img_view_put_u64_le(
         bytes: @mutable [u8],
         pos: u64,
         v: u64
-    ) -> bool
+    ) -> bool8
         requires pos <= SLAB_MAX_IMAGE_BYTES, pos + 8 <= bytes.length
         terminates? {
         bytes[pos] = (v & 255) as u8;
@@ -1215,7 +1215,7 @@ public machine img_view_put_u64_le(
 
     machine fail_w64(
         view: @mutable ImageView
-    ) -> bool
+    ) -> bool8
         terminates? {
         view.ok = false;
         view.err_code = SLAB_ERR_CAPACITY;
@@ -1229,7 +1229,7 @@ public machine img_view_copy_slice(
     dst_pos: u64,
     src: @[u8],
     src_len: u64
-) -> bool
+) -> bool8
     terminates? {
     transition view.ok && src_len <= SLAB_MAX_IMAGE_BYTES && dst_pos <= SLAB_MAX_IMAGE_BYTES && src_len <= src.length && dst_pos <= view.cap && src_len <= view.cap - dst_pos
             && dst_pos <= bytes.length && src_len <= bytes.length - dst_pos {
@@ -1243,7 +1243,7 @@ public machine img_view_copy_slice(
         src: @[u8],
         src_len: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires src_len <= SLAB_MAX_IMAGE_BYTES, dst_pos <= SLAB_MAX_IMAGE_BYTES, src_len <= src.length, dst_pos <= bytes.length, src_len <= bytes.length - dst_pos
         terminates? {
         transition {
@@ -1260,7 +1260,7 @@ public machine img_view_copy_slice(
         src_len: u64,
         i: u64,
         d: u64
-    ) -> bool
+    ) -> bool8
         requires src_len <= SLAB_MAX_IMAGE_BYTES, dst_pos <= SLAB_MAX_IMAGE_BYTES, src_len >= 8, i <= src_len - 8, src_len <= src.length, dst_pos <= bytes.length, src_len <= bytes.length - dst_pos, bytes.length >= 8, d <= bytes.length - 8, d <= 536870912
         terminates? {
         bytes[d] = src[i];
@@ -1283,7 +1283,7 @@ public machine img_view_copy_slice(
         src: @[u8],
         src_len: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires src_len <= SLAB_MAX_IMAGE_BYTES, dst_pos <= SLAB_MAX_IMAGE_BYTES, i < src_len, src_len <= src.length, dst_pos <= bytes.length, src_len <= bytes.length - dst_pos
         terminates? {
         bytes[dst_pos + i] = src[i];
@@ -1294,7 +1294,7 @@ public machine img_view_copy_slice(
 
     machine fail_cp(
         view: @mutable ImageView
-    ) -> bool
+    ) -> bool8
         terminates? {
         view.ok = false;
         view.err_code = SLAB_ERR_CAPACITY;
@@ -1307,7 +1307,7 @@ public machine img_view_zero_range(
     bytes: @mutable [u8],
     start: u64,
     end_pos: u64
-) -> bool
+) -> bool8
     terminates? {
     transition view.ok && end_pos <= SLAB_MAX_IMAGE_BYTES && start <= end_pos && end_pos <= view.cap && end_pos <= bytes.length {
         true -> walk(bytes, start, end_pos),
@@ -1318,7 +1318,7 @@ public machine img_view_zero_range(
         bytes: @mutable [u8],
         i: u64,
         end_pos: u64
-    ) -> bool
+    ) -> bool8
         requires end_pos <= SLAB_MAX_IMAGE_BYTES, end_pos <= bytes.length
         terminates? {
         transition {
@@ -1333,7 +1333,7 @@ public machine img_view_zero_range(
         bytes: @mutable [u8],
         i: u64,
         end_pos: u64
-    ) -> bool
+    ) -> bool8
         requires end_pos <= SLAB_MAX_IMAGE_BYTES, end_pos >= 32, i <= end_pos - 32, end_pos <= bytes.length
         terminates? {
         bytes[i] = 0;
@@ -1378,7 +1378,7 @@ public machine img_view_zero_range(
         bytes: @mutable [u8],
         i: u64,
         end_pos: u64
-    ) -> bool
+    ) -> bool8
         requires end_pos <= SLAB_MAX_IMAGE_BYTES, end_pos >= 8, i <= end_pos - 8, end_pos <= bytes.length
         terminates? {
         bytes[i] = 0;
@@ -1398,7 +1398,7 @@ public machine img_view_zero_range(
         bytes: @mutable [u8],
         i: u64,
         end_pos: u64
-    ) -> bool
+    ) -> bool8
         requires end_pos <= SLAB_MAX_IMAGE_BYTES, i < end_pos, end_pos <= bytes.length
         terminates? {
         bytes[i] = 0;
@@ -1409,7 +1409,7 @@ public machine img_view_zero_range(
 
     machine fail_z(
         view: @mutable ImageView
-    ) -> bool
+    ) -> bool8
         terminates? {
         view.ok = false;
         view.err_code = SLAB_ERR_CAPACITY;
@@ -1423,7 +1423,7 @@ public machine img_view_grow_copy(
     dst_bytes: @mutable [u8],
     copy_len: u64,
     new_extent_id: u32
-) -> bool
+) -> bool8
     terminates? {
     let new_cap: u64 = dst_bytes.length;
     transition view.ok && new_cap > view.cap && copy_len <= SLAB_MAX_IMAGE_BYTES && copy_len <= src_bytes.length && copy_len <= new_cap {
@@ -1439,7 +1439,7 @@ public machine img_view_grow_copy(
         new_cap: u64,
         new_eid: u32,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires copy_len <= SLAB_MAX_IMAGE_BYTES, copy_len <= sb.length, copy_len <= db.length
         terminates? {
         transition {
@@ -1457,7 +1457,7 @@ public machine img_view_grow_copy(
         new_cap: u64,
         new_eid: u32,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires copy_len <= SLAB_MAX_IMAGE_BYTES, copy_len >= 8, i <= copy_len - 8, copy_len <= sb.length, copy_len <= db.length
         terminates? {
         db[i] = sb[i];
@@ -1482,7 +1482,7 @@ public machine img_view_grow_copy(
         new_cap: u64,
         new_eid: u32,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires copy_len <= SLAB_MAX_IMAGE_BYTES, i < copy_len, copy_len <= sb.length, copy_len <= db.length
         terminates? {
         db[i] = sb[i];
@@ -1495,7 +1495,7 @@ public machine img_view_grow_copy(
         view: @mutable ImageView,
         new_cap: u64,
         new_eid: u32
-    ) -> bool
+    ) -> bool8
         terminates? {
         view.cap = new_cap;
         view.extent_id = new_eid;
@@ -1504,7 +1504,7 @@ public machine img_view_grow_copy(
 
     machine fail_ig(
         view: @mutable ImageView
-    ) -> bool
+    ) -> bool8
         terminates? {
         view.ok = false;
         view.err_code = SLAB_ERR_INVALID_GROW;

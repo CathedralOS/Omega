@@ -2,7 +2,7 @@ data Tbl {
     rows: [u64; 4];
     pending: u64;
 }
-machine bad_oob(table: @mutable Tbl, val: u64) -> bool {
+machine bad_oob(table: @mutable Tbl, val: u64) -> bool8 {
     let pending: u64 = table.pending;
     transition pending < table.rows.length {
         false -> false,

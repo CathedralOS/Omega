@@ -1,6 +1,6 @@
 // Expected exit: 0
 // A callback may change the record; the following guard establishes the exact facts used by the borrowed call.
-data Context<'input> { storage: @'input mutable [u8]; count: u64; valid: bool; }
+data Context<'input> { storage: @'input mutable [u8]; count: u64; valid: bool8; }
 machine plan<'input>(context: @mutable Context<'input>) {
     context.count = 3u64;
     context.valid = true;

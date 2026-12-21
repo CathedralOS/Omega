@@ -1,6 +1,6 @@
 data Trace { step: u8; }
 
-machine mark(trace: @mutable Trace, expected: u8, step: u8, answer: bool) -> bool {
+machine mark(trace: @mutable Trace, expected: u8, step: u8, answer: bool8) -> bool8 {
     let next: u8 = match trace.step == expected { true -> step, _ -> 9u8 };
     trace.step = next;
     answer

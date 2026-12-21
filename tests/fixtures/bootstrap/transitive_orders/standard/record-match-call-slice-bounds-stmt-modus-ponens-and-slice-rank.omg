@@ -65,7 +65,7 @@ machine collect_zero(defs: @[u64], out: @mutable [u64]) -> OutputCounts
 }
 
 machine visit_step(
-    executes: bool,
+    executes: bool8,
     out_src: @mutable [u64],
     src_cap: u64,
     src_len: u64,

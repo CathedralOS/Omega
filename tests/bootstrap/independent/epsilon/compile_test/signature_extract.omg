@@ -16,21 +16,21 @@ const KIND_MACHINE: u8 = 1u8;
 
 machine is_ident_start_byte(
     value: u8
-) -> bool
+) -> bool8
     reaches none {
     (value >= 65u8 && value <= 90u8) || (value >= 97u8 && value <= 122u8) || value == 95u8
 }
 
 machine is_word_byte(
     value: u8
-) -> bool
+) -> bool8
     reaches none {
     (value >= 65u8 && value <= 90u8) || (value >= 97u8 && value <= 122u8) || (value >= 48u8 && value <= 57u8) || value == 95u8
 }
 
 machine is_space_byte(
     value: u8
-) -> bool
+) -> bool8
     reaches none {
     value == 32u8 || value == 9u8 || value == 13u8 || value == 10u8
 }
@@ -178,7 +178,7 @@ machine has_duplicate_decl_name(
     decl_bytes: @[u8],
     record_offset: u64,
     candidate_name: @[u8]
-) -> bool
+) -> bool8
     requires record_offset <= decl_bytes.length
     terminates by decl_bytes.length - record_offset
     reaches none {
@@ -187,7 +187,7 @@ machine has_duplicate_decl_name(
         false -> {
             let name_start: u64 = |byte_buffer|::read_u32_le(decl_bytes, record_offset + 4u64) as u64;
             let name_end: u64 = |byte_buffer|::read_u32_le(decl_bytes, record_offset + 8u64) as u64;
-            let matched: bool = match name_start <= name_end && name_end <= library.length {
+            let matched: bool8 = match name_start <= name_end && name_end <= library.length {
                 false -> false,
                 true -> |byte_buffer|::bytes_equal(@library [name_start..name_end], candidate_name)
             };
@@ -221,12 +221,12 @@ machine check_duplicate_and_append(
     mutable updated_decls: |byte_buffer|::ByteBuffer = move decl_records;
     let decl_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@updated_decls.run);
     let decl_length: u64 = |byte_buffer|::min_u64(updated_decls.length, decl_raw.length);
-    let duplicate: bool = has_duplicate_decl_name(library, @decl_raw[0..decl_length], 0u64, candidate_name);
+    let duplicate: bool8 = has_duplicate_decl_name(library, @decl_raw[0..decl_length], 0u64, candidate_name);
     transition duplicate || owner_start > 4294967295u64 || owner_end > 4294967295u64 || method_start > 4294967295u64 || method_end > 4294967295u64
             || line_start > 4294967295u64 || library.length > 4294967295u64 {
         true -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move updated_decls },
         false -> {
-            let patch_ok: bool = patch_previous_body_end(@mutable updated_decls, line_start);
+            let patch_ok: bool8 = patch_previous_body_end(@mutable updated_decls, line_start);
             transition patch_ok {
                 false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move updated_decls },
                 true ->
@@ -251,7 +251,7 @@ machine check_duplicate_and_append(
     machine patch_previous_body_end(
         decl_mut: @mutable |byte_buffer|::ByteBuffer,
         body_end_value: u64
-    ) -> bool
+    ) -> bool8
         requires body_end_value <= 4294967295u64
         reaches none {
         transition decl_mut.length < RECORD_BYTES {
@@ -281,7 +281,7 @@ machine parse_decl_line_at(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let at_line_start: bool = match line_start == 0u64 {
+    let at_line_start: bool8 = match line_start == 0u64 {
         true -> true,
         false -> library [line_start - 1u64] == 10u8
     };
@@ -290,8 +290,8 @@ machine parse_decl_line_at(
         false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move decl_records },
         true -> {
             let tail: @[u8] = @library [line_start..library.length];
-            let is_data: bool = |byte_buffer|::bytes_starts_with(tail, "data ");
-            let is_machine: bool = |byte_buffer|::bytes_starts_with(tail, "machine ");
+            let is_data: bool8 = |byte_buffer|::bytes_starts_with(tail, "data ");
+            let is_machine: bool8 = |byte_buffer|::bytes_starts_with(tail, "machine ");
             transition is_data || is_machine {
                 false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move decl_records },
                 true -> {
@@ -315,7 +315,7 @@ machine parse_decl_line_at(
                                 false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move decl_records },
                                 true -> {
                                     let owner_end: u64 = scan_word_end(library, name_start);
-                                    let has_colons: bool = library.length >= 3u64 && owner_end <= library.length - 3u64 && library [owner_end] == 58u8
+                                    let has_colons: bool8 = library.length >= 3u64 && owner_end <= library.length - 3u64 && library [owner_end] == 58u8
                                         && library [owner_end + 1u64] == 58u8 && is_word_byte(library [owner_end + 2u64]);
                                     transition has_colons {
                                         true -> {
@@ -456,8 +456,8 @@ machine find_next_strip_start(
         true -> body.length,
         false -> {
             let byte_value: u8 = body[cursor];
-            let is_comment: bool = byte_value == 47u8 && cursor + 1u64 < body.length && body[cursor + 1u64] == 47u8;
-            let is_quote: bool = byte_value == 34u8 || byte_value == 39u8;
+            let is_comment: bool8 = byte_value == 47u8 && cursor + 1u64 < body.length && body[cursor + 1u64] == 47u8;
+            let is_quote: bool8 = byte_value == 34u8 || byte_value == 39u8;
             transition is_comment || is_quote {
                 true -> cursor,
                 false -> find_next_strip_start(body, cursor + 1u64)
@@ -549,7 +549,7 @@ machine queue_matching_decl(
                     let rec_owner_end: u64 = |byte_buffer|::read_u32_le(decl_slice, record_offset + 16u64) as u64;
                     let method_start: u64 = |byte_buffer|::read_u32_le(decl_slice, record_offset + 20u64) as u64;
                     let method_end: u64 = |byte_buffer|::read_u32_le(decl_slice, record_offset + 24u64) as u64;
-                    let matches: bool = match target_mode {
+                    let matches: bool8 = match target_mode {
                         0u8 -> name_start <= name_end && name_end <= library.length && |byte_buffer|::bytes_equal(@library [name_start..name_end], callee_name),
                         1u8 ->
                             has_method == 1u8 && rec_owner_start <= rec_owner_end && rec_owner_end <= library.length && method_start <= method_end
@@ -659,19 +659,19 @@ machine scan_calls_in_stripped_body(
         crashes? Abort {
         let callee_end: u64 = skip_spaces_backward(stripped_slice, paren_offset);
         let callee_start: u64 = scan_word_start_backward(stripped_slice, callee_end);
-        let valid_callee: bool = callee_start < callee_end && callee_end <= stripped_slice.length && is_ident_start_byte(stripped_slice[callee_start]);
+        let valid_callee: bool8 = callee_start < callee_end && callee_end <= stripped_slice.length && is_ident_start_byte(stripped_slice[callee_start]);
         transition valid_callee {
             false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move pending_queue },
             true -> {
                 let callee_name: @[u8] = @stripped_slice[callee_start..callee_end];
                 let before_callee: u64 = skip_spaces_backward(stripped_slice, callee_start);
-                let has_dot: bool = before_callee > 0u64 && stripped_slice[before_callee - 1u64] == 46u8;
+                let has_dot: bool8 = before_callee > 0u64 && stripped_slice[before_callee - 1u64] == 46u8;
                 transition has_dot {
                     false -> queue_matching_decl(library, decl_records, 0u64, 0u8, owner_name, callee_name, move pending_queue),
                     true -> {
                         let recv_end: u64 = skip_spaces_backward(stripped_slice, before_callee - 1u64);
                         let recv_start: u64 = scan_word_start_backward(stripped_slice, recv_end);
-                        let is_self_recv: bool = recv_start < recv_end && recv_end <= stripped_slice.length && is_ident_start_byte(stripped_slice[recv_start])
+                        let is_self_recv: bool8 = recv_start < recv_end && recv_end <= stripped_slice.length && is_ident_start_byte(stripped_slice[recv_start])
                             && |byte_buffer|::bytes_equal(@stripped_slice[recv_start..recv_end], "self");
                         let mode: u8 = match is_self_recv {
                             true -> 1u8,
@@ -727,7 +727,7 @@ machine run_signature_bfs(
     decl_records: @mutable |byte_buffer|::ByteBuffer,
     queue_cursor: u64,
     pending_queue: |byte_buffer|::ByteBuffer
-) -> bool
+) -> bool8
     terminates?
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -758,7 +758,7 @@ machine run_signature_bfs(
                         |byte_buffer|::read_u32_le(@d_raw[0..d_limit], record_offset + 32u64) as u64
                     ]
             };
-            let valid_bounds: bool = bounds[0] <= bounds[1] && bounds[1] <= library.length && bounds[2] <= bounds[3] && bounds[3] <= library.length;
+            let valid_bounds: bool8 = bounds[0] <= bounds[1] && bounds[1] <= library.length && bounds[2] <= bounds[3] && bounds[3] <= library.length;
             transition valid_bounds {
                 false -> {
                     |byte_buffer|::buffer_close(move pending_queue);

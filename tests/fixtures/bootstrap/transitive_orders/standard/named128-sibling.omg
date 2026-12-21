@@ -10,7 +10,7 @@ machine keep(value: i128) -> i128
     value
 }
 
-machine apply(base: i128, step: Step, add: bool) -> i128
+machine apply(base: i128, step: Step, add: bool8) -> i128
     requires base >= -LIMIT && base <= LIMIT {
     transition step.other >= -LIMIT && step.amount <= LIMIT {
         false -> 0i128,

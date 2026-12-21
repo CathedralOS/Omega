@@ -608,7 +608,7 @@ def deployments():
         b'let r_var: u64 = mod_var(1000042, 1000000); '
         b'let s: i32 = narrow_u64(r_var % 256); '
         b'let b: u8 = narrow_i32(42); '
-        b'let ok: bool = (q_big == 72057594037927935) && (r_big == 255) && '
+        b'let ok: bool8 = (q_big == 72057594037927935) && (r_big == 255) && '
         b'(q_hi == 1) && (r_hi == 9223372036854775807) && (q_var == 1) && (r_var == 42) && (s == 42) && (b == 42); '
         b'transition ok { true -> |two|::two(|one|::one()), _ -> |two|::two(0) } }'
     )
@@ -671,7 +671,7 @@ def deployments():
     ]
     exit_entry_ok = (
         b'use {omega}/language/core/process/process_exit.omg; '
-        b'machine finish(flag: bool) reaches |process_exit|::ProcessExit { '
+        b'machine finish(flag: bool8) reaches |process_exit|::ProcessExit { '
         b'match flag { true -> { |process_exit|::ProcessExit::exit_process(42); }, _ -> {} }; '
         b'|process_exit|::ProcessExit::exit_process(7); } '
         b'public machine entry_start() reaches |process_exit|::ProcessExit { finish(true); }'
@@ -692,7 +692,7 @@ def deployments():
 
     exit_entry_bad = (
         b'use {omega}/language/core/process/process_exit.omg; '
-        b'machine finish(flag: bool) reaches none { '
+        b'machine finish(flag: bool8) reaches none { '
         b'match flag { true -> { |process_exit|::ProcessExit::exit_process(42); }, _ -> {} }; } '
         b'public machine entry_start() reaches |process_exit|::ProcessExit { finish(true); }'
     )

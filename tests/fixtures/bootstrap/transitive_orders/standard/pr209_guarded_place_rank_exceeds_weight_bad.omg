@@ -1,6 +1,6 @@
 public data InsRes [copy] {
     len: u64;
-    ok: bool;
+    ok: bool8;
 }
 machine bump_visited(visited: @mutable [u64], vlen: u64) -> InsRes
     requires vlen <= visited.length

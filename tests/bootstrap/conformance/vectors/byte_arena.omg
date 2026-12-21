@@ -217,7 +217,7 @@ public machine buffer_push_slice(
         BufferGrowOutcome::Ok { buffer as mut_buffer } -> {
             mutable updated: ByteBuffer = move mut_buffer;
             let start_offset: u64 = updated.length;
-            mutable copied_ok: bool = false;
+            mutable copied_ok: bool8 = false;
             let target_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in Placement, u8>(@mutable updated.run);
             match start_offset <= target_slice.length && bytes.length <= target_slice.length - start_offset {
                 true -> {
@@ -477,7 +477,7 @@ public machine buffer_push_u64_decimal(
 public machine bytes_equal(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition left.length == right.length {
         false -> false,
@@ -488,7 +488,7 @@ public machine bytes_equal(
         left: @[u8],
         right: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && byte_index <= left.length
         terminates by left.length - byte_index
         reaches none {
@@ -549,7 +549,7 @@ public machine bytes_compare(
 public machine bytes_starts_with(
     haystack: @[u8],
     prefix: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition prefix.length <= haystack.length {
         false -> false,
@@ -727,7 +727,7 @@ public machine join_path(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    let win32_verbatim: bool = base.length >= 4u64 && base[0] == 92u8 && base[1] == 92u8 && (base[2] == 63u8 || base[2] == 46u8) && base[3] == 92u8;
+    let win32_verbatim: bool8 = base.length >= 4u64 && base[0] == 92u8 && base[1] == 92u8 && (base[2] == 63u8 || base[2] == 46u8) && base[3] == 92u8;
     let separator_byte: u8 = match win32_verbatim {
         true -> 92u8,
         false -> 47u8
@@ -741,7 +741,7 @@ public machine join_path(
                 BufferGrowOutcome::Failed { buffer as kept } -> BufferGrowOutcome::Failed { buffer: move kept },
                 BufferGrowOutcome::Ok { buffer as with_base } -> {
                     let last: u8 = base[base.length - 1u64];
-                    let needs_separator: bool = last != 47u8 && last != 92u8 && child.length > 0u64 && child[0] != 47u8 && child[0] != 92u8;
+                    let needs_separator: bool8 = last != 47u8 && last != 92u8 && child.length > 0u64 && child[0] != 47u8 && child[0] != 92u8;
                     match needs_separator {
                         true ->
                             match buffer_push_byte(move with_base, separator_byte) {

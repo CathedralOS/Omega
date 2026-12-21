@@ -1,5 +1,5 @@
 
-machine all_divisible(coeffs: @[i64], pos: u64, divisor: i64) -> bool
+machine all_divisible(coeffs: @[i64], pos: u64, divisor: i64) -> bool8
     requires pos <= coeffs.length
     requires divisor != 0i64 && divisor != -1i64
     terminates by coeffs.length - pos
@@ -13,7 +13,7 @@ machine all_divisible(coeffs: @[i64], pos: u64, divisor: i64) -> bool
             }
     }
 }
-machine check_poly(coeffs: @[i64], c: i64, divisor: i64) -> bool {
+machine check_poly(coeffs: @[i64], c: i64, divisor: i64) -> bool8 {
     match divisor == 0i64 || divisor == -1i64 {
         true -> false,
         false -> c % divisor == 0i64 && all_divisible(coeffs, 0u64, divisor)

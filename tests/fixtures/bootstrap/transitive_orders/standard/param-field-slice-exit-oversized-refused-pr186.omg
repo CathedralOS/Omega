@@ -8,7 +8,7 @@ data Table [copy] {
     count: u64;
 }
 
-machine inner_insert(st: @mutable St, buf: @mutable [u64], v: u64) -> bool
+machine inner_insert(st: @mutable St, buf: @mutable [u64], v: u64) -> bool8
     requires st.count <= buf.length
     ensures st.count <= buf.length
 {
@@ -22,12 +22,12 @@ machine inner_insert(st: @mutable St, buf: @mutable [u64], v: u64) -> bool
     }
 }
 
-machine table_insert(t: @mutable Table, v: u64) -> bool
+machine table_insert(t: @mutable Table, v: u64) -> bool8
     requires t.count <= 4u64
     ensures t.count <= 4u64
 {
     mutable st: St = St { pad: 0u64, count: t.count };
-    let ok: bool = inner_insert(@mutable st, @mutable t.buf[..], v);
+    let ok: bool8 = inner_insert(@mutable st, @mutable t.buf[..], v);
     t.count = st.count;
     ok
 }

@@ -1,1 +1,1 @@
-public const TAG: bool = true;
+public const TAG: bool8 = true;

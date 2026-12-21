@@ -527,7 +527,7 @@ machine OmegaParser::reserved_namespace(@mutable self, source: @[u8], start: i32
     }
     machine fixed() {
         transition (self.scan.span_equals(source, start, end, "self") == 1) ||
-            (self.scan.span_equals(source, start, end, "bool") == 1) ||
+            (self.scan.span_equals(source, start, end, "bool8") == 1) ||
             (self.scan.span_equals(source, start, end, "address") == 1) ||
             (self.scan.span_equals(source, start, end, "f32") == 1) ||
             (self.scan.span_equals(source, start, end, "f64") == 1) ||

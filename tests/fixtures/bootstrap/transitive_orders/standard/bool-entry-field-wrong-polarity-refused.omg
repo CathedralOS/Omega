@@ -1,4 +1,4 @@
-data Stream [copy] { finished: bool; }
+data Stream [copy] { finished: bool8; }
 machine need_done(s: @Stream) -> u8 requires s.finished { 1u8 }
 machine bad(s: @Stream) -> u8 { match s.finished { false -> need_done(s), true -> 0u8 } }
 machine main() -> u8 { 42u8 }

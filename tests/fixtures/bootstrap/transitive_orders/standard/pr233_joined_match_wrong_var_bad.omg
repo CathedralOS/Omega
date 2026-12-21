@@ -14,7 +14,7 @@ machine bad_wrong_var(
     other: u64
 ) -> u64 {
     let first: u64 = out.count;
-    let args_ok: bool = match other == 0u64 {
+    let args_ok: bool8 = match other == 0u64 {
         true -> {
             st.bytes = 0u64;
             true

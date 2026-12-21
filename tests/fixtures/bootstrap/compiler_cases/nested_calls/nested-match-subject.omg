@@ -1,4 +1,4 @@
-machine yes()->bool{true}
+machine yes()->bool8{true}
         machine main()->u8{
             match match yes() {true -> false, _ -> true} {
                 true -> 40, _ -> 42

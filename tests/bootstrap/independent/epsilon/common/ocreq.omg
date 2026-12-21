@@ -126,7 +126,7 @@ public machine buffer_push_owner(
 public machine compute_ocreq_commitment(
     subject: @[u8],
     digest_out: @mutable [u8; 32]
-) -> bool
+) -> bool8
     terminates?
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -162,7 +162,7 @@ public machine append_ocreq_packet_custom(
     subject: @[u8],
     product_tag: u32,
     target_profile: @[u8],
-    has_commitment_override: bool,
+    has_commitment_override: bool8,
     commitment_override: @[u8],
     output: |byte_buffer|::ByteBuffer
 ) -> |byte_buffer|::BufferGrowOutcome
@@ -174,7 +174,7 @@ public machine append_ocreq_packet_custom(
         false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         true -> {
             mutable commitment: [u8; 32];
-            let hash_ok: bool = match has_commitment_override {
+            let hash_ok: bool8 = match has_commitment_override {
                 true -> copy_commitment(@mutable commitment, commitment_override, 0u64),
                 false -> compute_ocreq_commitment(subject, @mutable commitment)
             };
@@ -195,7 +195,7 @@ public machine append_ocreq_packet_custom(
         destination: @mutable [u8; 32],
         source: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires source.length == 32u64
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index
@@ -265,7 +265,7 @@ public machine append_ocreq_packet_custom(
 public machine build_single_file_ocreq(
     source: @[u8],
     snapshot_path: @[u8],
-    has_custom_lineage_field: bool,
+    has_custom_lineage_field: bool8,
     custom_lineage_field: @[u8],
     output: |byte_buffer|::ByteBuffer
 ) -> |byte_buffer|::BufferGrowOutcome
@@ -344,7 +344,7 @@ public machine build_single_file_ocreq(
     }
 
     machine build_default_lineage(
-        has_custom_lineage_field: bool,
+        has_custom_lineage_field: bool8,
         custom_lineage_field: @[u8]
     ) -> |byte_buffer|::BufferGrowOutcome
         terminates?
@@ -359,7 +359,7 @@ public machine build_single_file_ocreq(
                     false -> {
                         mutable workspace_digest: [u8; 32];
                         |blake3_mod|::compute_blake3_256("OCREQ test workspace", @mutable workspace_digest);
-                        mutable payload_init_ok: bool = false;
+                        mutable payload_init_ok: bool8 = false;
                         match |byte_buffer|::buffer_open(64u64) {
                             |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move lin_init },
                             |byte_buffer|::BufferOpenOutcome::Ok { buffer as payload_init } ->
@@ -524,7 +524,7 @@ public machine blake3_package_key(
     package_name: @[u8],
     lineage_payload: @[u8],
     digest_out: @mutable [u8; 32]
-) -> bool
+) -> bool8
     terminates?
     reaches |vm|::OsPageMemory
     crashes? Trap

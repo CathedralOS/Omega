@@ -59,7 +59,7 @@ public machine contains_any_inductive(
     root: u32,
     base: u32,
     num_mutual: u32
-) -> bool {
+) -> bool8 {
     let end: u32 = match base <= 4294967295 - num_mutual {
         true -> base + num_mutual,
         _ -> 4294967295
@@ -77,7 +77,7 @@ public machine contains_any_inductive(
         base: u32,
         end: u32,
         rem_unseen: u32
-    ) -> bool
+    ) -> bool8
         requires sp <= 128, rem_unseen <= |tm|::MAX_TERMS
         terminates by 129 * rem_unseen + sp
     {
@@ -210,7 +210,7 @@ machine levels_match_identity(
     ta: @|tm|::TermArena,
     head: u32,
     arity: u32
-) -> bool {
+) -> bool8 {
     transition head < |tm|::MAX_TERMS && arity <= 8 {
         true -> chk(la, ta, head, arity),
         _ -> false
@@ -220,7 +220,7 @@ machine levels_match_identity(
         ta: @|tm|::TermArena,
         head: u32,
         arity: u32
-    ) -> bool
+    ) -> bool8
         requires head < |tm|::MAX_TERMS, arity <= 8
     {
         let start: u32 = ta.c1[head];
@@ -236,7 +236,7 @@ machine levels_match_identity(
         start: u32,
         i: u32,
         n: u32
-    ) -> bool
+    ) -> bool8
         requires n <= 8, i <= 8
         terminates by 8 - i
     {
@@ -256,7 +256,7 @@ machine levels_match_identity(
         start: u32,
         i: u32,
         n: u32
-    ) -> bool
+    ) -> bool8
         requires n <= 8, i < 8, start < |tm|::MAX_CONST_LEVELS
     {
         let pos: u32 = start + i;
@@ -272,7 +272,7 @@ machine levels_match_identity(
         i: u32,
         n: u32,
         pos: u32
-    ) -> bool
+    ) -> bool8
         requires n <= 8, i < 8, pos < |tm|::MAX_CONST_LEVELS
     {
         let actual: u16 = ta.const_levels[pos];
@@ -384,7 +384,7 @@ machine check_inductive_head(
         out_idx: @mutable [u32; 8],
         m: u32
     ) -> IndHeadRes {
-        let lmatch: bool = levels_match_identity(la, ta, head, level_arity);
+        let lmatch: bool8 = levels_match_identity(la, ta, head, level_arity);
         transition lmatch && m < 4 && (expected_target == 255 || expected_target == m) {
             true -> chk_argc(la, ta, sa, rs, ws, ibs, args, argc, base, dap, budget, werr, out_idx, m),
             _ -> IndHeadRes { matched_m: 0, num_indices: 0, err: werr }
@@ -1636,7 +1636,7 @@ machine check_formers(
     {
         let ind_pos: u32 = pos + m;
         let d: |tm|::Declaration = decls[ind_pos as u64];
-        let kind_ok: bool = d.kind == |tm|::DECL_INDUCTIVE && (d.k_a as u32) == nm && (d.k_b as u32) == m && (d.k_c as u32) == np && (d.k_d as u32) == nc
+        let kind_ok: bool8 = d.kind == |tm|::DECL_INDUCTIVE && (d.k_a as u32) == nm && (d.k_b as u32) == m && (d.k_c as u32) == np && (d.k_d as u32) == nc
             && d.body == 0 && (d.level_arity as u32) == larity;
         transition kind_ok {
             true -> typecheck_ind(la, ta, sa, rs, ws, ts, inf, ibs, decls, pos, nm, np, nc, larity, m, ind_pos, d.ty, budget),
@@ -1920,14 +1920,14 @@ machine check_formers(
             budget: @mutable |lvl|::Budget,
             exp_p: u32,
             slvl: u16,
-            sstrict: bool
+            sstrict: bool8
         ) -> IndCheckRes
             requires nm <= 4, np <= 8, nc <= 8, pos < 64, m < nm, bcount < np
         {
             let st: u32 = |tm|::term_sort(la, ta, slvl, sstrict);
             let cr: |typ|::BoolRes = |typ|::convertible(la, ta, sa, rs, ws, ts, inf, dom, exp_p, st, budget);
             let _cre: u8 = cr.err;
-            let _crv: bool = cr.value;
+            let _crv: bool8 = cr.value;
             transition _cre == |lvl|::ERR_OK && _crv {
                 true -> next_p(la, ta, sa, rs, ws, ts, inf, ibs, decls, pos, nm, np, nc, larity, m, ind_pos, cod, bcount, budget, exp_p),
                 _ ->
@@ -2273,7 +2273,7 @@ machine check_ctors(
         let cpos: u32 = pos + nm + c;
         let d: |tm|::Declaration = decls[cpos as u64];
         let ind_u: u32 = d.k_a as u32;
-        let ok_hdr: bool = d.kind == |tm|::DECL_CONSTRUCTOR && (d.k_b as u32) == c && d.body == 0 && (d.level_arity as u32) == larity;
+        let ok_hdr: bool8 = d.kind == |tm|::DECL_CONSTRUCTOR && (d.k_b as u32) == c && d.body == 0 && (d.level_arity as u32) == larity;
         transition ok_hdr && ind_u >= pos {
             true -> chk_tm(la, ta, sa, rs, ws, ts, inf, ibs, decls, pos, nm, np, nc, larity, c, cpos, ind_u, d.ty, budget),
             _ -> IndCheckRes {
@@ -2530,14 +2530,14 @@ machine check_ctors(
         budget: @mutable |lvl|::Budget,
         exp_p: u32,
         slvl: u16,
-        sstrict: bool
+        sstrict: bool8
     ) -> |sub|::TermRes
         requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, c < nc, target_m < nm, p < np
     {
         let st: u32 = |tm|::term_sort(la, ta, slvl, sstrict);
         let cr: |typ|::BoolRes = |typ|::convertible(la, ta, sa, rs, ws, ts, inf, dom, exp_p, st, budget);
         let _cre: u8 = cr.err;
-        let _crv: bool = cr.value;
+        let _crv: bool8 = cr.value;
         transition _cre == |lvl|::ERR_OK && _crv {
             true -> cpp_next(la, ta, sa, rs, ws, ts, inf, ibs, pos, nm, np, nc, c, target_m, cod, p, budget, exp_p),
             _ ->
@@ -3000,7 +3000,7 @@ machine check_ctors(
     ) -> u8
         requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, c < nc, target_m < nm, rfi < 16, rlen <= 16
     {
-        let ok_b: bool = fidx <= 32 && rlen <= 32;
+        let ok_b: bool8 = fidx <= 32 && rlen <= 32;
         match ok_b {
             true -> check_and_store_rf(la, ta, sa, rs, ws, ibs, pos, larity, c, budget, tlvl, fidx, rfi, fh, rlen),
             _ -> |lvl|::ERR_ARENA_OVERFLOW
@@ -3191,7 +3191,7 @@ machine check_and_store_rf(
     ) -> u8
         requires c < 8, rfi < 16, rec_m < 4
     {
-        let lv_ok: bool = |lvl|::level_leq(la, ibs.ind_levels[rec_m], tlvl);
+        let lv_ok: bool8 = |lvl|::level_leq(la, ibs.ind_levels[rec_m], tlvl);
         transition lv_ok {
             true -> do_store(ibs, c, rfi, rec_m, ni, iargs),
             _ -> |lvl|::ERR_INDUCTIVE_UNIVERSE_VIOLATION
@@ -3346,7 +3346,7 @@ machine check_recs(
     {
         let rpos: u32 = pos + nm + nc + m;
         let d: |tm|::Declaration = decls[rpos as u64];
-        let ok: bool = d.kind == |tm|::DECL_RECURSOR && (d.k_a as u32) == pos + m && d.body == 0 && larity <= 7 && (d.level_arity as u32) == larity + 1;
+        let ok: bool8 = d.kind == |tm|::DECL_RECURSOR && (d.k_a as u32) == pos + m && d.body == 0 && larity <= 7 && (d.level_arity as u32) == larity + 1;
         transition ok {
             true -> cmp_rec_ty(la, ta, rs, ibs, decls, pos, nm, nc, larity, m, rpos, d.ty),
             _ -> IndCheckRes {

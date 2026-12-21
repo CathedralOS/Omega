@@ -1,1 +1,1 @@
-data Result<'a> { value: bool<'a>; }
+data Result<'a> { value: bool8<'a>; }

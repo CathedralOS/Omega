@@ -15,7 +15,7 @@ machine submit_encoded(
     ready: @|wire|::PacketEncoder,
     store: |run|::CaseStore,
     case_name: @[u8],
-    is_exit: bool,
+    is_exit: bool8,
     code: i32
 ) -> |run|::StoreAddOutcome
     reaches |vm|::OsPageMemory
@@ -36,7 +36,7 @@ machine finish_encoded(
     encoded: |wire|::EncodeOutcome,
     store: |run|::CaseStore,
     case_name: @[u8],
-    is_exit: bool,
+    is_exit: bool8,
     code: i32
 ) -> |run|::StoreAndEncoderOutcome
     reaches |vm|::OsPageMemory
@@ -124,7 +124,7 @@ machine encode_two_units(
     case_name: @[u8],
     u0: @[u8],
     u1: @[u8],
-    is_exit: bool,
+    is_exit: bool8,
     code: i32
 ) -> |run|::StoreAndEncoderOutcome
     reaches |vm|::OsPageMemory
@@ -161,7 +161,7 @@ machine encode_two_const_units(
     case_name: @[u8],
     u0_prefix: @[u8],
     u1_prefix: @[u8],
-    is_exit: bool,
+    is_exit: bool8,
     code: i32
 ) -> |run|::StoreAndEncoderOutcome
     reaches |vm|::OsPageMemory
@@ -233,7 +233,7 @@ machine encode_two_const_units(
         store: |run|::CaseStore,
         encoder: |wire|::PacketEncoder,
         case_name: @[u8],
-        is_exit: bool,
+        is_exit: bool8,
         code: i32
     ) -> |run|::StoreAndEncoderOutcome
         reaches |vm|::OsPageMemory
@@ -452,7 +452,7 @@ machine add_service_later_data(
     case_name: @[u8],
     target_decl: @[u8],
     stale_decl: @[u8],
-    is_exit: bool,
+    is_exit: bool8,
     code: i32
 ) -> |run|::StoreAndEncoderOutcome
     reaches |vm|::OsPageMemory
@@ -533,7 +533,7 @@ machine add_service_later_data(
         store: |run|::CaseStore,
         encoder: |wire|::PacketEncoder,
         case_name: @[u8],
-        is_exit: bool,
+        is_exit: bool8,
         code: i32
     ) -> |run|::StoreAndEncoderOutcome
         reaches |vm|::OsPageMemory
@@ -599,7 +599,7 @@ machine add_deferred_dep(
     case_name: @[u8],
     consts_src: @[u8],
     nested_src: @[u8],
-    is_exit: bool,
+    is_exit: bool8,
     code: i32
 ) -> |run|::StoreAndEncoderOutcome
     reaches |vm|::OsPageMemory
@@ -651,7 +651,7 @@ machine add_deferred_dep(
         store: |run|::CaseStore,
         encoder: |wire|::PacketEncoder,
         case_name: @[u8],
-        is_exit: bool,
+        is_exit: bool8,
         code: i32
     ) -> |run|::StoreAndEncoderOutcome
         reaches |vm|::OsPageMemory
@@ -710,9 +710,9 @@ machine add_preflight_utf8_parts(
     case_name: @[u8],
     part_a: @[u8],
     bad_byte: u8,
-    has_bad: bool,
+    has_bad: bool8,
     part_b: @[u8],
-    is_exit: bool,
+    is_exit: bool8,
     code: i32
 ) -> |run|::StoreAndEncoderOutcome
     reaches |vm|::OsPageMemory
@@ -787,7 +787,7 @@ machine add_preflight_utf8_parts(
         encoder: |wire|::PacketEncoder,
         case_name: @[u8],
         part_b: @[u8],
-        is_exit: bool,
+        is_exit: bool8,
         code: i32
     ) -> |run|::StoreAndEncoderOutcome
         reaches |vm|::OsPageMemory
@@ -814,7 +814,7 @@ machine add_preflight_utf8_parts(
         store: |run|::CaseStore,
         encoder: |wire|::PacketEncoder,
         case_name: @[u8],
-        is_exit: bool,
+        is_exit: bool8,
         code: i32
     ) -> |run|::StoreAndEncoderOutcome
         reaches |vm|::OsPageMemory

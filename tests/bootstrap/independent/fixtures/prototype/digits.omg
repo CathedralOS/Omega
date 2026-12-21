@@ -1,26 +1,26 @@
-machine lexer_digit_in_base(byte: u32 in Trapping, base: NumericBase) -> bool {
+machine lexer_digit_in_base(byte: u32 in Trapping, base: NumericBase) -> bool8 {
     transition base {
         NumericBase::Binary -> binary(byte),
         NumericBase::Octal -> octal(byte),
         NumericBase::Decimal -> decimal(byte),
         NumericBase::Hexadecimal -> hex(byte)
     }
-    machine binary(byte: u32 in Trapping) -> bool { transition byte >= 48 && byte <= 49 { true -> true, _ -> false } }
-    machine octal(byte: u32 in Trapping) -> bool { transition byte >= 48 && byte <= 55 { true -> true, _ -> false } }
-    machine decimal(byte: u32 in Trapping) -> bool { transition byte >= 48 && byte <= 57 { true -> true, _ -> false } }
-    machine hex(byte: u32 in Trapping) -> bool {
+    machine binary(byte: u32 in Trapping) -> bool8 { transition byte >= 48 && byte <= 49 { true -> true, _ -> false } }
+    machine octal(byte: u32 in Trapping) -> bool8 { transition byte >= 48 && byte <= 55 { true -> true, _ -> false } }
+    machine decimal(byte: u32 in Trapping) -> bool8 { transition byte >= 48 && byte <= 57 { true -> true, _ -> false } }
+    machine hex(byte: u32 in Trapping) -> bool8 {
         transition byte >= 48 && byte <= 57 {
             true -> true,
             _ -> hex_alpha(byte)
         }
     }
-    machine hex_alpha(byte: u32 in Trapping) -> bool {
+    machine hex_alpha(byte: u32 in Trapping) -> bool8 {
         transition byte >= 65 && byte <= 70 {
             true -> true,
             _ -> hex_lower(byte)
         }
     }
-    machine hex_lower(byte: u32 in Trapping) -> bool { transition byte >= 97 && byte <= 102 { true -> true, _ -> false } }
+    machine hex_lower(byte: u32 in Trapping) -> bool8 { transition byte >= 97 && byte <= 102 { true -> true, _ -> false } }
 }
 
 machine lexer_digit_value(byte: u32 in Trapping) -> u64 in Wrapping {

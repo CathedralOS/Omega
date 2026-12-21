@@ -1,1 +1,1 @@
-public const N: bool = true;
+public const N: bool8 = true;

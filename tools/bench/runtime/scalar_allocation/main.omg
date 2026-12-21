@@ -84,7 +84,7 @@ machine seed(
         transition index < 32u64 {
             false -> {},
             true -> {
-                let edge: bool = index == 15u64 || index == 31u64;
+                let edge: bool8 = index == 15u64 || index == 31u64;
                 let destination: u64 = match {
                     edge -> 32u64,
                     index < 15u64 -> index + 2u64,
@@ -120,7 +120,7 @@ machine seed(
 machine valid_output(
     output: @|bound|::BoundFramedMachineProgram,
     index: u64
-) -> bool
+) -> bool8
     requires index <= 32u64
     terminates by 32u64 - index {
     transition index < 32u64 {

@@ -64,7 +64,7 @@ public machine console_write_millis(
 machine verify_theory_tsv(
     defs: @[u8],
     tsv_bytes: @[u8]
-) -> bool
+) -> bool8
     reaches |proc_auth|::StandardError {
     let line0_end: u64 = find_eol(tsv_bytes, 0);
     transition |gate_mod|::slices_equal(tsv_bytes[0..line0_end], "bytes\tsha256") {
@@ -97,17 +97,17 @@ machine verify_theory_tsv(
     machine check_row(
         defs: @[u8],
         row: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches |proc_auth|::StandardError {
         let tab: u64 = find_tab_byte(row, 0);
         transition tab < row.length {
             false -> false,
             true -> {
                 mutable want_bytes: u64 = 0;
-                let parsed_ok: bool = |gate_mod|::parse_u64_decimal(row[0..tab], @mutable want_bytes);
+                let parsed_ok: bool8 = |gate_mod|::parse_u64_decimal(row[0..tab], @mutable want_bytes);
                 let want_sha: @[u8] = row[(tab + 1)..row.length];
                 mutable got_sha: [u8; 64];
-                let hashed_ok: bool = |gate_mod|::sha256_hex(defs, @mutable got_sha);
+                let hashed_ok: bool8 = |gate_mod|::sha256_hex(defs, @mutable got_sha);
                 transition parsed_ok && hashed_ok && defs.length == want_bytes && |gate_mod|::slices_equal(@got_sha[..], want_sha) {
                     true -> true,
                     false -> {
@@ -197,7 +197,7 @@ public machine prepare_and_emit_dynamic(
     prepared_dir: @[u8],
     gate_dir: @[u8],
     checking_dir: @[u8],
-    run_producer_checks: bool
+    run_producer_checks: bool8
 ) -> PreparedGateDynamic
     blocks?
     terminates?
@@ -237,7 +237,7 @@ public machine prepare_and_emit_dynamic(
         eval_buffer: |stack_mod|::DynamicBuffer,
         prod_buffer: |stack_mod|::DynamicBuffer,
         chk_buffer: |stack_mod|::DynamicBuffer,
-        run_producer_checks: bool
+        run_producer_checks: bool8
     ) -> PreparedGateDynamic
         blocks?
         terminates?
@@ -318,7 +318,7 @@ public machine prepare_and_emit_dynamic(
         live_g_tsv: @|stack_mod|::DynamicBuffer,
         live_c_tsv: @|stack_mod|::DynamicBuffer,
         live_t_tsv: @|stack_mod|::DynamicBuffer,
-        run_producer_checks: bool
+        run_producer_checks: bool8
     ) -> |stack_mod|::DynamicBufferOutcome
         blocks?
         terminates?
@@ -355,15 +355,15 @@ public machine prepare_and_emit_dynamic(
         g_tsv: @[u8],
         c_tsv: @[u8],
         t_tsv: @[u8],
-        run_producer_checks: bool
+        run_producer_checks: bool8
     ) -> |stack_mod|::DynamicBufferOutcome
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
-        let ok_chk_tsv: bool = |gate_mod|::verify_single_source_tsv("Beta encoding theory checker", chk_slice, c_tsv);
-        let ok_ptsv: bool = ok_chk_tsv && |gate_mod|::verify_single_source_tsv("Beta encoding theory producer", prod_slice, g_tsv);
+        let ok_chk_tsv: bool8 = |gate_mod|::verify_single_source_tsv("Beta encoding theory checker", chk_slice, c_tsv);
+        let ok_ptsv: bool8 = ok_chk_tsv && |gate_mod|::verify_single_source_tsv("Beta encoding theory producer", prod_slice, g_tsv);
         transition ok_ptsv {
             false -> |stack_mod|::DynamicBufferOutcome::Failed,
             true -> {
@@ -404,10 +404,10 @@ public machine prepare_and_emit_dynamic(
         eval_path: @[u8],
         prod_slice: @[u8],
         t_tsv: @[u8],
-        run_producer_checks: bool,
+        run_producer_checks: bool8,
         elapsed_millis: u64,
         definitions_buffer: @|stack_mod|::DynamicBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -419,8 +419,8 @@ public machine prepare_and_emit_dynamic(
             true -> {
                 let valid_defs: @[u8] = defs_slice[0..definitions_buffer.length];
                 mutable emit_sha: [u8; 64];
-                let ok_sha: bool = |gate_mod|::sha256_hex(valid_defs, @mutable emit_sha);
-                let ok_id: bool = ok_sha && |gate_mod|::slices_equal(@emit_sha[..], |identity|::fixed_package_sha256()) && verify_theory_tsv(valid_defs, t_tsv);
+                let ok_sha: bool8 = |gate_mod|::sha256_hex(valid_defs, @mutable emit_sha);
+                let ok_id: bool8 = ok_sha && |gate_mod|::slices_equal(@emit_sha[..], |identity|::fixed_package_sha256()) && verify_theory_tsv(valid_defs, t_tsv);
                 transition ok_id {
                     false -> false,
                     true -> {
@@ -445,20 +445,20 @@ public machine prepare_and_emit_dynamic(
         eval_path: @[u8],
         prod_slice: @[u8],
         defs_slice: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
         let empty_req: [u8; 0] = [];
-        let ok_rep: bool = match blocks? |gate_mod|::invoke_evaluator_framed_dynamic(eval_path, prod_slice, @empty_req[..], 600u64) {
+        let ok_rep: bool8 = match blocks? |gate_mod|::invoke_evaluator_framed_dynamic(eval_path, prod_slice, @empty_req[..], 600u64) {
             |gate_mod|::EvaluatorDynamicResult::Failed -> false,
             |gate_mod|::EvaluatorDynamicResult::Completed { ok, timed_out, exited, exit_code, stdout_buffer, stderr_buffer, elapsed_millis as _ } -> {
                 mutable live_out: |stack_mod|::DynamicBuffer = move stdout_buffer;
                 mutable live_err: |stack_mod|::DynamicBuffer = move stderr_buffer;
                 let out_slice: @[u8] = |run_mod|::Run::as_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@live_out.arena.storage);
-                let matched: bool = ok && !timed_out && exited && exit_code == 0 && live_err.length == 0 && live_out.length == defs_slice.length
+                let matched: bool8 = ok && !timed_out && exited && exit_code == 0 && live_err.length == 0 && live_out.length == defs_slice.length
                     && live_out.length <= out_slice.length && |gate_mod|::slices_equal(out_slice[0..live_out.length], defs_slice);
                 |stack_mod|::release_dynamic_buffer(move live_err);
                 |stack_mod|::release_dynamic_buffer(move live_out);
@@ -474,8 +474,8 @@ public machine prepare_and_emit_dynamic(
                 let nul_req: [u8; 1] = [0u8];
                 let space_req: [u8; 1] = [32u8];
                 let prefix_req: [u8; 4] = [71u8, 84u8, 72u8, 49u8];
-                let ok0: bool = blocks? check_producer_refusal(eval_path, prod_slice, "nul", @nul_req[..]);
-                let ok1: bool = ok0 && blocks? check_producer_refusal(eval_path, prod_slice, "space", @space_req[..]);
+                let ok0: bool8 = blocks? check_producer_refusal(eval_path, prod_slice, "nul", @nul_req[..]);
+                let ok1: bool8 = ok0 && blocks? check_producer_refusal(eval_path, prod_slice, "space", @space_req[..]);
                 ok1 && blocks? check_producer_refusal(eval_path, prod_slice, "theory_prefix", @prefix_req[..])
             }
         }
@@ -486,7 +486,7 @@ public machine prepare_and_emit_dynamic(
         prod_slice: @[u8],
         name: @[u8],
         request: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -502,7 +502,7 @@ public machine prepare_and_emit_dynamic(
             |gate_mod|::EvaluatorDynamicResult::Completed { ok, timed_out, exited, exit_code, stdout_buffer, stderr_buffer, elapsed_millis } -> {
                 mutable live_out: |stack_mod|::DynamicBuffer = move stdout_buffer;
                 mutable live_err: |stack_mod|::DynamicBuffer = move stderr_buffer;
-                let ok_refusal: bool = ok && !timed_out && exited && exit_code == 1 && live_out.length == 0 && live_err.length == 0;
+                let ok_refusal: bool8 = ok && !timed_out && exited && exit_code == 1 && live_out.length == 0 && live_err.length == 0;
                 |stack_mod|::release_dynamic_buffer(move live_err);
                 |stack_mod|::release_dynamic_buffer(move live_out);
                 transition ok_refusal {
@@ -582,7 +582,7 @@ public machine run_gate_vectors(
         transition |stack_mod|::allocate_tertiary_byte_arena(4194304u64) {
             |stack_mod|::TertiaryByteArenaOutcome::Failed -> 1,
             |stack_mod|::TertiaryByteArenaOutcome::Ok { arena } -> {
-                let ok: bool = blocks? case_loop(0, eval_path, checker, defs, move arena);
+                let ok: bool8 = blocks? case_loop(0, eval_path, checker, defs, move arena);
                 match ok {
                     false -> 1,
                     true -> {
@@ -600,7 +600,7 @@ public machine run_gate_vectors(
         checker: @[u8],
         defs: @[u8],
         request_arena: |stack_mod|::TertiaryByteArena
-    ) -> bool
+    ) -> bool8
         requires index <= |fix_mod|::TOTAL_CASES
         blocks?
         terminates?
@@ -657,7 +657,7 @@ public machine run_gate_vectors(
                                 false
                             },
                             true -> {
-                                let ok: bool = blocks? verify_case_from_arena(
+                                let ok: bool8 = blocks? verify_case_from_arena(
                                     name,
                                     eval_path,
                                     checker,
@@ -686,7 +686,7 @@ public machine run_gate_vectors(
             request_arena: @|stack_mod|::TertiaryByteArena,
             request_length: u64,
             exp_slice: @[u8]
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             crashes? Trap

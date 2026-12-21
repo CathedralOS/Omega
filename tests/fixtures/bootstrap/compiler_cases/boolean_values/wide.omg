@@ -1,1 +1,1 @@
-machine main() -> u8 { let n: u32 = 1; let flag: bool = n; 42 }
+machine main() -> u8 { let n: u32 = 1; let flag: bool8 = n; 42 }

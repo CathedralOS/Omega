@@ -1,10 +1,10 @@
 
-data State { use_slots: bool; active_slots: u64; }
+data State { use_slots: bool8; active_slots: u64; }
 machine place_slot(slots: @mutable [u32], active: u64) -> u8
     requires active > 0u64 && active <= slots.length
 { 42u8 }
 machine insert(state: @mutable State, slots: @mutable [u32]) -> u8 {
-    let need_rehash: bool = !state.use_slots || state.active_slots > slots.length;
+    let need_rehash: bool8 = !state.use_slots || state.active_slots > slots.length;
     match need_rehash {
         false -> {
             let active: u64 = state.active_slots;

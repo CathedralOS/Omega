@@ -6,4 +6,4 @@ machine main() -> u8 {
     cell.value
 }
 
-machine get() -> bool { true }
+machine get() -> bool8 { true }

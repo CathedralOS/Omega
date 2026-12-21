@@ -1,4 +1,4 @@
-machine helper(x: u64) -> bool { x == 0u64 }
+machine helper(x: u64) -> bool8 { x == 0u64 }
 machine bad(st: @mutable [u64; 64], top: u64) -> u64 requires top <= 64u64 {
     match helper(top) || top + 3u64 <= 64u64 {
         true -> { st[top + 1u64] = 1u64; st[top + 1u64] },

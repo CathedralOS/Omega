@@ -23,7 +23,7 @@ machine write_rel_file(
     base_dir: @[u8],
     rel_path: @[u8],
     contents: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -40,7 +40,7 @@ machine write_rel_file(
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as full_path } -> {
                     let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@full_path.run);
                     let limit: u64 = |bytes_mod|::min_u64(full_path.length, raw.length);
-                    let wrote: bool = blocks? |bytes_mod|::write_file_exact(@raw[0..limit], contents);
+                    let wrote: bool8 = blocks? |bytes_mod|::write_file_exact(@raw[0..limit], contents);
                     |bytes_mod|::buffer_close(move full_path);
                     wrote
                 }
@@ -79,7 +79,7 @@ machine read_rel_file(
 
 machine call_create_dir_all(
     path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
     transition |byte_obs|::no_nul(path) {
@@ -95,7 +95,7 @@ machine call_create_dir_all(
 machine ensure_rel_dir(
     base_dir: @[u8],
     rel_path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
@@ -112,7 +112,7 @@ machine ensure_rel_dir(
                     let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@full_path.run);
                     let limit: u64 = |bytes_mod|::min_u64(full_path.length, raw.length);
                     let slice: @[u8] = @raw[0..limit];
-                    let created: bool = blocks? call_create_dir_all(slice);
+                    let created: bool8 = blocks? call_create_dir_all(slice);
                     |bytes_mod|::buffer_close(move full_path);
                     created
                 }
@@ -196,7 +196,7 @@ machine copy_library_file(
     repo_root: @[u8],
     scratch_root: @[u8],
     rel_inside_library: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -230,7 +230,7 @@ machine copy_library_file(
                                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as data_buf } -> {
                                     let d_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@data_buf.run);
                                     let d_limit: u64 = |bytes_mod|::min_u64(data_buf.length, d_raw.length);
-                                    let wrote: bool = blocks? write_rel_file(scratch_root, rel_slice, @d_raw[0..d_limit]);
+                                    let wrote: bool8 = blocks? write_rel_file(scratch_root, rel_slice, @d_raw[0..d_limit]);
                                     |bytes_mod|::buffer_close(move data_buf);
                                     |bytes_mod|::buffer_close(move rel_buf);
                                     wrote
@@ -272,7 +272,7 @@ machine cleanup_installed_scratch(
 machine setup_installed_scratch(
     repo_root: @[u8],
     scratch_root: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -523,7 +523,7 @@ machine compute_core_snapshot_id(
     core_process_exit_native: @[u8],
     core_never: @[u8],
     digest_out: @mutable [u8; 32]
-) -> bool
+) -> bool8
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
@@ -574,7 +574,7 @@ machine compute_core_snapshot_id(
                                                                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready } -> {
                                                                     let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@ready.run);
                                                                     let limit: u64 = |bytes_mod|::min_u64(ready.length, raw.length);
-                                                                    let ok: bool = |bytes_mod|::compute_sha256_raw(@raw[0..limit], digest_out);
+                                                                    let ok: bool8 = |bytes_mod|::compute_sha256_raw(@raw[0..limit], digest_out);
                                                                     |bytes_mod|::buffer_close(move ready);
                                                                     ok
                                                                 }
@@ -598,7 +598,7 @@ machine compute_installed_library_id(
     sys_clock: @[u8],
     sys_process_exit: @[u8],
     digest_out: @mutable [u8; 32]
-) -> bool
+) -> bool8
     terminates?
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -751,7 +751,7 @@ machine compute_system_tree_id(
     sys_clock: @[u8],
     sys_process_exit: @[u8],
     digest_out: @mutable [u8; 32]
-) -> bool
+) -> bool8
     terminates?
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -820,7 +820,7 @@ machine compute_system_tree_id(
 machine compute_content_hash(
     tree_digest: @[u8; 32],
     content_out: @mutable [u8; 32]
-) -> bool
+) -> bool8
     terminates?
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -1083,7 +1083,7 @@ machine build_capture_request(
                             mutable app_id: [u8; 32];
                             let raw_aid: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@app_id_src.run);
                             let limit_aid: u64 = |bytes_mod|::min_u64(app_id_src.length, raw_aid.length);
-                            let app_id_ok: bool = |bytes_mod|::compute_sha256_raw(@raw_aid[0..limit_aid], @mutable app_id);
+                            let app_id_ok: bool8 = |bytes_mod|::compute_sha256_raw(@raw_aid[0..limit_aid], @mutable app_id);
                             |bytes_mod|::buffer_close(move app_id_src);
                             transition app_id_ok {
                                 false -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move request_out },
@@ -1142,7 +1142,7 @@ machine build_capture_request(
                                             transition |ocreq_mod|::blake3_package_key("app", @app_lineage[..], @mutable app_key) {
                                                 false -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move request_out },
                                                 true -> {
-                                                    let app_first: bool = |ocreq_mod|::compare_digest_32(@app_key[..], @sys_key[..]) <= 0i32;
+                                                    let app_first: bool8 = |ocreq_mod|::compare_digest_32(@app_key[..], @sys_key[..]) <= 0i32;
                                                     assemble_subject_and_request(
                                                         program_source,
                                                         app_build,
@@ -1194,7 +1194,7 @@ machine build_capture_request(
         app_id: @[u8; 32],
         app_lineage: @[u8],
         sys_row: @[u8],
-        app_first: bool,
+        app_first: bool8,
         request_out: |bytes_mod|::ByteBuffer
     ) -> |bytes_mod|::BufferGrowOutcome
         terminates?
@@ -1414,7 +1414,7 @@ public machine run_installed_controls(
                     let sc_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@scratch_buf.run);
                     let sc_limit: u64 = |bytes_mod|::min_u64(scratch_buf.length, sc_raw.length);
                     let scratch_root: @[u8] = @sc_raw[0..sc_limit];
-                    let setup_ok: bool = blocks? setup_installed_scratch(repo_root, scratch_root);
+                    let setup_ok: bool8 = blocks? setup_installed_scratch(repo_root, scratch_root);
                     transition setup_ok {
                         false -> {
                             blocks? cleanup_installed_scratch(scratch_root);
@@ -2316,7 +2316,7 @@ machine run_single_installed_round(
     sys_clock: @[u8],
     label: @[u8],
     program_source: @[u8],
-    has_expected_exit: bool,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     reports_json: |bytes_mod|::ByteBuffer,
     case_counter: @mutable u64
@@ -2440,7 +2440,7 @@ machine run_single_installed_round(
         sys_key: @[u8; 32],
         label: @[u8],
         program_source: @[u8],
-        has_expected_exit: bool,
+        has_expected_exit: bool8,
         expected_guest_exit: u32,
         reports_json: |bytes_mod|::ByteBuffer,
         case_counter: @mutable u64
@@ -2499,7 +2499,7 @@ machine run_single_installed_round(
         catalog_bytes: @[u8],
         label: @[u8],
         program_source: @[u8],
-        has_expected_exit: bool,
+        has_expected_exit: bool8,
         expected_guest_exit: u32,
         reports_json: |bytes_mod|::ByteBuffer,
         case_counter: @mutable u64
@@ -2563,7 +2563,7 @@ machine run_one_captured_case(
     sys_key: @[u8; 32],
     label: @[u8],
     program_source: @[u8],
-    has_expected_exit: bool,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     reports_json: |bytes_mod|::ByteBuffer,
@@ -2617,7 +2617,7 @@ machine run_one_captured_case(
         image: @[u8],
         request_bytes: @[u8],
         label: @[u8],
-        has_expected_exit: bool,
+        has_expected_exit: bool8,
         expected_guest_exit: u32,
         host_kind: u8,
         reports_json: |bytes_mod|::ByteBuffer,

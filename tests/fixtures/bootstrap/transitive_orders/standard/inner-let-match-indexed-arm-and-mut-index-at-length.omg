@@ -2,7 +2,7 @@
 data Pair [copy] { a: u64; b: u64; }
 data Work { cur: [u32; 4]; vals: [u8; 256]; len: u64; }
 
-machine pick_pair(flag: bool, x: u64) -> Pair
+machine pick_pair(flag: bool8, x: u64) -> Pair
     terminates?
 {
     let out: Pair = match flag {

@@ -1,5 +1,5 @@
 
-machine is_dense(a: @[u64]) -> bool { false }
+machine is_dense(a: @[u64]) -> bool8 { false }
 
 machine build_sparse(a: @[u64], ord: @mutable [u64]) -> u64
     requires a.length <= ord.length {

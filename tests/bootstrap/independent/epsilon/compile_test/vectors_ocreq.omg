@@ -37,7 +37,7 @@ machine read_i32_le(
 
 machine check_exit_42_header(
     reply: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     let expected: [u8; 5] = [0u8, 42u8, 0u8, 0u8, 0u8];
     reply.length >= 5u64 && |byte_buffer|::bytes_starts_with(reply, @expected[..])
@@ -46,9 +46,9 @@ machine check_exit_42_header(
 machine check_request_reply(
     request_exe: @[u8],
     payload: @[u8],
-    expect_complete: bool,
+    expect_complete: bool8,
     expected_failure: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -66,7 +66,7 @@ machine check_request_reply(
         true -> {
             let field_complete: i32 = read_i32_le(reply, 29u64);
             let field_offset: i32 = read_i32_le(reply, 33u64);
-            let ok: bool = match expect_complete {
+            let ok: bool8 = match expect_complete {
                 true -> field_complete == 1i32 && field_offset == -1i32,
                 false -> expected_failure <= 2147483647u64 && field_complete == 0i32 && field_offset == (expected_failure as i32)
             };
@@ -153,9 +153,9 @@ machine fill_range_32(
 machine wrap_subject_and_check_request(
     request_exe: @[u8],
     subject: @[u8],
-    expect_complete: bool,
+    expect_complete: bool8,
     expected_failure: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -173,7 +173,7 @@ machine wrap_subject_and_check_request(
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as pkt_buf } -> {
                     let pkt_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@pkt_buf.run);
                     let pkt_count: u64 = |byte_buffer|::min_u64(pkt_buf.length, pkt_raw.length);
-                    let ok: bool = blocks? check_request_reply(request_exe, @pkt_raw[0..pkt_count], expect_complete, expected_failure);
+                    let ok: bool8 = blocks? check_request_reply(request_exe, @pkt_raw[0..pkt_count], expect_complete, expected_failure);
                     |byte_buffer|::buffer_close(move pkt_buf);
                     ok
                 }
@@ -286,7 +286,7 @@ machine append_edge_row(
 
 machine verify_lineage_cases(
     request_exe: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -302,11 +302,11 @@ machine verify_lineage_cases(
     machine check_single_lineage_payload(
         request_exe: @[u8],
         payload: @[u8],
-        is_retired: bool,
+        is_retired: bool8,
         retired_kind: u32,
-        expect_complete: bool,
+        expect_complete: bool8,
         expected_failure: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -322,7 +322,7 @@ machine verify_lineage_cases(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as framed_buf } -> {
-                        let ok: bool = blocks? build_and_check_ocreq_with_lineage(request_exe, @framed_buf, expect_complete, expected_failure);
+                        let ok: bool8 = blocks? build_and_check_ocreq_with_lineage(request_exe, @framed_buf, expect_complete, expected_failure);
                         |byte_buffer|::buffer_close(move framed_buf);
                         ok
                     }
@@ -333,9 +333,9 @@ machine verify_lineage_cases(
         machine build_and_check_ocreq_with_lineage(
             request_exe: @[u8],
             framed_buf: @|byte_buffer|::ByteBuffer,
-            expect_complete: bool,
+            expect_complete: bool8,
             expected_failure: u64
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -354,7 +354,7 @@ machine verify_lineage_cases(
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as req_buf } -> {
                             let req_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@req_buf.run);
                             let req_count: u64 = |byte_buffer|::min_u64(req_buf.length, req_raw.length);
-                            let ok: bool = blocks? check_request_reply(request_exe, @req_raw[0..req_count], expect_complete, expected_failure);
+                            let ok: bool8 = blocks? check_request_reply(request_exe, @req_raw[0..req_count], expect_complete, expected_failure);
                             |byte_buffer|::buffer_close(move req_buf);
                             ok
                         }
@@ -364,7 +364,7 @@ machine verify_lineage_cases(
     }
 
     machine build_framed_lineage(
-        is_retired: bool,
+        is_retired: bool8,
         retired_kind: u32,
         payload: @[u8],
         lin_init: |byte_buffer|::ByteBuffer
@@ -385,9 +385,9 @@ machine verify_lineage_cases(
     machine build_git_payload(
         digest: @[u8; 32],
         case_index: u64,
-        out_expect_complete: @mutable bool,
+        out_expect_complete: @mutable bool8,
         out_rel_bad: @mutable u64,
-        out_retired: @mutable bool,
+        out_retired: @mutable bool8,
         out_retired_kind: @mutable u32,
         payload_buffer: |byte_buffer|::ByteBuffer
     ) -> |byte_buffer|::BufferGrowOutcome
@@ -654,7 +654,7 @@ machine verify_lineage_cases(
         digest: @[u8; 32],
         payload_at: u64,
         case_index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -666,9 +666,9 @@ machine verify_lineage_cases(
                 match |byte_buffer|::buffer_open(128u64) {
                     |byte_buffer|::BufferOpenOutcome::Failed -> false,
                     |byte_buffer|::BufferOpenOutcome::Ok { buffer as p_init } -> {
-                        mutable expect_complete: bool = false;
+                        mutable expect_complete: bool8 = false;
                         mutable rel_bad: u64 = 0u64;
-                        mutable is_retired: bool = false;
+                        mutable is_retired: bool8 = false;
                         mutable retired_kind: u32 = 0u32;
                         match build_git_payload(
                                 digest,
@@ -686,7 +686,7 @@ machine verify_lineage_cases(
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as pay_buf } -> {
                                 let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@pay_buf.run);
                                 let p_count: u64 = |byte_buffer|::min_u64(pay_buf.length, p_raw.length);
-                                let ok: bool = blocks? check_single_lineage_payload(
+                                let ok: bool8 = blocks? check_single_lineage_payload(
                                     request_exe,
                                     @p_raw[0..p_count],
                                     is_retired,
@@ -709,7 +709,7 @@ machine verify_lineage_cases(
 
 machine verify_provenance_and_collisions(
     request_exe: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -718,12 +718,12 @@ machine verify_provenance_and_collisions(
     let main_body: @[u8] = "machine main() -> u8 { 42 }";
     let local_body: @[u8] = "malformed";
 
-    let single_anon_ok: bool = blocks? check_single_anon_cases(request_exe, main_body, local_body, 0u64);
-    let bad_path_ok: bool = match single_anon_ok {
+    let single_anon_ok: bool8 = blocks? check_single_anon_cases(request_exe, main_body, local_body, 0u64);
+    let bad_path_ok: bool8 = match single_anon_ok {
         false -> false,
         true -> blocks? check_bad_path_cases(request_exe, 0u64)
     };
-    let graph_ok: bool = match bad_path_ok {
+    let graph_ok: bool8 = match bad_path_ok {
         false -> false,
         true -> blocks? check_graph_provenance_cases(request_exe, main_body)
     };
@@ -735,9 +735,9 @@ machine verify_provenance_and_collisions(
     machine finish_subject_and_check(
         request_exe: @[u8],
         subject_buf: |byte_buffer|::ByteBuffer,
-        expect_complete: bool,
+        expect_complete: bool8,
         expected_failure: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -745,7 +745,7 @@ machine verify_provenance_and_collisions(
         crashes? Abort {
         let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@subject_buf.run);
         let s_count: u64 = |byte_buffer|::min_u64(subject_buf.length, s_raw.length);
-        let ok: bool = blocks? wrap_subject_and_check_request(request_exe, @s_raw[0..s_count], expect_complete, expected_failure);
+        let ok: bool8 = blocks? wrap_subject_and_check_request(request_exe, @s_raw[0..s_count], expect_complete, expected_failure);
         |byte_buffer|::buffer_close(move subject_buf);
         ok
     }
@@ -754,7 +754,7 @@ machine verify_provenance_and_collisions(
         main_body: @[u8],
         local_body: @[u8],
         case_index: u64,
-        out_expect_complete: @mutable bool,
+        out_expect_complete: @mutable bool8,
         out_failure: @mutable u64,
         payload_buffer: |byte_buffer|::ByteBuffer
     ) -> |byte_buffer|::BufferGrowOutcome
@@ -1019,7 +1019,7 @@ machine verify_provenance_and_collisions(
         main_body: @[u8],
         local_body: @[u8],
         case_index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1031,7 +1031,7 @@ machine verify_provenance_and_collisions(
                 match |byte_buffer|::buffer_open(512u64) {
                     |byte_buffer|::BufferOpenOutcome::Failed -> false,
                     |byte_buffer|::BufferOpenOutcome::Ok { buffer as s_init } -> {
-                        mutable expect_complete: bool = false;
+                        mutable expect_complete: bool8 = false;
                         mutable expected_failure: u64 = 0u64;
                         match build_single_anon_case(main_body, local_body, case_index, @mutable expect_complete, @mutable expected_failure, move s_init) {
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
@@ -1039,7 +1039,7 @@ machine verify_provenance_and_collisions(
                                 false
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as sub_buf } -> {
-                                let ok: bool = blocks? finish_subject_and_check(request_exe, move sub_buf, expect_complete, expected_failure);
+                                let ok: bool8 = blocks? finish_subject_and_check(request_exe, move sub_buf, expect_complete, expected_failure);
                                 transition ok {
                                     false -> false,
                                     true -> blocks? check_single_anon_cases(request_exe, main_body, local_body, case_index + 1u64)
@@ -1054,7 +1054,7 @@ machine verify_provenance_and_collisions(
     machine check_bad_path_cases(
         request_exe: @[u8],
         case_index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1072,7 +1072,7 @@ machine verify_provenance_and_collisions(
                                 false
                             },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as sub_buf } -> {
-                                let ok: bool = blocks? finish_subject_and_check(request_exe, move sub_buf, false, 108u64);
+                                let ok: bool8 = blocks? finish_subject_and_check(request_exe, move sub_buf, false, 108u64);
                                 transition ok {
                                     false -> false,
                                     true -> blocks? check_bad_path_cases(request_exe, case_index + 1u64)
@@ -1204,7 +1204,7 @@ machine verify_provenance_and_collisions(
     machine check_graph_provenance_cases(
         request_exe: @[u8],
         main_body: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1250,7 +1250,7 @@ machine verify_provenance_and_collisions(
             start: u64,
             edge_a_len: u64,
             case_index: u64,
-            out_expect_complete: @mutable bool,
+            out_expect_complete: @mutable bool8,
             out_failure: @mutable u64,
             payload_buffer: |byte_buffer|::ByteBuffer
         ) -> |byte_buffer|::BufferGrowOutcome
@@ -1327,8 +1327,8 @@ machine verify_provenance_and_collisions(
             edge_count: u32,
             mode_a: u32,
             target_a: u32,
-            flag_bool: bool,
-            flag_second: bool
+            flag_bool: bool8,
+            flag_second: bool8
         ) -> |byte_buffer|::BufferGrowOutcome
             reaches |vm|::OsPageMemory
             crashes? Trap
@@ -1353,8 +1353,8 @@ machine verify_provenance_and_collisions(
             edge_count: u32,
             mode_a: u32,
             target_a: u32,
-            flag_bool: bool,
-            flag_second: bool
+            flag_bool: bool8,
+            flag_second: bool8
         ) -> |byte_buffer|::BufferGrowOutcome
             reaches |vm|::OsPageMemory
             crashes? Trap
@@ -1394,7 +1394,7 @@ machine verify_provenance_and_collisions(
         }
 
         machine append_first_two_edge(
-            use_b: bool,
+            use_b: bool8,
             payload_buffer: |byte_buffer|::ByteBuffer
         ) -> |byte_buffer|::BufferGrowOutcome
             reaches |vm|::OsPageMemory
@@ -1407,7 +1407,7 @@ machine verify_provenance_and_collisions(
         }
 
         machine append_second_two_edge(
-            use_b: bool,
+            use_b: bool8,
             payload_buffer: |byte_buffer|::ByteBuffer
         ) -> |byte_buffer|::BufferGrowOutcome
             reaches |vm|::OsPageMemory
@@ -1438,13 +1438,13 @@ machine verify_provenance_and_collisions(
             second_rev: @[u8],
             main_body: @[u8],
             edge_count: u32,
-            has_edges: bool,
-            unused_flag: bool
+            has_edges: bool8,
+            unused_flag: bool8
         ) -> |byte_buffer|::BufferGrowOutcome
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            let _: bool = unused_flag;
+            let _: bool8 = unused_flag;
             match |byte_buffer|::buffer_push_u32_le(move buffer, 3u32) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as s0 } ->
@@ -1496,7 +1496,7 @@ machine verify_provenance_and_collisions(
             start: u64,
             edge_a_len: u64,
             case_index: u64
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1508,7 +1508,7 @@ machine verify_provenance_and_collisions(
                     match |byte_buffer|::buffer_open(1024u64) {
                         |byte_buffer|::BufferOpenOutcome::Failed -> false,
                         |byte_buffer|::BufferOpenOutcome::Ok { buffer as s_init } -> {
-                            mutable expect_complete: bool = false;
+                            mutable expect_complete: bool8 = false;
                             mutable expected_failure: u64 = 0u64;
                             match build_graph_case(
                                     main_body,
@@ -1525,7 +1525,7 @@ machine verify_provenance_and_collisions(
                                     false
                                 },
                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as sub_buf } -> {
-                                    let ok: bool = blocks? finish_subject_and_check(request_exe, move sub_buf, expect_complete, expected_failure);
+                                    let ok: bool8 = blocks? finish_subject_and_check(request_exe, move sub_buf, expect_complete, expected_failure);
                                     transition ok {
                                         false -> false,
                                         true -> blocks? step_graph(request_exe, main_body, lib_len, start, edge_a_len, case_index + 1u64)
@@ -1540,13 +1540,13 @@ machine verify_provenance_and_collisions(
 
     machine check_owner_collisions(
         request_exe: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let ok_first: bool = blocks? run_collision_case(request_exe, "acca", true, 0u64);
+        let ok_first: bool8 = blocks? run_collision_case(request_exe, "acca", true, 0u64);
         transition ok_first {
             false -> false,
             true -> blocks? run_collision_case(request_exe, "aaaa", false, 0u64)
@@ -1555,9 +1555,9 @@ machine verify_provenance_and_collisions(
         machine run_collision_case(
             request_exe: @[u8],
             last_name: @[u8],
-            expect_complete: bool,
+            expect_complete: bool8,
             unused_off: u64
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1589,7 +1589,7 @@ machine verify_provenance_and_collisions(
                                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as lin_buf } -> {
                                             let lin_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@lin_buf.run);
                                             let lin_count: u64 = |byte_buffer|::min_u64(lin_buf.length, lin_raw.length);
-                                            let ok: bool = blocks? build_collision_with_lineage(request_exe, @lin_raw[0..lin_count], last_name, expect_complete);
+                                            let ok: bool8 = blocks? build_collision_with_lineage(request_exe, @lin_raw[0..lin_count], last_name, expect_complete);
                                             |byte_buffer|::buffer_close(move lin_buf);
                                             ok
                                         }
@@ -1604,8 +1604,8 @@ machine verify_provenance_and_collisions(
             request_exe: @[u8],
             lineage_payload: @[u8],
             last_name: @[u8],
-            expect_complete: bool
-        ) -> bool
+            expect_complete: bool8
+        ) -> bool8
             blocks?
             terminates?
             reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1713,7 +1713,7 @@ machine verify_provenance_and_collisions(
 
 machine verify_phase3_lineage_vectors(
     lineage_exe: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1726,13 +1726,13 @@ machine verify_phase3_lineage_vectors(
     machine run_and_check_phase3(
         lineage_exe: @[u8],
         subject: @[u8],
-        use_zero_commitment: bool,
+        use_zero_commitment: bool8,
         expected_structure_fail: u64,
         expected_phase3_fail: u64,
-        has_phase3_fail: bool,
-        has_expected_key: bool,
+        has_phase3_fail: bool8,
+        has_expected_key: bool8,
         expected_key: @[u8; 32]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1768,12 +1768,12 @@ machine verify_phase3_lineage_vectors(
                                 let p3_fail_field: i32 = read_i32_le(reply, 17u64);
                                 let out_code_field: i32 = read_i32_le(reply, 21u64);
                                 let out_coord_field: i32 = read_i32_le(reply, 25u64);
-                                let struct_match: bool = match expected_structure_fail == 0u64 {
+                                let struct_match: bool8 = match expected_structure_fail == 0u64 {
                                     true -> struct_ok_field == 1i32 && struct_fail_field == -1i32,
                                     false ->
                                         expected_structure_fail <= 2147483647u64 && struct_ok_field == 0i32 && struct_fail_field == (expected_structure_fail as i32)
                                 };
-                                let p3_match: bool = match !has_phase3_fail {
+                                let p3_match: bool8 = match !has_phase3_fail {
                                     true ->
                                         p3_ok_field == 1i32 && p3_fail_field == -1i32 && out_code_field == -1i32 && out_coord_field == 0i32 && (!has_expected_key
                                             || |byte_buffer|::bytes_equal(@reply[29u64..61u64], @expected_key[..])),
@@ -1781,7 +1781,7 @@ machine verify_phase3_lineage_vectors(
                                         expected_phase3_fail <= 2147483647u64 && p3_ok_field == 0i32 && p3_fail_field == (expected_phase3_fail as i32)
                                             && out_code_field == 1i32 && out_coord_field == (expected_phase3_fail as i32)
                                 };
-                                let ok: bool = struct_match && p3_match;
+                                let ok: bool8 = struct_match && p3_match;
                                 |process_mod|::release_process_result(move proc_res);
                                 ok
                             }
@@ -1953,7 +1953,7 @@ machine verify_phase3_lineage_vectors(
         lineage_exe: @[u8],
         digest: @[u8; 32],
         step_index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1963,7 +1963,7 @@ machine verify_phase3_lineage_vectors(
         transition step_index >= 28u64 {
             true -> true,
             false -> {
-                let step_ok: bool = match step_index < 8u64 {
+                let step_ok: bool8 = match step_index < 8u64 {
                     true -> blocks? check_origin_case(lineage_exe, digest, step_index),
                     false ->
                         match step_index < 17u64 {
@@ -1983,7 +1983,7 @@ machine verify_phase3_lineage_vectors(
         lineage_exe: @[u8],
         digest: @[u8; 32],
         origin_index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -2001,7 +2001,7 @@ machine verify_phase3_lineage_vectors(
                         let l_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@lin_buf.run);
                         let l_count: u64 = |byte_buffer|::min_u64(lin_buf.length, l_raw.length);
                         mutable expected_key: [u8; 32];
-                        let key_ok: bool = |ocreq_mod|::blake3_package_key("program", @l_raw[0..l_count], @mutable expected_key);
+                        let key_ok: bool8 = |ocreq_mod|::blake3_package_key("program", @l_raw[0..l_count], @mutable expected_key);
                         transition key_ok {
                             false -> {
                                 |byte_buffer|::buffer_close(move lin_buf);
@@ -2023,7 +2023,7 @@ machine verify_phase3_lineage_vectors(
                                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as sub_buf } -> {
                                                 let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@sub_buf.run);
                                                 let s_count: u64 = |byte_buffer|::min_u64(sub_buf.length, s_raw.length);
-                                                let res_ok: bool = blocks? run_and_check_phase3(
+                                                let res_ok: bool8 = blocks? run_and_check_phase3(
                                                     lineage_exe,
                                                     @s_raw[0..s_count],
                                                     false,
@@ -2049,7 +2049,7 @@ machine verify_phase3_lineage_vectors(
         lineage_exe: @[u8],
         digest: @[u8; 32],
         step_index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -2078,7 +2078,7 @@ machine verify_phase3_lineage_vectors(
                                         false
                                     },
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as ssh_buf } -> {
-                                        let ok: bool = blocks? run_multi_step_loaded(lineage_exe, step_index, @gh_buf, @ssh_buf);
+                                        let ok: bool8 = blocks? run_multi_step_loaded(lineage_exe, step_index, @gh_buf, @ssh_buf);
                                         |byte_buffer|::buffer_close(move ssh_buf);
                                         |byte_buffer|::buffer_close(move gh_buf);
                                         ok
@@ -2094,7 +2094,7 @@ machine verify_phase3_lineage_vectors(
             step_index: u64,
             gh_buf: @|byte_buffer|::ByteBuffer,
             ssh_buf: @|byte_buffer|::ByteBuffer
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -2108,7 +2108,7 @@ machine verify_phase3_lineage_vectors(
             let ssh_lin: @[u8] = @ssh_raw[0..ssh_count];
             mutable gh_key: [u8; 32];
             mutable ssh_key: [u8; 32];
-            let keys_ok: bool = |ocreq_mod|::blake3_package_key("program", gh_lin, @mutable gh_key) && |ocreq_mod|::blake3_package_key(
+            let keys_ok: bool8 = |ocreq_mod|::blake3_package_key("program", gh_lin, @mutable gh_key) && |ocreq_mod|::blake3_package_key(
                 "program",
                 ssh_lin,
                 @mutable ssh_key
@@ -2132,7 +2132,7 @@ machine verify_phase3_lineage_vectors(
             gh_key: @[u8; 32],
             ssh_key: @[u8; 32],
             sub_init: |byte_buffer|::ByteBuffer
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -2140,9 +2140,9 @@ machine verify_phase3_lineage_vectors(
             crashes? Abort {
             mutable struct_fail: u64 = 0u64;
             mutable p3_fail: u64 = 0u64;
-            mutable has_p3_fail: bool = false;
-            mutable zero_commit: bool = false;
-            mutable use_ssh_key: bool = false;
+            mutable has_p3_fail: bool8 = false;
+            mutable zero_commit: bool8 = false;
+            mutable use_ssh_key: bool8 = false;
             let built: |byte_buffer|::BufferGrowOutcome = build_multi_subject(
                 step_index,
                 gh_lin,
@@ -2164,7 +2164,7 @@ machine verify_phase3_lineage_vectors(
                     let s_count: u64 = |byte_buffer|::min_u64(sub_buf.length, s_raw.length);
                     transition use_ssh_key {
                         true -> {
-                            let ok: bool = blocks? run_and_check_phase3(
+                            let ok: bool8 = blocks? run_and_check_phase3(
                                 lineage_exe,
                                 @s_raw[0..s_count],
                                 zero_commit,
@@ -2178,7 +2178,7 @@ machine verify_phase3_lineage_vectors(
                             ok
                         },
                         false -> {
-                            let ok: bool = blocks? run_and_check_phase3(
+                            let ok: bool8 = blocks? run_and_check_phase3(
                                 lineage_exe,
                                 @s_raw[0..s_count],
                                 zero_commit,
@@ -2202,9 +2202,9 @@ machine verify_phase3_lineage_vectors(
             ssh_lin: @[u8],
             out_struct_fail: @mutable u64,
             out_p3_fail: @mutable u64,
-            out_has_p3_fail: @mutable bool,
-            out_zero_commit: @mutable bool,
-            out_use_ssh_key: @mutable bool,
+            out_has_p3_fail: @mutable bool8,
+            out_zero_commit: @mutable bool8,
+            out_use_ssh_key: @mutable bool8,
             payload_buffer: |byte_buffer|::ByteBuffer
         ) -> |byte_buffer|::BufferGrowOutcome
             reaches |vm|::OsPageMemory
@@ -2295,7 +2295,7 @@ machine verify_phase3_lineage_vectors(
             payload_buffer: |byte_buffer|::ByteBuffer,
             ssh_lin: @[u8],
             gh_lin: @[u8],
-            connected: bool,
+            connected: bool8,
             edge_alias: @[u8],
             edge_target: u32,
             out_row2_offset: @mutable u64
@@ -2419,7 +2419,7 @@ machine verify_phase3_lineage_vectors(
         lineage_exe: @[u8],
         digest: @[u8; 32],
         step_index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -2430,7 +2430,7 @@ machine verify_phase3_lineage_vectors(
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as p_init } -> {
                 mutable rel_bad: u64 = 0u64;
-                mutable bad_name: bool = false;
+                mutable bad_name: bool8 = false;
                 match build_bad_canonical_payload(digest, step_index, @mutable rel_bad, @mutable bad_name, move p_init) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |byte_buffer|::buffer_close(move kept);
@@ -2441,12 +2441,12 @@ machine verify_phase3_lineage_vectors(
                         let l_count: u64 = |byte_buffer|::min_u64(lin_buf.length, l_raw.length);
                         transition bad_name {
                             true -> {
-                                let ok: bool = blocks? check_pkg_with_name(lineage_exe, "Program", @l_raw[0..l_count], 20u64 + 72u64 + 4u64);
+                                let ok: bool8 = blocks? check_pkg_with_name(lineage_exe, "Program", @l_raw[0..l_count], 20u64 + 72u64 + 4u64);
                                 |byte_buffer|::buffer_close(move lin_buf);
                                 ok
                             },
                             false -> {
-                                let ok: bool = blocks? check_pkg_with_name(lineage_exe, "program", @l_raw[0..l_count], payload_at +| rel_bad);
+                                let ok: bool8 = blocks? check_pkg_with_name(lineage_exe, "program", @l_raw[0..l_count], payload_at +| rel_bad);
                                 |byte_buffer|::buffer_close(move lin_buf);
                                 ok
                             }
@@ -2461,7 +2461,7 @@ machine verify_phase3_lineage_vectors(
             pkg_name: @[u8],
             lineage_payload: @[u8],
             expected_fail: u64
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -2480,7 +2480,7 @@ machine verify_phase3_lineage_vectors(
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as sub_buf } -> {
                             let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@sub_buf.run);
                             let s_count: u64 = |byte_buffer|::min_u64(sub_buf.length, s_raw.length);
-                            let ok: bool = blocks? run_and_check_phase3(lineage_exe, @s_raw[0..s_count], false, 0u64, expected_fail, true, false, @dummy_key);
+                            let ok: bool8 = blocks? run_and_check_phase3(lineage_exe, @s_raw[0..s_count], false, 0u64, expected_fail, true, false, @dummy_key);
                             |byte_buffer|::buffer_close(move sub_buf);
                             ok
                         }
@@ -2492,7 +2492,7 @@ machine verify_phase3_lineage_vectors(
             digest: @[u8; 32],
             step_index: u64,
             out_rel_bad: @mutable u64,
-            out_bad_name: @mutable bool,
+            out_bad_name: @mutable bool8,
             payload_buffer: |byte_buffer|::ByteBuffer
         ) -> |byte_buffer|::BufferGrowOutcome
             reaches |vm|::OsPageMemory
@@ -2665,14 +2665,14 @@ machine verify_phase3_lineage_vectors(
 public machine verify_ocreq_request_and_phase3(
     request_exe: @[u8],
     lineage_exe: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
-    let lineage_ok: bool = blocks? verify_lineage_cases(request_exe);
-    let prov_ok: bool = match lineage_ok {
+    let lineage_ok: bool8 = blocks? verify_lineage_cases(request_exe);
+    let prov_ok: bool8 = match lineage_ok {
         false -> false,
         true -> blocks? verify_provenance_and_collisions(request_exe)
     };

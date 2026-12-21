@@ -1,6 +1,6 @@
-data Cell { visited: bool; }
+data Cell { visited: bool8; }
 
-machine mark(cell: @mutable Cell) -> bool {
+machine mark(cell: @mutable Cell) -> bool8 {
     cell.visited = true;
     true
 }

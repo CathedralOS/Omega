@@ -1,5 +1,5 @@
-trait Pick { machine choose(label: u8, enabled: bool) -> u8 terminates?; }
-machine pick(code: u8, yes: bool) -> u8 satisfies Pick::choose {
+trait Pick { machine choose(label: u8, enabled: bool8) -> u8 terminates?; }
+machine pick(code: u8, yes: bool8) -> u8 satisfies Pick::choose {
     transition yes { true -> code, _ -> 1 }
 }
 machine main() -> u8 terminates? { pick(42, true) }

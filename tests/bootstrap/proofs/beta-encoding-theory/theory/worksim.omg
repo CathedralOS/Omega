@@ -19,7 +19,7 @@ const SIM_SMEMO_CAP: u64 = 4096;
 const SIM_STACK_CAP: u64 = 65536;
 
 data SimLayout [copy] {
-    overflow: bool;
+    overflow: bool8;
     term_count: u64;
     term_words_used: u64;
     proof_count: u64;
@@ -77,7 +77,7 @@ machine sim_get2(
     buffer: @[u8],
     base: u64,
     offset: u64,
-    overflow: @mutable bool
+    overflow: @mutable bool8
 ) -> u32 {
     transition base <= 268435455u64 && offset <= 268435455u64 {
         false -> {
@@ -109,7 +109,7 @@ machine sim_get3(
     base: u64,
     offset: u64,
     extra: u64,
-    overflow: @mutable bool
+    overflow: @mutable bool8
 ) -> u32 {
     transition base <= 134217727u64 && offset <= 134217727u64 && extra <= 134217727u64 {
         false -> {
@@ -141,7 +141,7 @@ machine sim_set2(
     base: u64,
     offset: u64,
     word_value: u32,
-    overflow: @mutable bool
+    overflow: @mutable bool8
 ) {
     transition base <= 268435455u64 && offset <= 268435455u64 {
         false -> {
@@ -171,7 +171,7 @@ machine sim_set3(
     offset: u64,
     extra: u64,
     word_value: u32,
-    overflow: @mutable bool
+    overflow: @mutable bool8
 ) {
     transition base <= 134217727u64 && offset <= 134217727u64 && extra <= 134217727u64 {
         false -> {
@@ -198,7 +198,7 @@ machine sim_set3(
 machine sim_safe_u32_le(
     buffer: @[u8],
     offset: u64,
-    read_ok: @mutable bool
+    read_ok: @mutable bool8
 ) -> u32 {
     transition buffer.length >= 4 && offset <= buffer.length - 4 {
         true -> |wire_mod|::read_u32_le(buffer, offset),
@@ -213,7 +213,7 @@ public machine simulate_request_work(
     catalog: @|encoding|::TheoryCatalog,
     request: @[u8],
     out_work: @mutable u64
-) -> bool
+) -> bool8
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
@@ -224,7 +224,7 @@ public machine simulate_request_work(
             mutable sim_arena: |stack_mod|::ByteArena = move arena;
             let simulator_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable sim_arena.storage);
             mutable sim: SimLayout = layout_init;
-            let ok: bool = run_sim(catalog, request, simulator_buffer, @mutable sim, out_work);
+            let ok: bool8 = run_sim(catalog, request, simulator_buffer, @mutable sim, out_work);
             |stack_mod|::release_byte_arena(move sim_arena);
             ok
         }
@@ -236,7 +236,7 @@ public machine simulate_request_work(
         simulator_buffer: @mutable [u8],
         sim: @mutable SimLayout,
         out_work: @mutable u64
-    ) -> bool {
+    ) -> bool8 {
         transition request.length >= 24 {
             false -> false,
             true -> {
@@ -249,10 +249,10 @@ public machine simulate_request_work(
                     true -> {
                         let prop_off: u64 = 24 + theory_length;
                         let cert_off: u64 = prop_off + prop_len;
-                        mutable read_ok: bool = true;
+                        mutable read_ok: bool8 = true;
                         let owner_count: u64 = sim_safe_u32_le(request, prop_off + 4, @mutable read_ok) as u64;
                         mutable prop_cursor: u64 = prop_off + 8;
-                        let ok_own: bool = match read_ok {
+                        let ok_own: bool8 = match read_ok {
                             true -> parse_terms(request, prop_off + prop_len, owner_count, 0, @mutable prop_cursor, simulator_buffer, sim),
                             false -> false
                         };
@@ -265,7 +265,7 @@ public machine simulate_request_work(
                                 let owner_right: u32 = sim_safe_u32_le(request, prop_cursor_now + 4, @mutable read_ok);
                                 let wit_count: u64 = sim_safe_u32_le(request, cert_off + 4, @mutable read_ok) as u64;
                                 mutable cert_cursor: u64 = cert_off + 8;
-                                let ok_wit: bool = match read_ok {
+                                let ok_wit: bool8 = match read_ok {
                                     true -> parse_terms(request, cert_off + cert_len, wit_count, 0, @mutable cert_cursor, simulator_buffer, sim),
                                     false -> false
                                 };
@@ -276,7 +276,7 @@ public machine simulate_request_work(
                                     true -> {
                                         let proof_total: u64 = sim_safe_u32_le(request, cert_cursor_now, @mutable read_ok) as u64;
                                         cert_cursor = cert_cursor_now + 4;
-                                        let ok_proofs: bool = match read_ok {
+                                        let ok_proofs: bool8 = match read_ok {
                                             true -> parse_proofs(request, cert_off + cert_len, proof_total, 0, @mutable cert_cursor, simulator_buffer, sim),
                                             false -> false
                                         };
@@ -302,7 +302,7 @@ public machine simulate_request_work(
         cursor: @mutable u64,
         simulator_buffer: @mutable [u8],
         sim: @mutable SimLayout
-    ) -> bool
+    ) -> bool8
         requires index <= count
         terminates by count - index {
         transition index < count {
@@ -346,7 +346,7 @@ public machine simulate_request_work(
         cursor: @mutable u64,
         simulator_buffer: @mutable [u8],
         sim: @mutable SimLayout
-    ) -> bool
+    ) -> bool8
         requires index <= count
         terminates by count - index {
         transition index < count {
@@ -390,14 +390,14 @@ public machine simulate_request_work(
         dest_off: u64,
         count: u64,
         index: u64,
-        overflow: @mutable bool
+        overflow: @mutable bool8
     )
         requires index <= count && count <= 64 && src_byte <= 268435456
         terminates by count - index {
         transition index < count {
             false -> {},
             true -> {
-                mutable word_ok: bool = true;
+                mutable word_ok: bool8 = true;
                 let word_entry: u32 = sim_safe_u32_le(req, src_byte + (index * 4), @mutable word_ok);
                 match word_ok {
                     false -> {
@@ -415,7 +415,7 @@ public machine simulate_request_work(
         sim: @mutable SimLayout,
         left: u32,
         right: u32
-    ) -> bool {
+    ) -> bool8 {
         let mask: u64 = SIM_GMEMO_CAP - 1;
         let hash_slot: u64 = (((left as u64) *% 11400714819323198485u64) ^ ((right as u64) *% 14029467366897019727u64)) & mask;
         probe(simulator_buffer, sim, left, right, hash_slot, mask, 0)
@@ -428,7 +428,7 @@ public machine simulate_request_work(
             slot: u64,
             mask: u64,
             steps: u64
-        ) -> bool
+        ) -> bool8
             requires steps <= SIM_GMEMO_CAP
             terminates by SIM_GMEMO_CAP - steps {
             transition !sim.overflow && steps < SIM_GMEMO_CAP {
@@ -455,7 +455,7 @@ public machine simulate_request_work(
         sim: @mutable SimLayout,
         left: u32,
         right: u32
-    ) -> bool {
+    ) -> bool8 {
         let mask: u64 = SIM_GMEMO_CAP - 1;
         let hash_slot: u64 = (((left as u64) *% 11400714819323198485u64) ^ ((right as u64) *% 14029467366897019727u64)) & mask;
         probe_put(simulator_buffer, sim, left, right, hash_slot, mask, 0)
@@ -468,7 +468,7 @@ public machine simulate_request_work(
             slot: u64,
             mask: u64,
             steps: u64
-        ) -> bool
+        ) -> bool8
             requires steps <= SIM_GMEMO_CAP
             terminates by SIM_GMEMO_CAP - steps {
             transition !sim.overflow && steps < SIM_GMEMO_CAP {
@@ -507,7 +507,7 @@ public machine simulate_request_work(
         sim: @mutable SimLayout,
         row_idx: u32,
         right: u32
-    ) -> bool {
+    ) -> bool8 {
         let mask: u64 = SIM_SMEMO_CAP - 1;
         let hash_slot: u64 = (((row_idx as u64) *% 11400714819323198485u64) ^ ((right as u64) *% 14029467366897019727u64)) & mask;
         probe(simulator_buffer, sim, row_idx, right, hash_slot, mask, 0)
@@ -520,7 +520,7 @@ public machine simulate_request_work(
             slot: u64,
             mask: u64,
             steps: u64
-        ) -> bool
+        ) -> bool8
             requires steps <= SIM_SMEMO_CAP
             terminates by SIM_SMEMO_CAP - steps {
             transition !sim.overflow && steps < SIM_SMEMO_CAP {
@@ -548,7 +548,7 @@ public machine simulate_request_work(
         sim: @mutable SimLayout,
         row_idx: u32,
         right: u32
-    ) -> bool {
+    ) -> bool8 {
         let mask: u64 = SIM_SMEMO_CAP - 1;
         let hash_slot: u64 = (((row_idx as u64) *% 11400714819323198485u64) ^ ((right as u64) *% 14029467366897019727u64)) & mask;
         probe_put(simulator_buffer, sim, row_idx, right, hash_slot, mask, 0)
@@ -561,7 +561,7 @@ public machine simulate_request_work(
             slot: u64,
             mask: u64,
             steps: u64
-        ) -> bool
+        ) -> bool8
             requires steps <= SIM_SMEMO_CAP
             terminates by SIM_SMEMO_CAP - steps {
             transition !sim.overflow && steps < SIM_SMEMO_CAP {
@@ -604,13 +604,13 @@ public machine simulate_request_work(
         init_right: u32,
         stack_base: u64,
         out_used: @mutable u64
-    ) -> bool {
+    ) -> bool8 {
         mutable used: u64 = 0;
         mutable depth: u64 = 0;
         mutable current_left: u32 = init_left;
         mutable current_right: u32 = init_right;
-        mutable visiting: bool = true;
-        let ok: bool = gcmp_step(
+        mutable visiting: bool8 = true;
+        let ok: bool8 = gcmp_step(
             simulator_buffer,
             sim,
             stack_base,
@@ -632,9 +632,9 @@ public machine simulate_request_work(
             depth: @mutable u64,
             current_left: @mutable u32,
             current_right: @mutable u32,
-            visiting: @mutable bool,
+            visiting: @mutable bool8,
             step_budget: u64
-        ) -> bool
+        ) -> bool8
             terminates by step_budget {
             transition !sim.overflow && step_budget > 0 {
                 false -> false,
@@ -653,7 +653,7 @@ public machine simulate_request_work(
                                     transition left_ref >= 1u32 && (left_ref as u64) <= sim.term_count && right_ref >= 1u32 && (right_ref as u64) <= sim.term_count {
                                         false -> false,
                                         true -> {
-                                            let descend: bool = left_ref != right_ref && !gmemo_contains(simulator_buffer, sim, left_ref, right_ref);
+                                            let descend: bool8 = left_ref != right_ref && !gmemo_contains(simulator_buffer, sim, left_ref, right_ref);
                                             match !sim.overflow && descend {
                                                 false ->
                                                     match sim.overflow {
@@ -864,7 +864,7 @@ public machine simulate_request_work(
         right: u32,
         ordinal: u64,
         out_charge: @mutable u64
-    ) -> bool {
+    ) -> bool8 {
         transition left >= 1u32 && (left as u64) <= sim.term_count && right >= 1u32 && (right as u64) <= sim.term_count && ordinal >= 1 && ordinal <= 16777216 {
             false -> false,
             true -> {
@@ -896,7 +896,7 @@ public machine simulate_request_work(
                                         let tmpl_count: u64 = catalog.clause_tmpl_count[clause_idx] as u64;
                                         let body: u32 = catalog.clause_body[clause_idx];
                                         mutable env: [u32; 64];
-                                        let ok_env: bool = build_env(simulator_buffer, sim, left_off, call_argc, mode, selected, @mutable env);
+                                        let ok_env: bool8 = build_env(simulator_buffer, sim, left_off, call_argc, mode, selected, @mutable env);
                                         transition ok_env && !sim.overflow && tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start {
                                             false -> {
                                                 sim.overflow = true;
@@ -908,8 +908,8 @@ public machine simulate_request_work(
                                                 mutable depth: u64 = 0;
                                                 mutable current_row: u32 = body;
                                                 mutable current_right: u32 = right;
-                                                mutable visiting: bool = true;
-                                                let ok_step: bool = unfold_step(
+                                                mutable visiting: bool8 = true;
+                                                let ok_step: bool8 = unfold_step(
                                                     catalog,
                                                     simulator_buffer,
                                                     sim,
@@ -944,7 +944,7 @@ public machine simulate_request_work(
             mode: u32,
             selected: u64,
             env: @mutable [u32; 64]
-        ) -> bool
+        ) -> bool8
             requires left_off <= 16777216 {
             transition call_argc <= 64 {
                 false -> false,
@@ -1006,7 +1006,7 @@ public machine simulate_request_work(
                 selected: u64,
                 index: u64,
                 env: @mutable [u32; 64],
-                overflow: @mutable bool
+                overflow: @mutable bool8
             )
                 requires index <= 64 && argc <= 64
                 terminates by 64 - index {
@@ -1032,7 +1032,7 @@ public machine simulate_request_work(
                 arity: u64,
                 index: u64,
                 env: @mutable [u32; 64],
-                overflow: @mutable bool
+                overflow: @mutable bool8
             )
                 requires env_base <= 64 && arity <= 64 - env_base && index <= arity
                 terminates by arity - index {
@@ -1057,9 +1057,9 @@ public machine simulate_request_work(
             depth: @mutable u64,
             current_row: @mutable u32,
             current_right: @mutable u32,
-            visiting: @mutable bool,
+            visiting: @mutable bool8,
             step_budget: u64
-        ) -> bool
+        ) -> bool8
             requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
             terminates by step_budget {
             transition !sim.overflow && step_budget > 0 {
@@ -1122,7 +1122,7 @@ public machine simulate_request_work(
                                                                             let bound: u32 = env[slot];
                                                                             let gcmp_stack_base: u64 = sim.off_stack + 32768;
                                                                             mutable gcmp_used: u64 = 0;
-                                                                            let ok_gcmp: bool = sim_gcmp(
+                                                                            let ok_gcmp: bool8 = sim_gcmp(
                                                                                 simulator_buffer,
                                                                                 sim,
                                                                                 bound,
@@ -1403,24 +1403,24 @@ public machine simulate_request_work(
         owner_left: u32,
         owner_right: u32,
         out_work: @mutable u64
-    ) -> bool {
+    ) -> bool8 {
         transition sim.proof_count >= 1 && sim.proof_count <= 16777216 {
             false -> false,
             true -> {
                 let total_proofs: u64 = sim.proof_count;
                 mutable work: u64 = total_proofs + 1;
-                let ok_sum: bool = sum_proofs(catalog, simulator_buffer, sim, 0, total_proofs, @mutable work);
+                let ok_sum: bool8 = sum_proofs(catalog, simulator_buffer, sim, 0, total_proofs, @mutable work);
                 let last_off: u64 = sim_get2(simulator_buffer, sim.off_proof_off, total_proofs - 1, @mutable sim.overflow) as u64;
                 let last_left: u32 = sim_get3(simulator_buffer, sim.off_proof_words, last_off, 1, @mutable sim.overflow);
                 let last_right: u32 = sim_get3(simulator_buffer, sim.off_proof_words, last_off, 2, @mutable sim.overflow);
                 let gcmp_stack_base: u64 = sim.off_stack;
                 mutable gcmp_left: u64 = 0;
                 mutable gcmp_right: u64 = 0;
-                let ok_g1: bool = match ok_sum && !sim.overflow {
+                let ok_g1: bool8 = match ok_sum && !sim.overflow {
                     true -> sim_gcmp(simulator_buffer, sim, owner_left, last_left, gcmp_stack_base, @mutable gcmp_left),
                     false -> false
                 };
-                let ok_g2: bool = match ok_g1 {
+                let ok_g2: bool8 = match ok_g1 {
                     true -> sim_gcmp(simulator_buffer, sim, owner_right, last_right, gcmp_stack_base, @mutable gcmp_right),
                     false -> false
                 };
@@ -1444,7 +1444,7 @@ public machine simulate_request_work(
             proof_index: u64,
             total_proofs: u64,
             work: @mutable u64
-        ) -> bool
+        ) -> bool8
             requires proof_index <= total_proofs
             terminates by total_proofs - proof_index {
             transition !sim.overflow && proof_index < total_proofs {
@@ -1468,7 +1468,7 @@ public machine simulate_request_work(
                                     match rule {
                                         1u32 -> {
                                             mutable gcmp_used: u64 = 0;
-                                            let ok_g: bool = sim_gcmp(simulator_buffer, sim, left_term, right_term, gcmp_stack_base, @mutable gcmp_used);
+                                            let ok_g: bool8 = sim_gcmp(simulator_buffer, sim, left_term, right_term, gcmp_stack_base, @mutable gcmp_used);
                                             let current_work: u64 = $work;
                                             let current_gcmp: u64 = gcmp_used;
                                             transition ok_g && current_gcmp <= 1073741824 && current_work <= 1073741824 {
@@ -1507,11 +1507,11 @@ public machine simulate_request_work(
                                                     );
                                                     mutable gcmp_1: u64 = 0;
                                                     mutable gcmp_2: u64 = 0;
-                                                    let ok_g1: bool = match !sim.overflow {
+                                                    let ok_g1: bool8 = match !sim.overflow {
                                                         true -> sim_gcmp(simulator_buffer, sim, left_term, premise1_right, gcmp_stack_base, @mutable gcmp_1),
                                                         false -> false
                                                     };
-                                                    let ok_g2: bool = match ok_g1 {
+                                                    let ok_g2: bool8 = match ok_g1 {
                                                         true -> sim_gcmp(simulator_buffer, sim, right_term, premise1_left, gcmp_stack_base, @mutable gcmp_2),
                                                         false -> false
                                                     };
@@ -1580,15 +1580,15 @@ public machine simulate_request_work(
                                                     mutable gcmp_1: u64 = 0;
                                                     mutable gcmp_2: u64 = 0;
                                                     mutable gcmp_3: u64 = 0;
-                                                    let ok_g1: bool = match !sim.overflow {
+                                                    let ok_g1: bool8 = match !sim.overflow {
                                                         true -> sim_gcmp(simulator_buffer, sim, left_term, premise1_left, gcmp_stack_base, @mutable gcmp_1),
                                                         false -> false
                                                     };
-                                                    let ok_g2: bool = match ok_g1 {
+                                                    let ok_g2: bool8 = match ok_g1 {
                                                         true -> sim_gcmp(simulator_buffer, sim, premise1_right, premise2_left, gcmp_stack_base, @mutable gcmp_2),
                                                         false -> false
                                                     };
-                                                    let ok_g3: bool = match ok_g2 {
+                                                    let ok_g3: bool8 = match ok_g2 {
                                                         true -> sim_gcmp(simulator_buffer, sim, right_term, premise2_right, gcmp_stack_base, @mutable gcmp_3),
                                                         false -> false
                                                     };
@@ -1631,7 +1631,7 @@ public machine simulate_request_work(
                                                             && premise_count <= right_arity {
                                                         false -> false,
                                                         true -> {
-                                                            let ok_cong: bool = sum_cong_premises(
+                                                            let ok_cong: bool8 = sum_cong_premises(
                                                                 simulator_buffer,
                                                                 sim,
                                                                 proof_off + 4,
@@ -1654,7 +1654,7 @@ public machine simulate_request_work(
                                         5u32 -> {
                                             let ordinal: u64 = sim_get3(simulator_buffer, sim.off_proof_words, proof_off, 3, @mutable sim.overflow) as u64;
                                             mutable unfold_used: u64 = 0;
-                                            let ok_unfold: bool = match sim.overflow {
+                                            let ok_unfold: bool8 = match sim.overflow {
                                                 true -> false,
                                                 false -> sim_unfold(catalog, simulator_buffer, sim, left_term, right_term, ordinal, @mutable unfold_used)
                                             };
@@ -1686,7 +1686,7 @@ public machine simulate_request_work(
                 premise_count: u64,
                 index: u64,
                 work: @mutable u64
-            ) -> bool
+            ) -> bool8
                 requires index <= premise_count
                 terminates by premise_count - index {
                 transition !sim.overflow && index < premise_count {
@@ -1705,11 +1705,11 @@ public machine simulate_request_work(
                                 let gcmp_stack_base: u64 = sim.off_stack;
                                 mutable gcmp_1: u64 = 0;
                                 mutable gcmp_2: u64 = 0;
-                                let ok_g1: bool = match !sim.overflow {
+                                let ok_g1: bool8 = match !sim.overflow {
                                     true -> sim_gcmp(simulator_buffer, sim, left_child, premise_left, gcmp_stack_base, @mutable gcmp_1),
                                     false -> false
                                 };
-                                let ok_g2: bool = match ok_g1 {
+                                let ok_g2: bool8 = match ok_g1 {
                                     true -> sim_gcmp(simulator_buffer, sim, exit_code, premise_right, gcmp_stack_base, @mutable gcmp_2),
                                     false -> false
                                 };
@@ -1763,7 +1763,7 @@ machine run_worksim_group(
                     let definitions_slice: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::ArenaMemory, u8>(@mutable definitions_arena.storage);
                     mutable definitions_state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
                     |encoding|::emit_section_bytes(@catalog, definitions_slice, @mutable definitions_state);
-                    let ok_group: bool = match !definitions_state.overflow && definitions_state.length <= definitions_slice.length {
+                    let ok_group: bool8 = match !definitions_state.overflow && definitions_state.length <= definitions_slice.length {
                         true -> check_group_with_req(group_idx, @catalog, definitions_slice[0..definitions_state.length]),
                         false -> false
                     };
@@ -1783,7 +1783,7 @@ machine run_worksim_group(
         group_idx: u64,
         catalog: @|encoding|::TheoryCatalog,
         definitions: @[u8]
-    ) -> bool
+    ) -> bool8
         requires group_idx < |encoder|::ENCODER_GROUP_COUNT
         reaches |vm|::OsPageMemory
         crashes? Trap
@@ -1797,7 +1797,7 @@ machine run_worksim_group(
                     |stack_mod|::SecondaryByteArenaOutcome::Ok { arena } -> {
                         mutable secondary_arena: |stack_mod|::SecondaryByteArena = move arena;
                         let stepper_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::SecondaryArenaMemory, u8>(@mutable secondary_arena.storage);
-                        let ok: bool = with_req_arena(group_idx, catalog, definitions, stepper_buffer, layout_init);
+                        let ok: bool8 = with_req_arena(group_idx, catalog, definitions, stepper_buffer, layout_init);
                         |stack_mod|::release_secondary_byte_arena(move secondary_arena);
                         ok
                     }
@@ -1811,7 +1811,7 @@ machine run_worksim_group(
             definitions: @[u8],
             stepper_buffer: @mutable [u8],
             layout_init: |stepper|::StepperLayout
-        ) -> bool
+        ) -> bool8
             requires group_idx < |encoder|::ENCODER_GROUP_COUNT
             reaches |vm|::OsPageMemory
             crashes? Trap
@@ -1821,7 +1821,7 @@ machine run_worksim_group(
                 |stack_mod|::TertiaryByteArenaOutcome::Ok { arena } -> {
                     mutable tertiary_arena: |stack_mod|::TertiaryByteArena = move arena;
                     let request_buffer: @mutable [u8] = |run_mod|::Run::as_mut_slice::<u8 in |stack_mod|::TertiaryArenaMemory, u8>(@mutable tertiary_arena.storage);
-                    let ok: bool = verify_single_group(group_idx, catalog, definitions, stepper_buffer, request_buffer, layout_init);
+                    let ok: bool8 = verify_single_group(group_idx, catalog, definitions, stepper_buffer, request_buffer, layout_init);
                     |stack_mod|::release_tertiary_byte_arena(move tertiary_arena);
                     ok
                 }
@@ -1835,7 +1835,7 @@ machine run_worksim_group(
             stepper_buffer: @mutable [u8],
             request_buffer: @mutable [u8],
             layout_init: |stepper|::StepperLayout
-        ) -> bool
+        ) -> bool8
             requires group_idx < |encoder|::ENCODER_GROUP_COUNT
             reaches |vm|::OsPageMemory
             crashes? Trap
@@ -1854,7 +1854,7 @@ machine run_worksim_group(
                 @mutable request_state
             );
             mutable sim_work: u64 = 0;
-            let ok_sim: bool = match check.ok && summary.ok && !layout.overflow && !request_state.overflow && request_state.length <= request_buffer.length {
+            let ok_sim: bool8 = match check.ok && summary.ok && !layout.overflow && !request_state.overflow && request_state.length <= request_buffer.length {
                 true -> simulate_request_work(catalog, request_buffer[0..request_state.length], @mutable sim_work),
                 false -> false
             };

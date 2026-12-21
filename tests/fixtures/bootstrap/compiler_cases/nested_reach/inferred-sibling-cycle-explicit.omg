@@ -1,4 +1,4 @@
 boundary trait Device {} machine main() -> u8 terminates? reaches Device {transition { _ -> first(true) }
-    machine first(done:bool)->u8 terminates? {transition done {true -> leaf(), _ -> second()}}
+    machine first(done:bool8)->u8 terminates? {transition done {true -> leaf(), _ -> second()}}
     machine second()->u8 terminates? {transition { _ -> first(true) }}
     machine leaf()->u8 reaches Device {42}}

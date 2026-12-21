@@ -1,5 +1,5 @@
 data State { a: u8; }
-machine bad(flag: bool, s: @mutable State) -> u64 {
+machine bad(flag: bool8, s: @mutable State) -> u64 {
     let x: u64 = match flag { true -> { s.a = 1; 1 }, _ -> { s.a = 2; 2 } } + 3;
     x
 }

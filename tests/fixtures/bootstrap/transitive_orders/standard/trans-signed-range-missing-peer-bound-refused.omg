@@ -1,4 +1,4 @@
-data Range [copy] { has: bool; min_v: i64; max_v: i64; }
+data Range [copy] { has: bool8; min_v: i64; max_v: i64; }
 machine main() -> u8 { 42u8 }
 machine bad(ra: Range) -> u64 {
     transition ra.has && ra.max_v >= ra.min_v {

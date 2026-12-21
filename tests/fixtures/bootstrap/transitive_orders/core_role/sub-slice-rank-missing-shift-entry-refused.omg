@@ -1,5 +1,5 @@
 
-machine bad(blocks: @[u64], i: u64) -> bool
+machine bad(blocks: @[u64], i: u64) -> bool8
     requires blocks.length > 1u64 && i <= blocks.length
     terminates by blocks.length - 1u64 - i
 {
@@ -11,6 +11,6 @@ machine bad(blocks: @[u64], i: u64) -> bool
 
 machine main() -> u8 {
     let a: [u64; 3] = [1u64, 2u64, 3u64];
-    let _r: bool = bad(a[0u64..3u64], 0u64);
+    let _r: bool8 = bad(a[0u64..3u64], 0u64);
     42u8
 }

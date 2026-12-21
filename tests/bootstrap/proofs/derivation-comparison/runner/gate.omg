@@ -154,7 +154,7 @@ machine run_gate(
         transition |stack_mod|::allocate_secondary_byte_arena(65536u64) {
             |stack_mod|::SecondaryByteArenaOutcome::Failed -> 1,
             |stack_mod|::SecondaryByteArenaOutcome::Ok { arena as allocated_request } -> {
-                let cases_ok: bool = blocks? run_cases_loop(0u64, evaluator_path, entries_ro, entry_offsets, entry_lengths, move allocated_request);
+                let cases_ok: bool8 = blocks? run_cases_loop(0u64, evaluator_path, entries_ro, entry_offsets, entry_lengths, move allocated_request);
                 match cases_ok {
                     false -> 1,
                     true -> {
@@ -173,7 +173,7 @@ machine run_gate(
         entry_offsets: @[u64],
         entry_lengths: @[u64],
         req_arena: |stack_mod|::SecondaryByteArena
-    ) -> bool
+    ) -> bool8
         requires index <= |fixtures_mod|::TOTAL_CASES && entry_offsets.length == 8 && entry_lengths.length == 8
         blocks?
         terminates?
@@ -196,7 +196,7 @@ machine run_gate(
         entry_offsets: @[u64],
         entry_lengths: @[u64],
         req_arena: |stack_mod|::SecondaryByteArena
-    ) -> bool
+    ) -> bool8
         requires index < |fixtures_mod|::TOTAL_CASES && entry_offsets.length == 8 && entry_lengths.length == 8
         blocks?
         terminates?
@@ -261,7 +261,7 @@ machine run_gate(
                                         false
                                     },
                                     true -> {
-                                        let ok_case: bool = blocks? invoke_case_slice(
+                                        let ok_case: bool8 = blocks? invoke_case_slice(
                                             name,
                                             evaluator_path,
                                             entries_buffer,
@@ -305,7 +305,7 @@ machine run_gate(
         request_slice: @[u8],
         expected_slice: @[u8],
         timeout_secs: u64
-    ) -> bool
+    ) -> bool8
         requires source_off <= entries_buffer.length && source_len <= entries_buffer.length - source_off
         blocks?
         terminates?

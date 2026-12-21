@@ -1043,7 +1043,7 @@ machine OmegaScalarCompiler::extent_fact(@mutable self, state: i32, before: i32,
 
 // Check whether the guard disjunct of a ConditionalSliceExtent entry bound is
 // falsified in the current branch scope (so the slice-extent disjunct holds).
-// flag_want 0/1: bool or scalar-vs-const guard; flag_want 2: `a == b` guard
+// flag_want 0/1: bool8 or scalar-vs-const guard; flag_want 2: `a == b` guard
 // (discharged when `a != b`); flag_want 3: `a != b` guard (discharged when `a == b`).
 machine OmegaScalarCompiler::cond_slice_extent_guard_discharged(
     @mutable self, state: i32, before: i32, bound: OmegaEntryBound,

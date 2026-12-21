@@ -1,6 +1,6 @@
 machine main() -> u8 {
-    let active: bool = flag() && !off();
+    let active: bool8 = flag() && !off();
     transition active { true -> 42, _ -> 7 }
 }
-machine flag() -> bool { true }
-machine off() -> bool { false }
+machine flag() -> bool8 { true }
+machine off() -> bool8 { false }

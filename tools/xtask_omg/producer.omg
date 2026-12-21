@@ -94,7 +94,7 @@ machine run_git_slice_trimmed(
                 },
                 |bytes|::BufferCreateOutcome::Ok { buffer as git_err } -> {
                     let output: |execution|::CommandOutput = blocks? |repository|::run_git(repository_root, git_args, move git_out, move git_err);
-                    let succeeded: bool = output.succeeded;
+                    let succeeded: bool8 = output.succeeded;
                     let |execution|::CommandOutput {
                         succeeded as _,
                         spawn_failed as _,
@@ -165,8 +165,8 @@ public machine dirty_inputs_digest(
                             "--untracked-files=all"
                         ];
                         let output: |execution|::CommandOutput = blocks? |repository|::run_git(repository_root, @args[..], move git_out, move git_err);
-                        let succeeded: bool = output.succeeded;
-                        let truncated: bool = output.stdout_truncated;
+                        let succeeded: bool8 = output.succeeded;
+                        let truncated: bool8 = output.stdout_truncated;
                         let |execution|::CommandOutput {
                             succeeded as _,
                             spawn_failed as _,
@@ -189,7 +189,7 @@ public machine dirty_inputs_digest(
                                 let entries: @[u8] = @raw_out[0..|bytes|::min_u64(captured_out.length, raw_out.length)];
                                 mutable outer_hasher: |sha256|::Sha256;
                                 |sha256|::sha256_init(@mutable outer_hasher);
-                                let walk_ok: bool = blocks? hash_porcelain_entries(repository_root, entries, 0u64, @mutable outer_hasher);
+                                let walk_ok: bool8 = blocks? hash_porcelain_entries(repository_root, entries, 0u64, @mutable outer_hasher);
                                 |bytes|::buffer_release(move captured_out);
                                 match walk_ok {
                                     false -> |bytes|::BufferAppendOutcome::Failed { buffer: move out_buffer },
@@ -233,8 +233,8 @@ public machine dirty_inputs_digest(
                             "--untracked-files=all"
                         ];
                         let output: |execution|::CommandOutput = blocks? |repository|::run_git(repository_root, @args[..], move git_out, move git_err);
-                        let succeeded: bool = output.succeeded;
-                        let truncated: bool = output.stdout_truncated;
+                        let succeeded: bool8 = output.succeeded;
+                        let truncated: bool8 = output.stdout_truncated;
                         let |execution|::CommandOutput {
                             succeeded as _,
                             spawn_failed as _,
@@ -257,7 +257,7 @@ public machine dirty_inputs_digest(
                                 let entries: @[u8] = @raw_out[0..|bytes|::min_u64(captured_out.length, raw_out.length)];
                                 mutable outer_hasher: |sha256|::Sha256;
                                 |sha256|::sha256_init(@mutable outer_hasher);
-                                let walk_ok: bool = blocks? hash_porcelain_leaf_entries(repository_root, entries, 0u64, @mutable outer_hasher);
+                                let walk_ok: bool8 = blocks? hash_porcelain_leaf_entries(repository_root, entries, 0u64, @mutable outer_hasher);
                                 |bytes|::buffer_release(move captured_out);
                                 match walk_ok {
                                     false -> |bytes|::BufferAppendOutcome::Failed { buffer: move out_buffer },
@@ -280,7 +280,7 @@ public machine dirty_inputs_digest(
         entries: @[u8],
         offset: u64,
         outer_hasher: @mutable |sha256|::Sha256
-    ) -> bool
+    ) -> bool8
         requires offset <= entries.length
         blocks?
         terminates?
@@ -302,7 +302,7 @@ public machine dirty_inputs_digest(
                         },
                     true -> {
                         let entry: @[u8] = @entries[offset..end_pos];
-                        let ok_entry: bool = blocks? process_single_entry(repository_root, entry, true, outer_hasher);
+                        let ok_entry: bool8 = blocks? process_single_entry(repository_root, entry, true, outer_hasher);
                         match ok_entry {
                             false -> false,
                             true ->
@@ -322,7 +322,7 @@ public machine dirty_inputs_digest(
         entries: @[u8],
         offset: u64,
         outer_hasher: @mutable |sha256|::Sha256
-    ) -> bool
+    ) -> bool8
         requires offset <= entries.length
         blocks?
         terminates?
@@ -344,7 +344,7 @@ public machine dirty_inputs_digest(
                         },
                     true -> {
                         let entry: @[u8] = @entries[offset..end_pos];
-                        let ok_entry: bool = blocks? process_single_leaf_entry(repository_root, entry, outer_hasher);
+                        let ok_entry: bool8 = blocks? process_single_leaf_entry(repository_root, entry, outer_hasher);
                         match ok_entry {
                             false -> false,
                             true ->
@@ -363,7 +363,7 @@ public machine dirty_inputs_digest(
         repository_root: @[u8],
         entry: @[u8],
         outer_hasher: @mutable |sha256|::Sha256
-    ) -> bool
+    ) -> bool8
         requires entry.length > 0u64
         blocks?
         terminates?
@@ -387,7 +387,7 @@ public machine dirty_inputs_digest(
                         let sep_zero: [u8; 1] = [0u8];
                         |sha256|::sha256_update(outer_hasher, entry);
                         |sha256|::sha256_update(outer_hasher, @sep_zero[..]);
-                        let is_win: bool = |host_platform|::HostPlatform::is_windows();
+                        let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
                         match |bytes|::buffer_allocate(4096) {
                             |bytes|::BufferCreateOutcome::Failed -> false,
                             |bytes|::BufferCreateOutcome::Ok { buffer as path_storage } ->
@@ -399,7 +399,7 @@ public machine dirty_inputs_digest(
                                     |bytes|::BufferAppendOutcome::Ok { buffer as full_path_buffer } -> {
                                         let raw_p: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@full_path_buffer.run);
                                         let full_path: @[u8] = @raw_p[0..|bytes|::min_u64(full_path_buffer.length, raw_p.length)];
-                                        let ok: bool = blocks? hash_leaf_target(full_path, outer_hasher);
+                                        let ok: bool8 = blocks? hash_leaf_target(full_path, outer_hasher);
                                         |bytes|::buffer_release(move full_path_buffer);
                                         ok
                                     }
@@ -414,7 +414,7 @@ public machine dirty_inputs_digest(
     machine hash_leaf_target(
         full_path: @[u8],
         outer_hasher: @mutable |sha256|::Sha256
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -445,9 +445,9 @@ public machine dirty_inputs_digest(
     machine process_single_entry(
         repository_root: @[u8],
         entry: @[u8],
-        allow_nested: bool,
+        allow_nested: bool8,
         outer_hasher: @mutable |sha256|::Sha256
-    ) -> bool
+    ) -> bool8
         requires entry.length > 0u64
         blocks?
         terminates?
@@ -471,7 +471,7 @@ public machine dirty_inputs_digest(
                         let sep_zero: [u8; 1] = [0u8];
                         |sha256|::sha256_update(outer_hasher, entry);
                         |sha256|::sha256_update(outer_hasher, @sep_zero[..]);
-                        let is_win: bool = |host_platform|::HostPlatform::is_windows();
+                        let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
                         match |bytes|::buffer_allocate(4096) {
                             |bytes|::BufferCreateOutcome::Failed -> false,
                             |bytes|::BufferCreateOutcome::Ok { buffer as path_storage } ->
@@ -483,7 +483,7 @@ public machine dirty_inputs_digest(
                                     |bytes|::BufferAppendOutcome::Ok { buffer as full_path_buffer } -> {
                                         let raw_p: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@full_path_buffer.run);
                                         let full_path: @[u8] = @raw_p[0..|bytes|::min_u64(full_path_buffer.length, raw_p.length)];
-                                        let ok: bool = blocks? hash_entry_target(full_path, allow_nested, outer_hasher);
+                                        let ok: bool8 = blocks? hash_entry_target(full_path, allow_nested, outer_hasher);
                                         |bytes|::buffer_release(move full_path_buffer);
                                         ok
                                     }
@@ -522,9 +522,9 @@ public machine dirty_inputs_digest(
 
     machine hash_entry_target(
         full_path: @[u8],
-        allow_nested: bool,
+        allow_nested: bool8,
         outer_hasher: @mutable |sha256|::Sha256
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -560,7 +560,7 @@ public machine dirty_inputs_digest(
     machine hash_regular_file(
         full_path: @[u8],
         outer_hasher: @mutable |sha256|::Sha256
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -581,7 +581,7 @@ public machine dirty_inputs_digest(
                         mutable file_hasher: |sha256|::Sha256;
                         |sha256|::sha256_init(@mutable file_hasher);
                         mutable chunk: [u8; 4096];
-                        let ok_read: bool = blocks? stream_file_sha256(file, @mutable file_hasher, @mutable chunk[..]);
+                        let ok_read: bool8 = blocks? stream_file_sha256(file, @mutable file_hasher, @mutable chunk[..]);
                         _ = blocks? |filesystem|::Filesystem::close(file);
                         match ok_read {
                             false -> false,
@@ -601,7 +601,7 @@ public machine dirty_inputs_digest(
             file: |filesystem|::File,
             file_hasher: @mutable |sha256|::Sha256,
             chunk: @mutable [u8]
-        ) -> bool
+        ) -> bool8
             blocks?
             requires chunk.length == 4096u64
             terminates?
@@ -628,7 +628,7 @@ public machine dirty_inputs_digest(
     machine hash_symlink_target(
         full_path: @[u8],
         outer_hasher: @mutable |sha256|::Sha256
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -663,7 +663,7 @@ public machine dirty_inputs_digest(
     machine hash_nested_repository(
         full_path: @[u8],
         outer_hasher: @mutable |sha256|::Sha256
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -678,7 +678,7 @@ public machine dirty_inputs_digest(
                         false
                     },
                     |bytes|::BufferAppendOutcome::Ok { buffer as prefix_ready } -> {
-                        let is_root_of_nested: bool = prefix_ready.length == 0u64;
+                        let is_root_of_nested: bool8 = prefix_ready.length == 0u64;
                         |bytes|::buffer_release(move prefix_ready);
                         match is_root_of_nested {
                             false -> false,
@@ -923,7 +923,7 @@ public machine source_identity(
 
 public machine is_optimized_level(
     level: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |bytes|::slice_equal(level, "1") || |bytes|::slice_equal(level, "2") || |bytes|::slice_equal(level, "3") || |bytes|::slice_equal(level, "s")
         || |bytes|::slice_equal(level, "z")
@@ -932,7 +932,7 @@ public machine is_optimized_level(
 public machine optimized(
     opt_level: @[u8],
     rustflags: @[@[u8]]
-) -> bool
+) -> bool8
     reaches none {
     transition is_optimized_level(opt_level) {
         false -> false,
@@ -942,7 +942,7 @@ public machine optimized(
     machine check_flags(
         rustflags: @[@[u8]],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= rustflags.length
         reaches none
         terminates by rustflags.length - index {
@@ -965,7 +965,7 @@ public machine optimized(
 
     machine is_allowed_option(
         option: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition |bytes|::starts_with(option, "opt-level=") && option.length >= 10u64 {
             true -> is_optimized_level(@option[10..option.length]),
@@ -977,7 +977,7 @@ public machine optimized(
         rustflags: @[@[u8]],
         index: u64,
         flag: @[u8]
-    ) -> bool
+    ) -> bool8
         requires index < rustflags.length
         reaches none {
         transition |bytes|::slice_equal(flag, "-C") || |bytes|::slice_equal(flag, "--codegen") {
@@ -1002,7 +1002,7 @@ public machine optimized(
 public machine optimized_fingerprint_json(
     opt_level: @[u8],
     fingerprint_json: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition is_optimized_level(opt_level) {
         false -> false,
@@ -1019,8 +1019,8 @@ public machine optimized_fingerprint_json(
         text: @[u8],
         position: u64,
         array_end: u64,
-        expect_opt_value: bool
-    ) -> bool
+        expect_opt_value: bool8
+    ) -> bool8
         requires position <= array_end && array_end <= text.length
         reaches none
         terminates by array_end - position {
@@ -1048,8 +1048,8 @@ public machine optimized_fingerprint_json(
         text: @[u8],
         quote_start: u64,
         array_end: u64,
-        expect_opt_value: bool
-    ) -> bool
+        expect_opt_value: bool8
+    ) -> bool8
         requires quote_start < array_end && array_end <= text.length && text[quote_start] == 34u8
         reaches none
         terminates by array_end - quote_start {
@@ -1058,7 +1058,7 @@ public machine optimized_fingerprint_json(
             true -> false,
             false -> {
                 let quoted_slice: @[u8] = @text[quote_start..(close_pos + 1u64)];
-                let is_split_codegen: bool = !expect_opt_value && (|json|::is_json_string_equal(quoted_slice, "-C") || |json|::is_json_string_equal(
+                let is_split_codegen: bool8 = !expect_opt_value && (|json|::is_json_string_equal(quoted_slice, "-C") || |json|::is_json_string_equal(
                     quoted_slice,
                     "--codegen"
                 ));
@@ -1067,12 +1067,12 @@ public machine optimized_fingerprint_json(
                     false -> {
                         mutable prefix_bytes: [u8; 32];
                         let prefix_len: u64 = decode_prefix(quoted_slice, 1u64, quoted_slice.length - 1u64, @mutable prefix_bytes[..], 0u64);
-                        let is_at_file: bool = prefix_len > 0u64 && prefix_bytes[0] == 64u8;
+                        let is_at_file: bool8 = prefix_len > 0u64 && prefix_bytes[0] == 64u8;
                         match is_at_file {
                             true -> false,
                             false -> {
                                 let flag_prefix: @[u8] = @prefix_bytes[0..prefix_len];
-                                let allowed: bool = json_prefix_allowed(quoted_slice, flag_prefix, expect_opt_value);
+                                let allowed: bool8 = json_prefix_allowed(quoted_slice, flag_prefix, expect_opt_value);
                                 match allowed {
                                     false -> false,
                                     true -> check_json_flag_array(text, close_pos + 1u64, array_end, false)
@@ -1142,8 +1142,8 @@ public machine optimized_fingerprint_json(
     machine json_prefix_allowed(
         raw_quoted: @[u8],
         prefix: @[u8],
-        expect_opt_value: bool
-    ) -> bool
+        expect_opt_value: bool8
+    ) -> bool8
         reaches none {
         transition expect_opt_value {
             true ->
@@ -1196,7 +1196,7 @@ public machine unit_fingerprints(
                 |filesystem|::OpenDirResult::Error { kind as _ } -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_path_buffer },
                 |filesystem|::OpenDirResult::Ok { directory as dir_handle } -> {
                     mutable mut_dir: |filesystem|::ReadDir = move dir_handle;
-                    let is_win: bool = |host_platform|::HostPlatform::is_windows();
+                    let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
                     let entry_outcome: |fs_helpers|::CanonicalPathOutcome = blocks? scan_entries(
                         @mutable mut_dir,
                         directory,
@@ -1215,7 +1215,7 @@ public machine unit_fingerprints(
         dir_handle: @mutable |filesystem|::ReadDir,
         directory: @[u8],
         target_name: @[u8],
-        is_win: bool,
+        is_win: bool8,
         out_path_buffer: |bytes|::DynamicBytes,
         out_count: @mutable u64
     ) -> |fs_helpers|::CanonicalPathOutcome
@@ -1230,7 +1230,7 @@ public machine unit_fingerprints(
             |filesystem|::DirEntryResult::Ok { entry } -> {
                 let name_len: u64 = |bytes|::min_u64(entry.name_len, 765u64);
                 let name_slice: @[u8] = @entry.name[0..name_len];
-                let matches_suffix: bool = has_fingerprint_suffix(name_slice, target_name);
+                let matches_suffix: bool8 = has_fingerprint_suffix(name_slice, target_name);
                 match matches_suffix {
                     false -> blocks? scan_entries(dir_handle, directory, target_name, is_win, move out_path_buffer, out_count),
                     true -> {
@@ -1257,7 +1257,7 @@ public machine unit_fingerprints(
     machine has_fingerprint_suffix(
         name: @[u8],
         target_name: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         let suffix_tail_len: u64 = 5u64; // ".json"
         transition name.length < 6u64 {
@@ -1283,7 +1283,7 @@ public machine artifact_fingerprints(
     file_path: @[u8],
     target_name: @[u8],
     digest_hex: @[u8],
-    is_binary: bool,
+    is_binary: bool8,
     out_fingerprint_path: |bytes|::DynamicBytes
 ) -> |fs_helpers|::CanonicalPathOutcome
     blocks?
@@ -1295,7 +1295,7 @@ public machine artifact_fingerprints(
     let span_bounds_2: |bytes|::ByteSpan = |bytes|::path_parent_span(span_src_2);
     let span_slice_2: @[u8] = @span_src_2[span_bounds_2.start..span_bounds_2.end];
     let directory: @[u8] = span_slice_2;
-    let is_win: bool = |host_platform|::HostPlatform::is_windows();
+    let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
     transition directory.length == 0u64 {
         true -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fingerprint_path },
         false -> {
@@ -1354,8 +1354,8 @@ public machine artifact_fingerprints(
         directory: @[u8],
         target_name: @[u8],
         digest_hex: @[u8],
-        is_binary: bool,
-        is_win: bool,
+        is_binary: bool8,
+        is_win: bool8,
         out_fingerprint_path: |bytes|::DynamicBytes
     ) -> |fs_helpers|::CanonicalPathOutcome
         blocks?
@@ -1367,8 +1367,8 @@ public machine artifact_fingerprints(
         let span_bounds_5: |bytes|::ByteSpan = |bytes|::path_file_name_span(span_src_5);
         let span_slice_5: @[u8] = @span_src_5[span_bounds_5.start..span_bounds_5.end];
         let dir_name: @[u8] = span_slice_5;
-        let is_examples: bool = |bytes|::slice_equal(dir_name, "examples");
-        let is_deps: bool = |bytes|::slice_equal(dir_name, "deps");
+        let is_examples: bool8 = |bytes|::slice_equal(dir_name, "examples");
+        let is_deps: bool8 = |bytes|::slice_equal(dir_name, "deps");
         transition is_examples {
             true -> {
                 let span_src_6: @[u8] = directory;
@@ -1403,11 +1403,11 @@ public machine artifact_fingerprints(
             file_path: @[u8],
             profile_dir: @[u8],
             sub_folder: @[u8],
-            is_deps: bool,
+            is_deps: bool8,
             target_name: @[u8],
             digest_hex: @[u8],
-            is_binary: bool,
-            is_win: bool,
+            is_binary: bool8,
+            is_win: bool8,
             out_fingerprint_path: |bytes|::DynamicBytes
         ) -> |fs_helpers|::CanonicalPathOutcome
             blocks?
@@ -1467,7 +1467,7 @@ public machine artifact_fingerprints(
         sub_folder: @[u8],
         target_name: @[u8],
         digest_hex: @[u8],
-        is_win: bool,
+        is_win: bool8,
         out_fp_buffer: |bytes|::DynamicBytes,
         match_count: @mutable u64
     ) -> |fs_helpers|::CanonicalPathOutcome
@@ -1510,7 +1510,7 @@ public machine artifact_fingerprints(
         sub_folder: @[u8],
         target_name: @[u8],
         digest_hex: @[u8],
-        is_win: bool,
+        is_win: bool8,
         out_fp_buffer: |bytes|::DynamicBytes,
         match_count: @mutable u64
     ) -> |fs_helpers|::CanonicalPathOutcome
@@ -1551,7 +1551,7 @@ public machine artifact_fingerprints(
         sub_folder: @[u8],
         target_name: @[u8],
         digest_hex: @[u8],
-        is_win: bool,
+        is_win: bool8,
         out_fp_buffer: |bytes|::DynamicBytes,
         match_count: @mutable u64
     ) -> |fs_helpers|::CanonicalPathOutcome
@@ -1595,7 +1595,7 @@ public machine artifact_fingerprints(
                                 ),
                             true -> {
                                 let hash_slice: @[u8] = @unit_name[(dash_offset + 1u64)..unit_name.length];
-                                let rlib_hit: bool = blocks? check_candidate_digest(
+                                let rlib_hit: bool8 = blocks? check_candidate_digest(
                                     profile_dir,
                                     sub_folder,
                                     "lib",
@@ -1605,7 +1605,7 @@ public machine artifact_fingerprints(
                                     digest_hex,
                                     is_win
                                 );
-                                let exe_hit: bool = match is_win {
+                                let exe_hit: bool8 = match is_win {
                                     true -> blocks? check_candidate_digest(profile_dir, sub_folder, "", target_name, hash_slice, ".exe", digest_hex, is_win),
                                     false -> blocks? check_candidate_digest(profile_dir, sub_folder, "", target_name, hash_slice, "", digest_hex, is_win)
                                 };
@@ -1740,8 +1740,8 @@ public machine artifact_fingerprints(
         hash_slice: @[u8],
         suffix: @[u8],
         digest_hex: @[u8],
-        is_win: bool
-    ) -> bool
+        is_win: bool8
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -1760,7 +1760,7 @@ public machine artifact_fingerprints(
                             true -> 92u8,
                             false -> 47u8
                         };
-                        let match_found: bool = match build_output_path(move sub_ready, sep, prefix, target_name, hash_slice, suffix) {
+                        let match_found: bool8 = match build_output_path(move sub_ready, sep, prefix, target_name, hash_slice, suffix) {
                             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
                                 |bytes|::buffer_release(move failed);
                                 false
@@ -1768,7 +1768,7 @@ public machine artifact_fingerprints(
                             |bytes|::BufferAppendOutcome::Ok { buffer as candidate_path } -> {
                                 let raw_c: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@candidate_path.run);
                                 let c_slice: @[u8] = @raw_c[0..|bytes|::min_u64(candidate_path.length, raw_c.length)];
-                                let matches: bool = blocks? file_matches_digest(c_slice, digest_hex);
+                                let matches: bool8 = blocks? file_matches_digest(c_slice, digest_hex);
                                 |bytes|::buffer_release(move candidate_path);
                                 matches
                             }
@@ -1816,7 +1816,7 @@ public machine artifact_fingerprints(
     machine file_matches_digest(
         path: @[u8],
         expected_hex: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -1847,7 +1847,7 @@ public machine artifact_fingerprints(
         file_name: @[u8],
         target_name: @[u8],
         digest_hex: @[u8],
-        is_win: bool,
+        is_win: bool8,
         out_fp_buffer: |bytes|::DynamicBytes,
         match_count: @mutable u64
     ) -> |fs_helpers|::CanonicalPathOutcome
@@ -1888,7 +1888,7 @@ public machine artifact_fingerprints(
         file_name: @[u8],
         target_name: @[u8],
         digest_hex: @[u8],
-        is_win: bool,
+        is_win: bool8,
         out_fp_buffer: |bytes|::DynamicBytes,
         match_count: @mutable u64
     ) -> |fs_helpers|::CanonicalPathOutcome
@@ -1927,7 +1927,7 @@ public machine artifact_fingerprints(
         file_name: @[u8],
         target_name: @[u8],
         digest_hex: @[u8],
-        is_win: bool,
+        is_win: bool8,
         out_fp_buffer: |bytes|::DynamicBytes,
         match_count: @mutable u64
     ) -> |fs_helpers|::CanonicalPathOutcome
@@ -1994,7 +1994,7 @@ public machine artifact_fingerprints(
         file_name: @[u8],
         target_name: @[u8],
         digest_hex: @[u8],
-        is_win: bool,
+        is_win: bool8,
         out_fp_buffer: |bytes|::DynamicBytes,
         match_count: @mutable u64
     ) -> |fs_helpers|::CanonicalPathOutcome
@@ -2033,7 +2033,7 @@ public machine artifact_fingerprints(
         file_name: @[u8],
         target_name: @[u8],
         digest_hex: @[u8],
-        is_win: bool,
+        is_win: bool8,
         out_fp_buffer: |bytes|::DynamicBytes,
         match_count: @mutable u64
     ) -> |fs_helpers|::CanonicalPathOutcome
@@ -2096,7 +2096,7 @@ public machine artifact_fingerprints(
         file_name: @[u8],
         target_name: @[u8],
         digest_hex: @[u8],
-        is_win: bool,
+        is_win: bool8,
         out_fp_buffer: |bytes|::DynamicBytes,
         match_count: @mutable u64
     ) -> |fs_helpers|::CanonicalPathOutcome
@@ -2116,7 +2116,7 @@ public machine artifact_fingerprints(
                     |bytes|::BufferAppendOutcome::Ok { buffer as out_dir } -> {
                         let raw_od: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@out_dir.run);
                         let od_slice: @[u8] = @raw_od[0..|bytes|::min_u64(out_dir.length, raw_od.length)];
-                        let matched: bool = match |bytes|::buffer_allocate(4096) {
+                        let matched: bool8 = match |bytes|::buffer_allocate(4096) {
                             |bytes|::BufferCreateOutcome::Failed -> false,
                             |bytes|::BufferCreateOutcome::Ok { buffer as exe_buffer } ->
                                 match |bytes|::path_join_to_buffer(move exe_buffer, od_slice, file_name, is_win) {
@@ -2127,7 +2127,7 @@ public machine artifact_fingerprints(
                                     |bytes|::BufferAppendOutcome::Ok { buffer as candidate } -> {
                                         let raw_c: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@candidate.run);
                                         let c_slice: @[u8] = @raw_c[0..|bytes|::min_u64(candidate.length, raw_c.length)];
-                                        let is_hit: bool = blocks? file_matches_digest(c_slice, digest_hex);
+                                        let is_hit: bool8 = blocks? file_matches_digest(c_slice, digest_hex);
                                         |bytes|::buffer_release(move candidate);
                                         is_hit
                                     }
@@ -2169,7 +2169,7 @@ public machine artifact_fingerprints(
 public machine digest_file_hex(
     path: @[u8],
     output_hex: @mutable [u8]
-) -> bool
+) -> bool8
     requires output_hex.length >= 64
     blocks?
     terminates?
@@ -2191,7 +2191,7 @@ public machine digest_file_hex(
                     mutable file_hasher: |sha256|::Sha256;
                     |sha256|::sha256_init(@mutable file_hasher);
                     mutable chunk: [u8; 4096];
-                    let ok: bool = blocks? stream_chunks(file, @mutable file_hasher, @mutable chunk[..]);
+                    let ok: bool8 = blocks? stream_chunks(file, @mutable file_hasher, @mutable chunk[..]);
                     _ = blocks? |filesystem|::Filesystem::close(file);
                     match ok {
                         false -> false,
@@ -2210,7 +2210,7 @@ public machine digest_file_hex(
         file: |filesystem|::File,
         file_hasher: @mutable |sha256|::Sha256,
         chunk: @mutable [u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         requires chunk.length == 4096u64
         terminates?
@@ -2274,7 +2274,7 @@ public machine artifact_receipt(
     file_path: @[u8],
     target_name: @[u8],
     opt_level: @[u8],
-    is_binary: bool,
+    is_binary: bool8,
     cargo_artifact_json: @[u8],
     out_receipt_json: |bytes|::DynamicBytes,
     out_sha256_hex: @mutable [u8]
@@ -2383,7 +2383,7 @@ public machine artifact_receipt(
         machine is_loaded_fp_optimized(
             opt_level: @[u8],
             loaded_fp: @|bytes|::DynamicBytes
-        ) -> bool
+        ) -> bool8
             reaches none {
             let raw_fp: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded_fp.run);
             let fp_contents: @[u8] = @raw_fp[0..|bytes|::min_u64(loaded_fp.length, raw_fp.length)];
@@ -2492,7 +2492,7 @@ public machine artifact_receipt(
         buffer: |bytes|::DynamicBytes,
         key: @[u8],
         raw_value: @[u8],
-        trailing_comma: bool
+        trailing_comma: bool8
     ) -> |bytes|::BufferAppendOutcome
         crashes? Trap
         crashes? Abort
@@ -2505,7 +2505,7 @@ public machine artifact_receipt(
         depth: u64,
         key: @[u8],
         raw_value: @[u8],
-        trailing_comma: bool
+        trailing_comma: bool8
     ) -> |bytes|::BufferAppendOutcome
         crashes? Trap
         crashes? Abort
@@ -2526,7 +2526,7 @@ public machine retain_artifact(
     source_path: @[u8],
     target_name: @[u8],
     opt_level: @[u8],
-    is_binary: bool,
+    is_binary: bool8,
     cargo_artifact_json: @[u8],
     out_retained_path: |bytes|::DynamicBytes,
     out_receipt_json: |bytes|::DynamicBytes
@@ -2540,7 +2540,7 @@ public machine retain_artifact(
     let span_bounds_9: |bytes|::ByteSpan = |bytes|::path_file_name_span(span_src_9);
     let span_slice_9: @[u8] = @span_src_9[span_bounds_9.start..span_bounds_9.end];
     let file_name: @[u8] = span_slice_9;
-    let is_win: bool = |host_platform|::HostPlatform::is_windows();
+    let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
     transition file_name.length == 0u64 {
         true -> RetainOutcome::Failed {
                 retained_path: move out_retained_path,
@@ -2556,7 +2556,7 @@ public machine retain_artifact(
                         receipt_json: move out_receipt_json
                     },
                 |bytes|::BufferAppendOutcome::Ok { buffer as retained_buffer } -> {
-                    let copied_ok: bool = blocks? copy_to_retained_buffer(source_path, @retained_buffer);
+                    let copied_ok: bool8 = blocks? copy_to_retained_buffer(source_path, @retained_buffer);
                     match copied_ok {
                         false -> RetainOutcome::Failed {
                                 retained_path: move retained_buffer,
@@ -2581,7 +2581,7 @@ public machine retain_artifact(
     machine copy_to_retained_buffer(
         source_path: @[u8],
         retained_buffer: @|bytes|::DynamicBytes
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
@@ -2595,7 +2595,7 @@ public machine retain_artifact(
         source_path: @[u8],
         dest_path: @[u8],
         expected_sha: @mutable [u8]
-    ) -> bool
+    ) -> bool8
         requires expected_sha.length >= 64
         blocks?
         terminates?
@@ -2610,7 +2610,7 @@ public machine retain_artifact(
         source_path: @[u8],
         target_name: @[u8],
         opt_level: @[u8],
-        is_binary: bool,
+        is_binary: bool8,
         cargo_artifact_json: @[u8],
         retained_buffer: |bytes|::DynamicBytes,
         out_receipt_json: |bytes|::DynamicBytes
@@ -2737,7 +2737,7 @@ public machine retain_artifact(
                     |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded_fp } -> {
                         let raw_fp: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded_fp.run);
                         let fp_contents: @[u8] = @raw_fp[0..|bytes|::min_u64(loaded_fp.length, raw_fp.length)];
-                        let is_opt: bool = optimized_fingerprint_json(opt_level, fp_contents);
+                        let is_opt: bool8 = optimized_fingerprint_json(opt_level, fp_contents);
                         match is_opt {
                             false -> {
                                 |bytes|::buffer_release(move loaded_fp);
@@ -2850,7 +2850,7 @@ public machine retain_artifact(
         depth: u64,
         key: @[u8],
         raw_value: @[u8],
-        trailing_comma: bool
+        trailing_comma: bool8
     ) -> |bytes|::BufferAppendOutcome
         crashes? Trap
         crashes? Abort
@@ -2869,7 +2869,7 @@ public machine retain_artifact(
         source_path: @[u8],
         dest_path: @[u8],
         expected_sha: @[u8]
-    ) -> bool
+    ) -> bool8
         requires expected_sha.length >= 64
         blocks?
         terminates?
@@ -2901,7 +2901,7 @@ public machine retain_artifact(
 public machine verify_producer(
     retained_paths: @[@[u8]],
     expected_sha256s: @[@[u8]]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -2914,7 +2914,7 @@ public machine verify_producer(
         retained_paths: @[@[u8]],
         expected_sha256s: @[@[u8]],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= retained_paths.length && retained_paths.length == expected_sha256s.length
         blocks?
         terminates?
@@ -2939,7 +2939,7 @@ public machine verify_producer(
 machine find_cargo_artifact(
     stdout_slice: @[u8],
     desired_target_name: @[u8],
-    require_executable: bool,
+    require_executable: bool8,
     out_path_storage: |bytes|::DynamicBytes,
     out_opt_buffer: |bytes|::DynamicBytes
 ) -> CargoArtifactMatch
@@ -2952,7 +2952,7 @@ machine find_cargo_artifact(
         text: @[u8],
         offset: u64,
         desired_target_name: @[u8],
-        require_executable: bool,
+        require_executable: bool8,
         path_storage: |bytes|::DynamicBytes,
         opt_storage: |bytes|::DynamicBytes
     ) -> CargoArtifactMatch
@@ -2988,7 +2988,7 @@ machine find_cargo_artifact(
                     true -> @text[offset..raw_end],
                     false -> ""
                 };
-                let hit: bool = line_matches_target(line, desired_target_name);
+                let hit: bool8 = line_matches_target(line, desired_target_name);
                 match hit {
                     false ->
                         match next_offset > offset {
@@ -3006,7 +3006,7 @@ machine find_cargo_artifact(
                                 }
                             }
                         };
-                        let is_quoted: bool = match path_raw_span.found && path_raw_span.start < path_raw_span.end && path_raw_span.end <= line.length {
+                        let is_quoted: bool8 = match path_raw_span.found && path_raw_span.start < path_raw_span.end && path_raw_span.end <= line.length {
                             false -> false,
                             true -> line[path_raw_span.start] == 34u8
                         };
@@ -3040,7 +3040,7 @@ machine find_cargo_artifact(
     machine line_matches_target(
         line: @[u8],
         desired_target_name: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         let reason_span: |json|::JsonSpan = |json|::find_object_field_raw(line, "reason");
         transition reason_span.found && reason_span.start <= reason_span.end && reason_span.end <= line.length {
@@ -3200,7 +3200,7 @@ public machine fixture_host(
                                 move err_buffer
                             );
                             |bytes|::buffer_release(move mbx_exe);
-                            let ok: bool = cmd_out.succeeded && !cmd_out.stdout_truncated;
+                            let ok: bool8 = cmd_out.succeeded && !cmd_out.stdout_truncated;
                             let |execution|::CommandOutput {
                                 succeeded as _,
                                 spawn_failed as _,
@@ -3298,8 +3298,8 @@ public machine fixture_host(
                                                             |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move fp }
                                                         },
                                                         RetainOutcome::Ok { retained_path as rp, receipt_json as rj } -> {
-                                                            let is_win: bool = |host_platform|::HostPlatform::is_windows();
-                                                            let wrote_fh: bool = blocks? write_named_bytes_file(directory, "fixture-host.json", @rj, is_win);
+                                                            let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
+                                                            let wrote_fh: bool8 = blocks? write_named_bytes_file(directory, "fixture-host.json", @rj, is_win);
                                                             |bytes|::buffer_release(move rj);
                                                             match wrote_fh {
                                                                 true -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move rp },
@@ -3321,8 +3321,8 @@ machine write_named_bytes_file(
     directory: @[u8],
     name: @[u8],
     content: @|bytes|::DynamicBytes,
-    is_win: bool
-) -> bool
+    is_win: bool8
+) -> bool8
     blocks?
     terminates?
     crashes? Trap
@@ -3341,7 +3341,7 @@ machine write_named_bytes_file(
                     let p_slice: @[u8] = @raw_p[0..|bytes|::min_u64(full_path.length, raw_p.length)];
                     let raw_c: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@content.run);
                     let c_slice: @[u8] = @raw_c[0..|bytes|::min_u64(content.length, raw_c.length)];
-                    let ok: bool = blocks? |execution|::write_json_file(p_slice, c_slice);
+                    let ok: bool8 = blocks? |execution|::write_json_file(p_slice, c_slice);
                     |bytes|::buffer_release(move full_path);
                     ok
                 }
@@ -3381,8 +3381,8 @@ public machine prepare(
                             }
                         },
                         |bytes|::BufferAppendOutcome::Ok { buffer as before_id } -> {
-                            let is_win: bool = |host_platform|::HostPlatform::is_windows();
-                            let wrote_before: bool = blocks? write_named_bytes_file(directory, "source-before.json", @before_id, is_win);
+                            let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
+                            let wrote_before: bool8 = blocks? write_named_bytes_file(directory, "source-before.json", @before_id, is_win);
                             match wrote_before {
                                 false -> {
                                     |bytes|::buffer_release(move before_id);
@@ -3416,7 +3416,7 @@ public machine prepare(
         program_args: @[@[u8]],
         environment: @[@[u8]],
         timeout_ms: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -3463,7 +3463,7 @@ public machine prepare(
                                                     move out_storage,
                                                     move err_buffer
                                                 );
-                                                let ok: bool = cmd_out.succeeded;
+                                                let ok: bool8 = cmd_out.succeeded;
                                                 |execution|::release_command_output(move cmd_out);
                                                 |bytes|::buffer_release(move exe_buffer);
                                                 ok
@@ -3477,8 +3477,8 @@ public machine prepare(
 
     machine write_build_inputs_json(
         directory: @[u8],
-        is_win: bool
-    ) -> bool
+        is_win: bool8
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -3539,7 +3539,7 @@ public machine prepare(
                                                                         false
                                                                     },
                                                                     |bytes|::BufferAppendOutcome::Ok { buffer as ready_inputs } -> {
-                                                                        let wrote: bool = blocks? write_named_bytes_file(
+                                                                        let wrote: bool8 = blocks? write_named_bytes_file(
                                                                             directory,
                                                                             "build-inputs.json",
                                                                             @ready_inputs,
@@ -3570,7 +3570,7 @@ public machine prepare(
             transition index >= keys.length {
                 true -> |bytes|::BufferAppendOutcome::Ok { buffer: move buffer },
                 false -> {
-                    let comma: bool = index + 1u64 < keys.length;
+                    let comma: bool8 = index + 1u64 < keys.length;
                     let key: @[u8] = keys[index];
                     match |bytes|::buffer_allocate(1024) {
                         |bytes|::BufferCreateOutcome::Failed -> |bytes|::BufferAppendOutcome::Failed { buffer: move buffer },
@@ -3610,7 +3610,7 @@ public machine prepare(
         repository_root: @[u8],
         directory: @[u8],
         before_id: @|bytes|::DynamicBytes,
-        is_win: bool,
+        is_win: bool8,
         out_cli_path: |bytes|::DynamicBytes,
         out_producer_json: |bytes|::DynamicBytes
     ) -> PrepareOutcome
@@ -3621,7 +3621,7 @@ public machine prepare(
         reaches |proc_auth|::ProcessArguments + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let rustc_args: [@[u8]; 1] = ["-vV"];
         let empty_env: [@[u8]; 0] = [];
-        let rustc_ok: bool = blocks? run_recorded_tool(
+        let rustc_ok: bool8 = blocks? run_recorded_tool(
             repository_root,
             directory,
             "rustc",
@@ -3636,7 +3636,7 @@ public machine prepare(
                 },
             true -> {
                 let mbx_ver_args: [@[u8]; 1] = ["--version"];
-                let mbx_ok: bool = blocks? run_recorded_tool(
+                let mbx_ok: bool8 = blocks? run_recorded_tool(
                     repository_root,
                     directory,
                     "mbx",
@@ -3666,7 +3666,7 @@ public machine prepare(
         repository_root: @[u8],
         directory: @[u8],
         before_id: @|bytes|::DynamicBytes,
-        is_win: bool,
+        is_win: bool8,
         out_cli_path: |bytes|::DynamicBytes,
         out_producer_json: |bytes|::DynamicBytes
     ) -> PrepareOutcome
@@ -3746,7 +3746,7 @@ public machine prepare(
                                                     move err_buffer
                                                 );
                                                 |bytes|::buffer_release(move mbx_exe);
-                                                let ok: bool = cmd_out.succeeded && !cmd_out.stdout_truncated;
+                                                let ok: bool8 = cmd_out.succeeded && !cmd_out.stdout_truncated;
                                                 let |execution|::CommandOutput {
                                                     succeeded as _,
                                                     spawn_failed as _,
@@ -3793,7 +3793,7 @@ public machine prepare(
         repository_root: @[u8],
         directory: @[u8],
         before_id: @|bytes|::DynamicBytes,
-        is_win: bool,
+        is_win: bool8,
         captured_out: @|bytes|::DynamicBytes,
         out_cli_path: |bytes|::DynamicBytes,
         out_producer_json: |bytes|::DynamicBytes
@@ -3898,7 +3898,7 @@ public machine prepare(
         repository_root: @[u8],
         directory: @[u8],
         before_id: @|bytes|::DynamicBytes,
-        is_win: bool,
+        is_win: bool8,
         stdout_slice: @[u8],
         cli_retained: |bytes|::DynamicBytes,
         exe_receipt: |bytes|::DynamicBytes,
@@ -4033,7 +4033,7 @@ public machine prepare(
         exe_receipt: @|bytes|::DynamicBytes,
         lib_retained: @|bytes|::DynamicBytes,
         lib_receipt: @|bytes|::DynamicBytes
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -4053,11 +4053,11 @@ public machine prepare(
         mutable exe_sha_len: u64 = 0u64;
         mutable lib_sha_buffer: [u8; 64];
         mutable lib_sha_len: u64 = 0u64;
-        let ok_exe_sha: bool = match exe_sha_span.found && exe_sha_span.start <= exe_sha_span.end && exe_sha_span.end <= er_slice.length {
+        let ok_exe_sha: bool8 = match exe_sha_span.found && exe_sha_span.start <= exe_sha_span.end && exe_sha_span.end <= er_slice.length {
             false -> false,
             true -> |json|::decode_json_string_to_slice(@er_slice[exe_sha_span.start..exe_sha_span.end], @mutable exe_sha_buffer[..], @mutable exe_sha_len)
         };
-        let ok_lib_sha: bool = match lib_sha_span.found && lib_sha_span.start <= lib_sha_span.end && lib_sha_span.end <= lr_slice.length {
+        let ok_lib_sha: bool8 = match lib_sha_span.found && lib_sha_span.start <= lib_sha_span.end && lib_sha_span.end <= lr_slice.length {
             false -> false,
             true -> |json|::decode_json_string_to_slice(@lr_slice[lib_sha_span.start..lib_sha_span.end], @mutable lib_sha_buffer[..], @mutable lib_sha_len)
         };
@@ -4075,7 +4075,7 @@ public machine prepare(
         repository_root: @[u8],
         directory: @[u8],
         before_id: @|bytes|::DynamicBytes,
-        is_win: bool,
+        is_win: bool8,
         out_cli_path: |bytes|::DynamicBytes,
         exe_receipt: @|bytes|::DynamicBytes,
         lib_retained: @|bytes|::DynamicBytes,
@@ -4102,10 +4102,10 @@ public machine prepare(
                         }
                     },
                     |bytes|::BufferAppendOutcome::Ok { buffer as after_id } -> {
-                        let wrote_after: bool = blocks? write_named_bytes_file(directory, "source-after.json", @after_id, is_win);
+                        let wrote_after: bool8 = blocks? write_named_bytes_file(directory, "source-after.json", @after_id, is_win);
                         let raw_b: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@before_id.run);
                         let b_slice: @[u8] = @raw_b[0..|bytes|::min_u64(before_id.length, raw_b.length)];
-                        let unchanged: bool = wrote_after && compare_buffers(b_slice, @after_id);
+                        let unchanged: bool8 = wrote_after && compare_buffers(b_slice, @after_id);
                         |bytes|::buffer_release(move after_id);
                         match unchanged {
                             false -> PrepareOutcome::Failed {
@@ -4113,7 +4113,7 @@ public machine prepare(
                                     producer_json: move out_producer_json
                                 },
                             true -> {
-                                let verified_ok: bool = blocks? verify_retained_pair(@out_cli_path, exe_receipt, lib_retained, lib_receipt);
+                                let verified_ok: bool8 = blocks? verify_retained_pair(@out_cli_path, exe_receipt, lib_retained, lib_receipt);
                                 match verified_ok {
                                     false -> PrepareOutcome::Failed {
                                             cli_path: move out_cli_path,
@@ -4192,7 +4192,7 @@ public machine prepare(
                                                                                                                     producer_json: move failed
                                                                                                                 },
                                                                                                             |bytes|::BufferAppendOutcome::Ok { buffer as final_json } -> {
-                                                                                                                let wrote_p: bool = blocks? write_named_bytes_file(
+                                                                                                                let wrote_p: bool8 = blocks? write_named_bytes_file(
                                                                                                                     directory,
                                                                                                                     "producer.json",
                                                                                                                     @final_json,
@@ -4232,7 +4232,7 @@ public machine prepare(
     machine compare_buffers(
         first_slice: @[u8],
         second_buffer: @|bytes|::DynamicBytes
-    ) -> bool
+    ) -> bool8
         reaches none {
         let raw_second: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@second_buffer.run);
         let second_slice: @[u8] = @raw_second[0..|bytes|::min_u64(second_buffer.length, raw_second.length)];

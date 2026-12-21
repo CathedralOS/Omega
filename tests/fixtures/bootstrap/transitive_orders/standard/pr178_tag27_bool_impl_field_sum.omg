@@ -6,7 +6,7 @@ data Span [copy] {
     count: u64;
 }
 
-machine valid_span(s: Span) -> bool
+machine valid_span(s: Span) -> bool8
     requires s.start <= LIMIT
     ensures !result || s.count <= LIMIT - s.start
     reaches none

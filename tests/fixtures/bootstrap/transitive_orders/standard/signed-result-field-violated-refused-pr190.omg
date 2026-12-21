@@ -1,6 +1,6 @@
 
 data OptI64 {
-    has_value: bool;
+    has_value: bool8;
     value: i64;
 }
 

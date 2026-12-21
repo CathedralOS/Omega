@@ -2,7 +2,7 @@ data Scratch [copy] {
     joined_q_count: u64;
     folded_count: u64;
 }
-machine clobber_folded(counts: @mutable Scratch) -> bool {
+machine clobber_folded(counts: @mutable Scratch) -> bool8 {
     counts.folded_count = 99u64;
     true
 }

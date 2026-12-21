@@ -26,7 +26,7 @@ def standalone_request_check():
     let valid: |subject|::RequestStructureResult = |subject|::check_ocreq_structure(@request[..]);
     let bound: |subject|::Binding = |subject|::check_commitment(@request[..], valid);
     request[{len(request) - 1}] = {request[-1] ^ 1}u8;
-    let mismatch: bool = match |subject|::check_commitment(@request[..], valid) {{
+    let mismatch: bool8 = match |subject|::check_commitment(@request[..], valid) {{
         |subject|::Binding::Mismatch {{ offset }} -> offset == {len(request) - 1}u64,
         _ -> false
     }};
@@ -55,7 +55,7 @@ LADDER = (
     match |subject|::validate_ordered_record_inventory(@ids[0..2], @ids[0..2]) == 0u32"""),
     ("psi_wire_callable_contracts", "callable_contracts.omg",
      """mutable ids: [u64; 2] = [1u64, 2u64];
-    mutable selected: [bool; 1] = [false];
+    mutable selected: [bool8; 1] = [false];
     mutable scratch: [u64; 1];
     match |subject|::validate_body_decl_contract_disjointness(
         @ids[0..1], @selected[0..1], @ids[1..2], @mutable scratch[0..1]) == 0u32"""),
@@ -68,10 +68,10 @@ LADDER = (
     out[0] = 77u8;
     let invalid: |encoding|::Outcome = |encoding|::encode_entry_stub(10u64, @mutable out[..]);
     let short: |encoding|::Outcome = |encoding|::encode_entry_stub(513u64, @mutable out[..30]);
-    let untouched: bool = out[0] == 77u8;
+    let untouched: bool8 = out[0] == 77u8;
     out[29] = 77u8;
     out[30] = 77u8;
-    let ready: bool = match |encoding|::encode_entry_stub(513u64, @mutable out[..]) {
+    let ready: bool8 = match |encoding|::encode_entry_stub(513u64, @mutable out[..]) {
         |encoding|::Outcome::Ready { length } -> length == 31u64,
         _ -> false
     };

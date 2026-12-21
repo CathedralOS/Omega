@@ -72,7 +72,7 @@ machine leave_and_charge(s: @mutable State, amount: u64) -> u64
     }
 }
 
-machine compact_count(flags: @[bool], i: u64, w: u64, n: u64) -> u64
+machine compact_count(flags: @[bool8], i: u64, w: u64, n: u64) -> u64
     requires w <= i && i <= n && n <= flags.length
     ensures result <= n
     terminates?
@@ -109,7 +109,7 @@ machine main() -> u8
     s.rem = 30u64;
     let a1: u64 = match s.a <= 10u64 { true -> preserve_a_across_calls(@mutable s, Tag::A), _ -> 0u64 };
     let r1: u64 = leave_and_charge(@mutable s, 12u64);
-    let fl: [bool; 4] = [true, false, true, true];
+    let fl: [bool8; 4] = [true, false, true, true];
     let kept: u64 = compact_count(@fl[0..4], 0u64, 0u64, 4u64);
     let sb: u64 = strict_below(4u64);
     match z == 0u64 && a1 == 10u64 && s.b == 9u64 && s.depth == 3u64 && r1 == 18u64 && kept == 3u64 && sb == 0u64 {

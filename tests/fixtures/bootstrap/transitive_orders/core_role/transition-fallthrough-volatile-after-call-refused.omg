@@ -1,5 +1,5 @@
 data Box { n: u64; }
-machine zero(b: @mutable Box) -> bool { b.n = 0; false }
+machine zero(b: @mutable Box) -> bool8 { b.n = 0; false }
 machine need_pos(v: u64) -> u8 requires v > 0 { 42 }
 machine bad(b: @mutable Box) -> u8 {
     transition {

@@ -30,7 +30,7 @@ machine accept_len(w: @mutable [u32], n: u64) -> u64
 {
     n
 }
-machine match_call_and_alias(w: @mutable [u32], n: u64, flag: bool) -> u64
+machine match_call_and_alias(w: @mutable [u32], n: u64, flag: bool8) -> u64
     requires n <= w.length
     ensures result <= w.length
 {
@@ -42,7 +42,7 @@ machine match_call_and_alias(w: @mutable [u32], n: u64, flag: bool) -> u64
     };
     accept_len(w, next_n)
 }
-machine is_sorted_adj(arr: @[u8; 8], i: u64, len: u64) -> bool
+machine is_sorted_adj(arr: @[u8; 8], i: u64, len: u64) -> bool8
     requires len <= 8u64 && i <= len
     terminates by len - i
 {
@@ -89,7 +89,7 @@ machine main() -> u8 {
     mutable w: [u32; 4];
     let wn: u64 = match_call_and_alias(@mutable w[..], 0u64, true);
     let arr: [u8; 8] = [1u8, 2u8, 4u8, 7u8, 9u8, 12u8, 15u8, 20u8];
-    let sorted: bool = is_sorted_adj(@arr, 0u64, 8u64);
+    let sorted: bool8 = is_sorted_adj(@arr, 0u64, 8u64);
     let pos: u64 = bsearch_lower(@arr, 0u64, 8u64, 9u8);
     match s == 3u64 && wn == 1u64 && w[0u64] == 9u32 && sorted && pos == 4u64 {
         true -> 42u8,

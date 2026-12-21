@@ -14,7 +14,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 // Development Gamma compiler CLI: compiles an authored Gamma source file into an
 // independent Alpha tape, replacing `tests/bootstrap/compiled_vm/gamma.py`.
 data CliOptions [linear] {
-    valid: bool;
+    valid: bool8;
     exit_code: i32;
     source_path: |buffer_lib|::ByteBuffer;
     output_path: |buffer_lib|::ByteBuffer;
@@ -95,7 +95,7 @@ machine find_last_separator(
 
 machine ensure_parent_directory(
     output_path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation {
@@ -194,7 +194,7 @@ machine parse_cli_options(
                             },
                             true -> {
                                 let token: @[u8] = @argument_storage[0..argument_buffer.length];
-                                let is_flag: bool = |buffer_lib|::bytes_starts_with(token, "--");
+                                let is_flag: bool8 = |buffer_lib|::bytes_starts_with(token, "--");
                                 transition is_flag {
                                     true -> {
                                         let flag_code: u8 = classify_limit_flag(token);
@@ -277,7 +277,7 @@ machine parse_cli_options(
                                         make_bad_options(move source_path, move output_path, limits, "flag expects an unsigned decimal integer"),
                                     |buffer_lib|::ParseU64Outcome::Ok { value as numeric } -> {
                                         let updated_limits: |tape_lib|::GammaLimits = apply_limit_flag(flag_code, numeric, limits);
-                                        let valid_interval: bool = updated_limits.stack_end >= updated_limits.stack_base && updated_limits.input_end >= updated_limits.input_base
+                                        let valid_interval: bool8 = updated_limits.stack_end >= updated_limits.stack_base && updated_limits.input_end >= updated_limits.input_base
                                             && updated_limits.output_end >= updated_limits.output_base && updated_limits.heap_end >= updated_limits.heap_base;
                                         transition valid_interval {
                                             false -> make_bad_options(move source_path, move output_path, limits, "memory limit end cannot precede its base"),
@@ -444,7 +444,7 @@ machine run_compiler(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let dir_ok: bool = blocks? ensure_parent_directory(output_path);
+        let dir_ok: bool8 = blocks? ensure_parent_directory(output_path);
         transition !dir_ok {
             true -> {
                 |buffer_lib|::buffer_close(move tape_bytes);
@@ -460,7 +460,7 @@ machine run_compiler(
                         1
                     },
                     true -> {
-                        let written: bool = blocks? |process_lib|::replace_file_atomic(output_path, @tape_storage[0..tape_bytes.length]);
+                        let written: bool8 = blocks? |process_lib|::replace_file_atomic(output_path, @tape_storage[0..tape_bytes.length]);
                         let tape_length: u64 = tape_bytes.length;
                         |buffer_lib|::buffer_close(move tape_bytes);
                         transition !written {

@@ -41,14 +41,14 @@ public const SORT_STRICT: u32 = 1;
 
 public data SortVal [copy] {
     level: u16;
-    is_strict: bool;
+    is_strict: bool8;
 }
 
 public machine sorts_equal(
     la: @|lvl|::LevelArena,
     a: SortVal,
     b: SortVal
-) -> bool {
+) -> bool8 {
     transition a.is_strict == b.is_strict {
         true -> |lvl|::levels_equal(la, a.level, b.level),
         _ -> false
@@ -69,7 +69,7 @@ public data TermArena [copy] {
     hc_dirty: [u16; 16384];
     hc_dirty_len: u32;
     count: u32;
-    dirty: bool;
+    dirty: bool8;
 }
 
 public machine term_arena_reset(
@@ -169,7 +169,7 @@ public machine term_arena_reset(
 public machine term_is_valid(
     ta: @TermArena,
     h: u32
-) -> bool {
+) -> bool8 {
     h > 0 && h < ta.count && h < MAX_TERMS
 }
 
@@ -596,7 +596,7 @@ public machine term_insert_node(
     )
         requires slot < MAX_TERMS
     {
-        let was_empty: bool = ta.hc_slots[slot] == 0;
+        let was_empty: bool8 = ta.hc_slots[slot] == 0;
         ta.hc_slots[slot] = h;
         let dl: u32 = ta.hc_dirty_len;
         match was_empty && dl < MAX_TERMS {
@@ -727,7 +727,7 @@ public machine term_sort(
     la: @|lvl|::LevelArena,
     ta: @mutable TermArena,
     level: u16,
-    is_strict: bool
+    is_strict: bool8
 ) -> u32 {
     let lp: u8 = match |lvl|::level_param_arity(la, level) > 0 {
         true -> 1,
@@ -1047,7 +1047,7 @@ public machine term_structurally_equal(
     ta: @TermArena,
     left: u32,
     right: u32
-) -> bool {
+) -> bool8 {
     transition left == right {
         true -> true,
         _ -> chk_bounds(la, ta, left, right)
@@ -1057,7 +1057,7 @@ public machine term_structurally_equal(
         ta: @TermArena,
         left: u32,
         right: u32
-    ) -> bool {
+    ) -> bool8 {
         transition left < MAX_TERMS && right < MAX_TERMS {
             true -> chk_tag(la, ta, left, right),
             _ -> false
@@ -1068,7 +1068,7 @@ public machine term_structurally_equal(
         ta: @TermArena,
         left: u32,
         right: u32
-    ) -> bool
+    ) -> bool8
         requires left < MAX_TERMS, right < MAX_TERMS
     {
         let lt: u8 = ta.tag[left];
@@ -1083,7 +1083,7 @@ public machine term_structurally_equal(
         left: u32,
         right: u32,
         t: u8
-    ) -> bool
+    ) -> bool8
         requires left < MAX_TERMS, right < MAX_TERMS
     {
         transition t == T_VAR {
@@ -1095,7 +1095,7 @@ public machine term_structurally_equal(
         ta: @TermArena,
         left: u32,
         right: u32
-    ) -> bool
+    ) -> bool8
         requires left < MAX_TERMS, right < MAX_TERMS
     {
         ta.c0[left] == ta.c0[right]
@@ -1106,7 +1106,7 @@ public machine term_structurally_equal(
         left: u32,
         right: u32,
         t: u8
-    ) -> bool
+    ) -> bool8
         requires left < MAX_TERMS, right < MAX_TERMS
     {
         transition t == T_TWO || t == T_TWO_ZERO || t == T_TWO_ONE || t == T_EMPTY {
@@ -1120,7 +1120,7 @@ public machine term_structurally_equal(
         left: u32,
         right: u32,
         t: u8
-    ) -> bool
+    ) -> bool8
         requires left < MAX_TERMS, right < MAX_TERMS
     {
         transition t == T_SORT {
@@ -1134,7 +1134,7 @@ public machine term_structurally_equal(
         left: u32,
         right: u32,
         t: u8
-    ) -> bool
+    ) -> bool8
         requires left < MAX_TERMS, right < MAX_TERMS
     {
         transition t == T_CONST {
@@ -1147,7 +1147,7 @@ public machine term_structurally_equal(
         ta: @TermArena,
         left: u32,
         right: u32
-    ) -> bool
+    ) -> bool8
         requires left < MAX_TERMS, right < MAX_TERMS
     {
         let l0: u32 = ta.c0[left];
@@ -1166,7 +1166,7 @@ public machine term_structurally_equal(
         rs: u32,
         i: u32,
         n: u32
-    ) -> bool
+    ) -> bool8
         requires i <= MAX_CONST_LEVELS
         terminates by MAX_CONST_LEVELS - i
     {
@@ -1182,7 +1182,7 @@ public machine term_structurally_equal(
         rs: u32,
         i: u32,
         n: u32
-    ) -> bool
+    ) -> bool8
         requires i <= MAX_CONST_LEVELS
     {
         transition ls < MAX_CONST_LEVELS && rs < MAX_CONST_LEVELS && i < MAX_CONST_LEVELS && i < MAX_CONST_LEVELS - ls && i < MAX_CONST_LEVELS - rs
@@ -1198,7 +1198,7 @@ public machine term_structurally_equal(
         rs: u32,
         i: u32,
         n: u32
-    ) -> bool
+    ) -> bool8
         requires ls < MAX_CONST_LEVELS, rs < MAX_CONST_LEVELS, i < MAX_CONST_LEVELS, ls + i < MAX_CONST_LEVELS, rs + i < MAX_CONST_LEVELS
     {
         let li: u32 = ls + i;
@@ -1213,7 +1213,7 @@ public machine term_structurally_equal(
         ta: @TermArena,
         left: u32,
         right: u32
-    ) -> bool
+    ) -> bool8
         requires left < MAX_TERMS, right < MAX_TERMS
     {
         transition ta.req_bind[left] == ta.req_bind[right] && ta.has_lparam[left] == ta.has_lparam[right] {
@@ -1226,7 +1226,7 @@ public machine term_structurally_equal(
         ta: @TermArena,
         left: u32,
         right: u32
-    ) -> bool
+    ) -> bool8
         requires left < MAX_TERMS, right < MAX_TERMS
     {
         let l0: u32 = ta.c0[left];
@@ -1240,7 +1240,7 @@ public machine term_structurally_equal(
         la: @|lvl|::LevelArena,
         l0: u32,
         r0: u32
-    ) -> bool
+    ) -> bool8
         requires l0 < 65536, r0 < 65536
     {
         |lvl|::levels_equal(la, l0 as u16, r0 as u16)
@@ -1250,7 +1250,7 @@ public machine term_structurally_equal(
         ta: @TermArena,
         left: u32,
         right: u32
-    ) -> bool {
+    ) -> bool8 {
         mutable sl: [u32; 128];
         mutable sr: [u32; 128];
         term_equal_buf(la, ta, left, right, @mutable sl[..], @mutable sr[..])
@@ -1264,7 +1264,7 @@ public machine term_equal_buf(
     right: u32,
     sl: @mutable [u32],
     sr: @mutable [u32]
-) -> bool {
+) -> bool8 {
     transition sl.length > 0 && sr.length > 0 {
         true -> start(la, ta, left, right, sl, sr),
         _ -> false
@@ -1276,7 +1276,7 @@ public machine term_equal_buf(
         right: u32,
         sl: @mutable [u32],
         sr: @mutable [u32]
-    ) -> bool
+    ) -> bool8
         requires sl.length > 0, sr.length > 0
     {
         sl[0] = left;
@@ -1290,7 +1290,7 @@ public machine term_equal_buf(
         sr: @mutable [u32],
         sp: u32,
         steps: u32
-    ) -> bool
+    ) -> bool8
         requires steps <= 1048576
         terminates by 1048576 - steps
     {
@@ -1311,7 +1311,7 @@ public machine term_equal_buf(
         sr: @mutable [u32],
         nsp: u32,
         steps: u32
-    ) -> bool
+    ) -> bool8
         requires (nsp as u64) < sl.length, (nsp as u64) < sr.length, steps <= 1048576
     {
         let l: u32 = sl[nsp as u64];
@@ -1330,7 +1330,7 @@ public machine term_equal_buf(
         l: u32,
         r: u32,
         steps: u32
-    ) -> bool
+    ) -> bool8
         requires steps <= 1048576
     {
         transition l < MAX_TERMS && r < MAX_TERMS {
@@ -1347,7 +1347,7 @@ public machine term_equal_buf(
         l: u32,
         r: u32,
         steps: u32
-    ) -> bool
+    ) -> bool8
         requires l < MAX_TERMS, r < MAX_TERMS, steps <= 1048576
     {
         let tl: u8 = ta.tag[l];
@@ -1367,7 +1367,7 @@ public machine term_equal_buf(
         r: u32,
         t: u8,
         steps: u32
-    ) -> bool
+    ) -> bool8
         requires l < MAX_TERMS, r < MAX_TERMS, steps <= 1048576
     {
         transition t == T_VAR {
@@ -1384,7 +1384,7 @@ public machine term_equal_buf(
         a: u32,
         b: u32,
         steps: u32
-    ) -> bool
+    ) -> bool8
         requires steps <= 1048576
     {
         transition a == b {
@@ -1402,7 +1402,7 @@ public machine term_equal_buf(
         r: u32,
         t: u8,
         steps: u32
-    ) -> bool
+    ) -> bool8
         requires l < MAX_TERMS, r < MAX_TERMS, steps <= 1048576
     {
         transition t == T_SORT {
@@ -1419,7 +1419,7 @@ public machine term_equal_buf(
         l: u32,
         r: u32,
         steps: u32
-    ) -> bool
+    ) -> bool8
         requires l < MAX_TERMS, r < MAX_TERMS, steps <= 1048576
     {
         let ll: u32 = ta.c0[l];
@@ -1438,7 +1438,7 @@ public machine term_equal_buf(
         ll: u32,
         rl: u32,
         steps: u32
-    ) -> bool
+    ) -> bool8
         requires ll < |lvl|::MAX_LEVELS, rl < |lvl|::MAX_LEVELS, steps <= 1048576
     {
         transition |lvl|::levels_equal(la, ll as u16, rl as u16) {
@@ -1456,7 +1456,7 @@ public machine term_equal_buf(
         r: u32,
         t: u8,
         steps: u32
-    ) -> bool
+    ) -> bool8
         requires l < MAX_TERMS, r < MAX_TERMS, steps <= 1048576
     {
         transition t == T_CONST {
@@ -1473,7 +1473,7 @@ public machine term_equal_buf(
         l: u32,
         r: u32,
         steps: u32
-    ) -> bool
+    ) -> bool8
         requires l < MAX_TERMS, r < MAX_TERMS, steps <= 1048576
     {
         let l0: u32 = ta.c0[l];
@@ -1492,7 +1492,7 @@ public machine term_equal_buf(
         rs: u32,
         i: u32,
         n: u32
-    ) -> bool
+    ) -> bool8
         requires i <= MAX_CONST_LEVELS
         terminates by MAX_CONST_LEVELS - i
     {
@@ -1508,7 +1508,7 @@ public machine term_equal_buf(
         rs: u32,
         i: u32,
         n: u32
-    ) -> bool
+    ) -> bool8
         requires i <= MAX_CONST_LEVELS
     {
         transition i < MAX_CONST_LEVELS && ls < MAX_CONST_LEVELS && rs < MAX_CONST_LEVELS {
@@ -1523,7 +1523,7 @@ public machine term_equal_buf(
         rs: u32,
         i: u32,
         n: u32
-    ) -> bool
+    ) -> bool8
         requires i < MAX_CONST_LEVELS, ls < MAX_CONST_LEVELS, rs < MAX_CONST_LEVELS
     {
         let li: u32 = ls + i;
@@ -1542,7 +1542,7 @@ public machine term_equal_buf(
         n: u32,
         li: u32,
         ri: u32
-    ) -> bool
+    ) -> bool8
         requires i < MAX_CONST_LEVELS, li < MAX_CONST_LEVELS, ri < MAX_CONST_LEVELS
     {
         transition |lvl|::levels_equal(la, ta.const_levels[li], ta.const_levels[ri]) {
@@ -1560,7 +1560,7 @@ public machine term_equal_buf(
         r: u32,
         n: u32,
         steps: u32
-    ) -> bool
+    ) -> bool8
         requires steps <= 1048576
     {
         transition n == 0 {
@@ -1632,7 +1632,7 @@ public machine term_contains_free_var(
     ta: @TermArena,
     root: u32,
     index: u32
-) -> bool {
+) -> bool8 {
     transition root < MAX_TERMS {
         true -> fast_chk(ta, root, index),
         _ -> false
@@ -1641,7 +1641,7 @@ public machine term_contains_free_var(
         ta: @TermArena,
         root: u32,
         index: u32
-    ) -> bool
+    ) -> bool8
         requires root < MAX_TERMS
     {
         transition (ta.req_bind[root] as u32) <= index {
@@ -1653,7 +1653,7 @@ public machine term_contains_free_var(
         ta: @TermArena,
         root: u32,
         index: u32
-    ) -> bool {
+    ) -> bool8 {
         mutable st: [u32; 128];
         mutable si: [u32; 128];
         term_contains_free_var_buf(ta, root, index, @mutable st[..], @mutable si[..])
@@ -1666,7 +1666,7 @@ public machine term_contains_free_var_buf(
     index: u32,
     st: @mutable [u32],
     si: @mutable [u32]
-) -> bool {
+) -> bool8 {
     transition st.length > 0 && si.length > 0 {
         true -> start(ta, root, index, st, si),
         _ -> false
@@ -1677,7 +1677,7 @@ public machine term_contains_free_var_buf(
         index: u32,
         st: @mutable [u32],
         si: @mutable [u32]
-    ) -> bool
+    ) -> bool8
         requires st.length > 0, si.length > 0
     {
         st[0] = root;
@@ -1690,7 +1690,7 @@ public machine term_contains_free_var_buf(
         si: @mutable [u32],
         sp: u32,
         steps: u32
-    ) -> bool
+    ) -> bool8
         requires steps <= 1048576
         terminates by 1048576 - steps
     {
@@ -1705,7 +1705,7 @@ public machine term_contains_free_var_buf(
         si: @mutable [u32],
         nsp: u32,
         steps: u32
-    ) -> bool
+    ) -> bool8
         requires (nsp as u64) < st.length, (nsp as u64) < si.length, steps <= 1048576
     {
         let h: u32 = st[nsp as u64];
@@ -1723,7 +1723,7 @@ public machine term_contains_free_var_buf(
         h: u32,
         idx: u32,
         steps: u32
-    ) -> bool
+    ) -> bool8
         requires h < MAX_TERMS, steps <= 1048576
     {
         transition (ta.req_bind[h] as u32) <= idx {
@@ -1740,7 +1740,7 @@ public machine term_contains_free_var_buf(
         idx: u32,
         t: u8,
         steps: u32
-    ) -> bool
+    ) -> bool8
         requires h < MAX_TERMS, steps <= 1048576
     {
         transition t == T_VAR {
@@ -1759,7 +1759,7 @@ public machine term_contains_free_var_buf(
         pos: u32,
         idx: u32,
         steps: u32
-    ) -> bool
+    ) -> bool8
         requires steps <= 1048576
     {
         transition pos == idx {
@@ -1932,7 +1932,7 @@ public data SignatureArena [copy] {
     k_c: [u16; 64];
     k_d: [u16; 64];
     count: u32;
-    dirty: bool;
+    dirty: bool8;
 
     // Accepted constructor table (indexed by decl index 0..63)
     is_ctor: [u8; 64];

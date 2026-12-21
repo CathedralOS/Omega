@@ -1,6 +1,6 @@
 machine need_eq(x: @[u64], y: @[u64]) -> u64 requires x.length == y.length { x.length }
 machine bad(a: @[u64], b: @[u64], c: @[u64], d: @[u64]) -> u64 {
-    let ok: bool = a.length == b.length && c.length == d.length;
+    let ok: bool8 = a.length == b.length && c.length == d.length;
     transition ok { false -> 0u64, true -> need_eq(b, d) }
 }
 machine main() -> u8 { 42u8 }

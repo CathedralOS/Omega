@@ -1,5 +1,5 @@
 
-machine bytes_eq_loop(a: @[u8], b: @[u8], i: u64) -> bool
+machine bytes_eq_loop(a: @[u8], b: @[u8], i: u64) -> bool8
     requires i <= a.length && i <= b.length
     terminates by a.length - i
 {
@@ -19,7 +19,7 @@ machine bytes_eq_loop(a: @[u8], b: @[u8], i: u64) -> bool
     }
 }
 
-machine walk_sorted(entries: @[u64], count: u64, idx: u64) -> bool
+machine walk_sorted(entries: @[u64], count: u64, idx: u64) -> bool8
     requires count <= entries.length
     requires count >= 2u64
     requires idx <= count - 1u64
@@ -80,7 +80,7 @@ machine need_mod_signed(x: i64) -> i64
     x
 }
 
-machine check_signed_div_mod(a: i64, b: i64) -> bool
+machine check_signed_div_mod(a: i64, b: i64) -> bool8
     requires a >= 10i64 && a <= 20i64
 {
     let q: i64 = need_range(a / 2i64);
@@ -93,11 +93,11 @@ machine main() -> u8 reaches none {
     let x: [u8; 3] = [1u8, 2u8, 3u8];
     let y: [u8; 3] = [1u8, 2u8, 3u8];
     let e: [u64; 3] = [10u64, 20u64, 30u64];
-    let eq_ok: bool = bytes_eq_loop(@x[..], @y[..], 0u64);
-    let sorted_ok: bool = walk_sorted(@e[..], 3u64, 0u64);
+    let eq_ok: bool8 = bytes_eq_loop(@x[..], @y[..], 0u64);
+    let sorted_ok: bool8 = walk_sorted(@e[..], 3u64, 0u64);
     let step_ok: u64 = step_from_sub2(1u64, 3u64);
     let bl: u64 = bit_length_nonneg_loop(13i64, 0u64);
-    let dm: bool = check_signed_div_mod(15i64, -11i64);
+    let dm: bool8 = check_signed_div_mod(15i64, -11i64);
     match eq_ok && sorted_ok && step_ok == 2u64 && bl == 4u64 && dm {
         true -> 42u8,
         false -> 1u8

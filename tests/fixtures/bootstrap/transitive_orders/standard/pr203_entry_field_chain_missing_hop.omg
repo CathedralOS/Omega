@@ -6,7 +6,7 @@ machine accept_next(limit: u64, value: u64) -> u64
     requires value <= limit {
     value
 }
-machine step_span(visible: Span, index: u64, pick_index: bool) -> u64
+machine step_span(visible: Span, index: u64, pick_index: bool8) -> u64
     requires visible.start <= visible.end
     requires index < 100u64 {
     let chosen: u64 = match pick_index {

@@ -34,7 +34,7 @@ public machine lexical_case_name(
 machine is_table_admitted(
     fn_id: u64,
     byte_value: u64
-) -> bool {
+) -> bool8 {
     match fn_id {
         1 -> byte_value == 9 || byte_value == 10 || byte_value == 13 || (byte_value >= 32 && byte_value <= 126),
         2 -> byte_value == 9 || byte_value == 10 || byte_value == 13 || byte_value == 32 || byte_value == 44,
@@ -92,7 +92,7 @@ public machine build_lexical_case(
         false -> root_rights[1023]
     };
 
-    let definitions_ok: bool = definitions.length <= 16777216;
+    let definitions_ok: bool8 = definitions.length <= 16777216;
     let definitions_bytes: u64 = match definitions_ok {
         true -> definitions.length,
         false -> {
@@ -117,7 +117,7 @@ public machine build_lexical_case(
                             request_state.overflow = true;
                         },
                         true -> {
-                            let patched: bool = |wire_mod|::patch_u32_le(request_buffer, theory_start + symbol_offset, |encoding|::TRUE_CTOR);
+                            let patched: bool8 = |wire_mod|::patch_u32_le(request_buffer, theory_start + symbol_offset, |encoding|::TRUE_CTOR);
                             match patched {
                                 true -> {},
                                 false -> {

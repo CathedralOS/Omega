@@ -236,7 +236,7 @@ public machine parse_proc_status_cpus_allowed(
 }
 
 public data OptionalNice [copy] {
-    has_value: bool;
+    has_value: bool8;
     value: i64;
 }
 

@@ -1,4 +1,4 @@
-machine choose(flag: bool) -> u64
+machine choose(flag: bool8) -> u64
     ensures result == 16384u64 || result == 4096u64 {
     match flag { true -> 16384u64, false -> 4096u64 }
 }

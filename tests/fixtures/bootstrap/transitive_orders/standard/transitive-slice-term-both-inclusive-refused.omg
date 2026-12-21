@@ -1,12 +1,12 @@
 
-machine bad(src: @[u8], start: u64, end: u64) -> bool terminates? {
+machine bad(src: @[u8], start: u64, end: u64) -> bool8 terminates? {
     transition start < 1000000000 && start + 1 <= end && end <= src.length {
         true -> chk(src, start),
         _ -> false
     }
-    machine chk(src: @[u8], start: u64) -> bool
+    machine chk(src: @[u8], start: u64) -> bool8
     requires start < 1000000000, start + 1 < src.length terminates? {
         src[start + 1] == 120
     }
 }
-machine main() -> u8 terminates? { let _: bool = bad("0x", 0, 2); 0 }
+machine main() -> u8 terminates? { let _: bool8 = bad("0x", 0, 2); 0 }

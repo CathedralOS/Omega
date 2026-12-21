@@ -35,23 +35,23 @@ public data EnvVarOutcome {
 }
 
 public data EnvSecondsOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     seconds: u64;
 }
 
 public data ProcessRunOutcome {
-    ok: bool;
-    timed_out: bool;
-    exited: bool;
+    ok: bool8;
+    timed_out: bool8;
+    exited: bool8;
     exit_code: u32;
-    signaled: bool;
+    signaled: bool8;
     signal_num: u32;
     stdout_buffer: |byte_buffer|::ByteBuffer;
     stderr_buffer: |byte_buffer|::ByteBuffer;
 }
 
 data DrainOutcome {
-    ok: bool;
+    ok: bool8;
     buffer: |byte_buffer|::ByteBuffer;
 }
 
@@ -169,7 +169,7 @@ public machine open_sized_host_file(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    let valid_path: bool = |byte_obs|::no_nul(path);
+    let valid_path: bool8 = |byte_obs|::no_nul(path);
     transition valid_path {
         false -> |source_lib|::ReadFileOutcome::Failed { buffer: open_empty_buffer() },
         true -> blocks? query_open_and_read(path)
@@ -503,7 +503,7 @@ public machine run_process(
             stdout as stdout_pipe,
             stderr as stderr_pipe
         } = move child;
-        let write_ok: bool = blocks? write_all_pipe(@stdin_pipe, stdin_bytes, 0u64);
+        let write_ok: bool8 = blocks? write_all_pipe(@stdin_pipe, stdin_bytes, 0u64);
         _ = |process_lib|::ConsoleProcessService::close_writer(move stdin_pipe);
         let frequency: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
         let start_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
@@ -548,7 +548,7 @@ public machine run_process(
         pipe: @|process_lib|::PipeWriter,
         bytes: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= bytes.length
         terminates by bytes.length - offset
         blocks? {
@@ -572,14 +572,14 @@ public machine run_process(
         }
 
         machine finish_write_true(
-        ) -> bool
+        ) -> bool8
             blocks?
             reaches none {
             true
         }
 
         machine finish_write_false(
-        ) -> bool
+        ) -> bool8
             blocks?
             reaches none {
             false
@@ -590,7 +590,7 @@ public machine run_process(
         now_ticks: u64,
         start_ticks: u64,
         max_ticks: u64
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition max_ticks == 0u64 {
             true -> false,
@@ -680,7 +680,7 @@ public machine run_process(
             },
             |process_lib|::WaitPollOutcome::Running { child as live_process } -> {
                 let now_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
-                let timed_out: bool = check_timed_out(now_ticks, start_ticks, max_ticks);
+                let timed_out: bool8 = check_timed_out(now_ticks, start_ticks, max_ticks);
                 transition !stdout_ok || !stderr_ok || timed_out {
                     true -> {
                         _ = blocks? |process_lib|::ConsoleProcessService::terminate(move live_process);
@@ -723,7 +723,7 @@ public machine run_process(
     }
 
     machine finish_drain_blocking(
-        ok: bool,
+        ok: bool8,
         buffer: |byte_buffer|::ByteBuffer
     ) -> DrainOutcome
         blocks?
@@ -982,7 +982,7 @@ public machine resolve_xtask_binary(
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort {
-    let is_windows: bool = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+    let is_windows: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
     match |byte_buffer|::buffer_open(64u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> blocks? fail_grow_blocking(move output),
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as env_init } ->
@@ -1014,7 +1014,7 @@ public machine resolve_xtask_binary(
 
     machine resolve_from_slice(
         direct_slice: @[u8],
-        is_windows: bool,
+        is_windows: bool8,
         output: |byte_buffer|::ByteBuffer
     ) -> |byte_buffer|::BufferGrowOutcome
         blocks?
@@ -1039,7 +1039,7 @@ public machine resolve_xtask_binary(
 
     machine resolve_default(
         repo_root: @[u8],
-        is_windows: bool,
+        is_windows: bool8,
         output: |byte_buffer|::ByteBuffer
     ) -> |byte_buffer|::BufferGrowOutcome
         blocks?
@@ -1059,7 +1059,7 @@ public machine resolve_xtask_binary(
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> blocks? fail_grow_blocking(move kept_buffer),
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as release_path } -> {
                 let rel_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@release_path.run);
-                let use_release: bool = blocks? check_release_exists(release_path.length, rel_raw);
+                let use_release: bool8 = blocks? check_release_exists(release_path.length, rel_raw);
                 transition use_release {
                     true -> blocks? keep_grow_blocking(move release_path),
                     false -> {
@@ -1103,7 +1103,7 @@ public machine resolve_xtask_binary(
     machine check_release_exists(
         path_length: u64,
         rel_raw: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemMetadataQuery {
@@ -1114,7 +1114,7 @@ public machine resolve_xtask_binary(
     }
 
     machine fail_release_exists_blocking(
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches none {
         false
@@ -1129,7 +1129,7 @@ public machine find_sh_executable(
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort {
-    let is_windows: bool = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+    let is_windows: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
     transition is_windows {
         false -> blocks? push_sh_blocking(move output, "/bin/sh"),
         true ->
@@ -1233,7 +1233,7 @@ public machine pack_source_closure(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let has_prefix: bool = prefix_rel.length > 0u64;
+        let has_prefix: bool8 = prefix_rel.length > 0u64;
         transition prepare_prefix_buffer(repo_root, has_prefix, prefix_rel, move prefix_init) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                 |byte_buffer|::buffer_close(move kept_buffer);
@@ -1256,7 +1256,7 @@ public machine pack_source_closure(
                         let xtask_slice: @[u8] = @xtask_raw[0..xtask_path.length];
                         let manifest_slice: @[u8] = @manifest_raw[0..manifest_path.length];
                         let prefix_slice: @[u8] = @prefix_raw[0..prefix_path.length];
-                        let spawned_ok: bool = blocks? spawn_xtask_closure(xtask_slice, manifest_slice, output_path, has_prefix, prefix_slice);
+                        let spawned_ok: bool8 = blocks? spawn_xtask_closure(xtask_slice, manifest_slice, output_path, has_prefix, prefix_slice);
                         |byte_buffer|::buffer_close(move prefix_path);
                         |byte_buffer|::buffer_close(move manifest_path);
                         |byte_buffer|::buffer_close(move xtask_path);
@@ -1286,7 +1286,7 @@ public machine pack_source_closure(
 
     machine prepare_prefix_buffer(
         repo_root: @[u8],
-        has_prefix: bool,
+        has_prefix: bool8,
         prefix_rel: @[u8],
         prefix_init: |byte_buffer|::ByteBuffer
     ) -> |byte_buffer|::BufferGrowOutcome
@@ -1308,11 +1308,11 @@ public machine pack_source_closure(
 
     machine finish_xtask_outcome(
         result: ProcessRunOutcome
-    ) -> bool
+    ) -> bool8
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let good: bool = result.ok && !result.timed_out && result.exited && result.exit_code == 0u32 && result.stderr_buffer.length == 0u64;
+        let good: bool8 = result.ok && !result.timed_out && result.exited && result.exit_code == 0u32 && result.stderr_buffer.length == 0u64;
         |byte_buffer|::buffer_close(move result.stdout_buffer);
         |byte_buffer|::buffer_close(move result.stderr_buffer);
         good
@@ -1322,9 +1322,9 @@ public machine pack_source_closure(
         xtask_slice: @[u8],
         manifest_slice: @[u8],
         output_path: @[u8],
-        has_prefix: bool,
+        has_prefix: bool8,
         prefix_slice: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1359,7 +1359,7 @@ machine push_repo_env_entry(
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort {
-    let is_windows: bool = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+    let is_windows: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
     match |byte_buffer|::buffer_push_slice(move buffer, "OMEGA_REPO_ROOT=") {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_key } -> {
@@ -1418,7 +1418,7 @@ public machine run_shell_script(
     script_body: @[u8],
     extra_args: @[@[u8]],
     timeout_seconds: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
@@ -1479,7 +1479,7 @@ public machine run_shell_script(
                                                                 @script_raw[0..script_buffer.length],
                                                                 "bootstrap-gate"
                                                             ];
-                                                            let passed: bool = finish_shell_outcome(blocks? run_process(
+                                                            let passed: bool8 = finish_shell_outcome(blocks? run_process(
                                                                 @sh_raw[0..sh_buffer.length],
                                                                 @shell_argv[..],
                                                                 repo_root,
@@ -1502,7 +1502,7 @@ public machine run_shell_script(
     }
 
     machine fail_shell_blocking(
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches none {
         false
@@ -1510,11 +1510,11 @@ public machine run_shell_script(
 
     machine finish_shell_outcome(
         outcome: ProcessRunOutcome
-    ) -> bool
+    ) -> bool8
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let passed: bool = outcome.ok && outcome.exited && outcome.exit_code == 0u32;
+        let passed: bool8 = outcome.ok && outcome.exited && outcome.exit_code == 0u32;
         |byte_buffer|::buffer_close(move outcome.stdout_buffer);
         |byte_buffer|::buffer_close(move outcome.stderr_buffer);
         passed
@@ -1610,14 +1610,14 @@ public machine reconstruct_beta_and_gamma(
     repo_root: @[u8],
     work_dir: @[u8],
     timeout_seconds: u64
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardOutput
     crashes? Trap
     crashes? Abort {
     let script: @[u8] = ". \"$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh\"; . \"$OMEGA_REPO_ROOT/tools/bootstrap/beta/artifact_env.sh\"; . \"$OMEGA_REPO_ROOT/tools/bootstrap/gamma/evaluator_env.sh\"; materialize_beta_compiler \"$1/beta-seed\"; \"$1/beta-seed\" < \"$OMEGA_PATH_BETA_COMPILER_SOURCE\" > \"$1/beta.tape\"; cmp \"$1/beta.tape\" \"$OMEGA_PATH_BETA_COMPILER_TAPE\"; stamp_seed \"$1/beta.tape\" \"$OMEGA_PATH_ALPHA/$ALPHA_SEED\" \"$1/beta\"; require_gamma_evaluator_identity; \"$1/beta\" < \"$OMEGA_PATH_GAMMA_EVALUATOR_SOURCE\" > \"$1/gamma.tape\"; cmp \"$1/gamma.tape\" \"$OMEGA_PATH_GAMMA_EVALUATOR_TAPE\"; stamp_seed \"$1/gamma.tape\" \"$OMEGA_PATH_ALPHA/$ALPHA_SEED\" \"$1/reference\"";
-    let is_windows: bool = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+    let is_windows: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
     transition |byte_buffer|::buffer_open(work_dir.length +| 16u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> blocks? fail_reconstruct_blocking(),
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as work_init } ->
@@ -1636,7 +1636,7 @@ public machine reconstruct_beta_and_gamma(
                         },
                         true -> {
                             let args: [@[u8]; 1] = [@raw[0..normalized.length]];
-                            let passed: bool = blocks? run_shell_script(repo_root, script, @args[..], timeout_seconds);
+                            let passed: bool8 = blocks? run_shell_script(repo_root, script, @args[..], timeout_seconds);
                             |byte_buffer|::buffer_close(move normalized);
                             match passed {
                                 false -> false,
@@ -1652,7 +1652,7 @@ public machine reconstruct_beta_and_gamma(
     }
 
     machine fail_reconstruct_blocking(
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches none {
         false
@@ -1660,7 +1660,7 @@ public machine reconstruct_beta_and_gamma(
 
     machine normalize_work_buffer(
         buffer: |byte_buffer|::ByteBuffer,
-        is_windows: bool
+        is_windows: bool8
     ) -> |byte_buffer|::ByteBuffer
         reaches |vm|::OsPageMemory
         crashes? Trap
@@ -1712,7 +1712,7 @@ public machine reconstruct_beta_and_gamma(
 
 public machine host_remove_file(
     path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemNamespaceMutation {
     transition |byte_obs|::no_nul(path) {
@@ -1727,7 +1727,7 @@ public machine host_remove_file(
 
 public machine host_remove_dir_all(
     path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
@@ -1744,7 +1744,7 @@ public machine host_remove_dir_all(
 public machine host_rename(
     from_path: @[u8],
     to_path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemNamespaceMutation {
     transition |byte_obs|::no_nul(from_path) && |byte_obs|::no_nul(to_path) {
@@ -1761,7 +1761,7 @@ public machine write_host_file_atomic(
     directory: @[u8],
     file_name: @[u8],
     bytes: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1791,7 +1791,7 @@ public machine write_host_file_atomic(
                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as pending_path } -> {
                                     let pending_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@pending_path.run);
                                     let target_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@target_path.run);
-                                    let ok: bool = match pending_path.length <= pending_raw.length && target_path.length <= target_raw.length {
+                                    let ok: bool8 = match pending_path.length <= pending_raw.length && target_path.length <= target_raw.length {
                                         false -> false,
                                         true -> {
                                             let pending_slice: @[u8] = @pending_raw[0..pending_path.length];

@@ -12,7 +12,7 @@ machine clamp_upper(value: u64, limit: u64) -> u64
         false -> limit
     }
 }
-machine step_counts(items: @[u64], cursor: u64, total: u64, flag: bool, frame_in: Frame) -> u64
+machine step_counts(items: @[u64], cursor: u64, total: u64, flag: bool8, frame_in: Frame) -> u64
     requires cursor < items.length
     requires total < items.length
     requires frame_in.count <= 8u64

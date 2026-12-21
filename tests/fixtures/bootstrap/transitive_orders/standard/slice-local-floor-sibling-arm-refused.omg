@@ -1,4 +1,4 @@
-machine f(keys: @[u32], flag: bool) -> u32 {
+machine f(keys: @[u32], flag: bool8) -> u32 {
     match flag { true -> { let lim: u64 = keys.length; transition lim > 1u64 { true -> 1u32, false -> 0u32 } }, false -> keys[0u64] }
 }
 machine main() -> u8 { 42u8 }

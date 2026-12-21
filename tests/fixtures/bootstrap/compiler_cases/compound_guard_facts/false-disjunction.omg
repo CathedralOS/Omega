@@ -1,4 +1,4 @@
-machine marker(p:u32) -> bool { p == 7 }
+machine marker(p:u32) -> bool8 { p == 7 }
 machine use(x:u32) -> u8 { match x == 7 { true -> 42, _ -> 1 } }
 machine difference(end:u32, start:u32, tag:u32) -> u8 {
     transition end <= start || marker(tag) {

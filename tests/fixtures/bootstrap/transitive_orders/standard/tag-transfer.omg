@@ -5,9 +5,9 @@ data Choice {
 
 public machine main() -> u8 {
     let original: Choice = Choice::Item { code: 42u8 };
-    let has_item: bool = original in Choice::Item;
+    let has_item: bool8 = original in Choice::Item;
     let current: Choice = move original;
-    let available: bool = current in Choice::Item;
+    let available: bool8 = current in Choice::Item;
     match move current {
         Choice::Empty -> 0u8,
         Choice::Item { code } -> match has_item && available { true -> code, false -> 1u8 }

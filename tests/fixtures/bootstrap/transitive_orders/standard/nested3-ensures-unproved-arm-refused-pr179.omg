@@ -2,7 +2,7 @@
 data Fam [copy] { member_count: u64; }
 data RowsMeta [copy] { family: Fam; }
 data SetRes [copy] { meta: RowsMeta; }
-machine bad_set(meta: RowsMeta, flag: bool) -> SetRes
+machine bad_set(meta: RowsMeta, flag: bool8) -> SetRes
     ensures result.meta.family.member_count == meta.family.member_count
 {
     match flag {

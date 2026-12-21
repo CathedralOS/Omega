@@ -1,7 +1,7 @@
 
 data Node [copy] {
     origin: u32;
-    has_origin: bool;
+    has_origin: bool8;
 }
 
 data ActionRow [copy] {

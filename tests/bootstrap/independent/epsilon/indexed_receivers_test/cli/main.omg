@@ -247,7 +247,7 @@ machine verify_negative_twin(
     closure_digest_raw: @[u8; 32],
     source: @[u8],
     label: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |proc_auth|::StandardError
@@ -262,7 +262,7 @@ machine verify_negative_twin(
                     false
                 },
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as comp_buf } -> {
-                    let matched: bool = blocks? check_twin_comp_buf(@comp_buf, evaluator, closure_digest_raw, source, label);
+                    let matched: bool8 = blocks? check_twin_comp_buf(@comp_buf, evaluator, closure_digest_raw, source, label);
                     |bytes_mod|::buffer_close(move comp_buf);
                     matched
                 }
@@ -275,7 +275,7 @@ machine verify_negative_twin(
         closure_digest_raw: @[u8; 32],
         source: @[u8],
         label: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |proc_auth|::StandardError
@@ -300,7 +300,7 @@ machine verify_negative_twin(
                                 let eval_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@eval_buf.run);
                                 let eval_length: u64 = |bytes_mod|::min_u64(eval_buf.length, eval_raw.length);
                                 let expected_refusal: [u8; 6] = encode_eval_refusal(parsed.code, parsed.offset);
-                                let ok_eval: bool = |bytes_mod|::bytes_equal(@eval_raw[0..eval_length], @expected_refusal[..]);
+                                let ok_eval: bool8 = |bytes_mod|::bytes_equal(@eval_raw[0..eval_length], @expected_refusal[..]);
                                 |bytes_mod|::buffer_close(move eval_buf);
                                 match ok_eval {
                                     true -> {
@@ -324,7 +324,7 @@ machine run_case(
     label: @[u8],
     stdin_bytes: @[u8],
     expected_bytes: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |proc_auth|::StandardError
@@ -341,8 +341,8 @@ machine run_case(
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as prog_buf } -> {
                     let prog_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@prog_buf.run);
                     let prog_length: u64 = |bytes_mod|::min_u64(prog_buf.length, prog_raw.length);
-                    let comp_ok: bool = |bytes_mod|::bytes_equal(@prog_raw[0..prog_length], expected_bytes);
-                    let both_ok: bool = match comp_ok {
+                    let comp_ok: bool8 = |bytes_mod|::bytes_equal(@prog_raw[0..prog_length], expected_bytes);
+                    let both_ok: bool8 = match comp_ok {
                         false -> false,
                         true ->
                             match |bytes_mod|::buffer_open(4096u64) {
@@ -356,7 +356,7 @@ machine run_case(
                                         |bytes_mod|::BufferGrowOutcome::Ok { buffer as eval_buf } -> {
                                             let eval_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@eval_buf.run);
                                             let eval_length: u64 = |bytes_mod|::min_u64(eval_buf.length, eval_raw.length);
-                                            let eval_ok: bool = |bytes_mod|::bytes_equal(@eval_raw[0..eval_length], expected_bytes);
+                                            let eval_ok: bool8 = |bytes_mod|::bytes_equal(@eval_raw[0..eval_length], expected_bytes);
                                             |bytes_mod|::buffer_close(move eval_buf);
                                             match eval_ok {
                                                 false -> false,
@@ -381,7 +381,7 @@ machine run_suite(
     host_dir: @[u8],
     work_dir: @[u8],
     host_kind: u8
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -419,7 +419,7 @@ machine run_suite(
                                     let d_length: u64 = |bytes_mod|::min_u64(delta_path.length, d_raw.length);
                                     let g_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@gamma_path.run);
                                     let g_length: u64 = |bytes_mod|::min_u64(gamma_path.length, g_raw.length);
-                                    let ran: bool = blocks? execute_with_compilers(repo_root, @d_raw[0..d_length], @g_raw[0..g_length], work_dir, host_kind);
+                                    let ran: bool8 = blocks? execute_with_compilers(repo_root, @d_raw[0..d_length], @g_raw[0..g_length], work_dir, host_kind);
                                     |bytes_mod|::buffer_close(move delta_path);
                                     |bytes_mod|::buffer_close(move gamma_path);
                                     ran
@@ -436,7 +436,7 @@ machine run_suite(
         gamma_compiler: @[u8],
         work_dir: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -468,7 +468,7 @@ machine run_suite(
                                         let sup_length: u64 = |bytes_mod|::min_u64(support_buf.length, sup_raw.length);
                                         let clo_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@closure_buf.run);
                                         let clo_length: u64 = |bytes_mod|::min_u64(closure_buf.length, clo_raw.length);
-                                        let ran: bool = blocks? build_tools_and_run(
+                                        let ran: bool8 = blocks? build_tools_and_run(
                                             repo_root,
                                             delta_compiler,
                                             gamma_compiler,
@@ -495,7 +495,7 @@ machine run_suite(
         support: @[u8],
         closure: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -563,7 +563,7 @@ machine run_suite(
                                                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as eval_src } -> {
                                                                 let eval_src_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@eval_src.run);
                                                                 let eval_src_length: u64 = |bytes_mod|::min_u64(eval_src.length, eval_src_raw.length);
-                                                                let ran: bool = blocks? compile_and_exercise(
+                                                                let ran: bool8 = blocks? compile_and_exercise(
                                                                     repo_root,
                                                                     delta_compiler,
                                                                     gamma_compiler,
@@ -600,7 +600,7 @@ machine run_suite(
         compiler_delta_src: @[u8],
         evaluator_delta_src: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -658,7 +658,7 @@ machine run_suite(
                                                         false
                                                     },
                                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as prog_path } -> {
-                                                        let suite_ok: bool = blocks? exercise_paths(
+                                                        let suite_ok: bool8 = blocks? exercise_paths(
                                                             repo_root,
                                                             delta_compiler,
                                                             gamma_compiler,
@@ -696,7 +696,7 @@ machine run_suite(
             compiler_delta_src: @[u8],
             evaluator_delta_src: @[u8],
             host_kind: u8
-        ) -> bool
+        ) -> bool8
             blocks?
             terminates?
             reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -708,7 +708,7 @@ machine run_suite(
             let e_length: u64 = |bytes_mod|::min_u64(eval_path.length, e_raw.length);
             let p_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@prog_path.run);
             let p_length: u64 = |bytes_mod|::min_u64(prog_path.length, p_raw.length);
-            let comp_built: bool = blocks? |process_mod|::build_delta_native(
+            let comp_built: bool8 = blocks? |process_mod|::build_delta_native(
                 delta_compiler,
                 gamma_compiler,
                 support,
@@ -717,7 +717,7 @@ machine run_suite(
                 @c_raw[0..c_length],
                 host_kind
             );
-            let eval_built: bool = match comp_built {
+            let eval_built: bool8 = match comp_built {
                 false -> false,
                 true ->
                     blocks? |process_mod|::build_delta_native(
@@ -730,7 +730,7 @@ machine run_suite(
                         host_kind
                     )
             };
-            let suite_ok: bool = match eval_built {
+            let suite_ok: bool8 = match eval_built {
                 false -> false,
                 true ->
                     blocks? exercise_sources(
@@ -762,7 +762,7 @@ machine run_suite(
         program_path: @[u8],
         closure_digest_raw: @[u8; 32],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -798,7 +798,7 @@ machine run_suite(
                                         let con_length: u64 = |bytes_mod|::min_u64(console_buf.length, con_raw.length);
                                         let main_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@main_buf.run);
                                         let main_length: u64 = |bytes_mod|::min_u64(main_buf.length, main_raw.length);
-                                        let combined: bool = blocks? run_positive_and_negative(
+                                        let combined: bool8 = blocks? run_positive_and_negative(
                                             repo_root,
                                             delta_compiler,
                                             gamma_compiler,
@@ -833,7 +833,7 @@ machine run_suite(
         console_bytes: @[u8],
         main_bytes: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -857,7 +857,7 @@ machine run_suite(
                                 let src_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@source_buf.run);
                                 let src_length: u64 = |bytes_mod|::min_u64(source_buf.length, src_raw.length);
                                 let src_slice: @[u8] = @src_raw[0..src_length];
-                                let built_ok: bool = blocks? compile_positive_program(
+                                let built_ok: bool8 = blocks? compile_positive_program(
                                     repo_root,
                                     delta_compiler,
                                     gamma_compiler,
@@ -868,19 +868,19 @@ machine run_suite(
                                     host_kind
                                 );
                                 let pos_expected: [u8; 8] = expected_positive_all();
-                                let c0: bool = match built_ok {
+                                let c0: bool8 = match built_ok {
                                     false -> false,
                                     true -> blocks? run_case(program_path, evaluator, closure_digest_raw, src_slice, "positive-all", "\x00", @pos_expected[..])
                                 };
-                                let c1: bool = match c0 {
+                                let c1: bool8 = match c0 {
                                     false -> false,
                                     true -> blocks? run_case(program_path, evaluator, closure_digest_raw, src_slice, "trap-oob-high-data", "\x01", "\x01\x06X")
                                 };
-                                let c2: bool = match c1 {
+                                let c2: bool8 = match c1 {
                                     false -> false,
                                     true -> blocks? run_case(program_path, evaluator, closure_digest_raw, src_slice, "trap-oob-neg-data", "\x02", "\x01\x06X")
                                 };
-                                let c3: bool = match c2 {
+                                let c3: bool8 = match c2 {
                                     false -> false,
                                     true ->
                                         blocks? run_case(
@@ -893,7 +893,7 @@ machine run_suite(
                                             "\x01\x06X"
                                         )
                                 };
-                                let c4: bool = match c3 {
+                                let c4: bool8 = match c3 {
                                     false -> false,
                                     true ->
                                         blocks? run_case(
@@ -926,7 +926,7 @@ machine run_suite(
         program_path: @[u8],
         source: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -944,7 +944,7 @@ machine run_suite(
                         let obs_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@obs_buf.run);
                         let obs_length: u64 = |bytes_mod|::min_u64(obs_buf.length, obs_raw.length);
                         let obs_slice: @[u8] = @obs_raw[0..obs_length];
-                        let is_storage: bool = |bytes_mod|::bytes_starts_with(obs_slice, "compiled-storage\n");
+                        let is_storage: bool8 = |bytes_mod|::bytes_starts_with(obs_slice, "compiled-storage\n");
                         transition is_storage {
                             false -> {
                                 |bytes_mod|::buffer_close(move obs_buf);
@@ -971,7 +971,7 @@ machine run_suite(
                                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as linked_buf } -> {
                                                 let link_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@linked_buf.run);
                                                 let link_length: u64 = |bytes_mod|::min_u64(linked_buf.length, link_raw.length);
-                                                let built: bool = blocks? |process_mod|::build_delta_native(
+                                                let built: bool8 = blocks? |process_mod|::build_delta_native(
                                                     delta_compiler,
                                                     gamma_compiler,
                                                     support,
@@ -997,7 +997,7 @@ machine run_suite(
         evaluator: @[u8],
         closure_digest_raw: @[u8; 32],
         console_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |proc_auth|::StandardError
@@ -1005,7 +1005,7 @@ machine run_suite(
         crashes? Abort {
         let tail_view: @[u8] = "data Slot { value: i32; }\nmachine Slot::bump(@mutable self, delta: i32) -> i32 { self.value = self.value + delta; return self.value; }\nmachine bad(view: @[Slot]) -> i32 { return view[0].bump(1); }\ndata Main { console: Console; }\nmachine Main::main(@mutable self) { self.console.exit_process(0); }\n";
         let tail_temp: @[u8] = "data Slot { value: i32; }\nmachine Slot::bump(@mutable self, delta: i32) -> i32 { self.value = self.value + delta; return self.value; }\nmachine copy_slot(s: Slot) -> Slot { return s; }\ndata Main { console: Console; slot: Slot; }\nmachine Main::main(@mutable self) { let r: i32 = copy_slot(self.slot).bump(1); self.console.exit_process(r); }\n";
-        let ok1: bool = blocks? run_twin(epsilon_compiler, evaluator, closure_digest_raw, console_bytes, tail_view, "negative-view-receiver");
+        let ok1: bool8 = blocks? run_twin(epsilon_compiler, evaluator, closure_digest_raw, console_bytes, tail_view, "negative-view-receiver");
         transition ok1 {
             false -> false,
             true -> blocks? run_twin(epsilon_compiler, evaluator, closure_digest_raw, console_bytes, tail_temp, "negative-temp-receiver")
@@ -1019,7 +1019,7 @@ machine run_suite(
         console_bytes: @[u8],
         tail: @[u8],
         label: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |proc_auth|::StandardError
@@ -1042,7 +1042,7 @@ machine run_suite(
                             |bytes_mod|::BufferGrowOutcome::Ok { buffer as s_buf } -> {
                                 let s_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@s_buf.run);
                                 let s_length: u64 = |bytes_mod|::min_u64(s_buf.length, s_raw.length);
-                                let ok: bool = blocks? verify_negative_twin(epsilon_compiler, evaluator, closure_digest_raw, @s_raw[0..s_length], label);
+                                let ok: bool8 = blocks? verify_negative_twin(epsilon_compiler, evaluator, closure_digest_raw, @s_raw[0..s_length], label);
                                 |bytes_mod|::buffer_close(move s_buf);
                                 ok
                             }
@@ -1064,9 +1064,9 @@ public machine main()
             |proc_exit|::ProcessExit::exit_process(1i32);
         },
         |bytes_mod|::ArgListOutcome::Ok { list as args } -> {
-            mutable has_host: bool = false;
+            mutable has_host: bool8 = false;
             mutable host_arg_index: u64 = 0u64;
-            let parse_ok: bool = parse_host_args(@args, 0u64, @mutable has_host, @mutable host_arg_index);
+            let parse_ok: bool8 = parse_host_args(@args, 0u64, @mutable has_host, @mutable host_arg_index);
             transition parse_ok {
                 false -> {
                     |bytes_mod|::arg_list_close(move args);
@@ -1075,7 +1075,7 @@ public machine main()
                 },
                 true -> {
                     let arena_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@args.arena.run);
-                    let ok_all: bool = match has_host {
+                    let ok_all: bool8 = match has_host {
                         false -> blocks? launch_with_root(false, ""),
                         true -> {
                             let host_span: |bytes_mod|::ArgSpan = |bytes_mod|::arg_list_span(@args, host_arg_index);
@@ -1098,9 +1098,9 @@ public machine main()
     machine parse_host_args(
         args: @|bytes_mod|::ArgList,
         arg_index: u64,
-        has_host: @mutable bool,
+        has_host: @mutable bool8,
         host_arg_index: @mutable u64
-    ) -> bool
+    ) -> bool8
         terminates?
         reaches none {
         transition arg_index >= args.count {
@@ -1131,9 +1131,9 @@ public machine main()
     }
 
     machine launch_with_root(
-        has_host: bool,
+        has_host: bool8,
         host_override: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
@@ -1151,7 +1151,7 @@ public machine main()
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as root_buf } -> {
                         let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@root_buf.run);
                         let root_length: u64 = |bytes_mod|::min_u64(root_buf.length, root_raw.length);
-                        let ok: bool = match |bytes_mod|::buffer_open(4096u64) {
+                        let ok: bool8 = match |bytes_mod|::buffer_open(4096u64) {
                             |bytes_mod|::BufferOpenOutcome::Failed -> false,
                             |bytes_mod|::BufferOpenOutcome::Ok { buffer as work_init } ->
                                 match blocks? |process_mod|::make_temp_dir("epsilon-indexed-receivers-", host_kind, move work_init) {
@@ -1160,7 +1160,7 @@ public machine main()
                                         false
                                     },
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as work_buf } -> {
-                                        let ran: bool = blocks? run_in_work_dir(@work_buf, @root_raw[0..root_length], has_host, host_override, host_kind);
+                                        let ran: bool8 = blocks? run_in_work_dir(@work_buf, @root_raw[0..root_length], has_host, host_override, host_kind);
                                         |bytes_mod|::buffer_close(move work_buf);
                                         ran
                                     }
@@ -1176,10 +1176,10 @@ public machine main()
     machine run_in_work_dir(
         work_buf: @|bytes_mod|::ByteBuffer,
         repo_root: @[u8],
-        has_host: bool,
+        has_host: bool8,
         host_override: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
@@ -1187,7 +1187,7 @@ public machine main()
         crashes? Abort {
         let work_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@work_buf.run);
         let work_length: u64 = |bytes_mod|::min_u64(work_buf.length, work_raw.length);
-        let ran: bool = match has_host {
+        let ran: bool8 = match has_host {
             true -> blocks? run_suite(repo_root, host_override, @work_raw[0..work_length], host_kind),
             false -> blocks? bootstrap_host_and_run(repo_root, @work_raw[0..work_length], host_kind)
         };
@@ -1199,7 +1199,7 @@ public machine main()
         repo_root: @[u8],
         work_dir: @[u8],
         host_kind: u8
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1248,10 +1248,10 @@ public machine main()
                                             "",
                                             0u64
                                         );
-                                        let boot_ok: bool = boot_res.ok && boot_res.exit_code == 0u32;
+                                        let boot_ok: bool8 = boot_res.ok && boot_res.exit_code == 0u32;
                                         |process_mod|::release_process_result(move boot_res);
                                         |bytes_mod|::buffer_close(move boot_path);
-                                        let ran: bool = match boot_ok {
+                                        let ran: bool8 = match boot_ok {
                                             false -> false,
                                             true -> blocks? run_suite(repo_root, @h_raw[0..h_length], work_dir, host_kind)
                                         };

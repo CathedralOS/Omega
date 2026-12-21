@@ -60,7 +60,7 @@ machine Main::main(@mutable self) {
         // capture-order; expected normal completion.
         self.positive("data Cell [copy] {value:u32 in Trapping;} machine change(cell:@mutable Cell)->u32 in Trapping {cell.value=9 as +Trapping;cell.value} machine main()->u8 crashes? Trap {mutable cell:Cell=Cell{value:7 as +Trapping};let result:u32 in Trapping=cell.value+change(@mutable cell);transition result==16 && cell.value==9 {true->yes(),_->no()} machine yes()->u8{42} machine no()->u8{1}}",42,24);
         // short-circuit; expected normal completion.
-        self.positive("machine overflow()->bool crashes? Trap {let value:u32 in Trapping=4294967295 as +Trapping;let sum:u32 in Trapping=value+1;sum==0} machine main()->u8 crashes? Trap {transition false && overflow() {true->no(),_->yes()} machine yes()->u8{42} machine no()->u8{1}}",42,25);
+        self.positive("machine overflow()->bool8 crashes? Trap {let value:u32 in Trapping=4294967295 as +Trapping;let sum:u32 in Trapping=value+1;sum==0} machine main()->u8 crashes? Trap {transition false && overflow() {true->no(),_->yes()} machine yes()->u8{42} machine no()->u8{1}}",42,25);
         // plain-peer; expected normal completion.
         self.positive("machine operation(value:u32 in Trapping,plain:u32)->u32 in Trapping crashes? Trap {plain+value} machine main()->u8 crashes? Trap {let result:u32 in Trapping=operation(40 as +Trapping,2);transition result==42 {true->yes(),_->no()} machine yes()->u8{42} machine no()->u8{1}}",42,26);
         // Largest fitting odd and even factors, and the first overflowing odd product.
@@ -89,7 +89,7 @@ machine Main::main(@mutable self) {
         // ordinary forwarding holds later borrow.
         self.refusal("data Cell [copy] {value:u8;} machine change(cell:@mutable Cell)->u8{cell.value=1;1} machine take(cell:@mutable Cell,value:u8)->u8 {value} machine forward(cell:@mutable Cell)->u8 {take(cell,change(cell))} machine main()->u8{0}",1,54);
         // local backing in tail transfer.
-        self.refusal("data Cell [copy] {value:u8;} machine main()->u8 {let seed:Cell;transition{_->again(@seed,42,false)} machine again(view:@Cell,n:u8,done:bool)->u8 {let temp:Cell=Cell{value:n};transition done {true->view.value,_->again(@temp,44,true)}}}",2,55);
+        self.refusal("data Cell [copy] {value:u8;} machine main()->u8 {let seed:Cell;transition{_->again(@seed,42,false)} machine again(view:@Cell,n:u8,done:bool8)->u8 {let temp:Cell=Cell{value:n};transition done {true->view.value,_->again(@temp,44,true)}}}",2,55);
         // Unsupported indexed carriers remain coverage failures; known mismatches reject.
         // word-right.
         self.refusal("data Words{values:[u32;1];} machine f(value:u32 in Trapping)->u32 in Trapping{let w:Words;value+w.values[0]} machine main()->u8{0}",2,56);
@@ -105,7 +105,7 @@ machine Main::main(@mutable self) {
         // missing-index.
         self.refusal("machine f(value:u32 in Trapping)->u32 in Trapping{value+missing[0]} machine main()->u8{0}",1,62);
         // missing-comparison.
-        self.refusal("machine f(value:u32 in Trapping)->bool{value==missing[0]} machine main()->u8{0}",1,63);
+        self.refusal("machine f(value:u32 in Trapping)->bool8{value==missing[0]} machine main()->u8{0}",1,63);
         // Unconditional crash abandons a scalar return. Its empty-ceiling twin is invalid
         // even if no caller selects that declaration. A possible call without path proof
         // and a guarded declaration outside this slice both refuse coverage.
@@ -152,14 +152,14 @@ machine Main::main(@mutable self) {
         self.refusal("machine other()->u8 {transition true {true->hidden()} machine hidden()->u8 {0}} machine main()->u8 {transition true {true->blocks? hidden()}}",1,128);
         // An unseeded cycle is total. An exit with a published blocking ceiling
         // reaches both cycle members, including the edge taken on the second visit.
-        self.positive("machine main()->u8 {transition true {true->first(false,1u8)} machine first(done:bool,remaining:u8)->u8 terminates by remaining {transition !done && remaining > 0u8 {true->blocks? second(remaining),_->answer()}} machine second(remaining:u8)->u8 requires remaining > 0u8 terminates by remaining {transition true {true->first(true,remaining - 1u8)}} machine answer()->u8 {43}}",43,129);
-        self.positive("machine main()->u8 {transition true {true->blocks? first(false,1u8)} machine first(done:bool,remaining:u8)->u8 terminates by remaining {transition !done && remaining > 0u8 {true->blocks? second(remaining),_->blocks? answer()}} machine second(remaining:u8)->u8 requires remaining > 0u8 terminates by remaining {transition true {true->blocks? first(true,remaining - 1u8)}} machine answer()->u8 blocks true {44}}",44,130);
+        self.positive("machine main()->u8 {transition true {true->first(false,1u8)} machine first(done:bool8,remaining:u8)->u8 terminates by remaining {transition !done && remaining > 0u8 {true->blocks? second(remaining),_->answer()}} machine second(remaining:u8)->u8 requires remaining > 0u8 terminates by remaining {transition true {true->first(true,remaining - 1u8)}} machine answer()->u8 {43}}",43,129);
+        self.positive("machine main()->u8 {transition true {true->blocks? first(false,1u8)} machine first(done:bool8,remaining:u8)->u8 terminates by remaining {transition !done && remaining > 0u8 {true->blocks? second(remaining),_->blocks? answer()}} machine second(remaining:u8)->u8 requires remaining > 0u8 terminates by remaining {transition true {true->blocks? first(true,remaining - 1u8)}} machine answer()->u8 blocks true {44}}",44,130);
         // Reuse the same four state slots and cycle edges with an unmarked, total program.
-        self.positive("machine main()->u8 {transition true {true->first(false,1u8)} machine first(done:bool,remaining:u8)->u8 terminates by remaining {transition !done && remaining > 0u8 {true->second(remaining),_->answer()}} machine second(remaining:u8)->u8 requires remaining > 0u8 terminates by remaining {transition true {true->first(true,remaining - 1u8)}} machine answer()->u8 {43}}",43,142);
-        self.refusal("machine main()->u8 {transition true {true->blocks? first(false,1u8)} machine first(done:bool,remaining:u8)->u8 terminates by remaining {transition !done && remaining > 0u8 {true->second(remaining),_->blocks? answer()}} machine second(remaining:u8)->u8 requires remaining > 0u8 terminates by remaining {transition true {true->blocks? first(true,remaining - 1u8)}} machine answer()->u8 blocks true {44}}",1,131);
-        self.refusal("machine main()->u8 {transition true {true->blocks? first(false,1u8)} machine first(done:bool,remaining:u8)->u8 terminates by remaining {transition !done && remaining > 0u8 {true->blocks? second(remaining),_->blocks? answer()}} machine second(remaining:u8)->u8 requires remaining > 0u8 terminates by remaining {transition true {true->first(true,remaining - 1u8)}} machine answer()->u8 blocks true {44}}",1,132);
-        self.refusal("machine main()->u8 {transition true {true->blocks? first(false,1u8)} machine first(done:bool,remaining:u8)->u8 terminates by remaining {transition !done && remaining > 0u8 {true->blocks? second(remaining),_->blocks? answer()}} machine second(remaining:u8)->u8 blocks false requires remaining > 0u8 terminates by remaining {transition true {true->blocks? first(true,remaining - 1u8)}} machine answer()->u8 blocks true {44}}",1,133);
-        self.refusal("machine main()->u8 {transition true {true->blocks? first(false,1u8)} machine first(done:bool,remaining:u8)->u8 terminates by remaining {transition !done && remaining > 0u8 {true->blocks? second(remaining),_->blocks? answer()}} machine second(remaining:u8)->u8 requires remaining > 0u8 terminates by remaining {transition true {true->blocks? first(true,remaining - 1u8)}} machine answer()->u8 blocks true blocks false {44}}",1,134);
+        self.positive("machine main()->u8 {transition true {true->first(false,1u8)} machine first(done:bool8,remaining:u8)->u8 terminates by remaining {transition !done && remaining > 0u8 {true->second(remaining),_->answer()}} machine second(remaining:u8)->u8 requires remaining > 0u8 terminates by remaining {transition true {true->first(true,remaining - 1u8)}} machine answer()->u8 {43}}",43,142);
+        self.refusal("machine main()->u8 {transition true {true->blocks? first(false,1u8)} machine first(done:bool8,remaining:u8)->u8 terminates by remaining {transition !done && remaining > 0u8 {true->second(remaining),_->blocks? answer()}} machine second(remaining:u8)->u8 requires remaining > 0u8 terminates by remaining {transition true {true->blocks? first(true,remaining - 1u8)}} machine answer()->u8 blocks true {44}}",1,131);
+        self.refusal("machine main()->u8 {transition true {true->blocks? first(false,1u8)} machine first(done:bool8,remaining:u8)->u8 terminates by remaining {transition !done && remaining > 0u8 {true->blocks? second(remaining),_->blocks? answer()}} machine second(remaining:u8)->u8 requires remaining > 0u8 terminates by remaining {transition true {true->first(true,remaining - 1u8)}} machine answer()->u8 blocks true {44}}",1,132);
+        self.refusal("machine main()->u8 {transition true {true->blocks? first(false,1u8)} machine first(done:bool8,remaining:u8)->u8 terminates by remaining {transition !done && remaining > 0u8 {true->blocks? second(remaining),_->blocks? answer()}} machine second(remaining:u8)->u8 blocks false requires remaining > 0u8 terminates by remaining {transition true {true->blocks? first(true,remaining - 1u8)}} machine answer()->u8 blocks true {44}}",1,133);
+        self.refusal("machine main()->u8 {transition true {true->blocks? first(false,1u8)} machine first(done:bool8,remaining:u8)->u8 terminates by remaining {transition !done && remaining > 0u8 {true->blocks? second(remaining),_->blocks? answer()}} machine second(remaining:u8)->u8 requires remaining > 0u8 terminates by remaining {transition true {true->blocks? first(true,remaining - 1u8)}} machine answer()->u8 blocks true blocks false {44}}",1,134);
         self.refusal("machine rec()->u8 {rec()} machine main()->u8 {42}",2,135);
         self.refusal("machine separate()->u8 blocks? {42} public machine main()->u8 {transition true {true->blocks? separate()}}",1,136);
         self.refusal("machine main()->u8 blocks {transition true {true->quiet(),_->wait()} machine quiet()->u8 {0} machine wait()->u8 blocks {42}}",1,138);
@@ -185,8 +185,8 @@ machine Main::main(@mutable self) {
 
     machine batch_7() {
         // Untaken transfer arguments and skipped logical operands cannot crash.
-        self.positive("machine fail()->bool crashes Trap {crash Trap;} machine main()->u8 crashes? Trap {transition true {true->pick(false && fail()),_->pick(fail())} machine pick(n:bool)->u8 {transition n {true->miss(),_->pass()}} machine pass()->u8 {42} machine miss()->u8 {1}}",42,157);
-        self.positive("machine fail()->bool crashes Trap {crash Trap;} machine main()->u8 crashes? Trap {transition true {true->pick(true && fail()),_->pick(fail())} machine pick(n:bool)->u8 {transition n {true->miss(),_->pass()}} machine pass()->u8 {42} machine miss()->u8 {1}}",0,158);
+        self.positive("machine fail()->bool8 crashes Trap {crash Trap;} machine main()->u8 crashes? Trap {transition true {true->pick(false && fail()),_->pick(fail())} machine pick(n:bool8)->u8 {transition n {true->miss(),_->pass()}} machine pass()->u8 {42} machine miss()->u8 {1}}",42,157);
+        self.positive("machine fail()->bool8 crashes Trap {crash Trap;} machine main()->u8 crashes? Trap {transition true {true->pick(true && fail()),_->pick(fail())} machine pick(n:bool8)->u8 {transition n {true->miss(),_->pass()}} machine pass()->u8 {42} machine miss()->u8 {1}}",0,158);
         self.positive("machine leaf()->u8 blocks {43} machine main()->u8 blocks {transition true {true->take(blocks? leaf())} machine take(n:u8)->u8 {n}}",43,159);
         // A loan and a blocking call nested in an operand keep their normal obligations.
         self.refusal("data I {n:u32 in Trapping;} machine go(input:@mutable I)->u8 { transition true {true->blocks? rows(input,input.n+1)} machine rows(input:@mutable I,n:u32 in Trapping)->u8 blocks {43}} machine main()->u8 blocks {mutable x:I;blocks? go(@mutable x)}",1,160);
@@ -258,14 +258,14 @@ machine Main::main(@mutable self) {
         self.refusal("machine main()->u8 {transition{_->good()} machine good()->u8 {42} machine unused()->u8 {crash Trap;}}",1,203);
         self.refusal("machine main()->u8 {transition{_->route()} machine route()->u8 crashes? Trap {42}}",2,204);
         self.refusal("machine leaf()->u8 crashes? Trap {42} machine main()->u8 {transition{_->good()} machine good()->u8 {42} machine unused()->u8 {leaf()}}",2,205);
-        self.refusal("machine main()->u8 {transition{_->one(false)} machine one(done:bool)->u8 {transition done {true->end(),_->two()}} machine two()->u8 {transition{_->one(true)}} machine end()->u8 crashes? Trap {42}}",2,206);
+        self.refusal("machine main()->u8 {transition{_->one(false)} machine one(done:bool8)->u8 {transition done {true->end(),_->two()}} machine two()->u8 {transition{_->one(true)}} machine end()->u8 crashes? Trap {42}}",2,206);
         self.positive("machine main()->u8 {transition{_->pick(2)} machine pick(n:u64)->u8 requires n<3 {42}}",42,207);
         self.positive("machine main()->u8 {transition{_->pick(2)} machine pick(n:u64)->u8 requires n<3 {42}}",42,208);
         self.refusal("machine main()->u8 {transition{_->route()} machine route()->u8 crashes none crashes? Trap {42}}",1,209);
         self.refusal("machine main()->u8 {transition{_->route(0)} machine route(n:u8)->u8 crashes? Trap n==0 {crash Trap;}}",2,210);
         self.refusal("machine main()->u8 {transition{_->route()} machine route()->u8 crashes Missing {42}}",1,211);
         self.refusal("machine main()->u8 {transition{_->good()} machine good()->u8 {42} machine unused(n:u32 in Trapping)->u32 in Trapping {n+1}}",2,212);
-        self.positive("machine main()->u8 {transition{_->good()} machine good()->u8 {42} machine unused(n:u32 in Trapping)->bool {n==1}}",42,213);
+        self.positive("machine main()->u8 {transition{_->good()} machine good()->u8 {42} machine unused(n:u32 in Trapping)->bool8 {n==1}}",42,213);
         self.positive("machine main()->u8 crashes? Trap {transition{_->route()} machine route()->u8 crashes? Trap {crash Trap;}}",0,214);
         self.positive("machine main()->u8 {transition{_->route(42)} machine route(n:u8)->u8 {n}}",42,215);
         // The source checker uses a parameter named target in a bound.
@@ -279,7 +279,7 @@ machine Main::main(@mutable self) {
         self.positive("machine word(n:u64)->u64 in Wrapping {n as +Wrapping} machine main()->u8 {let zero:u64 in Wrapping=word(0);let max:u64 in Wrapping=zero-1;let plain:u64=max as -Wrapping;transition plain > 4294967295 && max+1==zero && max*max==1 && 0-max==1 {true->pass(),_->miss()} machine pass()->u8{42} machine miss()->u8{7}}",42,220);
         self.positive("data Cell [copy] {n:u64 in Wrapping;} machine next(c:@mutable Cell)->u64 in Wrapping {let old:u64 in Wrapping=c.n;c.n=old+1;old} machine main()->u8 {mutable c:Cell;c.n=4 as +Wrapping;let answer:u64 in Wrapping=next(@mutable c)-next(@mutable c);transition answer+1==0 && c.n==6 {true->pass(),_->miss()} machine pass()->u8 {42} machine miss()->u8 {7}}",42,221);
         self.refusal("machine word(n:u64)->u64 in Wrapping {n as +Wrapping} machine mix(a:u64 in Wrapping,b:u64 in Trapping)->u64 in Wrapping{a-b} machine main()->u8 {42}",1,222);
-        self.refusal("machine mix(a:u64 in Wrapping,b:u64 in Trapping)->bool{a==b} machine main()->u8 {42}",1,223);
+        self.refusal("machine mix(a:u64 in Wrapping,b:u64 in Trapping)->bool8{a==b} machine main()->u8 {42}",1,223);
         self.refusal("machine mix(a:u64 in Wrapping)->u64 {a as -Trapping} machine main()->u8 {42}",1,224);
         self.refusal("machine mix(a:u64)->u64 in Wrapping {a as +Trapping} machine main()->u8 {42}",1,225);
         self.refusal("machine mix(a:u64)->u64 in Wrapping {a} machine main()->u8 {42}",1,226);

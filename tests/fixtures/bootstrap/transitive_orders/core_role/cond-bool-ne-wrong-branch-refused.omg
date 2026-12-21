@@ -1,4 +1,4 @@
-data R [copy] { flag: bool; index: u64; }
+data R [copy] { flag: bool8; index: u64; }
 machine find(rows: @[u64]) -> R reaches none
     ensures result.flag != true || result.index < rows.length
 { R { flag: false, index: 99u64 } }

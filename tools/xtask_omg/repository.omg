@@ -28,7 +28,7 @@ data PathProbeOutcome [copy] {
 
 public machine is_regular_file(
     path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemMetadataQuery {
     transition blocks? probe_regular_file(path) {
@@ -63,7 +63,7 @@ machine probe_regular_file(
 
 public machine path_exists_any(
     path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemMetadataQuery {
     transition blocks? probe_path_exists(path) {
@@ -95,7 +95,7 @@ machine probe_path_exists(
 machine join_and_check_file(
     base: @[u8],
     relative: @[u8],
-    is_windows: bool,
+    is_windows: bool8,
     scratch: |bytes|::DynamicBytes
 ) -> PathProbeOutcome
     blocks?
@@ -121,7 +121,7 @@ machine join_and_check_file(
 machine join_and_check_exists(
     base: @[u8],
     relative: @[u8],
-    is_windows: bool,
+    is_windows: bool8,
     scratch: |bytes|::DynamicBytes
 ) -> PathProbeOutcome
     blocks?
@@ -146,7 +146,7 @@ machine join_and_check_exists(
 
 machine check_workspace_markers(
     directory: @[u8],
-    is_windows: bool
+    is_windows: bool8
 ) -> PathProbeOutcome
     blocks?
     crashes? Trap
@@ -184,7 +184,7 @@ machine check_workspace_markers(
 
 machine has_git_marker(
     directory: @[u8],
-    is_windows: bool
+    is_windows: bool8
 ) -> PathProbeOutcome
     blocks?
     crashes? Trap
@@ -205,7 +205,7 @@ public machine enclosing_repository(
     crashes? Trap
     crashes? Abort
     reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    let is_win: bool = |host_platform|::HostPlatform::is_windows();
+    let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
     mutable mut_root: |bytes|::DynamicBytes = move root_buffer;
     |bytes|::buffer_clear(@mutable mut_root);
     transition |bytes|::buffer_append_bytes(move mut_root, start_directory) {
@@ -215,7 +215,7 @@ public machine enclosing_repository(
 
     machine ascend(
         candidate_buffer: |bytes|::DynamicBytes,
-        is_win: bool
+        is_win: bool8
     ) -> RepoDiscoverOutcome
         blocks?
         terminates?
@@ -390,7 +390,7 @@ public machine common_git_directory(
                 |bytes|::BufferCreateOutcome::Ok { buffer as git_err } -> {
                     let args: [@[u8]; 3] = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
                     let output: |execution|::CommandOutput = blocks? run_git(repository_root, @args[..], move git_out, move git_err);
-                    let succeeded: bool = output.succeeded;
+                    let succeeded: bool8 = output.succeeded;
                     let |execution|::CommandOutput {
                         succeeded as _,
                         spawn_failed as _,
@@ -413,7 +413,7 @@ public machine common_git_directory(
                             let span_src_1: @[u8] = @raw_out[0..|bytes|::min_u64(captured_out.length, raw_out.length)];
                             let span_bounds_1: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_1);
                             let raw_path: @[u8] = @span_src_1[span_bounds_1.start..span_bounds_1.end];
-                            let is_absolute: bool = (raw_path.length > 0 && |bytes|::is_path_separator(raw_path[0])) || (raw_path.length >= 2
+                            let is_absolute: bool8 = (raw_path.length > 0 && |bytes|::is_path_separator(raw_path[0])) || (raw_path.length >= 2
                                 && raw_path[1] == 58);
                             match is_absolute {
                                 false -> {
@@ -446,7 +446,7 @@ public machine acquire_git_fetch_lock(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    let is_win: bool = |host_platform|::HostPlatform::is_windows();
+    let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
     transition |bytes|::buffer_allocate(4096) {
         |bytes|::BufferCreateOutcome::Failed -> FetchLockOutcome::Failed,
         |bytes|::BufferCreateOutcome::Ok { buffer as git_dir_buffer } ->

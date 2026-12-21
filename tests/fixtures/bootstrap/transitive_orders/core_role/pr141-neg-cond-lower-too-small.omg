@@ -1,4 +1,4 @@
-data Cur [copy] { ok: bool; cursor: u64; end: u64; }
+data Cur [copy] { ok: bool8; cursor: u64; end: u64; }
 machine bad(st: Cur) -> Cur
     requires st.cursor <= st.end
     ensures !result.ok || result.cursor >= 5u64

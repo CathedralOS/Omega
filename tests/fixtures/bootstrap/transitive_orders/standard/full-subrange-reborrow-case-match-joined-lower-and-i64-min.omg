@@ -48,7 +48,7 @@ machine count_bumps(kinds: @[StepKind], idx: u64, acc: u64) -> u64
         }
     }
 }
-machine joined_step(buf: @mutable [u32], start: u64, cur: u64, flag: bool, rem: u64) -> u64
+machine joined_step(buf: @mutable [u32], start: u64, cur: u64, flag: bool8, rem: u64) -> u64
     requires start <= cur
     ensures result >= cur
     terminates by rem
@@ -80,7 +80,7 @@ machine span_tail_len(s: @[u8], r: SpanRange) -> u64 {
         false -> 0u64
     }
 }
-machine check_i64_min(x: i64, sub: i64) -> bool {
+machine check_i64_min(x: i64, sub: i64) -> bool8 {
     let min_i64: i64 = -9223372036854775807i64 - 1i64;
     let next_up: i64 = min_i64 - (-1i64);
     let shifted: i64 = match sub <= 0i64 {
@@ -101,7 +101,7 @@ machine main() -> u8 {
     let arm_v: u8 = decode_arm_body(StepKind::Keep);
     mutable buf: [u32; 2];
     let after: u64 = joined_step(@mutable buf[..], 0u64, 0u64, true, 1u64);
-    let min_ok: bool = check_i64_min(-9223372036854775807i64, 0i64);
+    let min_ok: bool8 = check_i64_min(-9223372036854775807i64, 0i64);
     let tail: u64 = span_tail_len("abcdef", SpanRange { start: 2u64, end: 5u64 });
     match last == 19u32 && bumps == 2u64 && arm_v == 11u8 && after == 1u64 && buf[0u64] == 7u32 && min_ok && tail == 4u64 {
         true -> 42u8,

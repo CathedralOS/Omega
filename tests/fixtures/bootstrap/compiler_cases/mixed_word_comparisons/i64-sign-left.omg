@@ -1,4 +1,4 @@
-machine check(signed_value: i64, word: u64) -> bool {
+machine check(signed_value: i64, word: u64) -> bool8 {
     !(signed_value == word) &&
         (signed_value != word) &&
         (signed_value < word) &&

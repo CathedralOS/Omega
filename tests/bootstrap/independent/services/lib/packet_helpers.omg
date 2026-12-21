@@ -127,7 +127,7 @@ public machine format_epsilon_bytes_literal(
             true -> |buffer_lib|::buffer_push_byte(move output, 34u8),
             false -> {
                 let current_byte: u8 = source_bytes[cursor];
-                let printable: bool = current_byte >= 32u8 && current_byte < 127u8 && current_byte != 34u8 && current_byte != 92u8;
+                let printable: bool8 = current_byte >= 32u8 && current_byte < 127u8 && current_byte != 34u8 && current_byte != 92u8;
                 transition printable {
                     true ->
                         match |buffer_lib|::buffer_push_byte(move output, current_byte) {
@@ -279,7 +279,7 @@ public machine encode_packet(
     build_sources: @[UnitSpec],
     build_entries: @[BuildEntrySpec],
     purpose: u32,
-    emit_v2: bool
+    emit_v2: bool8
 ) -> PacketBuildOutcome
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
@@ -299,7 +299,7 @@ public machine encode_packet(
         build_sources: @[UnitSpec],
         build_entries: @[BuildEntrySpec],
         purpose: u32,
-        emit_v2: bool,
+        emit_v2: bool8,
         index: u64,
         encoder: |wire_v2|::DeploymentEncoder
     ) -> PacketBuildOutcome
@@ -343,7 +343,7 @@ public machine encode_packet(
         build_sources: @[UnitSpec],
         build_entries: @[BuildEntrySpec],
         purpose: u32,
-        emit_v2: bool,
+        emit_v2: bool8,
         index: u64,
         encoder: |wire_v2|::DeploymentEncoder
     ) -> PacketBuildOutcome
@@ -374,7 +374,7 @@ public machine encode_packet(
         build_sources: @[UnitSpec],
         build_entries: @[BuildEntrySpec],
         purpose: u32,
-        emit_v2: bool,
+        emit_v2: bool8,
         index: u64,
         encoder: |wire_v2|::DeploymentEncoder
     ) -> PacketBuildOutcome
@@ -410,7 +410,7 @@ public machine encode_packet(
         build_sources: @[UnitSpec],
         build_entries: @[BuildEntrySpec],
         purpose: u32,
-        emit_v2: bool,
+        emit_v2: bool8,
         index: u64,
         encoder: |wire_v2|::DeploymentEncoder
     ) -> PacketBuildOutcome
@@ -442,7 +442,7 @@ public machine encode_packet(
     machine add_build_entries_loop(
         build_entries: @[BuildEntrySpec],
         purpose: u32,
-        emit_v2: bool,
+        emit_v2: bool8,
         index: u64,
         encoder: |wire_v2|::DeploymentEncoder
     ) -> PacketBuildOutcome
@@ -453,7 +453,7 @@ public machine encode_packet(
         terminates by build_entries.length - index {
         transition index == build_entries.length {
             true -> {
-                let skip_build_validation: bool = match emit_v2 {
+                let skip_build_validation: bool8 = match emit_v2 {
                     true -> false,
                     false -> true
                 };
@@ -644,7 +644,7 @@ public machine unit_source_arena_start(
 public machine arena_substring_offset(
     packet: @[u8],
     token: @[u8],
-    from_end: bool
+    from_end: bool8
 ) -> i64
     reaches none {
     transition packet.length < 36u64 {
@@ -694,7 +694,7 @@ public machine build_arena_refusal_bytes(
     packet: @[u8],
     code: u32,
     token: @[u8],
-    from_end: bool
+    from_end: bool8
 ) -> |buffer_lib|::ByteBuffer
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap

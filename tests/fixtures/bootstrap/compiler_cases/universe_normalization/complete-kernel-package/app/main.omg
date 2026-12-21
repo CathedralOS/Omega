@@ -11,9 +11,9 @@ machine main()->u8 terminates? {
     mutable args:[u16;2];args[0]=low;args[1]=high;
     let result:|levels|::LevelRes=|levels|::level_instantiate(@mutable arena,pair,@args[..]);
     let missing:|levels|::LevelRes=|levels|::level_instantiate(@mutable arena,pair,@args[0..1]);
-    let match_max:bool=|levels|::levels_equal(@arena,pair,rev);
-    let proper:bool=|levels|::level_leq(@arena,low,high);
-    let inverse:bool=|levels|::level_leq(@arena,high,low);
+    let match_max:bool8=|levels|::levels_equal(@arena,pair,rev);
+    let proper:bool8=|levels|::level_leq(@arena,low,high);
+    let inverse:bool8=|levels|::level_leq(@arena,high,low);
     match result.err==|levels|::ERR_OK && result.handle==high &&
         missing.err==|levels|::ERR_UNBOUND_LEVEL_PARAM && match_max && proper && !inverse
         {true->42,_->7}

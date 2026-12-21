@@ -416,7 +416,7 @@ machine populate_nominal_records(
         state: |run|::StoreAndEncoderOutcome,
         case_name: @[u8],
         module_name: @[u8],
-        is_exit: bool
+        is_exit: bool8
     ) -> |run|::StoreAndEncoderOutcome
         reaches |vm|::OsPageMemory
         crashes? Trap
@@ -469,7 +469,7 @@ machine populate_nominal_records(
             store: |run|::CaseStore,
             encoder: |wire|::PacketEncoder,
             case_name: @[u8],
-            is_exit: bool
+            is_exit: bool8
         ) -> |run|::StoreAndEncoderOutcome
             reaches |vm|::OsPageMemory
             crashes? Trap
@@ -697,7 +697,7 @@ machine populate_record_bounds(
         mod_p: @[u8],
         unit_s: @[u8],
         id_s: @[u8],
-        is_exit: bool,
+        is_exit: bool8,
         coord_unit: u64,
         coord_off: u64
     ) -> |run|::StoreAndEncoderOutcome
@@ -981,7 +981,7 @@ machine populate_record_bounds(
         let ds_sp: |src|::Span = |src|::declaration_span(defs, "public data DependencyScope [copy] {");
         let dr_sp: |src|::Span = |src|::declaration_span(defs, "public data DependencyRow [copy] {");
         let pr_sp: |src|::Span = |src|::declaration_span(defs, "public data PackageRow [copy] {");
-        let spans_ok: bool = ss_sp.ok && ss_sp.start <= ss_sp.end && ss_sp.end <= defs.length && sr_sp.ok && sr_sp.start <= sr_sp.end && sr_sp.end <= defs.length
+        let spans_ok: bool8 = ss_sp.ok && ss_sp.start <= ss_sp.end && ss_sp.end <= defs.length && sr_sp.ok && sr_sp.start <= sr_sp.end && sr_sp.end <= defs.length
             && ds_sp.ok && ds_sp.start <= ds_sp.end && ds_sp.end <= defs.length && dr_sp.ok && dr_sp.start <= dr_sp.end && dr_sp.end <= defs.length
             && pr_sp.ok && pr_sp.start <= pr_sp.end && pr_sp.end <= defs.length;
         transition spans_ok {
@@ -1294,7 +1294,7 @@ machine populate_record_bounds(
                 pr_text: @[u8],
                 sr_text: @[u8],
                 ds_text: @[u8],
-                is_exit: bool
+                is_exit: bool8
             ) -> |run|::StoreAndEncoderOutcome
                 reaches |vm|::OsPageMemory
                 crashes? Trap
@@ -1502,10 +1502,10 @@ machine populate_record_refs(
             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
             true -> {
                 let clear_src: @[u8] = @cr[0..clr_buf.length];
-                let wrapper: @[u8] = "use unit.omg;use id.omg;public machine clear_unit(unit:@mutable |unit|::SourceUnit,id:|id|::SourceId){source_unit_clear(unit,id);}\npublic machine retained(unit:@|unit|::SourceUnit)->bool{unit.last_retained}\n";
+                let wrapper: @[u8] = "use unit.omg;use id.omg;public machine clear_unit(unit:@mutable |unit|::SourceUnit,id:|id|::SourceId){source_unit_clear(unit,id);}\npublic machine retained(unit:@|unit|::SourceUnit)->bool8{unit.last_retained}\n";
                 let caller: @[u8] = "use {store}/unit.omg;use {store}/id.omg;use {store}/api.omg;\nmachine main()->u8{\n mutable unit:|unit|::SourceUnit;\n unit.bytes[7]=42;\n unit.length=11;\n let id:|id|::SourceId=|id|::SourceId{value:17 as +Trapping};\n |api|::clear_unit(@mutable unit,id);\n transition |api|::retained(@unit) && unit.length==0 && unit.id.value==17 {true->unit.bytes[7],_->0}\n}";
                 let shared: @[u8] = "use {store}/unit.omg;use {store}/id.omg;use {store}/api.omg;\nmachine main()->u8{\n mutable unit:|unit|::SourceUnit;\n unit.bytes[7]=42;\n unit.length=11;\n let id:|id|::SourceId=|id|::SourceId{value:17 as +Trapping};\n |api|::clear_unit(@unit,id);\n transition |api|::retained(@unit) && unit.length==0 && unit.id.value==17 {true->unit.bytes[7],_->0}\n}";
-                let missing: @[u8] = "use unit.omg;use id.omg;public machine clear_unit(unit:@mutable |unit|::SourceUnit,id:|id|::SourceId){source_unit_clear(unit,id);}\npublic machine retained(unit:@Missing)->bool{unit.last_retained}\n";
+                let missing: @[u8] = "use unit.omg;use id.omg;public machine clear_unit(unit:@mutable |unit|::SourceUnit,id:|id|::SourceId){source_unit_clear(unit,id);}\npublic machine retained(unit:@Missing)->bool8{unit.last_retained}\n";
                 let s0: |run|::StoreAndEncoderOutcome = |run|::StoreAndEncoderOutcome::Ok { store: move store, encoder: move encoder };
                 let s1: |run|::StoreAndEncoderOutcome = encode_rr(
                     move s0,
@@ -1624,7 +1624,7 @@ machine populate_record_refs(
         api_tail: @[u8],
         unit_s: @[u8],
         id_s: @[u8],
-        is_exit: bool,
+        is_exit: bool8,
         code: i32,
         coord_unit: u64,
         coord_off: u64
@@ -1680,7 +1680,7 @@ machine populate_record_refs(
             store: |run|::CaseStore,
             encoder: |wire|::PacketEncoder,
             case_name: @[u8],
-            is_exit: bool,
+            is_exit: bool8,
             code: i32,
             coord_unit: u64,
             coord_off: u64
@@ -1991,7 +1991,7 @@ machine populate_nominal_arrays(
         storage: @[u8],
         len_fn: @[u8],
         end_lit: @[u8],
-        is_exit: bool
+        is_exit: bool8
     ) -> |run|::StoreAndEncoderOutcome
         reaches |vm|::OsPageMemory
         crashes? Trap
@@ -2043,7 +2043,7 @@ machine populate_nominal_arrays(
             store: |run|::CaseStore,
             encoder: |wire|::PacketEncoder,
             case_name: @[u8],
-            is_exit: bool
+            is_exit: bool8
         ) -> |run|::StoreAndEncoderOutcome
             reaches |vm|::OsPageMemory
             crashes? Trap
@@ -2116,7 +2116,7 @@ machine populate_nominal_arrays(
         caller: @[u8],
         shelf: @[u8],
         left_part: @[u8],
-        is_exit: bool,
+        is_exit: bool8,
         coord_unit: u64,
         coord_off: u64
     ) -> |run|::StoreAndEncoderOutcome

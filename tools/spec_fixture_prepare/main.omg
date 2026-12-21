@@ -29,17 +29,17 @@ const OS_DARWIN: u8 = 1;
 const OS_WINDOWS: u8 = 2;
 
 data CaptureOutcome [copy] {
-    ok: bool;
-    exited: bool;
+    ok: bool8;
+    exited: bool8;
     exit_code: u32;
-    signaled: bool;
+    signaled: bool8;
     signal_num: u32;
     stdout_len: u64;
     stderr_len: u64;
 }
 
 data DrainProgress [copy] {
-    ok: bool;
+    ok: bool8;
     length: u64;
 }
 
@@ -66,15 +66,15 @@ data PrepWorkspace {
     target_name: [u8; 64];
     target_len: u64;
     host_os: u8;
-    is_arm64: bool;
-    has_controls: bool;
-    is_darwin_stat: bool;
+    is_arm64: bool8;
+    has_controls: bool8;
+    is_darwin_stat: bool8;
 }
 
 machine slice_eq(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length == right.length {
         false -> false,
         true -> cmp(left, right, 0)
@@ -84,7 +84,7 @@ machine slice_eq(
         left: @[u8],
         right: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && index <= left.length
         terminates by left.length - index {
         transition index < left.length {
@@ -369,7 +369,7 @@ machine spawn_run(
         let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
         let out_prog: DrainProgress = blocks? drain_pipe(out_pipe, stdout_buf, out_len);
         let err_prog: DrainProgress = blocks? drain_pipe(err_pipe, stderr_buf, err_len);
-        let both_ok: bool = out_prog.ok && err_prog.ok;
+        let both_ok: bool8 = out_prog.ok && err_prog.ok;
         transition state {
             |cp|::WaitPollOutcome::Error { .. } -> CaptureOutcome { .. },
             |cp|::WaitPollOutcome::Exited { status } ->
@@ -490,7 +490,7 @@ machine fs_read_file(
 
 machine fs_ensure_dir(
     path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
     transition |byte_obs|::no_nul(path) {
@@ -500,7 +500,7 @@ machine fs_ensure_dir(
 
     machine do_mkdir(
         path: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(path)
         blocks?
         reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -519,7 +519,7 @@ machine digest_file(
     ws: @mutable PrepWorkspace,
     path: @[u8],
     out_digest: @mutable [u8; 32]
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
     match blocks? fs_read_file(path, @mutable ws.file_buf[..]) {
@@ -541,7 +541,7 @@ machine check_control_trap(
     ws: @mutable PrepWorkspace,
     exe_path: @[u8],
     case_name: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
@@ -566,7 +566,7 @@ machine check_control_trap(
 machine run_all_controls(
     ws: @mutable PrepWorkspace,
     exe_path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
@@ -611,7 +611,7 @@ machine execute_prepare(
         true -> ws.define_len,
         false -> 128
     };
-    let dir_ok: bool = blocks? fs_ensure_dir(@ws.output_dir[0..olen]);
+    let dir_ok: bool8 = blocks? fs_ensure_dir(@ws.output_dir[0..olen]);
     transition !dir_ok {
         true -> {
             |stderr|::ErrorConsole::write_line("failed to create output directory");
@@ -776,7 +776,7 @@ machine execute_prepare(
                                     1
                                 },
                                 false -> {
-                                    let ctrl_ok: bool = match ws.has_controls {
+                                    let ctrl_ok: bool8 = match ws.has_controls {
                                         true -> blocks? run_all_controls(ws, @test_exe[0..te_len]),
                                         false -> true
                                     };
@@ -789,7 +789,7 @@ machine execute_prepare(
                                             mutable lib_dig: [u8; 32];
                                             mutable prov_dig: [u8; 32];
                                             mutable test_dig: [u8; 32];
-                                            let d_ok: bool = blocks? digest_file(ws, @lib_path[0..lp_len], @mutable lib_dig) && blocks? digest_file(
+                                            let d_ok: bool8 = blocks? digest_file(ws, @lib_path[0..lp_len], @mutable lib_dig) && blocks? digest_file(
                                                 ws,
                                                 @provider_c[0..pc_len],
                                                 @mutable prov_dig
@@ -839,7 +839,7 @@ machine execute_prepare(
 
 machine parse_cli(
     ws: @mutable PrepWorkspace
-) -> bool
+) -> bool8
     terminates?
     reaches |proc_auth|::ProcessArguments {
     ws.host_os = OS_LINUX;

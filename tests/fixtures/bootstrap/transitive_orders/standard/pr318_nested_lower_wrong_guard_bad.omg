@@ -1,4 +1,4 @@
-machine maybe_step(flag: bool, cur: u64, limit: u64) -> u64
+machine maybe_step(flag: bool8, cur: u64, limit: u64) -> u64
     requires cur <= limit
     ensures result >= cur && result <= limit {
     match flag && cur < limit {
@@ -7,7 +7,7 @@ machine maybe_step(flag: bool, cur: u64, limit: u64) -> u64
     }
 }
 
-machine step_pair_bad(a: bool, b: bool, head: u64, tail: u64, limit: u64, rem: u64) -> u64
+machine step_pair_bad(a: bool8, b: bool8, head: u64, tail: u64, limit: u64, rem: u64) -> u64
     requires head <= tail && tail <= limit
     ensures result >= head && result <= limit
     terminates by rem {

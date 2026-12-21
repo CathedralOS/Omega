@@ -4,7 +4,7 @@ machine bump(c: @mutable Counter) -> u64 {
     c.count = 99u64;
     0u64
 }
-machine insert_bad(c: @mutable Counter, homes: @mutable [u64], val: u64) -> bool {
+machine insert_bad(c: @mutable Counter, homes: @mutable [u64], val: u64) -> bool8 {
     transition c.count < homes.length {
         false -> false,
         true -> {

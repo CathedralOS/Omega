@@ -5,8 +5,8 @@ data Header [copy] {
     work: u64;
 }
 
-machine fuse(header: @mutable Header, extra: u64, ok: bool) -> bool {
-    let work_fits: bool = header.work <= MAX_U64 - extra;
+machine fuse(header: @mutable Header, extra: u64, ok: bool8) -> bool8 {
+    let work_fits: bool8 = header.work <= MAX_U64 - extra;
     match ok && work_fits {
         true -> {
             header.count = 1u64;
@@ -19,7 +19,7 @@ machine fuse(header: @mutable Header, extra: u64, ok: bool) -> bool {
 
 public machine main() -> u8 {
     mutable h: Header = Header { count: 0u64, work: 12u64 };
-    let fused: bool = fuse(@mutable h, 30u64, true);
+    let fused: bool8 = fuse(@mutable h, 30u64, true);
     transition fused && (h.count == 1u64) && (h.work == 42u64) {
         true -> 42u8,
         _ -> 1u8

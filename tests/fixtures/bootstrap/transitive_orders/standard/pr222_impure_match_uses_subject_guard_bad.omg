@@ -1,9 +1,9 @@
 data Out [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
-machine impure_check(aux: @mutable [u64], a: u64, b: u64) -> bool {
+machine impure_check(aux: @mutable [u64], a: u64, b: u64) -> bool8 {
     match aux.length > 0u64 {
         true -> {
             aux[0u64] = a;

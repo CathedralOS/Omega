@@ -223,7 +223,7 @@ public machine test_product_stdin_header()
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as stdin_buffer } -> {
                     let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@stdin_buffer.run);
-                    let ok: bool = stdin_buffer.length == 28u64 + 26u64 && stdin_buffer.length <= raw.length && |byte_buffer|::read_u32_le(
+                    let ok: bool8 = stdin_buffer.length == 28u64 + 26u64 && stdin_buffer.length <= raw.length && |byte_buffer|::read_u32_le(
                         @raw[0..stdin_buffer.length],
                         0u64
                     ) == 1u32 && |byte_buffer|::read_u32_le(@raw[0..stdin_buffer.length], 4u64) == 0u32 && |byte_buffer|::read_u32_le(

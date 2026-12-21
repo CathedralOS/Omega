@@ -10,7 +10,7 @@ machine read_zero(dist: @[u64], node_count: u64) -> u64
 machine write_zero_cond(
     elements: @mutable [u64],
     el_count: u64,
-    has_selector: bool,
+    has_selector: bool8,
     val: u64
 ) -> u64
     requires el_count <= elements.length

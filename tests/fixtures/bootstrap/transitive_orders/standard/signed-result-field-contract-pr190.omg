@@ -2,7 +2,7 @@
 const MIN_I64: i64 = -9223372036854775807i64 - 1i64;
 
 data OptI64 {
-    has_value: bool;
+    has_value: bool8;
     value: i64;
 }
 

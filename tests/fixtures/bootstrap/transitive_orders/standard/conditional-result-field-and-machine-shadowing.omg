@@ -1,5 +1,5 @@
 data Lookup [copy] {
-    found: bool;
+    found: bool8;
     position: u64;
 }
 

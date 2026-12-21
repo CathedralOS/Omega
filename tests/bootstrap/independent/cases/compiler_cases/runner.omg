@@ -48,30 +48,30 @@ public data StoreAndEncoderOutcome {
 }
 
 public data CaseView [copy] {
-    ok: bool;
+    ok: bool8;
     name_start: u64;
     name_len: u64;
     packet_start: u64;
     packet_len: u64;
     outcome: u8;
     status: i32;
-    has_coord: bool;
-    frame_only: bool;
+    has_coord: bool8;
+    frame_only: bool8;
     coord_or_exit: u64;
 }
 
 data RunProcessResult {
-    ok: bool;
-    exited: bool;
+    ok: bool8;
+    exited: bool8;
     exit_code: u32;
-    signaled: bool;
+    signaled: bool8;
     signal_num: u32;
     stdout_buf: |buf|::ByteBuffer;
     stderr_buf: |buf|::ByteBuffer;
 }
 
 data DrainStep {
-    ok: bool;
+    ok: bool8;
     buffer: |buf|::ByteBuffer;
 }
 
@@ -82,9 +82,9 @@ data RunnerCliArgs [copy] {
     output_len: u64;
     manifest_buf: [u8; 1024];
     manifest_len: u64;
-    emit_packets: bool;
+    emit_packets: bool8;
     timeout_seconds: u64;
-    parse_ok: bool;
+    parse_ok: bool8;
 }
 
 public machine case_store_open(
@@ -170,8 +170,8 @@ public machine case_store_add_full(
     packet: @[u8],
     outcome: u8,
     status: i32,
-    has_coord: bool,
-    frame_only: bool,
+    has_coord: bool8,
+    frame_only: bool8,
     coord_or_exit: u64
 ) -> StoreAddOutcome
     reaches |vm|::OsPageMemory
@@ -296,7 +296,7 @@ public machine case_store_add(
     packet: @[u8],
     outcome: u8,
     status: i32,
-    has_coord: bool,
+    has_coord: bool8,
     coord_or_exit: u64
 ) -> StoreAddOutcome
     reaches |vm|::OsPageMemory
@@ -457,8 +457,8 @@ public machine case_store_view(
                     let coord_or_exit: u64 = read_u64_le(rec_slice, offset + 40u64);
                     let outcome: u8 = (packed_flags & 255u64) as u8;
                     let status: i32 = |convert|::narrow_u32_to_i32_wrapping(|convert|::narrow_u64_to_u32_wrapping(packed_flags >> 8u64));
-                    let has_coord: bool = ((packed_flags >> 40u64) & 1u64) != 0u64;
-                    let frame_only: bool = ((packed_flags >> 41u64) & 1u64) != 0u64;
+                    let has_coord: bool8 = ((packed_flags >> 40u64) & 1u64) != 0u64;
+                    let frame_only: bool8 = ((packed_flags >> 41u64) & 1u64) != 0u64;
                     CaseView {
                         ok: true,
                         name_start: name_start,
@@ -569,7 +569,7 @@ machine run_child_process(
             stdout as out_pipe,
             stderr as err_pipe
         } = move child;
-        let write_ok: bool = blocks? write_all_pipe(@in_pipe, stdin_bytes, 0u64);
+        let write_ok: bool8 = blocks? write_all_pipe(@in_pipe, stdin_bytes, 0u64);
         _ = |cp|::ConsoleProcessService::close_writer(move in_pipe);
         let freq: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
         let start_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
@@ -613,7 +613,7 @@ machine run_child_process(
         pipe: @|cp|::PipeWriter,
         bytes: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= bytes.length
         terminates by bytes.length - offset
         blocks? {
@@ -720,7 +720,7 @@ machine run_child_process(
             },
             |cp|::WaitPollOutcome::Running { child as live } -> {
                 let now: u64 = |time_host|::TimeHost::monotonic_ticks();
-                let timed_out: bool = max_ticks > 0u64 && (now < start_ticks || now - start_ticks >= max_ticks);
+                let timed_out: bool8 = max_ticks > 0u64 && (now < start_ticks || now - start_ticks >= max_ticks);
                 transition !out_ok || !err_ok || timed_out {
                     true -> {
                         _ = blocks? |cp|::ConsoleProcessService::terminate(move live);
@@ -845,7 +845,7 @@ public machine filter_push_case(
 public machine filter_matches_case(
     filter_bytes: @[u8],
     case_name: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition filter_bytes.length == 0u64 {
         true -> true,
@@ -856,7 +856,7 @@ public machine filter_matches_case(
         filter_bytes: @[u8],
         case_name: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= filter_bytes.length
         terminates by filter_bytes.length - offset
         reaches none {
@@ -888,7 +888,7 @@ public machine filter_matches_case(
 public machine filter_all_exist_in_store(
     store: @CaseStore,
     filter_bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition filter_bytes.length == 0u64 {
         true -> true,
@@ -906,7 +906,7 @@ public machine filter_all_exist_in_store(
         names_slice: @[u8],
         target_name: @[u8],
         case_index: u64
-    ) -> bool
+    ) -> bool8
         requires case_index <= store.count
         terminates by store.count - case_index
         reaches none {
@@ -931,7 +931,7 @@ public machine filter_all_exist_in_store(
         names_slice: @[u8],
         filter_bytes: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= filter_bytes.length
         terminates by filter_bytes.length - offset
         reaches none {
@@ -962,22 +962,22 @@ public machine filter_all_exist_in_store(
 
 public machine is_valid_positional_arg(
     arg: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     arg.length > 0u64
 }
 
 public machine expected_process_status_matches(
     expected_exit: i32,
-    ok: bool,
-    exited: bool,
+    ok: bool8,
+    exited: bool8,
     exit_code: u32,
-    signaled: bool,
+    signaled: bool8,
     signal_num: u32,
-    empty_streams: bool
-) -> bool
+    empty_streams: bool8
+) -> bool8
     reaches none {
-    let exit_matches: bool = match expected_exit < 0i32 {
+    let exit_matches: bool8 = match expected_exit < 0i32 {
         true -> {
             let sig_expect: u32 = (0i64 - (expected_exit as i64)) as u32;
             (signaled && signal_num == sig_expect) || (exited && expected_exit == -4i32 && exit_code == 3221225501u32)
@@ -1025,7 +1025,7 @@ public machine find_tab(
 
 public machine is_valid_case_name(
     name: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition name.length == 0u64 || |buf|::bytes_equal(name, ".") || |buf|::bytes_equal(name, "..") {
         true -> false,
@@ -1035,7 +1035,7 @@ public machine is_valid_case_name(
     machine no_slashes(
         name: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= name.length
         terminates by name.length - index
         reaches none {
@@ -1054,7 +1054,7 @@ public machine is_valid_case_name(
 
 public machine is_valid_cases_tsv_syntax(
     manifest: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     check_rows(manifest, 0u64, 0u64)
 
@@ -1062,7 +1062,7 @@ public machine is_valid_cases_tsv_syntax(
         manifest: @[u8],
         cursor: u64,
         row_count: u64
-    ) -> bool
+    ) -> bool8
         requires cursor <= manifest.length
         terminates by manifest.length - cursor
         reaches none {
@@ -1089,7 +1089,7 @@ public machine is_valid_cases_tsv_syntax(
 
     machine is_valid_row_syntax(
         row: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         let tab1: u64 = find_tab(row, 0u64);
         transition tab1 < row.length {
@@ -1105,8 +1105,8 @@ public machine is_valid_cases_tsv_syntax(
                         let col3_start: u64 = tab2 + 1u64;
                         let tab3: u64 = find_tab(row, col3_start);
                         let status_str: @[u8] = @row[col3_start..tab3];
-                        let is_exit: bool = |buf|::bytes_equal(outcome_str, "exit");
-                        let is_refuse: bool = |buf|::bytes_equal(outcome_str, "refuse");
+                        let is_exit: bool8 = |buf|::bytes_equal(outcome_str, "exit");
+                        let is_refuse: bool8 = |buf|::bytes_equal(outcome_str, "refuse");
                         transition (is_exit || is_refuse) && is_valid_case_name(name) {
                             false -> false,
                             true ->
@@ -1147,9 +1147,9 @@ public machine is_valid_cases_tsv_syntax(
 public machine emit_manifest(
     store: @CaseStore,
     output_dir: @[u8],
-    write_packets: bool,
+    write_packets: bool8,
     filter_bytes: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery
@@ -1158,7 +1158,7 @@ public machine emit_manifest(
     transition filter_all_exist_in_store(store, filter_bytes) {
         false -> false,
         true -> {
-            let dir_ok: bool = blocks? |src|::host_ensure_dir_all(output_dir);
+            let dir_ok: bool8 = blocks? |src|::host_ensure_dir_all(output_dir);
             transition dir_ok {
                 false -> false,
                 true -> {
@@ -1187,7 +1187,7 @@ public machine emit_manifest(
                                                 |buf|::BufferGrowOutcome::Ok { buffer as full_path } -> {
                                                     let path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@full_path.run);
                                                     let man_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@ready_manifest.run);
-                                                    let res: bool = match full_path.length <= path_raw.length && ready_manifest.length <= man_raw.length {
+                                                    let res: bool8 = match full_path.length <= path_raw.length && ready_manifest.length <= man_raw.length {
                                                         true ->
                                                             blocks? |src|::write_host_file(@path_raw[0..full_path.length], @man_raw[0..ready_manifest.length]),
                                                         false -> false
@@ -1211,7 +1211,7 @@ public machine emit_manifest(
     machine append_rows(
         store: @CaseStore,
         output_dir: @[u8],
-        write_packets: bool,
+        write_packets: bool8,
         filter_bytes: @[u8],
         case_index: u64,
         manifest: |buf|::ByteBuffer
@@ -1231,18 +1231,18 @@ public machine emit_manifest(
                     true -> {
                         let names_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@store.names.run);
                         let pkts_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@store.packets.run);
-                        let valid_slices: bool = store.names.length <= names_raw.length && view.name_start <= store.names.length && view.name_len <= store.names.length - view.name_start
+                        let valid_slices: bool8 = store.names.length <= names_raw.length && view.name_start <= store.names.length && view.name_len <= store.names.length - view.name_start
                             && store.packets.length <= pkts_raw.length && view.packet_start <= store.packets.length && view.packet_len <= store.packets.length - view.packet_start;
                         transition valid_slices {
                             false -> |buf|::BufferGrowOutcome::Failed { buffer: move manifest },
                             true -> {
                                 let name: @[u8] = @names_raw[view.name_start..view.name_start + view.name_len];
-                                let selected: bool = filter_matches_case(filter_bytes, name);
+                                let selected: bool8 = filter_matches_case(filter_bytes, name);
                                 transition selected {
                                     false -> blocks? append_rows(store, output_dir, write_packets, filter_bytes, case_index + 1u64, move manifest),
                                     true -> {
                                         let packet: @[u8] = @pkts_raw[view.packet_start..view.packet_start + view.packet_len];
-                                        mutable pkt_ok: bool = true;
+                                        mutable pkt_ok: bool8 = true;
                                         match write_packets {
                                             true -> {
                                                 pkt_ok = blocks? write_case_file(output_dir, name, ".bin", packet);
@@ -1284,7 +1284,7 @@ public machine emit_manifest(
     }
 
     machine outcome_label(
-        is_exit: bool
+        is_exit: bool8
     ) -> @[u8]
         reaches none {
         transition is_exit {
@@ -1294,7 +1294,7 @@ public machine emit_manifest(
     }
 
     machine coord_flag_label(
-        has_coord: bool
+        has_coord: bool8
     ) -> @[u8]
         reaches none {
         transition has_coord {
@@ -1415,7 +1415,7 @@ machine write_case_file(
     name: @[u8],
     suffix: @[u8],
     bytes: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1431,7 +1431,7 @@ machine write_case_file(
                 },
                 |buf|::BufferGrowOutcome::Ok { buffer as full_path } -> {
                     let path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@full_path.run);
-                    let ok: bool = match full_path.length <= path_raw.length {
+                    let ok: bool8 = match full_path.length <= path_raw.length {
                         true -> blocks? |src|::write_host_file(@path_raw[0..full_path.length], bytes),
                         false -> false
                     };
@@ -1450,7 +1450,7 @@ public machine execute_case_store(
     output_dir: @[u8],
     timeout_seconds: u64,
     filter_bytes: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1462,7 +1462,7 @@ public machine execute_case_store(
             false
         },
         true -> {
-            let dir_ok: bool = blocks? |src|::host_ensure_dir(output_dir);
+            let dir_ok: bool8 = blocks? |src|::host_ensure_dir(output_dir);
             transition dir_ok {
                 false -> {
                     |stderr|::ErrorConsole::write_line("compiler_cases: output directory already exists or cannot be created");
@@ -1490,7 +1490,7 @@ public machine execute_case_store(
         executed_count: u64,
         refusal_count: u64,
         cache: |stamp_mod|::SeedCache
-    ) -> bool
+    ) -> bool8
         requires case_index <= store.count
         terminates?
         blocks?
@@ -1521,7 +1521,7 @@ public machine execute_case_store(
                     true -> {
                         let names_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@store.names.run);
                         let pkts_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@store.packets.run);
-                        let valid_slices: bool = store.names.length <= names_raw.length && view.name_start <= store.names.length && view.name_len <= store.names.length - view.name_start
+                        let valid_slices: bool8 = store.names.length <= names_raw.length && view.name_start <= store.names.length && view.name_len <= store.names.length - view.name_start
                             && store.packets.length <= pkts_raw.length && view.packet_start <= store.packets.length && view.packet_len <= store.packets.length - view.packet_start;
                         transition valid_slices {
                             false -> {
@@ -1530,7 +1530,7 @@ public machine execute_case_store(
                             },
                             true -> {
                                 let name: @[u8] = @names_raw[view.name_start..view.name_start + view.name_len];
-                                let selected: bool = filter_matches_case(filter_bytes, name);
+                                let selected: bool8 = filter_matches_case(filter_bytes, name);
                                 transition selected {
                                     false ->
                                         blocks? run_cases_loop(
@@ -1649,7 +1649,7 @@ public machine execute_case_store(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let wrote_bin: bool = blocks? write_case_file(output_dir, name, ".bin", packet);
+        let wrote_bin: bool8 = blocks? write_case_file(output_dir, name, ".bin", packet);
         transition wrote_bin {
             false -> |stamp_mod|::StampOutcome::Failed { cache: move cache },
             true -> {
@@ -1672,8 +1672,8 @@ public machine execute_case_store(
                     },
                     true -> {
                         let obs_slice: @[u8] = @obs_raw[0..stdout_buf.length];
-                        let wrote_eeout: bool = blocks? write_case_file(output_dir, name, ".eeout", obs_slice);
-                        let clean_proc: bool = ok && exited && exit_code == 0u32 && !signaled && stderr_buf.length == 0u64 && wrote_eeout;
+                        let wrote_eeout: bool8 = blocks? write_case_file(output_dir, name, ".eeout", obs_slice);
+                        let clean_proc: bool8 = ok && exited && exit_code == 0u32 && !signaled && stderr_buf.length == 0u64 && wrote_eeout;
                         transition clean_proc && obs_slice.length >= 5u64 && obs_slice[0] == 0u8 {
                             false -> {
                                 |stderr|::ErrorConsole::write(name);
@@ -1725,7 +1725,7 @@ public machine execute_case_store(
                     true -> 5u64,
                     false -> 9u64
                 };
-                let refusal_ok: bool = match obs_slice.length == expected_len && status == view.status {
+                let refusal_ok: bool8 = match obs_slice.length == expected_len && status == view.status {
                     false -> false,
                     true ->
                         match view.has_coord {
@@ -1754,7 +1754,7 @@ public machine execute_case_store(
                         |stamp_mod|::StampOutcome::Failed { cache: move cache }
                     },
                     true -> {
-                        let wrote_tape: bool = blocks? write_case_file(output_dir, name, ".tape", @obs_slice[5..obs_slice.length]);
+                        let wrote_tape: bool8 = blocks? write_case_file(output_dir, name, ".tape", @obs_slice[5..obs_slice.length]);
                         transition wrote_tape {
                             false -> |stamp_mod|::StampOutcome::Failed { cache: move cache },
                             true -> {
@@ -1832,7 +1832,7 @@ public machine execute_case_store(
                                             stdout_buf,
                                             stderr_buf
                                         } = move exec_res;
-                                        let empty_streams: bool = stdout_buf.length == 0u64 && stderr_buf.length == 0u64;
+                                        let empty_streams: bool8 = stdout_buf.length == 0u64 && stderr_buf.length == 0u64;
                                         |buf|::buffer_close(move stdout_buf);
                                         |buf|::buffer_close(move stderr_buf);
                                         transition expected_process_status_matches(expected_exit, ok, exited, exit_code, signaled, signal_num, empty_streams) {
@@ -1853,7 +1853,7 @@ public machine execute_case_store(
 public machine dispatch_runner_cli(
     root: @[u8],
     store: @CaseStore,
-    require_output: bool
+    require_output: bool8
 ) -> i32
     blocks?
     terminates?
@@ -1874,7 +1874,7 @@ public machine dispatch_runner_cli(
             mutable scratch_arg: [u8; 1024];
             mutable scratch_value: [u8; 1024];
             let ready_filters: |buf|::ByteBuffer = parse_args(1u64, @mutable cli, @mutable scratch_arg, @mutable scratch_value, move initial_filters);
-            let lengths_ok: bool = cli.manifest_len <= 1024u64 && cli.constructor_len <= 1024u64 && cli.output_len <= 1024u64;
+            let lengths_ok: bool8 = cli.manifest_len <= 1024u64 && cli.constructor_len <= 1024u64 && cli.output_len <= 1024u64;
             transition cli.parse_ok && lengths_ok {
                 false -> {
                     |buf|::buffer_close(move ready_filters);
@@ -1893,7 +1893,7 @@ public machine dispatch_runner_cli(
     machine run_with_ready_filters(
         root: @[u8],
         store: @CaseStore,
-        require_output: bool,
+        require_output: bool8,
         cli: @RunnerCliArgs,
         ready_filters: @|buf|::ByteBuffer
     ) -> i32
@@ -1910,7 +1910,7 @@ public machine dispatch_runner_cli(
                 let filter_bytes: @[u8] = @filters_raw[0..ready_filters.length];
                 transition cli.manifest_len > 0u64 {
                     true -> {
-                        let ok: bool = blocks? emit_manifest(store, @cli.manifest_buf[0..cli.manifest_len], cli.emit_packets, filter_bytes);
+                        let ok: bool8 = blocks? emit_manifest(store, @cli.manifest_buf[0..cli.manifest_len], cli.emit_packets, filter_bytes);
                         match ok {
                             true -> 0i32,
                             false -> 1i32
@@ -1923,7 +1923,7 @@ public machine dispatch_runner_cli(
                                 2i32
                             },
                             false -> {
-                                let ok: bool = match cli.output_len > 0u64 {
+                                let ok: bool8 = match cli.output_len > 0u64 {
                                     true ->
                                         blocks? execute_case_store(
                                             root,
@@ -1960,7 +1960,7 @@ public machine dispatch_runner_cli(
         constructor_path: @[u8],
         timeout_seconds: u64,
         filter_bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
@@ -1977,7 +1977,7 @@ public machine dispatch_runner_cli(
                     },
                     |buf|::BufferGrowOutcome::Ok { buffer as base_dir } -> {
                         let base_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@base_dir.run);
-                        let parent_ok: bool = match base_dir.length <= base_raw.length {
+                        let parent_ok: bool8 = match base_dir.length <= base_raw.length {
                             true -> blocks? |src|::host_ensure_dir_all(@base_raw[0..base_dir.length]),
                             false -> false
                         };
@@ -2000,9 +2000,9 @@ public machine dispatch_runner_cli(
                                             },
                                             |buf|::BufferGrowOutcome::Ok { buffer as run_dir } -> {
                                                 let rd_raw1: @[u8] = |run_mod|::Run::as_slice::<u8 in |buf|::Placement, u8>(@run_dir.run);
-                                                let ok: bool = match run_dir.length <= rd_raw1.length {
+                                                let ok: bool8 = match run_dir.length <= rd_raw1.length {
                                                     true -> {
-                                                        let res: bool = blocks? execute_case_store(
+                                                        let res: bool8 = blocks? execute_case_store(
                                                             root,
                                                             store,
                                                             constructor_path,
@@ -2031,7 +2031,7 @@ public machine dispatch_runner_cli(
 
     machine cleanup_dir(
         dir_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
@@ -2043,7 +2043,7 @@ public machine dispatch_runner_cli(
 
     machine remove_checked(
         dir_path: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(dir_path)
         blocks?
         terminates?

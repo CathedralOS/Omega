@@ -1,7 +1,7 @@
 
 machine pick_val(
     nodes: @[u64],
-    swap: bool,
+    swap: bool8,
     left_root: u32,
     right_root: u32
 ) -> u64 {

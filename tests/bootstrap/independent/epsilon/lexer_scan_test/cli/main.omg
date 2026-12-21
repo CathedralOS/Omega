@@ -36,7 +36,7 @@ public machine main()
                     let span_first: |byte_buffer|::ArgSpan = |byte_buffer|::arg_list_span(@args, 0u64);
                     let span_second: |byte_buffer|::ArgSpan = |byte_buffer|::arg_list_span(@args, 1u64);
                     let arena_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@args.arena.run);
-                    let valid: bool = span_first.valid && span_first.start <= arena_raw.length && span_first.length <= arena_raw.length - span_first.start
+                    let valid: bool8 = span_first.valid && span_first.start <= arena_raw.length && span_first.length <= arena_raw.length - span_first.start
                         && span_second.valid && span_second.start <= arena_raw.length && span_second.length <= arena_raw.length - span_second.start;
                     match valid {
                         false -> {
@@ -56,7 +56,7 @@ public machine main()
                                             |proc_exit|::ProcessExit::exit_process(2i32);
                                         },
                                         false -> {
-                                            let ok: bool = blocks? run_dump(arg2);
+                                            let ok: bool8 = blocks? run_dump(arg2);
                                             |byte_buffer|::arg_list_close(move args);
                                             match ok {
                                                 false -> |proc_exit|::ProcessExit::exit_process(1i32),
@@ -72,7 +72,7 @@ public machine main()
                                             |proc_exit|::ProcessExit::exit_process(2i32);
                                         },
                                         false -> {
-                                            let ok: bool = blocks? verify_stage_bins(arg1, arg2);
+                                            let ok: bool8 = blocks? verify_stage_bins(arg1, arg2);
                                             |byte_buffer|::arg_list_close(move args);
                                             match ok {
                                                 false -> |proc_exit|::ProcessExit::exit_process(1i32),
@@ -90,13 +90,13 @@ public machine main()
 
     machine run_dump(
         output_dir: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let dir_ok: bool = blocks? ensure_dir_created(output_dir);
+        let dir_ok: bool8 = blocks? ensure_dir_created(output_dir);
         transition dir_ok {
             false -> false,
             true -> blocks? |scan_mod|::dump_batches(output_dir)
@@ -105,7 +105,7 @@ public machine main()
 
     machine ensure_dir_created(
         directory_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         transition |byte_obs|::no_nul(directory_path) {
@@ -121,17 +121,17 @@ public machine main()
     machine verify_stage_bins(
         stages_dir: @[u8],
         work_dir: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let dir_ok: bool = blocks? ensure_dir_created(work_dir);
+        let dir_ok: bool8 = blocks? ensure_dir_created(work_dir);
         transition dir_ok {
             false -> false,
             true -> {
-                let dumped: bool = blocks? |scan_mod|::dump_batches(work_dir);
+                let dumped: bool8 = blocks? |scan_mod|::dump_batches(work_dir);
                 match dumped {
                     false -> false,
                     true ->
@@ -146,7 +146,7 @@ public machine main()
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as root_buf } -> {
                                         let root_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@root_buf.run);
                                         let root_length: u64 = |byte_buffer|::min_u64(root_buf.length, root_raw.length);
-                                        let ok: bool = blocks? |runner_mod|::run_lexer_scan_standalone(@root_raw[0..root_length], stages_dir, work_dir);
+                                        let ok: bool8 = blocks? |runner_mod|::run_lexer_scan_standalone(@root_raw[0..root_length], stages_dir, work_dir);
                                         |byte_buffer|::buffer_close(move root_buf);
                                         ok
                                     }

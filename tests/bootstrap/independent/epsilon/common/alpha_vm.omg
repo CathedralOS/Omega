@@ -16,8 +16,8 @@ const ALPHA_PAGE_COUNT: u64 = ALPHA_MEMSIZE / ALPHA_PAGE_SIZE;
 const ALPHA_INITIAL_SP: u64 = 268435456u64;
 
 public data AlphaObserveOutcome [linear] {
-    ok: bool;
-    trapped: bool;
+    ok: bool8;
+    trapped: bool8;
     exit_code: u32;
     stdout: |byte_buffer|::ByteBuffer;
 }
@@ -39,12 +39,12 @@ data SparseMemory [linear] {
 }
 
 data PageLookup [copy] {
-    found: bool;
+    found: bool8;
     slot: u64;
 }
 
 data PageEnsureOutcome [linear] {
-    ok: bool;
+    ok: bool8;
     slot: u64;
     mem: SparseMemory;
 }
@@ -335,7 +335,7 @@ machine opcode_width(
 machine check_addr_range(
     address: u64,
     width: u64
-) -> bool
+) -> bool8
     reaches none {
     width > 0u64 && width <= ALPHA_MEMSIZE && address <= ALPHA_MEMSIZE - width
 }
@@ -739,7 +739,7 @@ public machine observe_alpha_tape(
         regs: @mutable [u64; 256],
         sp: u64,
         pc: u64,
-        is_div: bool,
+        is_div: bool8,
         stdin_bytes: @[u8],
         ipos: u64,
         out_buf: |byte_buffer|::ByteBuffer

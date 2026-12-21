@@ -35,7 +35,7 @@ public machine usage_text(
 
 machine is_known_unmigrated_subcommand(
     name: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |bytes|::slice_equal(name, "check-boundary") || |bytes|::slice_equal(name, "check-rules") || |bytes|::slice_equal(name, "check-portable-services")
         || |bytes|::slice_equal(name, "sample-gate") || |bytes|::slice_equal(name, "status-pack") || |bytes|::slice_equal(name, "qualify") || |bytes|::slice_equal(

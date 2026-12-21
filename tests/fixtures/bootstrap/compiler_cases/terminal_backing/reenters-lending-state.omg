@@ -1,4 +1,4 @@
-data Cell [copy] {value:u8;} machine run(x:@Cell,again:bool)->u8 terminates? {
+data Cell [copy] {value:u8;} machine run(x:@Cell,again:bool8)->u8 terminates? {
         mutable local:Cell; local.value=7;
         transition again {true->run(@local,false),_->x.value}
     }

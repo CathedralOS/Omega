@@ -1,4 +1,4 @@
-machine pair_matches(xs: @[u64], ys: @[u64], n: u64, m: u64, idx: u64) -> bool
+machine pair_matches(xs: @[u64], ys: @[u64], n: u64, m: u64, idx: u64) -> bool8
     requires n <= xs.length && m <= ys.length && n == m && idx < n
 {
     xs[idx] == 19u64 && ys[idx] == 23u64

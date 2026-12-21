@@ -1,10 +1,10 @@
 
 data Upsert [copy] {
     new_len: u64;
-    inserted: bool;
+    inserted: bool8;
 }
 
-machine upsert_pair(pairs: @[u64], len: u64, add: bool) -> Upsert
+machine upsert_pair(pairs: @[u64], len: u64, add: bool8) -> Upsert
     requires len < pairs.length
     ensures result.new_len <= len + 1u64
 {

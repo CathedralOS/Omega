@@ -207,7 +207,7 @@ machine Main::check_qualified_indices(@mutable self) {
 // Builtin spellings select files only inside |alias|::. A projected literal
 // retains its base node even when parsed inside another literal's field.
 machine Main::check_literal_selectors(@mutable self) {
-    let source: @[u8] = "use uses.omg as u; use bool.omg; machine read()->u64 { |u|::Record { value: |bool|::Box { .. }.value, size: \"abc\".length }.size }";
+    let source: @[u8] = "use uses.omg as u; use bool8.omg; machine read()->u64 { |u|::Record { value: |bool8|::Box { .. }.value, size: \"abc\".length }.size }";
     self.parser.parse_view(source);
     transition self.parser.status {
         OmegaParserStatus::Complete -> selectors(source)
@@ -218,7 +218,7 @@ machine Main::check_literal_selectors(@mutable self) {
         let explicit_alias: OmegaRelativeSpan = self.parser.members[self.parser.uses[0].first_member];
         let default_alias: OmegaRelativeSpan = self.parser.members[self.parser.uses[1].first_member];
         assert self.parser.scan.span_equals(text, explicit_alias.start, explicit_alias.end, "u") == 1;
-        assert self.parser.scan.span_equals(text, default_alias.start, default_alias.end, "bool") == 1;
+        assert self.parser.scan.span_equals(text, default_alias.start, default_alias.end, "bool8") == 1;
         assert self.parser.struct_literal_count == 2;
         assert self.parser.struct_literals[0].has_omission == 1;
         assert self.parser.expression_count == 6;

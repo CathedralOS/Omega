@@ -1,5 +1,5 @@
 machine main() -> u8 {
     transition true { true -> ready(), _ -> 42 }
 
-    machine ready() -> bool { true }
+    machine ready() -> bool8 { true }
 }

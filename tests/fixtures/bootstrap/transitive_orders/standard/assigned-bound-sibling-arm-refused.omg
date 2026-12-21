@@ -6,7 +6,7 @@ machine need_le8(table: @mutable Table)
     requires table.entry_count <= 8u64
 {
 }
-machine bad(table: @mutable Table, flag: bool) {
+machine bad(table: @mutable Table, flag: bool8) {
     match flag {
         true -> {
             table.entry_count = 3u64;

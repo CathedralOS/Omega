@@ -143,17 +143,17 @@ public data PackageMetadataEntry {
 
 public machine is_checked_omega_path(
     relative: @[u8]
-) -> bool
+) -> bool8
     reaches none {
-    let has_source_prefix: bool = has_norm_prefix(relative, "source/");
-    let has_omg_suffix: bool = |bytes|::ends_with(relative, ".omg");
-    let has_fixtures: bool = contains_norm_segment(relative, "/tests/fixtures/");
+    let has_source_prefix: bool8 = has_norm_prefix(relative, "source/");
+    let has_omg_suffix: bool8 = |bytes|::ends_with(relative, ".omg");
+    let has_fixtures: bool8 = contains_norm_segment(relative, "/tests/fixtures/");
     has_source_prefix && has_omg_suffix && !has_fixtures
 
     machine has_norm_prefix(
         path: @[u8],
         prefix: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition path.length >= prefix.length {
             false -> false,
@@ -165,7 +165,7 @@ public machine is_checked_omega_path(
             prefix: @[u8],
             index: u64,
             remaining: u64
-        ) -> bool
+        ) -> bool8
             requires remaining <= prefix.length && index == prefix.length - remaining && prefix.length <= path.length
             reaches none
             terminates by remaining {
@@ -188,7 +188,7 @@ public machine is_checked_omega_path(
     machine contains_norm_segment(
         path: @[u8],
         needle: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition path.length >= needle.length {
             false -> false,
@@ -199,7 +199,7 @@ public machine is_checked_omega_path(
             path: @[u8],
             needle: @[u8],
             start: u64
-        ) -> bool
+        ) -> bool8
             requires path.length >= needle.length && start <= path.length - needle.length
             reaches none
             terminates by path.length - start {
@@ -225,7 +225,7 @@ public machine is_checked_omega_path(
             offset: u64,
             index: u64,
             remaining: u64
-        ) -> bool
+        ) -> bool8
             requires remaining <= needle.length && index == needle.length - remaining && needle.length <= path.length && offset <= path.length - needle.length
             reaches none
             terminates by remaining {
@@ -412,7 +412,7 @@ public machine report_rustfmt_diff(
     formatted_output: @[u8],
     file_path: @[u8],
     ranges: @DynamicRangeList
-) -> bool
+) -> bool8
     blocks?
     terminates?
     crashes? Trap
@@ -437,7 +437,7 @@ public machine report_rustfmt_diff(
                 |fs_helpers|::BytesReadOutcome::Ok { buffer as loaded_orig } -> {
                     let slice_raw_bytes_1: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@loaded_orig.run);
                     let slice_bytes_1: @[u8] = @slice_raw_bytes_1[0..|bytes|::min_u64(loaded_orig.length, slice_raw_bytes_1.length)];
-                    let unchanged: bool = |bytes|::slice_equal(slice_bytes_1, formatted_output);
+                    let unchanged: bool8 = |bytes|::slice_equal(slice_bytes_1, formatted_output);
                     |bytes|::buffer_release(move loaded_orig);
                     match unchanged {
                         true -> true,
@@ -451,7 +451,7 @@ public machine report_rustfmt_diff(
         formatted_output: @[u8],
         file_path: @[u8],
         ranges: @DynamicRangeList
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -510,7 +510,7 @@ public machine report_rustfmt_diff(
                             stdout as captured_out,
                             stderr as captured_err
                         } = move output;
-                        let emit_result: bool = match code == 0u32 {
+                        let emit_result: bool8 = match code == 0u32 {
                             true -> true,
                             false ->
                                 match code == 1u32 {
@@ -540,7 +540,7 @@ public machine report_rustfmt_diff(
         diff_text: @[u8],
         file_path: @[u8],
         ranges: @DynamicRangeList
-    ) -> bool
+    ) -> bool8
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory {
@@ -555,7 +555,7 @@ public machine report_rustfmt_diff(
                         false
                     },
                     RangeListAppendOutcome::Ok { list as hunks } -> {
-                        let ok: bool = match hunks.count == 0u64 {
+                        let ok: bool8 = match hunks.count == 0u64 {
                             true -> {
                                 |stderr|::ErrorConsole::write("fmt: cannot locate formatting differences in ");
                                 |stderr|::ErrorConsole::write_line(file_path);
@@ -574,7 +574,7 @@ public machine report_rustfmt_diff(
         first: u64,
         last: u64,
         ranges: @DynamicRangeList
-    ) -> bool
+    ) -> bool8
         reaches none {
         step(first, last, ranges, 0u64, ranges.count)
 
@@ -584,7 +584,7 @@ public machine report_rustfmt_diff(
             ranges: @DynamicRangeList,
             index: u64,
             remaining: u64
-        ) -> bool
+        ) -> bool8
             requires remaining <= ranges.count && index == ranges.count - remaining
             reaches none
             terminates by remaining {
@@ -608,9 +608,9 @@ public machine report_rustfmt_diff(
         ranges: @DynamicRangeList,
         hunks: @DynamicRangeList,
         hunk_index: u64,
-        show: bool,
-        clean: bool
-    ) -> bool
+        show: bool8,
+        clean: bool8
+    ) -> bool8
         requires start <= diff_text.length
         reaches |proc_auth|::StandardError
         terminates by diff_text.length - start {
@@ -630,8 +630,8 @@ public machine report_rustfmt_diff(
                 let trim_cr_view_2: @[u8] = @trim_cr_in_2[0..trim_cr_len_2];
                 let line: @[u8] = trim_cr_view_2;
                 mutable next_hunk_index: u64 = hunk_index;
-                mutable next_show: bool = show;
-                mutable next_clean: bool = clean;
+                mutable next_show: bool8 = show;
+                mutable next_clean: bool8 = clean;
                 match |bytes|::starts_with(line, "@@ ") {
                     true ->
                         match hunk_index < hunks.count {
@@ -712,7 +712,7 @@ public machine resolve_omega_binary(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        let is_win: bool = |host_platform|::HostPlatform::is_windows();
+        let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
         let rel_exe: @[u8] = match is_win {
             true -> "target/release/omega.exe",
             false -> "target/release/omega"
@@ -832,7 +832,7 @@ public machine run_git_capture(
                 move stdout_buffer,
                 move err_buffer
             );
-            let succeeded: bool = outcome.succeeded && !outcome.stdout_truncated;
+            let succeeded: bool8 = outcome.succeeded && !outcome.stdout_truncated;
             let |execution|::CommandOutput {
                 succeeded as _,
                 spawn_failed as _,

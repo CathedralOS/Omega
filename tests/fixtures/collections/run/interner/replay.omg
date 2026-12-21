@@ -12,7 +12,7 @@ public trait Checks {
 data Symbol {}
 
 machine check(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
 {

@@ -12,7 +12,7 @@ machine read(bytes: @[u8], region: Region) -> u8 {
     mutable count: u64 = 3u64;
     let position: u64 = last(count);
     count = region.count;
-    let fits: bool = region.count > 0u64 && region.offset == 0u64 && region.offset < bytes.length
+    let fits: bool8 = region.count > 0u64 && region.offset == 0u64 && region.offset < bytes.length
         && count < bytes.length - region.offset;
     match fits {
         true -> {

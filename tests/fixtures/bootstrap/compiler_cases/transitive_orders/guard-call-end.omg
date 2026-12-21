@@ -10,7 +10,7 @@ machine last(count: u64) -> u64
 }
 
 machine read(bytes: @[u8], region: Region) -> u8 {
-    let fits: bool = region.count > 0u64 && region.offset < bytes.length
+    let fits: bool8 = region.count > 0u64 && region.offset < bytes.length
         && region.count <= bytes.length - region.offset;
     match fits {
         true -> {

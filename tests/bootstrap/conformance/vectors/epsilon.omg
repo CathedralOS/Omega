@@ -20,7 +20,7 @@ public const EPSILON_PROGRAM_CASE_COUNT: u64 = 4u64;
 public machine compute_sha256(
     data: @[u8],
     digest_out: @mutable [u8; 32]
-) -> bool
+) -> bool8
     reaches none {
     mutable state: |sha256|::Sha256;
     |sha256|::digest_slice(@mutable state, data);
@@ -375,7 +375,7 @@ machine append_observations_with_console(
             false -> {
                 let meta: |case_table|::ProgramCaseMeta = |case_table|::program_case_list_meta(prog_cases, case_index);
                 let data_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_arena|::Placement, u8>(@prog_cases.data_buffer.run);
-                let bounds_ok: bool = meta.ok && meta.label_start <= data_raw.length && meta.label_length <= data_raw.length - meta.label_start
+                let bounds_ok: bool8 = meta.ok && meta.label_start <= data_raw.length && meta.label_length <= data_raw.length - meta.label_start
                     && meta.source_start <= data_raw.length && meta.source_length <= data_raw.length - meta.source_start && meta.stdin_start <= data_raw.length
                     && meta.stdin_length <= data_raw.length - meta.stdin_start && meta.expected_start <= data_raw.length && meta.expected_length <= data_raw.length - meta.expected_start;
                 transition bounds_ok {

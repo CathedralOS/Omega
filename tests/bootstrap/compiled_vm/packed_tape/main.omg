@@ -106,7 +106,7 @@ machine decimal(
     machine digit(
         value: u64,
         divisor: u64,
-        started: bool,
+        started: bool8,
         remaining: u64
     )
         terminates by remaining {
@@ -119,7 +119,7 @@ machine decimal(
     machine number(
         value: u64,
         divisor: u64,
-        started: bool,
+        started: bool8,
         remaining: u64
     )
         requires divisor > 0u64, remaining > 0u64

@@ -1,1 +1,1 @@
-machine main() -> bool { true +| false }
+machine main() -> bool8 { true +| false }

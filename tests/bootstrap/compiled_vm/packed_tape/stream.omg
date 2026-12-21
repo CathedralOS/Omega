@@ -77,7 +77,7 @@ reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::P
     machine relocate(row: @mutable |instruction|::Instruction, width: u64, end: u64)
     requires width >= 9u64 && width <= 11u64 {
         let offset: u64 = width - 8u64;
-        let valid: bool = |instruction|::normalize(row, offset, end);
+        let valid: bool8 = |instruction|::normalize(row, offset, end);
         transition valid {
             true -> output(row, width),
             _ -> |input|::reject("unrelocated branch or call target")

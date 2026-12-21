@@ -1,9 +1,9 @@
-machine bump(counter: @mutable u8) -> bool {
+machine bump(counter: @mutable u8) -> bool8 {
     $counter = $counter +% 1u8;
     true
 }
 
-machine evaluate(flag: bool) -> u8 {
+machine evaluate(flag: bool8) -> u8 {
     transition flag {
         true -> {
             mutable count: u8 = 0u8;

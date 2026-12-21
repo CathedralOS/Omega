@@ -1,5 +1,5 @@
 
-machine is_ok(b: u8) -> bool { (b & 192u8) == 128u8 }
+machine is_ok(b: u8) -> bool8 { (b & 192u8) == 128u8 }
 machine bad(bytes: @[u8], end: u64) -> u8
     requires end <= bytes.length
 {

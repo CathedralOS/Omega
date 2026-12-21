@@ -5,7 +5,7 @@ data Cursor [copy] {
 }
 
 machine advance(c: Cursor) -> Cursor { c }
-machine allow_step(x: u64) -> bool { x > 0u64 }
+machine allow_step(x: u64) -> bool8 { x > 0u64 }
 
 machine bad_scan(c: Cursor) -> u64
     terminates by c.end - c.pos

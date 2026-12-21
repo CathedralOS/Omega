@@ -11,7 +11,7 @@ public trait OmegaExecutableTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     reaches none
     crashes? Trap {
@@ -45,7 +45,7 @@ public machine test_entry_identities_and_literal_escaping()
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as lit_buffer } -> {
                     let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@lit_buffer.run);
-                    let ok: bool = lit_buffer.length <= raw.length && |byte_buffer|::bytes_equal(@raw[0..lit_buffer.length], "\"a\\x22\\x0a\\x00\\x5c\"");
+                    let ok: bool8 = lit_buffer.length <= raw.length && |byte_buffer|::bytes_equal(@raw[0..lit_buffer.length], "\"a\\x22\\x0a\\x00\\x5c\"");
                     |byte_buffer|::buffer_close(move lit_buffer);
                     require_true(ok);
                 }
@@ -63,7 +63,7 @@ public machine test_entry_identities_and_literal_escaping()
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as req_buffer } -> {
                     let req_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@req_buffer.run);
-                    let ok: bool = req_buffer.length > 16u64 && req_buffer.length <= req_raw.length && |byte_buffer|::bytes_equal(
+                    let ok: bool8 = req_buffer.length > 16u64 && req_buffer.length <= req_raw.length && |byte_buffer|::bytes_equal(
                         @req_raw[0..8],
                         "OCREQ\x01\x00\x00"
                     );
@@ -96,7 +96,7 @@ machine check_grant(
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as assembled } -> {
                     let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@assembled.run);
-                    let ok: bool = expected.length > 0u64 && assembled.length <= raw.length
+                    let ok: bool8 = expected.length > 0u64 && assembled.length <= raw.length
                         && |byte_buffer|::bytes_equal(@raw[0..assembled.length], expected);
                     |byte_buffer|::buffer_close(move assembled);
                     require_true(ok);

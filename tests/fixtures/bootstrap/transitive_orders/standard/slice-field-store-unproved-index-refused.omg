@@ -1,4 +1,4 @@
-data Row [copy] { live: bool; }
+data Row [copy] { live: bool8; }
 machine bad(rows: @mutable [Row], idx: u64) {
     rows[idx].live = false;
 }

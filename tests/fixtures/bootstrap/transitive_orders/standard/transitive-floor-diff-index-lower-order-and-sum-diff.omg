@@ -53,14 +53,14 @@ machine main() -> u8 terminates? {
     arr[1] = 20u8;
     arr[2] = 22u8;
     arr[3] = 30u8;
-    let ok_floor: bool = step_floor(2u64, 44u64) == 42u64;
-    let ok_diff: bool = (pick_diff_a(@arr[0..4], 2u64, 1u64) == 20u8) &&
+    let ok_floor: bool8 = step_floor(2u64, 44u64) == 42u64;
+    let ok_diff: bool8 = (pick_diff_a(@arr[0..4], 2u64, 1u64) == 20u8) &&
         (pick_diff_b(@arr[0..4], 3u64) == 22u8);
-    let ok_lower: bool = (lower_p1(@arr[0..4], 1u64, 2u64) == 20u8) &&
+    let ok_lower: bool8 = (lower_p1(@arr[0..4], 1u64, 2u64) == 20u8) &&
         (lower_p2(@arr[0..4], 1u64, 2u64) == 20u8) &&
         (lower_p3(@arr[0..4], 1u64, 2u64) == 20u8) &&
         (lower_p4(@arr[0..4], 2u64, 4u64) == 22u8);
-    let ok_sum_diff: bool = (sum_diff_p1(@arr[0..4], 1u64, 4u64, 1u64) == 22u8) &&
+    let ok_sum_diff: bool8 = (sum_diff_p1(@arr[0..4], 1u64, 4u64, 1u64) == 22u8) &&
         (sum_diff_p2(@arr[0..4], 1u64, 3u64, 2u64) == 30u8);
     match ok_floor && ok_diff && ok_lower && ok_sum_diff {
         true -> 42u8,

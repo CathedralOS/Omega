@@ -1,4 +1,4 @@
-machine f(a: u64, s: @[u64], flag: bool) -> u64
+machine f(a: u64, s: @[u64], flag: bool8) -> u64
     requires a <= 100u64 && s.length <= 100u64
     ensures result == a + s.length
 { match flag { true -> a + s.length, false -> a } }

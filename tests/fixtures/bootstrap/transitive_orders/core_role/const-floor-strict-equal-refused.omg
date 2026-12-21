@@ -1,3 +1,3 @@
-machine need(s: @[u64], i: u64) -> bool requires s.length > 0u64 && i + 1u64 < s.length { true }
-machine bad(s: @[u64]) -> bool { match s.length == 1u64 { true -> need(s, 0u64), false -> false } }
+machine need(s: @[u64], i: u64) -> bool8 requires s.length > 0u64 && i + 1u64 < s.length { true }
+machine bad(s: @[u64]) -> bool8 { match s.length == 1u64 { true -> need(s, 0u64), false -> false } }
 machine main() -> u8 { 42u8 }

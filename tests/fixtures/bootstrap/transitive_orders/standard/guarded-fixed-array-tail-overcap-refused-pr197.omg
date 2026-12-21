@@ -7,7 +7,7 @@ machine copy_entries(src: @[u64], dst: @mutable [u64])
     requires src.length <= dst.length
 {}
 
-machine bad_overcap(right: @Buf, left_count: u64, right_count: u64, out: @mutable Buf) -> bool
+machine bad_overcap(right: @Buf, left_count: u64, right_count: u64, out: @mutable Buf) -> bool8
     requires left_count <= 8u64 && right_count <= 8u64
 {
     let second: @[u64] = @right.items[..right_count];

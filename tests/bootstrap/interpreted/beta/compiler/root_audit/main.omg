@@ -104,7 +104,7 @@ machine bytes_eq_loop(
     left: @[u8],
     right: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires left.length == right.length, index <= left.length
     reaches none
     terminates by left.length - index {
@@ -122,7 +122,7 @@ machine bytes_eq_loop(
 machine bytes_eq(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition left.length == right.length {
         false -> false,
@@ -163,7 +163,7 @@ machine write_joined_path(
     transition root.length == 0u64 || root.length > 2000u64 || suffix.length > 2000u64 || destination.length < 4096u64 {
         true -> 0u64,
         false -> {
-            let need_sep: bool = root[root.length - 1u64] != 47u8 && root[root.length - 1u64] != 92u8;
+            let need_sep: bool8 = root[root.length - 1u64] != 47u8 && root[root.length - 1u64] != 92u8;
             copy_at_offset(destination, 0u64, root, 0u64);
             transition need_sep {
                 true -> {
@@ -183,7 +183,7 @@ machine write_joined_path(
 
 machine file_exists(
     path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -194,7 +194,7 @@ machine file_exists(
 
     machine try_open(
         path: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(path)
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -211,7 +211,7 @@ machine file_exists(
 machine set_paths_from_root(
     paths_out: @mutable AuditPaths,
     root: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     let s_len: u64 = write_joined_path(@mutable paths_out.source_path[..], root, "bootstrap/beta/beta_compiler.beta");
     let t_len: u64 = write_joined_path(@mutable paths_out.tape_path[..], root, "bootstrap/beta/beta_compiler_bytecode.tape");
@@ -227,7 +227,7 @@ machine set_paths_from_root(
 
 machine resolve_paths(
     paths_out: @mutable AuditPaths
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -235,7 +235,7 @@ machine resolve_paths(
     mutable root_buf: [u8; 4096];
     let flag_len: u64 = read_arg(1u64, @mutable flag_buf[..]);
     let root_len: u64 = read_arg(2u64, @mutable root_buf[..]);
-    let parsed_cli: bool = match flag_len <= 64u64 && root_len > 0u64 && root_len <= 4096u64 && bytes_eq(@flag_buf[0..flag_len], "--root") {
+    let parsed_cli: bool8 = match flag_len <= 64u64 && root_len > 0u64 && root_len <= 4096u64 && bytes_eq(@flag_buf[0..flag_len], "--root") {
         false -> false,
         true -> set_paths_from_root(paths_out, @root_buf[0..root_len])
     };
@@ -272,7 +272,7 @@ machine resolve_paths(
     machine probe_candidates(
         paths_out: @mutable AuditPaths,
         index: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {

@@ -32,7 +32,7 @@ public machine main()
                     let span_first: |bytes_mod|::ArgSpan = |bytes_mod|::arg_list_span(@args, 0u64);
                     let span_second: |bytes_mod|::ArgSpan = |bytes_mod|::arg_list_span(@args, 1u64);
                     let arena_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@args.arena.run);
-                    let valid: bool = span_first.valid && span_first.start <= arena_raw.length && span_first.length <= arena_raw.length - span_first.start
+                    let valid: bool8 = span_first.valid && span_first.start <= arena_raw.length && span_first.length <= arena_raw.length - span_first.start
                         && span_second.valid && span_second.start <= arena_raw.length && span_second.length <= arena_raw.length - span_second.start;
                     transition valid {
                         false -> {
@@ -49,7 +49,7 @@ public machine main()
                                     |proc_exit|::ProcessExit::exit_process(2i32)
                                 },
                                 false -> {
-                                    let ok: bool = blocks? launch_with_root(first_arg, second_arg);
+                                    let ok: bool8 = blocks? launch_with_root(first_arg, second_arg);
                                     |bytes_mod|::arg_list_close(move args);
                                     match ok {
                                         false -> |proc_exit|::ProcessExit::exit_process(1i32),
@@ -67,7 +67,7 @@ public machine main()
     machine launch_with_root(
         work_dir: @[u8],
         stages_dir: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -84,7 +84,7 @@ public machine main()
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as root_buf } -> {
                         let r_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@root_buf.run);
                         let r_length: u64 = |bytes_mod|::min_u64(root_buf.length, r_raw.length);
-                        let ok: bool = blocks? |compiled_mod|::run_omega_compiled(@r_raw[0..r_length], work_dir, stages_dir);
+                        let ok: bool8 = blocks? |compiled_mod|::run_omega_compiled(@r_raw[0..r_length], work_dir, stages_dir);
                         |bytes_mod|::buffer_close(move root_buf);
                         ok
                     }

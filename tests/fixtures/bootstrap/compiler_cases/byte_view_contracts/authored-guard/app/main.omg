@@ -2,7 +2,7 @@ use {omega}/language/core/collections/byte_observation.omg as obs;
 
 machine consume(path: @[u8]) -> u8 requires |obs|::no_nul(path) { 42 }
 
-machine no_nul(x: @[u8]) -> bool { true }
+machine no_nul(x: @[u8]) -> bool8 { true }
 
 machine send(path: @[u8]) -> u8 {
     transition no_nul(path) {

@@ -1,5 +1,5 @@
 data Table { cells:[u8;3]; }
-        machine found(table:@Table,i:u32)->bool { i<3 || table.cells[i]==42 }
+        machine found(table:@Table,i:u32)->bool8 { i<3 || table.cells[i]==42 }
         machine main()->u8 {
             mutable table:Table;
             table.cells[2]=42;

@@ -3,7 +3,7 @@ data Step [copy] {
     permits: u64;
 }
 
-machine acquire_capacity(available: @mutable [u64], target: u64, step: Step) -> bool {
+machine acquire_capacity(available: @mutable [u64], target: u64, step: Step) -> bool8 {
     match target < available.length && available[target] >= step.permits {
         true -> {
             available[target] = available[target] - step.permits;
@@ -87,7 +87,7 @@ machine run_reach(start: @[u64]) -> u64 {
 
 machine main() -> u8 {
     mutable avail: [u64; 3] = [10u64, 25u64, 5u64];
-    let ok1: bool = acquire_capacity(@mutable avail[..], 1u64, Step { permits: 7u64 });
+    let ok1: bool8 = acquire_capacity(@mutable avail[..], 1u64, Step { permits: 7u64 });
     let rem1: u64 = remaining_below_cap(@mutable avail[..], 1u64, 30u64);
     let sorted: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
     let found_idx: u64 = bsearch_loop(@sorted[0u64..5u64], 5u64, 40u64, 0u64, 5u64);

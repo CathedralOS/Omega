@@ -2,7 +2,7 @@ data Tbl {
     rows: [u64; 4];
     pending: u64;
 }
-machine push_word(table: @mutable Tbl, val: u64) -> bool {
+machine push_word(table: @mutable Tbl, val: u64) -> bool8 {
     let pending: u64 = table.pending;
     transition pending < table.rows.length {
         false -> false,
@@ -15,8 +15,8 @@ machine push_word(table: @mutable Tbl, val: u64) -> bool {
 }
 public machine main() -> u8 {
     mutable tbl: Tbl = Tbl { rows: [0u64, 0u64, 0u64, 0u64], pending: 0u64 };
-    let ok1: bool = push_word(@mutable tbl, 30u64);
-    let ok2: bool = push_word(@mutable tbl, 12u64);
+    let ok1: bool8 = push_word(@mutable tbl, 30u64);
+    let ok2: bool8 = push_word(@mutable tbl, 12u64);
     match ok1 && ok2 && tbl.rows[3u64] == 30u64 && tbl.rows[2u64] == 12u64 {
         true -> 42u8,
         false -> 1u8

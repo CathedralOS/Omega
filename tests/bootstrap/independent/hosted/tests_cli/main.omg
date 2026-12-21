@@ -39,7 +39,7 @@ machine main()
             |process_exit|::ProcessExit::exit_process(1)
         },
         |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
-            let passed: bool = blocks? verify_in_root(@root_buffer);
+            let passed: bool8 = blocks? verify_in_root(@root_buffer);
             |buffer_lib|::buffer_close(move root_buffer);
             transition passed {
                 true -> {
@@ -56,7 +56,7 @@ machine main()
 
     machine verify_in_root(
         root_buffer: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -72,23 +72,23 @@ machine main()
 
     machine run_checks(
         repo_root: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let drivers_ok: bool = blocks? verify_driver_splicing(repo_root);
+        let drivers_ok: bool8 = blocks? verify_driver_splicing(repo_root);
         match drivers_ok {
             true -> {},
             false -> |stderr_console|::ErrorConsole::write_line("hosted_tests_cli: verify_driver_splicing failed")
         };
-        let controls_ok: bool = verify_control_packs();
+        let controls_ok: bool8 = verify_control_packs();
         match controls_ok {
             true -> {},
             false -> |stderr_console|::ErrorConsole::write_line("hosted_tests_cli: verify_control_packs failed")
         };
-        let packet_ok: bool = match drivers_ok && controls_ok {
+        let packet_ok: bool8 = match drivers_ok && controls_ok {
             false -> false,
             true -> blocks? verify_system_packet_scope(repo_root)
         };
@@ -100,7 +100,7 @@ machine main()
     }
 
     machine verify_control_packs(
-    ) -> bool
+    ) -> bool8
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
@@ -108,17 +108,17 @@ machine main()
             "machine build(builder:@mutable BuildPlan){ Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup); }",
             "omega"
         );
-        let optimization_ok: bool = optimization_pack.valid && optimization_pack.case_count == |stage_checks|::OPTIMIZATION_CONTROL_COUNT && optimization_pack.payload.length > 0u64;
+        let optimization_ok: bool8 = optimization_pack.valid && optimization_pack.case_count == |stage_checks|::OPTIMIZATION_CONTROL_COUNT && optimization_pack.payload.length > 0u64;
         |stage_checks|::optimization_control_pack_close(move optimization_pack);
         let group_pack: |stage_checks|::TestGroupControlPack = |stage_checks|::build_test_group_controls("omega");
-        let group_ok: bool = group_pack.valid && group_pack.case_count == |stage_checks|::TEST_GROUP_CONTROL_COUNT && group_pack.payload.length > 0u64;
+        let group_ok: bool8 = group_pack.valid && group_pack.case_count == |stage_checks|::TEST_GROUP_CONTROL_COUNT && group_pack.payload.length > 0u64;
         |stage_checks|::test_group_control_pack_close(move group_pack);
         optimization_ok && group_ok
     }
 
     machine verify_driver_splicing(
         repo_root: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
@@ -131,13 +131,13 @@ machine main()
             false,
             false
         );
-        let stage_ok: bool = match move stage_driver_res {
+        let stage_ok: bool8 = match move stage_driver_res {
             |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 false
             },
             |source_lib|::ReadFileOutcome::Ok { buffer as driver } -> {
-                let ok: bool = driver.length > 0u64;
+                let ok: bool8 = driver.length > 0u64;
                 |buffer_lib|::buffer_close(move driver);
                 ok
             }
@@ -149,13 +149,13 @@ machine main()
             true,
             false
         );
-        let requests_ok: bool = match move requests_driver_res {
+        let requests_ok: bool8 = match move requests_driver_res {
             |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 false
             },
             |source_lib|::ReadFileOutcome::Ok { buffer as driver } -> {
-                let ok: bool = driver.length > 0u64;
+                let ok: bool8 = driver.length > 0u64;
                 |buffer_lib|::buffer_close(move driver);
                 ok
             }
@@ -167,13 +167,13 @@ machine main()
             true,
             true
         );
-        let join_ok: bool = match move join_driver_res {
+        let join_ok: bool8 = match move join_driver_res {
             |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 false
             },
             |source_lib|::ReadFileOutcome::Ok { buffer as driver } -> {
-                let ok: bool = driver.length > 0u64;
+                let ok: bool8 = driver.length > 0u64;
                 |buffer_lib|::buffer_close(move driver);
                 ok
             }
@@ -183,7 +183,7 @@ machine main()
 
     machine verify_system_packet_scope(
         repo_root: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -198,7 +198,7 @@ machine main()
                         false
                     },
                     |git_ops|::BytesOutcome::Ok { bytes as imports_buffer } -> {
-                        let verified: bool = blocks? capture_and_verify_with_imports(repo_root, @active_graph, @imports_buffer);
+                        let verified: bool8 = blocks? capture_and_verify_with_imports(repo_root, @active_graph, @imports_buffer);
                         |buffer_lib|::buffer_close(move imports_buffer);
                         |hosted_graph|::hosted_graph_close(move active_graph);
                         verified
@@ -211,7 +211,7 @@ machine main()
         repo_root: @[u8],
         active_graph: @|hosted_graph|::HostedGraph,
         imports_buffer: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -241,7 +241,7 @@ machine main()
                     },
                     |capture_lib|::CapturePacketOutcome::Ok { packet, detail } -> {
                         |buffer_lib|::buffer_close(move detail);
-                        let ok: bool = blocks? check_captured_scope(repo_root, @packet);
+                        let ok: bool8 = blocks? check_captured_scope(repo_root, @packet);
                         |buffer_lib|::buffer_close(move packet);
                         ok
                     }
@@ -252,7 +252,7 @@ machine main()
     machine check_captured_scope(
         repo_root: @[u8],
         packet_buffer: @|buffer_lib|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
@@ -273,14 +273,14 @@ machine main()
                                 false
                             },
                             |source_lib|::ReadFileOutcome::Ok { buffer as roots_buffer } -> {
-                                let roots_ok: bool = check_roots_buffer(view.package_count, @roots_buffer);
-                                let bad_scope_rejected: bool = !|replay_loader|::verify_hosted_scope_in_packet(
+                                let roots_ok: bool8 = check_roots_buffer(view.package_count, @roots_buffer);
+                                let bad_scope_rejected: bool8 = !|replay_loader|::verify_hosted_scope_in_packet(
                                     @storage[0..packet_length],
                                     "other/application\x00source/library/core\x00source/library/system\x00"
                                 );
                                 |buffer_lib|::buffer_close(move roots_buffer);
                                 let scope_packet: |buffer_lib|::ByteBuffer = |packet_projection|::build_hosted_scope_test_packet();
-                                let scope_replay_ok: bool = check_positive_hosted_scope(@scope_packet);
+                                let scope_replay_ok: bool8 = check_positive_hosted_scope(@scope_packet);
                                 |buffer_lib|::buffer_close(move scope_packet);
                                 roots_ok && bad_scope_rejected && scope_replay_ok && |projection|::run_packet_projection_self_test()
                             }
@@ -292,7 +292,7 @@ machine main()
         machine check_roots_buffer(
             expected_package_count: u64,
             roots_buffer: @|buffer_lib|::ByteBuffer
-        ) -> bool
+        ) -> bool8
             reaches none {
             let roots_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@roots_buffer.run);
             let roots_len: u64 = roots_buffer.length;
@@ -307,7 +307,7 @@ machine main()
 
         machine check_positive_hosted_scope(
             scope_packet: @|buffer_lib|::ByteBuffer
-        ) -> bool
+        ) -> bool8
             reaches none {
             let scope_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@scope_packet.run);
             let scope_len: u64 = scope_packet.length;
@@ -315,11 +315,11 @@ machine main()
                 false -> false,
                 true -> {
                     let scope_slice: @[u8] = @scope_storage[0..scope_len];
-                    let good_ok: bool = |replay_loader|::verify_hosted_scope_in_packet(
+                    let good_ok: bool8 = |replay_loader|::verify_hosted_scope_in_packet(
                         scope_slice,
                         "source/application\x00source/library/core\x00source/library/system\x00"
                     );
-                    let bad_ok: bool = !|replay_loader|::verify_hosted_scope_in_packet(
+                    let bad_ok: bool8 = !|replay_loader|::verify_hosted_scope_in_packet(
                         scope_slice,
                         "other/application\x00source/library/core\x00source/library/system\x00"
                     );

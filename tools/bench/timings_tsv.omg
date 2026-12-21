@@ -14,18 +14,18 @@ public data StageRow [copy] {
     stage_len: u64; // Active bytes in `stage` (`<= STAGE_CAP`).
     elapsed_us: u64; // Wall duration in microseconds.
     measurements: u64; // Number of timed invocations aggregated into this row.
-    has_input: bool; // False when the TSV input columns were `-`.
+    has_input: bool8; // False when the TSV input columns were `-`.
     input_units: u64;
     input_kind: [u8; 28];
     input_kind_len: u64; // Active bytes in `input_kind` (`<= KIND_CAP`).
-    has_output: bool; // False when the TSV output columns were `-`.
+    has_output: bool8; // False when the TSV output columns were `-`.
     output_units: u64;
     output_kind: [u8; 28];
     output_kind_len: u64; // Active bytes in `output_kind` (`<= KIND_CAP`).
 }
 
 public data WorkCounters [copy] {
-    present: bool; // True once a `# omega-timings-counters/1` line was parsed.
+    present: bool8; // True once a `# omega-timings-counters/1` line was parsed.
     kernel_verifications: u64;
     join_prepares: u64;
     join_plan_discards: u64;
@@ -36,7 +36,7 @@ public data WorkCounters [copy] {
 }
 
 public data TimingsProfile [copy] {
-    saw_header: bool; // Data rows before `# omega-timings-tsv/1\t` are ignored.
+    saw_header: bool8; // Data rows before `# omega-timings-tsv/1\t` are ignored.
     rows: [StageRow; 128]; // Rows past `MAX_STAGE_ROWS` are silently dropped.
     row_count: u64; // Active rows in `rows` (`<= MAX_STAGE_ROWS`).
     total_stage_us: u64; // Saturating sum of `rows[0..row_count].elapsed_us`.
@@ -65,7 +65,7 @@ public machine profile_clear(
 public machine parse_stderr(
     stderr_bytes: @[u8],
     out: @mutable TimingsProfile
-) -> bool
+) -> bool8
     terminates? {
     profile_clear(out);
     walk_lines(stderr_bytes, 0, out);

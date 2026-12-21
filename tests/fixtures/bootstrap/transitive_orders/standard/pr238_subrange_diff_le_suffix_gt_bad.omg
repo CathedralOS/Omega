@@ -1,8 +1,8 @@
 public data Table [copy] { match_field_count: u32; match_fields: [u64; 16]; }
 public data Pending [copy] { used: u64; items: [u64; 8]; }
-public machine copy_fields(output: @mutable [u64], items: @[u64], index: u64) -> bool
+public machine copy_fields(output: @mutable [u64], items: @[u64], index: u64) -> bool8
     requires index <= items.length, items.length <= output.length { true }
-public machine publish_bad(table: @mutable Table, pending: @mutable Pending, first: u64) -> bool {
+public machine publish_bad(table: @mutable Table, pending: @mutable Pending, first: u64) -> bool8 {
     let end: u64 = pending.used;
     let used: u64 = table.match_field_count as u64;
     transition first <= end && end <= pending.items.length && used <= table.match_fields.length && end - first > table.match_fields.length - used {

@@ -1,6 +1,6 @@
 data State { count: u64; }
 
-machine insert_bad(state: @mutable State, buf: @mutable [u64]) -> bool
+machine insert_bad(state: @mutable State, buf: @mutable [u64]) -> bool8
     requires state.count <= 100u64 && state.count <= buf.length
     ensures state.count <= buf.length
 {

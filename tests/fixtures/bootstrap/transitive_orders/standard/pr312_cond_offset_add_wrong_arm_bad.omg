@@ -5,7 +5,7 @@ machine step_offset(src_idx: u64, dst_idx: u64) -> u64
     dst_idx
 }
 
-machine advance(count: u64, src_idx: u64, dst_idx: u64, inserted: bool) -> u64
+machine advance(count: u64, src_idx: u64, dst_idx: u64, inserted: bool8) -> u64
     requires count <= CAP && src_idx <= count && (inserted || dst_idx <= src_idx) {
     match inserted {
         true -> step_offset(src_idx + 1u64, dst_idx + 2u64),

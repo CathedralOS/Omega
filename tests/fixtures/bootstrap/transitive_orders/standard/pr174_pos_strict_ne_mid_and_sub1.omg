@@ -1,5 +1,5 @@
 
-machine check_sorted(xs: @[u64], count: u64, idx: u64) -> bool
+machine check_sorted(xs: @[u64], count: u64, idx: u64) -> bool8
     requires count <= xs.length && idx <= count
     terminates by count - idx
 {
@@ -17,7 +17,7 @@ machine check_sorted(xs: @[u64], count: u64, idx: u64) -> bool
     }
 }
 
-machine check_pair_sub1(xs: @[u64], count: u64, cursor: u64) -> bool
+machine check_pair_sub1(xs: @[u64], count: u64, cursor: u64) -> bool8
     requires count >= 1u64 && count <= xs.length && cursor <= count - 1u64
 {
     match cursor == count - 1u64 {

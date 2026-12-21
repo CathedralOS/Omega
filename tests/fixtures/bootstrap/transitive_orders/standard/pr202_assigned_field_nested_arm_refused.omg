@@ -8,7 +8,7 @@ machine need(state: @mutable Cursor, idx: u64) -> u64
     idx
 }
 
-machine bad_arm(state: @mutable Cursor, idx: u64, flag: bool) -> u64 {
+machine bad_arm(state: @mutable Cursor, idx: u64, flag: bool8) -> u64 {
     match flag {
         true -> {
             state.count = idx;

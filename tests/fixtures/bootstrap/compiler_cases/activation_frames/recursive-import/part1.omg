@@ -1,5 +1,5 @@
 data Cell [copy] { value:u8; }
-    public machine run(outer:bool)->u8 terminates? {
+    public machine run(outer:bool8)->u8 terminates? {
         mutable cell:Cell;
         cell.value = match outer { true -> 42, _ -> 7 };
         let child:u8 = match outer { true -> run(false), _ -> 0 };

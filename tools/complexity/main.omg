@@ -87,7 +87,7 @@ data RunnerState {
     launch_inputs: LaunchInputs;
     artifact_path: |text|::PathBuffer;
     exit_text: |text|::TextBuffer; // Scratch buffer for `.exit`, `revisions`, and `--analysis-limit` text.
-    write_failed: bool; // Latched true if any `--out` artifact write fails; turns exit code to 1.
+    write_failed: bool8; // Latched true if any `--out` artifact write fails; turns exit code to 1.
 }
 
 machine fixture_project_path(
@@ -692,7 +692,7 @@ machine run_list()
 machine write_file_bytes(
     path: @[u8],
     content: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     terminates? {
@@ -704,7 +704,7 @@ machine write_file_bytes(
     machine do_write(
         path: @[u8],
         content: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(path)
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -712,7 +712,7 @@ machine write_file_bytes(
         let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::create(path as + |paths|::Path);
         match opened {
             |fs|::OpenResult::Ok { file } -> {
-                let wrote_ok: bool = match content.length > 0 {
+                let wrote_ok: bool8 = match content.length > 0 {
                     true -> blocks? write_all(file, content, 0),
                     false -> true
                 };
@@ -727,7 +727,7 @@ machine write_file_bytes(
         file: |fs|::File,
         content: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= content.length
         blocks?
         reaches |fs_auth|::FilesystemContentWrite
@@ -742,7 +742,7 @@ machine write_file_bytes(
         file: |fs|::File,
         content: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset < content.length
         blocks?
         reaches |fs_auth|::FilesystemContentWrite
@@ -812,10 +812,10 @@ machine save_entry_artifacts(
         };
 
         build_artifact_path(out_dir, project, entry, ".txt", @mutable state.artifact_path);
-        let txt_ok: bool = blocks? write_file_bytes(@state.artifact_path.bytes[0..state.artifact_path.length], @state.stdout_buf[0..stdout_len]);
+        let txt_ok: bool8 = blocks? write_file_bytes(@state.artifact_path.bytes[0..state.artifact_path.length], @state.stdout_buf[0..stdout_len]);
 
         build_artifact_path(out_dir, project, entry, ".err", @mutable state.artifact_path);
-        let err_ok: bool = blocks? write_file_bytes(@state.artifact_path.bytes[0..state.artifact_path.length], @state.stderr_buf[0..stderr_len]);
+        let err_ok: bool8 = blocks? write_file_bytes(@state.artifact_path.bytes[0..state.artifact_path.length], @state.stderr_buf[0..stderr_len]);
 
         |text|::buffer_clear(@mutable state.exit_text);
         // Map non-exit launch outcomes to POSIX shell conventions (`124` timeout,
@@ -841,7 +841,7 @@ machine save_entry_artifacts(
             true -> state.exit_text.length, false -> |text|::TEXT_BUF_CAP
         }
         ;
-        let exit_ok: bool = blocks? write_file_bytes(@state.artifact_path.bytes[0..state.artifact_path.length], @state.exit_text.bytes[0..exit_len]);
+        let exit_ok: bool8 = blocks? write_file_bytes(@state.artifact_path.bytes[0..state.artifact_path.length], @state.exit_text.bytes[0..exit_len]);
 
         transition txt_ok && err_ok && exit_ok {
             true -> {},
@@ -856,7 +856,7 @@ machine run_one_comparison(
     config: @CompareConfig,
     project: @[u8],
     entry: @[u8],
-    use_machine_flag: bool,
+    use_machine_flag: bool8,
     extra_slot: u64,
     state: @mutable RunnerState
 )
@@ -911,7 +911,7 @@ machine run_one_comparison(
     };
     // Only extract maxima when the child exited 0 or 1 with a recognized
     // verdict; crashes, timeouts, and unknown outputs render dashes instead.
-    let status_eligible: bool = match captured.outcome {
+    let status_eligible: bool8 = match captured.outcome {
         |plaunch|::RunResult::Exited { status } -> status <= 1 && !|text|::bytes_equal(verdict, "Unavailable"),
         _ -> false
     };
@@ -945,7 +945,7 @@ machine run_one_comparison(
 }
 
 machine launch_complexity(
-    use_machine_flag: bool,
+    use_machine_flag: bool8,
     inputs: @LaunchInputs,
     stdout_buf: @mutable [u8],
     stderr_buf: @mutable [u8]
@@ -1101,7 +1101,7 @@ machine run_compare(
                 |text|::buffer_push_bytes(@mutable state.exit_text, @config.candidate_rev[0..cand_len]);
                 |text|::buffer_push_byte(@mutable state.exit_text, 10);
 
-                let wrote_ok: bool = blocks? write_file_bytes(
+                let wrote_ok: bool8 = blocks? write_file_bytes(
                     @state.artifact_path.bytes[0..state.artifact_path.length],
                     @state.exit_text.bytes[0..state.exit_text.length]
                 );
@@ -1129,7 +1129,7 @@ machine run_compare(
                 |text|::path_clear(@mutable state.artifact_path);
                 |text|::path_push_bytes(@mutable state.artifact_path, @config.out_dir[0..dir_len]);
                 |text|::path_push_bytes(@mutable state.artifact_path, "/summary.md");
-                let wrote_ok: bool = blocks? write_file_bytes(
+                let wrote_ok: bool8 = blocks? write_file_bytes(
                     @state.artifact_path.bytes[0..state.artifact_path.length],
                     @state.summary.bytes[0..state.summary.length]
                 );

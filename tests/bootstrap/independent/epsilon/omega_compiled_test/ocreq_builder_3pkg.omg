@@ -21,9 +21,9 @@ machine sort_three_slots(
     orig_to_sorted_out: @mutable [u32; 3]
 )
     reaches none {
-    let k0_le_k1: bool = |ocreq_mod|::compare_digest_32(@key0[..], @key1[..]) <= 0i32;
-    let k0_le_k2: bool = |ocreq_mod|::compare_digest_32(@key0[..], @key2[..]) <= 0i32;
-    let k1_le_k2: bool = |ocreq_mod|::compare_digest_32(@key1[..], @key2[..]) <= 0i32;
+    let k0_le_k1: bool8 = |ocreq_mod|::compare_digest_32(@key0[..], @key1[..]) <= 0i32;
+    let k0_le_k2: bool8 = |ocreq_mod|::compare_digest_32(@key0[..], @key2[..]) <= 0i32;
+    let k1_le_k2: bool8 = |ocreq_mod|::compare_digest_32(@key1[..], @key2[..]) <= 0i32;
     match k0_le_k1 {
         true ->
             match k1_le_k2 {
@@ -99,8 +99,8 @@ public machine eval_three_named_sorted(
     e2_scope: u32,
     e2_alias: @[u8],
     e2_tgt: u32,
-    sort_edges_flag: bool,
-    has_expected_exit: bool,
+    sort_edges_flag: bool8,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     reports_json: |bytes_mod|::ByteBuffer,
@@ -242,8 +242,8 @@ public machine eval_three_named_sorted(
         e2_scope: u32,
         e2_alias: @[u8],
         e2_tgt: u32,
-        sort_edges_flag: bool,
-        has_expected_exit: bool,
+        sort_edges_flag: bool8,
+        has_expected_exit: bool8,
         expected_guest_exit: u32,
         host_kind: u8,
         reports_json: |bytes_mod|::ByteBuffer,
@@ -388,7 +388,7 @@ public machine eval_three_named_sorted(
         scope_b: u32,
         alias_b: @[u8],
         tgt_b: u32
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition req_a != req_b {
             true -> req_a < req_b,
@@ -470,7 +470,7 @@ public machine eval_three_named_sorted(
         e2_scope: u32,
         e2_alias: @[u8],
         e2_tgt: u32,
-        sort_edges_flag: bool,
+        sort_edges_flag: bool8,
         sub_init: |bytes_mod|::ByteBuffer
     ) -> |bytes_mod|::BufferGrowOutcome
         requires e0_req < 3u32 && e0_tgt < 3u32
@@ -601,7 +601,7 @@ public machine eval_three_named_sorted(
         e2_scope: u32,
         e2_alias: @[u8],
         m2t: u32,
-        sort_edges_flag: bool
+        sort_edges_flag: bool8
     ) -> |bytes_mod|::BufferGrowOutcome
         reaches |vm|::OsPageMemory
         crashes? Trap
@@ -611,7 +611,7 @@ public machine eval_three_named_sorted(
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as e_hdr } ->
                 match edge_count {
                     2u32 -> {
-                        let first_is_zero: bool = !sort_edges_flag || edge_before(m0r, e0_scope, e0_alias, m0t, m1r, e1_scope, e1_alias, m1t);
+                        let first_is_zero: bool8 = !sort_edges_flag || edge_before(m0r, e0_scope, e0_alias, m0t, m1r, e1_scope, e1_alias, m1t);
                         match first_is_zero {
                             true -> push_two_edges_then_root(move e_hdr, root_sorted, m0r, e0_scope, e0_alias, m0t, m1r, e1_scope, e1_alias, m1t),
                             false -> push_two_edges_then_root(move e_hdr, root_sorted, m1r, e1_scope, e1_alias, m1t, m0r, e0_scope, e0_alias, m0t)
@@ -666,9 +666,9 @@ public machine eval_three_named_sorted(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        let e0_lt_e1: bool = edge_before(r0, s0, a0, t0, r1, s1, a1, t1);
-        let e0_lt_e2: bool = edge_before(r0, s0, a0, t0, r2, s2, a2, t2);
-        let e1_lt_e2: bool = edge_before(r1, s1, a1, t1, r2, s2, a2, t2);
+        let e0_lt_e1: bool8 = edge_before(r0, s0, a0, t0, r1, s1, a1, t1);
+        let e0_lt_e2: bool8 = edge_before(r0, s0, a0, t0, r2, s2, a2, t2);
+        let e1_lt_e2: bool8 = edge_before(r1, s1, a1, t1, r2, s2, a2, t2);
         match e0_lt_e1 {
             true ->
                 match e1_lt_e2 {
@@ -747,8 +747,8 @@ public machine eval_two_named_plus_anon(
     io_snaps: @[u8],
     pkg_snaps: @[u8],
     main_source: @[u8],
-    include_main_io_edge: bool,
-    has_expected_exit: bool,
+    include_main_io_edge: bool8,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     reports_json: |bytes_mod|::ByteBuffer,
@@ -815,10 +815,10 @@ public machine eval_two_named_plus_anon(
         io_snaps: @[u8],
         pkg_snaps: @[u8],
         main_source: @[u8],
-        include_main_io_edge: bool,
+        include_main_io_edge: bool8,
         io_lin_buf: @|bytes_mod|::ByteBuffer,
         pkg_lin_buf: @|bytes_mod|::ByteBuffer,
-        has_expected_exit: bool,
+        has_expected_exit: bool8,
         expected_guest_exit: u32,
         host_kind: u8,
         reports_json: |bytes_mod|::ByteBuffer,
@@ -841,7 +841,7 @@ public machine eval_two_named_plus_anon(
                 match |ocreq_mod|::blake3_package_key("pkg", plin, @mutable pkg_key) {
                     false -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
                     true -> {
-                        let io_first: bool = |ocreq_mod|::compare_digest_32(@io_key[..], @pkg_key[..]) <= 0i32;
+                        let io_first: bool8 = |ocreq_mod|::compare_digest_32(@io_key[..], @pkg_key[..]) <= 0i32;
                         let io_slot: u32 = match io_first {
                             true -> 0u32,
                             false -> 1u32
@@ -914,7 +914,7 @@ public machine eval_two_named_plus_anon(
     }
 
     machine build_indirect_subject(
-        io_first: bool,
+        io_first: bool8,
         io_slot: u32,
         pkg_slot: u32,
         ilin: @[u8],
@@ -922,7 +922,7 @@ public machine eval_two_named_plus_anon(
         plin: @[u8],
         pkg_snaps: @[u8],
         main_snaps: @[u8],
-        include_main_io_edge: bool,
+        include_main_io_edge: bool8,
         sub_init: |bytes_mod|::ByteBuffer
     ) -> |bytes_mod|::BufferGrowOutcome
         reaches |vm|::OsPageMemory
@@ -961,7 +961,7 @@ public machine eval_two_named_plus_anon(
         io_slot: u32,
         pkg_slot: u32,
         main_snaps: @[u8],
-        include_main_io_edge: bool
+        include_main_io_edge: bool8
     ) -> |bytes_mod|::BufferGrowOutcome
         reaches |vm|::OsPageMemory
         crashes? Trap

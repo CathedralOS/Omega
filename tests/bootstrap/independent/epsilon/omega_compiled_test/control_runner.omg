@@ -12,14 +12,14 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public machine check_refusal_bytes(
     observation: @[u8],
-    require_nonempty: bool
-) -> bool
+    require_nonempty: bool8
+) -> bool8
     reaches none {
     transition observation.length >= 5u64 {
         false -> false,
         true -> {
             let status_byte: u8 = observation[1];
-            let valid_header: bool = observation[0] == 0u8 && (status_byte == 1u8 || status_byte == 2u8) && observation[2] == 0u8 && observation[3] == 0u8
+            let valid_header: bool8 = observation[0] == 0u8 && (status_byte == 1u8 || status_byte == 2u8) && observation[2] == 0u8 && observation[3] == 0u8
                 && observation[4] == 0u8;
             transition valid_header {
                 false -> false,
@@ -53,7 +53,7 @@ machine check_control_refusal(
     label: @[u8],
     request_length: u64,
     observation: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         |bytes_mod|::bytes_equal(label, "bad-commitment-tail") -> request_length >= 32u64 && check_reject(observation, 1u8, 1u32, request_length - 1u64),
@@ -68,7 +68,7 @@ machine check_reject(
     space: u8,
     code: u32,
     coordinate: u64
-) -> bool
+) -> bool8
     reaches none {
     observation.length == 45u64 && check_refusal_bytes(observation, true) && observation[13] == 1u8 && observation[14] == space && observation[15] == 0u8
         && observation[16] == 0u8 && |bytes_mod|::read_u32_le(observation, 17u64) == code && |bytes_mod|::read_u64_le(observation, 21u64) == coordinate
@@ -79,7 +79,7 @@ public machine write_artifact_in_dir(
     directory: @[u8],
     name: @[u8],
     contents: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -96,7 +96,7 @@ public machine write_artifact_in_dir(
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as ready } -> {
                     let path_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@ready.run);
                     let path_limit: u64 = |bytes_mod|::min_u64(ready.length, path_raw.length);
-                    let wrote: bool = blocks? |bytes_mod|::write_file_exact(@path_raw[0..path_limit], contents);
+                    let wrote: bool8 = blocks? |bytes_mod|::write_file_exact(@path_raw[0..path_limit], contents);
                     |bytes_mod|::buffer_close(move ready);
                     wrote
                 }
@@ -110,7 +110,7 @@ public machine append_fixed4_field(
     key: @[u8],
     ticks_delta: u64,
     ticks_per_second: u64,
-    trailing_comma: bool
+    trailing_comma: bool8
 ) -> |bytes_mod|::BufferGrowOutcome
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -221,7 +221,7 @@ public machine stamp_and_verify_alpha_tape(
     tape_bytes: @[u8],
     expected_guest_exit: u32,
     host_kind: u8
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -238,7 +238,7 @@ public machine stamp_and_verify_alpha_tape(
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as tape_name } -> {
                     let tn_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@tape_name.run);
                     let tn_limit: u64 = |bytes_mod|::min_u64(tape_name.length, tn_raw.length);
-                    let wrote: bool = blocks? write_artifact_in_dir(work_dir, @tn_raw[0..tn_limit], tape_bytes);
+                    let wrote: bool8 = blocks? write_artifact_in_dir(work_dir, @tn_raw[0..tn_limit], tape_bytes);
                     |bytes_mod|::buffer_close(move tape_name);
                     transition wrote {
                         false -> false,
@@ -286,7 +286,7 @@ public machine stamp_and_verify_alpha_tape(
         expected_guest_exit: u32,
         host_kind: u8,
         exe_name_buf: |bytes_mod|::ByteBuffer
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -311,7 +311,7 @@ public machine stamp_and_verify_alpha_tape(
                         let pr_raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes_mod|::Placement, u8>(@prog_path.run);
                         let pr_limit: u64 = |bytes_mod|::min_u64(prog_path.length, pr_raw.length);
                         let prog_slice: @[u8] = @pr_raw[0..pr_limit];
-                        let stamped: bool = blocks? |process_mod|::stamp_alpha_seed(repo_root, tape_bytes, prog_slice, host_kind);
+                        let stamped: bool8 = blocks? |process_mod|::stamp_alpha_seed(repo_root, tape_bytes, prog_slice, host_kind);
                         transition stamped {
                             false -> {
                                 |bytes_mod|::buffer_close(move prog_path);
@@ -321,7 +321,7 @@ public machine stamp_and_verify_alpha_tape(
                                 let empty_args: [@[u8]; 0] = [];
                                 let exec_res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(prog_slice, @empty_args[..], "", 0u64);
                                 |bytes_mod|::buffer_close(move prog_path);
-                                let matched: bool = exec_res.ok && exec_res.exit_code == expected_guest_exit && exec_res.stdout.length == 0u64;
+                                let matched: bool8 = exec_res.ok && exec_res.exit_code == expected_guest_exit && exec_res.stdout.length == 0u64;
                                 |process_mod|::release_process_result(move exec_res);
                                 matched
                             }
@@ -344,7 +344,7 @@ public machine evaluate_control_case(
     label: @[u8],
     executable: @[u8],
     payload: @[u8],
-    has_expected_exit: bool,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     reports_json: |bytes_mod|::ByteBuffer,

@@ -6,4 +6,4 @@ machine main() -> u8 {
     c.values[1]
 }
 
-machine slot() -> bool { true }
+machine slot() -> bool8 { true }

@@ -2,4 +2,4 @@ machine main() -> u8 { choose(ready()) }
 
 machine ready() {}
 
-machine choose(flag: bool) -> u8 { transition flag { true -> 42, _ -> 0 } }
+machine choose(flag: bool8) -> u8 { transition flag { true -> 42, _ -> 0 } }

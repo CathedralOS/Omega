@@ -4,7 +4,7 @@ machine refused(code: u8) -> Admission
 {
     Admission { status: code, count: 0u64 }
 }
-machine admit(ok: bool, out: @mutable [u64]) -> Admission
+machine admit(ok: bool8, out: @mutable [u64]) -> Admission
     ensures result.count <= out.length
 {
     transition ok {
@@ -53,8 +53,8 @@ data StreamState [copy] {
     limit: u64;
     agg: u64;
     cap: u64;
-    trunc: bool;
-    flagged: bool;
+    trunc: bool8;
+    flagged: bool8;
 }
 machine step_stream(st: @mutable StreamState, n: u64) -> u64
     requires st.used <= st.limit

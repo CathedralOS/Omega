@@ -1,4 +1,4 @@
-data Lookup [copy] { found: bool; position: u64; }
+data Lookup [copy] { found: bool8; position: u64; }
 machine find_s(n: u64) -> Lookup ensures !result.found || result.position < n {
     Lookup { found: false, position: 0u64 }
 }

@@ -53,7 +53,7 @@ const KIND_WORD: u8 = 2u8;
 
 machine is_allowed_source_byte(
     byte_value: u8
-) -> bool
+) -> bool8
     reaches none {
     byte_value == 9u8 || byte_value == 10u8 || byte_value == 13u8 || (byte_value >= 32u8 && byte_value <= 126u8)
 }
@@ -78,7 +78,7 @@ machine find_invalid_source_byte(
 
 machine is_delimiter_byte(
     byte_value: u8
-) -> bool
+) -> bool8
     reaches none {
     byte_value == 32u8 || byte_value == 9u8 || byte_value == 13u8 || byte_value == 10u8 || byte_value == 44u8
 }
@@ -113,7 +113,7 @@ machine next_token(
     machine scan(
         source: @[u8],
         cursor: u64,
-        in_comment: bool
+        in_comment: bool8
     ) -> Span
         requires cursor <= source.length
         reaches none
@@ -140,7 +140,7 @@ machine bytes_eq_loop(
     left: @[u8],
     right: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires left.length == right.length, index <= left.length
     reaches none
     terminates by left.length - index {
@@ -158,7 +158,7 @@ machine bytes_eq_loop(
 machine bytes_eq(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition left.length == right.length {
         false -> false,
@@ -504,7 +504,7 @@ machine emit_byte(
     output: @mutable [u8],
     write_pos: u64,
     byte_value: u8
-) -> bool
+) -> bool8
     reaches none {
     transition write_pos >= output.length {
         true -> false,
@@ -519,7 +519,7 @@ machine emit_word_le(
     output: @mutable [u8],
     write_pos: u64,
     word: u64
-) -> bool
+) -> bool8
     reaches none {
     transition output.length >= 8u64 && write_pos <= output.length - 8u64 {
         false -> false,

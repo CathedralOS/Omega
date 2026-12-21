@@ -28,7 +28,7 @@ data OmissionWorkspace [linear] {
     finding_checks: |slist|::DynamicStringList;
     finding_members: |slist|::DynamicStringList;
     finding_details: |slist|::DynamicStringList;
-    finding_overflow: bool;
+    finding_overflow: bool8;
     canon_manifests: |slist|::DynamicStringList;
     canon_steps: |slist|::DynamicStringList;
     root_path: |bytes|::DynamicBytes;
@@ -42,7 +42,7 @@ data WorkspaceCreateOutcome {
 }
 
 data WorkspaceStepOutcome {
-    ok: bool;
+    ok: bool8;
     workspace: OmissionWorkspace;
 }
 
@@ -52,7 +52,7 @@ data AuditRunOutcome {
 }
 
 data SplitTokensOutcome {
-    ok: bool;
+    ok: bool8;
     tokens: |slist|::DynamicStringList;
 }
 
@@ -152,7 +152,7 @@ machine workspace_release(
 
 public machine is_closure_header(
     line: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition |bytes|::find_subslice_from(line, "SourceClosureV", 0) {
         |bytes|::FindOutcome::NotFound -> false,
@@ -171,7 +171,7 @@ public machine is_closure_header(
         slice: @[u8],
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= slice.length && index == slice.length - remaining
         reaches none
         terminates by remaining {
@@ -191,7 +191,7 @@ public machine is_closure_header(
         slice: @[u8],
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= slice.length && index == slice.length - remaining
         reaches none
         terminates by remaining {
@@ -208,7 +208,7 @@ public machine is_closure_header(
 
 machine all_ascii(
     bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     scan(bytes, 0, bytes.length)
 
@@ -216,7 +216,7 @@ machine all_ascii(
         bytes: @[u8],
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= bytes.length && index == bytes.length - remaining
         reaches none
         terminates by remaining {
@@ -359,7 +359,7 @@ machine record_finding(
                                     let push_m: |slist|::StringListAppendOutcome = |slist|::list_push(move finding_members, member);
                                     let push_d: |slist|::StringListAppendOutcome = |slist|::list_push(move finding_details, detail_slice);
                                     |bytes|::buffer_release(move detail_ready);
-                                    mutable check_pushed: bool = false;
+                                    mutable check_pushed: bool8 = false;
                                     let next_checks: |slist|::DynamicStringList = match push_c {
                                         |slist|::StringListAppendOutcome::Ok { list as updated } -> {
                                             check_pushed = true;
@@ -367,7 +367,7 @@ machine record_finding(
                                         },
                                         |slist|::StringListAppendOutcome::Failed { list as failed } -> failed
                                     };
-                                    mutable member_pushed: bool = false;
+                                    mutable member_pushed: bool8 = false;
                                     let next_members: |slist|::DynamicStringList = match push_m {
                                         |slist|::StringListAppendOutcome::Ok { list as updated } -> {
                                             member_pushed = true;
@@ -375,7 +375,7 @@ machine record_finding(
                                         },
                                         |slist|::StringListAppendOutcome::Failed { list as failed } -> failed
                                     };
-                                    mutable detail_pushed: bool = false;
+                                    mutable detail_pushed: bool8 = false;
                                     let next_details: |slist|::DynamicStringList = match push_d {
                                         |slist|::StringListAppendOutcome::Ok { list as updated } -> {
                                             detail_pushed = true;
@@ -507,7 +507,7 @@ machine record_canon_step(
 
 machine is_bad_member_spelling(
     spelling: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition spelling.length == 0 {
         true -> true,
@@ -518,7 +518,7 @@ machine is_bad_member_spelling(
         spelling: @[u8],
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= spelling.length && index == spelling.length - remaining
         reaches none
         terminates by remaining {
@@ -538,7 +538,7 @@ machine is_bad_member_spelling(
         spelling: @[u8],
         start: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires start <= limit && limit == spelling.length
         reaches none
         terminates by limit - start {
@@ -664,7 +664,7 @@ machine strip_root_prefix<'a>(
         right: @[u8],
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && remaining <= left.length && index == left.length - remaining
         reaches none
         terminates by remaining {
@@ -673,7 +673,7 @@ machine strip_root_prefix<'a>(
             true -> {
                 let left_b: u8 = left[index];
                 let right_b: u8 = right[index];
-                let eq: bool = (left_b == right_b) || (|bytes|::is_path_separator(left_b) && |bytes|::is_path_separator(right_b));
+                let eq: bool8 = (left_b == right_b) || (|bytes|::is_path_separator(left_b) && |bytes|::is_path_separator(right_b));
                 match eq {
                     true -> prefix_paths_equal(left, right, index + 1, remaining - 1),
                     false -> false
@@ -684,21 +684,21 @@ machine strip_root_prefix<'a>(
 }
 
 data ShlexStateOutcome {
-    ok: bool;
-    oom: bool;
+    ok: bool8;
+    oom: bool8;
     tokens: |slist|::DynamicStringList;
     token_buffer: |bytes|::DynamicBytes;
 }
 
 data WordScanOutcome {
     next_pos: u64;
-    syntax_error: bool;
-    oom: bool;
+    syntax_error: bool8;
+    oom: bool8;
     token_buffer: |bytes|::DynamicBytes;
 }
 
 data StepLinesOutcome {
-    ok: bool;
+    ok: bool8;
     workspace: OmissionWorkspace;
     tokens: |slist|::DynamicStringList;
 }
@@ -767,7 +767,7 @@ machine split_shell_tokens(
         position: u64,
         tokens: |slist|::DynamicStringList,
         token_buffer: |bytes|::DynamicBytes,
-        in_token: bool
+        in_token: bool8
     ) -> ShlexStateOutcome
         terminates?
         crashes? Trap
@@ -996,7 +996,7 @@ machine split_shell_tokens(
                                         },
                                     true -> {
                                         let escaped: u8 = line[position + 1u64];
-                                        let is_special: bool = escaped == 34 || escaped == 92 || escaped == 36 || escaped == 96;
+                                        let is_special: bool8 = escaped == 34 || escaped == 92 || escaped == 36 || escaped == 96;
                                         let appended: |bytes|::BufferAppendOutcome = match is_special {
                                             true -> |bytes|::buffer_append_byte(move token_buffer, escaped),
                                             false ->
@@ -1079,7 +1079,7 @@ machine split_shell_tokens(
 
 machine is_rust_tool_name(
     name: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |bytes|::slice_equal(name, "cargo") || |bytes|::slice_equal(name, "rustc") || |bytes|::slice_equal(name, "rustup") || |bytes|::slice_equal(name, "mbx")
         || |bytes|::slice_equal(name, "nextest") || |bytes|::slice_equal(name, "cargo-nextest")
@@ -1087,17 +1087,17 @@ machine is_rust_tool_name(
 
 machine contains_rust_producer_tree(
     token: @[u8]
-) -> bool
+) -> bool8
     reaches none {
-    let has_source_rust: bool = match |bytes|::find_subslice_from(token, "source-rust", 0) {
+    let has_source_rust: bool8 = match |bytes|::find_subslice_from(token, "source-rust", 0) {
         |bytes|::FindOutcome::Found { index as _ } -> true,
         |bytes|::FindOutcome::NotFound -> false
     };
-    let has_omega_rust_v2: bool = match |bytes|::find_subslice_from(token, "omega-rust-v2", 0) {
+    let has_omega_rust_v2: bool8 = match |bytes|::find_subslice_from(token, "omega-rust-v2", 0) {
         |bytes|::FindOutcome::Found { index as _ } -> true,
         |bytes|::FindOutcome::NotFound -> false
     };
-    let has_omega_rust: bool = match |bytes|::find_subslice_from(token, "omega-rust", 0) {
+    let has_omega_rust: bool8 = match |bytes|::find_subslice_from(token, "omega-rust", 0) {
         |bytes|::FindOutcome::Found { index as _ } -> true,
         |bytes|::FindOutcome::NotFound -> false
     };
@@ -1106,21 +1106,21 @@ machine contains_rust_producer_tree(
 
 machine is_checkout_derived_token(
     token: @[u8]
-) -> bool
+) -> bool8
     reaches none {
-    let has_manifest_dir: bool = match |bytes|::find_subslice_from(token, "CARGO_MANIFEST_DIR", 0) {
+    let has_manifest_dir: bool8 = match |bytes|::find_subslice_from(token, "CARGO_MANIFEST_DIR", 0) {
         |bytes|::FindOutcome::Found { index as _ } -> true,
         |bytes|::FindOutcome::NotFound -> false
     };
-    let has_out_dir: bool = match |bytes|::find_subslice_from(token, "OUT_DIR", 0) {
+    let has_out_dir: bool8 = match |bytes|::find_subslice_from(token, "OUT_DIR", 0) {
         |bytes|::FindOutcome::Found { index as _ } -> true,
         |bytes|::FindOutcome::NotFound -> false
     };
-    let has_dotdot: bool = match |bytes|::find_subslice_from(token, "..", 0) {
+    let has_dotdot: bool8 = match |bytes|::find_subslice_from(token, "..", 0) {
         |bytes|::FindOutcome::Found { index as _ } -> true,
         |bytes|::FindOutcome::NotFound -> false
     };
-    let has_src_lib: bool = match |bytes|::find_subslice_from(token, "source/library", 0) {
+    let has_src_lib: bool8 = match |bytes|::find_subslice_from(token, "source/library", 0) {
         |bytes|::FindOutcome::Found { index as _ } -> true,
         |bytes|::FindOutcome::NotFound -> false
     };
@@ -1133,7 +1133,7 @@ data MemberExtractOutcome<'a> {
 }
 
 data OmissionParseOutcome {
-    ok: bool;
+    ok: bool8;
     manifest_paths: |slist|::DynamicStringList;
     step_paths: |slist|::DynamicStringList;
 }
@@ -1161,10 +1161,10 @@ public machine run_cli(
         |slist|::StringListCreateOutcome::Ok { list as allocated_steps } -> allocated_steps
     };
     mutable root_arg_position: u64 = 0;
-    mutable has_root: bool = false;
+    mutable has_root: bool8 = false;
     mutable record_arg_position: u64 = 0;
-    mutable has_record: bool = false;
-    mutable expected_omitted: bool = true;
+    mutable has_record: bool8 = false;
+    mutable expected_omitted: bool8 = true;
 
     let parsed: OmissionParseOutcome = match arg_start <= arguments.count {
         true ->
@@ -1185,7 +1185,7 @@ public machine run_cli(
                 step_paths: move init_steps
             }
     };
-    let parse_ok: bool = parsed.ok;
+    let parse_ok: bool8 = parsed.ok;
     let OmissionParseOutcome {
         ok as _,
         manifest_paths as manifest_paths,
@@ -1249,10 +1249,10 @@ public machine run_cli(
         manifest_paths: |slist|::DynamicStringList,
         step_paths: |slist|::DynamicStringList,
         root_arg_position: @mutable u64,
-        has_root: @mutable bool,
+        has_root: @mutable bool8,
         record_arg_position: @mutable u64,
-        has_record: @mutable bool,
-        expected_omitted: @mutable bool
+        has_record: @mutable bool8,
+        expected_omitted: @mutable bool8
     ) -> OmissionParseOutcome
         crashes? Trap
         crashes? Abort
@@ -1440,7 +1440,7 @@ public machine run_cli(
         step_paths: @|slist|::DynamicStringList,
         root_arg: @[u8],
         record_arg: @[u8],
-        expected_omitted: bool
+        expected_omitted: bool8
     ) -> i32
         blocks?
         terminates?
@@ -1470,7 +1470,7 @@ public machine run_cli(
         step_paths: @|slist|::DynamicStringList,
         root_arg: @[u8],
         record_arg: @[u8],
-        expected_omitted: bool,
+        expected_omitted: bool8,
         workspace: OmissionWorkspace
     ) -> AuditRunOutcome
         blocks?
@@ -1511,14 +1511,14 @@ public machine run_cli(
                                         AuditRunOutcome { exit_code: 2, workspace: move ws_after_steps }
                                     },
                                     false -> {
-                                        let record_ok: bool = match record_arg.length == 0 {
+                                        let record_ok: bool8 = match record_arg.length == 0 {
                                             true -> true,
                                             false -> blocks? write_record_json(record_arg, @ws_after_steps)
                                         };
                                         match record_ok {
                                             false -> AuditRunOutcome { exit_code: 2, workspace: move ws_after_steps },
                                             true -> {
-                                                let is_omitted: bool = ws_after_steps.finding_checks.count == 0;
+                                                let is_omitted: bool8 = ws_after_steps.finding_checks.count == 0;
                                                 print_summary(@ws_after_steps, is_omitted);
                                                 print_findings(@ws_after_steps, 0, ws_after_steps.finding_checks.count);
                                                 let code: i32 = match is_omitted == expected_omitted {
@@ -1595,7 +1595,7 @@ public machine run_cli(
                     |fs_helpers|::CanonicalPathOutcome::Ok { buffer as canonical } -> {
                         let raw_can: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@canonical.run);
                         let root_slice: @[u8] = @raw_can[0..|bytes|::min_u64(canonical.length, raw_can.length)];
-                        let is_dir: bool = blocks? path_is_directory(root_slice);
+                        let is_dir: bool8 = blocks? path_is_directory(root_slice);
                         match is_dir {
                             false -> {
                                 |bytes|::buffer_release(move canonical);
@@ -1662,7 +1662,7 @@ public machine run_cli(
 
     machine path_is_directory(
         path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |fs_auth|::FilesystemMetadataQuery {
         transition |byte_obs|::no_nul(path) {
@@ -1910,7 +1910,7 @@ public machine run_cli(
                                 };
                                 let safe_parent_len: u64 = |bytes|::min_u64(parent_len, canon_slice.length);
                                 let manifest_base: @[u8] = @canon_slice[0..safe_parent_len];
-                                let is_closure: bool = match text.length > 0 {
+                                let is_closure: bool8 = match text.length > 0 {
                                     true -> {
                                         let first_split: LineSplit = next_line(text, 0);
                                         let span_src_1: @[u8] = @text[first_split.line_start..first_split.line_end];
@@ -1938,7 +1938,7 @@ public machine run_cli(
         text: @[u8],
         offset: u64,
         line_index: u64,
-        is_closure: bool,
+        is_closure: bool8,
         workspace: OmissionWorkspace
     ) -> WorkspaceStepOutcome
         requires offset <= text.length
@@ -1954,7 +1954,7 @@ public machine run_cli(
                 let span_bounds_2: |bytes|::ByteSpan = |bytes|::trim_ascii_span(span_src_2);
                 let span_slice_2: @[u8] = @span_src_2[span_bounds_2.start..span_bounds_2.end];
                 let trimmed: @[u8] = span_slice_2;
-                let skip: bool = (line_index == 0 && is_closure) || trimmed.length == 0 || trimmed[0] == 35;
+                let skip: bool8 = (line_index == 0 && is_closure) || trimmed.length == 0 || trimmed[0] == 35;
                 match skip {
                     true -> scan_manifest_lines(manifest_path, manifest_base, text, split.next_offset, line_index +| 1, is_closure, move workspace),
                     false -> {
@@ -2034,7 +2034,7 @@ public machine run_cli(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        let is_win: bool = |host_platform|::HostPlatform::is_windows();
+        let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
         transition |bytes|::buffer_allocate(manifest_base.length +| spelling.length +| 4u64) {
             |bytes|::BufferCreateOutcome::Failed -> {
                 let OmissionWorkspace {
@@ -2092,7 +2092,7 @@ public machine run_cli(
                         let resolved_slice: @[u8] = @raw_res[0..|bytes|::min_u64(resolved_buffer.length, raw_res.length)];
                         let raw_root: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@workspace.root_path.run);
                         let root_slice: @[u8] = @raw_root[0..|bytes|::min_u64(workspace.root_path.length, raw_root.length)];
-                        mutable is_outside: bool = false;
+                        mutable is_outside: bool8 = false;
                         let tree_code: u8 = match strip_root_prefix(root_slice, resolved_slice) {
                             |bytes|::FindOutcome::Found { index } ->
                                 match index <= resolved_slice.length {
@@ -2410,7 +2410,7 @@ public machine run_cli(
     machine write_record_json(
         record_path: @[u8],
         workspace: @OmissionWorkspace
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -2425,8 +2425,8 @@ public machine run_cli(
                         false
                     },
                     |bytes|::BufferAppendOutcome::Ok { buffer as ready_json } -> {
-                        let is_win: bool = |host_platform|::HostPlatform::is_windows();
-                        let write_ok: bool = match |bytes|::buffer_allocate(4096) {
+                        let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
+                        let write_ok: bool8 = match |bytes|::buffer_allocate(4096) {
                             |bytes|::BufferCreateOutcome::Failed -> false,
                             |bytes|::BufferCreateOutcome::Ok { buffer as scratch } -> {
                                 let raw_json: @[u8] = |run_mod|::Run::as_slice::<u8 in |bytes|::BufferStorage, u8>(@ready_json.run);
@@ -2625,7 +2625,7 @@ public machine run_cli(
             list: @|slist|::DynamicStringList,
             key: @[u8],
             count: u64,
-            trailing_comma: bool
+            trailing_comma: bool8
         ) -> |bytes|::BufferAppendOutcome
             requires count <= list.count
             crashes? Trap
@@ -2699,7 +2699,7 @@ public machine run_cli(
 
     machine print_summary(
         workspace: @OmissionWorkspace,
-        is_omitted: bool
+        is_omitted: bool8
     )
         reaches |proc_auth|::StandardOutput {
         mutable m_digits: [u8; 24];

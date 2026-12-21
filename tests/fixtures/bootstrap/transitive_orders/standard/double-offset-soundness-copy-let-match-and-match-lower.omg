@@ -1,13 +1,13 @@
 
 data Set {
     len: u64;
-    spilled: bool;
+    spilled: bool8;
     items: [u32; 16];
     buckets: [u32; 32];
 }
 
 data Out [copy] {
-    ok: bool;
+    ok: bool8;
     pos: u64;
 }
 
@@ -33,7 +33,7 @@ machine spill(s: @mutable Set)
     }
 }
 
-machine insert_item(s: @mutable Set, v: u32) -> bool
+machine insert_item(s: @mutable Set, v: u32) -> bool8
     terminates?
 {
     match s.len >= 16u64 {
@@ -58,7 +58,7 @@ machine step(p: u64) -> Out
     Out { ok: true, pos: p + 10u64 }
 }
 
-machine run_out(flag: bool, s: @mutable Set, pos: u64) -> Out
+machine run_out(flag: bool8, s: @mutable Set, pos: u64) -> Out
     requires pos < 50u64
 {
     let r: Out = match flag {
@@ -95,7 +95,7 @@ machine main() -> u8
 {
     mutable s: Set;
     s.len = 4u64;
-    let ok_ins: bool = insert_item(@mutable s, 77u32);
+    let ok_ins: bool8 = insert_item(@mutable s, 77u32);
     let o1: Out = run_out(true, @mutable s, 32u64);
     let o2: Out = run_out(false, @mutable s, 11u64);
     let c1: u64 = clamp_span(10u64, 50u64, 26u64); // 26 + 16 = 42

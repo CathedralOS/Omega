@@ -1,10 +1,10 @@
 data Env [copy] {
-    complete: bool;
+    complete: bool8;
     start: u64;
     end: u64;
 }
 
-machine make_env(bytes: @[u8], ok: bool) -> Env
+machine make_env(bytes: @[u8], ok: bool8) -> Env
     ensures !result.complete || (result.start <= result.end && result.end <= bytes.length)
 {
     match ok && bytes.length >= 2u64 {

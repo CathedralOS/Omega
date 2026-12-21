@@ -1,6 +1,6 @@
 data Row [copy] {
     val: u64;
-    live: bool;
+    live: bool8;
 }
 
 data CarryOut [copy] {
@@ -10,7 +10,7 @@ data CarryOut [copy] {
 
 data ScanPos [copy] {
     offset: u64;
-    seen: bool;
+    seen: bool8;
 }
 
 machine retire_one(rows: @mutable [Row], idx: u64) {
@@ -22,14 +22,14 @@ machine retire_one(rows: @mutable [Row], idx: u64) {
     }
 }
 
-machine make_carry(flag: bool) -> CarryOut
+machine make_carry(flag: bool8) -> CarryOut
     ensures result.carry <= 1u64
 {
     let c: u64 = match flag { true -> 1u64, _ -> 0u64 };
     CarryOut { mask: 7u64, carry: c }
 }
 
-machine wrap_carry(flag: bool, use_it: bool) -> CarryOut
+machine wrap_carry(flag: bool8, use_it: bool8) -> CarryOut
     ensures result.carry <= 1u64
 {
     let inner: CarryOut = match use_it {
@@ -50,7 +50,7 @@ machine clamp_step(pos: u64, steps: u64, limit: u64) -> u64
     }
 }
 
-machine scan_zeros(src: @[u8], offset: u64, seen: bool) -> ScanPos
+machine scan_zeros(src: @[u8], offset: u64, seen: bool8) -> ScanPos
     requires offset <= src.length
     ensures result.offset <= src.length
     terminates by src.length - offset

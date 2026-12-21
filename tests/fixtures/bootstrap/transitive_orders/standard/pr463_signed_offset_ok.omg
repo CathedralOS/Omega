@@ -1,6 +1,6 @@
 data Site [copy] { addend: i64; other: i64; }
 machine compute(address: u64, site: Site) -> u64 {
-    let valid: bool = match site.addend >= 0i64 {
+    let valid: bool8 = match site.addend >= 0i64 {
         true -> site.other >= 0i64 && address <= 18446744073709551615u64 - (site.addend as u64),
         false -> address >= ((0i64 - (site.addend + 1i64)) as u64) + 1u64
     };

@@ -1,6 +1,6 @@
 
-machine is_digit(b: u8) -> bool terminates? { b >= 48 && b <= 57 }
-machine flag() -> bool terminates? { true }
+machine is_digit(b: u8) -> bool8 terminates? { b >= 48 && b <= 57 }
+machine flag() -> bool8 terminates? { true }
 
 machine bad(src: @[u8], idx: u64) -> u8
 requires idx < src.length terminates? {

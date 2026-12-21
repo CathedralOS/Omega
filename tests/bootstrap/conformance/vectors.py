@@ -1555,8 +1555,8 @@ def ocreq_multifile_cases():
 
     # Both inline and named satisfactions resolve the requested operation,
     # independent of member order. The second operation has a different result.
-    trait = b"public trait Values{machine flag()->bool;machine answer()->u8;}"
-    block = b"public Local satisfies Values{machine answer()->u8{42} machine flag()->bool{true}}"
+    trait = b"public trait Values{machine flag()->bool8;machine answer()->u8;}"
+    block = b"public Local satisfies Values{machine answer()->u8{42} machine flag()->bool8{true}}"
     inline = b"use values.omg;machine main()->u8{|values|::Local::answer()}"
     named = (b"use values.omg;machine main()->u8{result()}"
              b"machine result()->u8 satisfies |values|::Values::answer {42}")
@@ -1565,9 +1565,9 @@ def ocreq_multifile_cases():
         ("multi-operation-named", trait, named, 42),
         ("multi-operation-indexed", trait + block + b" " * 32768, inline, 42),
         ("multi-operation-named-indexed", trait + b" " * 32768, named, 42),
-        ("refuse-multi-operation-missing", trait + block.replace(b"machine flag()->bool{true}", b""), inline, None),
+        ("refuse-multi-operation-missing", trait + block.replace(b"machine flag()->bool8{true}", b""), inline, None),
         ("refuse-multi-operation-duplicate", trait + block.replace(b"flag", b"answer"), inline, None),
-        ("refuse-multi-operation-signature", trait + block.replace(b"bool{true}", b"u8{12}"), inline, None),
+        ("refuse-multi-operation-signature", trait + block.replace(b"bool8{true}", b"u8{12}"), inline, None),
         ("refuse-multi-operation-named", trait, named.replace(b"::answer", b"::flag"), None),
     ):
         payload, _ = ocreq_multi_package_request([{

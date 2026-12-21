@@ -83,7 +83,7 @@ machine eval_single_file_ocreq(
     omega_exe: @[u8],
     label: @[u8],
     program_source: @[u8],
-    has_expected_exit: bool,
+    has_expected_exit: bool8,
     expected_guest_exit: u32,
     host_kind: u8,
     reports_json: |bytes_mod|::ByteBuffer,
@@ -413,7 +413,7 @@ machine run_group_a(
                     10u64 -> 5u64,
                     _ -> case_index
                 };
-                let has_expected: bool = binding_index == 0u64 || binding_index == 3u64 || binding_index == 4u64;
+                let has_expected: bool8 = binding_index == 0u64 || binding_index == 3u64 || binding_index == 4u64;
                 let expected_exit: u32 = match case_index == 4u64 {
                     true -> 43u32,
                     false -> 42u32
@@ -443,9 +443,9 @@ machine run_group_a(
 
     machine run_one_a(
         case_index: u64,
-        anonymous: bool,
+        anonymous: bool8,
         label: @[u8],
-        has_expected: bool,
+        has_expected: bool8,
         expected_exit: u32,
         repo_root: @[u8],
         work_dir: @[u8],
@@ -527,9 +527,9 @@ machine run_group_a(
     }
 
     machine run_a_with_build(
-        anonymous: bool,
+        anonymous: bool8,
         label: @[u8],
-        has_expected: bool,
+        has_expected: bool8,
         expected_exit: u32,
         build_src: @[u8],
         repo_root: @[u8],
@@ -703,7 +703,7 @@ machine run_group_b(
             11u64 -> "refuse-provider-wrong-type",
             _ -> "refuse-provider-reach"
         };
-        let has_expected: bool = case_index == 0u64 || case_index == 2u64 || case_index == 3u64 || case_index == 4u64 || case_index == 6u64;
+        let has_expected: bool8 = case_index == 0u64 || case_index == 2u64 || case_index == 3u64 || case_index == 4u64 || case_index == 6u64;
         let expected_exit: u32 = match case_index == 3u64 {
             true -> 43u32,
             false -> 42u32
@@ -789,9 +789,9 @@ machine run_group_b(
     }
 
     machine run_b_with_build(
-        pad_defs: bool,
+        pad_defs: bool8,
         label: @[u8],
-        has_expected: bool,
+        has_expected: bool8,
         expected_exit: u32,
         bld_buf: @|bytes_mod|::ByteBuffer,
         defs_base: @[u8],
@@ -877,7 +877,7 @@ machine run_group_b(
 
     machine eval_b_snaps(
         label: @[u8],
-        has_expected: bool,
+        has_expected: bool8,
         expected_exit: u32,
         bld_slice: @[u8],
         defs_slice: @[u8],
@@ -977,7 +977,7 @@ machine run_group_c_and_d(
                     4u64 -> "refuse-provider-cross-file-missing",
                     _ -> "refuse-provider-cross-file-parameter"
                 };
-                let has_expected: bool = case_index == 0u64 || case_index == 1u64;
+                let has_expected: bool8 = case_index == 0u64 || case_index == 1u64;
                 let adapter_base: @[u8] = match case_index {
                     2u64 -> "use env.omg;public First satisfies |env|::Target{machine value() reaches none{}machine value(x:u8)->u8 reaches none{x}}",
                     3u64 -> "use env.omg;public First satisfies |env|::Target{machine other() reaches none{}machine value(x:u8)->u8 reaches none{x}}",
@@ -1014,9 +1014,9 @@ machine run_group_c_and_d(
     }
 
     machine run_one_c(
-        pad_adapter: bool,
+        pad_adapter: bool8,
         label: @[u8],
-        has_expected: bool,
+        has_expected: bool8,
         adapter_base: @[u8],
         config: @[u8],
         svc: @[u8],
@@ -1100,7 +1100,7 @@ machine run_group_c_and_d(
 
     machine run_c_snaps(
         label: @[u8],
-        has_expected: bool,
+        has_expected: bool8,
         adap_slice: @[u8],
         config: @[u8],
         svc: @[u8],
@@ -1214,7 +1214,7 @@ machine run_group_c_and_d(
 
     machine run_one_d(
         label: @[u8],
-        has_expected: bool,
+        has_expected: bool8,
         next_stage: @[u8],
         repo_root: @[u8],
         work_dir: @[u8],

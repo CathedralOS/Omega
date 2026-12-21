@@ -1,5 +1,5 @@
 
-machine add_prefixed_bad(flag: bool, a: u64, b: u64) -> u64 {
+machine add_prefixed_bad(flag: bool8, a: u64, b: u64) -> u64 {
     let prefix: u64 = match flag {
         true -> a,
         false -> 0u64

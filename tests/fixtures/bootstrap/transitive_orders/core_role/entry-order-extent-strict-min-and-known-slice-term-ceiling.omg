@@ -35,7 +35,7 @@ machine take_slice_plus_one(sub: @[u64], out: @[u64]) -> u64
 {
     sub.length
 }
-machine run_all(count: u64, c32: u32, sub: @[u64]) -> bool
+machine run_all(count: u64, c32: u32, sub: @[u64]) -> bool8
     requires count <= 64u64 && c32 <= 64u32 && sub.length <= 64u64
 {
     mutable out: [u64; 65];
@@ -51,6 +51,6 @@ machine main() -> u8 {
     let offs: [u64; 4] = [0u64, 3u64, 7u64, 11u64];
     let r1: u64 = read_csr_end(3u64, 2u64, @offs[..]);
     let r2: u64 = read_csr_left(3u64, 1u64, @offs[..]);
-    let r3: bool = run_all(4u64, 4u32, @offs[..]);
+    let r3: bool8 = run_all(4u64, 4u32, @offs[..]);
     match r1 == 11u64 && r2 == 7u64 && r3 { true -> 42u8, _ -> 7u8 }
 }

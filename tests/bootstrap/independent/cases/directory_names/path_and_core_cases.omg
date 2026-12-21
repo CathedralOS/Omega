@@ -508,7 +508,7 @@ public machine populate_path_and_core(
         caller: @[u8],
         decl: @[u8],
         owner: u32,
-        with_edge: bool,
+        with_edge: bool8,
         offset: u64
     ) -> |run|::StoreAndEncoderOutcome
         reaches |vm|::OsPageMemory
@@ -580,10 +580,10 @@ public machine populate_path_and_core(
         case_name: @[u8],
         source_text: @[u8],
         path: @[u8],
-        is_exit: bool,
+        is_exit: bool8,
         code: i32,
         offset: u64,
-        use_path_offset: bool
+        use_path_offset: bool8
     ) -> |run|::StoreAndEncoderOutcome
         reaches |vm|::OsPageMemory
         crashes? Trap
@@ -635,9 +635,9 @@ public machine populate_path_and_core(
             case_name: @[u8],
             repeat_a: u64,
             suffix: @[u8],
-            is_exit: bool,
+            is_exit: bool8,
             code: i32,
-            drop_last_byte: bool
+            drop_last_byte: bool8
         ) -> |run|::StoreAndEncoderOutcome
             reaches |vm|::OsPageMemory
             crashes? Trap
@@ -685,9 +685,9 @@ public machine populate_path_and_core(
                 store: |run|::CaseStore,
                 encoder: |wire|::PacketEncoder,
                 case_name: @[u8],
-                is_exit: bool,
+                is_exit: bool8,
                 code: i32,
-                drop_last_byte: bool
+                drop_last_byte: bool8
             ) -> |run|::StoreAndEncoderOutcome
                 reaches |vm|::OsPageMemory
                 crashes? Trap
@@ -726,7 +726,7 @@ public machine populate_path_and_core(
                 store: |run|::CaseStore,
                 case_name: @[u8],
                 code: i32,
-                drop_last_byte: bool
+                drop_last_byte: bool8
             ) -> |run|::StoreAndEncoderOutcome
                 reaches |vm|::OsPageMemory
                 crashes? Trap
@@ -743,7 +743,7 @@ public machine populate_path_and_core(
                     store: |run|::CaseStore,
                     case_name: @[u8],
                     code: i32,
-                    drop_last_byte: bool
+                    drop_last_byte: bool8
                 ) -> |run|::StoreAddOutcome
                     reaches |vm|::OsPageMemory
                     crashes? Trap
@@ -879,7 +879,7 @@ public machine populate_path_and_core(
         outer: @[u8],
         mid: @[u8],
         relay: @[u8],
-        is_exit: bool,
+        is_exit: bool8,
         code: i32
     ) -> |run|::StoreAndEncoderOutcome
         requires outer.length <= 65536u64
@@ -927,7 +927,7 @@ public machine populate_path_and_core(
             store: |run|::CaseStore,
             encoder: |wire|::PacketEncoder,
             case_name: @[u8],
-            is_exit: bool,
+            is_exit: bool8,
             code: i32,
             offset: u64
         ) -> |run|::StoreAndEncoderOutcome

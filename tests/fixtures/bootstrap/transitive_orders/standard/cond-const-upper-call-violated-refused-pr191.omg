@@ -1,5 +1,5 @@
 
-machine scan_bits(ac: u64, use_mask: bool) -> u64
+machine scan_bits(ac: u64, use_mask: bool8) -> u64
     requires !use_mask || ac <= 64u64
 {
     ac

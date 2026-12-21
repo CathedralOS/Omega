@@ -14,7 +14,7 @@ requires v < 0 terminates? {
     }
 }
 
-machine floor_diff(nb0: u64, db0: u64, dec: bool) -> i64
+machine floor_diff(nb0: u64, db0: u64, dec: bool8) -> i64
 ensures result >= -2048, result <= 2048 terminates? {
     let nb: i64 = (match nb0 <= 1024 { true -> nb0, _ -> 1024 }) as i64;
     let db: i64 = (match db0 <= 1024 { true -> db0, _ -> 1024 }) as i64;

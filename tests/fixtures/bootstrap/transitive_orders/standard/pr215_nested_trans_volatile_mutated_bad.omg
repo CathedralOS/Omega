@@ -1,5 +1,5 @@
 data Progress [copy] {
-    valid: bool;
+    valid: bool8;
     word_count: u64;
 }
 
@@ -21,7 +21,7 @@ machine find_word(words: @[Word], count: u64, target: u32, cur: u64) -> u64
     }
 }
 
-machine close_word(progress: @mutable Progress, words: @mutable [Word], target: u32) -> bool {
+machine close_word(progress: @mutable Progress, words: @mutable [Word], target: u32) -> bool8 {
     transition {
         !progress.valid || progress.word_count > words.length -> false,
         target < 64u32 -> false,

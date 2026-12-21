@@ -7,15 +7,15 @@ public boundary trait HostPlatform {
         reaches none;
 
     machine is_windows(
-    ) -> bool
+    ) -> bool8
         reaches none;
 
     machine is_linux(
-    ) -> bool
+    ) -> bool8
         reaches none;
 
     machine is_macos(
-    ) -> bool
+    ) -> bool8
         reaches none;
 
     machine executable_suffix(
@@ -35,19 +35,19 @@ public WindowsX86_64Platform satisfies HostPlatform {
     }
 
     machine is_windows(
-    ) -> bool
+    ) -> bool8
         reaches none {
         true
     }
 
     machine is_linux(
-    ) -> bool
+    ) -> bool8
         reaches none {
         false
     }
 
     machine is_macos(
-    ) -> bool
+    ) -> bool8
         reaches none {
         false
     }
@@ -73,19 +73,19 @@ public WindowsArm64Platform satisfies HostPlatform {
     }
 
     machine is_windows(
-    ) -> bool
+    ) -> bool8
         reaches none {
         true
     }
 
     machine is_linux(
-    ) -> bool
+    ) -> bool8
         reaches none {
         false
     }
 
     machine is_macos(
-    ) -> bool
+    ) -> bool8
         reaches none {
         false
     }
@@ -111,19 +111,19 @@ public LinuxX86_64Platform satisfies HostPlatform {
     }
 
     machine is_windows(
-    ) -> bool
+    ) -> bool8
         reaches none {
         false
     }
 
     machine is_linux(
-    ) -> bool
+    ) -> bool8
         reaches none {
         true
     }
 
     machine is_macos(
-    ) -> bool
+    ) -> bool8
         reaches none {
         false
     }
@@ -149,19 +149,19 @@ public LinuxArm64Platform satisfies HostPlatform {
     }
 
     machine is_windows(
-    ) -> bool
+    ) -> bool8
         reaches none {
         false
     }
 
     machine is_linux(
-    ) -> bool
+    ) -> bool8
         reaches none {
         true
     }
 
     machine is_macos(
-    ) -> bool
+    ) -> bool8
         reaches none {
         false
     }
@@ -187,19 +187,19 @@ public MacosArm64Platform satisfies HostPlatform {
     }
 
     machine is_windows(
-    ) -> bool
+    ) -> bool8
         reaches none {
         false
     }
 
     machine is_linux(
-    ) -> bool
+    ) -> bool8
         reaches none {
         false
     }
 
     machine is_macos(
-    ) -> bool
+    ) -> bool8
         reaches none {
         true
     }
@@ -225,19 +225,19 @@ public MacosX86_64Platform satisfies HostPlatform {
     }
 
     machine is_windows(
-    ) -> bool
+    ) -> bool8
         reaches none {
         false
     }
 
     machine is_linux(
-    ) -> bool
+    ) -> bool8
         reaches none {
         false
     }
 
     machine is_macos(
-    ) -> bool
+    ) -> bool8
         reaches none {
         true
     }

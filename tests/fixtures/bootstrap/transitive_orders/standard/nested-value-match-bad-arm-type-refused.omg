@@ -3,7 +3,7 @@ machine main() -> u8 {
     let x: u64 = match true {
         false -> 0u64,
         true -> match true {
-            true -> { let t: bool = true; t },
+            true -> { let t: bool8 = true; t },
             false -> 1u64
         }
     };

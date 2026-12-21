@@ -9,13 +9,13 @@ public const PRED_COUNT: u64 = 4u64;
 
 public machine pred_is_valid_utf8(
     bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     check_at(bytes, 0u64)
 
     machine is_cont(
         b: u8
-    ) -> bool
+    ) -> bool8
         reaches none {
         (b & 0xC0u8) == 0x80u8
     }
@@ -23,7 +23,7 @@ public machine pred_is_valid_utf8(
     machine check_at(
         bytes: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= bytes.length
         reaches none
         terminates by bytes.length - idx {
@@ -53,7 +53,7 @@ public machine pred_is_valid_utf8(
                                 transition i2 < bytes.length {
                                     true -> {
                                         let b2: u8 = bytes[i2];
-                                        let valid_b1: bool = match b0 {
+                                        let valid_b1: bool8 = match b0 {
                                             0xE0u8 -> b1 >= 0xA0u8 && b1 <= 0xBFu8,
                                             0xEDu8 -> b1 >= 0x80u8 && b1 <= 0x9Fu8,
                                             _ -> is_cont(b1)
@@ -81,7 +81,7 @@ public machine pred_is_valid_utf8(
                                         transition i3 < bytes.length {
                                             true -> {
                                                 let b3: u8 = bytes[i3];
-                                                let valid_b1: bool = match b0 {
+                                                let valid_b1: bool8 = match b0 {
                                                     0xF0u8 -> b1 >= 0x90u8 && b1 <= 0xBFu8,
                                                     0xF4u8 -> b1 >= 0x80u8 && b1 <= 0x8Fu8,
                                                     _ -> is_cont(b1)
@@ -109,14 +109,14 @@ public machine pred_is_valid_utf8(
 
 machine has_no_nul(
     bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     scan(bytes, 0u64)
 
     machine scan(
         bytes: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= bytes.length
         reaches none
         terminates by bytes.length - idx {
@@ -130,14 +130,14 @@ machine has_no_nul(
 
 machine is_ascii_only(
     bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     scan(bytes, 0u64)
 
     machine scan(
         bytes: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= bytes.length
         reaches none
         terminates by bytes.length - idx {
@@ -152,7 +152,7 @@ machine is_ascii_only(
 public machine pred_holds_for(
     predicate: u8,
     bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition {
         predicate == PRED_VALID_UTF8 -> pred_is_valid_utf8(bytes),
@@ -165,14 +165,14 @@ public machine pred_holds_for(
 
 public machine pred_is_concat_preserving(
     predicate: u8
-) -> bool
+) -> bool8
     reaches none {
     predicate <= PRED_NON_EMPTY
 }
 
 public machine pred_is_subslice_preserving(
     predicate: u8
-) -> bool
+) -> bool8
     reaches none {
     predicate == PRED_NO_NUL || predicate == PRED_ASCII_ONLY
 }
@@ -180,7 +180,7 @@ public machine pred_is_subslice_preserving(
 public machine pred_implies(
     a: u8,
     b: u8
-) -> bool
+) -> bool8
     reaches none {
     a == b || (a == PRED_ASCII_ONLY && b == PRED_VALID_UTF8)
 }
@@ -201,7 +201,7 @@ public machine pred_mask_bit(
 public machine pred_in_mask(
     mask: u8,
     predicate: u8
-) -> bool
+) -> bool8
     reaches none {
     (mask & pred_mask_bit(predicate)) != 0u8
 }

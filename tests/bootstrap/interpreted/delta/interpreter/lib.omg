@@ -127,7 +127,7 @@ public machine materialize_interpreter_source(
         listing: @[u8],
         offset: u64,
         selected_member: @[u8],
-        has_previous: bool,
+        has_previous: bool8,
         output: |byte_buffer|::ByteBuffer
     ) -> |byte_buffer|::BufferGrowOutcome
         requires offset <= listing.length
@@ -170,7 +170,7 @@ public machine materialize_interpreter_source(
         listing: @[u8],
         next_offset: u64,
         selected_member: @[u8],
-        has_previous: bool,
+        has_previous: bool8,
         joined_rel: |byte_buffer|::BufferGrowOutcome,
         output: |byte_buffer|::ByteBuffer
     ) -> |byte_buffer|::BufferGrowOutcome

@@ -1,31 +1,31 @@
 use integers.omg;
 public data Bound [copy] {
-    finite: bool;
+    finite: bool8;
     value: |integers|::ExactInteger;
 }
-public machine bound_at_most(left: Bound, right: Bound) -> bool {
+public machine bound_at_most(left: Bound, right: Bound) -> bool8 {
     transition right.finite {
         true -> finite(left, right.value),
         _ -> always()
     }
 
-    machine finite(left: Bound, right: |integers|::ExactInteger) -> bool {
+    machine finite(left: Bound, right: |integers|::ExactInteger) -> bool8 {
         transition left.finite {
             true -> compared(left.value, right),
             _ -> never()
         }
     }
 
-    machine compared(left: |integers|::ExactInteger, right: |integers|::ExactInteger) -> bool {
-        let ordered: bool = |integers|::exact_integer_at_most(left, right);
+    machine compared(left: |integers|::ExactInteger, right: |integers|::ExactInteger) -> bool8 {
+        let ordered: bool8 = |integers|::exact_integer_at_most(left, right);
         ordered
     }
 
-    machine always() -> bool {
+    machine always() -> bool8 {
         true
     }
 
-    machine never() -> bool {
+    machine never() -> bool8 {
         false
     }
 }

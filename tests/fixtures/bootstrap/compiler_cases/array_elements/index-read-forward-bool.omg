@@ -7,4 +7,4 @@ machine main() -> u8 {
     x
 }
 
-machine slot() -> bool { true }
+machine slot() -> bool8 { true }

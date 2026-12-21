@@ -1,4 +1,4 @@
-machine choose(flag: bool) -> u8 {
+machine choose(flag: bool8) -> u8 {
     transition flag {
         true -> 42,
         true -> 7
