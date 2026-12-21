@@ -1,3 +1,9 @@
+use {backend_target}/target_profile.omg as tp;
+use {physical_recipes}/bridges_and_entry.omg as recipes;
+use {backend_calling_conventions}/plans/call_plan_evaluation.omg as plans;
+use {backend_calling_conventions}/plans/plan_identity.omg as identity;
+use {backend_calling_conventions}/vocabulary.omg as conventions;
+use {compiler_foundation}/language-core/machine/native_arch.omg as na;
 use body_cpu.omg as cpu;
 use callable_entry.omg as entry;
 
@@ -115,7 +121,7 @@ public machine test_body_cpu_worklist_calls_and_alternative_families()
     mutable worklist: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     let res: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
-        |cpu|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
         |cpu|::PREEMPTION_MASKED,
         111u64,
         222u64,
@@ -152,7 +158,7 @@ public machine test_body_cpu_foreign_preemption_and_msr_arch_guards()
     // Masked entry calling unmasked foreign provider refuses.
     let unmasked_foreign: [|cpu|::PhysicalInstrRow; 1] = [|cpu|::PhysicalInstrRow { row_kind: |cpu|::ROW_FOREIGN_CALL, direct_callee: 0u64, callable_target_start: 0u64, callable_target_count: 0u64, foreign_callback_count: 0u64, foreign_preemption: |cpu|::PREEMPTION_UNMASKED, foreign_ceiling_mask: |cpu|::STATE_CONTROL, alternative_family: |cpu|::FAM_ORDINARY, decoded_effects: |cpu|::empty_effects(), msr_state_mask: 0u64, msr_clobber_mask: 0u64 }];
     let bad_preempt: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
-        |cpu|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
         |cpu|::PREEMPTION_MASKED,
         1u64,
         2u64,
@@ -170,7 +176,7 @@ public machine test_body_cpu_foreign_preemption_and_msr_arch_guards()
     // Masked foreign call with ControlState ceiling sets opaque_control = true.
     let masked_foreign: [|cpu|::PhysicalInstrRow; 1] = [|cpu|::PhysicalInstrRow { row_kind: |cpu|::ROW_FOREIGN_CALL, direct_callee: 0u64, callable_target_start: 0u64, callable_target_count: 0u64, foreign_callback_count: 0u64, foreign_preemption: |cpu|::PREEMPTION_MASKED, foreign_ceiling_mask: |cpu|::STATE_CONTROL, alternative_family: |cpu|::FAM_ORDINARY, decoded_effects: |cpu|::empty_effects(), msr_state_mask: 0u64, msr_clobber_mask: 0u64 }];
     let ok_foreign: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
-        |cpu|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
         |cpu|::PREEMPTION_MASKED,
         1u64,
         2u64,
@@ -189,7 +195,7 @@ public machine test_body_cpu_foreign_preemption_and_msr_arch_guards()
     // MSR instruction on AArch64 refuses with CPU_STATUS_MSR_REQUIRES_X86_64.
     let msr_instr: [|cpu|::PhysicalInstrRow; 1] = [|cpu|::PhysicalInstrRow { row_kind: |cpu|::ROW_NORMAL, direct_callee: 0u64, callable_target_start: 0u64, callable_target_count: 0u64, foreign_callback_count: 0u64, foreign_preemption: |cpu|::PREEMPTION_UNMASKED, foreign_ceiling_mask: 0u64, alternative_family: |cpu|::FAM_MSR_READ, decoded_effects: |cpu|::empty_effects(), msr_state_mask: |cpu|::STATE_CONTROL, msr_clobber_mask: 0u64 }];
     let bad_msr: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
-        |cpu|::ARCH_AARCH64,
+        |tp|::ARCH_AARCH64,
         |cpu|::PREEMPTION_UNMASKED,
         1u64,
         2u64,
@@ -206,7 +212,7 @@ public machine test_body_cpu_foreign_preemption_and_msr_arch_guards()
 
     // Unknown arch, preemption, alternative_family, and row_kind fail closed with CPU_STATUS_INVALID_INPUT.
     let bad_arch: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
-        99u64,
+        99u8,
         |cpu|::PREEMPTION_UNMASKED,
         1u64,
         2u64,
@@ -222,7 +228,7 @@ public machine test_body_cpu_foreign_preemption_and_msr_arch_guards()
     assert_eq_u64(bad_arch.status, |cpu|::CPU_STATUS_INVALID_INPUT);
 
     let bad_pre: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
-        |cpu|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
         9u64,
         1u64,
         2u64,
@@ -239,7 +245,7 @@ public machine test_body_cpu_foreign_preemption_and_msr_arch_guards()
 
     let bad_fam_instr: [|cpu|::PhysicalInstrRow; 1] = [|cpu|::PhysicalInstrRow { row_kind: |cpu|::ROW_NORMAL, direct_callee: 0u64, callable_target_start: 0u64, callable_target_count: 0u64, foreign_callback_count: 0u64, foreign_preemption: |cpu|::PREEMPTION_UNMASKED, foreign_ceiling_mask: 0u64, alternative_family: 99u64, decoded_effects: |cpu|::empty_effects(), msr_state_mask: 0u64, msr_clobber_mask: 0u64 }];
     let bad_fam: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
-        |cpu|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
         |cpu|::PREEMPTION_UNMASKED,
         1u64,
         2u64,
@@ -256,7 +262,7 @@ public machine test_body_cpu_foreign_preemption_and_msr_arch_guards()
 
     let bad_row_instr: [|cpu|::PhysicalInstrRow; 1] = [|cpu|::PhysicalInstrRow { row_kind: 99u64, direct_callee: 0u64, callable_target_start: 0u64, callable_target_count: 0u64, foreign_callback_count: 0u64, foreign_preemption: |cpu|::PREEMPTION_UNMASKED, foreign_ceiling_mask: 0u64, alternative_family: |cpu|::FAM_ORDINARY, decoded_effects: |cpu|::empty_effects(), msr_state_mask: 0u64, msr_clobber_mask: 0u64 }];
     let bad_row: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
-        |cpu|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
         |cpu|::PREEMPTION_UNMASKED,
         1u64,
         2u64,
@@ -273,7 +279,7 @@ public machine test_body_cpu_foreign_preemption_and_msr_arch_guards()
 
     let bad_foreign_pre_instr: [|cpu|::PhysicalInstrRow; 1] = [|cpu|::PhysicalInstrRow { row_kind: |cpu|::ROW_FOREIGN_CALL, direct_callee: 0u64, callable_target_start: 0u64, callable_target_count: 0u64, foreign_callback_count: 0u64, foreign_preemption: 99u64, foreign_ceiling_mask: 0u64, alternative_family: |cpu|::FAM_ORDINARY, decoded_effects: |cpu|::empty_effects(), msr_state_mask: 0u64, msr_clobber_mask: 0u64 }];
     let bad_foreign_pre: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
-        |cpu|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
         |cpu|::PREEMPTION_UNMASKED,
         1u64,
         2u64,
@@ -293,7 +299,7 @@ public machine test_body_cpu_foreign_preemption_and_msr_arch_guards()
     let sparse_fns: [|cpu|::FunctionCpuRow; 1] = [|cpu|::FunctionCpuRow { machine_id: 1024u64, frame_floating_control: false, forbids_masked_op: false, frame_effects: |cpu|::empty_effects(), instr_start: 0u64, instr_count: 1u64 }];
     let sparse_self_call: [|cpu|::PhysicalInstrRow; 1] = [|cpu|::PhysicalInstrRow { row_kind: |cpu|::ROW_DIRECT_CALL, direct_callee: 1024u64, callable_target_start: 0u64, callable_target_count: 0u64, foreign_callback_count: 0u64, foreign_preemption: |cpu|::PREEMPTION_UNMASKED, foreign_ceiling_mask: 0u64, alternative_family: |cpu|::FAM_ORDINARY, decoded_effects: |cpu|::empty_effects(), msr_state_mask: 0u64, msr_clobber_mask: 0u64 }];
     let sparse_ok: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
-        |cpu|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
         |cpu|::PREEMPTION_UNMASKED,
         1u64,
         2u64,
@@ -309,13 +315,18 @@ public machine test_body_cpu_foreign_preemption_and_msr_arch_guards()
     assert_eq_u64(sparse_ok.status, |cpu|::CPU_STATUS_OK);
     assert_eq_u64(sparse_ok.visited_machines, 1u64);
 
+    check_call(|tp|::ARCH_ALPHA);
+    check_call(|tp|::ARCH_RISCV64);
+    check_call(|tp|::ARCH_WASM32);
+    check_call(|tp|::ARCH_WASM64);
+
     // Unsorted or duplicate machine_id rows in positions fail closed with CPU_STATUS_INVALID_INPUT.
     let unsorted_pos: [|cpu|::FunctionPosRow; 2] = [
         |cpu|::FunctionPosRow { machine_id: 2u64, roster_index: 0u64 },
         |cpu|::FunctionPosRow { machine_id: 1u64, roster_index: 0u64 }
     ];
     let bad_unsorted: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
-        |cpu|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
         |cpu|::PREEMPTION_UNMASKED,
         1u64,
         2u64,
@@ -335,7 +346,7 @@ public machine test_body_cpu_foreign_preemption_and_msr_arch_guards()
         |cpu|::FunctionPosRow { machine_id: 1u64, roster_index: 0u64 }
     ];
     let bad_dup: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
-        |cpu|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
         |cpu|::PREEMPTION_UNMASKED,
         1u64,
         2u64,
@@ -349,6 +360,86 @@ public machine test_body_cpu_foreign_preemption_and_msr_arch_guards()
         8u64
     );
     assert_eq_u64(bad_dup.status, |cpu|::CPU_STATUS_INVALID_INPUT);
+}
+
+machine check_call(
+    arch: u8
+)
+    crashes? Trap {
+    let positions: [|cpu|::FunctionPosRow; 1] = [|cpu|::FunctionPosRow { machine_id: 1, roster_index: 0 }];
+    let functions: [|cpu|::FunctionCpuRow; 1] = [|cpu|::FunctionCpuRow { machine_id: 1, instr_count: 1,.. }];
+    let call: [|cpu|::PhysicalInstrRow; 1] = [|cpu|::PhysicalInstrRow { row_kind: |cpu|::ROW_DIRECT_CALL, direct_callee: 1,.. }];
+    let empty: [u64; 0] = [];
+    mutable worklist: [u64; 1];
+    let res: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
+        arch,
+        |cpu|::PREEMPTION_UNMASKED,
+        1,
+        2,
+        1,
+        @empty[..],
+        @positions[..],
+        @functions[..],
+        @call[..],
+        @empty[..],
+        @mutable worklist[..],
+        2
+    );
+    assert_true(res.status == |cpu|::CPU_STATUS_OK && res.visited_machines == 1);
+    let effects: |cpu|::StateEffectsMask = res.state.effects;
+    assert_true(effects.reg_reads == 0 && effects.reg_writes == 0 && effects.state_reads == 0 && effects.state_writes == 0);
+}
+
+machine callable_context(
+    ordinals: [u32; 2]
+) -> |recipes|::CallableContext {
+    let plan: |plans|::CallPlanSummary = |plans|::CallPlanSummary {
+        policy: |conventions|::POLICY_SYSTEM_V_AMD64,
+        param_count: 2,
+        loc_count: 2,
+        stack_alignment: 16,
+        ..
+    };
+    let params: [|identity|::PlacementRef; 2] = [
+        |identity|::PlacementRef {
+            shape: |conventions|::shape_integer(8, 8),
+            locations: |identity|::SliceRange { start: 0, end: 1 }
+        },
+        |identity|::PlacementRef {
+            shape: |conventions|::shape_integer(8, 8),
+            locations: |identity|::SliceRange { start: 1, end: 2 }
+        }
+    ];
+    let locations: [|conventions|::ValueLocation; 2] = [
+        |conventions|::loc_register(|na|::reg_x86_gpr(7), 0, 8),
+        |conventions|::loc_register(|na|::reg_x86_gpr(6), 0, 8)
+    ];
+    let clobbers: [|na|::MachineRegister; 0] = [];
+    let callbacks: [|identity|::CallbackMatRef; 0] = [];
+    let fields: [u64; 0] = [];
+    let codec: |recipes|::EntryScalarCodecOpt = |recipes|::EntryScalarCodecOpt { present: true, codec: 0 };
+    let codecs: [|recipes|::EntryScalarCodecOpt; 2] = [codec, codec];
+    mutable seen: [bool8; 2];
+    mutable output: [|recipes|::NativeEntryParameter; 2];
+    |recipes|::plan_callable_entry(
+        plan,
+        @params[..],
+        @locations[..],
+        @clobbers[..],
+        @callbacks[..],
+        plan,
+        @params[..],
+        @locations[..],
+        @clobbers[..],
+        @callbacks[..],
+        @fields[..],
+        2,
+        0,
+        @ordinals[..],
+        @codecs[..],
+        @mutable seen[..],
+        @mutable output[..]
+    )
 }
 
 public machine test_callable_entry_transport_selection_and_domain_guards()
@@ -377,18 +468,15 @@ public machine test_callable_entry_transport_selection_and_domain_guards()
 
     // Identity transport with no handler produces uses_bridge = false.
     let id_req: |entry|::EntryTransportRequest = |entry|::EntryTransportRequest {
-        has_abi: true,
+        context: callable_context([0, 1]),
         machine_id: 1u64,
         inbound_hash: 888u64,
         inbound_preemption: |cpu|::PREEMPTION_UNMASKED,
-        inbound_param_count: 2u64,
-        is_identity_transport: true,
         has_installed_plan: false,
         installed_function_hash: 0u64,
         bridge_added_effects: bridge_eff
     };
     let id_res: |entry|::PlannedCallableEntryResult = |entry|::plan_entry_transport(
-        |cpu|::ARCH_X86_64,
         10u64,
         20u64,
         id_req,
@@ -407,7 +495,6 @@ public machine test_callable_entry_transport_selection_and_domain_guards()
 
     // Ordinary entry with an active installed handler domain refuses.
     let priv_as_ord: |entry|::PlannedCallableEntryResult = |entry|::plan_entry_transport(
-        |cpu|::ARCH_X86_64,
         10u64,
         20u64,
         id_req,
@@ -422,20 +509,35 @@ public machine test_callable_entry_transport_selection_and_domain_guards()
     );
     assert_eq_u64(priv_as_ord.status, |entry|::ENTRY_STATUS_PRIVILEGED_AS_ORDINARY);
 
+    mutable reordered: |entry|::EntryTransportRequest = id_req;
+    reordered.context = callable_context([1, 0]);
+    let adapted: |entry|::PlannedCallableEntryResult = |entry|::plan_entry_transport(
+        10,
+        20,
+        reordered,
+        no_handler,
+        @roots[..],
+        @positions[..],
+        @functions[..],
+        @instrs[..],
+        @targets[..],
+        @mutable worklist[..],
+        8
+    );
+    assert_true(adapted.status == |entry|::ENTRY_STATUS_OK && adapted.uses_bridge && !adapted.is_installed_interrupt);
+    assert_eq_u64(adapted.complete_effects.state_writes, |cpu|::STATE_FLAGS);
+
     // Installed interrupt entry matching handler domain succeeds with bridge effects composed.
     let inst_req: |entry|::EntryTransportRequest = |entry|::EntryTransportRequest {
-        has_abi: true,
+        context: callable_context([0, 1]),
         machine_id: 1u64,
         inbound_hash: 888u64,
         inbound_preemption: |cpu|::PREEMPTION_MASKED,
-        inbound_param_count: 2u64,
-        is_identity_transport: false,
         has_installed_plan: true,
         installed_function_hash: 777u64,
         bridge_added_effects: bridge_eff
     };
     let inst_res: |entry|::PlannedCallableEntryResult = |entry|::plan_entry_transport(
-        |cpu|::ARCH_X86_64,
         10u64,
         20u64,
         inst_req,
@@ -452,6 +554,23 @@ public machine test_callable_entry_transport_selection_and_domain_guards()
     assert_true(inst_res.uses_bridge);
     assert_true(inst_res.is_installed_interrupt);
     assert_eq_u64(inst_res.complete_effects.state_writes, |cpu|::STATE_FLAGS);
+
+    mutable changed: |entry|::InstalledHandlerDomain = handler;
+    changed.inbound_param_count = 1;
+    let mismatch: |entry|::PlannedCallableEntryResult = |entry|::plan_entry_transport(
+        10,
+        20,
+        inst_req,
+        changed,
+        @roots[..],
+        @positions[..],
+        @functions[..],
+        @instrs[..],
+        @targets[..],
+        @mutable worklist[..],
+        8
+    );
+    assert_eq_u64(mismatch.status, |entry|::ENTRY_STATUS_CHANGED_HANDLER_DOMAIN);
 }
 
 public machine test_fixed_worker_ordinals_and_callable_targets()
@@ -523,7 +642,7 @@ public machine test_fixed_worker_ordinals_and_callable_targets()
     let targets: [u64; 1] = [2u64];
     mutable worklist: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     let res: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
-        |cpu|::ARCH_AARCH64,
+        |tp|::ARCH_AARCH64,
         |cpu|::PREEMPTION_UNMASKED,
         1u64,
         2u64,
@@ -544,10 +663,10 @@ public machine test_fixed_worker_ordinals_and_callable_targets()
 public machine test_body_cpu_entrypoints_wiring()
     satisfies BodyCpuTests::run
     crashes? Trap {
-    let x64_call: |cpu|::StateEffectsMask = |cpu|::planned_call_effects(|cpu|::ARCH_X86_64);
-    let a64_call: |cpu|::StateEffectsMask = |cpu|::planned_call_effects(|cpu|::ARCH_AARCH64);
-    let rv64_call: |cpu|::StateEffectsMask = |cpu|::planned_call_effects(|cpu|::ARCH_RISCV64);
-    let alpha_call: |cpu|::StateEffectsMask = |cpu|::planned_call_effects(|cpu|::ARCH_ALPHA);
+    let x64_call: |cpu|::StateEffectsMask = |cpu|::planned_call_effects(|tp|::ARCH_X86_64);
+    let a64_call: |cpu|::StateEffectsMask = |cpu|::planned_call_effects(|tp|::ARCH_AARCH64);
+    let rv64_call: |cpu|::StateEffectsMask = |cpu|::planned_call_effects(|tp|::ARCH_RISCV64);
+    let alpha_call: |cpu|::StateEffectsMask = |cpu|::planned_call_effects(|tp|::ARCH_ALPHA);
     assert_true(rv64_call.reg_reads == 0u64 && rv64_call.reg_writes == 0u64 && rv64_call.state_reads == 0u64 && rv64_call.state_writes == 0u64);
     assert_true(alpha_call.reg_reads == 0u64 && alpha_call.reg_writes == 0u64 && alpha_call.state_reads == 0u64 && alpha_call.state_writes == 0u64);
     let merged: |cpu|::StateEffectsMask = |cpu|::compose_effects(x64_call, a64_call);
@@ -564,18 +683,15 @@ public machine test_body_cpu_entrypoints_wiring()
     let targets: [u64; 0] = [];
     mutable worklist: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     let ok_req: |entry|::EntryTransportRequest = |entry|::EntryTransportRequest {
-        has_abi: true,
+        context: callable_context([0, 1]),
         machine_id: 1u64,
         inbound_hash: 888u64,
         inbound_preemption: |cpu|::PREEMPTION_UNMASKED,
-        inbound_param_count: 2u64,
-        is_identity_transport: true,
         has_installed_plan: false,
         installed_function_hash: 0u64,
         bridge_added_effects: |cpu|::empty_effects()
     };
     let ok_res: |entry|::PlannedCallableEntryResult = |entry|::plan_entry_transport(
-        |cpu|::ARCH_X86_64,
         10u64,
         20u64,
         ok_req,
@@ -588,20 +704,10 @@ public machine test_body_cpu_entrypoints_wiring()
         @mutable worklist[..],
         8u64
     );
-    assert_eq_u64(ok_res.status, |cpu|::CPU_STATUS_OK);
-    let bad_req: |entry|::EntryTransportRequest = |entry|::EntryTransportRequest {
-        has_abi: false,
-        machine_id: 1u64,
-        inbound_hash: 888u64,
-        inbound_preemption: |cpu|::PREEMPTION_UNMASKED,
-        inbound_param_count: 2u64,
-        is_identity_transport: true,
-        has_installed_plan: false,
-        installed_function_hash: 0u64,
-        bridge_added_effects: |cpu|::empty_effects()
-    };
+    assert_eq_u64(ok_res.status, |entry|::ENTRY_STATUS_OK);
+    mutable bad_req: |entry|::EntryTransportRequest = ok_req;
+    bad_req.context = callable_context([0, 0]);
     let bad_res: |entry|::PlannedCallableEntryResult = |entry|::plan_entry_transport(
-        |cpu|::ARCH_X86_64,
         10u64,
         20u64,
         bad_req,
@@ -614,5 +720,21 @@ public machine test_body_cpu_entrypoints_wiring()
         @mutable worklist[..],
         8u64
     );
-    assert_true(bad_res.status != |cpu|::CPU_STATUS_OK);
+    assert_eq_u64(bad_res.status, |entry|::ENTRY_STATUS_INVALID_ABI);
+    bad_req.context = ok_req.context;
+    bad_req.context.inbound.policy = |conventions|::POLICY_AAPCS64;
+    let mixed: |entry|::PlannedCallableEntryResult = |entry|::plan_entry_transport(
+        10,
+        20,
+        bad_req,
+        no_handler,
+        @roots[..],
+        @positions[..],
+        @functions[..],
+        @instrs[..],
+        @targets[..],
+        @mutable worklist[..],
+        8
+    );
+    assert_eq_u64(mixed.status, |entry|::ENTRY_STATUS_INVALID_ABI);
 }

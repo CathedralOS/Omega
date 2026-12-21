@@ -1,8 +1,13 @@
+use {omega}/build/dependency.omg;
 use body_cpu_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "entry_planning_body_cpu" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/bound-framed-machine/physical-recipes" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../targets/calling-conventions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation" }));
     _ = builder.tests.group::<|test|::BodyCpuTests::run, |test|::run_body_cpu_test>();
 }

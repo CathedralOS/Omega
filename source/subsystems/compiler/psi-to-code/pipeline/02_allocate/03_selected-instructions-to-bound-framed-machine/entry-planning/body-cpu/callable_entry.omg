@@ -2,9 +2,11 @@
 // 1:1 port of source-rust/.../entry-planning/src/callable_entry.rs.
 
 use body_cpu.omg as cpu;
+use {physical_recipes}/bridges_and_entry.omg as recipes;
+use {backend_calling_conventions}/vocabulary.omg as conventions;
 
 public const ENTRY_STATUS_OK: u64 = 0u64;
-public const ENTRY_STATUS_MISSING_ABI: u64 = 1u64;
+public const ENTRY_STATUS_INVALID_ABI: u64 = 1u64;
 public const ENTRY_STATUS_CPU_PLAN_FAILED: u64 = 2u64;
 public const ENTRY_STATUS_MISSING_HANDLER_DOMAIN: u64 = 3u64;
 public const ENTRY_STATUS_CHANGED_HANDLER_DOMAIN: u64 = 4u64;
@@ -19,12 +21,10 @@ public data InstalledHandlerDomain [copy] {
 }
 
 public data EntryTransportRequest [copy] {
-    has_abi: bool8;
+    context: |recipes|::CallableContext;
     machine_id: u64;
     inbound_hash: u64;
     inbound_preemption: u64;
-    inbound_param_count: u64;
-    is_identity_transport: bool8;
     has_installed_plan: bool8;
     installed_function_hash: u64;
     bridge_added_effects: |cpu|::StateEffectsMask;
@@ -71,7 +71,6 @@ machine fail_entry(
 // Plans callable, private, or installed-interrupt entry transport from the closed
 // physical body CPU footprint and installed handler execution domain.
 public machine plan_entry_transport(
-    arch: u64,
     physical_hash: u64,
     frame_plan_hash: u64,
     request: EntryTransportRequest,
@@ -84,9 +83,10 @@ public machine plan_entry_transport(
     worklist: @mutable [u64],
     step_budget: u64
 ) -> PlannedCallableEntryResult {
-    match request.has_abi {
-        false -> fail_entry(ENTRY_STATUS_MISSING_ABI, |cpu|::CPU_STATUS_OK),
-        true -> {
+    let arch: u8 = |conventions|::policy_architecture(request.context.internal.policy);
+    transition !|recipes|::valid_context(request.context) || arch != |conventions|::policy_architecture(request.context.inbound.policy) {
+        true -> fail_entry(ENTRY_STATUS_INVALID_ABI, |cpu|::CPU_STATUS_OK),
+        false -> {
             let cpu_res: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
                 arch,
                 request.inbound_preemption,
@@ -101,56 +101,23 @@ public machine plan_entry_transport(
                 worklist,
                 step_budget
             );
-            match cpu_res.status == |cpu|::CPU_STATUS_OK {
-                false -> fail_entry(ENTRY_STATUS_CPU_PLAN_FAILED, cpu_res.status),
-                true -> {
-                    match request.has_installed_plan {
-                        true -> {
-                            match handler.present {
-                                false -> fail_entry(ENTRY_STATUS_MISSING_HANDLER_DOMAIN, |cpu|::CPU_STATUS_OK),
-                                true -> {
-                                    match handler.function_hash == request.installed_function_hash && handler.inbound_hash == request.inbound_hash
-                                            && handler.inbound_param_count == request.inbound_param_count {
-                                        false -> fail_entry(ENTRY_STATUS_CHANGED_HANDLER_DOMAIN, |cpu|::CPU_STATUS_OK),
-                                        true ->
-                                            PlannedCallableEntryResult {
-                                                status: ENTRY_STATUS_OK,
-                                                cpu_status: |cpu|::CPU_STATUS_OK,
-                                                uses_bridge: true,
-                                                is_installed_interrupt: true,
-                                                cpu_state: cpu_res.state,
-                                                complete_effects: |cpu|::compose_effects(cpu_res.state.effects, request.bridge_added_effects)
-                                            }
-                                    }
-                                }
-                            }
-                        },
-                        false -> {
-                            match handler.present {
-                                true -> fail_entry(ENTRY_STATUS_PRIVILEGED_AS_ORDINARY, |cpu|::CPU_STATUS_OK),
-                                false -> {
-                                    match request.is_identity_transport {
-                                        true ->
-                                            PlannedCallableEntryResult {
-                                                status: ENTRY_STATUS_OK,
-                                                cpu_status: |cpu|::CPU_STATUS_OK,
-                                                uses_bridge: false,
-                                                is_installed_interrupt: false,
-                                                cpu_state: cpu_res.state,
-                                                complete_effects: cpu_res.state.effects
-                                            },
-                                        false ->
-                                            PlannedCallableEntryResult {
-                                                status: ENTRY_STATUS_OK,
-                                                cpu_status: |cpu|::CPU_STATUS_OK,
-                                                uses_bridge: true,
-                                                is_installed_interrupt: false,
-                                                cpu_state: cpu_res.state,
-                                                complete_effects: |cpu|::compose_effects(cpu_res.state.effects, request.bridge_added_effects)
-                                            }
-                                    }
-                                }
-                            }
+            transition {
+                cpu_res.status != |cpu|::CPU_STATUS_OK -> fail_entry(ENTRY_STATUS_CPU_PLAN_FAILED, cpu_res.status),
+                request.has_installed_plan && !handler.present -> fail_entry(ENTRY_STATUS_MISSING_HANDLER_DOMAIN, |cpu|::CPU_STATUS_OK),
+                !request.has_installed_plan && handler.present -> fail_entry(ENTRY_STATUS_PRIVILEGED_AS_ORDINARY, |cpu|::CPU_STATUS_OK),
+                handler.present && (handler.function_hash != request.installed_function_hash || handler.inbound_hash != request.inbound_hash || handler.inbound_param_count != request.context.inbound.param_count) ->
+                    fail_entry(ENTRY_STATUS_CHANGED_HANDLER_DOMAIN, |cpu|::CPU_STATUS_OK),
+                _ -> {
+                    let bridge: bool8 = request.has_installed_plan || !request.context.is_identity_transport;
+                    PlannedCallableEntryResult {
+                        status: ENTRY_STATUS_OK,
+                        cpu_status: |cpu|::CPU_STATUS_OK,
+                        uses_bridge: bridge,
+                        is_installed_interrupt: request.has_installed_plan,
+                        cpu_state: cpu_res.state,
+                        complete_effects: match bridge {
+                            true -> |cpu|::compose_effects(cpu_res.state.effects, request.bridge_added_effects),
+                            false -> cpu_res.state.effects
                         }
                     }
                 }
