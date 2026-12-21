@@ -1,0 +1,11 @@
+machine walk(link: u64, limit: u64) -> u8
+    terminates by limit {
+    transition {
+        link == 0 || link > limit || link > 32 -> 42u8,
+        _ -> walk(link - 1, link - 0)
+    }
+}
+
+public machine main() -> u8 {
+    walk(6, 7)
+}

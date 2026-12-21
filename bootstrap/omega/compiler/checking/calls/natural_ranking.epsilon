@@ -6046,6 +6046,21 @@ machine OmegaScalarCompiler::base_rank_change(
             OmegaCheckedValueKind::ExactSubtraction -> chained_sub(self.parser.binary_expressions[self.value_payloads[left_src]], current, outer_strict)
             OmegaCheckedValueKind::ExactWordArithmetic -> chained_word_sub(self.parser.binary_expressions[self.parser.expressions[left_src].payload0], current, outer_strict)
             OmegaCheckedValueKind::WordOperation -> word_shrink(self.parser.binary_expressions[self.parser.expressions[left_src].payload0], current)
+            OmegaCheckedValueKind::Place -> bounded_difference(left_src, current, outer_strict)
+            _ -> OmegaRankChange::Unknown
+        }
+    }
+    // Exact subtraction has already excluded underflow. If the value
+    // read on the left is at most the preserved entry rank, subtracting
+    // a positive step makes the next rank strictly smaller.
+    machine bounded_difference(left: i32, current: i32, positive: i32) {
+        transition (positive == 1) && (self.place_indirect[left] == 0) &&
+            (omega_unsigned_width(self.place_types[left]) > 0) &&
+            (self.place_types[left] == self.parameter_types[current]) &&
+            (self.immutable_integer_place(caller, left) == 1) &&
+            (self.parameter_order(source, caller, before, self.place_roots[left], self.place_offsets[left],
+                current, 0, guard, truth, 0) == 1) {
+            true -> OmegaRankChange::Strict
             _ -> OmegaRankChange::Unknown
         }
     }
