@@ -11,6 +11,8 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+
 public data Registration [copy] {
     engines: |group_engines|::Settings;
     selecting_machine: |syntax|::SyntaxSourceSpan;
@@ -19,7 +21,17 @@ public data Registration [copy] {
     private_filesystem: bool8;
 }
 
+// Child Builds advance the command's activation counter. Preserve the
+// returned parent's identity only for the graph closed for these groups.
+public data CheckedPackage [copy] {
+    issuer: u64;
+    last_child: u64;
+    dependencies: u64;
+    root: |provenance|::PackageKeyIdentity;
+}
+
 public data Executed {
+    package: CheckedPackage;
     owner: |tickets|::Owner;
     names: |symbols|::NamePool;
     rows: [Registration; 512];
@@ -32,6 +44,7 @@ public machine clear(
     output: @mutable Executed
 ) {
     output.owner = |tickets|::Owner { .. };
+    output.package = CheckedPackage { .. };
     output.count = 0;
     output.tags.count = 0;
     output.tags.used = 0;

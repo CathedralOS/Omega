@@ -18,16 +18,37 @@ public data Role [copy] {
     case Fixture;
 }
 
+// A Product with dependencies needs the exact package retained after
+// closing its graph. Neither another activation nor another root can
+// reuse an earlier Build's registrations.
+public machine owns_imports(
+    session: @|installed|::Session,
+    file: @|custody|::SourceFile
+) -> bool8 {
+    let package: |returned|::CheckedPackage = session.groups.package;
+    let count: u64 = session.host.registrations.count;
+    transition {
+        package.dependencies != count -> false,
+        count == 0 -> package.issuer == 0,
+        _ ->
+            package.issuer != 0 && package.issuer == session.host.registrations.owner.activation_id && package.issuer == session.groups.owner.invocation
+                && package.last_child >= package.issuer && package.last_child == session.last_activation && file.has_package_identity && |provenance|::package_key_is_valid(package.root)
+                && |provenance|::package_key_eq(package.root, file.package_identity)
+    }
+}
+
 // An index counts executed registrations, not the published sites. A
 // retained registration cannot be used after the next activation starts.
 machine current(
     session: @|installed|::Session,
+    file: @|custody|::SourceFile,
     index: u64
 ) -> bool8 {
     let count: u64 = session.groups.count;
-    let activation: u64 = session.last_activation;
+    let activation: u64 = session.groups.owner.invocation;
     transition {
-        activation == 0 || activation != session.host.registrations.owner.activation_id || activation != session.groups.owner.invocation -> false,
+        activation == 0 || activation != session.host.registrations.owner.activation_id || (activation != session.last_activation && (session.host.registrations.count == 0 || !owns_imports(session, file))) ->
+            false,
         index >= count || count > session.groups.rows.length || count > session.host.roots.groups.length -> false,
         count != session.host.roots.group_count || !|tickets|::returned_to(@session.host.roots, session.groups.owner) -> false,
         _ -> {
@@ -120,7 +141,7 @@ machine append(
     let start: u64 = file.source.start;
     let size: u64 = file.source.len;
     transition {
-        !current(session, index) || index >= session.groups.rows.length -> false,
+        !current(session, file, index) || index >= session.groups.rows.length -> false,
         file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || file.resolution_stratum != |custody|::STRATUM_BASE ->
             false,
         start > pool.length || size > pool.length - start -> false,

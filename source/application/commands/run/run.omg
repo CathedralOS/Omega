@@ -937,23 +937,28 @@ machine run_build_with_slabs(
             );
             transition tests {
                 true -> {
+                    let build: |project|::RegisteredBuild = |project|::RegisteredBuild {
+                        command: |project|::SourceCommand::Run,
+                        display_path: display_path,
+                        logical_path: logical_path,
+                        prefix: prefix,
+                        root: root,
+                        target: target,
+                        work_budget: budget,
+                        request: request,
+                        outcome: outcome
+                    };
                     let test_outcome: |project|::TestGroupOutcome = blocks? |project|::run_registered_test_groups(
-                        |project|::SourceCommand::Run,
-                        display_path,
-                        outcome,
+                        build,
                         @scratch.build_inputs,
                         frontend_workspace,
+                        inventory,
                         @mutable scratch.execution.runtime,
                         @mutable scratch.publication_workspace,
                         @mutable scratch.execution.artifact_bytes[..],
-                        inventory,
-                        prefix,
-                        root,
-                        target,
-                        budget,
-                        scratch.child.library_count != 0,
-                        @mutable scratch.child.query.inputs,
-                        @mutable slabs.query,
+                        @mutable scratch.children,
+                        @mutable scratch.child,
+                        slabs,
                         @mutable scratch.bound
                     );
                     transition test_outcome in |project|::TestGroupOutcome::Failed {

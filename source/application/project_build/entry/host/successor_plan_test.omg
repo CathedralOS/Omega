@@ -1,3 +1,5 @@
+use product/local_product.omg as product_plan;
+use {backend_target}/target_profile.omg as targets;
 use host/dependency_ceilings.omg as ceilings;
 use host/package_closure.omg as closure;
 use host/dependency_scope.omg as descent;
@@ -247,6 +249,136 @@ public machine test_external_member_uses_the_checked_name_instead_of_the_alias(
     check(buffers.packages.ceilings.count == 0 && buffers.packages.ceilings.used == 0 && buffers.packages.ceilings.bound == 0);
     check(buffers.packages.extent == 0 && |closure|::location(@buffers.packages, parent).text.length == 0);
     check(|closure|::validate(@mutable buffers.packages, |graph|::DECL_APPLICATION) in |closure|::Status::Invalid);
+}
+
+machine registered_package(
+    buffers: @mutable |staged|::Buffers,
+    planning: @mutable |product_plan|::Planning
+)
+    crashes? Trap {
+    issue(@mutable buffers.host);
+    |closure|::reset(@mutable buffers.packages);
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
+    |tickets|::begin(@mutable buffers.host.roots, owner, |tickets|::Receiver { root: 3, record_type: 8 });
+    buffers.host.roots.issued = 1;
+    buffers.host.roots.consumed = 1;
+    buffers.host.roots.group_sites = 1;
+    buffers.host.roots.group_count = 1;
+    check(|tickets|::finish(@mutable buffers.host.roots, owner, true) in |tickets|::Completion::Returned);
+    check(|codec|::patch_bytes(@mutable buffers.host.text[..], 0, "../system"));
+    buffers.host.used = 9;
+    buffers.host.dependencies[0].source = |requests|::Source::Path;
+    buffers.host.dependencies[0].locator.length = 9;
+    let child: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        root_id: 2,
+        receiver_type: 9,
+        tests_disabled: false,
+        proof: |receiver|::ProofLimit::Absent,
+        destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 6 }
+    };
+    check(|children|::retain_external(
+        @buffers.host,
+        0,
+        buffers.host.issued[0].marker,
+        buffers.host.dependencies[0].alias,
+        "/project",
+        "/system",
+        child,
+        0,
+        "timing",
+        @mutable buffers.work
+    ) in |children|::Result::Retained);
+    let returned: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        root_id: 3,
+        receiver_type: 8,
+        tests_disabled: false,
+        proof: |receiver|::ProofLimit::Absent,
+        destination: |product|::Destination::Named { variant: |project|::PRODUCT_VARIANT_PACKAGE, length: 5 }
+    };
+    mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+    request.run_tests = true;
+    request.base_directory_depth = 1;
+    let status: |product_plan|::PlanResult = |product_plan|::plan_test_package(
+        |planner|::EntryDeclarations { free_build_machine_count: 1, .. },
+        "build.omg",
+        request,
+        |targets|::PROFILE_LINUX_X64,
+        returned,
+        "suite",
+        @buffers.host,
+        @mutable buffers.work,
+        planning
+    );
+    check(status in |product_plan|::PlanResult::NeedsPackages);
+}
+
+public machine test_registered_package_closes_only_the_checked_local_plan(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap {
+    mutable planning: |product_plan|::Planning;
+    registered_package(buffers, @mutable planning);
+    check(|closure|::finish_test_package(@mutable buffers.packages, "/project", @buffers.host, @buffers.work, @mutable planning.validated) in |closure|::Status::Closed);
+    check(|closure|::readable(@buffers.packages) && buffers.packages.count == 2 && buffers.packages.length == 1);
+    let root: [u8; 32] = |identity|::package_key_identity_local_project("suite", "/project");
+    check(|views|::view_bytes_equal(@planning.validated.root_package_digest.bytes[..], |views|::FieldSpan { offset: 0, length: 32 }, @root[..]));
+    check(|views|::view_bytes_equal(@buffers.packages.aliases[..], |views|::FieldSpan { offset: 0, length: buffers.packages.used }, "timing"));
+    planning.validated.product_kind = |planner|::PRODUCT_KIND_APPLICATION;
+    refuse_test_package(buffers, @mutable planning.validated);
+    planning.validated.product_kind = |planner|::PRODUCT_KIND_PACKAGE;
+    planning.validated.dependency_count = 2;
+    refuse_test_package(buffers, @mutable planning.validated);
+    planning.validated.dependency_count = 1;
+    buffers.host.registrations.owner.activation_id = 8;
+    refuse_test_package(buffers, @mutable planning.validated);
+}
+
+machine refuse_test_package(
+    buffers: @mutable |staged|::Buffers,
+    plan: @mutable |planner|::ValidatedBuildPlan
+)
+    crashes? Trap {
+    check(|closure|::finish_test_package(@mutable buffers.packages, "/project", @buffers.host, @buffers.work, plan) in |closure|::Status::Invalid);
+    check(!|closure|::readable(@buffers.packages));
+    |closure|::reset(@mutable buffers.packages);
+}
+
+public machine test_registered_package_refuses_authority_from_any_issuer(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap {
+    mutable planning: |product_plan|::Planning;
+    registered_package(buffers, @mutable planning);
+    buffers.host.roots.issued = 2;
+    buffers.host.roots.consumed = 2;
+    buffers.host.roots.provider_count = 1;
+    refuse_test_package(buffers, @mutable planning.validated);
+    buffers.host.roots.provider_count = 0;
+    buffers.host.roots.native_count = 1;
+    refuse_test_package(buffers, @mutable planning.validated);
+    buffers.host.roots.native_count = 0;
+    buffers.host.roots.descriptions = 1;
+    buffers.host.roots.service_count = 1;
+    refuse_test_package(buffers, @mutable planning.validated);
+    buffers.host.roots.descriptions = 0;
+    buffers.host.roots.service_count = 0;
+    // A bundled child may validly enable unsafe atoms. Its parent returns
+    // only the group ticket and cannot erase this earlier request.
+    buffers.host.roots.unsafe_enables = 1;
+    buffers.host.roots.enabled_unsafe_atoms.bits = 1;
+    |closure|::retain_child_requests(@mutable buffers.packages, @buffers.host, true);
+    check(!buffers.packages.requires_admission);
+    buffers.host.roots.unsafe_enables = 0;
+    buffers.host.roots.enabled_unsafe_atoms.bits = 0;
+    buffers.host.roots.issued = 1;
+    buffers.host.roots.consumed = 1;
+    refuse_test_package(buffers, @mutable planning.validated);
+    buffers.packages.ceilings.count = 1;
+    buffers.packages.ceilings.bound = 1;
+    refuse_test_package(buffers, @mutable planning.validated);
+    check(|closure|::finish_test_package(@mutable buffers.packages, "/project", @buffers.host, @buffers.work, @mutable planning.validated) in |closure|::Status::Closed);
 }
 
 public machine test_nested_admission_requests_survive_the_return_to_an_ordinary_issuer(
