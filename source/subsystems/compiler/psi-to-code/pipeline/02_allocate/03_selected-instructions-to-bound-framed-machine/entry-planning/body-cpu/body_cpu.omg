@@ -8,12 +8,7 @@
 // 1:1 port of source-rust/.../entry-planning/src/body_cpu.rs with stack-inline
 // 256-bit machine visited bitset and caller-owned flat worklist/instruction tables.
 
-public const ARCH_X86_64: u64 = 0u64;
-public const ARCH_AARCH64: u64 = 1u64;
-public const ARCH_WASM32: u64 = 2u64;
-public const ARCH_WASM64: u64 = 3u64;
-public const ARCH_ALPHA: u64 = 4u64;
-public const ARCH_RISCV64: u64 = 5u64;
+use {backend_target}/target_profile.omg as tp;
 
 public const PREEMPTION_UNMASKED: u64 = 0u64;
 public const PREEMPTION_MASKED: u64 = 1u64;
@@ -193,16 +188,17 @@ public machine empty_instr_row(
 }
 
 public machine planned_call_effects(
-    arch: u64
+    arch: u8
 ) -> StateEffectsMask {
-    match arch {
-        0u64 -> StateEffectsMask {
+    transition {
+        arch == |tp|::ARCH_X86_64 ->
+            StateEffectsMask {
                 reg_reads: REG_X86_RSP,
                 reg_writes: REG_X86_RSP,
                 state_reads: STATE_SP,
                 state_writes: STATE_SP | STATE_IP
             },
-        1u64 -> StateEffectsMask {
+        arch == |tp|::ARCH_AARCH64 -> StateEffectsMask {
                 reg_reads: 0u64,
                 reg_writes: REG_AARCH64_X30,
                 state_reads: 0u64,
@@ -363,7 +359,7 @@ data FamilyEffectResult [copy] {
 }
 
 machine apply_alternative_family_footprint(
-    arch: u64,
+    arch: u8,
     family: u64,
     msr_state_mask: u64,
     msr_clobber_mask: u64,
@@ -406,7 +402,7 @@ machine apply_alternative_family_footprint(
                 footprint: add_state_footprint(footprint, STATE_CONTROL, STATE_CONTROL)
             },
         8u64 -> {
-            match arch == ARCH_X86_64 {
+            match arch == |tp|::ARCH_X86_64 {
                 false -> FamilyEffectResult { status: CPU_STATUS_MSR_REQUIRES_X86_64, footprint: footprint },
                 true -> FamilyEffectResult {
                         status: CPU_STATUS_OK,
@@ -415,7 +411,7 @@ machine apply_alternative_family_footprint(
             }
         },
         9u64 -> {
-            match arch == ARCH_X86_64 {
+            match arch == |tp|::ARCH_X86_64 {
                 false -> FamilyEffectResult { status: CPU_STATUS_MSR_REQUIRES_X86_64, footprint: footprint },
                 true -> FamilyEffectResult {
                         status: CPU_STATUS_OK,
@@ -436,7 +432,7 @@ data ScanInstrsResult [copy] {
 }
 
 machine scan_function_instrs_step(
-    arch: u64,
+    arch: u8,
     preemption: u64,
     call_effects: StateEffectsMask,
     instrs: @[PhysicalInstrRow],
@@ -690,7 +686,7 @@ machine scan_function_instrs_step(
 }
 
 machine plan_worklist_step(
-    arch: u64,
+    arch: u8,
     preemption: u64,
     physical_hash: u64,
     frame_plan_hash: u64,
@@ -905,7 +901,7 @@ machine positions_strictly_sorted_loop(
 // Plans the closed CPU-state footprint across all reachable machines from entry
 // and callable invocation roots using sorted position lookup and stack-inline bitset.
 public machine plan_body_cpu(
-    arch: u64,
+    arch: u8,
     preemption: u64,
     physical_hash: u64,
     frame_plan_hash: u64,
@@ -918,7 +914,7 @@ public machine plan_body_cpu(
     worklist: @mutable [u64],
     step_budget: u64
 ) -> PlanBodyCpuResult {
-    match arch <= ARCH_WASM64 && preemption <= PREEMPTION_MASKED && positions_strictly_sorted_loop(positions, 0u64) {
+    match arch <= |tp|::ARCH_RISCV64 && preemption <= PREEMPTION_MASKED && positions_strictly_sorted_loop(positions, 0u64) {
         false -> PlanBodyCpuResult {
                 status: CPU_STATUS_INVALID_INPUT,
                 state: empty_planned_state(),
