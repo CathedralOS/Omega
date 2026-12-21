@@ -1,0 +1,25 @@
+use {omega}/language/core/memory/omega_layout.omg;
+use {omega}/language/core/memory/layout.omg;
+data Header [copy] { value: u16; }
+data Record [copy] { #2 first: u8; #3 second: u64; #1 last: Header; }
+machine explicit(value: |omega_layout|::OmegaLayout<Record>) -> |layout|::LayoutStorage<Record, |omega_layout|::OmegaPolicy<Record>> { value }
+machine main() crashes? Trap {
+    let ordinary: Record = Record { first: 17u8, second: 42u64, last: Header { value: 9u16 } };
+    let named: @|omega_layout|::OmegaLayout<Record> = @ordinary as @|omega_layout|::OmegaLayout<Record>;
+    mutable record: |omega_layout|::OmegaLayout<Record>;
+    record.first = 3u8;
+    record.second = 99u64;
+    record.last = Header { value: 21u16 };
+    let same: |omega_layout|::OmegaLayout<Record> = explicit(record);
+    let mapped: @Record = @same as @Record;
+    transition named.first == 17u8 && named.second == 42u64 && named.last.value == 9u16
+        && mapped.first == 3u8 && mapped.second == 99u64 && mapped.last.value == 21u16
+        && size_of::<Record>() == 24u64 && align_of::<Record>() == 8u64
+        && size_of::<|omega_layout|::OmegaLayout<Record>>() == size_of::<Record>()
+        && align_of::<|omega_layout|::OmegaLayout<Record>>() == align_of::<Record>() {
+        true -> done(),
+        _ -> bad()
+    }
+    machine done() {}
+    machine bad() crashes? Trap { crash Trap; }
+}
