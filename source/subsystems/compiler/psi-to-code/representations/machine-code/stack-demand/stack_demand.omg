@@ -35,13 +35,38 @@ public data DfsFrame [copy] {
     peak_callee: u64;
 }
 
+public data StackEntry [copy] {
+    case Primary(primary: u64);
+    case Cohort(primary: u64, member: u64);
+}
+
+public machine entry_machine(
+    root: StackEntry
+) -> u64
+    reaches none {
+    match root {
+        StackEntry::Primary { primary } -> primary,
+        StackEntry::Cohort { primary, member } -> member
+    }
+}
+
+public machine is_primary(
+    root: StackEntry
+) -> bool8
+    reaches none {
+    match root {
+        StackEntry::Primary { primary } -> true,
+        StackEntry::Cohort { primary, member } -> false
+    }
+}
+
 public data StackDemandResult [copy] {
     status: u8;
     error_machine: u64;
     error_target: u64;
     error_owner: u64;
     target_id: u32;
-    entry: u64;
+    root: StackEntry;
     known_stack_bytes: u64;
     stack_alignment: u32;
     has_hosted_bindings: bool8;
@@ -101,14 +126,14 @@ public machine stack_demand_has_finite_ceiling(
     d: StackDemandResult
 ) -> bool8
     reaches none {
-    !stack_demand_requires_host_stack(d)
+    d.status == ERR_OK && !stack_demand_requires_host_stack(d)
 }
 
 public machine stack_demand_has_same_stack_supply(
     d: StackDemandResult
 ) -> bool8
     reaches none {
-    !d.has_compiler_imports && !d.has_hosted_instruction
+    d.status == ERR_OK && !d.has_compiler_imports && !d.has_hosted_instruction
 }
 
 public data EntryCostResult [copy] {
@@ -122,7 +147,7 @@ public machine stack_demand_with_entry_cost(
     alignment: u32
 ) -> EntryCostResult
     reaches none {
-    transition bytes <= U64_MAX - d.known_stack_bytes {
+    transition d.status == ERR_OK && bytes <= U64_MAX - d.known_stack_bytes {
         false -> EntryCostResult { ok: false, demand: d },
         true -> {
             let next_align: u32 = match alignment > d.stack_alignment {
@@ -137,7 +162,7 @@ public machine stack_demand_with_entry_cost(
                     error_target: d.error_target,
                     error_owner: d.error_owner,
                     target_id: d.target_id,
-                    entry: d.entry,
+                    root: d.root,
                     known_stack_bytes: d.known_stack_bytes + bytes,
                     stack_alignment: next_align,
                     has_hosted_bindings: d.has_hosted_bindings,
@@ -157,7 +182,7 @@ machine make_error(
     target_machine: u64,
     owner: u64,
     target_id: u32,
-    entry: u64
+    requested: StackEntry
 ) -> StackDemandResult
     reaches none {
     StackDemandResult {
@@ -166,7 +191,7 @@ machine make_error(
         error_target: target_machine,
         error_owner: owner,
         target_id: target_id,
-        entry: entry,
+        root: requested,
         known_stack_bytes: 0u64,
         stack_alignment: 16u32,
         has_hosted_bindings: false,
@@ -175,11 +200,6 @@ machine make_error(
         contributing_count: 0u64,
         peak_path_len: 0u64
     }
-}
-
-public data StackEntry [copy] {
-    case Primary(primary: u64);
-    case Cohort(primary: u64, member: u64);
 }
 
 // Functions and private demands are indexed by strictly increasing identity.
@@ -203,24 +223,21 @@ public machine derive_physical_stack_demand(
         StackEntry::Primary { primary } -> primary,
         StackEntry::Cohort { primary, member } -> primary
     };
-    let entry: u64 = match requested {
-        StackEntry::Primary { primary } -> primary,
-        StackEntry::Cohort { primary, member } -> member
-    };
+    let entry: u64 = entry_machine(requested);
     let n: u64 = functions.length;
     transition {
-        expected != program_entry -> make_error(ERR_DIFFERENT_ENTRY, program_entry, expected, 0u64, program_target, entry),
+        expected != program_entry -> make_error(ERR_DIFFERENT_ENTRY, program_entry, expected, 0u64, program_target, requested),
         nodes.length < n || stack.length < n || peak_path_out.length < n || contributing_out.length < n ->
-            make_error(ERR_BUFFER_TOO_SMALL, entry, 0u64, 0u64, program_target, entry),
-        !ordered_privates(private_demands, 0u64) -> make_error(ERR_INVALID_PRIVATE_IDENTITY, entry, 0u64, 0u64, program_target, entry),
+            make_error(ERR_BUFFER_TOO_SMALL, entry, 0u64, 0u64, program_target, requested),
+        !ordered_privates(private_demands, 0u64) -> make_error(ERR_INVALID_PRIVATE_IDENTITY, entry, 0u64, 0u64, program_target, requested),
         _ -> {
             let graph: GraphShape = inspect_graph(functions, internal_calls.length, foreign_calls.length, 0u64, 0u64);
             transition graph.status != ERR_OK {
-                true -> make_error(graph.status, graph.machine_id, 0u64, 0u64, program_target, entry),
+                true -> make_error(graph.status, graph.machine_id, 0u64, 0u64, program_target, requested),
                 _ -> {
                     let root: u64 = find_function_index(functions, entry);
                     transition root < n {
-                        false -> make_error(ERR_ENTRY_MISSING, entry, 0u64, 0u64, program_target, entry),
+                        false -> make_error(ERR_ENTRY_MISSING, entry, 0u64, 0u64, program_target, requested),
                         true -> {
                             init_nodes(nodes, n, 0u64);
                             let root_fn: |ps|::PhysicalStackFunction = functions[root];
@@ -232,7 +249,7 @@ public machine derive_physical_stack_demand(
                                         root,
                                         root_fn.local.bytes,
                                         root_is_hosted,
-                                        entry,
+                                        requested,
                                         program_target,
                                         functions,
                                         internal_calls,
@@ -246,8 +263,8 @@ public machine derive_physical_stack_demand(
                                     ),
                                 false -> {
                                     transition root_fn.local.kind == |ps|::LOCAL_UNACCOUNTED {
-                                        true -> make_error(ERR_UNACCOUNTED, entry, 0u64, 0u64, program_target, entry),
-                                        _ -> make_error(ERR_CONFLICTING_EVIDENCE, entry, 0u64, 0u64, program_target, entry)
+                                        true -> make_error(ERR_UNACCOUNTED, entry, 0u64, 0u64, program_target, requested),
+                                        _ -> make_error(ERR_CONFLICTING_EVIDENCE, entry_machine(requested), 0u64, 0u64, program_target, requested)
                                     }
                                 }
                             }
@@ -366,7 +383,7 @@ machine run_composition(
     root: u64,
     root_local_bytes: u64,
     root_has_hosted_inst: bool8,
-    entry: u64,
+    requested: StackEntry,
     program_target: u32,
     functions: @[|ps|::PhysicalStackFunction],
     internal_calls: @[|ps|::PhysicalStackCall],
@@ -406,10 +423,10 @@ machine run_composition(
         stack
     );
     transition outcome.status != ERR_OK {
-        true -> make_error(outcome.status, outcome.error_machine, outcome.error_target, outcome.error_owner, program_target, entry),
+        true -> make_error(outcome.status, outcome.error_machine, outcome.error_target, outcome.error_owner, program_target, requested),
         _ -> {
             transition outcome.target_mismatch {
-                true -> make_error(ERR_CONFLICTING_EVIDENCE, entry, 0u64, 0u64, program_target, entry),
+                true -> make_error(ERR_CONFLICTING_EVIDENCE, entry_machine(requested), 0u64, 0u64, program_target, requested),
                 _ -> {
                     let path_len: u64 = build_peak_path(root, functions, nodes, peak_path_out, 0u64);
                     let contrib_count: u64 = collect_contributing(functions, nodes, contributing_out, 0u64, 0u64);
@@ -419,7 +436,7 @@ machine run_composition(
                         error_target: 0u64,
                         error_owner: 0u64,
                         target_id: program_target,
-                        entry: entry,
+                        root: requested,
                         known_stack_bytes: outcome.ceiling_bytes,
                         stack_alignment: 16u32,
                         has_hosted_bindings: outcome.has_hosted_bindings,

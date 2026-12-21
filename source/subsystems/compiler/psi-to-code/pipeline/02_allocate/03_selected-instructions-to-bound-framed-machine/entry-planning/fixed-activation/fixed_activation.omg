@@ -314,7 +314,7 @@ machine demand_is_bounded(
     body: |demand|::StackDemandResult,
     profile: u32
 ) -> bool8 {
-    body.status == |demand|::ERR_OK && body.target_id == profile && |demand|::stack_demand_has_finite_ceiling(body)
+    |demand|::is_primary(body.root) && body.target_id == profile && |demand|::stack_demand_has_finite_ceiling(body)
 }
 
 data StackPlan [copy] {
@@ -430,7 +430,7 @@ machine link_switches(
         false -> {
             let i: u64 = end - 1;
             let row: SplitCalleeDemandRow = rows[i];
-            let callee: u64 = row.body.entry;
+            let callee: u64 = |demand|::entry_machine(row.body.root);
             index[i].emit = false;
             transition {
                 row.caller >= suspends.length || callee >= suspends.length -> FIX_STATUS_CAPACITY_EXCEEDED,
@@ -459,7 +459,7 @@ machine mark_caller(
         false -> true,
         true -> {
             let row: SplitCalleeDemandRow = rows[cursor];
-            let callee: u64 = row.body.entry;
+            let callee: u64 = |demand|::entry_machine(row.body.root);
             let next: u64 = index[cursor].next;
             transition {
                 callee >= index.length || next <= cursor || next > rows.length -> false,
@@ -531,7 +531,7 @@ machine collect_switches(
                 true -> {
                     sites[stacks.switch_count] = |physical|::SplitSwitchSite {
                         caller_machine_id: row.caller,
-                        callee_machine_id: row.body.entry,
+                        callee_machine_id: |demand|::entry_machine(row.body.root),
                         outgoing_copy_bytes: copy_bytes
                     };
                     stacks.switch_count = stacks.switch_count + 1;
@@ -557,7 +557,7 @@ machine plan_split(
     let retained: |demand|::StackDemandResult = request.retained_body;
     let total: |demand|::EntryCostResult = |demand|::stack_demand_with_entry_cost(retained, overhead, 16);
     transition {
-        retained.entry != request.worker || !demand_is_bounded(retained, profile) -> refuse(FIX_STATUS_INVALID_DEMAND),
+        |demand|::entry_machine(retained.root) != request.worker || !demand_is_bounded(retained, profile) -> refuse(FIX_STATUS_INVALID_DEMAND),
         !is_power_of_two_u64(retained.stack_alignment as u64) -> refuse(FIX_STATUS_INVALID_ALIGNMENT),
         !total.ok -> refuse(FIX_STATUS_OVERFLOW),
         index.length < suspends.length || index.length < rows.length -> refuse(FIX_STATUS_CAPACITY_EXCEEDED),
@@ -609,7 +609,7 @@ public machine measure_activation_storage(
         request.owner_register_clobbered -> refuse(FIX_STATUS_OWNER_REG_CLOBBERED),
         call.error != |cp|::PLAN_OK || call.policy != |cc|::policy_native_for_target(target) || call.entry_control.kind != |cc|::ENTRY_CTRL_CALL_RETURN || call.shadow_bytes != |cp|::policy_shadow_bytes(call.policy) || call.param_count != parameters.length || parameters.length > 1 ->
             refuse(FIX_STATUS_INCOMPATIBLE_PLAN),
-        profile > 255 || !|tp|::profile_is_valid(profile as u8) || !|tp|::native_target_eq(target, |tp|::profile_native_target(profile as u8, target)) || body.entry != request.worker || body.status != |demand|::ERR_OK || !|demand|::stack_demand_has_finite_ceiling(body) ->
+        profile > 255 || !|tp|::profile_is_valid(profile as u8) || !|tp|::native_target_eq(target, |tp|::profile_native_target(profile as u8, target)) || |demand|::entry_machine(body.root) != request.worker || !demand_is_bounded(body, profile) ->
             refuse(FIX_STATUS_INVALID_DEMAND),
         call.stack_alignment != 16 || !is_power_of_two_u64(body.stack_alignment as u64) -> refuse(FIX_STATUS_INVALID_ALIGNMENT),
         !overhead.ok || !total.ok -> refuse(FIX_STATUS_OVERFLOW),

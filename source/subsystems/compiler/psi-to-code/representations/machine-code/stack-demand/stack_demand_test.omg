@@ -98,9 +98,32 @@ public machine test_diamond_call_graph_ceiling_and_peak_path()
         @mutable path[..],
         @mutable contributing[..]
     );
-    require_ok(selected.status == |dm|::ERR_OK && selected.entry == 20 && selected.known_stack_bytes == 176);
+    require_ok(selected.status == |dm|::ERR_OK && |dm|::entry_machine(selected.root) == 20 && selected.known_stack_bytes == 176);
     require_ok(selected.contributing_count == 2 && selected.peak_path_len == 2);
     let bridged: |dm|::EntryCostResult = |dm|::stack_demand_with_entry_cost(selected, 16u64, 32u32);
+    require_ok(
+        match bridged.demand.root {
+            |dm|::StackEntry::Primary { primary } -> false,
+            |dm|::StackEntry::Cohort { primary, member } -> primary == 10 && member == 20
+        }
+    );
+    let standalone: |dm|::StackDemandResult = |dm|::derive_physical_stack_demand(
+        20,
+        |dm|::StackEntry::Primary { primary: 20 },
+        1,
+        @functions[..],
+        @calls[..],
+        @foreign_calls[..],
+        @callbacks[..],
+        @private_demands[..],
+        @mutable nodes[..],
+        @mutable stack[..],
+        @mutable path[..],
+        @mutable contributing[..]
+    );
+    require_ok(standalone.status == |dm|::ERR_OK && standalone.known_stack_bytes == selected.known_stack_bytes);
+    require_ok(|dm|::entry_machine(standalone.root) == |dm|::entry_machine(selected.root));
+    require_ok(|dm|::is_primary(standalone.root) && !|dm|::is_primary(selected.root));
     require_ok(bridged.ok && bridged.demand.known_stack_bytes == 192 && bridged.demand.stack_alignment == 32);
     require_ok(path[0] == 20 && path[1] == 40);
 }
@@ -266,6 +289,9 @@ public machine test_cycle_and_missing_entry_rejection()
         @mutable contributing[..]
     );
     require_ok(wrong_primary.status == |dm|::ERR_DIFFERENT_ENTRY);
+    require_ok(!|dm|::stack_demand_has_finite_ceiling(wrong_primary));
+    require_ok(!|dm|::stack_demand_has_same_stack_supply(wrong_primary));
+    require_ok(!|dm|::stack_demand_with_entry_cost(wrong_primary, 16, 16).ok);
     let missing: |dm|::StackDemandResult = |dm|::derive_physical_stack_demand(
         1u64,
         |dm|::StackEntry::Cohort { primary: 1u64, member: 99u64 },
