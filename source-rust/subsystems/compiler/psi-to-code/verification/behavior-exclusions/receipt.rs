@@ -626,6 +626,13 @@ mod tests {
     }
 
     #[test]
+    fn canonical_service_names_keep_a_prefix_before_its_extensions() {
+        let services = vec!["read_all".to_owned(), "read".to_owned(), "read".to_owned()];
+        let policy = CanonicalBehaviorExclusionSet::from_parts(Vec::new(), services, Vec::new());
+        assert_eq!(policy.service_identities(), ["read", "read_all"]);
+    }
+
+    #[test]
     fn saved_publication_verification_rejects_stale_inputs_tampered_receipts_and_weaker_policies() {
         let entry = MachineId::new(1).unwrap();
         let dormant = MachineId::new(2).unwrap();
