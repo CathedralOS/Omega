@@ -118,18 +118,17 @@ impl StructuralRewrite {
                 model.search = policy.resolved();
                 // Assembly edges observe intermediate register versions even when
                 // the scalar result graph only consumes the final definition.
-                for (index, function) in functions
-                    .iter_mut()
-                    .enumerate()
-                    .filter(|(_, function)| !requires_assembly_sequence(function.machine))
-                {
+                let optimize = |(index, function): (usize, &mut SelectedFunction)| {
+                    if requires_assembly_sequence(function.machine) {
+                        return;
+                    }
                     let Some(machine) = FunctionMachineContext::with_entry(
                         function,
                         contracts,
                         environment,
                         entries[index],
                     ) else {
-                        continue;
+                        return;
                     };
                     // Each preceding stage invalidates register ranges for changed bodies.
                     // The surviving intervals name this exact input until we rewrite it.
@@ -147,6 +146,14 @@ impl StructuralRewrite {
                         selected_instructions::compaction::prune_dead_metadata(function);
                         selected_instructions::compaction::renumber_function(function);
                     }
+                };
+                // Entry facts are frozen before any body changes. Indexed mutable slots
+                // preserve the correspondence with entries and the publication order.
+                if functions.len() > 1 && worker_budget::current_workers() > 1 {
+                    use worker_budget::prelude::*;
+                    functions.par_iter_mut().enumerate().for_each(optimize);
+                } else {
+                    functions.iter_mut().enumerate().for_each(optimize);
                 }
                 Ok(Vec::new())
             }
@@ -332,6 +339,14 @@ fn execute(
     environment: &ValidatedTargetRegisterEnvironment,
     budget: optimization_core::OptimizationWorkBudget,
 ) -> Result<SelectedInstructionPlan, StructuralRewriteError> {
+    // Scalar cleanup belongs to addressing or promotion. Preserve the
+    // normal target check and canonical ordering for noncanonical inputs.
+    if rewrite == StructuralRewrite::ScalarCleanup
+        && input.target == environment.target()
+        && input.functions.iter().is_sorted_by_key(|body| body.machine)
+    {
+        return Ok(input.clone());
+    }
     Ok(rewrite_bodies(rewrite, input, environment, budget)?.publish(input))
 }
 

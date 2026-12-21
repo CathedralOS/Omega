@@ -1886,3 +1886,40 @@ fn pressure_rule_uses_the_function_budget_without_calls() {
             < 14
     );
 }
+
+#[test]
+fn graph_search_preserves_function_order_and_scalar_cleanup_shares_canonical_bodies() {
+    let (environment, program) = caller_and_callee_program();
+    let selected = selections(&[
+        Optimization::SelectedScalarCleanup,
+        Optimization::SelectedBoundedExactExtraction,
+        Optimization::SelectedPlacementRevisiting,
+    ]);
+    let run_with = |workers| {
+        worker_budget::ExecutionBudget::with_workers(workers)
+            .unwrap()
+            .run(|| {
+                let run = run_structural_rewrites(
+                    &program,
+                    custody(&environment, &program),
+                    &environment,
+                    &selected,
+                )
+                .unwrap()
+                .unwrap();
+                let cleanup = &run.steps[0];
+                assert_eq!(cleanup.rewrite, StructuralRewrite::ScalarCleanup);
+                for index in 0..program.plan.functions.len() {
+                    assert!(
+                        cleanup
+                            .output
+                            .functions
+                            .shares_function_storage(&cleanup.input.functions, index,)
+                    );
+                }
+                assert_eq!(validate_structural_rewrites(&run), Ok(()));
+                Arc::clone(run.output())
+            })
+    };
+    assert_eq!(run_with(1), run_with(2));
+}
