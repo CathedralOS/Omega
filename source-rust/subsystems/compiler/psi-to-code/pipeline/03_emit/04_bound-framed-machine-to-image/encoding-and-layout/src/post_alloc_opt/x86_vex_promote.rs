@@ -111,13 +111,19 @@ pub(super) fn promote_legacy_sse_to_vex(
     changed
 }
 
-/// Classifies whether an encoded instruction span begins with a VEX vector
+/// Classifies whether an encoded instruction span begins with a VEX or EVEX vector
 /// instruction requiring `(AVX, AVX2)`. Explicitly excludes BMI1/BMI2 scalar
 /// VEX instructions (`L=0`, `map in {2, 3}`, opcodes `0xf0/0xf2/0xf3/0xf5/0xf6/0xf7`)
 /// and uses positive AVX2 opcode whitelists so AVX1 256-bit and FMA3 instructions
 /// are never misclassified as AVX2.
 fn classify_vex_vector_prefix(bytes: &[u8]) -> (bool, bool) {
     match bytes {
+        // A recognized, complete EVEX vector instruction proves AVX locally.
+        // Do not infer AVX2 from the prefix or accept other 0x62 encodings.
+        [0x62, ..] => (
+            super::x86_peephole::decode_vex_simd_gpr_reads(bytes).is_some(),
+            false,
+        ),
         // 2-byte VEX (`0xc5 byte1 opcode ...`): map is always 0F (map 1), W=0.
         // No BMI1/BMI2 instruction uses 2-byte VEX.
         [0xc5, byte1, opcode, ..] => {
@@ -963,6 +969,32 @@ mod tests {
         assert_eq!(
             fragment.blocks[0].instructions[4].bytes,
             vec![0xc4, 0xe1, 0xf9, 0x6e, 0xda, 0xc4, 0xe2, 0x79, 0x59, 0xdb]
+        );
+    }
+
+    #[test]
+    fn evex_only_block_establishes_avx_for_legacy_promotion() {
+        let anchor = vec![0x62, 0x81, 0x74, 0x40, 0x58, 0xc7];
+        assert_eq!(classify_vex_vector_prefix(&anchor), (true, false));
+        for invalid in [
+            &anchor[..5],
+            &[0x62, 0x81, 0x74, 0x41, 0x58, 0xc7],
+            &[0x62, 0x81, 0x74, 0x50, 0x58, 0xc7],
+            &[0x62, 0x81, 0x74, 0x40, 0xff, 0xc7],
+        ] {
+            assert_eq!(classify_vex_vector_prefix(invalid), (false, false));
+        }
+        let mut fragment = make_fragment(vec![vec![anchor.clone(), vec![0xf3, 0x0f, 0x6f, 0x1f]]]);
+        assert!(promote_legacy_sse_to_vex(
+            &mut fragment,
+            &SuccessorGraph::from_edges(&[&[]]),
+            None,
+            false
+        ));
+        assert_eq!(fragment.blocks[0].instructions[0].bytes, anchor);
+        assert_eq!(
+            fragment.blocks[0].instructions[1].bytes,
+            [0xc5, 0xfa, 0x6f, 0x1f]
         );
     }
 
