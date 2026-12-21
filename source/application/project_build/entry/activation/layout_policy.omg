@@ -2,6 +2,8 @@
 // signature supplies the two formal IDs. The interpreter sees only Psi
 // identities and the embedding's typed writer, never layout vocabulary.
 use activation/schema_input.omg as schema;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as kinds;
 use activation/returned_layout.omg as result;
 use {omega}/language/core/memory/layout.omg;
 use {omega_interpreter}/engine.omg;
@@ -23,8 +25,6 @@ public machine execute(
     artifact: @[u8],
     fingerprint: [u8; 32],
     entry: u64,
-    schema_type: u64,
-    target_type: u64,
     input: @|layout|::Schema,
     work_budget: u64,
     identities: @mutable [|prefix|::IdentitySlot],
@@ -41,8 +41,6 @@ public machine execute(
         artifact,
         fingerprint,
         entry,
-        schema_type,
-        target_type,
         work_budget,
         identities,
         declaration_scratch,
@@ -63,14 +61,17 @@ public machine execute(
                 start > artifact.length || length > artifact.length - start || names > identities.length -> Evaluation::InvalidPlan,
                 machines > tables.machines.length || types > tables.structural_types.length -> Evaluation::InvalidPlan,
                 _ -> {
-                    let root: u64 = |schema|::stage(
-                        @artifact[start..start + length],
-                        @identities[..names],
-                        @tables.structural_types[..types],
-                        vm,
-                        schema_type,
-                        input
-                    );
+                    let records: @[|structural|::StructuralRow] = @tables.structural_types[..types];
+                    let binding: |storage|::PreparedRecord = vm.prepared_record;
+                    let target: u64 = |structural|::structural_type_position(records, binding.context_type);
+                    // The generic launcher also supports empty record contexts.
+                    // LayoutTarget is an opaque compiler-supplied identity.
+                    let root: u64 = match {
+                        target >= records.length -> 0,
+                        records[target].header.shape.shape_tag != |kinds|::TAG_OPAQUE -> 0,
+                        records[target].header.owns_linear_claim || records[target].header.shape.declares_requires -> 0,
+                        _ -> |schema|::stage(@artifact[start..start + length], @identities[..names], records, vm, binding.record_type, input)
+                    };
                     let event: |engine|::RunEvent = |engine|::run_record_value(artifact, root, tables, vm);
                     let selected: |storage|::IndexLookupResult = |storage|::find_machine_index(@tables.machines[..machines], entry);
                     transition {

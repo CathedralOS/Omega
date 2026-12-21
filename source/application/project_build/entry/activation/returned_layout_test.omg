@@ -834,15 +834,16 @@ machine returning_word(
         ..
     };
     buffers.input.structural_type_count = 1;
-    publish_owned(buffers, 1, 1)
+    publish_owned(buffers, 1, 1, |types|::TAG_OPAQUE)
 }
 
-// The opaque target follows the first parameter's type. With equal
+// The context follows the first parameter's type. With equal
 // input and result types the body simply returns the first argument.
 machine publish_owned(
     buffers: @mutable |fixtures|::Buffers,
     owner: u64,
-    result_type: u64
+    result_type: u64,
+    context_shape: u8
 ) -> |publish|::CanonicalPublishResult
     requires owner < |publish|::CANONICAL_MAX_STRUCTURAL_TYPES
     crashes? Trap {
@@ -860,7 +861,7 @@ machine publish_owned(
         multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
         no_code_affine_cleanup: true,
         descriptor_cleanup: true,
-        shape_tag: |types|::TAG_OPAQUE,
+        shape_tag: context_shape,
         ..
     };
     buffers.input.structural_type_count = owner + 1;
@@ -919,6 +920,33 @@ machine publish_owned(
     result
 }
 
+machine evaluate_policy(
+    buffers: @mutable |fixtures|::Buffers,
+    size: u64,
+    fingerprint: [u8; 32],
+    input: @|layout|::Schema,
+    plan: @mutable |layout|::LayoutPlan
+) -> |policy|::Evaluation
+    requires size <= buffers.artifact.length
+    terminates? {
+    // Inspection needs both the live names and an equally large
+    // scratch range. Schema and LayoutPlan together exceed 64 names.
+    mutable identities: [|prefix|::IdentitySlot; 256];
+    |policy|::execute(
+        @buffers.artifact[..size],
+        fingerprint,
+        1,
+        input,
+        10000,
+        @mutable identities[..],
+        @mutable buffers.declarations[..],
+        @mutable buffers.metadata,
+        @mutable buffers.tables,
+        @mutable buffers.vm,
+        plan
+    )
+}
+
 public machine test_layout_policy_returns_case_tags(
     buffers: @mutable |fixtures|::Buffers
 )
@@ -928,7 +956,7 @@ public machine test_layout_policy_returns_case_tags(
     |publish|::reset_publish_input(@mutable buffers.input);
     |declarations|::declare_schema(@mutable buffers.input);
     let owner: u64 = |declarations|::SCHEMA;
-    let published: |publish|::CanonicalPublishResult = publish_owned(buffers, owner, |tagged_policy|::PLAN);
+    let published: |publish|::CanonicalPublishResult = publish_owned(buffers, owner, |tagged_policy|::PLAN, |types|::TAG_OPAQUE);
     let size: u64 = published.written;
     transition size <= buffers.artifact.length {
         false -> {
@@ -946,25 +974,8 @@ public machine test_layout_policy_returns_case_tags(
             input.case_count = 2;
             input.retired_field_identity_count = 0;
             input.retired_case_identity_count = 0;
-            // Inspection needs both the live names and an equally large
-            // scratch range. Schema and LayoutPlan together exceed 64 names.
-            mutable identities: [|prefix|::IdentitySlot; 256];
             mutable plan: |layout|::LayoutPlan;
-            let result: |policy|::Evaluation = |policy|::execute(
-                @buffers.artifact[..size],
-                published.fingerprint,
-                1,
-                owner,
-                owner + 1,
-                @input,
-                10000,
-                @mutable identities[..],
-                @mutable buffers.declarations[..],
-                @mutable buffers.metadata,
-                @mutable buffers.tables,
-                @mutable buffers.vm,
-                @mutable plan
-            );
+            let result: |policy|::Evaluation = evaluate_policy(buffers, size, published.fingerprint, @input, @mutable plan);
             check(result in |policy|::Evaluation::Returned);
             check(plan.align == 1 && plan.entry_count == 2 && plan.size_fixed == 1 && !plan.size_is_dynamic);
             check(plan.entries[0].key == 111 && plan.entries[1].key == 222);
@@ -993,7 +1004,7 @@ public machine test_published_schema_keeps_bounds_and_owned_case_payloads(
     |publish|::reset_publish_input(@mutable buffers.input);
     |declarations|::declare_schema(@mutable buffers.input);
     let owner: u64 = |declarations|::SCHEMA;
-    let published: |publish|::CanonicalPublishResult = publish_owned(buffers, owner, owner);
+    let published: |publish|::CanonicalPublishResult = publish_owned(buffers, owner, owner, |types|::TAG_OPAQUE);
     let size: u64 = published.written;
     transition size <= buffers.artifact.length {
         false -> {
@@ -1004,8 +1015,6 @@ public machine test_published_schema_keeps_bounds_and_owned_case_payloads(
                 @buffers.artifact[..size],
                 published.fingerprint,
                 1,
-                owner,
-                owner + 1,
                 10000,
                 @mutable buffers.identities[..],
                 @mutable buffers.declarations[..],
@@ -1030,7 +1039,9 @@ public machine test_published_schema_keeps_bounds_and_owned_case_payloads(
                             let semantic: @[u8] = @buffers.artifact[start..start + length];
                             let identities: @[|prefix|::IdentitySlot] = @buffers.identities[..names];
                             let records: @[|catalog|::StructuralRow] = @buffers.tables.structural_types[..count];
-                            let root: u64 = |schema_input|::stage(semantic, identities, records, @mutable buffers.vm, owner, @input);
+                            let binding: |storage|::PreparedRecord = buffers.vm.prepared_record;
+                            check(binding.record_type == owner && binding.context_type == owner + 1);
+                            let root: u64 = |schema_input|::stage(semantic, identities, records, @mutable buffers.vm, binding.record_type, @input);
                             check(root != 0 && buffers.vm.cell_count == 4552 && buffers.vm.case_count == 3296);
                             check(|engine|::run_record_value(@buffers.artifact[..size], root, @buffers.tables, @mutable buffers.vm) in |engine|::RunEvent::CompleteNonUnit);
                             check_returned_schema(semantic, identities, records, @buffers.vm, owner);
@@ -1122,8 +1133,6 @@ public machine test_bound_record_runs_typed_writer_and_rejects_wrong_schema(
                 @buffers.artifact[..size],
                 published.fingerprint,
                 1,
-                1,
-                2,
                 10000,
                 @mutable buffers.identities[..],
                 @mutable buffers.declarations[..],
@@ -1171,26 +1180,42 @@ public machine test_bound_record_runs_typed_writer_and_rejects_wrong_schema(
                     crash Trap;
                 }
             };
+            reject_policy_input(buffers, size, published.fingerprint);
+        }
+    }
+}
+
+public machine test_layout_policy_rejects_record_in_place_of_opaque_target(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies ReturnedLayoutTests::run
+    terminates?
+    crashes? Trap {
+    |publish|::reset_publish_input(@mutable buffers.input);
+    |declarations|::declare_schema(@mutable buffers.input);
+    let published: |publish|::CanonicalPublishResult = publish_owned(buffers, |declarations|::SCHEMA, |tagged_policy|::PLAN, |types|::TAG_RECORD_PACKED);
+    reject_policy_input(buffers, published.written, published.fingerprint);
+}
+
+machine reject_policy_input(
+    buffers: @mutable |fixtures|::Buffers,
+    size: u64,
+    fingerprint: [u8; 32]
+)
+    terminates?
+    crashes? Trap {
+    transition size <= buffers.artifact.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
             let input: |layout|::Schema = schema_value();
             mutable plan: |layout|::LayoutPlan;
             plan.align = 4;
             plan.entry_count = 2;
-            let result: |policy|::Evaluation = |policy|::execute(
-                @buffers.artifact[..size],
-                published.fingerprint,
-                1,
-                1,
-                2,
-                @input,
-                10000,
-                @mutable buffers.identities[..],
-                @mutable buffers.declarations[..],
-                @mutable buffers.metadata,
-                @mutable buffers.tables,
-                @mutable buffers.vm,
-                @mutable plan
-            );
+            let result: |policy|::Evaluation = evaluate_policy(buffers, size, fingerprint, @input, @mutable plan);
             check(result in |policy|::Evaluation::InvalidInput);
+            check(buffers.vm.prepared_record.machine_id == 0 && buffers.vm.frame_depth == 0 && buffers.vm.next_root_id == 0);
             check(plan.align == 0 && plan.entry_count == 0 && buffers.vm.entry_result in |storage|::EntryResult::Absent);
         }
     }
