@@ -1699,6 +1699,32 @@ fn x86_peephole_cfg_live_out_gprs_unlocks_rule_c_and_rule_a_before_conditional_b
         }
     };
 
+    // A branch consumes but does not kill flags. Check both outgoing
+    // paths independently, including a read of carry after a safe JE.
+    let kill: &[u8] = &[0x31, 0xc9];
+    let carry: &[u8] = &[0x0f, 0x92, 0xc1];
+    for (condition, taken, fallthrough, removed) in [
+        (0x84, kill, kill, true),
+        (0x85, kill, kill, true),
+        (0x88, kill, kill, true),
+        (0x89, kill, kill, true),
+        (0x82, kill, kill, false),
+        (0x80, kill, kill, false),
+        (0x84, carry, kill, false),
+        (0x84, kill, carry, false),
+    ] {
+        let mut fragment = build_cfg(&[&[0x01, 0xd0], &[0x85, 0xc0]], &[taken], &[fallthrough]);
+        fragment.blocks[0].instructions[2].bytes[1] = condition;
+        fragment.bytes[5] = condition;
+        optimize_function_fragment(&mut fragment, &mut [], Architecture::X86_64, None, None)
+            .unwrap();
+        assert_eq!(
+            fragment.blocks[0].instructions[1].bytes.is_empty(),
+            removed,
+            "condition {condition:x}"
+        );
+    }
+
     // 1. Positive (Rule C): `%rax` is overwritten in BOTH Block 1 (`xor %eax, %eax`)
     //    and Block 2 (`mov 0x20(%rsp), %rax`), so `mov 0x18(%rsp), %rax; cmp %rax, %rcx; jb`
     //    folds to `cmp 0x18(%rsp), %rcx; jb`.

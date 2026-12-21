@@ -50,7 +50,7 @@ use scheduler::{MAX_SCHED_REGION, schedule_region_into};
 use selected_instructions::SelectedBlockId;
 use target::Architecture;
 use x86_decode::decode_x86_64;
-use x86_peephole::{decode_vex_simd_gpr_reads, is_partial_gpr_write, optimize_x86_64_region};
+use x86_peephole::{decode_vex_simd_gpr_reads, is_partial_gpr_write};
 
 /// Join the selected spill ledger to bytes by machine and instruction ID.
 /// Offsets are relative to the function and are final only after layout.
@@ -857,10 +857,25 @@ fn optimize_block(
         {
             changed |= x86_peephole::fold_masked_shifts(&mut rows[start..end], flags_dead_at_end);
         }
+        // The branch lies outside the region. It is the last flag reader
+        // only when the union of successor demands excludes flags.
+        let (before, after) = rows.split_at_mut(end);
+        let final_branch = after
+            .first()
+            .filter(|row| {
+                architecture == Architecture::X86_64
+                    && matches!(
+                        row.branch.as_deref(),
+                        Some(FunctionFragmentBranchEvidence::Conditional(_))
+                    )
+                    && live_after_row[end] & LIVE_FLAGS_BIT == 0
+            })
+            .map(|row| row.bytes.as_slice());
         changed |= optimize_region(
-            &mut rows[start..end],
+            &mut before[start..],
             architecture,
             flags_dead_at_end,
+            final_branch,
             live_gpr_at_end,
             aarch64_words,
         );
@@ -874,6 +889,7 @@ fn optimize_region(
     region: &mut [FunctionFragmentInstructionSpan],
     architecture: Architecture,
     flags_dead_at_end: bool,
+    final_branch: Option<&[u8]>,
     live_gpr_at_end: u16,
     aarch64_words: &mut Vec<Option<u32>>,
 ) -> bool {
@@ -911,7 +927,8 @@ fn optimize_region(
 
     // Pass 1 (x86-64): redundant `test` elision, `mov r32, 0 -> xor r32, r32`,
     // double-`sete` collapse, and memory-operand folding.
-    if optimize_x86_64_region(region, flags_dead_at_end, live_gpr_at_end) {
+    if x86_peephole::optimize_with_branch(region, flags_dead_at_end, live_gpr_at_end, final_branch)
+    {
         changed = true;
     }
 

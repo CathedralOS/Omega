@@ -309,6 +309,11 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
         return DecodedInsn::BARRIER;
     }
 
+    // The selector uses the accumulator encoding for AND EAX, imm32.
+    if op == 0x25 && idx + 4 == bytes.len() {
+        return DecodedInsn::pure(x86_gpr(0), x86_gpr(0) | REG_FLAGS, 1);
+    }
+
     // Standard ALU reg-reg / reg-mem (`add`/`or`/`and`/`sub`/`xor`/`cmp`: `0x01,0x03,0x09,0x0b,0x21,0x23,0x29,0x2b,0x31,0x33,0x39,0x3b`, `test`: `0x85`)
     if matches!(
         op,
