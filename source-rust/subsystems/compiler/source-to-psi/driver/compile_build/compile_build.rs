@@ -720,7 +720,7 @@ impl SideTableBuildInterval {
         use diagnostics::DiagnosticStage;
         use lowered_program_to_checked_program::{ProofWorkPolicy, judge_publication};
         use prepared_typed_trees_to_lowered_program::{
-            SideTableLoweringInput, lower_from_side_tables_with_publication,
+            SideTableLoweringInput, lower_from_side_tables_with_providers_and_publication,
         };
 
         let Self {
@@ -793,7 +793,7 @@ impl SideTableBuildInterval {
             .record_result_counted(
                 artifacts::compile_timings::source::LOWER,
                 || {
-                    lower_from_side_tables_with_publication(
+                    lower_from_side_tables_with_providers_and_publication(
                         SideTableLoweringInput {
                             syntax: &program.ast,
                             dense_index: &program.dense_index,
@@ -802,6 +802,10 @@ impl SideTableBuildInterval {
                             prepared: &prepared,
                             entry_specialization: None,
                         },
+                        files.as_ref(),
+                        &[],
+                        &[],
+                        &[],
                         publication,
                     )
                     .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)

@@ -262,7 +262,8 @@ pub(crate) fn lower_declarations_and_signatures(
     let declaration_roots = entry_specialization.is_none()
         && (!extra_root_symbols.is_empty()
             || !provider_conformance_symbols.is_empty()
-            || (product_has_user_sources
+            || (context.publication == terminal_codec::TerminalPublication::Portable
+                && product_has_user_sources
                 && context
                     .resolved
                     .build_sources
