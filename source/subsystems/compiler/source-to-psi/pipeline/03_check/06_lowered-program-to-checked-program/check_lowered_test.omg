@@ -10509,6 +10509,113 @@ public machine test_window_over_mismatched_borrow_refuses()
     run_window_over_borrow_test(false, true);
 }
 
+public machine test_generic_case_retires_temporary_loan()
+    satisfies LoanRetirementTests::run
+    crashes? Trap {
+    run_generic_case_loan_test(false);
+}
+
+public machine test_generic_case_with_ref_keeps_loan()
+    satisfies LoanRetirementTests::run
+    crashes? Trap {
+    run_generic_case_loan_test(true);
+}
+
+machine run_generic_case_loan_test(
+    use_ref_arg: bool8
+)
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram;
+    |fixture_types|::seed(@mutable program.types);
+    let ref_u8: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |lowered_types|::TY_KIND_REFERENCE,
+        |lowered_types|::TYPE_U8,
+        |lowered_types|::REF_ACCESS_SHARED,
+        0u32
+    );
+    let type_param_t: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_GENERIC_PARAM, 10u32, 0u32, 0u32);
+    let arg_start: u32 = program.types.pool.args_count;
+    require_ok(
+        |fixture_types|::append_type_arg(
+            @mutable program.types.pool,
+            match use_ref_arg {
+                true -> ref_u8,
+                false -> |lowered_types|::TYPE_U64
+            }
+        )
+    );
+    let opt_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_GENERIC_INSTANCE, 1u32, arg_start, 1u32);
+    let mut_u64_ty: u32 = |fixture_types|::intern_type(
+        @mutable program.types.pool,
+        |lowered_types|::TY_KIND_REFERENCE,
+        |lowered_types|::TYPE_U64,
+        |lowered_types|::REF_ACCESS_MUTABLE,
+        0u32
+    );
+    program.types.data_parameters[0] = |lowered_types|::DataParameters { arguments: 1u32, lifetimes: 0u32 };
+
+    |lpir|::init_lowered_program(@mutable program);
+    program.records[0] = |lpir|::SourceRecord::Cases { first: 0u32, count: 2u32 };
+    program.cases[0] = |lpir|::SourceCase { symbol: 2u32, first: 0u32, count: 1u32, .. };
+    program.cases[1] = |lpir|::SourceCase { symbol: 3u32, first: 0u32, count: 0u32, .. };
+    program.case_count = 2u64;
+    program.fields[0] = |lpir|::SourceField { symbol: 4u32, type_id: type_param_t, .. };
+    program.field_count = 1u64;
+
+    let slot_local: u32 = |lpir|::append_local(@mutable program, 10u32, mut_u64_ty, true, false);
+    let entry: u32 = |lpir|::append_block(@mutable program);
+    let p_slot: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_PARAM, mut_u64_ty, slot_local, 0u32, 0u64);
+    let bor1: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_BORROW, mut_u64_ty, p_slot, |lowered_types|::REF_ACCESS_MUTABLE, 0u64);
+    require_ok(|lpir|::append_arg(@mutable program, bor1));
+    _ = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CALL, opt_ty, 2u32, 0u32, 1u64);
+    let p_slot2: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LOAD_LOCAL, mut_u64_ty, slot_local, 0u32, 0u64);
+    let bor2: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_BORROW, mut_u64_ty, p_slot2, |lowered_types|::REF_ACCESS_MUTABLE, 0u64);
+    require_ok(|lpir|::append_arg(@mutable program, bor2));
+    _ = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CALL, opt_ty, 2u32, 1u32, 1u64);
+    |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+
+    _ = |lpir|::append_local(@mutable program, 11u32, mut_u64_ty, true, false);
+    let callee_blk: u32 = |lpir|::append_block(@mutable program);
+    let none_val: u32 = |lpir|::append_inst(@mutable program, callee_blk, |lpir|::OP_CASE_INIT, opt_ty, 0u32, 0u32, 3u64);
+    |lpir|::set_block_terminator(@mutable program, callee_blk, |lpir|::TERM_RETURN, none_val, 0u32, 0u32, 0u32);
+
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32,
+        return_type: |lowered_types|::TYPE_UNIT,
+        entry_block: entry,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 2u32,
+        spec_id: 2u32,
+        param_start: 1u32,
+        param_count: 1u32,
+        local_start: 1u32,
+        local_count: 1u32,
+        return_type: opt_ty,
+        entry_block: callee_blk,
+        block_start: 1u32,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 2u32;
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    match use_ref_arg {
+        false -> require_ok(|checker|::is_admitted(@verdict)),
+        true -> require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT)
+    };
+}
+
 machine run_record_loan_test(
     field_kind: u8,
     include_ref_field: bool8

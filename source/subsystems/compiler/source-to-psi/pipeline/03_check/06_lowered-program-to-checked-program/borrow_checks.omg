@@ -606,11 +606,24 @@ machine finish_call_borrows(
                             stack[next_top] = |lowered_types|::type_data_a(@facts.pool, carrier);
                             drain(program, facts, stack, next_top + 1u64, budget - 1u64)
                         },
-                        kind != |lowered_types|::TY_KIND_DATA -> false,
-                        _ ->
+                        kind != |lowered_types|::TY_KIND_DATA && kind != |lowered_types|::TY_KIND_GENERIC_INSTANCE -> false,
+                        kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE && !|lowered_types|::valid_data_application(facts, carrier) -> false,
+                        _ -> {
+                            let is_instance: bool8 = kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE;
+                            let arg_start: u64 = match is_instance {
+                                true -> |lowered_types|::type_data_b(@facts.pool, carrier) as u64,
+                                false -> 0u64
+                            };
+                            let arg_count: u64 = match is_instance {
+                                true -> |lowered_types|::type_data_c(@facts.pool, carrier) as u64,
+                                false -> 0u64
+                            };
                             match |lpir|::record_for(program, |lowered_types|::type_data_a(@facts.pool, carrier)) {
                                 |lpir|::SourceRecord::Fields { first, count } -> {
-                                    let pushed: u64 = push_fields(program, first as u64, count as u64, stack, next_top);
+                                    let pushed: u64 = match is_instance {
+                                        true -> push_instance_fields(program, facts, carrier, arg_start, arg_count, first as u64, count as u64, stack, next_top, false),
+                                        false -> push_fields(program, first as u64, count as u64, stack, next_top)
+                                    };
                                     transition pushed <= stack.length {
                                         true -> drain(program, facts, stack, pushed, budget - 1u64),
                                         false -> false
@@ -620,7 +633,10 @@ machine finish_call_borrows(
                                     transition count == 0u32 {
                                         true -> false,
                                         false -> {
-                                            let pushed: u64 = push_cases(program, first as u64, count as u64, stack, next_top);
+                                            let pushed: u64 = match is_instance {
+                                                true -> push_instance_cases(program, facts, carrier, arg_start, arg_count, first as u64, count as u64, stack, next_top),
+                                                false -> push_cases(program, first as u64, count as u64, stack, next_top)
+                                            };
                                             transition pushed <= stack.length {
                                                 true -> drain(program, facts, stack, pushed, budget - 1u64),
                                                 false -> false
@@ -630,6 +646,108 @@ machine finish_call_borrows(
                                 },
                                 _ -> false
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine push_type_args(
+            facts: @|lowered_types|::LoweredTypes,
+            arg_start: u64,
+            remaining: u64,
+            stack: @mutable [u32],
+            top: u64
+        ) -> u64
+            requires top <= stack.length
+            terminates by remaining {
+            transition {
+                remaining == 0u64 -> top,
+                arg_start >= facts.pool.args.length || arg_start >= (facts.pool.args_count as u64) || top >= stack.length -> stack.length +| 1u64,
+                _ -> {
+                    stack[top] = facts.pool.args[arg_start];
+                    push_type_args(facts, arg_start + 1u64, remaining - 1u64, stack, top + 1u64)
+                }
+            }
+        }
+
+        machine push_instance_fields(
+            program: @|lpir|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            carrier: u32,
+            arg_start: u64,
+            arg_count: u64,
+            first: u64,
+            remaining: u64,
+            stack: @mutable [u32],
+            top: u64,
+            pushed_params: bool8
+        ) -> u64
+            requires top <= stack.length
+            terminates by remaining {
+            transition {
+                remaining == 0u64 -> top,
+                first >= program.fields.length || first >= program.field_count -> stack.length +| 1u64,
+                _ -> {
+                    let field: |lpir|::SourceField = program.fields[first];
+                    let applied: u32 = |lowered_types|::applied_field_type(facts, carrier, field.symbol);
+                    transition {
+                        applied != |lowered_types|::TYPE_NONE -> {
+                            transition top >= stack.length {
+                                true -> stack.length +| 1u64,
+                                false -> {
+                                    stack[top] = applied;
+                                    push_instance_fields(program, facts, carrier, arg_start, arg_count, first + 1u64, remaining - 1u64, stack, top + 1u64, pushed_params)
+                                }
+                            }
+                        },
+                        arg_count == 0u64 -> {
+                            transition top >= stack.length {
+                                true -> stack.length +| 1u64,
+                                false -> {
+                                    stack[top] = field.type_id;
+                                    push_instance_fields(program, facts, carrier, arg_start, arg_count, first + 1u64, remaining - 1u64, stack, top + 1u64, pushed_params)
+                                }
+                            }
+                        },
+                        |lowered_types|::type_kind(@facts.pool, field.type_id) == |lowered_types|::TY_KIND_GENERIC_PARAM -> {
+                            let next_top: u64 = match pushed_params {
+                                true -> top,
+                                false -> push_type_args(facts, arg_start, arg_count, stack, top)
+                            };
+                            transition next_top <= stack.length {
+                                true -> push_instance_fields(program, facts, carrier, arg_start, arg_count, first + 1u64, remaining - 1u64, stack, next_top, true),
+                                false -> stack.length +| 1u64
+                            }
+                        },
+                        _ -> stack.length +| 1u64
+                    }
+                }
+            }
+        }
+
+        machine push_instance_cases(
+            program: @|lpir|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            carrier: u32,
+            arg_start: u64,
+            arg_count: u64,
+            first: u64,
+            remaining: u64,
+            stack: @mutable [u32],
+            top: u64
+        ) -> u64
+            requires top <= stack.length
+            terminates by remaining {
+            transition {
+                remaining == 0u64 -> top,
+                first >= program.cases.length || first >= program.case_count -> stack.length +| 1u64,
+                _ -> {
+                    let variant: |lpir|::SourceCase = program.cases[first];
+                    let next_top: u64 = push_instance_fields(program, facts, carrier, arg_start, arg_count, variant.first as u64, variant.count as u64, stack, top, false);
+                    transition next_top <= stack.length {
+                        true -> push_instance_cases(program, facts, carrier, arg_start, arg_count, first + 1u64, remaining - 1u64, stack, next_top),
+                        false -> stack.length +| 1u64
                     }
                 }
             }
