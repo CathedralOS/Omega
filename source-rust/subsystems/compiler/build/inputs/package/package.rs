@@ -3,7 +3,7 @@
 // We split compilation inputs into two layers:
 // 1. `PackageCompilationSourceInputs` (`Arc`-shared across target forks), which
 //    holds the immutable `SourceFileSystem`, root identity and role, sorted
-//    per-package `PackageCompilationSourceRecord` entries, a POSIX fast-path
+//    per-package `PackageCompilationSourceRecord` entries, a component-aligned
 //    `SourceRootIndex`, and direct `PackageDependencyAcquisition` records.
 // 2. `PackageCompilationTargetInputs`, which holds the checked activation
 //    purpose, dependency `PackageBuildHandoff` bundles, accepted semantic
@@ -83,7 +83,7 @@ impl Default for PackageCompilationTargetInputs {
 
 #[cfg(unix)]
 #[inline]
-fn is_clean_posix_path(bytes: &[u8]) -> bool {
+pub(crate) fn is_indexable_path(bytes: &[u8]) -> bool {
     if bytes.first() != Some(&b'/') {
         return false;
     }
@@ -114,9 +114,22 @@ fn is_clean_posix_path(bytes: &[u8]) -> bool {
     true
 }
 
-#[cfg(not(unix))]
+// Compare raw prefixes only when each component has one spelling. Drive
+// roots, UNC, mixed separators and relative paths keep Path::starts_with.
+// Ordinary and verbatim drive paths have distinct Windows prefixes.
+#[cfg(windows)]
+pub(crate) fn is_indexable_path(bytes: &[u8]) -> bool {
+    let drive = bytes.strip_prefix(br"\\?\").unwrap_or(bytes);
+    matches!(drive, [b'A'..=b'Z', b':', b'\\', ..])
+        && !drive.contains(&b'/')
+        && drive[3..]
+            .split(|&byte| byte == b'\\')
+            .all(|component| !matches!(component, b"" | b"." | b".."))
+}
+
+#[cfg(not(any(unix, windows)))]
 #[inline]
-fn is_clean_posix_path(_bytes: &[u8]) -> bool {
+pub(crate) fn is_indexable_path(_bytes: &[u8]) -> bool {
     false
 }
 
@@ -152,20 +165,15 @@ fn hash_path_bytes(bytes: &[u8]) -> u32 {
 }
 
 #[inline]
-fn rfind_slash(bytes: &[u8]) -> Option<usize> {
-    let mut i = bytes.len();
-    while i > 0 {
-        i -= 1;
-        if bytes[i] == b'/' {
-            return Some(i);
-        }
-    }
-    None
+fn last_separator(bytes: &[u8]) -> Option<usize> {
+    bytes
+        .iter()
+        .rposition(|&byte| byte == std::path::MAIN_SEPARATOR as u8)
 }
 
 #[derive(Debug, Clone, Default)]
 struct SourceRootIndex {
-    all_clean: bool, // True only when every package `source_root` is a normalized Unix absolute path, enabling slash-prefix hashing.
+    all_clean: bool, // True only when every package `source_root` is a clean absolute path with native separators.
     /// Open-addressed power-of-2 buckets storing `(hash_low, one_based_package_index)`.
     buckets: Vec<(u32, u32)>, // `one_based_package_index == 0` marks an empty slot; load factor capped at 70%.
 }
@@ -179,7 +187,7 @@ impl SourceRootIndex {
             };
         }
         let all_clean = packages.iter().all(|(_, record)| {
-            is_clean_posix_path(record.source_root.as_os_str().as_encoded_bytes())
+            is_indexable_path(record.source_root.as_os_str().as_encoded_bytes())
         });
         if !all_clean {
             return Self {
@@ -261,7 +269,7 @@ impl SourceRootIndex {
             return Some(identity);
         }
         let mut end = clean_source.len();
-        while let Some(slash) = rfind_slash(&clean_source[..end]) {
+        while let Some(slash) = last_separator(&clean_source[..end]) {
             let prefix = if slash == 0 {
                 &clean_source[..1]
             } else {
@@ -1023,7 +1031,7 @@ impl PackageCompilationInputs {
     #[doc(hidden)]
     pub fn package_for_source(&self, source: &Path) -> Option<PackageKeyIdentity> {
         let source_bytes = source.as_os_str().as_encoded_bytes();
-        if self.source.source_root_index.all_clean && is_clean_posix_path(source_bytes) {
+        if self.source.source_root_index.all_clean && is_indexable_path(source_bytes) {
             return self
                 .source
                 .source_root_index
@@ -1158,6 +1166,101 @@ pub(super) fn search_sorted_by<T>(
 mod acquisition_tests {
     use super::*;
     use crate::build_declarations::{BuildDependencySource, BuildRequest, ProjectName};
+
+    fn product_import_graph(directory: &Path) -> (PackageCompilationInputs, PackageKeyIdentity) {
+        let root = PackageKeyIdentity::from_digest([1; 32]).unwrap();
+        let child = PackageKeyIdentity::from_digest([2; 32]).unwrap();
+        let parent_path = directory.join("parent");
+        let child_path = directory.join("child");
+        std::fs::create_dir(&parent_path).unwrap();
+        std::fs::create_dir(&child_path).unwrap();
+        let inputs = PackageCompilationInputs::new(
+            root,
+            BuildDeclarationKind::Application,
+            vec![
+                PackageSourceBinding::new(root, "parent", parent_path),
+                PackageSourceBinding::new(child, "child", child_path),
+            ],
+            vec![PackageDependencyBinding::for_purpose(
+                root,
+                "child",
+                child,
+                DependencyPurpose::Product,
+            )],
+        )
+        .unwrap();
+        (inputs, child)
+    }
+
+    #[test]
+    fn product_imports_keep_their_scope_when_a_build_supplies_the_handoff() {
+        let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+            "product-import-scope",
+            false,
+        )
+        .unwrap();
+        let (inputs, child) = product_import_graph(directory.path());
+        let inputs = inputs
+            .with_compilation_purpose(DependencyPurpose::Build)
+            .unwrap();
+        let bundle = PackageBuildHandoff::from_checked(
+            child,
+            DependencyPurpose::Build,
+            target::TargetProfile::WindowsX64,
+            None,
+            inputs.dependency_closure_for(child),
+            crate::PackageSourceConsumptionCommitment::from_retained_digest([3; 32]),
+            Vec::new(),
+        );
+        let joined = inputs
+            .with_complete_dependency_build_handoffs(vec![bundle.clone()])
+            .unwrap();
+        assert_eq!(
+            joined.dependency_build_handoff_for_import(child, DependencyPurpose::Product),
+            Some(&bundle)
+        );
+        assert_eq!(
+            joined.dependency_build_handoff_for_import(child, DependencyPurpose::Build),
+            None
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_root_index_agrees_with_component_ownership() {
+        let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
+            "product-owner-index",
+            false,
+        )
+        .unwrap();
+        let (mut inputs, _) = product_import_graph(temporary.path());
+        for prefix in [r"C:\kit", r"\\?\C:\kit"] {
+            let source = Arc::make_mut(&mut inputs.source);
+            source.packages[0].1.source_root = prefix.into();
+            source.packages[1].1.source_root = Path::new(prefix).join("sub");
+            source.source_root_index = SourceRootIndex::build(&source.packages);
+            assert!(source.source_root_index.all_clean);
+            for suffix in [
+                "",
+                r"\sub",
+                r"\sub\file.omg",
+                r"\submarine\file.omg",
+                r"-other\sub",
+                r"\sub/leaf.omg",
+                r"\.\sub\leaf.omg",
+                r"\sub\\file.omg",
+                r"\sub\..\leaf.omg",
+            ] {
+                let path = PathBuf::from(format!("{prefix}{suffix}"));
+                let expected = inputs
+                    .packages()
+                    .filter(|(_, root)| path.starts_with(root))
+                    .max_by_key(|(_, root)| root.components().count())
+                    .map(|(identity, _)| identity);
+                assert_eq!(inputs.package_for_source(&path), expected, "{path:?}");
+            }
+        }
+    }
 
     #[test]
     fn acquisition_order_and_aliases_are_scoped_by_purpose() {

@@ -2,25 +2,38 @@
 // tracks which captured files still need reading so a dependency handoff can cancel
 // its own file read in one scope without affecting the other.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use source_provenance::DependencyScope;
 
+// Hash Path itself so equivalent component spellings share a bucket.
+// The full path and dependency scope still decide every match.
+pub(super) fn path_hash(path: &Path) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    path.hash(&mut hasher);
+    hasher.finish()
+}
+
 #[derive(Debug)]
-enum ImportSource {
-    CapturedFile,
-    AlreadyLoaded,
+struct ImportSource {
+    path: PathBuf,
+    scope: DependencyScope,
+    supplied: bool,
 }
 
 #[derive(Debug, Default)]
 pub struct ImportQueue {
-    sources: Vec<((PathBuf, DependencyScope), ImportSource)>, // Sorted by `(path, scope)` so `find_slot` can fast-path ascending tails.
-    pending: Vec<(PathBuf, DependencyScope)>, // Insertion-ordered frontier; filtered against `sources` in `take_frontier` so `mark_loaded` cancels queued reads in place.
+    sources: Vec<ImportSource>,
+    // Only this index moves on insertion. Frontier order follows discovery.
+    by_path: Vec<(u64, usize)>,
+    pending: Vec<usize>,
 }
 
 impl ImportQueue {
     pub fn seed(&mut self, path: PathBuf, scope: DependencyScope) {
-        self.push(path, scope);
+        self.register(Cow::Owned(path), scope, false);
     }
 
     pub fn enqueue(
@@ -28,125 +41,50 @@ impl ImportQueue {
         imports: Vec<(PathBuf, DependencyScope)>,
     ) -> Result<(), Vec<diagnostics::Diagnostic>> {
         for (path, scope) in imports {
-            self.push(path, scope);
+            self.register(Cow::Owned(path), scope, false);
         }
 
         Ok(())
     }
 
-    fn find_slot(&self, path: &Path, scope: DependencyScope) -> Result<usize, usize> {
-        match self.sources.last() {
-            Some(((last_path, last_scope), _)) => match last_path
-                .as_path()
-                .cmp(path)
-                .then_with(|| last_scope.cmp(&scope))
-            {
-                std::cmp::Ordering::Less => Err(self.sources.len()),
-                std::cmp::Ordering::Equal => Ok(self.sources.len() - 1),
-                std::cmp::Ordering::Greater => {
-                    let last_index = self.sources.len() - 1;
-                    search_sorted_by(
-                        &self.sources[..last_index],
-                        |((existing_path, existing_scope), _)| {
-                            existing_path
-                                .as_path()
-                                .cmp(path)
-                                .then_with(|| existing_scope.cmp(&scope))
-                        },
-                    )
-                }
-            },
-            None => Err(0),
+    fn register(&mut self, path: Cow<'_, Path>, scope: DependencyScope, supplied: bool) {
+        let hash = path_hash(&path);
+        let start = self.by_path.partition_point(|&(key, _)| key < hash);
+        for &(key, index) in &self.by_path[start..] {
+            if key != hash {
+                break;
+            }
+            let source = &mut self.sources[index];
+            if source.scope == scope && source.path == *path {
+                source.supplied |= supplied;
+                return;
+            }
+        }
+        let index = self.sources.len();
+        self.sources.push(ImportSource {
+            path: path.into_owned(),
+            scope,
+            supplied,
+        });
+        self.by_path.insert(start, (hash, index));
+        if !supplied {
+            self.pending.push(index);
         }
     }
 
     pub fn mark_loaded(&mut self, path: &Path, scope: DependencyScope) {
-        match self.find_slot(path, scope) {
-            Ok(index) => self.sources[index].1 = ImportSource::AlreadyLoaded,
-            Err(index) => self.sources.insert(
-                index,
-                ((path.to_path_buf(), scope), ImportSource::AlreadyLoaded),
-            ),
-        }
+        self.register(Cow::Borrowed(path), scope, true);
     }
 
     pub fn take_frontier(&mut self) -> Option<Vec<(PathBuf, DependencyScope)>> {
-        let mut pending = std::mem::take(&mut self.pending);
-        pending.retain(|file| {
-            lookup_sorted_by(&self.sources, |(key, _)| key.cmp(file))
-                .is_some_and(|index| matches!(self.sources[index].1, ImportSource::CapturedFile))
-        });
-        (!pending.is_empty()).then_some(pending)
-    }
-
-    fn push(&mut self, path: PathBuf, scope: DependencyScope) {
-        match self.find_slot(path.as_path(), scope) {
-            Ok(_) => {}
-            Err(index) => {
-                self.pending.push((path.clone(), scope));
-                self.sources
-                    .insert(index, ((path, scope), ImportSource::CapturedFile));
+        let mut frontier = Vec::with_capacity(self.pending.len());
+        for index in self.pending.drain(..) {
+            let source = &self.sources[index];
+            if !source.supplied {
+                frontier.push((source.path.clone(), source.scope));
             }
         }
-    }
-}
-
-fn lookup_sorted_by<T>(
-    slice: &[T],
-    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
-) -> Option<usize> {
-    let first = slice.first()?;
-    match compare(first) {
-        std::cmp::Ordering::Equal => return Some(0),
-        std::cmp::Ordering::Greater => return None,
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = slice.len() - 1;
-    if last_index == 0 {
-        return None;
-    }
-    match compare(&slice[last_index]) {
-        std::cmp::Ordering::Equal => Some(last_index),
-        std::cmp::Ordering::Less => None,
-        std::cmp::Ordering::Greater => (last_index > 1)
-            .then(|| {
-                slice[1..last_index]
-                    .binary_search_by(compare)
-                    .ok()
-                    .map(|offset| 1 + offset)
-            })
-            .flatten(),
-    }
-}
-
-fn search_sorted_by<T>(
-    slice: &[T],
-    mut compare: impl FnMut(&T) -> std::cmp::Ordering,
-) -> Result<usize, usize> {
-    let Some(first) = slice.first() else {
-        return Err(0);
-    };
-    match compare(first) {
-        std::cmp::Ordering::Equal => return Ok(0),
-        std::cmp::Ordering::Greater => return Err(0),
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = slice.len() - 1;
-    if last_index == 0 {
-        return Err(1);
-    }
-    match compare(&slice[last_index]) {
-        std::cmp::Ordering::Equal => Ok(last_index),
-        std::cmp::Ordering::Less => Err(slice.len()),
-        std::cmp::Ordering::Greater => {
-            if last_index == 1 {
-                return Err(1);
-            }
-            match slice[1..last_index].binary_search_by(compare) {
-                Ok(offset) => Ok(1 + offset),
-                Err(offset) => Err(1 + offset),
-            }
-        }
+        (!frontier.is_empty()).then_some(frontier)
     }
 }
 
@@ -174,7 +112,7 @@ mod tests {
     }
 
     #[test]
-    fn ascending_tail_fast_path_and_out_of_order_updates_stay_consistent() {
+    fn out_of_order_updates_preserve_frontier_order() {
         let mut imports = ImportQueue::default();
         let a = PathBuf::from("a.omg");
         let b = PathBuf::from("b.omg");
@@ -183,6 +121,8 @@ mod tests {
         imports.seed(b.clone(), Build);
         imports.seed(c.clone(), Build);
         imports.seed(c.clone(), Build);
+        imports.seed(PathBuf::from("folder/./file.omg"), Build);
+        imports.mark_loaded(Path::new("folder/file.omg"), Build);
         imports.mark_loaded(&c, Build);
         imports.mark_loaded(&PathBuf::from("d.omg"), Product);
         imports.seed(PathBuf::from("d.omg"), Product);

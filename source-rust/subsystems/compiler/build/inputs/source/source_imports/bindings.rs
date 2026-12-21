@@ -2,6 +2,7 @@
 
 use super::ReconciledPackageImportRequest;
 use super::SourceStorage;
+use super::import_queue::path_hash;
 use crate::PackageCompilationInputs;
 use diagnostics::Diagnostic;
 use source_compiler::SourceImport;
@@ -108,13 +109,11 @@ impl PendingPackageImport {
             DependencyScope::Product => crate::build_declarations::DependencyPurpose::Product,
             DependencyScope::Build => crate::build_declarations::DependencyPurpose::Build,
         };
-        let admitted = packages
-            .dependency_build_handoff_instances()
-            .filter(|(scope, bundle)| *scope == purpose && bundle.package() == self.request.package)
-            .map(|(_, bundle)| bundle);
+        let admitted = packages.dependency_build_handoff_for_import(self.request.package, purpose);
         // A prepared Build can supply its own output separately from the
         // package graph. If both retain it, they name one issued handoff.
         for bundle in admitted
+            .into_iter()
             .filter(|bundle| Some(*bundle) != prepared)
             .chain(prepared)
         {
@@ -224,32 +223,15 @@ pub(crate) fn retain_import_bindings(
         .iter()
         .filter(|(_, roots)| storage.sources.source_is_selected(roots.source_id))
         .map(|(_, roots)| {
-            storage
+            let file = storage
                 .sources
                 .get(roots.source_id)
-                .expect("parsed roots retain their source-map instance")
+                .expect("parsed roots retain their source-map instance");
+            (path_hash(&file.path), file)
         })
         .collect::<Vec<_>>();
-    if sources.len() > 1 {
-        let cmp_source = |left: &&source_admission::SourceFile,
-                          right: &&source_admission::SourceFile| {
-            left.path
-                .cmp(&right.path)
-                .then_with(|| {
-                    scope_order(left.dependency_scope).cmp(&scope_order(right.dependency_scope))
-                })
-                .then_with(|| left.source_id.0.cmp(&right.source_id.0))
-        };
-        if !sources
-            .windows(2)
-            .all(|pair| cmp_source(&pair[0], &pair[1]).is_lt())
-        {
-            if !sources.is_sorted_by(|left, right| cmp_source(left, right).is_le()) {
-                sources.sort_by(cmp_source);
-            }
-            sources.dedup_by_key(|file| file.source_id);
-        }
-    }
+    sources.sort_unstable_by_key(|(hash, file)| (*hash, file.source_id.0));
+    sources.dedup_by_key(|(_, file)| file.source_id);
     let mut imports = storage
         .resolved_imports
         .iter()
@@ -269,21 +251,15 @@ pub(crate) fn retain_import_bindings(
             .sources
             .get(occurrence.source)
             .expect("selected importer retains its source-map instance");
-        let position = first_sorted_index_by(&sources, |source| source.path < import.path);
-        let run_end = if position == sources.len() || sources[position].path != import.path {
-            position
-        } else if position + 1 == sources.len() || sources[position + 1].path != import.path {
-            position + 1
-        } else {
-            sources[position + 2..]
-                .iter()
-                .position(|source| source.path != import.path)
-                .map_or(sources.len(), |offset| position + 2 + offset)
-        };
-        let mut candidates = sources[position..run_end]
+        let hash = path_hash(&import.path);
+        let position = sources.partition_point(|(key, _)| *key < hash);
+        let mut candidates = sources[position..]
             .iter()
-            .copied()
-            .filter(|source| source.dependency_scope == importer.dependency_scope);
+            .take_while(|(key, _)| *key == hash)
+            .map(|(_, file)| *file)
+            .filter(|source| {
+                source.dependency_scope == importer.dependency_scope && source.path == import.path
+            });
         let declaration = candidates.next().ok_or_else(|| {
             vec![
                 Diagnostic::error(format!(
@@ -336,13 +312,6 @@ pub(crate) fn retain_import_bindings(
     Ok(bindings)
 }
 
-fn scope_order(scope: DependencyScope) -> u8 {
-    match scope {
-        DependencyScope::Product => 0,
-        DependencyScope::Build => 1,
-    }
-}
-
 fn lookup_sorted<T: Ord>(slice: &[T], target: &T) -> Option<usize> {
     let first = slice.first()?;
     match first.cmp(target) {
@@ -366,26 +335,6 @@ fn lookup_sorted<T: Ord>(slice: &[T], target: &T) -> Option<usize> {
             })
             .flatten(),
     }
-}
-
-fn first_sorted_index_by<T>(slice: &[T], mut is_less: impl FnMut(&T) -> bool) -> usize {
-    let Some(first) = slice.first() else {
-        return 0;
-    };
-    if !is_less(first) {
-        return 0;
-    }
-    let last_index = slice.len() - 1;
-    if last_index == 0 {
-        return 1;
-    }
-    if is_less(&slice[last_index]) {
-        return slice.len();
-    }
-    if last_index == 1 || is_less(&slice[last_index - 1]) {
-        return last_index;
-    }
-    1 + slice[1..last_index].partition_point(is_less)
 }
 
 #[cfg(test)]
