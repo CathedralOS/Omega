@@ -47,6 +47,7 @@ isa-aarch64 = { path = "../../../../targets/isa-aarch64" }
 isa-x86_64 = { path = "../../../../targets/isa-x86_64" }
 
 [dev-dependencies]
+iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "instr_info"] }
 entry-planning = { path = "../../../02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning", features = ["test-support"] }
 selected-form-encoding-to-resolved-layout = { path = ".", features = ["test-support"] }
 post-allocation-machine = { path = "../../../../representations/post-allocation-machine", features = ["test-support"] }

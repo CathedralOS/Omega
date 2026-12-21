@@ -3,6 +3,7 @@
 // dataflow, and local latency list scheduling.
 
 mod aarch64_control;
+mod x86_memory_folds;
 mod x86_scalar;
 
 use super::aarch64_decode::{

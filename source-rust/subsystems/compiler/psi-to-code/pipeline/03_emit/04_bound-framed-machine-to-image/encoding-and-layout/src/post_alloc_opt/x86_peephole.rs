@@ -20,6 +20,9 @@ use super::x86_decode::{bmi2_register_shift, decode_liveness, decode_x86_64};
 use machine_code::FunctionFragmentInstructionSpan;
 use selected_instructions::MachineAlternativeFamily;
 
+#[path = "x86_memory_folds.rs"]
+mod memory_folds;
+
 /// Fixed-capacity stack buffer for rewritten x86-64 instructions (at most 15 bytes,
 /// including two-instruction split lane reloads). Reuses the target span's existing
 /// `Vec<u8>` buffer via [`Self::write_into`] so peephole rewrites perform zero
@@ -2035,9 +2038,9 @@ impl VexPrefix {
     fn supported_evex(self) -> bool {
         match (self.map, self.opcode, self.pp) {
             (1, 0x10 | 0x11 | 0x28 | 0x29, 0 | 1) => self.w == self.pp && self.vvvv == 0,
-            (1, 0x6f | 0x7f, 1 | 2) => self.vvvv == 0,
+            (1, 0x6f | 0x7f, 1..=3) => self.vvvv == 0,
             (1, 0x58 | 0x59 | 0x5c..=0x5f, 0 | 1) => self.w == self.pp,
-            (1, 0xdb | 0xdf | 0xeb | 0xef, 1) => true,
+            (1, opcode, 1) if memory_folds::evex_packed_integer(opcode) => true,
             (1, 0xfe | 0xfa, 1) => self.w == 0,
             (1, 0xd4 | 0xfb, 1) => self.w == 1,
             _ => self.packed_fma(),
@@ -2271,9 +2274,16 @@ fn fold_scalar_operands(
             changed = true;
             continue;
         }
+        let load = match_mov_mem_to_gpr(&region[index].bytes);
+        if let Some(load) = load
+            && memory_folds::fold_stack_update(region, index, load, live_gpr_at_end)
+        {
+            changed = true;
+            continue;
+        }
         let (before, current) = region.split_at_mut(index);
         let bytes = &mut current[0].bytes;
-        if let Some(load) = match_mov_mem_to_gpr(bytes)
+        if let Some(load) = load
             && load.dst != 4
             && let Some((4, offset)) = load.addr.base_and_offset()
             && let Some(source) = stack_source(before, offset, load.is_64)
@@ -2752,10 +2762,11 @@ fn match_vex_vec_load(bytes: &[u8]) -> Option<VexVecLoad> {
     if vex.map != 1 || vex.vvvv != 0 {
         return None;
     }
-    let is_load = matches!(
-        (vex.pp, vex.opcode),
-        (0 | 1, 0x10) | (0 | 1, 0x28) | (1 | 2, 0x6f)
-    );
+    let is_load = (vex.evex && vex.pp == 3 && vex.opcode == 0x6f)
+        || matches!(
+            (vex.pp, vex.opcode),
+            (0 | 1, 0x10) | (0 | 1, 0x28) | (1 | 2, 0x6f)
+        );
     if !is_load {
         return None;
     }
