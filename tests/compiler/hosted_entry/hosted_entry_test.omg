@@ -1,3 +1,4 @@
+use {backend_target}/target_profile.omg as tp;
 use {entry_planning_hosted}/hosted_entry.omg as plan;
 use {physical_recipes}/hosted_entry.omg as recipe;
 use {encoding_and_layout_entry_encoders}/entry_encoders.omg as enc;
@@ -37,10 +38,15 @@ public machine test_windows_loader_fixups()
     mutable out: [u8; 20];
     mutable fixups: [|enc|::EntryFixup; 2];
     mutable failures: [u64; 0];
-    let win: |plan|::HostedEntryPlanResult = |plan|::plan_hosted_entry(|plan|::TARGET_WINDOWS_X64, |plan|::MODE_LOADER_STACK, @empty[..], 0, @mutable ops[..]);
+    let win: |plan|::HostedEntryPlanResult = |plan|::plan_hosted_entry(
+        |tp|::PROFILE_WINDOWS_X64,
+        |recipe|::HostedEntryMode::LoaderStack { mapping_bytes: 0 },
+        @empty[..],
+        @mutable ops[..]
+    );
     check(win.status == |plan|::STATUS_OK && win.op_count == 4 && win.import_count == 1);
     let x: |enc|::HostedEntryEncodeResult = |enc|::encode_hosted_entry(
-        |enc|::ARCH_X86_64,
+        win.architecture,
         @ops[..],
         @data_pool[..],
         @mutable out[..],
@@ -53,7 +59,7 @@ public machine test_windows_loader_fixups()
     check(fixups[0].destination.kind == |recipe|::SYM_BODY && fixups[0].offset == 5);
     check(fixups[1].destination.kind == |recipe|::SYM_IMPORT && fixups[1].destination.index == 0 && fixups[1].offset == 12);
     let wrong: |enc|::HostedEntryEncodeResult = |enc|::encode_hosted_entry(
-        |enc|::ARCH_AARCH64,
+        |tp|::ARCH_AARCH64,
         @ops[..],
         @data_pool[..],
         @mutable out[..],
@@ -61,10 +67,15 @@ public machine test_windows_loader_fixups()
         @mutable failures[..]
     );
     check(wrong.status == |enc|::HOSTED_ENCODE_ERR_ARCH);
-    let arm: |plan|::HostedEntryPlanResult = |plan|::plan_hosted_entry(|plan|::TARGET_WINDOWS_ARM64, |plan|::MODE_LOADER_STACK, @empty[..], 0, @mutable ops[..]);
+    let arm: |plan|::HostedEntryPlanResult = |plan|::plan_hosted_entry(
+        |tp|::PROFILE_WINDOWS_ARM64,
+        |recipe|::HostedEntryMode::LoaderStack { mapping_bytes: 0 },
+        @empty[..],
+        @mutable ops[..]
+    );
     check(arm.status == |plan|::STATUS_OK && arm.op_count == 4);
     let a: |enc|::HostedEntryEncodeResult = |enc|::encode_hosted_entry(
-        |enc|::ARCH_AARCH64,
+        arm.architecture,
         @ops[..],
         @data_pool[..],
         @mutable out[..],
@@ -86,7 +97,12 @@ public machine test_receiver_initialization_spans()
     mutable out: [u8; 512];
     mutable fixups: [|enc|::EntryFixup; 32];
     mutable failures: [u64; 8];
-    let job: |plan|::HostedEntryPlanResult = |plan|::plan_hosted_entry(|plan|::TARGET_LINUX_X64, |plan|::MODE_RECEIVER, @storage[..], 1, @mutable ops[..]);
+    let job: |plan|::HostedEntryPlanResult = |plan|::plan_hosted_entry(
+        |tp|::PROFILE_LINUX_X64,
+        |recipe|::HostedEntryMode::Receiver,
+        @storage[..],
+        @mutable ops[..]
+    );
     check(job.status == |plan|::STATUS_OK);
     match job.op_count <= ops.length {
         false -> {
@@ -94,7 +110,7 @@ public machine test_receiver_initialization_spans()
         },
         true -> {
             let encoded: |enc|::HostedEntryEncodeResult = |enc|::encode_hosted_entry(
-                |enc|::ARCH_X86_64,
+                job.architecture,
                 @ops[..job.op_count],
                 @pool[..],
                 @mutable out[..],
@@ -105,7 +121,7 @@ public machine test_receiver_initialization_spans()
             check(fixups[2].destination.kind == |recipe|::SYM_PRIVATE_RAM && fixups[2].destination.index == 0);
             check(out[20] == 0x42 && out[27] == 0x43);
             let short: |enc|::HostedEntryEncodeResult = |enc|::encode_hosted_entry(
-                |enc|::ARCH_X86_64,
+                job.architecture,
                 @ops[..job.op_count],
                 @pool[..3],
                 @mutable out[..],
@@ -115,4 +131,64 @@ public machine test_receiver_initialization_spans()
             check(short.status == |enc|::HOSTED_ENCODE_ERR_OP);
         }
     };
+}
+
+machine check_linux_arguments(
+    profile: u8,
+    mapping: u64,
+    expected_fixup: u64,
+    expected_cost: u64
+)
+    crashes? Trap {
+    let empty: [|plan|::ReceiverStorageSpec; 0] = [];
+    let data_pool: [u8; 0] = [];
+    mutable ops: [|recipe|::HostedEntryOperation; 4];
+    mutable out: [u8; 256];
+    mutable fixups: [|enc|::EntryFixup; 1];
+    mutable failures: [u64; 0];
+    let job: |plan|::HostedEntryPlanResult = |plan|::plan_hosted_entry(
+        profile,
+        |recipe|::HostedEntryMode::LinuxArguments { mapping_bytes: mapping },
+        @empty[..],
+        @mutable ops[..]
+    );
+    check(job.status == |plan|::STATUS_OK && job.call_overhead == expected_cost && job.import_count == 0);
+    check(
+        match mapping == 0 {
+            true -> job.op_count == 3,
+            false ->
+                job.op_count == 4 && match ops[1] {
+                    |recipe|::HostedEntryOperation::MapLinuxStack { mapping_bytes } -> mapping_bytes == mapping,
+                    _ -> false
+                }
+        }
+    );
+    match job.op_count <= ops.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let encoded: |enc|::HostedEntryEncodeResult = |enc|::encode_hosted_entry(
+                job.architecture,
+                @ops[..job.op_count],
+                @data_pool[..],
+                @mutable out[..],
+                @mutable fixups[..],
+                @mutable failures[..]
+            );
+            check(encoded.status == |enc|::HOSTED_ENCODE_OK && encoded.fixup_count == 1);
+            check(fixups[0].offset == expected_fixup && fixups[0].destination.kind == |recipe|::SYM_BODY);
+        }
+    };
+}
+
+public machine test_linux_argument_views_precede_stack_switch()
+    satisfies HostedEntryTests::run
+    crashes? Trap {
+    // Argument views occupy 128 bytes on each architecture. The body fixup
+    // follows either the views alone or the views plus the guarded mapping.
+    check_linux_arguments(|tp|::PROFILE_LINUX_X64, 0, 129, 24);
+    check_linux_arguments(|tp|::PROFILE_LINUX_X64, 16842752, 226, 24);
+    check_linux_arguments(|tp|::PROFILE_LINUX_ARM64, 0, 128, 16);
+    check_linux_arguments(|tp|::PROFILE_LINUX_ARM64, 16842752, 232, 16);
 }

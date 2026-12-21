@@ -1,7 +1,7 @@
+use {backend_target}/target_profile.omg as tp;
 use {physical_recipes}/hosted_entry.omg as recipe;
 use hosted_entry.omg as he;
 use windows_internet.omg as wi;
-use hosted.omg as ep;
 
 public data Trap {}
 
@@ -34,14 +34,13 @@ public machine test_hosted_loader_and_linux_arguments_all_targets()
     crashes? Trap {
     assert_true(|he|::reg_bit(63u64) == 9223372036854775808u64);
     assert_true(|he|::reg_bit(64u64) == 0u64);
-    let empty_storage: [|he|::ReceiverStorageSpec; 1] = [|he|::ReceiverStorageSpec { contents_len: 0u64, observation_header_len: 0u64, runtime_position: 0u32,.. }];
+    let empty_storage: [|he|::ReceiverStorageSpec; 0] = [];
     mutable ops: [|recipe|::HostedEntryOperation; 32];
 
     let lin_x64: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(
-        |he|::TARGET_LINUX_X64,
-        |he|::MODE_LOADER_STACK,
+        |tp|::PROFILE_LINUX_X64,
+        |recipe|::HostedEntryMode::LoaderStack { mapping_bytes: 0 },
         @empty_storage[..],
-        0u64,
         @mutable ops[..]
     );
     assert_true(lin_x64.status == |he|::STATUS_OK);
@@ -50,10 +49,9 @@ public machine test_hosted_loader_and_linux_arguments_all_targets()
     assert_true(lin_x64.call_overhead == 8u64);
 
     let win_x64: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(
-        |he|::TARGET_WINDOWS_X64,
-        |he|::MODE_LOADER_STACK,
+        |tp|::PROFILE_WINDOWS_X64,
+        |recipe|::HostedEntryMode::LoaderStack { mapping_bytes: 0 },
         @empty_storage[..],
-        0u64,
         @mutable ops[..]
     );
     assert_true(win_x64.status == |he|::STATUS_OK);
@@ -86,10 +84,9 @@ public machine test_hosted_loader_and_linux_arguments_all_targets()
     assert_true((win_x64.effects.writes_mask & |he|::reg_bit(|he|::REG_X86_RCX)) != 0u64);
 
     let win_a64: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(
-        |he|::TARGET_WINDOWS_ARM64,
-        |he|::MODE_LOADER_STACK,
+        |tp|::PROFILE_WINDOWS_ARM64,
+        |recipe|::HostedEntryMode::LoaderStack { mapping_bytes: 0 },
         @empty_storage[..],
-        0u64,
         @mutable ops[..]
     );
     assert_true(win_a64.status == |he|::STATUS_OK);
@@ -123,10 +120,9 @@ public machine test_hosted_loader_and_linux_arguments_all_targets()
     assert_true((win_a64.effects.writes_mask & |he|::reg_bit(18u64)) == 0u64);
 
     let lin_args: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(
-        |he|::TARGET_LINUX_ARM64,
-        |he|::MODE_LINUX_ARGUMENTS,
+        |tp|::PROFILE_LINUX_ARM64,
+        |recipe|::HostedEntryMode::LinuxArguments { mapping_bytes: 0 },
         @empty_storage[..],
-        0u64,
         @mutable ops[..]
     );
     assert_true(lin_args.status == |he|::STATUS_OK);
@@ -134,20 +130,18 @@ public machine test_hosted_loader_and_linux_arguments_all_targets()
     assert_true(lin_args.call_overhead == 16u64);
 
     let bad_args: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(
-        |he|::TARGET_MACOS_ARM64,
-        |he|::MODE_LINUX_ARGUMENTS,
+        |tp|::PROFILE_MACOS_ARM64,
+        |recipe|::HostedEntryMode::LinuxArguments { mapping_bytes: 0 },
         @empty_storage[..],
-        0u64,
         @mutable ops[..]
     );
     assert_true(bad_args.status == |he|::STATUS_LINUX_ARGS_REQUIRED);
 
     // Owned-stack Windows entries stay import-free.
     let owned_win: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(
-        |he|::TARGET_WINDOWS_X64,
-        |he|::MODE_OWNED_STACK,
+        |tp|::PROFILE_WINDOWS_X64,
+        |recipe|::HostedEntryMode::OwnedStack,
         @empty_storage[..],
-        0u64,
         @mutable ops[..]
     );
     assert_true(owned_win.status == |he|::STATUS_OK);
@@ -156,10 +150,9 @@ public machine test_hosted_loader_and_linux_arguments_all_targets()
     assert_true(owned_win.call_overhead == 40u64);
 
     let owned_win_a64: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(
-        |he|::TARGET_WINDOWS_ARM64,
-        |he|::MODE_OWNED_STACK,
+        |tp|::PROFILE_WINDOWS_ARM64,
+        |recipe|::HostedEntryMode::OwnedStack,
         @empty_storage[..],
-        0u64,
         @mutable ops[..]
     );
     assert_true(owned_win_a64.status == |he|::STATUS_OK);
@@ -186,7 +179,12 @@ public machine test_hosted_receiver_linux_darwin_and_windows_plans()
     ];
     mutable ops: [|recipe|::HostedEntryOperation; 160];
 
-    let lin: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(|he|::TARGET_LINUX_X64, |he|::MODE_RECEIVER, @two_slots[..], 2u64, @mutable ops[..]);
+    let lin: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(
+        |tp|::PROFILE_LINUX_X64,
+        |recipe|::HostedEntryMode::Receiver,
+        @two_slots[..],
+        @mutable ops[..]
+    );
     assert_true(lin.status == |he|::STATUS_OK);
     assert_true(lin.import_count == 0u64);
     assert_true(lin.call_overhead == 8u64);
@@ -206,13 +204,23 @@ public machine test_hosted_receiver_linux_darwin_and_windows_plans()
         }
     );
 
-    let mac: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(|he|::TARGET_MACOS_ARM64, |he|::MODE_RECEIVER, @two_slots[..], 2u64, @mutable ops[..]);
+    let mac: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(
+        |tp|::PROFILE_MACOS_ARM64,
+        |recipe|::HostedEntryMode::Receiver,
+        @two_slots[..],
+        @mutable ops[..]
+    );
     assert_true(mac.status == |he|::STATUS_OK);
     assert_true(mac.import_count == 0u64);
     assert_true(mac.op_count == 41u64);
     assert_true((mac.effects.writes_mask & |he|::reg_bit(18u64)) == 0u64);
 
-    let win_a64: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(|he|::TARGET_WINDOWS_ARM64, |he|::MODE_RECEIVER, @two_slots[..], 2u64, @mutable ops[..]);
+    let win_a64: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(
+        |tp|::PROFILE_WINDOWS_ARM64,
+        |recipe|::HostedEntryMode::Receiver,
+        @two_slots[..],
+        @mutable ops[..]
+    );
     assert_true(win_a64.status == |he|::STATUS_OK);
     assert_true(win_a64.import_count == 5u64);
     assert_true((win_a64.effects.writes_mask & |he|::reg_bit(18u64)) == 0u64);
@@ -250,7 +258,12 @@ public machine test_hosted_receiver_linux_darwin_and_windows_plans()
             ..
         }
     ];
-    let win_x64: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(|he|::TARGET_WINDOWS_X64, |he|::MODE_RECEIVER, @five_slots[..], 5u64, @mutable ops[..]);
+    let win_x64: |he|::HostedEntryPlanResult = |he|::plan_hosted_entry(
+        |tp|::PROFILE_WINDOWS_X64,
+        |recipe|::HostedEntryMode::Receiver,
+        @five_slots[..],
+        @mutable ops[..]
+    );
     assert_true(win_x64.status == |he|::STATUS_OK);
     assert_true(win_x64.import_count == 5u64);
     assert_true(win_x64.call_overhead == 72u64);
@@ -327,18 +340,28 @@ public machine test_runtime_order_permutations_and_rejections()
     assert_true(|he|::compute_runtime_order(@valid[..], 3u64, 2u64, @mutable slots[..]).status == |he|::STATUS_RECEIVER_EXCEEDS_REGISTERS);
     mutable tiny_slots: [u64; 2];
     assert_true(|he|::compute_runtime_order(@valid[..], 3u64, 6u64, @mutable tiny_slots[..]).status == |he|::STATUS_CAPACITY_EXCEEDED);
-    assert_true(|he|::returns_to_loader(|he|::TARGET_MACOS_ARM64));
-    assert_true(|he|::returns_to_loader(|he|::TARGET_WINDOWS_X64));
-    assert_true(!|he|::returns_to_loader(|he|::TARGET_LINUX_X64));
-    assert_true(!|he|::returns_to_loader(|he|::TARGET_UEFI_X64));
-    assert_true(!|he|::returns_to_loader(99u64));
+    assert_true(|he|::returns_to_loader(|tp|::PROFILE_MACOS_ARM64));
+    assert_true(|he|::returns_to_loader(|tp|::PROFILE_WINDOWS_X64));
+    assert_true(!|he|::returns_to_loader(|tp|::PROFILE_LINUX_X64));
+    assert_true(!|he|::returns_to_loader(|tp|::PROFILE_UEFI_X64));
+    assert_true(!|he|::returns_to_loader(99u8));
 
     mutable ops: [|recipe|::HostedEntryOperation; 8];
-    assert_true(|he|::plan_hosted_entry(|he|::TARGET_UEFI_X64, |he|::MODE_LOADER_STACK, @valid[..], 0u64, @mutable ops[..]).status == |he|::STATUS_UNSUPPORTED_TARGET_OR_MODE);
-    assert_true(|he|::plan_hosted_entry(|he|::TARGET_LINUX_X64, |he|::MODE_RECEIVER, @valid[..], 0u64, @mutable ops[..]).status == |he|::STATUS_UNSUPPORTED_TARGET_OR_MODE);
-    assert_true(|he|::plan_hosted_entry(|he|::TARGET_LINUX_X64, 99u64, @valid[..], 0u64, @mutable ops[..]).status == |he|::STATUS_UNSUPPORTED_TARGET_OR_MODE);
-    assert_true(|he|::plan_hosted_entry(|he|::TARGET_LINUX_X64, 99u64, @valid[..], 1u64, @mutable ops[..]).status == |he|::STATUS_UNSUPPORTED_TARGET_OR_MODE);
-    assert_true(|he|::plan_hosted_entry(|he|::TARGET_WINDOWS_ARM64, 4u64, @valid[..], 0u64, @mutable ops[..]).status == |he|::STATUS_UNSUPPORTED_TARGET_OR_MODE);
+    assert_true(|he|::plan_hosted_entry(|tp|::PROFILE_UEFI_X64, |recipe|::HostedEntryMode::LoaderStack { mapping_bytes: 0 }, @valid[..0], @mutable ops[..]).status == |he|::STATUS_UNSUPPORTED_TARGET_OR_MODE);
+    assert_true(|he|::plan_hosted_entry(|tp|::PROFILE_LINUX_X64, |recipe|::HostedEntryMode::Receiver, @valid[..0], @mutable ops[..]).status == |he|::STATUS_UNSUPPORTED_TARGET_OR_MODE);
+    assert_true(|he|::plan_hosted_entry(|tp|::PROFILE_LINUX_X64, |recipe|::HostedEntryMode::OwnedStack, @valid[..1], @mutable ops[..]).status == |he|::STATUS_UNSUPPORTED_TARGET_OR_MODE);
+    assert_true(|he|::plan_hosted_entry(
+        |tp|::PROFILE_WINDOWS_ARM64,
+        |recipe|::HostedEntryMode::LoaderStack { mapping_bytes: 131072 },
+        @valid[..0],
+        @mutable ops[..]
+    ).status == |he|::STATUS_UNSUPPORTED_TARGET_OR_MODE);
+    assert_true(|he|::plan_hosted_entry(
+        |tp|::PROFILE_LINUX_ARM64,
+        |recipe|::HostedEntryMode::LinuxArguments { mapping_bytes: 65537 },
+        @valid[..0],
+        @mutable ops[..]
+    ).status == |he|::STATUS_UNSUPPORTED_TARGET_OR_MODE);
 }
 
 public machine test_windows_internet_exports_and_effects()
@@ -370,18 +393,21 @@ public machine test_windows_internet_exports_and_effects()
     assert_true((local_res.effects.used_state & |he|::STATE_STACK_POINTER) != 0u16);
 }
 
-public machine test_hosted_entrypoints_wiring()
+public machine test_hosted_profiles_and_auxiliary_export()
     satisfies EntryHostedTests::run
     crashes? Trap {
-    assert_true(|ep|::hosted_supports_unit_entry(|he|::TARGET_LINUX_X64));
-    assert_true(|ep|::hosted_target_arch(|he|::TARGET_LINUX_ARM64) == |he|::ARCH_AARCH64);
-    assert_true(|ep|::hosted_returns_to_loader(|he|::TARGET_WINDOWS_X64));
-    assert_true(!|ep|::hosted_returns_to_loader(|he|::TARGET_LINUX_X64));
+    assert_true(|he|::supports_unit_entry(|tp|::PROFILE_LINUX_X64));
+    assert_true(|he|::supports_unit_entry(|tp|::PROFILE_WINDOWS_ARM64));
+    assert_true(!|he|::supports_unit_entry(|tp|::PROFILE_WASM32_WASI));
+    assert_true(!|he|::supports_unit_entry(|tp|::PROFILE_CROSS_PLATFORM_CLI));
+    assert_true(!|he|::supports_unit_entry(|tp|::PROFILE_LOCAL_UNCHECKED));
+    assert_true(!|he|::supports_unit_entry(|tp|::PROFILE_UEFI_X64));
+    assert_true(!|he|::supports_unit_entry(99u8));
 
     mutable ok_steps: [|wi|::AuxStepRow; 24];
-    let ok_res: |wi|::AuxExportResult = |ep|::hosted_plan_windows_internet_local_address(@mutable ok_steps[..]);
+    let ok_res: |wi|::AuxExportResult = |wi|::plan_windows_internet_local_address(@mutable ok_steps[..]);
     assert_true(ok_res.status == |wi|::WI_STATUS_OK && ok_res.step_count == 17u64);
     mutable tiny_steps: [|wi|::AuxStepRow; 2];
-    let bad_res: |wi|::AuxExportResult = |ep|::hosted_plan_windows_internet_local_address(@mutable tiny_steps[..]);
+    let bad_res: |wi|::AuxExportResult = |wi|::plan_windows_internet_local_address(@mutable tiny_steps[..]);
     assert_true(bad_res.status != |wi|::WI_STATUS_OK);
 }

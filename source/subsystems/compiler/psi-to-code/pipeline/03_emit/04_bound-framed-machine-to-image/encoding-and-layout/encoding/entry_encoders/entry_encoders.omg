@@ -1,9 +1,7 @@
+use {backend_target}/target_profile.omg as tp;
 use {physical_recipes}/hosted_entry.omg as recipe;
 // Adapter instruction, hosted entry, and physical stack-switch byte encoders.
 // 1:1 port of encoding-and-layout/src/encoding/entries/{adapters,hosted_entry,physical_stack_switch}.rs.
-
-public const ARCH_X86_64: u64 = 0u64;
-public const ARCH_AARCH64: u64 = 1u64;
 
 public const COND_EQUAL: u64 = 0u64;
 public const COND_NOT_EQUAL: u64 = 1u64;
@@ -363,7 +361,7 @@ public machine encode_hosted_x86_reference(
 }
 
 public machine encode_hosted_failure_branch(
-    arch: u64,
+    arch: u8,
     cond: u8,
     out: @mutable [u8],
     pos: u64
@@ -371,7 +369,7 @@ public machine encode_hosted_failure_branch(
     match cond <= |recipe|::FAIL_ABOVE_OR_EQUAL {
         false -> FailureBranchResult { ok: false, patch_offset: 0u64, next_pos: pos },
         true ->
-            match arch == ARCH_X86_64 {
+            match arch == |tp|::ARCH_X86_64 {
                 true ->
                     match out.length >= 6u64 && pos <= out.length - 6u64 {
                         false -> FailureBranchResult { ok: false, patch_offset: 0u64, next_pos: pos },
@@ -390,7 +388,7 @@ public machine encode_hosted_failure_branch(
                         }
                     },
                 false ->
-                    match arch == ARCH_AARCH64 && out.length >= 8u64 && pos <= out.length - 8u64 {
+                    match arch == |tp|::ARCH_AARCH64 && out.length >= 8u64 && pos <= out.length - 8u64 {
                         false -> FailureBranchResult { ok: false, patch_offset: 0u64, next_pos: pos },
                         true -> {
                             let skip_cond: u32 = match cond == |recipe|::FAIL_ZERO {
@@ -411,7 +409,7 @@ public machine encode_hosted_failure_branch(
 }
 
 public machine patch_hosted_failure_branch(
-    arch: u64,
+    arch: u8,
     out: @mutable [u8],
     patch_offset: u64,
     target: u64
@@ -419,7 +417,7 @@ public machine patch_hosted_failure_branch(
     match out.length >= 4u64 && patch_offset <= out.length - 4u64 {
         false -> false,
         true ->
-            match arch == ARCH_X86_64 {
+            match arch == |tp|::ARCH_X86_64 {
                 true -> {
                     let next_pc: u64 = patch_offset + 4u64;
                     match target >= next_pc {
@@ -446,7 +444,7 @@ public machine patch_hosted_failure_branch(
                     }
                 },
                 false ->
-                    match arch == ARCH_AARCH64 && ((patch_offset | target) & 3u64) == 0u64 {
+                    match arch == |tp|::ARCH_AARCH64 && ((patch_offset | target) & 3u64) == 0u64 {
                         false -> false,
                         true ->
                             match target >= patch_offset {
@@ -722,7 +720,7 @@ machine emit_a64_env_bytes_loop(
 // The direct ELF body ends in exit_group. A tail branch preserves its
 // aligned kernel arrival convention without adding another return address.
 public machine encode_linux_entry(
-    arch: u64,
+    arch: u8,
     mapping_bytes: u64,
     out: @mutable [u8],
     pos: u64,
@@ -734,12 +732,12 @@ public machine encode_linux_entry(
     let distance: u64 = site -| body;
     transition {
         !setup.ok || mapping_bytes == 0 || body >= pos || site < pos -> failed,
-        arch == ARCH_X86_64 && distance <= 2147483643u64 && out.length >= 5 && site <= out.length - 5 -> {
+        arch == |tp|::ARCH_X86_64 && distance <= 2147483643u64 && out.length >= 5 && site <= out.length - 5 -> {
             out[site] = 0xe9;
             write_u32_le(out, site + 1, 0u32 -% ((distance + 5) as u32));
             EncodeResult { ok: true, next_pos: site + 5 }
         },
-        arch == ARCH_AARCH64 && distance <= 134217728 && ((body | site) & 3) == 0 && out.length >= 4 && site <= out.length - 4 -> {
+        arch == |tp|::ARCH_AARCH64 && distance <= 134217728 && ((body | site) & 3) == 0 && out.length >= 4 && site <= out.length - 4 -> {
             let delta: u32 = 0u32 -% ((distance >> 2u64) as u32);
             write_u32_le(out, site, 0x14000000u32 | (delta & 0x03ffffffu32));
             EncodeResult { ok: true, next_pos: site + 4 }
@@ -752,16 +750,16 @@ public machine encode_linux_entry(
 // the argument registers before switching SP. Both syscall failures take
 // exit_group(127). The caller emits the continuation on the new stack.
 public machine encode_linux_stack(
-    arch: u64,
+    arch: u8,
     mapping_bytes: u64,
     out: @mutable [u8],
     pos: u64
 ) -> EncodeResult {
     transition {
-        arch != ARCH_X86_64 && arch != ARCH_AARCH64 -> EncodeResult { ok: false, next_pos: pos },
+        arch != |tp|::ARCH_X86_64 && arch != |tp|::ARCH_AARCH64 -> EncodeResult { ok: false, next_pos: pos },
         mapping_bytes == 0 -> EncodeResult { ok: pos <= out.length, next_pos: pos },
-        mapping_bytes <= 65536 || mapping_bytes > 9223372036854775807u64 || (mapping_bytes & 65535) != 0 -> EncodeResult { ok: false, next_pos: pos },
-        arch == ARCH_X86_64 -> {
+        !|recipe|::valid_linux_mapping(mapping_bytes) -> EncodeResult { ok: false, next_pos: pos },
+        arch == |tp|::ARCH_X86_64 -> {
             mutable code: [u8; 97] = [
                 0x57u8,
                 0x56u8,
@@ -2108,7 +2106,7 @@ machine emit_a64_init_bytes_loop(
 }
 
 machine patch_all_hosted_failures_loop(
-    arch: u64,
+    arch: u8,
     out: @mutable [u8],
     failures: @[u64],
     fail_count: u64,
@@ -2143,7 +2141,7 @@ machine failed_hosted(
 }
 
 machine encode_hosted_operation(
-    arch: u64,
+    arch: u8,
     operation: |recipe|::HostedEntryOperation,
     init_pool: @[u8],
     out: @mutable [u8],
@@ -2174,7 +2172,7 @@ machine encode_hosted_operation(
         },
         |recipe|::HostedEntryOperation::X86Fixed { template } -> {
             transition {
-                arch != ARCH_X86_64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
+                arch != |tp|::ARCH_X86_64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 _ -> {
                     let r: EncodeResult = encode_hosted_x86_template(template, out, pos);
                     match !r.ok {
@@ -2194,7 +2192,7 @@ machine encode_hosted_operation(
         },
         |recipe|::HostedEntryOperation::X86Reference { reference, reg, destination, addend } -> {
             transition {
-                arch != ARCH_X86_64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
+                arch != |tp|::ARCH_X86_64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 reg > 15 -> failed_hosted(HOSTED_ENCODE_ERR_OP),
                 _ ->
                     match fixup_count >= out_fixups.length {
@@ -2226,7 +2224,7 @@ machine encode_hosted_operation(
         },
         |recipe|::HostedEntryOperation::X86Initialize { destination, start, length } -> {
             transition {
-                arch != ARCH_X86_64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
+                arch != |tp|::ARCH_X86_64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 _ ->
                     match start > init_pool.length || length > init_pool.length - start {
                         true -> failed_hosted(HOSTED_ENCODE_ERR_OP),
@@ -2250,7 +2248,7 @@ machine encode_hosted_operation(
         },
         |recipe|::HostedEntryOperation::X86Stack { bytes, release } -> {
             transition {
-                arch != ARCH_X86_64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
+                arch != |tp|::ARCH_X86_64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 bytes > 127 -> failed_hosted(HOSTED_ENCODE_ERR_OP),
                 _ ->
                     match out.length < 4u64 || pos > out.length - 4u64 {
@@ -2277,7 +2275,7 @@ machine encode_hosted_operation(
         },
         |recipe|::HostedEntryOperation::X86StackConstant { offset, value } -> {
             transition {
-                arch != ARCH_X86_64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
+                arch != |tp|::ARCH_X86_64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 offset > 127 -> failed_hosted(HOSTED_ENCODE_ERR_OP),
                 _ ->
                     match out.length < 9u64 || pos > out.length - 9u64 {
@@ -2303,7 +2301,7 @@ machine encode_hosted_operation(
         },
         |recipe|::HostedEntryOperation::X86WriteLength { bytes, windows } -> {
             transition {
-                arch != ARCH_X86_64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
+                arch != |tp|::ARCH_X86_64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 _ ->
                     match windows {
                         true ->
@@ -2344,7 +2342,7 @@ machine encode_hosted_operation(
         },
         |recipe|::HostedEntryOperation::X86CompareLength { bytes, windows } -> {
             transition {
-                arch != ARCH_X86_64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
+                arch != |tp|::ARCH_X86_64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 _ ->
                     match out.length < 8u64 || pos > out.length - 8u64 {
                         true -> failed_hosted(HOSTED_ENCODE_ERR_CAPACITY),
@@ -2411,7 +2409,7 @@ machine encode_hosted_operation(
             },
         |recipe|::HostedEntryOperation::A64Fixed { template } -> {
             transition {
-                arch != ARCH_AARCH64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
+                arch != |tp|::ARCH_AARCH64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 _ -> {
                     let r: EncodeResult = encode_hosted_a64_template(template, out, pos);
                     match !r.ok {
@@ -2431,7 +2429,7 @@ machine encode_hosted_operation(
         },
         |recipe|::HostedEntryOperation::A64Address { reg, destination } -> {
             transition {
-                arch != ARCH_AARCH64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
+                arch != |tp|::ARCH_AARCH64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 reg > 31 -> failed_hosted(HOSTED_ENCODE_ERR_OP),
                 _ ->
                     match out_fixups.length < 2u64 || fixup_count > out_fixups.length - 2u64 {
@@ -2469,7 +2467,7 @@ machine encode_hosted_operation(
         },
         |recipe|::HostedEntryOperation::A64Initialize { destination, start, length } -> {
             transition {
-                arch != ARCH_AARCH64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
+                arch != |tp|::ARCH_AARCH64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 _ ->
                     match start > init_pool.length || length > init_pool.length - start || out_fixups.length < 2u64 || fixup_count > out_fixups.length - 2u64 {
                         true -> failed_hosted(HOSTED_ENCODE_ERR_CAPACITY),
@@ -2511,7 +2509,7 @@ machine encode_hosted_operation(
         },
         |recipe|::HostedEntryOperation::A64Count { reg, value } -> {
             transition {
-                arch != ARCH_AARCH64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
+                arch != |tp|::ARCH_AARCH64 -> failed_hosted(HOSTED_ENCODE_ERR_ARCH),
                 reg > 31 -> failed_hosted(HOSTED_ENCODE_ERR_OP),
                 _ -> {
                     let r: EncodeResult = encode_hosted_a64_count(reg as u8, value, out, pos);
@@ -2534,7 +2532,7 @@ machine encode_hosted_operation(
             match fixup_count >= out_fixups.length {
                 true -> failed_hosted(HOSTED_ENCODE_ERR_CAPACITY),
                 false ->
-                    match arch == ARCH_X86_64 {
+                    match arch == |tp|::ARCH_X86_64 {
                         true ->
                             match out.length < 5u64 || pos > out.length - 5u64 {
                                 true -> failed_hosted(HOSTED_ENCODE_ERR_CAPACITY),
@@ -2584,7 +2582,7 @@ machine encode_hosted_operation(
 }
 
 machine encode_hosted_ops_loop(
-    arch: u64,
+    arch: u8,
     ops: @[|recipe|::HostedEntryOperation],
     init_pool: @[u8],
     out: @mutable [u8],
@@ -2670,14 +2668,14 @@ machine encode_hosted_ops_loop(
 // program (x86-64 or AArch64), emits symbolic relocation fixups, validates
 // failure-label uniqueness/presence, and patches all failure branches.
 public machine encode_hosted_entry(
-    arch: u64,
+    arch: u8,
     ops: @[|recipe|::HostedEntryOperation],
     init_pool: @[u8],
     out: @mutable [u8],
     out_fixups: @mutable [EntryFixup],
     scratch_failures: @mutable [u64]
 ) -> HostedEntryEncodeResult {
-    match arch == ARCH_X86_64 || arch == ARCH_AARCH64 {
+    match arch == |tp|::ARCH_X86_64 || arch == |tp|::ARCH_AARCH64 {
         false -> HostedEntryEncodeResult {
                 status: HOSTED_ENCODE_ERR_ARCH,
                 bytes_written: 0u64,

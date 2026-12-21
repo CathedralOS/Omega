@@ -1,3 +1,4 @@
+use {backend_target}/target_profile.omg as tp;
 use {physical_recipes}/hosted_entry.omg as recipe;
 public const STATUS_OK: u64 = 0u64;
 public const STATUS_UNSUPPORTED_TARGET_OR_MODE: u64 = 1u64;
@@ -11,24 +12,6 @@ public const STATUS_CAPACITY_EXCEEDED: u64 = 8u64;
 
 public const MAX_U32_U64: u64 = 4294967295u64;
 public const SENTINEL_SLOT: u64 = 18446744073709551615u64;
-
-public const TARGET_LINUX_X64: u64 = 0u64;
-public const TARGET_LINUX_ARM64: u64 = 1u64;
-public const TARGET_MACOS_ARM64: u64 = 2u64;
-public const TARGET_MACOS_X64: u64 = 3u64;
-public const TARGET_WINDOWS_X64: u64 = 4u64;
-public const TARGET_WINDOWS_ARM64: u64 = 5u64;
-public const TARGET_UEFI_X64: u64 = 6u64;
-public const TARGET_WASM32: u64 = 7u64;
-
-public const ARCH_X86_64: u64 = 0u64;
-public const ARCH_AARCH64: u64 = 1u64;
-public const ARCH_WASM: u64 = 2u64;
-
-public const MODE_LOADER_STACK: u64 = 0u64;
-public const MODE_LINUX_ARGUMENTS: u64 = 1u64;
-public const MODE_OWNED_STACK: u64 = 2u64;
-public const MODE_RECEIVER: u64 = 3u64;
 
 public const REG_X86_RAX: u64 = 0u64;
 public const REG_X86_RCX: u64 = 1u64;
@@ -75,6 +58,7 @@ public data EmitStepResult [copy] {
 }
 
 public data HostedEntryPlanResult [copy] {
+    architecture: u8;
     status: u64;
     op_count: u64;
     import_count: u64;
@@ -102,29 +86,19 @@ public machine reg_bit(
 }
 
 public machine supports_unit_entry(
-    target: u64
+    profile: u8
 ) -> bool8 {
-    target <= TARGET_WINDOWS_ARM64
-}
-
-public machine target_arch(
-    target: u64
-) -> u64 {
-    match target == TARGET_LINUX_X64 || target == TARGET_MACOS_X64 || target == TARGET_WINDOWS_X64 || target == TARGET_UEFI_X64 {
-        true -> ARCH_X86_64,
-        false -> {
-            match target == TARGET_LINUX_ARM64 || target == TARGET_MACOS_ARM64 || target == TARGET_WINDOWS_ARM64 {
-                true -> ARCH_AARCH64,
-                false -> ARCH_WASM
-            }
-        }
-    }
+    let slot: |tp|::EntrySlotInfo = |tp|::profile_program_entry_slot(profile);
+    let target: |tp|::NativeTarget = |tp|::profile_native_target(profile, |tp|::target_linux_x64());
+    |tp|::profile_has_native_realization(profile) && slot.exists && slot.schema == |tp|::ENTRY_SCHEMA_HOSTED_APP && slot.physical_contract_package != |tp|::ENTRY_CONTRACT_PKG_NONE
+        && (target.architecture == |tp|::ARCH_X86_64 || target.architecture == |tp|::ARCH_AARCH64)
 }
 
 public machine returns_to_loader(
-    target: u64
+    profile: u8
 ) -> bool8 {
-    target == TARGET_MACOS_ARM64 || target == TARGET_MACOS_X64 || target == TARGET_WINDOWS_X64 || target == TARGET_WINDOWS_ARM64
+    let target: |tp|::NativeTarget = |tp|::profile_native_target(profile, |tp|::target_linux_x64());
+    supports_unit_entry(profile) && (target.object_format == |tp|::FMT_MACHO || target.object_format == |tp|::FMT_COFF)
 }
 
 machine push_op(
@@ -270,15 +244,16 @@ public machine compute_runtime_order(
 }
 
 machine plan_loader(
-    target: u64,
+    target: u8,
+    arch: u8,
     ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult {
     // A foreign call can leave Windows worker threads running. Returning from
     // the raw PE entry ends only this thread; exit after the body cleans up (#16042).
-    match target == TARGET_WINDOWS_X64 || target == TARGET_WINDOWS_ARM64 {
+    match target == |tp|::PROFILE_WINDOWS_X64 || target == |tp|::PROFILE_WINDOWS_ARM64 {
         true -> {
-            let r0: EmitStepResult = match target == TARGET_WINDOWS_X64 {
+            let r0: EmitStepResult = match target == |tp|::PROFILE_WINDOWS_X64 {
                 true -> push_op(ops, op_count, |recipe|::HostedEntryOperation::X86Stack { bytes: 40u32, release: false }),
                 false -> push_a64_fixed(ops, op_count, |recipe|::A64_TMPL_SAVE_LOADER_FRAME)
             };
@@ -289,7 +264,7 @@ machine plan_loader(
                     match r1.status == STATUS_OK {
                         false -> r1,
                         true -> {
-                            let r2: EmitStepResult = match target == TARGET_WINDOWS_X64 {
+                            let r2: EmitStepResult = match target == |tp|::PROFILE_WINDOWS_X64 {
                                 true -> push_x86_fixed(ops, r1.op_count, |recipe|::X86_TMPL_WINDOWS_EXIT_STATUS_ZERO),
                                 false -> push_a64_fixed(ops, r1.op_count, |recipe|::A64_TMPL_WINDOWS_EXIT_STATUS_ZERO)
                             };
@@ -303,7 +278,7 @@ machine plan_loader(
             }
         },
         false ->
-            match target_arch(target) == ARCH_AARCH64 {
+            match arch == |tp|::ARCH_AARCH64 {
                 true -> {
                     let ret: bool8 = returns_to_loader(target);
                     let r0: EmitStepResult = match ret {
@@ -333,7 +308,7 @@ machine plan_loader(
                     }
                 },
                 false -> {
-                    let bytes: u32 = match target == TARGET_MACOS_X64 {
+                    let bytes: u32 = match target == |tp|::PROFILE_MACOS_X64 {
                         true -> 8u32,
                         false -> 0u32
                     };
@@ -355,7 +330,7 @@ machine plan_loader(
                                     match r2.status == STATUS_OK {
                                         false -> r2,
                                         true -> {
-                                            let exit_tpl: u8 = match target == TARGET_LINUX_X64 {
+                                            let exit_tpl: u8 = match target == |tp|::PROFILE_LINUX_X64 {
                                                 true -> |recipe|::X86_TMPL_LINUX_UNIT_EXIT_ZERO,
                                                 false -> |recipe|::X86_TMPL_RETURN_ZERO
                                             };
@@ -561,15 +536,15 @@ machine emit_a64_obs_step(
 }
 
 machine plan_aarch64(
-    target: u64,
+    target: u8,
     storage: @[ReceiverStorageSpec],
     storage_count: u64,
     ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult
     requires storage_count <= storage.length {
-    let darwin: bool8 = target == TARGET_MACOS_ARM64;
-    match !darwin && target != TARGET_LINUX_ARM64 && storage_count > 0u64 {
+    let darwin: bool8 = target == |tp|::PROFILE_MACOS_ARM64;
+    match !darwin && target != |tp|::PROFILE_LINUX_ARM64 && storage_count > 0u64 {
         true -> EmitStepResult { status: STATUS_UNSUPPORTED_A64_RECEIVER, op_count: op_count },
         false -> {
             let r0: EmitStepResult = push_a64_addr(ops, op_count, 9u64, |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 });
@@ -2162,7 +2137,7 @@ public machine merge_effects(
 }
 
 machine op_effect(
-    arch: u64,
+    arch: u8,
     row: |recipe|::HostedEntryOperation
 ) -> StateEffectsMask {
     match row {
@@ -2281,7 +2256,7 @@ machine op_effect(
             },
         |recipe|::HostedEntryOperation::A64Fixed { template } -> a64_template_effect(template),
         |recipe|::HostedEntryOperation::Call { destination } -> {
-            match arch == ARCH_X86_64 {
+            match arch == |tp|::ARCH_X86_64 {
                 true ->
                     StateEffectsMask {
                         reads_mask: reg_bit(REG_X86_RSP),
@@ -2290,7 +2265,7 @@ machine op_effect(
                         clobbered_state: STATE_STACK_POINTER
                     },
                 false -> {
-                    match arch == ARCH_AARCH64 {
+                    match arch == |tp|::ARCH_AARCH64 {
                         true -> StateEffectsMask {
                                 reads_mask: 0u64,
                                 writes_mask: reg_bit(30u64),
@@ -2312,7 +2287,7 @@ machine op_effect(
         |recipe|::HostedEntryOperation::X86Initialize { destination, start, length } -> empty_effects(),
         |recipe|::HostedEntryOperation::FailureLabel -> empty_effects(),
         |recipe|::HostedEntryOperation::MapLinuxStack { mapping_bytes } -> {
-            let x86: bool8 = arch == ARCH_X86_64;
+            let x86: bool8 = arch == |tp|::ARCH_X86_64;
             StateEffectsMask {
                 reads_mask: match x86 {
                     true -> reg_bit(REG_X86_RSP) | reg_bit(REG_X86_RDI) | reg_bit(REG_X86_RSI),
@@ -2331,7 +2306,7 @@ machine op_effect(
 }
 
 machine accumulate_effects_step(
-    arch: u64,
+    arch: u8,
     ops: @[|recipe|::HostedEntryOperation],
     cursor: u64,
     end: u64,
@@ -2350,7 +2325,7 @@ machine accumulate_effects_step(
 }
 
 public machine compute_operation_effects(
-    arch: u64,
+    arch: u8,
     ops: @[|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> StateEffectsMask
@@ -2359,7 +2334,7 @@ public machine compute_operation_effects(
 }
 
 machine plan_owned_stack_x64(
-    target: u64,
+    target: u8,
     ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult {
@@ -2385,7 +2360,7 @@ machine plan_owned_stack_x64(
             match r1.status == STATUS_OK {
                 false -> r1,
                 true -> {
-                    let r2: EmitStepResult = match target == TARGET_WINDOWS_X64 {
+                    let r2: EmitStepResult = match target == |tp|::PROFILE_WINDOWS_X64 {
                         false -> r1,
                         true -> push_op(ops, r1.op_count, |recipe|::HostedEntryOperation::X86Stack { bytes: 32u32, release: false })
                     };
@@ -2407,7 +2382,7 @@ machine plan_owned_stack_x64(
                                     match r4.status == STATUS_OK {
                                         false -> r4,
                                         true -> {
-                                            let exit_tpl: u8 = match target == TARGET_LINUX_X64 {
+                                            let exit_tpl: u8 = match target == |tp|::PROFILE_LINUX_X64 {
                                                 true -> |recipe|::X86_TMPL_LINUX_UNIT_EXIT_ZERO,
                                                 false -> |recipe|::X86_TMPL_RETURN_ZERO
                                             };
@@ -2428,6 +2403,7 @@ machine fail_hosted(
     status: u64
 ) -> HostedEntryPlanResult {
     HostedEntryPlanResult {
+        architecture: 0,
         status: status,
         op_count: 0u64,
         import_count: 0u64,
@@ -2436,139 +2412,121 @@ machine fail_hosted(
     }
 }
 
+// On Linux the initial stack owns argv. Read its views before changing SP.
+public machine loader_call_overhead(
+    profile: u8,
+    arguments: bool8
+) -> u64 {
+    let views: u64 = match arguments {
+        true -> 16,
+        false -> 0
+    };
+    views + match profile == |tp|::PROFILE_LINUX_X64 {
+        true -> 8u64,
+        false -> 0u64
+    }
+}
+
+machine plan_loader_entry(
+    profile: u8,
+    arch: u8,
+    arguments: bool8,
+    mapping_bytes: u64,
+    ops: @mutable [|recipe|::HostedEntryOperation]
+) -> EmitStepResult {
+    let linux: bool8 = profile == |tp|::PROFILE_LINUX_X64 || profile == |tp|::PROFILE_LINUX_ARM64;
+    transition {
+        arguments && !linux -> EmitStepResult { status: STATUS_LINUX_ARGS_REQUIRED, op_count: 0 },
+        mapping_bytes != 0 && (!linux || !|recipe|::valid_linux_mapping(mapping_bytes)) ->
+            EmitStepResult { status: STATUS_UNSUPPORTED_TARGET_OR_MODE, op_count: 0 },
+        _ -> {
+            let views: EmitStepResult = match {
+                !arguments -> EmitStepResult { status: STATUS_OK, op_count: 0 },
+                arch == |tp|::ARCH_X86_64 -> push_x86_fixed(ops, 0, |recipe|::X86_TMPL_LINUX_ARGUMENT_VIEWS),
+                _ -> push_a64_fixed(ops, 0, |recipe|::A64_TMPL_LINUX_ARGUMENT_VIEWS)
+            };
+            let stack: EmitStepResult = match views.status == STATUS_OK && mapping_bytes != 0 {
+                true -> push_op(ops, views.op_count, |recipe|::HostedEntryOperation::MapLinuxStack { mapping_bytes: mapping_bytes }),
+                false -> views
+            };
+            match stack.status == STATUS_OK {
+                true -> plan_loader(profile, arch, ops, stack.op_count),
+                false -> stack
+            }
+        }
+    }
+}
+
 public machine plan_hosted_entry(
-    target: u64,
-    mode: u64,
+    profile: u8,
+    mode: |recipe|::HostedEntryMode,
     storage: @[ReceiverStorageSpec],
-    storage_count: u64,
     ops_out: @mutable [|recipe|::HostedEntryOperation]
-) -> HostedEntryPlanResult
-    requires storage_count <= storage.length {
-    // Reject unknown mode tags before dispatching so callers cannot fall
-    // through into owned-stack overhead paired with receiver op emission.
-    let bad_mode: bool8 = !supports_unit_entry(target) || mode > MODE_RECEIVER || (mode != MODE_RECEIVER && storage_count > 0u64) || (mode == MODE_RECEIVER
-        && storage_count == 0u64);
-    match bad_mode {
-        true -> fail_hosted(STATUS_UNSUPPORTED_TARGET_OR_MODE),
-        false -> {
-            let arch: u64 = target_arch(target);
-            let call_overhead: u64 = match mode {
-                0u64 ->
-                    match target == TARGET_LINUX_X64 {
-                        true -> 8u64,
-                        false -> 0u64
-                    },
-                1u64 ->
-                    match target == TARGET_LINUX_X64 {
-                        true -> 24u64,
-                        false -> 16u64
-                    },
-                3u64 -> {
-                    match target == TARGET_WINDOWS_X64 {
-                        true -> 72u64,
-                        false -> {
-                            match arch == ARCH_X86_64 {
-                                true -> 8u64,
-                                false -> 0u64
-                            }
-                        }
-                    }
-                },
-                _ -> {
-                    match target == TARGET_WINDOWS_X64 {
-                        true -> 40u64,
-                        false -> {
-                            match arch == ARCH_X86_64 {
-                                true -> 8u64,
-                                false -> 0u64
-                            }
-                        }
-                    }
-                }
-            };
-            let is_windows: bool8 = target == TARGET_WINDOWS_X64 || target == TARGET_WINDOWS_ARM64;
-            let import_count: u64 = match mode == MODE_RECEIVER && is_windows {
-                true -> 5u64,
-                false ->
-                    match mode == MODE_LOADER_STACK && is_windows {
-                        true -> 1u64,
-                        false -> 0u64
-                    }
-            };
+) -> HostedEntryPlanResult {
+    let receiver: bool8 = match mode {
+        |recipe|::HostedEntryMode::Receiver -> true,
+        _ -> false
+    };
+    transition {
+        !supports_unit_entry(profile) || receiver != (storage.length != 0) -> fail_hosted(STATUS_UNSUPPORTED_TARGET_OR_MODE),
+        _ -> {
+            let target: |tp|::NativeTarget = |tp|::profile_native_target(profile, |tp|::target_linux_x64());
+            let arch: u8 = target.architecture;
+            let windows: bool8 = target.object_format == |tp|::FMT_COFF;
             let emitted: EmitStepResult = match mode {
-                0u64 -> plan_loader(target, ops_out, 0u64),
-                1u64 -> {
-                    match target == TARGET_LINUX_X64 {
-                        true -> {
-                            let r0: EmitStepResult = push_x86_fixed(ops_out, 0u64, |recipe|::X86_TMPL_LINUX_ARGUMENT_VIEWS);
-                            match r0.status == STATUS_OK {
-                                false -> r0,
-                                true -> plan_loader(target, ops_out, r0.op_count)
-                            }
-                        },
-                        false -> {
-                            match target == TARGET_LINUX_ARM64 {
-                                true -> {
-                                    let r0: EmitStepResult = push_a64_fixed(ops_out, 0u64, |recipe|::A64_TMPL_LINUX_ARGUMENT_VIEWS);
-                                    match r0.status == STATUS_OK {
-                                        false -> r0,
-                                        true -> plan_loader(target, ops_out, r0.op_count)
-                                    }
-                                },
-                                false -> EmitStepResult { status: STATUS_LINUX_ARGS_REQUIRED, op_count: 0u64 }
-                            }
-                        }
+                |recipe|::HostedEntryMode::LoaderStack { mapping_bytes } -> plan_loader_entry(profile, arch, false, mapping_bytes, ops_out),
+                |recipe|::HostedEntryMode::LinuxArguments { mapping_bytes } -> plan_loader_entry(profile, arch, true, mapping_bytes, ops_out),
+                |recipe|::HostedEntryMode::OwnedStack ->
+                    match arch == |tp|::ARCH_X86_64 {
+                        true -> plan_owned_stack_x64(profile, ops_out, 0),
+                        false -> plan_aarch64(profile, storage, storage.length, ops_out, 0)
+                    },
+                |recipe|::HostedEntryMode::Receiver ->
+                    match {
+                        profile == |tp|::PROFILE_WINDOWS_ARM64 -> plan_windows_aarch64(storage, storage.length, ops_out, 0),
+                        arch == |tp|::ARCH_AARCH64 -> plan_aarch64(profile, storage, storage.length, ops_out, 0),
+                        windows -> plan_windows_x64(storage, storage.length, ops_out, 0),
+                        profile == |tp|::PROFILE_LINUX_X64 -> plan_linux(storage, storage.length, ops_out, 0),
+                        _ -> EmitStepResult { status: STATUS_UNSUPPORTED_TARGET_OR_MODE, op_count: 0 }
                     }
-                },
-                2u64 -> {
-                    match arch == ARCH_X86_64 {
-                        true -> plan_owned_stack_x64(target, ops_out, 0u64),
-                        false -> {
-                            match arch == ARCH_AARCH64 {
-                                true -> plan_aarch64(target, storage, storage_count, ops_out, 0u64),
-                                false -> EmitStepResult { status: STATUS_UNSUPPORTED_TARGET_OR_MODE, op_count: 0u64 }
-                            }
-                        }
-                    }
-                },
+            };
+            transition {
+                emitted.status != STATUS_OK -> fail_hosted(emitted.status),
+                emitted.op_count > ops_out.length -> fail_hosted(STATUS_CAPACITY_EXCEEDED),
                 _ -> {
-                    match target == TARGET_WINDOWS_ARM64 {
-                        true -> plan_windows_aarch64(storage, storage_count, ops_out, 0u64),
-                        false -> {
-                            match arch == ARCH_AARCH64 {
-                                true -> plan_aarch64(target, storage, storage_count, ops_out, 0u64),
-                                false -> {
-                                    match target == TARGET_WINDOWS_X64 {
-                                        true -> plan_windows_x64(storage, storage_count, ops_out, 0u64),
-                                        false -> {
-                                            match target == TARGET_LINUX_X64 {
-                                                true -> plan_linux(storage, storage_count, ops_out, 0u64),
-                                                false -> EmitStepResult { status: STATUS_UNSUPPORTED_TARGET_OR_MODE, op_count: 0u64 }
-                                            }
-                                        }
-                                    }
-                                }
+                    let overhead: u64 = match mode {
+                        |recipe|::HostedEntryMode::LoaderStack { mapping_bytes } -> loader_call_overhead(profile, false),
+                        |recipe|::HostedEntryMode::LinuxArguments { mapping_bytes } -> loader_call_overhead(profile, true),
+                        _ ->
+                            match {
+                                profile == |tp|::PROFILE_WINDOWS_X64 && receiver -> 72,
+                                profile == |tp|::PROFILE_WINDOWS_X64 -> 40,
+                                arch == |tp|::ARCH_X86_64 -> 8,
+                                _ -> 0
                             }
-                        }
+                    };
+                    let imports: u64 = match mode {
+                        |recipe|::HostedEntryMode::LoaderStack { mapping_bytes } ->
+                            match windows {
+                                true -> 1,
+                                false -> 0
+                            },
+                        |recipe|::HostedEntryMode::Receiver ->
+                            match windows {
+                                true -> 5,
+                                false -> 0
+                            },
+                        _ -> 0
+                    };
+                    HostedEntryPlanResult {
+                        status: STATUS_OK,
+                        architecture: arch,
+                        op_count: emitted.op_count,
+                        import_count: imports,
+                        call_overhead: overhead,
+                        effects: compute_operation_effects(arch, ops_out, emitted.op_count)
                     }
                 }
-            };
-            match emitted.status == STATUS_OK {
-                false -> fail_hosted(emitted.status),
-                true ->
-                    match emitted.op_count <= ops_out.length {
-                        false -> fail_hosted(STATUS_CAPACITY_EXCEEDED),
-                        true -> {
-                            let eff: StateEffectsMask = compute_operation_effects(arch, ops_out, emitted.op_count);
-                            HostedEntryPlanResult {
-                                status: STATUS_OK,
-                                op_count: emitted.op_count,
-                                import_count: import_count,
-                                call_overhead: call_overhead,
-                                effects: eff
-                            }
-                        }
-                    }
             }
         }
     }

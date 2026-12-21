@@ -98,14 +98,18 @@ public data HostedEntryOperation [copy] {
     case MapLinuxStack(mapping_bytes: u64);
 }
 
-public data HostedEntryContract [copy] {
-    arch: u8;
-    os: u8;
-    mode: u8;
-    import_count: u32;
-    used_state_mask: u8;
-    clobbered_state_mask: u8;
-    call_overhead: u64;
+// Only loader entries can switch to a mapped Linux stack. Zero keeps the original SP.
+public data HostedEntryMode [copy] {
+    case LoaderStack(mapping_bytes: u64);
+    case LinuxArguments(mapping_bytes: u64);
+    case OwnedStack;
+    case Receiver;
+}
+
+public machine valid_linux_mapping(
+    mapping_bytes: u64
+) -> bool8 {
+    mapping_bytes > 65536 && mapping_bytes <= 9223372036854775807u64 && (mapping_bytes & 65535) == 0
 }
 
 public machine count_failure_labels(

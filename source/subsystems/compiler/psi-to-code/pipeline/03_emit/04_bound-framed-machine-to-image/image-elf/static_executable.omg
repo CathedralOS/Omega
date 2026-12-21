@@ -530,11 +530,7 @@ public machine emit_linux_framed_executable(
         architecture != |tp|::ARCH_X86_64 && architecture != |tp|::ARCH_AARCH64 -> StaticEmitResult { status: ELF_ERR_UNSUPPORTED_TARGET, .. },
         function_size == 0u64 || function_size > text.length -> invalid,
         _ -> {
-            let arch: u64 = match x86 {
-                true -> |enc|::ARCH_X86_64,
-                false -> |enc|::ARCH_AARCH64
-            };
-            let prefix: |enc|::EncodeResult = |enc|::encode_linux_stack(arch, stack.mapping_bytes, text, function_size);
+            let prefix: |enc|::EncodeResult = |enc|::encode_linux_stack(architecture, stack.mapping_bytes, text, function_size);
             let stub_offset: u64 = prefix.next_pos;
             transition {
                 !prefix.ok || stub_offset > text.length || text.length - stub_offset < 16 -> StaticEmitResult { status: ELF_ERR_BUFFER_TOO_SMALL, .. },
