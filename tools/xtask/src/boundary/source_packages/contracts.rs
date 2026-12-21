@@ -17,7 +17,6 @@ const SERVICES: &str = "codecs/sections/contracts/service_reach_catalog.omg";
 const BUILD_RESULT: &str = "build/evaluation/result";
 const DEMANDS: &str = "source-to-psi/compile_time_invocations/demands_and_frontier";
 const HANDOFF: &str = "source-to-psi/driver/registered_tests_and_package_handoff";
-const DRIVER: &str = "source-to-psi/driver/source_to_psi_driver";
 const SELECTION: &str = "build/inputs/package/selection-and-generated";
 const PUBLISH: &str = "source-to-psi/pipeline/03_check/07_checked-program-to-psi";
 const HOST_PROVIDERS: &str = "psi-to-code/representations/admitted-native-inputs/host-providers";
@@ -122,9 +121,8 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
                     Some("/executed_bindings.omg" | "/executed_bindings_test.omg")
                 ) && reads(&["resolved_syntax_side_table.omg"]))
         }
-        // The source driver and its handoff share the selection result.
-        // Neither runs the compile-time invocation frontier.
-        (DRIVER | HANDOFF, DEMANDS) => reads(&["demands.omg"]),
+        // Registered handoff reads the selected declarations, never the frontier.
+        (HANDOFF, DEMANDS) => reads(&["demands.omg"]),
         (
             "build" | EXECUTION_INPUTS,
             "source-to-psi/representations/typed-trees/type_records/type_system_indices",
@@ -412,23 +410,21 @@ mod tests {
     #[test]
     fn registered_tests_share_selection_without_the_invocation_frontier() {
         let provider = format!("{COMPILER}{DEMANDS}");
-        for package in [DRIVER, HANDOFF] {
-            let owner = format!("{COMPILER}{package}");
-            assert!(permits(&owner, &provider, "build.omg", None));
-            assert!(permits(&owner, &provider, "read.omg", Some("demands.omg")));
-            assert!(!permits(
-                &owner,
-                &provider,
-                "read.omg",
-                Some("frontier.omg")
-            ));
-            assert!(!permits(
-                &format!("{owner}/nested"),
-                &provider,
-                "read.omg",
-                Some("demands.omg")
-            ));
-        }
+        let owner = format!("{COMPILER}{HANDOFF}");
+        assert!(permits(&owner, &provider, "build.omg", None));
+        assert!(permits(&owner, &provider, "read.omg", Some("demands.omg")));
+        assert!(!permits(
+            &owner,
+            &provider,
+            "read.omg",
+            Some("frontier.omg")
+        ));
+        assert!(!permits(
+            &format!("{owner}/nested"),
+            &provider,
+            "read.omg",
+            Some("demands.omg")
+        ));
     }
 
     #[test]
