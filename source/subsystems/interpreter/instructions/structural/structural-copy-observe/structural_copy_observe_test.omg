@@ -360,6 +360,17 @@ public machine test_byte_region_projection_and_anchor_agreement()
     let oob_table: [|brp|::ByteRegionAnchor; 1] = [oob_anchor];
     assert_true(|brp|::project_byte_region_scalar_access(@oob_table[..], 1u64, 10u64, 1u64, 2u64).status == |brp|::PROJ_MALFORMED);
 
+    mutable boundary: |brp|::ByteRegionAnchor = matching_anchor;
+    boundary.geometry_byte_offset = 12u64;
+    mutable window: [|brp|::ByteRegionAnchor; 1] = [boundary];
+    assert_true(|brp|::project_byte_region_scalar_access(@window[..], 1u64, 10u64, 1u64, 2u64).status == |brp|::PROJ_OK);
+
+    // Reject overflow even when the geometry also lacks a scalar interpretation.
+    window[0u64].geometry_byte_length = 18446744073709551615u64;
+    window[0u64].has_scalar_geometry = false;
+    let rejected: |brp|::ProjectedByteRegion = |brp|::project_byte_region_scalar_access(@window[..], 1u64, 10u64, 1u64, 2u64);
+    assert_true(rejected.status == |brp|::PROJ_MALFORMED && rejected.endpoint_id == 0u64 && rejected.byte_length == 0u64);
+
     // Non-scalar geometry is refused cleanly.
     let non_scalar_table: [|brp|::ByteRegionAnchor; 1] = [non_scalar_anchor];
     assert_true(|brp|::project_byte_region_scalar_access(@non_scalar_table[..], 1u64, 10u64, 1u64, 2u64).status == |brp|::PROJ_UNSUPPORTED_GEOMETRY);

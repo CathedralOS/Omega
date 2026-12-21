@@ -64,22 +64,62 @@ public machine has_byte_region_for_identity(
     }
 }
 
-machine projection_matches(
-    previous: ProjectedByteRegion,
-    endpoint_id: u64,
-    shifted_byte_offset: u64,
-    byte_length: u64,
-    logical_scalar_kind: u64,
-    stored_scalar_kind: u64
-) -> bool
+machine empty_projection(
+    status: u8
+) -> ProjectedByteRegion
     reaches none {
-    previous.endpoint_id == endpoint_id && previous.shifted_byte_offset == shifted_byte_offset && previous.byte_length == byte_length && previous.logical_scalar_kind == logical_scalar_kind
-        && previous.stored_scalar_kind == stored_scalar_kind
+    mutable result: ProjectedByteRegion;
+    result.status = status;
+    result
 }
 
-// Mirrors `TerminalExecution::project_byte_regions` + `scalar_storage`:
-// validates path prefix against `backing_path_len`, projects every matching anchor,
-// rejects bounds overflow or unsupported geometry, and enforces exact agreement across anchors.
+machine byte_region_fits(
+    offset: u64,
+    length: u64,
+    capacity: u64
+) -> bool
+    reaches none {
+    offset <= capacity && length <= capacity - offset
+}
+
+machine projection_matches(
+    previous: ProjectedByteRegion,
+    candidate: ProjectedByteRegion
+) -> bool
+    reaches none {
+    previous.endpoint_id == candidate.endpoint_id && previous.shifted_byte_offset == candidate.shifted_byte_offset && previous.byte_length == candidate.byte_length
+        && previous.logical_scalar_kind == candidate.logical_scalar_kind && previous.stored_scalar_kind == candidate.stored_scalar_kind
+}
+
+// Check the backing region before interpreting a contiguous projection as a scalar.
+machine project_anchor(
+    anchor: ByteRegionAnchor,
+    selected: ProjectedByteRegion
+) -> ProjectedByteRegion
+    reaches none {
+    transition {
+        !anchor.geometry_is_contiguous -> empty_projection(PROJ_UNSUPPORTED_GEOMETRY),
+        !byte_region_fits(anchor.geometry_byte_offset, anchor.geometry_byte_length, anchor.region_byte_length) -> empty_projection(PROJ_MALFORMED),
+        !anchor.has_scalar_geometry -> empty_projection(PROJ_UNSUPPORTED_GEOMETRY),
+        _ -> {
+            let candidate: ProjectedByteRegion = ProjectedByteRegion {
+                status: PROJ_OK,
+                endpoint_id: anchor.endpoint_id,
+                shifted_byte_offset: anchor.geometry_byte_offset,
+                byte_length: anchor.geometry_byte_length,
+                logical_scalar_kind: anchor.logical_scalar_kind,
+                stored_scalar_kind: anchor.stored_scalar_kind
+            };
+            match selected.status == PROJ_OK && !projection_matches(selected, candidate) {
+                true -> empty_projection(PROJ_MALFORMED),
+                false -> candidate
+            }
+        }
+    }
+}
+
+// Mirrors TerminalExecution::project_byte_regions and scalar_storage.
+// Every matching anchor must agree on the endpoint, byte range and scalar types.
 public machine project_byte_region_scalar_access(
     anchors: @[ByteRegionAnchor],
     anchor_count: u64,
@@ -89,25 +129,9 @@ public machine project_byte_region_scalar_access(
 ) -> ProjectedByteRegion
     requires anchor_count <= anchors.length
     reaches none {
-    let empty_result: ProjectedByteRegion = ProjectedByteRegion {
-        status: PROJ_NONE,
-        endpoint_id: 0u64,
-        shifted_byte_offset: 0u64,
-        byte_length: 0u64,
-        logical_scalar_kind: 0u64,
-        stored_scalar_kind: 0u64
-    };
     match projected_path_len < backing_path_len {
-        true ->
-            ProjectedByteRegion {
-                status: PROJ_MALFORMED,
-                endpoint_id: 0u64,
-                shifted_byte_offset: 0u64,
-                byte_length: 0u64,
-                logical_scalar_kind: 0u64,
-                stored_scalar_kind: 0u64
-            },
-        false -> scan_project(anchors, anchor_count, view_identity, backing_path_len, projected_path_len, 0u64, empty_result)
+        true -> empty_projection(PROJ_MALFORMED),
+        false -> scan_project(anchors, anchor_count, view_identity, backing_path_len, 0u64, empty_projection(PROJ_NONE))
     }
 
     machine scan_project(
@@ -115,7 +139,6 @@ public machine project_byte_region_scalar_access(
         anchor_count: u64,
         view_identity: u64,
         backing_path_len: u64,
-        projected_path_len: u64,
         anchor_index: u64,
         selected: ProjectedByteRegion
     ) -> ProjectedByteRegion
@@ -125,86 +148,15 @@ public machine project_byte_region_scalar_access(
             false -> selected,
             true -> {
                 let anchor: ByteRegionAnchor = anchors[anchor_index];
-                let candidate_matches: bool = anchor.has_byte_region && anchor.opaque_identity == view_identity && anchor.anchor_path_len <= backing_path_len
+                let matches_view: bool = anchor.has_byte_region && anchor.opaque_identity == view_identity && anchor.anchor_path_len <= backing_path_len
                     && anchor.resolved_view_type_matches;
-                match !candidate_matches {
-                    true -> scan_project(anchors, anchor_count, view_identity, backing_path_len, projected_path_len, anchor_index + 1u64, selected),
-                    false ->
-                        match anchor.anchor_path_len > projected_path_len {
-                            true ->
-                                ProjectedByteRegion {
-                                    status: PROJ_MALFORMED,
-                                    endpoint_id: 0u64,
-                                    shifted_byte_offset: 0u64,
-                                    byte_length: 0u64,
-                                    logical_scalar_kind: 0u64,
-                                    stored_scalar_kind: 0u64
-                                },
-                            false ->
-                                match !anchor.geometry_is_contiguous || !anchor.has_scalar_geometry {
-                                    true ->
-                                        ProjectedByteRegion {
-                                            status: PROJ_UNSUPPORTED_GEOMETRY,
-                                            endpoint_id: 0u64,
-                                            shifted_byte_offset: 0u64,
-                                            byte_length: 0u64,
-                                            logical_scalar_kind: 0u64,
-                                            stored_scalar_kind: 0u64
-                                        },
-                                    false -> {
-                                        let in_bounds: bool = anchor.geometry_byte_offset <= anchor.region_byte_length && anchor.geometry_byte_length <= anchor.region_byte_length - anchor.geometry_byte_offset;
-                                        match !in_bounds {
-                                            true ->
-                                                ProjectedByteRegion {
-                                                    status: PROJ_MALFORMED,
-                                                    endpoint_id: 0u64,
-                                                    shifted_byte_offset: 0u64,
-                                                    byte_length: 0u64,
-                                                    logical_scalar_kind: 0u64,
-                                                    stored_scalar_kind: 0u64
-                                                },
-                                            false -> {
-                                                let candidate_projection: ProjectedByteRegion = ProjectedByteRegion {
-                                                    status: PROJ_OK,
-                                                    endpoint_id: anchor.endpoint_id,
-                                                    shifted_byte_offset: anchor.geometry_byte_offset,
-                                                    byte_length: anchor.geometry_byte_length,
-                                                    logical_scalar_kind: anchor.logical_scalar_kind,
-                                                    stored_scalar_kind: anchor.stored_scalar_kind
-                                                };
-                                                match selected.status == PROJ_OK && !projection_matches(
-                                                        selected,
-                                                        anchor.endpoint_id,
-                                                        anchor.geometry_byte_offset,
-                                                        anchor.geometry_byte_length,
-                                                        anchor.logical_scalar_kind,
-                                                        anchor.stored_scalar_kind
-                                                    ) {
-                                                    true ->
-                                                        ProjectedByteRegion {
-                                                            status: PROJ_MALFORMED,
-                                                            endpoint_id: 0u64,
-                                                            shifted_byte_offset: 0u64,
-                                                            byte_length: 0u64,
-                                                            logical_scalar_kind: 0u64,
-                                                            stored_scalar_kind: 0u64
-                                                        },
-                                                    false ->
-                                                        scan_project(
-                                                            anchors,
-                                                            anchor_count,
-                                                            view_identity,
-                                                            backing_path_len,
-                                                            projected_path_len,
-                                                            anchor_index + 1u64,
-                                                            candidate_projection
-                                                        )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                        }
+                let next: ProjectedByteRegion = match matches_view {
+                    false -> selected,
+                    true -> project_anchor(anchor, selected)
+                };
+                match next.status == PROJ_NONE || next.status == PROJ_OK {
+                    true -> scan_project(anchors, anchor_count, view_identity, backing_path_len, anchor_index + 1u64, next),
+                    false -> next
                 }
             }
         }

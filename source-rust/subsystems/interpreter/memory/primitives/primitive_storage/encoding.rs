@@ -11,6 +11,11 @@ use semantic_vocabulary::{
 };
 use terminal_semantics::{reference_storage_byte_width, reference_storage_view_is_compatible};
 
+// Check the remaining capacity without forming a potentially overflowing end.
+fn byte_region_fits(offset: usize, length: usize, capacity: usize) -> bool {
+    offset <= capacity && length <= capacity - offset
+}
+
 #[derive(PartialEq, Eq)]
 struct ReferenceByteRegionProjection {
     region: crate::storage::reference::ReferenceByteRegion,
@@ -160,10 +165,7 @@ impl TerminalExecution<'_> {
             ))?;
             let offset = usize::try_from(geometry.byte_offset).map_err(|_| malformed())?;
             let length = usize::try_from(geometry.byte_length).map_err(|_| malformed())?;
-            if offset
-                .checked_add(length)
-                .is_none_or(|end| end > region.byte_length)
-            {
+            if !byte_region_fits(offset, length, region.byte_length) {
                 return Err(malformed());
             }
             let projected = ReferenceByteRegionProjection {
@@ -734,11 +736,8 @@ pub(crate) fn shifted_byte_region_endpoint(
         }
         PrimitiveStorageEndpoint::RepresentationByte(byte) => {
             let index = byte.index.checked_add(byte_offset).ok_or(malformed())?;
-            if index >= byte.view.len()
-                || index
-                    .checked_add(byte_length)
-                    .is_none_or(|end| end > byte.view.len())
-            {
+            // A representation endpoint must identify an element even for an empty range.
+            if index >= byte.view.len() || !byte_region_fits(index, byte_length, byte.view.len()) {
                 return Err(malformed());
             }
             Ok(PrimitiveStorageEndpoint::RepresentationByte(
@@ -750,10 +749,7 @@ pub(crate) fn shifted_byte_region_endpoint(
         }
         PrimitiveStorageEndpoint::ViewByte { bytes, index } => {
             let start = index.checked_add(byte_offset).ok_or(malformed())?;
-            if start
-                .checked_add(byte_length)
-                .is_none_or(|end| end > bytes.len())
-            {
+            if !byte_region_fits(start, byte_length, bytes.len()) {
                 return Err(malformed());
             }
             Ok(PrimitiveStorageEndpoint::ViewByte {
@@ -1299,6 +1295,9 @@ mod tests {
 
         let bytes = ByteSequenceView::new(ByteSequenceStorage::copy(&[1, 2, 3, 4], None).unwrap());
         let view_endpoint = PrimitiveStorageEndpoint::ViewByte { bytes, index: 1 };
+        assert!(shifted_byte_region_endpoint(&view_endpoint, 3, 0).is_ok());
+        assert!(shifted_byte_region_endpoint(&view_endpoint, 4, 0).is_err());
+        assert!(shifted_byte_region_endpoint(&view_endpoint, usize::MAX, 0).is_err());
         assert!(shifted_byte_region_endpoint(&view_endpoint, 1, 2).is_ok());
         assert!(shifted_byte_region_endpoint(&view_endpoint, 1, 3).is_err());
         assert!(shifted_byte_region_endpoint(&view_endpoint, 0, usize::MAX).is_err());
@@ -1315,6 +1314,8 @@ mod tests {
                 view: element_view,
                 index: 1,
             });
+        assert!(shifted_byte_region_endpoint(&repr_endpoint, 2, 0).is_ok());
+        assert!(shifted_byte_region_endpoint(&repr_endpoint, 3, 0).is_err());
         assert!(shifted_byte_region_endpoint(&repr_endpoint, 1, 2).is_ok());
         assert!(shifted_byte_region_endpoint(&repr_endpoint, 1, 3).is_err());
         assert!(shifted_byte_region_endpoint(&repr_endpoint, 0, usize::MAX).is_err());
