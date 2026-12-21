@@ -831,7 +831,7 @@ impl<'a> Lowering<'a> {
             && data.is_copyable()
             && data.cleanup.is_none()
         {
-            return self.case_membership(left, *case, source);
+            return self.case_membership(left, *case, ScalarType::Boolean, source);
         }
         self.enum_equal(left, right, source)
     }
@@ -851,7 +851,9 @@ impl<'a> Lowering<'a> {
         let cases = self.record_type(left.record)?.cases();
         let mut observed = Vec::with_capacity(cases.len());
         for case in cases {
-            let Value::Scalar(value) = self.case_membership_at(&left, case.id, source)? else {
+            let Value::Scalar(value) =
+                self.case_membership_at(&left, case.id, ScalarType::Boolean, source)?
+            else {
                 return Err(self.internal("a case membership has no Boolean value"));
             };
             observed.push(value);

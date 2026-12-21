@@ -5484,6 +5484,46 @@ fn user_declared_unit_data_and_const_generic_shadow_builtin_unit_name() {
 }
 
 #[test]
+fn static_boolean_arguments_use_the_declared_width() {
+    for width in [1, 8, 16] {
+        let source = format!(
+            "machine select<const Flag: bool{width}>() -> bool{width} {{ Flag }}
+             machine use_flag() -> bool{width} {{ select::<false>() }}"
+        );
+        let typed = parse_resolve_and_type(&source);
+        assert!(typed.is_ok(), "{source}: {:?}", typed.typing_diagnostics());
+        let applied = format!(
+            "data Switch<const Enabled: bool{width}> [copy] {{ value: u8; }}
+             machine take_set(value: Switch<true>) -> u8 {{ value.value }}
+             machine forward(arg: Switch<true>) -> u8 {{ take_set(arg) }}"
+        );
+        let typed = parse_resolve_and_type(&applied);
+        assert!(typed.is_ok(), "{applied}: {:?}", typed.typing_diagnostics());
+        let mismatch = applied.replace("arg: Switch<true>", "arg: Switch<false>");
+        let refused = parse_resolve_and_type(&mismatch);
+        assert!(
+            refused
+                .refusals()
+                .iter()
+                .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
+            "{mismatch}: expected distinct Boolean applications, got {:?}",
+            refused.typing_diagnostics()
+        );
+        for wrong in ["0u8", "u64"] {
+            let refused = parse_resolve_and_type(&source.replace("false", wrong));
+            assert!(
+                refused
+                    .refusals()
+                    .iter()
+                    .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
+                "{source}: accepted {wrong} or wrong refusal: {:?}",
+                refused.typing_diagnostics()
+            );
+        }
+    }
+}
+
+#[test]
 fn applied_evidence_preserves_the_adjacent_type_argument() {
     let source = "
         trait Read<Item> { machine read(item: @Item) -> u64 reaches none; }
@@ -5909,13 +5949,34 @@ fn contextual_comparison_keeps_the_selected_operator_result() {
 }
 
 #[test]
+fn stored_membership_keeps_its_declared_width() {
+    let program = parse_resolve_and_type(
+        "data State { case Ready; case Done; }
+         machine bad(item: State) -> bool8 { let flag: bool1 = item in State::Ready; flag }",
+    );
+    assert!(program.resolved.is_ok());
+    assert!(
+        matches!(program.refusals(), [refusal] if refusal.kind == TypeRefusalKind::TypeMismatch)
+    );
+}
+
+#[test]
 fn overloaded_truth_arguments_need_a_unique_width() {
     for (first, second) in [("bool1", "bool8"), ("bool8", "bool1")] {
-        for value in ["true", "!flag", "flag && true", "n < 3u32", "n in Small"] {
+        for value in [
+            "true",
+            "!flag",
+            "flag && true",
+            "n < 3u32",
+            "n in Small",
+            "item in State::Ready",
+        ] {
             let source = format!(
-                "domain u32::Small requires self < 3u32; machine pick(x: {first}) -> u8 {{ 1u8 }}
+                "data State {{ case Ready; case Done; }}
+                 domain u32::Small requires self < 3u32;
+                 machine pick(x: {first}) -> u8 {{ 1u8 }}
                  machine pick(x: {second}) -> u8 {{ 2u8 }}
-                 machine read(n: u32, flag: bool8) -> u8 {{ pick({value}) }}"
+                 machine read(item: State, n: u32, flag: bool8) -> u8 {{ pick({value}) }}"
             );
             let program = parse_resolve_and_type(&source);
             assert!(program.resolved.is_ok(), "{source}");
@@ -5933,11 +5994,20 @@ fn overloaded_truth_arguments_need_a_unique_width() {
 
 #[test]
 fn overloaded_truth_arguments_use_the_selected_parameter() {
-    for value in ["false", "!flag", "flag || true", "n == 3u32"] {
+    for value in [
+        "false",
+        "!flag",
+        "flag || true",
+        "n == 3u32",
+        "n in Small",
+        "item in State::Ready",
+    ] {
         let source = format!(
-            "machine pick(x: bool1, tag: u8) -> u8 {{ 1u8 }}
+            "data State {{ case Ready; case Done; }}
+             domain u32::Small requires self < 3u32;
+             machine pick(x: bool1, tag: u8) -> u8 {{ 1u8 }}
              machine pick(x: bool8, tag: u32) -> u8 {{ 2u8 }}
-             machine read(n: u32, flag: bool1) -> u8 {{ pick({value}, n) }}"
+             machine read(item: State, n: u32, flag: bool1) -> u8 {{ pick({value}, n) }}"
         );
         let program = parse_resolve_and_type(&source);
         assert!(

@@ -1132,7 +1132,7 @@ impl Lowering<'_> {
                 self.read_payload(base, *case, *field, expression)
             }
             ExpressionKind::IsCase { subject, case } => {
-                self.case_membership(subject, *case, source)
+                self.case_membership(subject, *case, self.result_type(expression)?, source)
             }
             ExpressionKind::Match {
                 subjects,

@@ -706,19 +706,20 @@ impl<'input> SideTableTyper<'input> {
                     ExpressionNode::Boolean(_)
                 )
             {
+                let literal_type = self.truth_type(expected);
                 if !parameter.is_const
                     || expected.is_some_and(|carrier| {
-                        !self.types_compatible_with_generic_expected(carrier, TypeId::BOOL, 0)
+                        !self.types_compatible_with_generic_expected(carrier, literal_type, 0)
                     })
                 {
                     self.record_refusal(
                         TypeRefusalKind::TypeMismatch,
                         self.ast.expressions.source_span(*expression),
                         expected,
-                        Some(TypeId::BOOL),
+                        Some(literal_type),
                     );
                 }
-            } else if expected == Some(TypeId::BOOL)
+            } else if expected.is_some_and(|ty| self.is_boolean_carrier(ty))
                 && (argument.const_literal.is_some()
                     || matches!(argument.path.as_ref(), [name] if !self
                         .active_generic_params
@@ -1273,7 +1274,7 @@ impl<'input> SideTableTyper<'input> {
                 .type_reference(argument.type_reference)
             {
                 if let ExpressionNode::Boolean(flag) = self.ast.expressions.expression(*expr) {
-                    let _ = self.type_expression(*expr, Some(TypeId::BOOL));
+                    let _ = self.type_expression(*expr, Some(self.truth_type(expected_const_type)));
                     return Some(self.typed.type_pool.intern_const_bool(*flag));
                 }
                 if self.is_array_const_expression(*expr) {

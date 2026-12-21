@@ -545,11 +545,12 @@ impl<'a> Lowering<'a> {
         &mut self,
         subject: &Expression,
         case: usize,
+        result: ScalarType,
         source: SourceOrigin,
     ) -> Evaluation<Value> {
         let at = continuing!(self.located(subject));
         let case = self.case_of(at.record, case)?.id;
-        let value = self.case_membership_at(&at, case, source)?;
+        let value = self.case_membership_at(&at, case, result, source)?;
         if at.fresh {
             self.retire_homes(&[at.root], source)?;
         }
@@ -560,6 +561,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         at: &Located,
         case: StructuralCaseId,
+        result: ScalarType,
         source: SourceOrigin,
     ) -> Checked<Value> {
         self.name_contents(at.place, ValueType::record(at.record))?;
@@ -568,7 +570,7 @@ impl<'a> Lowering<'a> {
         let path = self.storage_path(&at.path, ExecutionSite::Operation(operation), source)?;
         self.emit(
             operation,
-            Some(ScalarType::Boolean),
+            Some(result),
             OperationKind::StructuralCaseMembership {
                 source: at.root,
                 path,

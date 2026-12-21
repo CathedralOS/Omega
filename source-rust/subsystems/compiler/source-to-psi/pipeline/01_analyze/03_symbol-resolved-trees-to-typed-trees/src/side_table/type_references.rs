@@ -1914,11 +1914,11 @@ impl<'input> SideTableTyper<'input> {
                                 self.type_expression(*expr, Some(expected_ty))
                             };
                             self.check_static_arithmetic(*expr);
-                            if expected_ty != TypeId::BOOL
+                            if !self.is_boolean_carrier(expected_ty)
                                 && let Some(value) = self.eval_const_u64(*expr, 0)
                             {
                                 self.typed.type_pool.intern_const_u64(value)
-                            } else if expected_ty == TypeId::BOOL
+                            } else if self.is_boolean_carrier(expected_ty)
                                 && let ExpressionNode::Boolean(flag) =
                                     self.ast.expressions.expression(*expr)
                             {
