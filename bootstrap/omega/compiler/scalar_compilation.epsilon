@@ -9696,6 +9696,121 @@ machine OmegaScalarCompiler::check_generic_data_template(@mutable self, source: 
     machine unsupported(coordinate: i32) { self.record_incomplete(4, coordinate); return 0; }
 }
 
+machine OmegaScalarCompiler::record_has_qualified_linear_field(
+    @mutable self, index: i32
+) -> i32 {
+    let row: OmegaDataSyntax = self.parser.data_items[index];
+    transition row.multiplicity {
+        OmegaDataMultiplicity::Linear -> scan(row.first_field, row.first_field + row.field_count)
+        _ -> 0
+    }
+    machine scan(slot: i32, limit: i32) {
+        transition slot < limit {
+            true -> check_slot(slot, limit)
+            _ -> 0
+        }
+    }
+    machine check_slot(slot: i32, limit: i32) {
+        transition self.field_types[slot] == 0 {
+            true -> 1
+            _ -> scan(slot + 1, limit)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::check_qualified_linear_req_expr(
+    @mutable self, source: @[u8], owner: i32, expression: i32, depth: i32
+) -> i32 {
+    transition depth < 64 {
+        true -> visit(self.parser.expressions[expression])
+        _ -> 0
+    }
+    machine visit(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[row.payload0])
+            OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[row.payload0])
+            OmegaExpressionKind::Call -> call(self.parser.call_expressions[row.payload0])
+            OmegaExpressionKind::Integer -> 1
+            OmegaExpressionKind::Boolean -> 1
+            OmegaExpressionKind::Path -> path_expr(row)
+            _ -> 0
+        }
+    }
+    machine binary(row: OmegaBinaryExpressionSyntax) {
+        let status: i32 = self.check_qualified_linear_req_expr(source, owner, row.left, depth + 1);
+        transition status == 1 {
+            true -> self.check_qualified_linear_req_expr(source, owner, row.right, depth + 1)
+            _ -> status
+        }
+    }
+    machine unary(row: OmegaUnaryExpressionSyntax) {
+        return self.check_qualified_linear_req_expr(source, owner, row.operand, depth + 1);
+    }
+    machine call(row: OmegaCallExpressionSyntax) {
+        transition (row.has_receiver == 0) && (row.name_member_count == 1) &&
+            (row.machine_argument_count == 0) && (row.argument_count > 0) &&
+            (self.span_equals(source, row.target.start, row.target.end, "embed") == 1) {
+            true -> call_arg(row.first_argument, row.first_argument + row.argument_count)
+            _ -> 0
+        }
+    }
+    machine call_arg(slot: i32, limit: i32) {
+        transition slot < limit {
+            true -> check_arg(slot, limit)
+            _ -> 1
+        }
+    }
+    machine check_arg(slot: i32, limit: i32) {
+        let status: i32 = self.check_qualified_linear_req_expr(source, owner, self.parser.call_arguments[slot], depth + 1);
+        transition status == 1 {
+            true -> call_arg(slot + 1, limit)
+            _ -> status
+        }
+    }
+    machine path_expr(row: OmegaExpressionSyntax) {
+        transition (row.payload1 >= 2) && (row.payload2 == 1) {
+            true -> path_root(row, self.parser.members[row.payload0])
+            _ -> 0
+        }
+    }
+    machine path_root(row: OmegaExpressionSyntax, root: OmegaRelativeSpan) {
+        transition self.span_equals(source, root.start, root.end, "self") == 1 {
+            true -> path_field(self.parser.members[row.payload0 + 1])
+            _ -> 0
+        }
+    }
+    machine path_field(field: OmegaRelativeSpan) {
+        transition self.resolve_field(source, owner, field.start, field.end) >= 0 {
+            true -> 1
+            _ -> missing_field(field.start)
+        }
+    }
+    machine missing_field(coordinate: i32) {
+        self.record_reject(-1, 4, coordinate);
+        return -1;
+    }
+}
+
+machine OmegaScalarCompiler::check_qualified_linear_requirements(
+    @mutable self, source: @[u8], owner: i32
+) -> i32 {
+    let row: OmegaDataSyntax = self.parser.data_items[owner];
+    transition true { true -> step(row.first_requirement, row.first_requirement + row.requirement_count) }
+    machine step(slot: i32, limit: i32) {
+        transition slot < limit {
+            true -> item(slot, limit)
+            _ -> 1
+        }
+    }
+    machine item(slot: i32, limit: i32) {
+        let status: i32 = self.check_qualified_linear_req_expr(source, owner, self.parser.requirements[slot].expression, 0);
+        transition status == 1 {
+            true -> step(slot + 1, limit)
+            _ -> status
+        }
+    }
+}
+
 machine OmegaScalarCompiler::qualified_linear_field_extent(
     @mutable self, source: @[u8], owner: i32, slot: i32
 ) -> i32 {
@@ -10769,6 +10884,25 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         }
     }
     machine requirements(offset: i32, size: i32) {
+        transition (offset == 0) && (self.record_has_qualified_linear_field(index) == 1) {
+            true -> qualified_linear_requirements(size)
+            _ -> plain_requirements(offset, size)
+        }
+    }
+    machine qualified_linear_requirements(size: i32) {
+        let status: i32 = self.check_qualified_linear_requirements(source, index);
+        transition status == 1 {
+            true -> finish(size)
+            _ -> qualified_linear_req_fail(status)
+        }
+    }
+    machine qualified_linear_req_fail(status: i32) {
+        transition status == -1 {
+            true -> 0
+            _ -> unsupported()
+        }
+    }
+    machine plain_requirements(offset: i32, size: i32) {
         transition offset < self.parser.data_items[index].requirement_count {
             true -> requirement(offset, size, self.parser.requirements[
                 self.parser.data_items[index].first_requirement + offset].expression)
@@ -10785,7 +10919,7 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
     }
     machine geometry(offset: i32, size: i32, expression: i32) {
         transition self.record_extent_requirement(source, index, expression, -1) {
-            1 -> requirements(offset + 1, size)
+            1 -> plain_requirements(offset + 1, size)
             _ -> unsupported()
         }
     }

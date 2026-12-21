@@ -1,0 +1,10 @@
+public data Extent [linear] { base: address; length: u64; }
+public data Run<P, T> [linear] { storage: Extent in Extent::Granted; count: u64; }
+public domain<T> T::SlabMemory;
+public data Slot { value: u64; }
+data Builder [linear]
+    requires self.spare.length > 0, self.live.count <= self.live.storage.length, embed(self.live.storage.length) + embed(self.spare.length) <= 18446744073709551615, embed(self.spare.base) == embed(self.live.storage.base) + embed(self.live.storage.length) {
+    live: Run<Slot in SlabMemory, Slot> in Run::Live<Slot in SlabMemory, Slot>;
+    spare: Extent in Extent::Granted & Extent::Vacant;
+}
+machine main() -> u8 { 42 }

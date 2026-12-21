@@ -1,0 +1,6 @@
+pr808_builder_ok	exit	42
+pr808_missing_field	refuse	1	99	missing
+pr808_non_embed_call	refuse	2	103	Bad
+pr808_other_root	refuse	2	67	Bad
+pr808_plain_linear_bad_req	refuse	2	7	Bad
+pr808_project_strip	refuse	2	179	read_base

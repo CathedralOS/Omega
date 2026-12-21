@@ -1,0 +1,6 @@
+public data Extent [linear] { base: address; length: u64; }
+machine helper(x: u64) -> u64 { x }
+data Bad [linear] requires helper(self.spare) > 0 {
+    spare: Extent in Extent::Granted & Extent::Vacant;
+}
+machine main() -> u8 { 42 }
