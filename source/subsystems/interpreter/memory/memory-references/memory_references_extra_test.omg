@@ -8,6 +8,7 @@ use views/origin_backings.omg;
 use placed/placed.omg;
 use placed/placed_scalar.omg;
 use placed/placed_transfer.omg;
+use placed/private_entry_observation.omg as observation;
 use views/projection.omg;
 use views/reference_returns.omg;
 
@@ -866,26 +867,195 @@ public machine test_placed_authorization_and_backing()
     assert_condition(|placed|::validate_private_entry_ram_recipe(true, true, true, 300u64, 300u64, true, true, 500u64, pe_table, 1u64, true) == |placed|::PLACED_ERR_MALFORMED);
 }
 
+public machine test_private_entry_preserves_wide_fields()
+    satisfies InterpreterMemoryReferencesExtraTests::run
+    crashes? Trap {
+    mutable reference: |placed|::AccessReference = |placed|::empty_access_reference();
+    reference.source_byte_length = 16u64;
+    reference.access = |origin_backings|::ACCESS_MUTABLE_BORROW;
+    mutable slot: |placed|::AccessViewPlanSlot = |placed|::empty_plan_slot();
+    slot.accessor_kind = |placed|::ACCESSOR_SWAP;
+    slot.expected_width_bits = 128u16;
+    slot.has_field_region = true;
+    slot.region_byte_length = 16u64;
+    slot.region_byte_alignment = 16u64;
+    mutable field: |placed|::AccessRamFieldRow = |placed|::empty_ram_field_row();
+    field.logical_scalar = 128u64;
+    field.stored_scalar = 128u64;
+    field.transfer_width_bits = 128u16;
+    let rows: [|placed|::AccessRamFieldRow; 1] = [field];
+    let boundary: |placed_scalar|::ScalarBoundary = |placed_scalar|::ScalarBoundary {
+        preflight_ok: true,
+        declaration_result_is_unit: false,
+        operation_result_is_unit: false,
+        accessor_kind: slot.accessor_kind
+    };
+    let arguments: |placed_scalar|::ScalarArguments = |placed_scalar|::ScalarArguments {
+        count: 1u64,
+        incoming_scalar_type: field.logical_scalar,
+        incoming_satisfies_field: true
+    };
+    let plan: |placed_scalar|::PlacedScalarExecutionPlan = |placed_scalar|::plan_placed_scalar_execution_slice(
+        boundary,
+        reference,
+        slot,
+        @rows[..],
+        |option|::Optional::None,
+        true,
+        true,
+        true,
+        arguments
+    );
+    assert_condition(plan.ok && plan.transfer_byte_width == 16u64);
+    let original: u128 = (254u128 << 120u128) | (171u128 << 64u128) | 4660u128;
+    let incoming: u128 = 0x0102030405060708090a0b0c0d0e0f10u128;
+    let rejected: |placed_scalar|::PlacedScalarCellOutcome = |placed_scalar|::apply_placed_scalar_on_cell(plan, original, false, incoming);
+    assert_condition(!rejected.ok && rejected.error_code == |placed|::PLACED_ERR_MALFORMED && rejected.updated_cell_value == original);
+    let swapped: |placed_scalar|::PlacedScalarCellOutcome = |placed_scalar|::apply_placed_scalar_on_cell(plan, original, true, incoming);
+    assert_condition(swapped.ok && swapped.returned_value == original && swapped.updated_cell_value == incoming);
+
+    let fields: [|observation|::PrivateEntryScalarField; 2] = [
+        |observation|::PrivateEntryScalarField {
+            byte_offset: 0u64,
+            byte_width: plan.transfer_byte_width,
+            raw_bits: swapped.updated_cell_value
+        },
+        |observation|::PrivateEntryScalarField {
+            byte_offset: 17u64,
+            byte_width: 9u64,
+            raw_bits: swapped.returned_value
+        }
+    ];
+    mutable output: [u8; 27];
+    output[16u64] = 170u8;
+    output[26u64] = 170u8;
+    let observed: |observation|::PrivateEntryObservationResult = |observation|::observe_private_entry_ram_bytes_into(
+        true,
+        true,
+        26u64,
+        @fields[..],
+        @mutable output[..]
+    );
+    assert_condition(observed.ok && observed.byte_length == 26u64);
+    let expected: [u8; 27] = [
+        16u8,
+        15u8,
+        14u8,
+        13u8,
+        12u8,
+        11u8,
+        10u8,
+        9u8,
+        8u8,
+        7u8,
+        6u8,
+        5u8,
+        4u8,
+        3u8,
+        2u8,
+        1u8,
+        0u8,
+        52u8,
+        18u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        171u8,
+        170u8
+    ];
+    assert_observed_bytes(@output[..], @expected[..], 0u64);
+}
+
+machine assert_observed_bytes(
+    bytes: @[u8],
+    expected: @[u8],
+    index: u64
+)
+    requires bytes.length == expected.length && index <= bytes.length
+    terminates by bytes.length - index
+    crashes? Trap {
+    transition index == bytes.length {
+        true -> {},
+        false -> {
+            assert_condition(bytes[index] == expected[index]);
+            assert_observed_bytes(bytes, expected, index + 1u64)
+        }
+    }
+}
+
+machine assert_private_field_rejected(
+    image_length: u64,
+    byte_offset: u64,
+    byte_width: u64
+)
+    requires image_length > 0u64 && image_length <= 21u64
+    crashes? Trap {
+    let fields: [|observation|::PrivateEntryScalarField; 2] = [
+        |observation|::PrivateEntryScalarField { byte_offset: 0u64, byte_width: 4u64, raw_bits: 12345u128 },
+        |observation|::PrivateEntryScalarField {
+            byte_offset: byte_offset,
+            byte_width: byte_width,
+            raw_bits: 99u128
+        }
+    ];
+    mutable output: [u8; 21];
+    output[0u64] = 170u8;
+    output[image_length - 1u64] = 187u8;
+    let observed: |observation|::PrivateEntryObservationResult = |observation|::observe_private_entry_ram_bytes_into(
+        true,
+        true,
+        image_length,
+        @fields[..],
+        @mutable output[..]
+    );
+    assert_condition(!observed.ok && observed.error_code == |placed|::PLACED_ERR_MALFORMED && observed.byte_length == 0u64);
+    assert_condition(output[0u64] == 170u8 && output[image_length - 1u64] == 187u8);
+}
+
+public machine test_private_entry_rejects_invalid_fields_before_writing()
+    satisfies InterpreterMemoryReferencesExtraTests::run
+    crashes? Trap {
+    assert_private_field_rejected(21u64, 4u64, 0u64);
+    assert_private_field_rejected(21u64, 4u64, 17u64);
+    assert_private_field_rejected(21u64, |placed|::PLACED_U64_MAX, 1u64);
+    assert_private_field_rejected(8u64, 6u64, 4u64);
+}
+
 public machine test_placed_private_entry_and_capture()
     satisfies InterpreterMemoryReferencesExtraTests::run
     crashes? Trap {
-    let empty_pf: |placed|::PrivateEntryScalarField = |placed|::empty_private_entry_scalar_field();
-    let pf_0: |placed|::PrivateEntryScalarField = |placed|::PrivateEntryScalarField { byte_offset: 0u64, byte_width: 2u64, raw_bits: 4660u64 };
-    let pf_1: |placed|::PrivateEntryScalarField = |placed|::PrivateEntryScalarField { byte_offset: 4u64, byte_width: 4u64, raw_bits: 16909060u64 };
-    let pf_table: [|placed|::PrivateEntryScalarField; 8] = [
-        pf_0,
-        pf_1,
-        empty_pf,
-        empty_pf,
-        empty_pf,
-        empty_pf,
-        empty_pf,
-        empty_pf
+    let fields: [|observation|::PrivateEntryScalarField; 2] = [
+        |observation|::PrivateEntryScalarField { byte_offset: 0u64, byte_width: 2u64, raw_bits: 4660u128 },
+        |observation|::PrivateEntryScalarField { byte_offset: 4u64, byte_width: 4u64, raw_bits: 16909060u128 }
     ];
-    let obs: |placed|::PrivateEntryObservationResult = |placed|::observe_private_entry_ram_bytes(true, true, 8u64, pf_table, 2u64);
-    assert_condition(obs.ok && obs.byte_length == 8u64 && obs.bytes[0u64] == 52u8 && obs.bytes[1u64] == 18u8 && obs.bytes[4u64] == 4u8 && obs.bytes[7u64] == 1u8);
-    let obs_non_unit: |placed|::PrivateEntryObservationResult = |placed|::observe_private_entry_ram_bytes(false, true, 8u64, pf_table, 2u64);
-    assert_condition(!obs_non_unit.ok && obs_non_unit.error_code == |placed|::PLACED_ERR_UNSUPPORTED_VARIANT);
+    mutable bytes: [u8; 8];
+    let observed: |observation|::PrivateEntryObservationResult = |observation|::observe_private_entry_ram_bytes_into(
+        true,
+        true,
+        8u64,
+        @fields[..],
+        @mutable bytes[..]
+    );
+    assert_condition(observed.ok && observed.byte_length == 8u64 && bytes[0u64] == 52u8 && bytes[1u64] == 18u8 && bytes[4u64] == 4u8 && bytes[7u64] == 1u8);
+    let non_unit: |observation|::PrivateEntryObservationResult = |observation|::observe_private_entry_ram_bytes_into(
+        false,
+        true,
+        8u64,
+        @fields[..],
+        @mutable bytes[..]
+    );
+    assert_condition(!non_unit.ok && non_unit.error_code == |placed|::PLACED_ERR_UNSUPPORTED_VARIANT);
+    let nested: |observation|::PrivateEntryObservationResult = |observation|::observe_private_entry_ram_bytes_into(
+        true,
+        false,
+        8u64,
+        @fields[..],
+        @mutable bytes[..]
+    );
+    assert_condition(!nested.ok && nested.error_code == |placed|::PLACED_ERR_UNSUPPORTED_VARIANT);
 
     assert_condition(|placed|::validate_capture_ram_home_geometry(false, 300u64, 300u64, false, 16u64, 32u64, 32u64, 64u64, 16u64, 8u64) == |placed|::PLACED_ERR_OK);
     assert_condition(|placed|::validate_capture_ram_home_geometry(true, 300u64, 300u64, false, 16u64, 32u64, 32u64, 64u64, 16u64, 8u64) == |placed|::PLACED_ERR_UNSUPPORTED_VARIANT);
@@ -1099,9 +1269,9 @@ public machine test_placed_scalar_routes_and_cell_operations()
     assert_condition(swap_plan.ok && swap_plan.storage_route == |placed_scalar|::SCALAR_ROUTE_RAM_DIRECT_FIELD && swap_plan.performs_read && swap_plan.performs_write
         && swap_plan.transfer_byte_width == 4u64);
 
-    let swap_outcome: |placed_scalar|::PlacedScalarCellOutcome = |placed_scalar|::apply_placed_scalar_on_cell(swap_plan, 100u64, true, 250u64);
-    assert_condition(swap_outcome.ok && swap_outcome.result_kind == |placed_scalar|::EFFECT_RESULT_SCALAR && swap_outcome.returned_value == 100u64
-        && swap_outcome.updated_cell_value == 250u64);
+    let swap_outcome: |placed_scalar|::PlacedScalarCellOutcome = |placed_scalar|::apply_placed_scalar_on_cell(swap_plan, 100u128, true, 250u128);
+    assert_condition(swap_outcome.ok && swap_outcome.result_kind == |placed_scalar|::EFFECT_RESULT_SCALAR && swap_outcome.returned_value == 100u128
+        && swap_outcome.updated_cell_value == 250u128);
 
     let write_boundary: |placed_scalar|::ScalarBoundary = |placed_scalar|::ScalarBoundary {
         preflight_ok: true,
@@ -1121,8 +1291,8 @@ public machine test_placed_scalar_routes_and_cell_operations()
         write_argument
     );
     assert_condition(write_plan.ok && !write_plan.performs_read && write_plan.performs_write && write_plan.result_kind == |placed_scalar|::EFFECT_RESULT_UNIT);
-    let write_outcome: |placed_scalar|::PlacedScalarCellOutcome = |placed_scalar|::apply_placed_scalar_on_cell(write_plan, 250u64, false, 777u64);
-    assert_condition(write_outcome.ok && write_outcome.updated_cell_value == 777u64 && write_outcome.returned_value == 0u64);
+    let write_outcome: |placed_scalar|::PlacedScalarCellOutcome = |placed_scalar|::apply_placed_scalar_on_cell(write_plan, 250u128, false, 777u128);
+    assert_condition(write_outcome.ok && write_outcome.updated_cell_value == 777u128 && write_outcome.returned_value == 0u128);
 
     // Qualified RAM write is rejected with UNSUPPORTED_VARIANT, while read succeeds.
     mutable qualified_ref: |placed|::AccessReference = ram_ref;
@@ -1681,23 +1851,6 @@ public machine test_projected_scalar_write_requires_matching_leaf()
 public machine test_placed_scalar_projection_atomicity_and_depth_bounds()
     satisfies InterpreterMemoryReferencesExtraTests::run
     crashes? Trap {
-    // observe_private_entry_ram_bytes_into must leave out_buffer untouched when a later field is malformed.
-    let bad_fields: [|placed|::PrivateEntryScalarField; 2] = [
-        |placed|::PrivateEntryScalarField { byte_offset: 0u64, byte_width: 4u64, raw_bits: 12345u64 },
-        |placed|::PrivateEntryScalarField { byte_offset: 6u64, byte_width: 4u64, raw_bits: 99u64 }
-    ];
-    mutable obs_buf: [u8; 8] = [170u8, 170u8, 170u8, 170u8, 170u8, 170u8, 170u8, 170u8];
-    let bad_obs: |placed|::PrivateEntryObservationSliceResult = |placed|::observe_private_entry_ram_bytes_into(
-        true,
-        true,
-        8u64,
-        @bad_fields[..],
-        2u64,
-        @mutable obs_buf[..]
-    );
-    assert_condition(!bad_obs.ok && bad_obs.error_code == |placed|::PLACED_ERR_MALFORMED);
-    assert_condition(obs_buf[0u64] == 170u8 && obs_buf[7u64] == 170u8);
-
     // validate_capture_ram_home_geometry rejects zero allocation_alignment.
     assert_condition(|placed|::validate_capture_ram_home_geometry(false, 300u64, 300u64, false, 16u64, 32u64, 32u64, 64u64, 0u64, 8u64) == |placed|::PLACED_ERR_UNSUPPORTED_VARIANT);
 

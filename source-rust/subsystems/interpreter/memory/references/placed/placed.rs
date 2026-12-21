@@ -935,6 +935,19 @@ mod tests {
     use crate::boundary::errors::TerminalInterpretError;
 
     #[test]
+    fn private_entry_ram_preserves_every_scalar_width_and_neighboring_bytes() {
+        let bits = 0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10;
+        let expected = [16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
+        for width in 1..=expected.len() {
+            let mut bytes = [0xaa; 18];
+            write_private_entry_ram_field_bytes(&mut bytes, 1, width, bits).unwrap();
+            assert_eq!(&bytes[1..=width], &expected[..width]);
+            assert_eq!(bytes[0], 0xaa);
+            assert!(bytes[1 + width..].iter().all(|&byte| byte == 0xaa));
+        }
+    }
+
+    #[test]
     fn private_entry_ram_field_bytes_writes_valid_widths_and_rejects_oversized_or_oob() {
         let mut buffer = [0u8; 24];
         write_private_entry_ram_field_bytes(&mut buffer, 2, 4, 0x1122_3344).unwrap();
