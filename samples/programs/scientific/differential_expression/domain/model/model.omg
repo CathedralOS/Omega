@@ -116,7 +116,7 @@ machine geometric(
 
 public machine normalize(
     study: @mutable Study
-) -> bool {
+) -> bool8 {
     transition {
         _ -> sample(study, 0)
     }
@@ -124,7 +124,7 @@ public machine normalize(
     machine sample(
         study: @mutable Study,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= 6
         terminates by index -> |nat|::Nat::IncreasingTo(6) {
         transition index < 6 {
@@ -136,7 +136,7 @@ public machine normalize(
     machine factor_for_sample(
         study: @mutable Study,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index < 6
         terminates by index -> |nat|::Nat::IncreasingTo(6) {
         let size: u64 = ratios(study, index, 0, 0);
@@ -150,7 +150,7 @@ public machine normalize(
         study: @mutable Study,
         index: u64,
         size: u64
-    ) -> bool
+    ) -> bool8
         requires index < 6 && size > 0 && size <= 8
         terminates by index -> |nat|::Nat::IncreasingTo(6) {
         let lower: u64 = (size - 1) / 2;

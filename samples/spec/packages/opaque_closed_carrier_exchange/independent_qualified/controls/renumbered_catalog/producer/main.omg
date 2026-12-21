@@ -97,6 +97,6 @@ public machine component_entry()
 }
 
 public data AdmissionMarker {
-    accepted: bool;
+    accepted: bool8;
 }
 public domain AdmissionMarker::Observed;

@@ -7,7 +7,7 @@ use {system}/console/console.omg;
 
 public data Input {
     tokens: [i32; 13];
-    valid: bool;
+    valid: bool8;
 }
 
 public machine read_input(
@@ -28,7 +28,7 @@ public machine read_input(
         count: u64,
         value: i32,
         digits: u64,
-        pending: bool,
+        pending: bool8,
         bytes: u64
     )
         terminates?
@@ -49,7 +49,7 @@ public machine read_input(
         count: u64,
         value: i32,
         digits: u64,
-        pending: bool,
+        pending: bool8,
         bytes: u64
     )
         terminates?
@@ -72,7 +72,7 @@ public machine read_input(
         count: u64,
         value: i32,
         digits: u64,
-        pending: bool,
+        pending: bool8,
         bytes: u64,
         byte: i32
     )
@@ -143,7 +143,7 @@ public machine read_input(
         count: u64,
         value: i32,
         digits: u64,
-        pending: bool,
+        pending: bool8,
         bytes: u64,
         byte: i32
     )
@@ -164,7 +164,7 @@ public machine read_input(
         input: @mutable Input,
         count: u64,
         value: i32,
-        pending: bool,
+        pending: bool8,
         bytes: u64
     )
         terminates?
@@ -219,7 +219,7 @@ public machine read_input(
         input: @mutable Input,
         count: u64,
         value: i32,
-        pending: bool
+        pending: bool8
     )
         requires count <= 13
         requires value >= 0

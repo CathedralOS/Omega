@@ -12,11 +12,11 @@ public data Contours {
     owner: [u64; 8];
     first: [u64; 8];
     second: [u64; 8];
-    used: [bool; 8];
+    used: [bool8; 8];
     x: [i32 in |numeric_policy|::Wrapping; 12];
     y: [i32 in |numeric_policy|::Wrapping; 12];
     degree: [u64 in |numeric_policy|::Wrapping; 12];
     count: u64;
     saddles: u64 in |numeric_policy|::Wrapping;
-    valid: bool;
+    valid: bool8;
 }

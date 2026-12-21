@@ -75,7 +75,7 @@ machine integer(
     machine digit(
         value: i64 in |numeric_policy|::Wrapping,
         place: i64,
-        started: bool,
+        started: bool8,
         remaining: u64
     )
         requires place > 0
@@ -104,7 +104,7 @@ machine integer(
     machine advance(
         value: i64 in |numeric_policy|::Wrapping,
         place: i64,
-        started: bool,
+        started: bool8,
         remaining: u64
     )
         requires place > 0

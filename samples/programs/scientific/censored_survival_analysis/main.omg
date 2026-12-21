@@ -103,7 +103,7 @@ machine main(
         blocks?
         crashes? Trap
         terminates? {
-        let complete: bool = blocks? |input|::ended(@mutable main.reader);
+        let complete: bool8 = blocks? |input|::ended(@mutable main.reader);
         transition complete {
             true -> calculate(main, -1 as + |numeric_policy|::Wrapping),
             false -> invalid(main)

@@ -61,7 +61,7 @@ machine main(
         blocks?
         crashes? Trap {
         mutable line: [u8; 16] = "                ";
-        let valid: bool = render_row(search, @mutable line, row);
+        let valid: bool8 = render_row(search, @mutable line, row);
         transition valid {
             true -> blocks? emit_line(main, search, row, @line),
             _ -> blocks? bad(main)
@@ -350,7 +350,7 @@ machine render_row(
     search: @MazeSearch,
     line: @mutable [u8; 16],
     row: u64
-) -> bool
+) -> bool8
     requires row < 5
     terminates?
     crashes? Trap {
@@ -363,7 +363,7 @@ machine render_row(
         line: @mutable [u8; 16],
         row: u64,
         column_index: u64
-    ) -> bool
+    ) -> bool8
         requires row < 5
         terminates?
         crashes? Trap {
@@ -378,7 +378,7 @@ machine render_row(
         line: @mutable [u8; 16],
         row: u64,
         column_index: u64
-    ) -> bool
+    ) -> bool8
         requires row < 5 && column_index < 5
         terminates?
         crashes? Trap {
@@ -399,7 +399,7 @@ machine render_row(
         cell_index: u64,
         first: u64,
         second: u64
-    ) -> bool
+    ) -> bool8
         requires row < 5 && column_index < 5 && cell_index < 25 && first < 16 && second < 16
         terminates?
         crashes? Trap {
@@ -417,7 +417,7 @@ machine render_row(
         column_index: u64,
         first: u64,
         second: u64
-    ) -> bool
+    ) -> bool8
         requires row < 5 && column_index < 5 && first < 16 && second < 16
         terminates?
         crashes? Trap {
@@ -436,7 +436,7 @@ machine render_row(
         cell_index: u64,
         first: u64,
         second: u64
-    ) -> bool
+    ) -> bool8
         requires row < 5 && column_index < 5 && cell_index < 25 && first < 16 && second < 16
         terminates?
         crashes? Trap {
@@ -459,7 +459,7 @@ machine render_row(
         second: u64,
         tens: i32 in |numeric_policy|::Wrapping,
         ones_byte: u8
-    ) -> bool
+    ) -> bool8
         requires row < 5 && column_index < 5 && first < 16 && second < 16
         terminates?
         crashes? Trap {
@@ -479,7 +479,7 @@ machine render_row(
         second: u64,
         tens_byte: u8,
         ones_byte: u8
-    ) -> bool
+    ) -> bool8
         requires row < 5 && column_index < 5 && first < 16 && second < 16
         terminates?
         crashes? Trap {
@@ -498,7 +498,7 @@ machine render_row(
         second: u64,
         tens_byte: u8,
         ones_byte: u8
-    ) -> bool
+    ) -> bool8
         requires row < 5 && column_index < 5 && first < 16 && second < 16 && tens_byte < 128 && ones_byte < 128
         terminates?
         crashes? Trap {

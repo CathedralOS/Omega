@@ -62,7 +62,7 @@ machine main(
     )
         terminates? {
         main.assembly.temperature_high = main.input.value;
-        let accepted: bool = |audit|::valid(@main.assembly);
+        let accepted: bool8 = |audit|::valid(@main.assembly);
         transition accepted {
             true -> audit(main),
             false -> invalid(main)

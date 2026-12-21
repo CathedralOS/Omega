@@ -382,7 +382,7 @@ machine main(
         requires main.model.count >= 1
         requires main.model.count <= 16
         terminates? {
-        let possible: bool = |inference|::infer(@main.model, @mutable main.result);
+        let possible: bool8 = |inference|::infer(@main.model, @mutable main.result);
         transition possible {
             true -> report(main),
             false -> impossible(main)

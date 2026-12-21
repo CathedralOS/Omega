@@ -8,7 +8,7 @@ machine evaluate(
     work: @mutable |model|::Evaluation,
     mask: u64 in |numeric_policy|::Wrapping,
     code: u64 in |numeric_policy|::Wrapping
-) -> bool
+) -> bool8
     terminates? {
     work.loads[0] = 0 as + |numeric_policy|::Wrapping;
     work.loads[1] = 0 as + |numeric_policy|::Wrapping;
@@ -24,7 +24,7 @@ machine evaluate(
         mask: u64 in |numeric_policy|::Wrapping,
         remaining: u64 in |numeric_policy|::Wrapping,
         position: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition position < 4 {
             true -> digit(problem, work, mask, remaining, position),
@@ -38,7 +38,7 @@ machine evaluate(
         mask: u64 in |numeric_policy|::Wrapping,
         remaining: u64 in |numeric_policy|::Wrapping,
         position: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         let assigned: u64 in |numeric_policy|::Wrapping = remaining % 4;
         transition assigned > 0 && assigned <= 3 {
@@ -54,7 +54,7 @@ machine evaluate(
         remaining: u64 in |numeric_policy|::Wrapping,
         position: u64 in |numeric_policy|::Wrapping,
         site: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition position < 4 && site < 3 {
             true -> geometric(problem, work, mask, remaining, position, site),
@@ -69,7 +69,7 @@ machine evaluate(
         remaining: u64 in |numeric_policy|::Wrapping,
         position: u64 in |numeric_policy|::Wrapping,
         site: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates?
         requires position < 4 && site < 3 {
         let divisor: u64 in |numeric_policy|::Wrapping = problem.powers[site as - |numeric_policy|::Wrapping];
@@ -92,7 +92,7 @@ machine evaluate(
         divisor: u64 in |numeric_policy|::Wrapping,
         distance: i32 in |numeric_policy|::Wrapping,
         radius: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition position < 4 && site < 3 && divisor > 0 {
             true -> admissible(problem, work, mask, remaining, position, site, divisor, distance, radius),
@@ -110,7 +110,7 @@ machine evaluate(
         divisor: u64 in |numeric_policy|::Wrapping,
         distance: i32 in |numeric_policy|::Wrapping,
         radius: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates?
         requires position < 4 && site < 3 && divisor > 0 {
         transition (mask / divisor) % 2 == 1 && distance <= radius && work.loads[site as - |numeric_policy|::Wrapping] < problem.sites[site as - |numeric_policy|::Wrapping].capacity {
@@ -126,7 +126,7 @@ machine evaluate(
         remaining: u64 in |numeric_policy|::Wrapping,
         position: u64 in |numeric_policy|::Wrapping,
         site: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition position < 4 && site < 3 {
             true -> store(problem, work, mask, remaining, position, site),
@@ -141,7 +141,7 @@ machine evaluate(
         remaining: u64 in |numeric_policy|::Wrapping,
         position: u64 in |numeric_policy|::Wrapping,
         site: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates?
         requires position < 4 && site < 3 {
         work.loads[site as - |numeric_policy|::Wrapping] = work.loads[site as - |numeric_policy|::Wrapping] + 1;
@@ -266,7 +266,7 @@ public machine solve(
     )
         terminates? {
         mutable work: |model|::Evaluation;
-        let valid: bool = evaluate(problem, @mutable work, mask, code);
+        let valid: bool8 = evaluate(problem, @mutable work, mask, code);
         transition valid {
             true -> count(search, problem, mask, code, work.score),
             false -> assignment(search, problem, mask, code + 1)

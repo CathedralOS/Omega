@@ -140,8 +140,8 @@ machine main(
         terminates?
         crashes? Trap {
         blocks? |input|::end_input(@mutable main.reader);
-        let boundary_ok: bool = |geometry|::boundary_valid(@main.partition.boundary);
-        let sites_ok: bool = |geometry|::sites_valid(@main.partition);
+        let boundary_ok: bool8 = |geometry|::boundary_valid(@main.partition.boundary);
+        let sites_ok: bool8 = |geometry|::sites_valid(@main.partition);
         transition main.reader.valid && boundary_ok && sites_ok {
             true -> partition(main),
             false -> invalid()

@@ -2,7 +2,7 @@
 
 Fact: a match on one evaluation of a copyable flag returns the exclusive loan of the selected case payload, writes 41 through that loan, and leaves the unselected payload unchanged.
 
-Every place carries the same construct and operation: one `match` on a single evaluation of a copyable `bool` (`choose(@mutable visits)`, contracted `requires counter == 0`, which increments `visits` to 1) returns the exclusive loan `@mutable i64` of the selected `Slot::Present` payload. The loan is written through (`selected = 41`) and read back. The program exits 0 exactly when the subject was evaluated once (`visits == 1`) and the write through the loan landed (`observed == 41`); otherwise it branches to `wrong()` and executes `crash Trap;`.
+Every place carries the same construct and operation: one `match` on a single evaluation of a copyable `bool8` (`choose(@mutable visits)`, contracted `requires counter == 0`, which increments `visits` to 1) returns the exclusive loan `@mutable i64` of the selected `Slot::Present` payload. The loan is written through (`selected = 41`) and read back. The program exits 0 exactly when the subject was evaluated once (`visits == 1`) and the write through the loan landed (`observed == 41`); otherwise it branches to `wrong()` and executes `crash Trap;`.
 
 | Place | Positive Project | Reject Twin | Transport Mechanism |
 | --- | --- | --- | --- |

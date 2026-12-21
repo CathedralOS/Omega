@@ -56,7 +56,7 @@ machine digit(
 }
 
 machine input_end(
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardInput
     blocks?
     terminates? {
@@ -65,7 +65,7 @@ machine input_end(
     }
 
     machine read(
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
@@ -78,7 +78,7 @@ machine input_end(
 
     machine classify(
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition value == 32 || value == 10 || value == 13 || value == 9 {
@@ -88,7 +88,7 @@ machine input_end(
     }
 
     machine again(
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition {
@@ -99,7 +99,7 @@ machine input_end(
 
 public machine load(
     job: @mutable |model|::Job
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardInput
     blocks?
     terminates? {
@@ -117,7 +117,7 @@ public machine load(
     machine clear(
         job: @mutable |model|::Job,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition index >= 0 && index < 256 {
@@ -129,7 +129,7 @@ public machine load(
     machine zero(
         job: @mutable |model|::Job,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 256
         blocks?
         terminates? {
@@ -143,7 +143,7 @@ public machine load(
     machine cell(
         job: @mutable |model|::Job,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition index < job.width * job.height * job.layers {
@@ -153,17 +153,17 @@ public machine load(
     }
 
     machine finish(
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
-        let complete: bool = blocks? input_end();
+        let complete: bool8 = blocks? input_end();
         complete
     }
 
     machine bounds(
         job: @mutable |model|::Job,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition index >= 0 && index < 256 {
@@ -175,7 +175,7 @@ public machine load(
     machine read(
         job: @mutable |model|::Job,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 256
         blocks?
         terminates? {
@@ -190,7 +190,7 @@ public machine load(
         job: @mutable |model|::Job,
         index: i32 in |numeric_policy|::Wrapping,
         value: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 256
         blocks?
         terminates? {

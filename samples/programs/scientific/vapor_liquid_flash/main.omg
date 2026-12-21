@@ -20,7 +20,7 @@ machine main(
     mutable raw: |input|::Raw;
     mutable feed: |input|::Feed;
     mutable solution: |flash|::Solution;
-    let parsed: bool = blocks? |input|::parse(@mutable raw);
+    let parsed: bool8 = blocks? |input|::parse(@mutable raw);
     transition parsed {
         true -> blocks? validate(@raw, @mutable feed, @mutable solution),
         false -> invalid()

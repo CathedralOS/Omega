@@ -28,8 +28,8 @@ machine relay<'c>(
 machine refill<'c>(
     slot: @mutable Token<'c>,
     counter: @'c mutable Counter,
-    flag: bool
-) -> bool {
+    flag: bool8
+) -> bool8 {
     $slot = Token { counter: counter, mark: 5 };
     flag
 }
@@ -38,7 +38,7 @@ machine exercise(
     a: @mutable Counter,
     b: @mutable Counter,
     c: @mutable Counter,
-    flag: bool
+    flag: bool8
 ) -> u64 {
     mutable slot: Token = Token { counter: a, mark: 11 };
     let other: Token = Token { counter: b, mark: 13 };

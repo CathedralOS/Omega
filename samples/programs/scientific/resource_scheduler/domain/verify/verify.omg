@@ -6,7 +6,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 public machine verify(
     problem: @|model|::Problem,
     schedule: @|model|::Schedule
-) -> bool
+) -> bool8
     terminates? {
     transition schedule.feasible {
         true -> task(problem, schedule, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping),
@@ -18,7 +18,7 @@ public machine verify(
         schedule: @|model|::Schedule,
         index: i32 in |numeric_policy|::Wrapping,
         maximum: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index >= 0 && index < problem.count && index < 4 {
             true -> interval(problem, schedule, index, maximum),
@@ -31,7 +31,7 @@ public machine verify(
         schedule: @|model|::Schedule,
         index: i32 in |numeric_policy|::Wrapping,
         maximum: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 4
         terminates? {
         transition schedule.starts[index as - |numeric_policy|::Wrapping] >= 0 && schedule.ends[index as - |numeric_policy|::Wrapping] <= 20 && schedule.ends[index as - |numeric_policy|::Wrapping] == schedule.starts[index as - |numeric_policy|::Wrapping] + problem.durations[index as - |numeric_policy|::Wrapping] {
@@ -46,7 +46,7 @@ public machine verify(
         index: i32 in |numeric_policy|::Wrapping,
         maximum: i32 in |numeric_policy|::Wrapping,
         other: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition other >= 0 && other < problem.count && other < 4 && index >= 0 && index < 4 {
             true -> edge(problem, schedule, index, maximum, other),
@@ -60,10 +60,10 @@ public machine verify(
         index: i32 in |numeric_policy|::Wrapping,
         maximum: i32 in |numeric_policy|::Wrapping,
         other: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 4 && other >= 0 && other < 4
         terminates? {
-        let required: bool = |model|::predecessor(problem.predecessors[index as - |numeric_policy|::Wrapping], other);
+        let required: bool8 = |model|::predecessor(problem.predecessors[index as - |numeric_policy|::Wrapping], other);
         transition !required || schedule.ends[other as - |numeric_policy|::Wrapping] <= schedule.starts[index as - |numeric_policy|::Wrapping] {
             true -> edges(problem, schedule, index, maximum, other + 1),
             _ -> false
@@ -75,7 +75,7 @@ public machine verify(
         schedule: @|model|::Schedule,
         index: i32 in |numeric_policy|::Wrapping,
         maximum: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index >= 0 && index < 4 {
             true -> maximum_end(problem, schedule, index, maximum),
@@ -88,7 +88,7 @@ public machine verify(
         schedule: @|model|::Schedule,
         index: i32 in |numeric_policy|::Wrapping,
         maximum: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 4
         terminates? {
         transition schedule.ends[index as - |numeric_policy|::Wrapping] > maximum {
@@ -101,7 +101,7 @@ public machine verify(
         problem: @|model|::Problem,
         schedule: @|model|::Schedule,
         maximum: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition maximum == schedule.makespan {
             true -> tick(problem, schedule, 0 as + |numeric_policy|::Wrapping),
@@ -113,7 +113,7 @@ public machine verify(
         problem: @|model|::Problem,
         schedule: @|model|::Schedule,
         time: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition time < 20 {
             true -> usage(problem, schedule, time, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping),
@@ -128,7 +128,7 @@ public machine verify(
         index: i32 in |numeric_policy|::Wrapping,
         used_a: i32 in |numeric_policy|::Wrapping,
         used_b: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index >= 0 && index < problem.count && index < 4 {
             true -> active(problem, schedule, time, index, used_a, used_b),
@@ -143,7 +143,7 @@ public machine verify(
         index: i32 in |numeric_policy|::Wrapping,
         used_a: i32 in |numeric_policy|::Wrapping,
         used_b: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 4
         terminates? {
         transition schedule.starts[index as - |numeric_policy|::Wrapping] <= time && time < schedule.ends[index as - |numeric_policy|::Wrapping] {
@@ -166,7 +166,7 @@ public machine verify(
         time: i32 in |numeric_policy|::Wrapping,
         used_a: i32 in |numeric_policy|::Wrapping,
         used_b: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition used_a <= problem.capacity_a && used_b <= problem.capacity_b {
             true -> tick(problem, schedule, time + 1),

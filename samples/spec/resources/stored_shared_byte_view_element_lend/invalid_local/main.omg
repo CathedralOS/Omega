@@ -16,7 +16,7 @@ machine main()
     let first: @[u8] = windows[0];
     let a: u8 = read(first);
     let b: u8 = read(windows[1]);
-    let observed: bool = a == 11 && b == 29;
+    let observed: bool8 = a == 11 && b == 29;
     transition observed {
         true -> done(),
         false -> bad()

@@ -29,14 +29,12 @@ declarations and operands; it adds no runtime environment.
 
 Every positive returns its authored exit 0 in Terminal Psi and Windows x86-64
 native execution. Every twin changes only the nested helper's result from its
-supplied `T` to `bool` and rejects at that result.
+supplied `T` to the Boolean literal `true` and rejects at that result.
 
-Each twin instantiates `T` at `u64`, so the specialized copy rejects first:
-``this value has scalar carrier `bool` but the machine's result requires `u64` ``.
-The generic template is judged on its own as well. With `T` instantiated at
-`bool` instead, no specialization fails, and the template rejects with
-``this value has type `bool` but the machine's result requires the type
-parameter `T` `` (stage 06 unit test
+Each twin instantiates `T` at `u64`, so the specialized copy rejects the Boolean
+result first. The generic template is judged on its own as well. Even when
+`T` is instantiated at `bool8`, the literal cannot supply an arbitrary `T`
+(stage 06 unit test
 `a_concrete_value_is_rejected_where_the_template_requires_its_parameter`), so a
 helper that only works for the requested instance still does not compile.
 
@@ -46,7 +44,7 @@ expression statement. Until the gate ran for every completion value
 (`validate_completion_value`), the template line was absent and the specialized
 line read ``stores a boolean into a `u64` return value``. All nine twins still
 rejected, but a generic body valid only for the requested instance
-(`bad<T>(value: T) -> T { true }` instantiated at `bool`) compiled.
+(`bad<T>(value: T) -> T { true }` instantiated at `bool8`) compiled.
 
 Additional witnesses exercise [static constants](const_context/main.omg),
 [explicit borrowed arguments](borrow_context/main.omg),

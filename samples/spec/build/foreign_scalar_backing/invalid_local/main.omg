@@ -35,7 +35,7 @@ public boundary trait WindowsDescriptorMode {
 }
 
 machine demand(
-    result: bool
+    result: bool8
 )
     crashes? Trap {
     transition result {

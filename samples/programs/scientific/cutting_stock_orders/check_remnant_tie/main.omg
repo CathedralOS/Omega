@@ -22,18 +22,18 @@ data OutBuf {
 }
 
 data ReadRes [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
 data UintRes [copy] {
-    ok: bool;
+    ok: bool8;
     val: i64;
     next: u64;
 }
 
 data Input [copy] {
-    ok: bool;
+    ok: bool8;
     fresh: i64;
     remnant: i64;
     kerf: i64;
@@ -58,7 +58,7 @@ data Score [copy] {
 
 data SearchState {
     examined: u64;
-    has_best: bool;
+    has_best: bool8;
     best_score: Score;
     best_code: u64;
     best_assign: [u64; 4];
@@ -70,7 +70,7 @@ data SearchState {
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     reaches none
     terminates? {
     transition a.length == b.length {
@@ -82,7 +82,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length
         terminates? {
         transition i < a.length {
@@ -95,7 +95,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length && i < a.length
         terminates? {
         transition a[i] == b[i] {
@@ -107,7 +107,7 @@ machine bytes_eq(
 
 machine is_ws(
     c: u8
-) -> bool
+) -> bool8
     reaches none {
     c == 32 || c == 9 || c == 10 || c == 13
 }
@@ -156,7 +156,7 @@ machine parse_next_u(
         s: @[u8],
         i: u64,
         acc: i64,
-        any: bool
+        any: bool8
     ) -> UintRes
         requires i <= s.length && acc >= 0 && acc <= 100000
         ensures result.next <= s.length
@@ -171,7 +171,7 @@ machine parse_next_u(
         s: @[u8],
         i: u64,
         acc: i64,
-        any: bool
+        any: bool8
     ) -> UintRes
         requires i < s.length && acc >= 0 && acc <= 100000
         ensures result.next <= s.length
@@ -190,7 +190,7 @@ machine parse_input(
     reaches none
     terminates? {
     mutable v: [i64; 7];
-    let ok: bool = read_n(src, 0, 0, @mutable v);
+    let ok: bool8 = read_n(src, 0, 0, @mutable v);
     let orders: [i64; 4] = [v[3], v[4], v[5], v[6]];
     Input {
         ok: ok,
@@ -205,7 +205,7 @@ machine parse_input(
         pos: u64,
         idx: u64,
         dst: @mutable [i64; 7]
-    ) -> bool
+    ) -> bool8
         requires pos <= src.length && idx <= 7
         terminates? {
         transition idx < 7 {
@@ -219,7 +219,7 @@ machine parse_input(
         pos: u64,
         idx: u64,
         dst: @mutable [i64; 7]
-    ) -> bool
+    ) -> bool8
         requires pos <= src.length && idx < 7
         terminates? {
         let r: UintRes = parse_next_u(src, pos);
@@ -235,7 +235,7 @@ machine parse_input(
         idx: u64,
         val: i64,
         dst: @mutable [i64; 7]
-    ) -> bool
+    ) -> bool8
         requires next_pos <= src.length && idx < 7
         terminates? {
         dst[idx] = val;
@@ -246,7 +246,7 @@ machine parse_input(
 machine score_gt(
     a: Score,
     b: Score
-) -> bool
+) -> bool8
     reaches none {
     transition a.count != b.count {
         true -> (a.count > b.count),
@@ -256,7 +256,7 @@ machine score_gt(
     machine gt2(
         a: Score,
         b: Score
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition a.useful != b.useful {
             true -> (a.useful > b.useful),
@@ -267,7 +267,7 @@ machine score_gt(
     machine gt3(
         a: Score,
         b: Score
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition a.neg_fresh != b.neg_fresh {
             true -> (a.neg_fresh > b.neg_fresh),
@@ -279,7 +279,7 @@ machine score_gt(
 machine score_eq(
     a: Score,
     b: Score
-) -> bool
+) -> bool8
     reaches none {
     (a.count == b.count && a.useful == b.useful && a.neg_fresh == b.neg_fresh && a.neg_material == b.neg_material)
 }
@@ -389,7 +389,7 @@ machine enumerate(
         let s0: StockRow = eval_stock(0, inp.fresh, inp.kerf, @inp.orders, @assign);
         let s1: StockRow = eval_stock(1, inp.fresh, inp.kerf, @inp.orders, @assign);
         let s2: StockRow = eval_stock(2, inp.remnant, inp.kerf, @inp.orders, @assign);
-        let feas: bool = s0.left >= 0 && s1.left >= 0 && s2.left >= 0;
+        let feas: bool8 = s0.left >= 0 && s1.left >= 0 && s2.left >= 0;
         match feas {
             true -> consider(code, assign, s0, s1, s2, st),
             _ -> {}
@@ -794,7 +794,7 @@ public machine main()
     blocks?
     terminates?
     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation {
-    let ok: bool = blocks? run_check();
+    let ok: bool8 = blocks? run_check();
     let code: i32 = match ok {
         true -> 0,
         _ -> 1
@@ -802,7 +802,7 @@ public machine main()
     |proc_exit|::ProcessExit::exit_process(code);
 
     machine run_check(
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation {
@@ -816,7 +816,7 @@ public machine main()
 
     machine solve_and_verify(
         src: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation {
@@ -829,13 +829,13 @@ public machine main()
 
     machine check_solved(
         inp: @Input
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation {
         mutable st: SearchState;
         enumerate(inp, @mutable st);
-        let uses_rem: bool = st.best_assign[0] == 2 || st.best_assign[1] == 2 || st.best_assign[2] == 2 || st.best_assign[3] == 2;
+        let uses_rem: bool8 = st.best_assign[0] == 2 || st.best_assign[1] == 2 || st.best_assign[2] == 2 || st.best_assign[3] == 2;
         let s0: StockRow = st.best_stocks[0];
         let s1: StockRow = st.best_stocks[1];
         let s2: StockRow = st.best_stocks[2];
@@ -890,7 +890,7 @@ public machine main()
             true -> st.best_score.useful,
             _ -> 0
         };
-        let inv_ok: bool = st.has_best && st.examined == 256 && st.winner_count > 1 && uses_rem && material == useful + loss + reuse + scrap;
+        let inv_ok: bool8 = st.has_best && st.examined == 256 && st.winner_count > 1 && uses_rem && material == useful + loss + reuse + scrap;
         transition inv_ok {
             true -> blocks? compare_transcript(inp, @st, fresh_used, material, useful, loss, reuse, scrap),
             _ -> fail("cutting_stock invariants failed")
@@ -906,7 +906,7 @@ public machine main()
         loss: i64,
         reuse: i64,
         scrap: i64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation {
@@ -938,7 +938,7 @@ public machine main()
         mutable exp: FileBuf;
         let r_exp: ReadRes = blocks? read_file_all("/samples/programs/scientific/cutting_stock_orders/data/remnant_required.stdout", @mutable exp.bytes);
         let olen: u64 = out.len;
-        let matched: bool = r_exp.ok && r_exp.len <= FILE_CAP && olen <= 1024 && bytes_eq(@out.bytes[0..olen], @exp.bytes[0..r_exp.len]);
+        let matched: bool8 = r_exp.ok && r_exp.len <= FILE_CAP && olen <= 1024 && bytes_eq(@out.bytes[0..olen], @exp.bytes[0..r_exp.len]);
         transition matched {
             true -> print_summary(st),
             _ -> fail("remnant_required.stdout differs from enumerated optimum")
@@ -976,7 +976,7 @@ public machine main()
 
     machine print_summary(
         st: @SearchState
-    ) -> bool
+    ) -> bool8
         reaches |proc_auth|::StandardOutput
         terminates? {
         mutable line: OutBuf;
@@ -1023,7 +1023,7 @@ public machine main()
 
     machine fail(
         msg: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches |proc_auth|::StandardError {
         |stderr|::ErrorConsole::write_line(msg);
         false

@@ -50,7 +50,7 @@ machine cover(
     layer: i32 in |numeric_policy|::Wrapping,
     lane: i32 in |numeric_policy|::Wrapping,
     along: i32 in |numeric_policy|::Wrapping
-) -> bool {
+) -> bool8 {
     let width: i32 in |numeric_policy|::Wrapping = job.width;
     let plane: i32 in |numeric_policy|::Wrapping = job.width * job.height;
     transition job.orientation == 0 {
@@ -61,7 +61,7 @@ machine cover(
     machine index(
         job: @mutable |model|::Job,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool {
+    ) -> bool8 {
         transition index >= 0 && index < 256 {
             true -> write(job, index),
             _ -> false
@@ -71,7 +71,7 @@ machine cover(
     machine write(
         job: @mutable |model|::Job,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 256 {
         let previous: i32 in |numeric_policy|::Wrapping = job.covered[index as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
         job.covered[index as - |numeric_policy|::Wrapping] = (previous + 1) as - |numeric_policy|::Wrapping;
@@ -146,7 +146,7 @@ machine emit_run(
 
 public machine paths(
     job: @mutable |model|::Job
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardOutput
     terminates? {
     job.previous_x = 0 as + |numeric_policy|::Wrapping;
@@ -173,7 +173,7 @@ public machine paths(
         layer_index: i32 in |numeric_policy|::Wrapping,
         lanes: i32 in |numeric_policy|::Wrapping,
         length: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition layer_index < job.layers {
             true -> lane(job, layer_index, 0 as + |numeric_policy|::Wrapping, lanes, length),
@@ -187,7 +187,7 @@ public machine paths(
         lane_index: i32 in |numeric_policy|::Wrapping,
         lanes: i32 in |numeric_policy|::Wrapping,
         length: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition lane_index < lanes {
             true -> find(job, layer_index, lane_index, lanes, length, 0 as + |numeric_policy|::Wrapping),
@@ -202,7 +202,7 @@ public machine paths(
         lanes: i32 in |numeric_policy|::Wrapping,
         length: i32 in |numeric_policy|::Wrapping,
         along: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         let next_lane: i32 in |numeric_policy|::Wrapping = lane_index + job.stride;
         transition along < length {
@@ -218,7 +218,7 @@ public machine paths(
         lanes: i32 in |numeric_policy|::Wrapping,
         length: i32 in |numeric_policy|::Wrapping,
         along: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         let value: i32 in |numeric_policy|::Wrapping = occupied(job, layer_index, lane_index, along);
         transition value {
@@ -236,7 +236,7 @@ public machine paths(
         length: i32 in |numeric_policy|::Wrapping,
         start: i32 in |numeric_policy|::Wrapping,
         end: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition end < length {
             true -> extend_test(job, layer_index, lane_index, lanes, length, start, end),
@@ -252,7 +252,7 @@ public machine paths(
         length: i32 in |numeric_policy|::Wrapping,
         start: i32 in |numeric_policy|::Wrapping,
         end: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         let value: i32 in |numeric_policy|::Wrapping = occupied(job, layer_index, lane_index, end);
         transition value {
@@ -270,9 +270,9 @@ public machine paths(
         length: i32 in |numeric_policy|::Wrapping,
         start: i32 in |numeric_policy|::Wrapping,
         end: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
-        let valid: bool = cover(job, layer_index, lane_index, end);
+        let valid: bool8 = cover(job, layer_index, lane_index, end);
         transition valid {
             true -> extend(job, layer_index, lane_index, lanes, length, start, end + 1),
             _ -> false
@@ -287,7 +287,7 @@ public machine paths(
         length: i32 in |numeric_policy|::Wrapping,
         start: i32 in |numeric_policy|::Wrapping,
         end: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         emit_run(job, layer_index, lane_index, start, end);
         transition {
@@ -298,7 +298,7 @@ public machine paths(
     machine audit_cells(
         job: @mutable |model|::Job,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index < job.width * job.height * job.layers {
             true -> audit_bounds(job, index),
@@ -309,7 +309,7 @@ public machine paths(
     machine audit_bounds(
         job: @mutable |model|::Job,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index >= 0 && index < 256 {
             true -> audit_read(job, index),
@@ -320,7 +320,7 @@ public machine paths(
     machine audit_read(
         job: @mutable |model|::Job,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 256
         terminates? {
         let mask: i32 in |numeric_policy|::Wrapping = job.mask[index as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
@@ -335,7 +335,7 @@ public machine paths(
         job: @mutable |model|::Job,
         index: i32 in |numeric_policy|::Wrapping,
         visits: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         job.region = job.region + 1;
         transition visits > 0 {
@@ -348,7 +348,7 @@ public machine paths(
         job: @mutable |model|::Job,
         index: i32 in |numeric_policy|::Wrapping,
         visits: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         job.covered_count = job.covered_count + 1;
         job.duplicate = job.duplicate + visits - 1;
@@ -360,7 +360,7 @@ public machine paths(
     machine missed_cell(
         job: @mutable |model|::Job,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         job.missed = job.missed + 1;
         transition {
@@ -372,7 +372,7 @@ public machine paths(
         job: @mutable |model|::Job,
         index: i32 in |numeric_policy|::Wrapping,
         visits: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         job.waste = job.waste + visits;
         transition {

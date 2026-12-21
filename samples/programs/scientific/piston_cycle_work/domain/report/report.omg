@@ -68,7 +68,7 @@ public machine integer(
     machine emit(
         value: i32 in |numeric_policy|::Wrapping,
         divisor: i32 in |numeric_policy|::Wrapping,
-        started: bool
+        started: bool8
     )
         terminates?
         requires (divisor as - |numeric_policy|::Wrapping) > 0 {
@@ -95,7 +95,7 @@ public machine integer(
     machine advance(
         value: i32 in |numeric_policy|::Wrapping,
         divisor: i32 in |numeric_policy|::Wrapping,
-        started: bool
+        started: bool8
     )
         terminates?
         requires (divisor as - |numeric_policy|::Wrapping) > 0 {

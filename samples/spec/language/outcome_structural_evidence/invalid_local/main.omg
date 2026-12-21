@@ -12,7 +12,7 @@ let above(limit: u32, value: u32): |proof|::Strict<0> = value >= limit;
 
 machine accept(
     gate: Gate
-) -> bool
+) -> bool8
     requires above(5, gate.threshold) {
     gate.threshold == 5
 }
@@ -43,7 +43,7 @@ machine pick_failure(
 { Outcome::Failure }
 
 machine failure_arm(
-) -> bool {
+) -> bool8 {
     transition pick_failure(Gate { threshold: 5 }) {
         Outcome::Success -> (false),
         _ -> (true)
@@ -51,7 +51,7 @@ machine failure_arm(
 }
 
 machine probe(
-) -> bool {
+) -> bool8 {
     let gate: Gate = Gate { threshold: 5 };
     transition pick(gate) {
         Outcome::Success -> accept(gate),

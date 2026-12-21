@@ -3,8 +3,8 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 
 // A signed distance is positive on the retained side of the axis-aligned cut.
 data Plane [copy] {
-    vertical: bool;
-    lower: bool;
+    vertical: bool8;
+    lower: bool8;
     boundary: i64 in |numeric_policy|::Wrapping;
 }
 
@@ -28,7 +28,7 @@ machine crossing(
     current: |geometry|::Point,
     start_distance: i64 in |numeric_policy|::Wrapping,
     end_distance: i64 in |numeric_policy|::Wrapping
-) -> bool {
+) -> bool8 {
     let denominator: i64 in |numeric_policy|::Wrapping = start_distance - end_distance;
     let horizontal: i64 in |numeric_policy|::Wrapping = (current.east - previous.east) * start_distance;
     let vertical: i64 in |numeric_policy|::Wrapping = (current.north - previous.north) * start_distance;
@@ -43,7 +43,7 @@ machine crossing(
         horizontal: i64 in |numeric_policy|::Wrapping,
         vertical: i64 in |numeric_policy|::Wrapping,
         denominator: i64 in |numeric_policy|::Wrapping
-    ) -> bool {
+    ) -> bool8 {
         transition denominator != 0 {
             true -> exact(output, previous, horizontal, vertical, denominator),
             false -> false
@@ -56,7 +56,7 @@ machine crossing(
         horizontal: i64 in |numeric_policy|::Wrapping,
         vertical: i64 in |numeric_policy|::Wrapping,
         denominator: i64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires denominator != 0 {
         transition horizontal % denominator == 0 && vertical % denominator == 0 {
             true ->
@@ -70,7 +70,7 @@ machine cut(
     subject: @|geometry|::Polygon,
     output: @mutable |geometry|::Polygon,
     plane: Plane
-) -> bool
+) -> bool8
     terminates? {
     output.count = 0;
     let count: u64 = subject.count;
@@ -86,7 +86,7 @@ machine cut(
         plane: Plane,
         previous: |geometry|::Point,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition {
             index == subject.count -> true,
@@ -102,11 +102,11 @@ machine cut(
         previous: |geometry|::Point,
         index: u64,
         current: |geometry|::Point
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index < 20 {
         let retained: i64 in |numeric_policy|::Wrapping = distance(plane, current);
-        let success: bool = crossing(output, previous, current, distance(plane, previous), retained);
+        let success: bool8 = crossing(output, previous, current, distance(plane, previous), retained);
         transition {
             success == false -> false,
             retained < 0 -> edge(subject, output, plane, current, index + 1),
@@ -120,7 +120,7 @@ machine cut(
         plane: Plane,
         current: |geometry|::Point,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index < 20 {
         transition |geometry|::append(output, current) {
@@ -135,12 +135,12 @@ public machine rectangle(
     output: @mutable |geometry|::Polygon,
     minimum: |geometry|::Point,
     maximum: |geometry|::Point
-) -> bool
+) -> bool8
     terminates? {
     mutable scratch: |geometry|::Polygon;
-    let west: bool = cut(subject, @mutable scratch, Plane { vertical: true, lower: true, boundary: minimum.east });
-    let east: bool = cut(@scratch, output, Plane { vertical: true, lower: false, boundary: maximum.east });
-    let south: bool = cut(output, @mutable scratch, Plane { vertical: false, lower: true, boundary: minimum.north });
-    let north: bool = cut(@scratch, output, Plane { vertical: false, lower: false, boundary: maximum.north });
+    let west: bool8 = cut(subject, @mutable scratch, Plane { vertical: true, lower: true, boundary: minimum.east });
+    let east: bool8 = cut(@scratch, output, Plane { vertical: true, lower: false, boundary: maximum.east });
+    let south: bool8 = cut(output, @mutable scratch, Plane { vertical: false, lower: true, boundary: minimum.north });
+    let north: bool8 = cut(@scratch, output, Plane { vertical: false, lower: false, boundary: maximum.north });
     west && east && south && north
 }

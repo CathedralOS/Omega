@@ -2,7 +2,7 @@
 // Expected exit: 0
 machine bounded(
     value: i32
-) -> bool {
+) -> bool8 {
     value <= 60
 }
 
@@ -35,7 +35,7 @@ machine produce(
 machine compute(
     left: Counter,
     right: Counter,
-    flag: bool
+    flag: bool8
 ) -> i32 {
     let value: i32 = match flag {
         true -> left.value,

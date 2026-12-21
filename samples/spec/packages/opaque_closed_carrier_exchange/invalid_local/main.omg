@@ -42,7 +42,7 @@ public data AddressPair {
 machine consume(
     first: InternetAddress,
     second: InternetAddress
-) -> bool
+) -> bool8
     reaches AddressParts {
     mutable pair: AddressPair = AddressPair { first: first, second: second };
     let old_host: u32 = AddressParts::host (pair.first);
@@ -53,7 +53,7 @@ machine consume(
 }
 
 machine observe(
-) -> bool
+) -> bool8
     reaches AddressParts {
     let first: InternetAddress = AddressParts::make(10, 66051);
     let moved: InternetAddress = first;

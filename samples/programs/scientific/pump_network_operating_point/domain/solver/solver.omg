@@ -19,7 +19,7 @@ machine report(
     terminates? {
     solver.roots = solver.roots + 1;
     let branch_sum: i64 in |numeric_policy|::Wrapping = solver.network.r1 + solver.network.r2;
-    let accepted: bool = (lower as - |numeric_policy|::Wrapping) >= ((solver.network.demand * 1024) as - |numeric_policy|::Wrapping);
+    let accepted: bool8 = (lower as - |numeric_policy|::Wrapping) >= ((solver.network.demand * 1024) as - |numeric_policy|::Wrapping);
     |console|::Console::write("ROOT ");
     |decimal|::number(lower);
     |decimal|::number(upper);

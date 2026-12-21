@@ -2,9 +2,9 @@
 
 A call premise is a static evidence argument. The call records that evidence, and the caller reads the record. A supplied witness does not discharge a Boolean premise by itself.
 
-The mechanism under test: `project<Proof satisfies Kept>(kept: bool)` requires `kept == true` and `Proof::holds(kept)`. The static evidence argument `YesKept` (the `Yes` realization of the `Kept` trait) records `Yes::holds(true) == true` at the selected realization of the call; the caller `main` then reads that record as `direct == true` and satisfies `hold(direct)`'s `requires direct == true`. `kept == true` stays a separate premise — the witness argument alone does not discharge the Boolean premise.
+The mechanism under test: `project<Proof satisfies Kept>(kept: bool8)` requires `kept == true` and `Proof::holds(kept)`. The static evidence argument `YesKept` (the `Yes` realization of the `Kept` trait) records `Yes::holds(true) == true` at the selected realization of the call; the caller `main` then reads that record as `direct == true` and satisfies `hold(direct)`'s `requires direct == true`. `kept == true` stays a separate premise — the witness argument alone does not discharge the Boolean premise.
 
-The requirement is written `machine holds(value: bool) -> bool reaches none;`. A generic body proves a clause call's purity and termination from its requirement, never from the implementation a copy happens to select ([contracts.md](../../../../../wiki/spec/proofs/contracts.md), "A generic proof calling a static callable or conformance member must prove those conditions from its requirement"). Because the requirement vouches for every admitted member, the selected member's body is the computation the premise names: `YesKept::holds(true)` unfolds through `yes_holds` to `true`, and the copy's call of the member returns that same result.
+The requirement is written `machine holds(value: bool8) -> bool8 reaches none;`. A generic body proves a clause call's purity and termination from its requirement, never from the implementation a copy happens to select ([contracts.md](../../../../../wiki/spec/proofs/contracts.md), "A generic proof calling a static callable or conformance member must prove those conditions from its requirement"). Because the requirement vouches for every admitted member, the selected member's body is the computation the premise names: `YesKept::holds(true)` unfolds through `yes_holds` to `true`, and the copy's call of the member returns that same result.
 
 The same sentence is copied through local, field, parameter, call result, match join, const name, a nested machine, another machine, and a target body. Each positive binds `ProgramEntry` for the four hosted targets and exits 0 on both engines; every positive place and its reject twin differ only in the static evidence argument (`YesKept` vs `NoKept`).
 
@@ -12,10 +12,10 @@ The same sentence is copied through local, field, parameter, call result, match 
 
 | Place | Positive | Reject twin | Transport |
 | --- | --- | --- | --- |
-| local | [local/main.omg](local/main.omg) | [invalid_local/main.omg](invalid_local/main.omg) | the subject is a local binding (`let kept: bool = true`) read at the call |
+| local | [local/main.omg](local/main.omg) | [invalid_local/main.omg](invalid_local/main.omg) | the subject is a local binding (`let kept: bool8 = true`) read at the call |
 | field | [field/main.omg](field/main.omg) | [invalid_field/main.omg](invalid_field/main.omg) | a copyable record field carries the subject (`project<YesKept>(holder.kept)`) |
 | parameter | [parameter/main.omg](parameter/main.omg) | [invalid_parameter/main.omg](invalid_parameter/main.omg) | `observe` receives the subject as a parameter whose `requires kept == true` premise is discharged and calls `project<YesKept>(kept)` |
-| call_result | [call_result/main.omg](call_result/main.omg) | [invalid_call_result/main.omg](invalid_call_result/main.omg) | the subject is a call result (`let kept: bool = produced()`) |
+| call_result | [call_result/main.omg](call_result/main.omg) | [invalid_call_result/main.omg](invalid_call_result/main.omg) | the subject is a call result (`let kept: bool8 = produced()`) |
 | match_join | [match_join/main.omg](match_join/main.omg) | [invalid_match_join/main.omg](invalid_match_join/main.omg) | both match arms keep the subject (`match flag { true -> true, false -> true }`) so the joined value still satisfies the premise |
 | const_name | [const_name/main.omg](const_name/main.omg) | [invalid_const_name/main.omg](invalid_const_name/main.omg) | the named constant `KEPT` supplies the subject |
 | other_state | [other_state/main.omg](other_state/main.omg) | [invalid_other_state/main.omg](invalid_other_state/main.omg) | a successor machine `check(kept)` receives the subject and calls `project` there |
@@ -31,7 +31,7 @@ omega run samples/cli/facts/static_evidence_premise/<place>/main.omg
 
 ## Reject twins
 
-Each place has an `invalid/` twin that supplies `NoKept` instead of `YesKept` — `let direct: bool = project<NoKept>(kept);` — so the selected member computes `NoKept::holds(true) == false` and the call's premise `NoKept.holds(kept)` is false. The twin changes only the construct's own argument; checking fails closed at compile time.
+Each place has an `invalid/` twin that supplies `NoKept` instead of `YesKept` — `let direct: bool8 = project<NoKept>(kept);` — so the selected member computes `NoKept::holds(true) == false` and the call's premise `NoKept.holds(kept)` is false. The twin changes only the construct's own argument; checking fails closed at compile time.
 
 | Place | Reject twin | Observed diagnostic (excerpt, 2026-12-04) |
 | --- | --- | --- |
@@ -57,12 +57,12 @@ The sample and the fixtures cannot drift apart.
 ### Full 8-Layer Specification and Lowering Evidence
 
 - **Establishment:** The static evidence argument `YesKept` establishes `Yes::holds(true) == true` as the selected realization's recorded evidence; `requires kept == true` remains a separate premise discharged from the subject's own origin (a literal local, a record field, a parameter `requires`, a call result, a match join, the named constant `KEPT`, a successor machine, a forwarding machine, or a target body). No caller-side post-hoc equality guard re-establishes the premise.
-- **Identity and lifetime:** The subject `kept: bool`, the evidence argument (`YesKept`/`NoKept`), and the recorded result `direct: bool` stay bound to the exact call across value copies, record fields, parameters, call results, match joins, constants, state transitions, machine forwarding, and target-scoped bodies.
+- **Identity and lifetime:** The subject `kept: bool8`, the evidence argument (`YesKept`/`NoKept`), and the recorded result `direct: bool8` stay bound to the exact call across value copies, record fields, parameters, call results, match joins, constants, state transitions, machine forwarding, and target-scoped bodies.
 - **Composition:** The recorded evidence composes through all nine places into the consuming call `hold(direct)` (`requires direct == true`). `<place>/main.omg` vs `<place>/invalid/main.omg` differ only in the evidence argument's realization (`YesKept` vs `NoKept`).
 - **Soundness boundaries:** All nine twins fail closed during compile-time verification because the goal `NoKept.holds(kept)` is false; a supplied witness (`NoKept`) does not discharge the Boolean premise, and the refusal names the premise rather than accepting an unproved call.
 - **Checked-to-Terminal Psi lowering (`Psi 06–08`):** The selected realization, the recorded evidence read and the consuming call lower without semantic loss into target-neutral Terminal Psi; the Terminal interpreter agrees with native execution on all nine places.
-- **Provider settlement, layout geometry, and ABI calling plans (`Omega 00–02`):** Each place settles `ProgramEntry` across the four hosted targets (`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm64`) and lowers the `bool` carriers, trait-realization selection and machine plans according to target ABIs.
-- **Instruction selection, register homes, and activation frame realization (`Omega 03–06`):** The evidence read and the consuming call select target instructions, assign register homes and disjoint stack-frame storage for the `bool` carriers, and insert entry prologues and multi-return epilogues.
+- **Provider settlement, layout geometry, and ABI calling plans (`Omega 00–02`):** Each place settles `ProgramEntry` across the four hosted targets (`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm64`) and lowers the `bool8` carriers, trait-realization selection and machine plans according to target ABIs.
+- **Instruction selection, register homes, and activation frame realization (`Omega 03–06`):** The evidence read and the consuming call select target instructions, assign register homes and disjoint stack-frame storage for the `bool8` carriers, and insert entry prologues and multi-return epilogues.
 - **Form encoding, branch relaxation, relocations, and native image emission (`Omega 07–09` + emission):** Instruction forms and symbolic displacements encode, branches relax with offset reflow, and direct PE/ELF/Mach-O emission executes with exit 0 agreeing with Terminal Psi across the hosted targets.
 
 ### Verification Evidence

@@ -129,7 +129,7 @@ machine conserved(
     coefficient_second: i64 in |numeric_policy|::Wrapping,
     coefficient_third: i64 in |numeric_policy|::Wrapping,
     coefficient_fourth: i64 in |numeric_policy|::Wrapping
-) -> bool {
+) -> bool8 {
     atoms[0] * coefficient_first + atoms[1] * coefficient_second == atoms[2] * coefficient_third + atoms[3] * coefficient_fourth
 }
 
@@ -244,9 +244,9 @@ machine solve(
         let first_row: @[i64 in |numeric_policy|::Wrapping; 4] = axis(@reaction.first, @reaction.second, @reaction.third, 0);
         let second_row: @[i64 in |numeric_policy|::Wrapping; 4] = axis(@reaction.first, @reaction.second, @reaction.third, 1);
         let third_row: @[i64 in |numeric_policy|::Wrapping; 4] = axis(@reaction.first, @reaction.second, @reaction.third, 2);
-        let first: bool = conserved(first_row, coefficient_first, coefficient_second, coefficient_third, coefficient_fourth);
-        let second: bool = conserved(second_row, coefficient_first, coefficient_second, coefficient_third, coefficient_fourth);
-        let third: bool = conserved(third_row, coefficient_first, coefficient_second, coefficient_third, coefficient_fourth);
+        let first: bool8 = conserved(first_row, coefficient_first, coefficient_second, coefficient_third, coefficient_fourth);
+        let second: bool8 = conserved(second_row, coefficient_first, coefficient_second, coefficient_third, coefficient_fourth);
+        let third: bool8 = conserved(third_row, coefficient_first, coefficient_second, coefficient_third, coefficient_fourth);
         transition common == 1 && first && second && third && signature.active == reaction.species {
             true -> accept(reaction, result, ordinal, coefficient_first, coefficient_second, coefficient_third, coefficient_fourth),
             false -> scan(reaction, result, ordinal + 1)

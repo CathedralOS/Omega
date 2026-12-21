@@ -7,7 +7,7 @@ data Cells {
 
 machine probe(
     cells: @Cells
-) -> bool {
+) -> bool8 {
     cells.selected.store(10, NoOrdering);
     cells.untouched.store(17, NoOrdering);
     let outcome: |layout|::AtomicCompareExchangeOnceOutcome<u32> = cells.selected
@@ -22,7 +22,7 @@ machine probe(
 
 machine mismatch(
     cells: @Cells
-) -> bool {
+) -> bool8 {
     cells.selected.store(10, NoOrdering);
     cells.untouched.store(17, NoOrdering);
     let outcome: |layout|::AtomicCompareExchangeOnceOutcome<u32> = cells.selected

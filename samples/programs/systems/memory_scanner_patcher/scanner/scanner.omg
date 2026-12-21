@@ -97,7 +97,7 @@ public machine first(
         terminates?
         requires index < 96 {
         let value: u64 = |memory|::read(image, address, result.width);
-        let signature: bool = result.width == 3 && value % 256 == needle % 256 && value / 65536 == needle / 65536;
+        let signature: bool8 = result.width == 3 && value % 256 == needle % 256 && value / 65536 == needle / 65536;
         transition value < 16777216 && (value == needle || signature) {
             true -> record(image, result, needle, index, address, value),
             false -> visit(image, result, needle, index + 1)
@@ -168,7 +168,7 @@ public machine next(
         requires index < 96 {
         let hit: Hit = prior.rows[index];
         let value: u64 = |memory|::read(image, hit.address, prior.width);
-        let keep: bool = (filter == "changed" && value != hit.current) || (filter == "unchanged" && value == hit.current) || (filter == "increased"
+        let keep: bool8 = (filter == "changed" && value != hit.current) || (filter == "unchanged" && value == hit.current) || (filter == "increased"
             && value > hit.current) || (filter == "decreased" && value < hit.current);
         transition keep && value < 16777216 {
             true -> record(image, prior, filter, result, index, hit, value),

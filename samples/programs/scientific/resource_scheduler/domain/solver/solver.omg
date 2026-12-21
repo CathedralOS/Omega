@@ -11,7 +11,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 public machine solve(
     problem: @|model|::Problem,
     best: @mutable |model|::Schedule
-) -> bool
+) -> bool8
     terminates? {
     |model|::reset_schedule(best);
     transition problem.count == 0 {
@@ -21,7 +21,7 @@ public machine solve(
 
     machine empty(
         best: @mutable |model|::Schedule
-    ) -> bool {
+    ) -> bool8 {
         best.feasible = true;
         transition {
             _ -> true
@@ -32,7 +32,7 @@ public machine solve(
         problem: @|model|::Problem,
         best: @mutable |model|::Schedule,
         code: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition code < 256 {
             true -> candidate(problem, best, code),
@@ -44,11 +44,11 @@ public machine solve(
         problem: @|model|::Problem,
         best: @mutable |model|::Schedule,
         code: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         mutable trial: |model|::Schedule;
         |model|::reset_schedule(@mutable trial);
-        let feasible: bool = schedule_order(problem, @mutable trial, code);
+        let feasible: bool8 = schedule_order(problem, @mutable trial, code);
         maybe_retain(best, @trial, feasible);
         transition {
             _ -> enumerate(problem, best, code + 1)
@@ -59,7 +59,7 @@ public machine solve(
 machine maybe_retain(
     best: @mutable |model|::Schedule,
     trial: @|model|::Schedule,
-    feasible: bool
+    feasible: bool8
 )
     terminates? {
     transition feasible {
@@ -72,7 +72,7 @@ machine maybe_retain(
         trial: @|model|::Schedule
     )
         terminates? {
-        let preferred: bool = better(trial, best);
+        let preferred: bool8 = better(trial, best);
         transition preferred {
             true -> retain(best, trial),
             _ -> done()
@@ -98,7 +98,7 @@ machine maybe_retain(
 machine better(
     trial: @|model|::Schedule,
     best: @|model|::Schedule
-) -> bool
+) -> bool8
     terminates? {
     transition !best.feasible || trial.makespan < best.makespan {
         true -> true,
@@ -108,7 +108,7 @@ machine better(
     machine tied(
         trial: @|model|::Schedule,
         best: @|model|::Schedule
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition trial.makespan == best.makespan {
             true -> compare(trial, best, 0 as + |numeric_policy|::Wrapping),
@@ -120,7 +120,7 @@ machine better(
         trial: @|model|::Schedule,
         best: @|model|::Schedule,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index >= 0 && index < 4 {
             true -> values(trial, best, index),
@@ -132,7 +132,7 @@ machine better(
         trial: @|model|::Schedule,
         best: @|model|::Schedule,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 4
         terminates? {
         transition trial.starts[index as - |numeric_policy|::Wrapping] < best.starts[index as - |numeric_policy|::Wrapping] {
@@ -145,7 +145,7 @@ machine better(
         trial: @|model|::Schedule,
         best: @|model|::Schedule,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 4
         terminates? {
         transition trial.starts[index as - |numeric_policy|::Wrapping] == best.starts[index as - |numeric_policy|::Wrapping] {
@@ -159,7 +159,7 @@ machine schedule_order(
     problem: @|model|::Problem,
     schedule: @mutable |model|::Schedule,
     code: i32 in |numeric_policy|::Wrapping
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> position(problem, schedule, code, 0 as + |numeric_policy|::Wrapping)
@@ -170,7 +170,7 @@ machine schedule_order(
         schedule: @mutable |model|::Schedule,
         code: i32 in |numeric_policy|::Wrapping,
         placed: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition placed < problem.count {
             true -> selected(problem, schedule, code / 4, placed, code % 4),
@@ -184,7 +184,7 @@ machine schedule_order(
         rest: i32 in |numeric_policy|::Wrapping,
         placed: i32 in |numeric_policy|::Wrapping,
         task: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition task >= 0 && task < problem.count && task < 4 {
             true -> unscheduled(problem, schedule, rest, placed, task),
@@ -198,7 +198,7 @@ machine schedule_order(
         rest: i32 in |numeric_policy|::Wrapping,
         placed: i32 in |numeric_policy|::Wrapping,
         task: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires task >= 0 && task < 4
         terminates? {
         transition schedule.starts[task as - |numeric_policy|::Wrapping] < 0 && problem.demand_a[task as - |numeric_policy|::Wrapping] <= problem.capacity_a
@@ -216,7 +216,7 @@ machine schedule_order(
         task: i32 in |numeric_policy|::Wrapping,
         other: i32 in |numeric_policy|::Wrapping,
         earliest: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition other >= 0 && other < problem.count && other < 4 && task >= 0 && task < 4 {
             true -> dependency(problem, schedule, rest, placed, task, other, earliest),
@@ -232,10 +232,10 @@ machine schedule_order(
         task: i32 in |numeric_policy|::Wrapping,
         other: i32 in |numeric_policy|::Wrapping,
         earliest: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires other >= 0 && other < 4 && task >= 0 && task < 4
         terminates? {
-        let required: bool = |model|::predecessor(problem.predecessors[task as - |numeric_policy|::Wrapping], other);
+        let required: bool8 = |model|::predecessor(problem.predecessors[task as - |numeric_policy|::Wrapping], other);
         transition required {
             true -> predecessor_end(problem, schedule, rest, placed, task, other, earliest),
             _ -> dependencies(problem, schedule, rest, placed, task, other + 1, earliest)
@@ -250,7 +250,7 @@ machine schedule_order(
         task: i32 in |numeric_policy|::Wrapping,
         other: i32 in |numeric_policy|::Wrapping,
         earliest: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires other >= 0 && other < 4 && task >= 0 && task < 4
         terminates? {
         transition schedule.starts[other as - |numeric_policy|::Wrapping] >= 0 {
@@ -267,7 +267,7 @@ machine schedule_order(
         task: i32 in |numeric_policy|::Wrapping,
         other: i32 in |numeric_policy|::Wrapping,
         earliest: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires other >= 0 && other < 4 && task >= 0 && task < 4
         terminates? {
         let previous_end: i32 in |numeric_policy|::Wrapping = schedule.ends[other as - |numeric_policy|::Wrapping];
@@ -284,7 +284,7 @@ machine schedule_order(
         placed: i32 in |numeric_policy|::Wrapping,
         task: i32 in |numeric_policy|::Wrapping,
         start: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition start >= 0 && start <= 20 && task >= 0 && task < 4 {
             true -> fit(problem, schedule, rest, placed, task, start),
@@ -299,7 +299,7 @@ machine schedule_order(
         placed: i32 in |numeric_policy|::Wrapping,
         task: i32 in |numeric_policy|::Wrapping,
         start: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires task >= 0 && task < 4
         terminates? {
         let end: i32 in |numeric_policy|::Wrapping = start + problem.durations[task as - |numeric_policy|::Wrapping];
@@ -317,10 +317,10 @@ machine schedule_order(
         task: i32 in |numeric_policy|::Wrapping,
         start: i32 in |numeric_policy|::Wrapping,
         end: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires task >= 0 && task < 4
         terminates? {
-        let available: bool = fits(problem, schedule, task, start, end);
+        let available: bool8 = fits(problem, schedule, task, start, end);
         transition available {
             true -> commit(problem, schedule, rest, placed, task, start, end),
             _ -> search(problem, schedule, rest, placed, task, start + 1)
@@ -335,7 +335,7 @@ machine schedule_order(
         task: i32 in |numeric_policy|::Wrapping,
         start: i32 in |numeric_policy|::Wrapping,
         end: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires task >= 0 && task < 4
         terminates? {
         schedule.starts[task as - |numeric_policy|::Wrapping] = start;
@@ -352,7 +352,7 @@ machine schedule_order(
         rest: i32 in |numeric_policy|::Wrapping,
         placed: i32 in |numeric_policy|::Wrapping,
         end: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         schedule.makespan = end;
         transition {
@@ -369,7 +369,7 @@ machine fits(
     task: i32 in |numeric_policy|::Wrapping,
     start: i32 in |numeric_policy|::Wrapping,
     end: i32 in |numeric_policy|::Wrapping
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> tick(problem, schedule, task, start, end)
@@ -381,7 +381,7 @@ machine fits(
         task: i32 in |numeric_policy|::Wrapping,
         time: i32 in |numeric_policy|::Wrapping,
         end: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition time < end && task >= 0 && task < 4 {
             true ->
@@ -408,7 +408,7 @@ machine fits(
         other: i32 in |numeric_policy|::Wrapping,
         used_a: i32 in |numeric_policy|::Wrapping,
         used_b: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition other >= 0 && other < problem.count && other < 4 {
             true -> overlap(problem, schedule, task, time, end, other, used_a, used_b),
@@ -425,7 +425,7 @@ machine fits(
         other: i32 in |numeric_policy|::Wrapping,
         used_a: i32 in |numeric_policy|::Wrapping,
         used_b: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires other >= 0 && other < 4
         terminates? {
         transition schedule.starts[other as - |numeric_policy|::Wrapping] >= 0 && schedule.starts[other as - |numeric_policy|::Wrapping] <= time
@@ -453,7 +453,7 @@ machine fits(
         end: i32 in |numeric_policy|::Wrapping,
         used_a: i32 in |numeric_policy|::Wrapping,
         used_b: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition used_a <= problem.capacity_a && used_b <= problem.capacity_b {
             true -> tick(problem, schedule, task, time + 1, end),

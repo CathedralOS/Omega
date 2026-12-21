@@ -106,9 +106,9 @@ machine find_exit_at(
     ) -> |map|::Navigation
         requires index < exits.length
         terminates? {
-        let found: bool = direction_matches(exits[index as - |numeric_policy|::Wrapping].direction, command);
+        let found: bool8 = direction_matches(exits[index as - |numeric_policy|::Wrapping].direction, command);
         let next_index: u64 in |numeric_policy|::Wrapping = index + 1;
-        let has_next: bool = next_index < exit_count && next_index < exits.length;
+        let has_next: bool8 = next_index < exit_count && next_index < exits.length;
 
         transition {
             found -> navigation(|map|::NavigationChoice::Move, exits[index as - |numeric_policy|::Wrapping].destination),
@@ -129,7 +129,7 @@ machine invalid_navigation(
 machine direction_matches(
     direction: |map|::Direction,
     command: @[u8] in |calling|::Utf8
-) -> bool {
+) -> bool8 {
     let bytes: @[u8] = command as - |calling|::Utf8;
     transition {
         direction == |map|::Direction::North && bytes == "north" -> true,

@@ -43,7 +43,7 @@ public machine violations(
 public machine dominates(
     left: @|model|::Experiment,
     right: @|model|::Experiment
-) -> bool {
+) -> bool8 {
     left.cost <= right.cost && left.days <= right.days && left.gain >= right.gain && (left.cost < right.cost || left.days < right.days || left.gain > right.gain)
 }
 
@@ -79,7 +79,7 @@ public machine witness(
         requires index < 12 {
         let rival: |model|::Experiment = application.rows[index];
         let mask: u64 = violations(@rival, application.budget, application.deadline, application.risk_limit);
-        let better: bool = dominates(@rival, candidate);
+        let better: bool8 = dominates(@rival, candidate);
         transition mask == 0 && better && (best == 0 || rival.identifier < best) {
             true -> scan(application, candidate, index + 1, rival.identifier),
             false -> scan(application, candidate, index + 1, best)
@@ -91,7 +91,7 @@ public machine duplicate(
     application: @|model|::Application,
     identifier: u64,
     limit: u64
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> scan(application, identifier, limit, 0)
@@ -102,7 +102,7 @@ public machine duplicate(
         identifier: u64,
         limit: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index < limit && index < 12 {
             true -> compare(application, identifier, limit, index),
@@ -115,7 +115,7 @@ public machine duplicate(
         identifier: u64,
         limit: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index < 12 {
         transition application.rows[index].identifier == identifier {

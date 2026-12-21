@@ -7,7 +7,7 @@ public data Stage [copy] {
     end_volume: f64;
     end_pressure: f64;
     exponent: i32;
-    isochoric: bool;
+    isochoric: bool8;
     work: f64;
 }
 
@@ -53,7 +53,7 @@ public machine pressure_at(
 
 public machine evaluate(
     stage: @mutable Stage
-) -> bool {
+) -> bool8 {
     transition stage.volume >= 0.25 && stage.volume <= 8.0 && stage.end_volume >= 0.25 && stage.end_volume <= 8.0 && stage.pressure > 0.0 && stage.pressure <= 64.0 {
         true -> kind(stage),
         _ -> reject()
@@ -61,7 +61,7 @@ public machine evaluate(
 
     machine kind(
         stage: @mutable Stage
-    ) -> bool {
+    ) -> bool8 {
         transition stage.isochoric {
             true -> hold(stage),
             _ -> exponent(stage)
@@ -70,7 +70,7 @@ public machine evaluate(
 
     machine hold(
         stage: @mutable Stage
-    ) -> bool {
+    ) -> bool8 {
         stage.work = 0.0;
         stage.exponent = 0;
         transition stage.volume == stage.end_volume && stage.end_pressure > 0.0 && stage.end_pressure <= 64.0 {
@@ -81,7 +81,7 @@ public machine evaluate(
 
     machine exponent(
         stage: @mutable Stage
-    ) -> bool {
+    ) -> bool8 {
         transition stage.exponent == -1 || stage.exponent == 0 || stage.exponent == 2 || stage.exponent == 3 {
             true -> integrate(stage),
             _ -> reject()
@@ -90,7 +90,7 @@ public machine evaluate(
 
     machine integrate(
         stage: @mutable Stage
-    ) -> bool {
+    ) -> bool8 {
         stage.end_pressure = pressure_at(stage, stage.end_volume);
         transition stage.exponent {
             -1 -> rising_work(stage),
@@ -102,39 +102,39 @@ public machine evaluate(
 
     machine rising_work(
         stage: @mutable Stage
-    ) -> bool {
+    ) -> bool8 {
         stage.work = (stage.end_pressure * stage.end_volume - stage.pressure * stage.volume) / 2.0;
         true
     }
 
     machine constant_work(
         stage: @mutable Stage
-    ) -> bool {
+    ) -> bool8 {
         stage.work = stage.pressure * (stage.end_volume - stage.volume);
         true
     }
 
     machine square_work(
         stage: @mutable Stage
-    ) -> bool {
+    ) -> bool8 {
         stage.work = stage.pressure * stage.volume - stage.end_pressure * stage.end_volume;
         true
     }
 
     machine cube_work(
         stage: @mutable Stage
-    ) -> bool {
+    ) -> bool8 {
         stage.work = (stage.pressure * stage.volume - stage.end_pressure * stage.end_volume) / 2.0;
         true
     }
 
     machine accept(
-    ) -> bool {
+    ) -> bool8 {
         true
     }
 
     machine reject(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }
@@ -142,6 +142,6 @@ public machine evaluate(
 public machine near(
     left: f64,
     right: f64
-) -> bool {
+) -> bool8 {
     left - right <= 0.000000001 && right - left <= 0.000000001
 }

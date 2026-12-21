@@ -7,7 +7,7 @@ use {omega}/language/core/types/option.omg;
 machine starts_with(
     bytes: @[u8],
     pattern: @[u8]
-) -> bool
+) -> bool8
     terminates?
     crashes? Trap {
     transition pattern.length == 0 {
@@ -18,7 +18,7 @@ machine starts_with(
     machine nonempty(
         bytes: @[u8],
         pattern: @[u8]
-    ) -> bool
+    ) -> bool8
         requires pattern.length > 0
         terminates?
         crashes? Trap {
@@ -31,7 +31,7 @@ machine starts_with(
     machine compare(
         bytes: @[u8],
         pattern: @[u8]
-    ) -> bool
+    ) -> bool8
         requires bytes.length > 0 && pattern.length > 0
         terminates?
         crashes? Trap {
@@ -61,7 +61,7 @@ machine find(
         terminates?
         crashes? Trap {
         let remaining: @[u8] = bytes[position..];
-        let matches: bool = starts_with(remaining, pattern);
+        let matches: bool8 = starts_with(remaining, pattern);
         transition matches {
             true -> (|option|::Optional::Some { value: position }),
             false -> advance(bytes, pattern, position)
@@ -86,7 +86,7 @@ machine find(
 machine found_at(
     result: @|option|::Optional<u64>,
     expected: u64
-) -> bool
+) -> bool8
     terminates?
     crashes? Trap {
     transition result {
@@ -97,7 +97,7 @@ machine found_at(
 
 machine absent(
     result: @|option|::Optional<u64>
-) -> bool
+) -> bool8
     terminates?
     crashes? Trap {
     transition result {
@@ -144,7 +144,7 @@ machine collect_matches(
         requires position < bytes.length && count < output.length
         terminates?
         crashes? Trap {
-        let matches: bool = starts_with(bytes[position..], pattern);
+        let matches: bool8 = starts_with(bytes[position..], pattern);
         transition matches {
             true -> record(bytes, pattern, output, position, count),
             false -> scan(bytes, pattern, output, position + 1, count)
@@ -182,7 +182,7 @@ machine main()
     mutable positions: [u64; 4];
     positions[3] = 99;
     let count: u64 = collect_matches("aaaa", "aa", @mutable positions[..]);
-    let all_matches: bool = count == 3 && positions[0] == 0 && positions[1] == 1 && positions[2] == 2 && positions[3] == 99;
+    let all_matches: bool8 = count == 3 && positions[0] == 0 && positions[1] == 1 && positions[2] == 2 && positions[3] == 99;
     let limited: u64 = collect_matches("aaaa", "aa", @mutable positions[..2]);
     let no_input: u64 = collect_matches("", "aa", @mutable positions[..]);
     transition found_at(@offset, 4) && found_at(@overlapping, 2) && found_at(@zero, 1) && absent(@missing) && absent(@truncated) && found_at(@empty, 0)

@@ -7,7 +7,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 public machine solve(
     request: @|model|::Request,
     allocation: @mutable |model|::Allocation
-) -> bool
+) -> bool8
     terminates? {
     allocation.sequences = [
         0 as + |numeric_policy|::Wrapping,
@@ -24,7 +24,7 @@ public machine solve(
     machine candidate(
         request: @|model|::Request,
         allocation: @mutable |model|::Allocation
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition {
             _ -> scan_subject(request, allocation, 0 as + |numeric_policy|::Wrapping)
@@ -35,7 +35,7 @@ public machine solve(
         request: @|model|::Request,
         allocation: @mutable |model|::Allocation,
         subject: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition subject >= 0 && subject < 6 && subject < request.subjects {
             true -> scan_period(request, allocation, subject, 0 as + |numeric_policy|::Wrapping),
@@ -48,7 +48,7 @@ public machine solve(
         allocation: @mutable |model|::Allocation,
         subject: i32 in |numeric_policy|::Wrapping,
         period: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition period >= 0 && period < request.treatments && period < 3 && subject >= 0 && subject < 6 {
             true -> materialize(request, allocation, subject, period, subject * 3 + period),
@@ -62,7 +62,7 @@ public machine solve(
         subject: i32 in |numeric_policy|::Wrapping,
         period: i32 in |numeric_policy|::Wrapping,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index >= 0 && index < 18 && subject >= 0 && subject < 6 {
             true -> store(request, allocation, subject, period, index),
@@ -76,7 +76,7 @@ public machine solve(
         subject: i32 in |numeric_policy|::Wrapping,
         period: i32 in |numeric_policy|::Wrapping,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 18 && subject >= 0 && subject < 6
         terminates? {
         allocation.cells[index as - |numeric_policy|::Wrapping] = |model|::treatment(
@@ -92,9 +92,9 @@ public machine solve(
     machine check(
         request: @|model|::Request,
         allocation: @mutable |model|::Allocation
-    ) -> bool
+    ) -> bool8
         terminates? {
-        let valid: bool = |certificate|::certify(request, allocation);
+        let valid: bool8 = |certificate|::certify(request, allocation);
         transition valid {
             true -> true,
             false -> successor(request, allocation, request.subjects - 1)
@@ -105,7 +105,7 @@ public machine solve(
         request: @|model|::Request,
         allocation: @mutable |model|::Allocation,
         cursor: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition cursor >= 0 && cursor < 6 {
             true -> inspect(request, allocation, cursor),
@@ -117,7 +117,7 @@ public machine solve(
         request: @|model|::Request,
         allocation: @mutable |model|::Allocation,
         cursor: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires cursor >= 0 && cursor < 6
         terminates? {
         let maximum: i32 in |numeric_policy|::Wrapping = sequence_maximum(request.treatments);
@@ -133,7 +133,7 @@ public machine solve(
         allocation: @mutable |model|::Allocation,
         cursor: i32 in |numeric_policy|::Wrapping,
         value: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition cursor >= 0 && cursor < 6 && cursor < request.subjects {
             true -> write(request, allocation, cursor, value),
@@ -146,7 +146,7 @@ public machine solve(
         allocation: @mutable |model|::Allocation,
         cursor: i32 in |numeric_policy|::Wrapping,
         value: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires cursor >= 0 && cursor < 6
         terminates? {
         allocation.sequences[cursor as - |numeric_policy|::Wrapping] = value;

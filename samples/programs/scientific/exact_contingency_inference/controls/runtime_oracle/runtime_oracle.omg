@@ -11,7 +11,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 machine snapshot(
     model: @|tables|::Model,
     expected: @|tables|::Inference
-) -> bool
+) -> bool8
     terminates? {
     let actual: |tables|::Inference = |inference|::analyze(model);
     actual.status == expected.status && actual.count == expected.count && actual.partition == expected.partition && actual.observed_weight == expected.observed_weight

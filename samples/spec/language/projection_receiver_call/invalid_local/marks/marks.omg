@@ -1,10 +1,10 @@
 public data Flag [copy] {
-    kept: bool;
-    other: bool;
+    kept: bool8;
+    other: bool8;
 }
 
 public machine project(
-    kept: bool
+    kept: bool8
 ) -> Flag {
     Flag { kept: false, other: true }
 }

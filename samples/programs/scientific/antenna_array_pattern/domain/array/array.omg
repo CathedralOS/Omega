@@ -12,7 +12,7 @@ public data Pattern {}
 
 public machine valid(
     geometry: @Geometry
-) -> bool
+) -> bool8
     terminates? {
     transition geometry.steering >= -1.0 && geometry.steering <= 1.0 {
         true -> element(geometry, 0),
@@ -22,7 +22,7 @@ public machine valid(
     machine element(
         geometry: @Geometry,
         index: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index >= 0 && index < 4 {
             true -> check(geometry, index),
@@ -33,7 +33,7 @@ public machine valid(
     machine check(
         geometry: @Geometry,
         index: i32
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 4
         terminates? {
         transition geometry.positions[index] >= -2.0 && geometry.positions[index] <= 2.0 && geometry.weights[index] >= -2.0 && geometry.weights[index] <= 2.0 {
@@ -43,13 +43,13 @@ public machine valid(
     }
 
     machine yes(
-    ) -> bool
+    ) -> bool8
         terminates? {
         true
     }
 
     machine no(
-    ) -> bool
+    ) -> bool8
         terminates? {
         false
     }

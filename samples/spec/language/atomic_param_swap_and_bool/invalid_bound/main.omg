@@ -1,11 +1,11 @@
-domain bool::FalseOnly requires self == false;
+domain bool8::FalseOnly requires self == false;
 data Cells {
-    flag: Atomic<bool in FalseOnly>;
+    flag: Atomic<bool8 in FalseOnly>;
 }
 
 machine write_flag(
-    flag: @Atomic<bool in FalseOnly>,
-    value: bool
+    flag: @Atomic<bool8 in FalseOnly>,
+    value: bool8
 ) {
     flag.store(value, NoOrdering);
 }

@@ -15,7 +15,7 @@ public boundary trait IntegerDivision {
 machine consume(
     first: Division,
     copied: Division
-) -> bool
+) -> bool8
     reaches IntegerDivision {
     let second: Division = IntegerDivision::divide(70000000000, 9);
     first.quotient == -23333333333 && first.remainder == -1 && copied.quotient == -23333333333 && copied.remainder == -1 && second.quotient == 7777777777
@@ -24,13 +24,13 @@ machine consume(
 
 machine receive(
     value: Division
-) -> bool
+) -> bool8
     reaches IntegerDivision {
     consume(value, value)
 }
 
 machine observe(
-) -> bool
+) -> bool8
     reaches IntegerDivision {
     let first: Division = IntegerDivision::divide(-70000000000, 3);
     let local: Division = first;

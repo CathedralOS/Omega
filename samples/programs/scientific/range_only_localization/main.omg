@@ -86,7 +86,7 @@ machine main(
         problem: @mutable |model|::Problem
     )
         terminates? {
-        let parsed: bool = |parser|::parse(bytes, problem);
+        let parsed: bool8 = |parser|::parse(bytes, problem);
         transition parsed {
             true -> validate(problem),
             false -> invalid()

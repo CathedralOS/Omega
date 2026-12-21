@@ -10,18 +10,18 @@ public data Protocol {
     length: i32 in |numeric_policy|::Wrapping;
     accumulator: f64;
     scale: f64;
-    fraction: bool;
+    fraction: bool8;
     fractional_digits: i32 in |numeric_policy|::Wrapping;
-    negative: bool;
-    digits: bool;
-    started: bool;
+    negative: bool8;
+    digits: bool8;
+    started: bool8;
 }
 
 // Fixed decimal notation, bounded to 512 bytes, exactly seven tokens and EOF.
 // Accumulator envelope prevents nonfinite values before any model operation.
 public machine read(
     protocol: @mutable Protocol
-) -> bool
+) -> bool8
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput
     blocks?
     terminates?
@@ -41,7 +41,7 @@ public machine read(
 
     machine scan(
         protocol: @mutable Protocol
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition protocol.length < 512 {
@@ -52,7 +52,7 @@ public machine read(
 
     machine observe(
         protocol: @mutable Protocol
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
@@ -67,7 +67,7 @@ public machine read(
     machine character(
         protocol: @mutable Protocol,
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition value >= 48 && value <= 57 {
@@ -79,7 +79,7 @@ public machine read(
     machine digit(
         protocol: @mutable Protocol,
         value: i32
-    ) -> bool
+    ) -> bool8
         requires value >= 48 && value <= 57
         blocks?
         terminates? {
@@ -92,7 +92,7 @@ public machine read(
     machine accumulate(
         protocol: @mutable Protocol,
         value: i32
-    ) -> bool
+    ) -> bool8
         requires value >= 48 && value <= 57
         blocks?
         terminates? {
@@ -107,7 +107,7 @@ public machine read(
     machine integral(
         protocol: @mutable Protocol,
         value: i32
-    ) -> bool
+    ) -> bool8
         requires value >= 48 && value <= 57
         blocks?
         terminates? {
@@ -121,7 +121,7 @@ public machine read(
     machine fraction(
         protocol: @mutable Protocol,
         value: i32
-    ) -> bool
+    ) -> bool8
         requires value >= 48 && value <= 57
         blocks?
         terminates? {
@@ -137,7 +137,7 @@ public machine read(
     machine punctuation(
         protocol: @mutable Protocol,
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition value == 45 && !protocol.started && protocol.position < 7 {
@@ -148,7 +148,7 @@ public machine read(
 
     machine minus(
         protocol: @mutable Protocol
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         protocol.started = true;
@@ -161,7 +161,7 @@ public machine read(
     machine decimal(
         protocol: @mutable Protocol,
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition value == 46 && !protocol.fraction && protocol.position < 7 {
@@ -172,7 +172,7 @@ public machine read(
 
     machine point(
         protocol: @mutable Protocol
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         protocol.started = true;
@@ -185,7 +185,7 @@ public machine read(
     machine whitespace(
         protocol: @mutable Protocol,
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition value == 32 || value == 9 || value == 10 || value == 13 {
@@ -196,8 +196,8 @@ public machine read(
 
     machine commit(
         protocol: @mutable Protocol,
-        final: bool
-    ) -> bool
+        final: bool8
+    ) -> bool8
         blocks?
         terminates? {
         transition protocol.digits {
@@ -208,8 +208,8 @@ public machine read(
 
     machine empty(
         protocol: @mutable Protocol,
-        final: bool
-    ) -> bool
+        final: bool8
+    ) -> bool8
         blocks?
         terminates? {
         transition protocol.started {
@@ -220,8 +220,8 @@ public machine read(
 
     machine guarded_store(
         protocol: @mutable Protocol,
-        final: bool
-    ) -> bool
+        final: bool8
+    ) -> bool8
         blocks?
         terminates? {
         let position: i32 in |numeric_policy|::Wrapping = protocol.position;
@@ -233,9 +233,9 @@ public machine read(
 
     machine store(
         protocol: @mutable Protocol,
-        final: bool,
+        final: bool8,
         position: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires position >= 0 && position < 7
         blocks?
         terminates? {
@@ -248,10 +248,10 @@ public machine read(
 
     machine negative(
         protocol: @mutable Protocol,
-        final: bool,
+        final: bool8,
         position: i32 in |numeric_policy|::Wrapping,
         value: f64
-    ) -> bool
+    ) -> bool8
         requires position >= 0 && position < 7
         blocks?
         terminates? {
@@ -263,10 +263,10 @@ public machine read(
 
     machine positive(
         protocol: @mutable Protocol,
-        final: bool,
+        final: bool8,
         position: i32 in |numeric_policy|::Wrapping,
         value: f64
-    ) -> bool
+    ) -> bool8
         requires position >= 0 && position < 7
         blocks?
         terminates? {
@@ -278,8 +278,8 @@ public machine read(
 
     machine reset(
         protocol: @mutable Protocol,
-        final: bool
-    ) -> bool
+        final: bool8
+    ) -> bool8
         blocks?
         terminates? {
         protocol.position = protocol.position + 1;
@@ -297,8 +297,8 @@ public machine read(
 
     machine after(
         protocol: @mutable Protocol,
-        final: bool
-    ) -> bool
+        final: bool8
+    ) -> bool8
         blocks?
         terminates? {
         transition final {
@@ -309,12 +309,12 @@ public machine read(
 
     machine complete(
         protocol: @mutable Protocol
-    ) -> bool {
+    ) -> bool8 {
         protocol.position == 7
     }
 
     machine rejected(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }
@@ -345,7 +345,7 @@ public machine integer(
         protocol: @mutable Protocol,
         value: i32 in |numeric_policy|::Wrapping,
         divisor: i32 in |numeric_policy|::Wrapping,
-        started: bool
+        started: bool8
     )
         requires divisor >= 1
         terminates? {
@@ -375,7 +375,7 @@ public machine integer(
         protocol: @mutable Protocol,
         value: i32 in |numeric_policy|::Wrapping,
         divisor: i32 in |numeric_policy|::Wrapping,
-        started: bool
+        started: bool8
     )
         requires divisor >= 1
         terminates? {
@@ -389,7 +389,7 @@ public machine integer(
         protocol: @mutable Protocol,
         value: i32 in |numeric_policy|::Wrapping,
         divisor: i32 in |numeric_policy|::Wrapping,
-        started: bool
+        started: bool8
     )
         requires divisor >= 1
         terminates? {
@@ -430,7 +430,7 @@ machine wide_integer(
         protocol: @mutable Protocol,
         value: i64 in |numeric_policy|::Wrapping,
         divisor: i64 in |numeric_policy|::Wrapping,
-        started: bool
+        started: bool8
     )
         requires divisor >= 1
         terminates? {
@@ -447,7 +447,7 @@ machine wide_integer(
         digit: i64 in |numeric_policy|::Wrapping,
         remainder: i64 in |numeric_policy|::Wrapping,
         divisor: i64 in |numeric_policy|::Wrapping,
-        started: bool
+        started: bool8
     )
         requires divisor >= 1 && digit >= 0 && digit <= 9
         terminates? {
@@ -475,7 +475,7 @@ machine wide_integer(
         protocol: @mutable Protocol,
         value: i64 in |numeric_policy|::Wrapping,
         divisor: i64 in |numeric_policy|::Wrapping,
-        started: bool
+        started: bool8
     )
         requires divisor >= 1
         terminates? {
@@ -489,7 +489,7 @@ machine wide_integer(
         protocol: @mutable Protocol,
         value: i64 in |numeric_policy|::Wrapping,
         divisor: i64 in |numeric_policy|::Wrapping,
-        started: bool
+        started: bool8
     )
         requires divisor >= 1
         terminates? {

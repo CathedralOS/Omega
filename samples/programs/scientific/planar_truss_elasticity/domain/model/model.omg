@@ -2,12 +2,12 @@ public data Truss {
     nodes: u64;
     bars: u64;
     coordinates: [f64; 16];
-    fixed: [bool; 16];
+    fixed: [bool8; 16];
     loads: [f64; 16];
     first: [u64; 16];
     second: [u64; 16];
     rigidity: [f64; 16];
-    valid: bool;
+    valid: bool8;
 }
 public data Solution {
     stiffness: [[f64; 16]; 16];
@@ -26,6 +26,6 @@ public data Solution {
     balance_y: f64;
     moment: f64;
     scale: f64;
-    valid: bool;
+    valid: bool8;
     status: i32;
 }

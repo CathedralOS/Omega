@@ -136,19 +136,19 @@ machine rejoin(
 
 machine exercise(
     requested: u64
-) -> bool
+) -> bool8
     requires requested <= 48 {
     let reunited: Region in Owned = rejoin(issue(), requested) as + Owned;
-    let correct: bool = reunited.base == 10 && reunited.length == 48;
+    let correct: bool8 = reunited.base == 10 && reunited.length == 48;
     |drop|::drop(reunited);
     correct
 }
 
 machine main()
     crashes? Trap {
-    let empty: bool = exercise(0);
-    let interior: bool = exercise(16);
-    let full: bool = exercise(48);
+    let empty: bool8 = exercise(0);
+    let interior: bool8 = exercise(16);
+    let full: bool8 = exercise(48);
     transition empty && interior && full {
         true -> done(),
         _ -> bad()

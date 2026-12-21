@@ -6,14 +6,14 @@ domain f64::Marked;
 machine == f64::Marked::same(
     left: f64 in Marked,
     right: f64 in Marked
-) -> bool {
+) -> bool8 {
     false
 }
 
 machine compare(
     left: f64 in Marked,
     right: f64 in Marked
-) -> bool {
+) -> bool8 {
     left == right
 }
 
@@ -30,7 +30,7 @@ machine choose(
 machine main()
     crashes? Trap {
     let value: f64 in Marked = 1.0 as + Marked;
-    let direct: bool = compare(value, value);
+    let direct: bool8 = compare(value, value);
     let matched: u64 = choose(value, value);
     transition direct == false && matched == 11 {
         true -> done(),

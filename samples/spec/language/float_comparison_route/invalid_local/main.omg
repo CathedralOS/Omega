@@ -4,7 +4,7 @@ machine main()
     crashes? Trap {
     mutable left: f64 = 212.0;
     mutable right: f64 = 212.0;
-    mutable equal: bool = left == right;
+    mutable equal: bool8 = left == right;
     transition equal {
         true -> bad(),
         _ -> done()

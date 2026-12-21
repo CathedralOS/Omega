@@ -11,7 +11,7 @@ public data Dataset {
     count: i32 in |numeric_policy|::Saturating;
     numerator: i32 in |numeric_policy|::Saturating;
     denominator: i32 in |numeric_policy|::Saturating;
-    valid: bool;
+    valid: bool8;
 }
 
 public machine load(

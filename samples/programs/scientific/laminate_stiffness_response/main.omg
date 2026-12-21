@@ -153,7 +153,7 @@ machine main(
         |model|::prepare_system(@mutable main.model);
         |solve|::solve(@mutable main.model);
         |model|::layer_stress(@mutable main.model);
-        let accepted: bool = |checks|::matches(@main.model, main.input[0]);
+        let accepted: bool8 = |checks|::matches(@main.model, main.input[0]);
         transition accepted {
             true -> accepted_report(main),
             false -> numeric_failure(main)

@@ -38,7 +38,7 @@ machine operation(
 machine apply(
     tree: @mutable |tree|::Tree,
     record: |wal|::Record
-) -> bool
+) -> bool8
     terminates? {
     transition record.kind {
         1 -> |tree|::put(tree, record.key, record.value),
@@ -105,7 +105,7 @@ machine verify(
 
 machine workload(
     log: @mutable |wal|::Log
-) -> bool
+) -> bool8
     terminates? {
     mutable live: |tree|::Tree;
     |tree|::initialize(@mutable live);
@@ -117,7 +117,7 @@ machine workload(
         log: @mutable |wal|::Log,
         live: @mutable |tree|::Tree,
         sequence: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires sequence < 63 {
         let record: |wal|::Record = operation(sequence);
@@ -132,9 +132,9 @@ machine workload(
         live: @mutable |tree|::Tree,
         record: |wal|::Record,
         count: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
-        let applied: bool = apply(live, record);
+        let applied: bool8 = apply(live, record);
         let actual: u64 = |tree|::get(live, record.key);
         transition {
             !applied || actual != record.value -> false,
@@ -148,7 +148,7 @@ machine workload(
         log: @mutable |wal|::Log,
         live: @mutable |tree|::Tree,
         count: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         let digest: u64 = verify(live, count);
         transition {
@@ -229,10 +229,10 @@ machine entry_start()
     terminates?
     reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     mutable log: |wal|::Log;
-    let valid: bool = workload(@mutable log);
+    let valid: bool8 = workload(@mutable log);
     // Frame 23 is an overwrite of key 8 with 0x1001. Pin its wire image
     // independently of the decoder, then tear the last frame after five bytes.
-    let wire_ok: bool = log.frames[23][0] == 183 && log.frames[23][1] == 23 && log.frames[23][2] == 1 && log.frames[23][3] == 8 && log.frames[23][4] == 1
+    let wire_ok: bool8 = log.frames[23][0] == 183 && log.frames[23][1] == 23 && log.frames[23][2] == 1 && log.frames[23][3] == 8 && log.frames[23][4] == 1
         && log.frames[23][5] == 16 && log.frames[23][6] == 232 && log.frames[23][7] == 239;
     let digest: u64 = recover(@log.frames, 501, 62);
     log.frames[23][4] = 2;

@@ -17,7 +17,7 @@ machine make(
 }
 
 machine calculate(
-    flag: bool,
+    flag: bool8,
     value: u64 in |numeric_policy|::Wrapping
 ) -> u64 in |numeric_policy|::Wrapping {
     let fraction: Fraction = make(value);

@@ -26,7 +26,7 @@ machine number(
     machine digit(
         value: u32,
         place: u32,
-        started: bool
+        started: bool8
     )
         requires place >= 1
         terminates?
@@ -56,7 +56,7 @@ machine number(
     machine advance(
         value: u32,
         place: u32,
-        started: bool
+        started: bool8
     )
         requires place >= 1
         terminates?

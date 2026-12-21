@@ -135,7 +135,7 @@ machine main(
     let buffer: Buffer in Buffer::Owned = InitialSupplyProvider::acquire();
     let original_pointer: address = buffer.pointer;
     let restored: Buffer in Buffer::Owned = round_trip(buffer);
-    let same_backing: bool = restored.pointer == original_pointer;
+    let same_backing: bool8 = restored.pointer == original_pointer;
     NativeBytes::release(restored);
     transition same_backing {
         true -> done(),

@@ -167,7 +167,7 @@ machine main(
     )
         blocks?
         terminates? {
-        let end: bool = blocks? |input|::ended(@mutable application.reader);
+        let end: bool8 = blocks? |input|::ended(@mutable application.reader);
         transition end {
             true -> prepare(application),
             _ -> invalid(application)

@@ -9,7 +9,7 @@ use {system}/console/console.omg;
 machine equal(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     terminates? {
     transition left.length == right.length {
         true -> scan(left, right, 0),
@@ -20,7 +20,7 @@ machine equal(
         left: @[u8],
         right: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index < left.length && index < right.length {
             true -> compare(left, right, index),
@@ -32,7 +32,7 @@ machine equal(
         left: @[u8],
         right: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index < left.length && index < right.length
         terminates? {
         transition left[index] == right[index] {
@@ -46,10 +46,10 @@ machine verify(
     input: @[u8],
     expected: @[u8],
     bit_count: u64
-) -> bool
+) -> bool8
     terminates? {
     mutable writer: |bits|::Writer;
-    let encoded: bool = |encode|::compress(input, @mutable writer);
+    let encoded: bool8 = |encode|::compress(input, @mutable writer);
     transition encoded && writer.count == bit_count && expected.length <= 90 && input.length <= 64 {
         true -> check(input, expected, @writer),
         _ -> false
@@ -59,13 +59,13 @@ machine verify(
         input: @[u8],
         expected: @[u8],
         writer: @|bits|::Writer
-    ) -> bool
+    ) -> bool8
         requires expected.length <= 90 && input.length <= 64
         terminates? {
         mutable output: [u8; 64];
-        let exact: bool = equal(@writer.bytes[..expected.length], expected);
-        let decoded: bool = |decode|::decompress(@writer.bytes[..expected.length], @mutable output[..input.length]);
-        let restored: bool = equal(input, @output[..input.length]);
+        let exact: bool8 = equal(@writer.bytes[..expected.length], expected);
+        let decoded: bool8 = |decode|::decompress(@writer.bytes[..expected.length], @mutable output[..input.length]);
+        let restored: bool8 = equal(input, @output[..input.length]);
         transition {
             _ -> exact && decoded && restored
         }
@@ -147,7 +147,7 @@ machine entry_start()
         248,
         0
     ];
-    let mixed_ok: bool = verify(@mixed_input[..], @mixed_packed[..], 158);
+    let mixed_ok: bool8 = verify(@mixed_input[..], @mixed_packed[..], 158);
     let run_input: [u8; 40] = [
         255,
         255,
@@ -191,7 +191,7 @@ machine entry_start()
         255
     ];
     let run_packed: [u8; 6] = [40, 237, 129, 224, 240, 0];
-    let run_ok: bool = verify(@run_input[..], @run_packed[..], 45);
+    let run_ok: bool8 = verify(@run_input[..], @run_packed[..], 45);
     let window_input: [u8; 32] = [
         0,
         1,
@@ -249,20 +249,20 @@ machine entry_start()
         239,
         208
     ];
-    let window_ok: bool = verify(@window_input[..], @window_packed[..], 164);
+    let window_ok: bool8 = verify(@window_input[..], @window_packed[..], 164);
     let empty_input: [u8; 1] = [0];
     let empty_packed: [u8; 2] = [0, 170];
-    let empty_ok: bool = verify(@empty_input[..0], @empty_packed[..], 16);
+    let empty_ok: bool8 = verify(@empty_input[..0], @empty_packed[..], 16);
     mutable scratch: [u8; 40];
-    let truncated: bool = |decode|::decompress(@run_packed[..5], @mutable scratch[..]);
+    let truncated: bool8 = |decode|::decompress(@run_packed[..5], @mutable scratch[..]);
     let bad_padding: [u8; 6] = [40, 237, 129, 224, 240, 1];
-    let padded: bool = |decode|::decompress(@bad_padding[..], @mutable scratch[..]);
+    let padded: bool8 = |decode|::decompress(@bad_padding[..], @mutable scratch[..]);
     let early_match: [u8; 4] = [3, 170, 192, 0];
-    let invalid: bool = |decode|::decompress(@early_match[..], @mutable scratch[..3]);
+    let invalid: bool8 = |decode|::decompress(@early_match[..], @mutable scratch[..3]);
     let bad_lengths: [u8; 2] = [0, 85];
-    let oversubscribed: bool = |decode|::decompress(@bad_lengths[..], @mutable scratch[..0]);
+    let oversubscribed: bool8 = |decode|::decompress(@bad_lengths[..], @mutable scratch[..0]);
     let trailing: [u8; 3] = [0, 170, 0];
-    let extra: bool = |decode|::decompress(@trailing[..], @mutable scratch[..0]);
+    let extra: bool8 = |decode|::decompress(@trailing[..], @mutable scratch[..0]);
     transition mixed_ok && run_ok && window_ok && empty_ok && truncated == false && padded == false && invalid == false && oversubscribed == false
             && extra == false {
         true -> pass(),

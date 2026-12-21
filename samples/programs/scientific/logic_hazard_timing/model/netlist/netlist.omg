@@ -8,8 +8,8 @@ public data Gate [copy] {
 }
 public data Network {
     gates: [Gate; 9];
-    values: [bool; 9];
-    desired: [bool; 9];
+    values: [bool8; 9];
+    desired: [bool8; 9];
 }
 
 public machine configure(
@@ -27,7 +27,7 @@ public machine configure(
 public machine evaluate(
     network: @Network,
     gate: u64
-) -> bool
+) -> bool8
     requires gate < 9 {
     let definition: Gate = network.gates[gate];
     transition definition.left < 9 && definition.right < 9 {
@@ -38,10 +38,10 @@ public machine evaluate(
     machine operands(
         network: @Network,
         definition: Gate
-    ) -> bool
+    ) -> bool8
         requires definition.left < 9 && definition.right < 9 {
-        let left: bool = network.values[definition.left];
-        let right: bool = network.values[definition.right];
+        let left: bool8 = network.values[definition.left];
+        let right: bool8 = network.values[definition.right];
         transition definition.kind {
             1 -> invert(left),
             2 -> conjunction(left, right),
@@ -51,27 +51,27 @@ public machine evaluate(
     }
 
     machine invert(
-        left: bool
-    ) -> bool {
+        left: bool8
+    ) -> bool8 {
         !left
     }
 
     machine conjunction(
-        left: bool,
-        right: bool
-    ) -> bool {
+        left: bool8,
+        right: bool8
+    ) -> bool8 {
         left && right
     }
 
     machine disjunction(
-        left: bool,
-        right: bool
-    ) -> bool {
+        left: bool8,
+        right: bool8
+    ) -> bool8 {
         left || right
     }
 
     machine invalid(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }

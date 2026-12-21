@@ -8,7 +8,7 @@ public machine route(
     scene: @|fixtures|::Scene,
     planner: @|graph|::Planner,
     radius: i64 in |numeric_policy|::Wrapping
-) -> bool
+) -> bool8
     terminates? {
     let route_count: i32 = planner.route_count as - |numeric_policy|::Wrapping;
     transition route_count >= 2 && route_count <= 6 {
@@ -21,7 +21,7 @@ public machine route(
         planner: @|graph|::Planner,
         radius: i64 in |numeric_policy|::Wrapping,
         last: i32
-    ) -> bool
+    ) -> bool8
         terminates?
         requires last >= 0 && last < 6 {
         transition planner.route[0] == 1 && planner.route[last] == 0 {
@@ -39,7 +39,7 @@ public machine route(
         cost: i64 in |numeric_policy|::Wrapping,
         clearance: i64 in |numeric_policy|::Wrapping,
         mask: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition position >= 0 && position < 6 && position < (planner.route_count as - |numeric_policy|::Wrapping) {
             true -> nodes(scene, planner, radius, position, cost, clearance, mask, planner.route[position] as - |numeric_policy|::Wrapping),
@@ -56,7 +56,7 @@ public machine route(
         clearance: i64 in |numeric_policy|::Wrapping,
         mask: i32 in |numeric_policy|::Wrapping,
         node: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition node >= 0 && node < 6 && position >= 0 && position < 6 {
             true -> unique(scene, planner, radius, position, cost, clearance, mask, node),
@@ -73,7 +73,7 @@ public machine route(
         clearance: i64 in |numeric_policy|::Wrapping,
         mask: i32 in |numeric_policy|::Wrapping,
         node: i32
-    ) -> bool
+    ) -> bool8
         terminates?
         requires node >= 0 && node < 6 && position >= 0 && position < 6 {
         let bit: i32 in |numeric_policy|::Wrapping = (1i32 << node) as + |numeric_policy|::Wrapping;
@@ -92,7 +92,7 @@ public machine route(
         clearance: i64 in |numeric_policy|::Wrapping,
         mask: i32 in |numeric_policy|::Wrapping,
         node: i32
-    ) -> bool
+    ) -> bool8
         terminates?
         requires node >= 0 && node < 6 && position >= 0 && position < 6 {
         transition position + 1 < (planner.route_count as - |numeric_policy|::Wrapping) && position + 1 >= 0 && position + 1 < 6 {
@@ -111,7 +111,7 @@ public machine route(
         mask: i32 in |numeric_policy|::Wrapping,
         node: i32,
         other: i32
-    ) -> bool
+    ) -> bool8
         terminates?
         requires position >= 0 && position < 6 {
         transition node >= 0 && node < 6 && other >= 0 && other < 6 {
@@ -130,7 +130,7 @@ public machine route(
         mask: i32 in |numeric_policy|::Wrapping,
         node: i32,
         other: i32
-    ) -> bool
+    ) -> bool8
         terminates?
         requires node >= 0 && node < 6 && other >= 0 && other < 6 && position >= 0 && position < 6 {
         let observed: i64 in |numeric_policy|::Wrapping = |graph|::edge(scene, node, other, radius);
@@ -151,7 +151,7 @@ public machine cut(
     scene: @|fixtures|::Scene,
     planner: @|graph|::Planner,
     radius: i64 in |numeric_policy|::Wrapping
-) -> bool
+) -> bool8
     terminates? {
     transition (planner.witness & 1) == 1 && (planner.witness & 2) == 0 {
         true -> row(scene, planner, radius, 0),
@@ -163,7 +163,7 @@ public machine cut(
         planner: @|graph|::Planner,
         radius: i64 in |numeric_policy|::Wrapping,
         from: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition from >= 0 && from < 6 {
             true -> column(scene, planner, radius, from, 0),
@@ -177,7 +177,7 @@ public machine cut(
         radius: i64 in |numeric_policy|::Wrapping,
         from: i32,
         to: i32
-    ) -> bool
+    ) -> bool8
         requires from >= 0 && from < 6
         terminates? {
         transition to >= 0 && to < 6 && from >= 0 && from < 6 {
@@ -192,7 +192,7 @@ public machine cut(
         radius: i64 in |numeric_policy|::Wrapping,
         from: i32,
         to: i32
-    ) -> bool
+    ) -> bool8
         terminates?
         requires from >= 0 && from < 6 && to >= 0 && to < 6 {
         let from_bit: i32 in |numeric_policy|::Wrapping = (1i32 << from) as + |numeric_policy|::Wrapping;
@@ -209,7 +209,7 @@ public machine cut(
         radius: i64 in |numeric_policy|::Wrapping,
         from: i32,
         to: i32
-    ) -> bool
+    ) -> bool8
         terminates?
         requires from >= 0 && from < 6 && to >= 0 && to < 6 {
         let clearance: i64 in |numeric_policy|::Wrapping = |graph|::edge(scene, from, to, radius);

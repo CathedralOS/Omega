@@ -45,7 +45,7 @@ machine main(
     )
         terminates? {
         mutable input: |input|::TransportInput;
-        let valid: bool = |input|::parse_transport(bytes, @mutable input);
+        let valid: bool8 = |input|::parse_transport(bytes, @mutable input);
         transition valid {
             true -> margins(main, @input),
             false -> malformed(main)
@@ -57,7 +57,7 @@ machine main(
         input: @|input|::TransportInput
     )
         terminates? {
-        let valid: bool = |input|::valid_margins(input);
+        let valid: bool8 = |input|::valid_margins(input);
         transition valid {
             true -> balanced(main, input),
             false -> malformed(main)
@@ -83,7 +83,7 @@ machine main(
     )
         terminates? {
         mutable plan: |solver|::TransportPlan;
-        let found: bool = |solver|::solve_transport(input, @mutable plan);
+        let found: bool8 = |solver|::solve_transport(input, @mutable plan);
         transition found {
             true -> emit(main, @plan),
             false -> internal_error(main)

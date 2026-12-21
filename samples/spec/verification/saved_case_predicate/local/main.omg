@@ -26,8 +26,8 @@ machine probe(
 ) -> u64 {
     mutable choice: Choice = input;
     mutable other: Choice = Choice::Full { amount: 7 as + Divisor };
-    let saved: bool = capture::<@mutable Choice>(@mutable choice, @mutable other) in Choice::Full;
-    let alias: bool = saved;
+    let saved: bool8 = capture::<@mutable Choice>(@mutable choice, @mutable other) in Choice::Full;
+    let alias: bool8 = saved;
     clear(@mutable other);
     let ordinary: u64 = 9;
     let result: u64 = match alias {

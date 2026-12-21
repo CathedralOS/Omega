@@ -74,7 +74,7 @@ machine main()
     crashes? Trap {
     let whole: Region in Owned = RegionRoots::grant(Region { base: 10, length: 80 }) as + Owned;
     let pieces: Pieces = split(whole, 20, 100);
-    let correct: bool = pieces.left.base == 10 && pieces.left.length == 20 && pieces.right.base == 30 && pieces.right.length == 60;
+    let correct: bool8 = pieces.left.base == 10 && pieces.left.length == 20 && pieces.right.base == 30 && pieces.right.length == 60;
     let { left, right } = pieces;
     |drop|::drop(left);
     |drop|::drop(right);

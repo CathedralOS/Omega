@@ -21,7 +21,7 @@ machine main(
     crashes? Trap {
     main.reader.consumed = 0;
     mutable input: |input|::Input;
-    let valid: bool = blocks? |input|::read_input(@mutable main.reader, @mutable input);
+    let valid: bool8 = blocks? |input|::read_input(@mutable main.reader, @mutable input);
     transition valid {
         true -> rows(main, @input, 6 as + |numeric_policy|::Wrapping),
         _ -> invalid(main)

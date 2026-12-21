@@ -11,7 +11,7 @@ the caller reads `direct == false`. Its twin changes only that body to `true`
 and rejects. This folder covers all nine places.
 
 Every place copies that sentence and the same operation. The generic body
-`same<T>(left: T, right: T) -> bool { false }` returns a constant boolean; the
+`same<T>(left: T, right: T) -> bool8 { false }` returns a constant boolean; the
 generic `compare<T>` forwards to `same<T>`, the call `compare<u64>(…)` records
 that boolean as its own result, and the caller reads the record through
 `hold(direct)` (`requires direct == false`) to reach `done()` (exit 0). The
@@ -120,7 +120,7 @@ twin, only `same`'s body changes from `false` to `true` (one line; verified by
 6. **Provider settlement, layout geometry, and ABI calling plans (`Omega 00–02`):**
    every place and twin binds `ProgramEntry` for the four hosted targets; the
    corpus check leg realizes `macos_arm64` from those bindings. The operands and
-   the recorded result are `u64`/`bool` scalars passed in registers; the generic
+   the recorded result are `u64`/`bool8` scalars passed in registers; the generic
    application realizes its selected body as a direct call and creates no
    runtime dictionary.
 7. **Instruction selection, register homes, and activation frame realization

@@ -31,7 +31,7 @@ machine print_integer(
     machine scan(
         value: i64,
         divisor: i64,
-        started: bool
+        started: bool8
     )
         requires divisor >= 1
         requires divisor <= 1000000000000000000
@@ -94,7 +94,7 @@ machine print_integer(
     machine advance(
         value: i64,
         divisor: i64,
-        started: bool
+        started: bool8
     )
         requires divisor >= 1
         requires divisor <= 1000000000000000000

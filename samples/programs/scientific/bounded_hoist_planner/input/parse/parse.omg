@@ -6,7 +6,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 public machine parse(
     bytes: @[u8; 11],
     plan: @mutable |model|::Plan
-) -> bool
+) -> bool8
     terminates? {
     mutable digits: [i32 in |numeric_policy|::Saturating; 10];
     transition {
@@ -18,7 +18,7 @@ public machine parse(
         plan: @mutable |model|::Plan,
         digits: @mutable [i32 in |numeric_policy|::Saturating; 10],
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index < 10 {
             true -> inspect(bytes, plan, digits, index),
@@ -31,7 +31,7 @@ public machine parse(
         plan: @mutable |model|::Plan,
         digits: @mutable [i32 in |numeric_policy|::Saturating; 10],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index < 10
         terminates? {
         let byte: u8 = bytes[index];
@@ -47,7 +47,7 @@ public machine parse(
         digits: @mutable [i32 in |numeric_policy|::Saturating; 10],
         index: u64,
         byte: u8
-    ) -> bool
+    ) -> bool8
         requires index < 10
         terminates? {
         digits[index] = (byte as i32 + |numeric_policy|::Saturating) - 48;
@@ -60,7 +60,7 @@ public machine parse(
     machine assemble(
         plan: @mutable |model|::Plan,
         digits: @[i32 in |numeric_policy|::Saturating; 10]
-    ) -> bool {
+    ) -> bool8 {
         plan.start = digits[0];
         plan.end = digits[1];
         plan.floors[0] = digits[2];

@@ -11,7 +11,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 public machine find_regions(
     spectrum: @|model|::Spectrum,
     regions: @mutable |model|::Regions
-) -> bool
+) -> bool8
     terminates? {
     regions.count = 0 as + |numeric_policy|::Wrapping;
     regions.open = false;
@@ -23,7 +23,7 @@ public machine find_regions(
         spectrum: @|model|::Spectrum,
         regions: @mutable |model|::Regions,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index >= 0 && index < 16 {
             true -> residual(spectrum, regions, index),
@@ -35,7 +35,7 @@ public machine find_regions(
         spectrum: @|model|::Spectrum,
         regions: @mutable |model|::Regions,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 16
         terminates? {
         // All accepted values are integers. Multiplying by fifteen keeps
@@ -56,7 +56,7 @@ public machine find_regions(
         regions: @mutable |model|::Regions,
         index: i32 in |numeric_policy|::Wrapping,
         weight: f64
-    ) -> bool
+    ) -> bool8
         terminates? {
         let region: i32 in |numeric_policy|::Wrapping = regions.count;
         transition region >= 0 && region < 8 {
@@ -71,7 +71,7 @@ public machine find_regions(
         index: i32 in |numeric_policy|::Wrapping,
         weight: f64,
         region: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires region >= 0 && region < 8
         terminates? {
         transition regions.open {
@@ -86,7 +86,7 @@ public machine find_regions(
         index: i32 in |numeric_policy|::Wrapping,
         weight: f64,
         region: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires region >= 0 && region < 8
         terminates? {
         regions.starts[region as - |numeric_policy|::Wrapping] = index;
@@ -104,7 +104,7 @@ public machine find_regions(
         index: i32 in |numeric_policy|::Wrapping,
         weight: f64,
         region: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires region >= 0 && region < 8
         terminates? {
         let coordinate: f64 = spectrum.origin + spectrum.spacing * |float_operations|::F64::from_i32(index as - |numeric_policy|::Wrapping);
@@ -120,7 +120,7 @@ public machine find_regions(
         spectrum: @|model|::Spectrum,
         regions: @mutable |model|::Regions,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition regions.open {
             true -> close(spectrum, regions, index),
@@ -132,7 +132,7 @@ public machine find_regions(
         spectrum: @|model|::Spectrum,
         regions: @mutable |model|::Regions,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         let region: i32 in |numeric_policy|::Wrapping = regions.count;
         transition region >= 0 && region < 8 {
@@ -146,7 +146,7 @@ public machine find_regions(
         regions: @mutable |model|::Regions,
         index: i32 in |numeric_policy|::Wrapping,
         region: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires region >= 0 && region < 8
         terminates? {
         // Every open region contains a bin with weight >= positive threshold.
@@ -162,7 +162,7 @@ public machine find_regions(
     machine flush(
         spectrum: @|model|::Spectrum,
         regions: @mutable |model|::Regions
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition regions.open {
             true -> close(spectrum, regions, 16 as + |numeric_policy|::Wrapping),

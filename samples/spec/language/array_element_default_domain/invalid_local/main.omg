@@ -46,7 +46,7 @@ machine lookup(
 
 machine verify(
     tallies: @Tallies,
-    reversed: bool
+    reversed: bool8
 )
     crashes? Trap {
     let first: i32 = lookup(observe(tallies, 0));

@@ -14,7 +14,7 @@ machine build(
     let rest: u64 = |drag|::step(0, normal);
     let stop: u64 = |drag|::step(1, normal);
     let slow: u64 = |drag|::step(120000, strong);
-    let accurate: bool = compare_steps(128, 120000, normal);
+    let accurate: bool8 = compare_steps(128, 120000, normal);
     transition {
         coast == 120000 && rest == 0 && stop == 0 && slow == 16240 && accurate -> publish(builder),
         _ -> refuse()
@@ -45,7 +45,7 @@ machine compare_steps(
     remaining: u64,
     speed: u64,
     divisor: u64
-) -> bool
+) -> bool8
     requires remaining <= 128, speed <= 120000, divisor >= 1000000000
     terminates by remaining {
     let elapsed: u64 = (128 - remaining) * 4;

@@ -24,7 +24,7 @@ machine hit_matches(
     target: |actor_state|::Position,
     direction: i32,
     expected: |actor_state|::Position
-) -> bool
+) -> bool8
     requires direction >= 0 && direction < 4 {
     let attacker: |actor_state|::Actor<4> = |actor_state|::Actor {
         position: origin,
@@ -49,13 +49,13 @@ machine hit_matches(
 machine miss_matches(
     attacker: |actor_state|::Actor<4>,
     enemy: |actor_state|::Actor<4>
-) -> bool {
+) -> bool8 {
     let missed: |actor_state|::Actor<4> = |combat|::strike::<4>(attacker, enemy);
     missed.vitality.current == enemy.vitality.current && missed.position.x == enemy.position.x && missed.position.y == enemy.position.y
 }
 
 machine check_knockback(
-) -> bool {
+) -> bool8 {
     hit_matches(|actor_state|::Position { x: 128, y: 80 }, |actor_state|::Position { x: 140, y: 80 }, 1, |actor_state|::Position { x: 152, y: 80 })
         && hit_matches(|actor_state|::Position { x: 128, y: 80 }, |actor_state|::Position { x: 128, y: 68 }, 0, |actor_state|::Position { x: 128, y: 56 })
         && hit_matches(|actor_state|::Position { x: 128, y: 80 }, |actor_state|::Position { x: 128, y: 92 }, 2, |actor_state|::Position { x: 128, y: 104 })
@@ -75,7 +75,7 @@ machine check_knockback(
 }
 
 machine check_misses(
-) -> bool {
+) -> bool8 {
     let attacker: |actor_state|::Actor<4> = |actor_state|::Actor {
         position: |actor_state|::Position { x: 128, y: 80 },
         vitality: |actor_state|::Vitality { current: 6, maximum: 6 },
@@ -120,7 +120,7 @@ machine check_misses(
 machine check_input(
     controls: @mutable |state_state|::ControllerSet<3, 2>,
     intents: @mutable |state_state|::IntentSet<2>
-) -> bool {
+) -> bool8 {
     controls.bindings[0] = |state_state|::ControllerBinding {
         actor: 0,
         source: |state_state|::ControlSource::Input { device: 0 }
@@ -137,12 +137,12 @@ machine check_input(
     intents.items[0] = |state_state|::Command { direction: 2, attack: false };
     intents.items[1] = |state_state|::Command { direction: 3, attack: false };
     |routing|::route_input::<3, 2>(controls, intents, 0, |state_state|::Command { direction: 1, attack: true });
-    let zero_live: bool = intents.items[0].direction == 2 && !intents.items[0].attack && intents.items[1].direction == 3 && !intents.items[1].attack;
+    let zero_live: bool8 = intents.items[0].direction == 2 && !intents.items[0].attack && intents.items[1].direction == 3 && !intents.items[1].attack;
     controls.count = 2;
     |routing|::route_input::<3, 2>(controls, intents, 0, |state_state|::Command { direction: 1, attack: true });
     let second_device: |state_state|::Command = |state_state|::Command { direction: 3, attack: false };
     |routing|::route_input::<3, 2>(controls, intents, 1, second_device);
-    let live_prefix: bool = intents.items[0].direction == 1 && intents.items[0].attack && intents.items[1].direction == 1 && intents.items[1].attack;
+    let live_prefix: bool8 = intents.items[0].direction == 1 && intents.items[0].attack && intents.items[1].direction == 1 && intents.items[1].attack;
     controls.count = 3;
     |routing|::route_input::<3, 2>(controls, intents, 1, second_device);
     zero_live && live_prefix && intents.items[0].direction == 3 && !intents.items[0].attack && intents.items[1].direction == 1 && intents.items[1].attack
@@ -152,8 +152,8 @@ machine run_model(
     smoke: @mutable Smoke
 )
     reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
-    let knockback: bool = check_knockback();
-    let misses: bool = check_misses();
+    let knockback: bool8 = check_knockback();
+    let misses: bool8 = check_misses();
     smoke.actors.items[0].vitality = |actor_state|::Vitality { current: 12, maximum: 12 };
     smoke.actors.items[0].vitality = |actor_state|::damage(smoke.actors.items[0].vitality);
     smoke.actors.items[0].position = |actor_state|::Position { x: 128, y: 112 };
@@ -170,7 +170,7 @@ machine run_model(
     let moved: |actor_state|::Actor<4> = |travel|::move_actor::<4>(moving, @smoke.dungeon, 1, false);
     smoke.timer.remaining = |configuration|::ATTACK_FRAMES;
     smoke.timer = |actor_state|::elapse::<|configuration|::ATTACK_FRAMES>(smoke.timer);
-    let routed: bool = check_input(@mutable smoke.controllers, @mutable smoke.intents);
+    let routed: bool8 = check_input(@mutable smoke.controllers, @mutable smoke.intents);
     transition routed && knockback && misses && smoke.actors.items[0].vitality.current == 11 && moved.position.x == 130 && moved.position.y == 112
             && smoke.timer.remaining == |configuration|::ATTACK_FRAMES - 1 {
         true -> passed(),

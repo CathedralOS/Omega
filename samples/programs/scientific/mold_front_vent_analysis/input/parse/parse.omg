@@ -72,7 +72,7 @@ machine parse_hex(
 public machine parse_input(
     text: @[u8],
     cavity: @mutable |fill|::Cavity
-) -> bool
+) -> bool8
     terminates? {
     transition text.length >= 17 && text.length <= 19 {
         true -> ending(text, cavity),
@@ -82,7 +82,7 @@ public machine parse_input(
     machine ending(
         text: @[u8],
         cavity: @mutable |fill|::Cavity
-    ) -> bool
+    ) -> bool8
         requires text.length >= 17
         terminates? {
         transition text.length {
@@ -96,7 +96,7 @@ public machine parse_input(
     machine newline(
         text: @[u8],
         cavity: @mutable |fill|::Cavity
-    ) -> bool
+    ) -> bool8
         requires text.length >= 18
         terminates? {
         transition text[17] == 10 {
@@ -108,7 +108,7 @@ public machine parse_input(
     machine carriage(
         text: @[u8],
         cavity: @mutable |fill|::Cavity
-    ) -> bool
+    ) -> bool8
         requires text.length >= 19
         terminates? {
         transition text[17] == 13 && text[18] == 10 {
@@ -120,7 +120,7 @@ public machine parse_input(
     machine separators(
         text: @[u8],
         cavity: @mutable |fill|::Cavity
-    ) -> bool
+    ) -> bool8
         requires text.length >= 17
         terminates? {
         transition text[4] == 32 && text[9] == 32 && text[14] == 32 {
@@ -132,7 +132,7 @@ public machine parse_input(
     machine numbers(
         text: @[u8],
         cavity: @mutable |fill|::Cavity
-    ) -> bool
+    ) -> bool8
         requires text.length >= 17
         terminates? {
         let walls: i32 in |numeric_policy|::Wrapping = parse_hex(text, 0 as + |numeric_policy|::Wrapping);
@@ -152,7 +152,7 @@ public machine parse_input(
         gates: i32 in |numeric_policy|::Wrapping,
         vents: i32 in |numeric_policy|::Wrapping,
         budget: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         cavity.walls = walls;
         cavity.gates = gates;

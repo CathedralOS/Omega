@@ -22,7 +22,7 @@ machine occupied(
     grid: @Grid,
     positions: @[u64; 64],
     cell: u64
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> follow(grid, positions, cell, grid.head[cell % 3])
@@ -33,7 +33,7 @@ machine occupied(
         positions: @[u64; 64],
         cell: u64,
         link: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition {
             link == 0 -> (false),
@@ -47,7 +47,7 @@ machine occupied(
         positions: @[u64; 64],
         cell: u64,
         entity: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires entity < 64 {
         transition positions[entity] == cell {
@@ -64,7 +64,7 @@ public machine sweep(
     positions: @[u64; 64],
     cell: u64,
     stride: u64,
-    backward: bool,
+    backward: bool8,
     remaining: u64
 ) -> u64
     terminates?
@@ -90,7 +90,7 @@ public machine sweep(
 public machine contact(
     first: u64,
     second: u64
-) -> bool {
+) -> bool8 {
     let across: u64 = |path|::gap(first % 6, second % 6);
     let down: u64 = |path|::gap(first / 6, second / 6);
     transition across <= 1 && down <= 1 {

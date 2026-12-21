@@ -121,7 +121,7 @@ public WindowsGuiProvider satisfies |app|::Gui {
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
         mutable updated_message: [u64; 6] = message;
         mutable native: |windows_gui_host|::WindowsMessage;
-        let pumped: bool = |windows_gui_host|::WindowsGuiHost::pump_message(@mutable native);
+        let pumped: bool8 = |windows_gui_host|::WindowsGuiHost::pump_message(@mutable native);
         // The row contract's caller buffer keeps the window/kind/wParam layout the
         // close-detection reads; lParam/time/pt stay zero (the sample reads none).
         updated_message[0] = |windows_gui_host|::windows_message_window(@native);
@@ -157,7 +157,7 @@ public WindowsGuiProvider satisfies |app|::Gui {
         window: u64
     ) -> u32
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
-        let answer: bool = |windows_gui_host|::WindowsGuiHost::is_window(window);
+        let answer: bool8 = |windows_gui_host|::WindowsGuiHost::is_window(window);
         transition answer {
             true -> (1),
             _ -> (0)

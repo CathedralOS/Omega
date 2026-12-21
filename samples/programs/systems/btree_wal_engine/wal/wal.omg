@@ -52,14 +52,14 @@ machine checksum(
 
 machine valid(
     record: Record
-) -> bool {
+) -> bool8 {
     record.key > 0 && record.key <= 255 && ((record.kind == 1 && record.value > 0 && record.value <= 65535) || (record.kind == 2 && record.value == 0))
 }
 
 public machine append(
     log: @mutable Log,
     record: Record
-) -> bool {
+) -> bool8 {
     transition log.count < 64 && valid(record) {
         true -> encode(log, log.count, record),
         _ -> false
@@ -69,7 +69,7 @@ public machine append(
         log: @mutable Log,
         sequence: u64,
         record: Record
-    ) -> bool
+    ) -> bool8
         requires sequence < 64 {
         mutable frame: [u8; 8] = [
             183,

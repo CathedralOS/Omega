@@ -24,7 +24,7 @@ machine main(
     terminates? {
     main.reader.remaining = 512 as + |numeric_policy|::Wrapping;
     main.reader.exhausted = false;
-    let ready: bool = |baseline_window|::baseline_ready();
+    let ready: bool8 = |baseline_window|::baseline_ready();
     transition ready {
         true -> blocks? parse(main),
         _ -> window_failed(main)
@@ -37,7 +37,7 @@ machine main(
         crashes? Trap
         terminates? {
         mutable chromatogram: |model|::Chromatogram;
-        let valid: bool = blocks? |input|::read_input(@mutable main.reader, @mutable chromatogram);
+        let valid: bool8 = blocks? |input|::read_input(@mutable main.reader, @mutable chromatogram);
         transition valid {
             true -> fit(main, @chromatogram),
             _ -> invalid(main)
@@ -51,7 +51,7 @@ machine main(
         crashes? Trap
         terminates? {
         mutable result: |model|::Fit;
-        let valid: bool = |fit|::fit_components(chromatogram, @mutable result);
+        let valid: bool8 = |fit|::fit_components(chromatogram, @mutable result);
         transition valid {
             true -> output(main, @result),
             _ -> invalid_profile(main)

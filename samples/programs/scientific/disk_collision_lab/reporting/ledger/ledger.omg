@@ -19,7 +19,7 @@ public machine integer(
     machine digits(
         value: u64,
         divisor: u64,
-        started: bool
+        started: bool8
     )
         terminates by divisor {
         transition divisor > 0 {
@@ -31,7 +31,7 @@ public machine integer(
     machine emit(
         value: u64,
         divisor: u64,
-        started: bool
+        started: bool8
     )
         requires divisor > 0
         terminates by divisor {

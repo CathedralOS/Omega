@@ -48,7 +48,7 @@ machine maximum(
 
 machine substitute(
     previous: u64,
-    equal: bool
+    equal: bool8
 ) -> u64 {
     transition equal {
         true -> (previous +% 3u64),
@@ -113,7 +113,7 @@ public machine align(
     query: @[u8],
     reference: @[u8],
     path: @mutable Alignment
-) -> bool
+) -> bool8
     terminates? {
     mutable grid: Grid;
     path.score = 0;
@@ -131,7 +131,7 @@ public machine align(
         path: @mutable Alignment,
         row: u64,
         column: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition row <= query.length && row > 0 && row <= 32 {
             true -> across(query, reference, grid, path, row, column),
@@ -146,7 +146,7 @@ public machine align(
         path: @mutable Alignment,
         row: u64,
         column: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires row > 0 && row <= 32 && row <= query.length {
         transition column <= reference.length && column > 0 && column <= 32 {
@@ -162,10 +162,10 @@ public machine align(
         path: @mutable Alignment,
         row: u64,
         column: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires row > 0 && row <= 32 && row <= query.length, column > 0 && column <= 32 && column <= reference.length {
-        let equal: bool = query[row - 1] == reference[column - 1];
+        let equal: bool8 = query[row - 1] == reference[column - 1];
         let diagonal: u64 = substitute(grid.cells[row - 1][column - 1].best, equal);
         let cell: Cell = evaluate(diagonal, grid.cells[row - 1][column], grid.cells[row][column - 1]);
         grid.cells[row][column] = cell;
@@ -183,7 +183,7 @@ public machine align(
         row: u64,
         column: u64,
         score: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires column <= 32 {
         path.score = score;
@@ -206,7 +206,7 @@ machine traceback(
     column: u64,
     offset: u64,
     state: u8
-) -> bool
+) -> bool8
     terminates? {
     transition row <= 32 && column <= 32 {
         true -> inspect(query, reference, grid, path, row, column, offset, state, grid.cells[row][column]),
@@ -223,7 +223,7 @@ machine traceback(
         offset: u64,
         state: u8,
         cell: Cell
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition cell.best == 0 {
             true -> finish(path, row, column, offset),
@@ -236,7 +236,7 @@ machine traceback(
         row: u64,
         column: u64,
         offset: u64
-    ) -> bool {
+    ) -> bool8 {
         path.query_start = row;
         path.reference_start = column;
         path.offset = offset;
@@ -253,7 +253,7 @@ machine traceback(
         offset: u64,
         state: u8,
         cell: Cell
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition row > 0 && row <= query.length && column > 0 && column <= reference.length && offset > 0 && offset <= 64 {
             true -> emit(query, reference, grid, path, row, column, offset - 1, choose(state, cell.direction), cell),
@@ -281,7 +281,7 @@ machine traceback(
         index: u64,
         move: u8,
         cell: Cell
-    ) -> bool
+    ) -> bool8
         terminates?
         requires row > 0 && row <= query.length, column > 0 && column <= reference.length, index < 64 {
         path.query_row[index] = query[row - 1];
@@ -302,7 +302,7 @@ machine traceback(
         column: u64,
         index: u64,
         state: u8
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index < 64 {
         path.reference_row[index] = 45;
@@ -320,7 +320,7 @@ machine traceback(
         column: u64,
         index: u64,
         state: u8
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index < 64 {
         path.query_row[index] = 45;

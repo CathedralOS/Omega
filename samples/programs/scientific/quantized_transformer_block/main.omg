@@ -8,14 +8,14 @@ use {system}/console/console.omg;
 machine close(
     actual: f32,
     expected: f32
-) -> bool {
+) -> bool8 {
     actual >= expected - 0.00001f32 && actual <= expected + 0.00001f32
 }
 
 machine matches(
     actual: @[f32],
     expected: @[f32]
-) -> bool
+) -> bool8
     requires actual.length == 16 && expected.length == 16
     terminates? {
     transition {
@@ -26,7 +26,7 @@ machine matches(
         actual: @[f32],
         expected: @[f32],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires actual.length == 16 && expected.length == 16
         terminates? {
         transition index < 16 {
@@ -39,7 +39,7 @@ machine matches(
         actual: @[f32],
         expected: @[f32],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires actual.length == 16 && expected.length == 16 && index < 16
         terminates? {
         transition close(actual[index], expected[index]) {
@@ -50,7 +50,7 @@ machine matches(
 }
 
 machine edge_cases(
-) -> bool {
+) -> bool8 {
     mutable logits: [f32; 4] = [1000.0f32, 998.0f32, -1000.0f32, 1000.0f32];
     |layers|::scaled_softmax(@mutable logits[..]);
     mutable flat: [f32; 4] = [7.0f32, 7.0f32, 7.0f32, 7.0f32];
@@ -138,9 +138,9 @@ machine entry_start()
     ];
     mutable workspace: |attention|::Workspace;
     |attention|::forward(@input[..], @mutable workspace);
-    let weights_ok: bool = matches(@workspace.probabilities[..], @probabilities[..]);
-    let context_ok: bool = matches(@workspace.context[..], @context[..]);
-    let output_ok: bool = matches(@workspace.output[..], @output[..]);
+    let weights_ok: bool8 = matches(@workspace.probabilities[..], @probabilities[..]);
+    let context_ok: bool8 = matches(@workspace.context[..], @context[..]);
+    let output_ok: bool8 = matches(@workspace.output[..], @output[..]);
     transition weights_ok && context_ok && output_ok && edge_cases() {
         true -> success(),
         _ -> failure()

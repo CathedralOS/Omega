@@ -185,7 +185,7 @@ machine main(
         blocks?
         crashes? Trap
         terminates? {
-        let complete: bool = blocks? |input|::ended(@mutable application.reader);
+        let complete: bool8 = blocks? |input|::ended(@mutable application.reader);
         application.index = 0;
         application.time = 0.0;
         transition complete {
@@ -292,7 +292,7 @@ machine main(
 
 machine valid_material(
     material: @|model|::Material
-) -> bool {
+) -> bool8 {
     transition {
         _ -> (material.mass >= 1.0 && material.capacity >= 1.0 && material.latent >= 1.0 && material.melting > 0.0)
     }

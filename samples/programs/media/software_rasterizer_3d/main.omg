@@ -10,7 +10,7 @@ use {system}/console/console.omg;
 machine verify(
     pixels: @[u32],
     depths: @[f32]
-) -> bool
+) -> bool8
     requires pixels.length == 64, depths.length == 64
     terminates? {
     let colors: [u32; 64] = [
@@ -155,7 +155,7 @@ machine verify(
         colors: @[u32; 64],
         distances: @[f32; 64],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires pixels.length == 64, depths.length == 64
         terminates? {
         transition index < 64 {
@@ -170,7 +170,7 @@ machine verify(
         colors: @[u32; 64],
         distances: @[f32; 64],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires pixels.length == 64, depths.length == 64, index < 64
         terminates? {
         transition pixels[index] == colors[index] && |math|::abs_f32(depths[index] - distances[index]) <= 0.000051 {
@@ -221,7 +221,7 @@ machine clear(
 machine render(
     first: @|raster|::Triangle,
     second: @|raster|::Triangle
-) -> bool
+) -> bool8
     terminates? {
     mutable pixels: [u32; 64];
     mutable depths: [f32; 64];
@@ -246,8 +246,8 @@ machine entry_start()
         top: |transform|::project(1.25, 3.75, 3.0, 0.0, 0.6),
         channel: 65536
     };
-    let forward: bool = render(@blue, @red);
-    let reverse: bool = render(@red, @blue);
+    let forward: bool8 = render(@blue, @red);
+    let reverse: bool8 = render(@red, @blue);
     transition forward && reverse {
         true -> success(),
         _ -> mismatch()

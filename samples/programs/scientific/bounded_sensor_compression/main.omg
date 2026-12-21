@@ -19,7 +19,7 @@ machine main(
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
     crashes? Trap {
     mutable input: |model|::InputBuffer;
-    let success: bool = blocks? |input|::read_input(@mutable input);
+    let success: bool8 = blocks? |input|::read_input(@mutable input);
     transition success && input.length > 0 {
         true -> dispatch(main, @input),
         _ -> bad_input(main)
@@ -43,7 +43,7 @@ machine main(
     )
         terminates? {
         mutable original: |model|::SensorBlock;
-        let parsed: bool = |input|::parse_records(input, @mutable original);
+        let parsed: bool8 = |input|::parse_records(input, @mutable original);
         transition parsed {
             true -> compression(main, @original),
             _ -> bad_input(main)
@@ -56,7 +56,7 @@ machine main(
     )
         terminates? {
         mutable stream: |model|::SensorStream;
-        let success: bool = |codec|::encode(original, @mutable stream);
+        let success: bool8 = |codec|::encode(original, @mutable stream);
         transition success {
             true -> verification(main, original, @stream),
             _ -> bad_input(main)
@@ -70,7 +70,7 @@ machine main(
     )
         terminates? {
         mutable decoded: |model|::SensorBlock;
-        let success: bool = |codec|::decode(stream, @mutable decoded);
+        let success: bool8 = |codec|::decode(stream, @mutable decoded);
         transition success {
             true -> certificate(main, original, stream, @decoded),
             _ -> bad_stream(main)
@@ -97,7 +97,7 @@ machine main(
     )
         terminates? {
         mutable stream: |model|::SensorStream;
-        let parsed: bool = |input|::parse_stream(input, @mutable stream);
+        let parsed: bool8 = |input|::parse_stream(input, @mutable stream);
         transition parsed {
             true -> decoding(main, @stream),
             _ -> bad_input(main)
@@ -110,7 +110,7 @@ machine main(
     )
         terminates? {
         mutable decoded: |model|::SensorBlock;
-        let success: bool = |codec|::decode(stream, @mutable decoded);
+        let success: bool8 = |codec|::decode(stream, @mutable decoded);
         transition success {
             true -> output(main, stream, @decoded, -1),
             _ -> bad_stream(main)

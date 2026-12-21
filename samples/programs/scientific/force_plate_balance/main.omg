@@ -38,7 +38,7 @@ machine main(
     machine line(
         main: @mutable Main,
         count: u64,
-        final: bool
+        final: bool8
     )
         blocks?
         terminates? {
@@ -51,7 +51,7 @@ machine main(
     machine bounded_line(
         main: @mutable Main,
         count: u64,
-        final: bool
+        final: bool8
     )
         requires count <= main.buffer.length
         blocks?

@@ -38,7 +38,7 @@ machine quadrant(
 public machine build_index(
     points: @[|geometry|::Point],
     tree: @mutable Tree
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> clear(points, tree, 0)
@@ -48,7 +48,7 @@ public machine build_index(
         points: @[|geometry|::Point],
         tree: @mutable Tree,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index < 16 {
             true -> reset(points, tree, index),
@@ -60,7 +60,7 @@ public machine build_index(
         points: @[|geometry|::Point],
         tree: @mutable Tree,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index < 16 {
         tree.heads[index] = 0;
@@ -73,7 +73,7 @@ public machine build_index(
         points: @[|geometry|::Point],
         tree: @mutable Tree,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition {
             index == points.length -> true,
@@ -87,7 +87,7 @@ public machine build_index(
         tree: @mutable Tree,
         index: u64,
         vertex: |geometry|::Point
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index < 16 {
         let parent: u64 = quadrant(vertex.east, vertex.north, 8 as + |numeric_policy|::Wrapping);
@@ -103,7 +103,7 @@ public machine build_index(
         tree: @mutable Tree,
         index: u64,
         leaf: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index < 16 && leaf < 16 {
         tree.links[index] = tree.heads[leaf];
@@ -119,14 +119,14 @@ machine overlaps(
     east: i64 in |numeric_policy|::Wrapping,
     north: i64 in |numeric_policy|::Wrapping,
     width: i64 in |numeric_policy|::Wrapping
-) -> bool {
+) -> bool8 {
     window.minimum.east < east + width && window.maximum.east >= east && window.minimum.north < north + width && window.maximum.north >= north
 }
 
 machine contains(
     window: Window,
     vertex: |geometry|::Point
-) -> bool {
+) -> bool8 {
     vertex.east >= window.minimum.east && vertex.east <= window.maximum.east && vertex.north >= window.minimum.north && vertex.north <= window.maximum.north
 }
 

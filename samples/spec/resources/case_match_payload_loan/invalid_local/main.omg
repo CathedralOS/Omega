@@ -15,19 +15,19 @@ data Envelope<'view> {
 machine store(
     target: @mutable Cell,
     value: i32
-) -> bool
+) -> bool8
     requires value == 41 {
     target.value = value;
     target.value == 41
 }
 
 machine exercise(
-) -> bool {
+) -> bool8 {
     mutable backing: Cell = Cell { value: 17 };
     let sibling: Cell = Cell { value: 19 };
     mutable message: Message = Message { body: @mutable backing };
     let envelope: Envelope = Envelope::Active { message: @message };
-    let written: bool = match envelope {
+    let written: bool8 = match envelope {
         Envelope::Active { message as active } -> store(active.body, 41),
         Envelope::Empty -> false
     };

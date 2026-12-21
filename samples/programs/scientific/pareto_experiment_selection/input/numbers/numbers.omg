@@ -4,7 +4,7 @@ use {omega}/language/core/authority/process_authority.omg;
 use {system}/console/console.omg;
 public data Parsed [copy] {
     value: u64;
-    valid: bool;
+    valid: bool8;
 }
 
 public machine read_number(
@@ -135,7 +135,7 @@ public machine read_number(
 }
 
 public machine only_whitespace(
-) -> bool
+) -> bool8
     terminates?
     reaches |process_authority|::StandardInput
     invokes |console|::Console
@@ -146,7 +146,7 @@ public machine only_whitespace(
     }
 
     machine scan(
-    ) -> bool
+    ) -> bool8
         terminates?
         blocks? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
@@ -159,7 +159,7 @@ public machine only_whitespace(
 
     machine check(
         byte: i32
-    ) -> bool
+    ) -> bool8
         terminates?
         blocks? {
         transition byte == 32 || byte == 10 || byte == 13 || byte == 9 {

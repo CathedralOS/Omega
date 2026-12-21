@@ -68,7 +68,7 @@ machine unsigned(
     machine digits(
         value: u64,
         divisor: u64,
-        started: bool
+        started: bool8
     )
         requires divisor > 0
         terminates? {

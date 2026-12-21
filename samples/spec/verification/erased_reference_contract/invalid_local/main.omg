@@ -15,7 +15,7 @@ machine keep(
 }
 
 machine exercise(
-    flag: bool
+    flag: bool8
 ) -> i32 {
     let runtime: i32 = match flag {
         true -> 41,
@@ -29,7 +29,7 @@ machine exercise(
 
 machine verify(
     result: i32,
-    flag: bool
+    flag: bool8
 )
     crashes? Trap {
     transition (flag && result == 41) || (!flag && result == 42) {
@@ -47,7 +47,7 @@ machine verify(
 }
 
 machine run(
-    flag: bool
+    flag: bool8
 )
     crashes? Trap {
     let result: i32 = exercise(flag);

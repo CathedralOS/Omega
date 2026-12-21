@@ -5,10 +5,10 @@ machine halt(
     crash Abort;
 }
 
-data GuardedStep = machine(ready: bool) -> u32 reaches none;
+data GuardedStep = machine(ready: bool8) -> u32 reaches none;
 
 machine checked_step(
-    ready: bool
+    ready: bool8
 ) -> u32
     crashes? Abort {
     transition ready {
@@ -24,7 +24,7 @@ machine checked_step(
 
 machine invoke_step(
     step: GuardedStep,
-    ready: bool
+    ready: bool8
 ) -> u32
     crashes? Abort {
     step(ready)

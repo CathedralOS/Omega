@@ -66,7 +66,7 @@ machine exercise(
     length: u64,
     end: u64,
     tail: u64,
-    selected: bool
+    selected: bool8
 )
     requires embed(base) + embed(length) == embed(end)
     crashes? Trap {
@@ -74,7 +74,7 @@ machine exercise(
         RegionRoots::grant(Region { base: base, length: length }) as + Held,
         RegionRoots::grant(Region { base: end, length: tail }) as + Held
     );
-    let correct: bool = pair.left.base == base && pair.left.length == length && pair.right.base == end && pair.right.length == tail;
+    let correct: bool8 = pair.left.base == base && pair.left.length == length && pair.right.base == end && pair.right.length == tail;
     let { left, right } = pair;
     |drop|::drop(left);
     |drop|::drop(right);

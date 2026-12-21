@@ -9,7 +9,7 @@ use {system}/console/console.omg;
 
 // Expected exit: 0.
 machine predicates(
-) -> bool {
+) -> bool8 {
     let origin: |geometry|::Point = |geometry|::point(0, 0);
     let first: |geometry|::Point = |geometry|::point(1000000000, 999999999);
     let second: |geometry|::Point = |geometry|::point(999999999, 999999998);
@@ -22,14 +22,14 @@ machine predicates(
 
 machine expected_hull(
     polygon: @|geometry|::Polygon
-) -> bool {
+) -> bool8 {
     polygon.count == 4 && |geometry|::same(polygon.vertices[0], |geometry|::point(7, 0)) && |geometry|::same(polygon.vertices[1], |geometry|::point(14, 7))
         && |geometry|::same(polygon.vertices[2], |geometry|::point(7, 14)) && |geometry|::same(polygon.vertices[3], |geometry|::point(0, 7))
 }
 
 machine expected_clip(
     polygon: @|geometry|::Polygon
-) -> bool {
+) -> bool8 {
     polygon.count == 8 && |geometry|::same(polygon.vertices[0], |geometry|::point(2, 5)) && |geometry|::same(polygon.vertices[1], |geometry|::point(5, 2))
         && |geometry|::same(polygon.vertices[2], |geometry|::point(9, 2)) && |geometry|::same(polygon.vertices[3], |geometry|::point(12, 5)) && |geometry|::same(
         polygon.vertices[4],
@@ -82,7 +82,7 @@ machine scan(
 }
 
 machine edge_cases(
-) -> bool
+) -> bool8
     terminates? {
     let line: [|geometry|::Point; 4] = [
         |geometry|::point(2, 2),
@@ -91,20 +91,20 @@ machine edge_cases(
         |geometry|::point(2, 2)
     ];
     mutable outline: |geometry|::Polygon;
-    let built: bool = |hull|::graham(@line[..], @mutable outline);
-    let endpoints: bool = built && outline.count == 2 && |geometry|::same(outline.vertices[0], line[2]) && |geometry|::same(outline.vertices[1], line[1]);
+    let built: bool8 = |hull|::graham(@line[..], @mutable outline);
+    let endpoints: bool8 = built && outline.count == 2 && |geometry|::same(outline.vertices[0], line[2]) && |geometry|::same(outline.vertices[1], line[1]);
     let triangle: [|geometry|::Point; 3] = [
         |geometry|::point(0, 0),
         |geometry|::point(2, 1),
         |geometry|::point(0, 2)
     ];
-    let triangle_built: bool = |hull|::graham(@triangle[..], @mutable outline);
+    let triangle_built: bool8 = |hull|::graham(@triangle[..], @mutable outline);
     mutable clipped: |geometry|::Polygon;
-    let disjoint: bool = |clip|::rectangle(@outline, @mutable clipped, |geometry|::point(3, 3), |geometry|::point(4, 4));
-    let empty: bool = disjoint && clipped.count == 0;
-    let tangent: bool = |clip|::rectangle(@outline, @mutable clipped, |geometry|::point(2, 0), |geometry|::point(4, 2));
-    let single: bool = tangent && clipped.count == 1 && |geometry|::same(clipped.vertices[0], triangle[1]);
-    let fractional: bool = |clip|::rectangle(@outline, @mutable clipped, |geometry|::point(1, 0), |geometry|::point(2, 2));
+    let disjoint: bool8 = |clip|::rectangle(@outline, @mutable clipped, |geometry|::point(3, 3), |geometry|::point(4, 4));
+    let empty: bool8 = disjoint && clipped.count == 0;
+    let tangent: bool8 = |clip|::rectangle(@outline, @mutable clipped, |geometry|::point(2, 0), |geometry|::point(4, 2));
+    let single: bool8 = tangent && clipped.count == 1 && |geometry|::same(clipped.vertices[0], triangle[1]);
+    let fractional: bool8 = |clip|::rectangle(@outline, @mutable clipped, |geometry|::point(1, 0), |geometry|::point(2, 2));
     endpoints && triangle_built && empty && single && fractional == false
 }
 
@@ -184,7 +184,7 @@ machine verify(
     minimum: |geometry|::Point,
     maximum: |geometry|::Point,
     expected: i64
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardOutput
     terminates? {
     let window: |quadtree|::Window = |quadtree|::Window { minimum: minimum, maximum: maximum };
@@ -196,15 +196,15 @@ machine verify(
 
 machine survey(
     points: @[|geometry|::Point]
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardOutput
     terminates? {
     mutable outline: |geometry|::Polygon;
     mutable clipped: |geometry|::Polygon;
     mutable tree: |quadtree|::Tree;
-    let built: bool = |hull|::graham(points, @mutable outline);
-    let cut: bool = |clip|::rectangle(@outline, @mutable clipped, |geometry|::point(2, 2), |geometry|::point(12, 12));
-    let indexed: bool = |quadtree|::build_index(points, @mutable tree);
+    let built: bool8 = |hull|::graham(points, @mutable outline);
+    let cut: bool8 = |clip|::rectangle(@outline, @mutable clipped, |geometry|::point(2, 2), |geometry|::point(12, 12));
+    let indexed: bool8 = |quadtree|::build_index(points, @mutable tree);
     |console|::Console::write("hull:");
     vertices(@outline);
     |console|::Console::write("clip:");

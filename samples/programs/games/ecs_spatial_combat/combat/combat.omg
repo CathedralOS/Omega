@@ -4,7 +4,7 @@ use space/space.omg;
 public data World [copy] {
     position: [u64; 64];
     velocity: [u64; 64];
-    backward: [bool; 64];
+    backward: [bool8; 64];
     health: [u64; 64];
     ai_state: [u64; 64];
     grid: |space|::Grid;
@@ -35,7 +35,7 @@ machine receiver(
 machine strike(
     events: @mutable Events,
     entity: u64,
-    heavy: bool
+    heavy: bool8
 )
     requires entity < 4 {
     let target: @mutable Receiver = receiver(events, entity);
@@ -64,7 +64,7 @@ machine act(
     events: @mutable Events,
     entity: u64,
     enemy: u64,
-    opening: bool
+    opening: bool8
 )
     terminates?
     requires entity < 4
@@ -115,7 +115,7 @@ machine act(
         entity: u64,
         cell: u64,
         goal: u64,
-        opening: bool
+        opening: bool8
     )
         terminates?
         requires entity < 4
@@ -137,7 +137,7 @@ machine act(
                     false -> 1
                 }
         };
-        let backward: bool = next_cell < cell;
+        let backward: bool8 = next_cell < cell;
         let resolved: u64 = |space|::sweep(@before.grid, @before.position, cell, stride, backward, speed);
         world.velocity[entity] = |path|::gap(cell, resolved);
         world.backward[entity] = backward;
@@ -149,7 +149,7 @@ machine act(
 public machine tick(
     world: @mutable World,
     before: World,
-    opening: bool
+    opening: bool8
 )
     terminates? {
     mutable events: Events;

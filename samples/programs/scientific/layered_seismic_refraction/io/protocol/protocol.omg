@@ -11,15 +11,15 @@ public data Protocol {
     length: i32;
     accumulator: f64;
     scale: f64;
-    decimal: bool;
+    decimal: bool8;
     digits: i32;
-    started: bool;
+    started: bool8;
 }
 
 // EOF is the record boundary; every byte, token and digit has a hard bound.
 public machine read(
     protocol: @mutable Protocol
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardInput
     blocks?
     terminates?
@@ -37,7 +37,7 @@ public machine read(
 
     machine scan(
         protocol: @mutable Protocol
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -49,7 +49,7 @@ public machine read(
 
     machine observe(
         protocol: @mutable Protocol
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -63,7 +63,7 @@ public machine read(
     machine observe_record(
         protocol: @mutable Protocol,
         observed: |console|::ByteRead
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -79,7 +79,7 @@ public machine read(
     machine character(
         protocol: @mutable Protocol,
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -92,7 +92,7 @@ public machine read(
     machine digit(
         protocol: @mutable Protocol,
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -105,7 +105,7 @@ public machine read(
     machine accumulate(
         protocol: @mutable Protocol,
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -123,7 +123,7 @@ public machine read(
 
     machine fractional(
         protocol: @mutable Protocol
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -136,7 +136,7 @@ public machine read(
     machine punctuation(
         protocol: @mutable Protocol,
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -148,7 +148,7 @@ public machine read(
 
     machine decimal(
         protocol: @mutable Protocol
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -162,7 +162,7 @@ public machine read(
     machine whitespace(
         protocol: @mutable Protocol,
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -174,8 +174,8 @@ public machine read(
 
     machine commit(
         protocol: @mutable Protocol,
-        final: bool
-    ) -> bool
+        final: bool8
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -187,8 +187,8 @@ public machine read(
 
     machine empty(
         protocol: @mutable Protocol,
-        final: bool
-    ) -> bool
+        final: bool8
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -200,8 +200,8 @@ public machine read(
 
     machine guard(
         protocol: @mutable Protocol,
-        final: bool
-    ) -> bool
+        final: bool8
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -214,9 +214,9 @@ public machine read(
 
     machine store(
         protocol: @mutable Protocol,
-        final: bool,
+        final: bool8,
         position: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -237,8 +237,8 @@ public machine read(
 
     machine after(
         protocol: @mutable Protocol,
-        final: bool
-    ) -> bool
+        final: bool8
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -249,12 +249,12 @@ public machine read(
     }
 
     machine complete(
-    ) -> bool {
+    ) -> bool8 {
         true
     }
 
     machine rejected(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }
@@ -286,7 +286,7 @@ public machine integer(
         protocol: @mutable Protocol,
         value: i32 in |numeric_policy|::Wrapping,
         divisor: i32,
-        started: bool
+        started: bool8
     )
         terminates?
         requires divisor >= 1 {
@@ -317,7 +317,7 @@ public machine integer(
         protocol: @mutable Protocol,
         value: i32 in |numeric_policy|::Wrapping,
         divisor: i32,
-        started: bool
+        started: bool8
     )
         terminates?
         requires divisor >= 1 {
@@ -331,7 +331,7 @@ public machine integer(
         protocol: @mutable Protocol,
         value: i32 in |numeric_policy|::Wrapping,
         divisor: i32,
-        started: bool
+        started: bool8
     )
         terminates?
         requires divisor >= 1 {

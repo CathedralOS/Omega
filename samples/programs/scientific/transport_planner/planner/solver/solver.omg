@@ -9,13 +9,13 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 public data TransportPlan {
     shipments: [i32; 9];
     total: i32 in |numeric_policy|::Wrapping;
-    found: bool;
+    found: bool8;
 }
 
 public machine solve_transport(
     input: @|input|::TransportInput,
     plan: @mutable TransportPlan
-) -> bool
+) -> bool8
     terminates? {
     plan.found = false;
     plan.total = 0 as + |numeric_policy|::Wrapping;
@@ -28,7 +28,7 @@ public machine solve_transport(
         input: @|input|::TransportInput,
         plan: @mutable TransportPlan,
         candidate: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition candidate < 10000 {
             true -> derive(input, plan, candidate),
@@ -40,7 +40,7 @@ public machine solve_transport(
         input: @|input|::TransportInput,
         plan: @mutable TransportPlan,
         candidate: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         let first: i32 in |numeric_policy|::Wrapping = candidate / 1000;
         let second: i32 in |numeric_policy|::Wrapping = candidate / 100 % 10;
@@ -70,7 +70,7 @@ public machine solve_transport(
         seventh: i32 in |numeric_policy|::Wrapping,
         eighth: i32 in |numeric_policy|::Wrapping,
         ninth: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         let cost: i32 in |numeric_policy|::Wrapping = first * (input.values[6] as i32 + |numeric_policy|::Wrapping) + second * (input.values[7] as i32 + |numeric_policy|::Wrapping) + third * (input.values[8] as i32 + |numeric_policy|::Wrapping) + fourth * (input.values[9] as i32 + |numeric_policy|::Wrapping) + fifth * (input.values[10] as i32 + |numeric_policy|::Wrapping) + sixth * (input.values[11] as i32 + |numeric_policy|::Wrapping) + seventh * (input.values[12] as i32 + |numeric_policy|::Wrapping) + eighth * (input.values[13] as i32 + |numeric_policy|::Wrapping) + ninth * (input.values[14] as i32 + |numeric_policy|::Wrapping);
         transition !plan.found || cost < plan.total {
@@ -93,7 +93,7 @@ public machine solve_transport(
         seventh: i32 in |numeric_policy|::Wrapping,
         eighth: i32 in |numeric_policy|::Wrapping,
         ninth: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         plan.shipments = [
             first as - |numeric_policy|::Wrapping,

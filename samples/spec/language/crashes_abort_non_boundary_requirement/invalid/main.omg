@@ -7,13 +7,13 @@ machine halt(
 
 trait GuardCheck {
     machine verify(
-        ready: bool
+        ready: bool8
     ) -> u32;
 }
 
 AbortingCheck satisfies GuardCheck {
     machine verify(
-        ready: bool
+        ready: bool8
     ) -> u32
         crashes? Abort {
         transition ready {
@@ -29,7 +29,7 @@ AbortingCheck satisfies GuardCheck {
 }
 
 machine run_check<const Check: GuardCheck>(
-    ready: bool
+    ready: bool8
 ) -> u32
     crashes? Abort {
     Check::verify(ready)

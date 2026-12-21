@@ -13,7 +13,7 @@ public data Field {
     spacing_mantissa: f64;
     spacing_power: i32 in |numeric_policy|::Wrapping;
     cfl: f64;
-    exact: bool;
+    exact: bool8;
     current: [f64; 64];
     powers: [i32 in |numeric_policy|::Wrapping; 64];
     next: [f64; 64];
@@ -42,7 +42,7 @@ public data Field {
 
 public machine finite(
     value: f64
-) -> bool
+) -> bool8
     terminates? {
     value == value && value - value == 0.0
 }
@@ -50,7 +50,7 @@ public machine finite(
 machine integer(
     coefficient: u64 in |numeric_policy|::Wrapping,
     power: i32 in |numeric_policy|::Wrapping
-) -> bool
+) -> bool8
     terminates? {
     transition power >= 0 || coefficient == 0 {
         true -> good(),
@@ -60,7 +60,7 @@ machine integer(
     machine fraction_step(
         coefficient: u64 in |numeric_policy|::Wrapping,
         power: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition coefficient % 10 == 0 {
             true -> integer(coefficient / 10, power + 1),
@@ -69,13 +69,13 @@ machine integer(
     }
 
     machine good(
-    ) -> bool
+    ) -> bool8
         terminates? {
         true
     }
 
     machine bad(
-    ) -> bool
+    ) -> bool8
         terminates? {
         false
     }
@@ -84,7 +84,7 @@ machine integer(
 public machine initialize(
     input: @|input|::Input,
     field: @mutable Field
-) -> bool
+) -> bool8
     terminates? {
     transition input.count >= 9 && input.values[0] == input.values[0] && input.values[1] == input.values[1] && input.values[0] >= 4.0 && input.values[0] <= 64.0
             && input.values[1] >= 0.0 && input.values[1] <= 256.0 && integer(input.coefficients[0], input.powers[0]) && integer(
@@ -98,7 +98,7 @@ public machine initialize(
     machine dimensions(
         input: @|input|::Input,
         field: @mutable Field
-    ) -> bool
+    ) -> bool8
         terminates?
         requires input.values[0] == input.values[0]
             && input.values[1] == input.values[1]
@@ -121,7 +121,7 @@ public machine initialize(
     machine stability(
         input: @|input|::Input,
         field: @mutable Field
-    ) -> bool
+    ) -> bool8
         terminates? {
         let relation: i32 in |numeric_policy|::Wrapping = |courant|::classify(input);
         transition relation <= 0 {
@@ -134,7 +134,7 @@ public machine initialize(
         input: @|input|::Input,
         field: @mutable Field,
         relation: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         let magnitude: f64 = match relation == 0 {
             true -> 1.0,
@@ -169,7 +169,7 @@ public machine initialize(
         input: @|input|::Input,
         field: @mutable Field,
         index: u32 in |numeric_policy|::Saturating
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index < field.count {
             true -> check(input, field, index),
@@ -181,7 +181,7 @@ public machine initialize(
         input: @|input|::Input,
         field: @mutable Field,
         index: u32 in |numeric_policy|::Saturating
-    ) -> bool
+    ) -> bool8
         terminates? {
         let value: f64 = input.values[((index + 5) % 69) as - |numeric_policy|::Saturating];
         transition finite(value) && (!input.negative[((index + 5) % 69) as - |numeric_policy|::Saturating] || input.coefficients[((index + 5) % 69) as - |numeric_policy|::Saturating] == 0) {
@@ -194,7 +194,7 @@ public machine initialize(
         input: @|input|::Input,
         field: @mutable Field,
         index: u32 in |numeric_policy|::Saturating
-    ) -> bool
+    ) -> bool8
         terminates? {
         mutable parts: |scale|::Scale;
         |scale|::normalize(input.mantissas[((index + 5) % 69) as - |numeric_policy|::Saturating], @mutable parts);
@@ -212,7 +212,7 @@ public machine initialize(
         input: @|input|::Input,
         field: @mutable Field,
         index: u32 in |numeric_policy|::Saturating
-    ) -> bool
+    ) -> bool8
         terminates? {
         field.lower_coefficient = input.coefficients[((index + 5) % 69) as - |numeric_policy|::Saturating];
         field.lower_power = input.powers[((index + 5) % 69) as - |numeric_policy|::Saturating];
@@ -231,7 +231,7 @@ public machine initialize(
         input: @|input|::Input,
         field: @mutable Field,
         index: u32 in |numeric_policy|::Saturating
-    ) -> bool
+    ) -> bool8
         terminates? {
         let order: i32 in |numeric_policy|::Wrapping = |courant|::compare_decimal(
             input.coefficients[((index + 5) % 69) as - |numeric_policy|::Saturating],
@@ -249,7 +249,7 @@ public machine initialize(
         input: @|input|::Input,
         field: @mutable Field,
         index: u32 in |numeric_policy|::Saturating
-    ) -> bool
+    ) -> bool8
         terminates? {
         field.lower_coefficient = input.coefficients[((index + 5) % 69) as - |numeric_policy|::Saturating];
         field.lower_power = input.powers[((index + 5) % 69) as - |numeric_policy|::Saturating];
@@ -264,7 +264,7 @@ public machine initialize(
         input: @|input|::Input,
         field: @mutable Field,
         index: u32 in |numeric_policy|::Saturating
-    ) -> bool
+    ) -> bool8
         terminates? {
         let order: i32 in |numeric_policy|::Wrapping = |courant|::compare_decimal(
             input.coefficients[((index + 5) % 69) as - |numeric_policy|::Saturating],
@@ -282,7 +282,7 @@ public machine initialize(
         input: @|input|::Input,
         field: @mutable Field,
         index: u32 in |numeric_policy|::Saturating
-    ) -> bool
+    ) -> bool8
         terminates? {
         field.upper_coefficient = input.coefficients[((index + 5) % 69) as - |numeric_policy|::Saturating];
         field.upper_power = input.powers[((index + 5) % 69) as - |numeric_policy|::Saturating];
@@ -294,13 +294,13 @@ public machine initialize(
     }
 
     machine good(
-    ) -> bool
+    ) -> bool8
         terminates? {
         true
     }
 
     machine bad(
-    ) -> bool
+    ) -> bool8
         terminates? {
         false
     }

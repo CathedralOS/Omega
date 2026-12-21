@@ -2,7 +2,7 @@
 // Expected exit: 0
 machine bounded(
     value: i32
-) -> bool {
+) -> bool8 {
     value <= 60
 }
 

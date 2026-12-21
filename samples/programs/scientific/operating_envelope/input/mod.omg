@@ -6,7 +6,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 public data Packet {
     values: [i32; 26];
     count: i32 in |numeric_policy|::Wrapping;
-    valid: bool;
+    valid: bool8;
 }
 
 public machine parse(
@@ -25,8 +25,8 @@ public machine parse(
         bytes: @[u8; 256],
         cursor: i32 in |numeric_policy|::Wrapping,
         value: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
-        started: bool
+        negative: bool8,
+        started: bool8
     )
         terminates? {
         transition cursor >= 0 && cursor < 256 {
@@ -40,8 +40,8 @@ public machine parse(
         bytes: @[u8; 256],
         cursor: i32 in |numeric_policy|::Wrapping,
         value: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
-        started: bool
+        negative: bool8,
+        started: bool8
     )
         requires cursor >= 0 && cursor < 256
         terminates? {
@@ -59,8 +59,8 @@ public machine parse(
         bytes: @[u8; 256],
         cursor: i32 in |numeric_policy|::Wrapping,
         value: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
-        started: bool
+        negative: bool8,
+        started: bool8
     )
         terminates? {
         transition started || negative {
@@ -74,7 +74,7 @@ public machine parse(
         bytes: @[u8; 256],
         cursor: i32 in |numeric_policy|::Wrapping,
         value: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
+        negative: bool8,
         character: i32
     )
         terminates? {
@@ -89,7 +89,7 @@ public machine parse(
         bytes: @[u8; 256],
         cursor: i32 in |numeric_policy|::Wrapping,
         value: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
+        negative: bool8,
         character: i32
     )
         terminates? {
@@ -105,8 +105,8 @@ public machine parse(
         bytes: @[u8; 256],
         cursor: i32 in |numeric_policy|::Wrapping,
         value: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
-        started: bool
+        negative: bool8,
+        started: bool8
     )
         terminates? {
         transition started {
@@ -119,7 +119,7 @@ public machine parse(
         packet: @mutable Packet,
         bytes: @[u8; 256],
         cursor: i32 in |numeric_policy|::Wrapping,
-        negative: bool
+        negative: bool8
     )
         terminates? {
         transition negative {
@@ -133,10 +133,10 @@ public machine parse(
         bytes: @[u8; 256],
         cursor: i32 in |numeric_policy|::Wrapping,
         value: i32 in |numeric_policy|::Wrapping,
-        negative: bool
+        negative: bool8
     )
         terminates? {
-        let ok: bool = append(packet, value, negative);
+        let ok: bool8 = append(packet, value, negative);
         transition ok {
             true -> scan(packet, bytes, cursor + 1, 0 as + |numeric_policy|::Wrapping, false, false),
             _ -> done()
@@ -146,8 +146,8 @@ public machine parse(
     machine finish(
         packet: @mutable Packet,
         value: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
-        started: bool
+        negative: bool8,
+        started: bool8
     ) {
         transition started {
             true -> final_value(packet, value, negative),
@@ -158,14 +158,14 @@ public machine parse(
     machine final_value(
         packet: @mutable Packet,
         value: i32 in |numeric_policy|::Wrapping,
-        negative: bool
+        negative: bool8
     ) {
         packet.valid = append(packet, value, negative);
     }
 
     machine empty_tail(
         packet: @mutable Packet,
-        negative: bool
+        negative: bool8
     ) {
         packet.valid = !negative;
     }
@@ -177,8 +177,8 @@ public machine parse(
 machine append(
     packet: @mutable Packet,
     value: i32 in |numeric_policy|::Wrapping,
-    negative: bool
-) -> bool {
+    negative: bool8
+) -> bool8 {
     transition packet.count >= 0 && packet.count < 26 {
         true -> write(packet, value, negative),
         _ -> false
@@ -187,8 +187,8 @@ machine append(
     machine write(
         packet: @mutable Packet,
         value: i32 in |numeric_policy|::Wrapping,
-        negative: bool
-    ) -> bool
+        negative: bool8
+    ) -> bool8
         requires packet.count >= 0 && packet.count < 26 {
         transition negative {
             true -> minus(packet, value),
@@ -199,7 +199,7 @@ machine append(
     machine minus(
         packet: @mutable Packet,
         value: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires packet.count >= 0 && packet.count < 26 {
         packet.values[packet.count as - |numeric_policy|::Wrapping] = (0 - value) as - |numeric_policy|::Wrapping;
         packet.count = packet.count + 1;
@@ -209,7 +209,7 @@ machine append(
     machine plus(
         packet: @mutable Packet,
         value: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires packet.count >= 0 && packet.count < 26 {
         packet.values[packet.count as - |numeric_policy|::Wrapping] = value as - |numeric_policy|::Wrapping;
         packet.count = packet.count + 1;

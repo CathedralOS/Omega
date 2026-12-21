@@ -172,7 +172,7 @@ machine selected_round_trip<'buffer, const Selected: BufferedRoundTrip<'buffer>>
 machine observe<'buffer>(
     output: @'buffer mutable [u8],
     expected: Pair
-) -> bool
+) -> bool8
     requires output.length >= 3u64 {
     let capacity: u64 = output.length;
     let answer: |conversion|::Result<Request<'buffer>, Failure<'buffer>> = selected_round_trip::<FirstAgreement<'buffer>>(Request {
@@ -188,11 +188,11 @@ machine observe<'buffer>(
         restored: Request<'buffer>,
         expected: Pair,
         capacity: u64
-    ) -> bool
+    ) -> bool8
         requires |proof|::Identity::<Pair>(restored.value, expected)
         requires restored.output.length >= 3u64 {
-        let bytes: bool = restored.output[0u64] == 165u8 && restored.output[1u64] == expected.first && restored.output[2u64] == expected.last;
-        let same_extent: bool = restored.output.length == capacity;
+        let bytes: bool8 = restored.output[0u64] == 165u8 && restored.output[1u64] == expected.first && restored.output[2u64] == expected.last;
+        let same_extent: bool8 = restored.output.length == capacity;
         restored.output[0u64] = 166u8;
         bytes && same_extent
     }
@@ -223,7 +223,7 @@ RoundTrip<'buffer> satisfies |conversion|::TryFrom<Request<'buffer>, Request<'bu
 machine observe_weak<'buffer>(
     output: @'buffer mutable [u8],
     expected: Pair
-) -> bool
+) -> bool8
     requires output.length >= 3u64 {
     let capacity: u64 = output.length;
     let answer: |conversion|::Result<Request<'buffer>, Failure<'buffer>> = |conversion|::convert::<Request<'buffer>, Request<'buffer>, Failure<'buffer>, RoundTrip<'buffer>>(Request {
@@ -239,7 +239,7 @@ machine observe_weak<'buffer>(
         restored: Request<'buffer>,
         expected: Pair,
         capacity: u64
-    ) -> bool {
+    ) -> bool8 {
         transition restored.output.length >= 3u64 {
             true -> inspect(restored, expected, capacity),
             false -> false
@@ -250,11 +250,11 @@ machine observe_weak<'buffer>(
         restored: Request<'buffer>,
         expected: Pair,
         capacity: u64
-    ) -> bool
+    ) -> bool8
         requires restored.output.length >= 3u64 {
-        let preserved: bool = restored.value.first == expected.first && restored.value.last == expected.last;
-        let bytes: bool = restored.output[0u64] == 165u8 && restored.output[1u64] == expected.first && restored.output[2u64] == expected.last;
-        let same_extent: bool = restored.output.length == capacity;
+        let preserved: bool8 = restored.value.first == expected.first && restored.value.last == expected.last;
+        let bytes: bool8 = restored.output[0u64] == 165u8 && restored.output[1u64] == expected.first && restored.output[2u64] == expected.last;
+        let same_extent: bool8 = restored.output.length == capacity;
         restored.output[0u64] = 167u8;
         preserved && bytes && same_extent
     }
@@ -262,7 +262,7 @@ machine observe_weak<'buffer>(
 
 machine short_output<'buffer>(
     output: @'buffer mutable [u8]
-) -> bool {
+) -> bool8 {
     let answer: |conversion|::Result<Frame<'buffer>, Failure<'buffer>> = |conversion|::convert::<Request<'buffer>, Frame<'buffer>, Failure<'buffer>, Writer<'buffer>>(Request {
         value: Pair { first: 17u8, last: 42u8 },
         output: output
@@ -274,7 +274,7 @@ machine short_output<'buffer>(
 
     machine inspect(
         failure: Failure<'buffer>
-    ) -> bool {
+    ) -> bool8 {
         transition failure.output.length == 2u64 && failure.reason in Reason::Exhausted {
             true -> (failure.output[0u64] == 61u8 && failure.output[1u64] == 62u8),
             false -> false
@@ -284,7 +284,7 @@ machine short_output<'buffer>(
 
 machine malformed<'buffer>(
     output: @'buffer mutable [u8]
-) -> bool {
+) -> bool8 {
     let frame: Frame<'buffer> = Frame { output: output };
     let answer: |conversion|::Result<Pair, Reason> = read_frame(@frame);
     transition answer {
@@ -296,20 +296,20 @@ machine malformed<'buffer>(
 machine main()
     crashes? Trap {
     mutable storage: [u8; 5] = [81u8, 1u8, 2u8, 3u8, 82u8];
-    let ordinary: bool = observe(@mutable storage[1u64..4u64], Pair { first: 17u8, last: 42u8 });
-    let first_bytes: bool = storage[0u64] == 81u8 && storage[1u64] == 166u8 && storage[2u64] == 17u8 && storage[3u64] == 42u8 && storage[4u64] == 82u8;
-    let ordinary_weak: bool = observe_weak(@mutable storage[1u64..4u64], Pair { first: 17u8, last: 42u8 });
-    let weak_bytes: bool = storage[0u64] == 81u8 && storage[1u64] == 167u8 && storage[2u64] == 17u8 && storage[3u64] == 42u8 && storage[4u64] == 82u8;
-    let endpoints: bool = observe(@mutable storage[1u64..4u64], Pair { first: 0u8, last: 255u8 });
-    let edge_bytes: bool = storage[0u64] == 81u8 && storage[1u64] == 166u8 && storage[2u64] == 0u8 && storage[3u64] == 255u8 && storage[4u64] == 82u8;
-    let endpoints_weak: bool = observe_weak(@mutable storage[1u64..4u64], Pair { first: 0u8, last: 255u8 });
-    let weak_edge_bytes: bool = storage[0u64] == 81u8 && storage[1u64] == 167u8 && storage[2u64] == 0u8 && storage[3u64] == 255u8 && storage[4u64] == 82u8;
+    let ordinary: bool8 = observe(@mutable storage[1u64..4u64], Pair { first: 17u8, last: 42u8 });
+    let first_bytes: bool8 = storage[0u64] == 81u8 && storage[1u64] == 166u8 && storage[2u64] == 17u8 && storage[3u64] == 42u8 && storage[4u64] == 82u8;
+    let ordinary_weak: bool8 = observe_weak(@mutable storage[1u64..4u64], Pair { first: 17u8, last: 42u8 });
+    let weak_bytes: bool8 = storage[0u64] == 81u8 && storage[1u64] == 167u8 && storage[2u64] == 17u8 && storage[3u64] == 42u8 && storage[4u64] == 82u8;
+    let endpoints: bool8 = observe(@mutable storage[1u64..4u64], Pair { first: 0u8, last: 255u8 });
+    let edge_bytes: bool8 = storage[0u64] == 81u8 && storage[1u64] == 166u8 && storage[2u64] == 0u8 && storage[3u64] == 255u8 && storage[4u64] == 82u8;
+    let endpoints_weak: bool8 = observe_weak(@mutable storage[1u64..4u64], Pair { first: 0u8, last: 255u8 });
+    let weak_edge_bytes: bool8 = storage[0u64] == 81u8 && storage[1u64] == 167u8 && storage[2u64] == 0u8 && storage[3u64] == 255u8 && storage[4u64] == 82u8;
     mutable short: [u8; 4] = [91u8, 61u8, 62u8, 92u8];
-    let exhausted: bool = short_output(@mutable short[1u64..3u64]);
-    let short_unchanged: bool = short[0u64] == 91u8 && short[1u64] == 61u8 && short[2u64] == 62u8 && short[3u64] == 92u8;
+    let exhausted: bool8 = short_output(@mutable short[1u64..3u64]);
+    let short_unchanged: bool8 = short[0u64] == 91u8 && short[1u64] == 61u8 && short[2u64] == 62u8 && short[3u64] == 92u8;
     mutable invalid: [u8; 5] = [71u8, 0u8, 17u8, 42u8, 72u8];
-    let rejected: bool = malformed(@mutable invalid[1u64..4u64]);
-    let invalid_unchanged: bool = invalid[0u64] == 71u8 && invalid[1u64] == 0u8 && invalid[2u64] == 17u8 && invalid[3u64] == 42u8 && invalid[4u64] == 72u8;
+    let rejected: bool8 = malformed(@mutable invalid[1u64..4u64]);
+    let invalid_unchanged: bool8 = invalid[0u64] == 71u8 && invalid[1u64] == 0u8 && invalid[2u64] == 17u8 && invalid[3u64] == 42u8 && invalid[4u64] == 72u8;
     transition ordinary && first_bytes && ordinary_weak && weak_bytes && endpoints && edge_bytes && endpoints_weak && weak_edge_bytes && exhausted
             && short_unchanged && rejected && invalid_unchanged {
         true -> done(),

@@ -28,7 +28,7 @@ public data Problem {
 // jitter, deduplication, clipping of variance, or known-mean substitution.
 public machine solve(
     problem: @mutable Problem
-) -> bool {
+) -> bool8 {
     training(problem, 0);
     transition {
         _ -> queries(problem, 0)
@@ -37,7 +37,7 @@ public machine solve(
     machine queries(
         problem: @mutable Problem,
         query: u64
-    ) -> bool
+    ) -> bool8
         terminates by query -> |nat|::Nat::IncreasingTo(8) {
         transition query < problem.queries && query < 8 && problem.count >= 2 && problem.count <= 8 {
             true -> prepare(problem, query),
@@ -48,7 +48,7 @@ public machine solve(
     machine prepare(
         problem: @mutable Problem,
         query: u64
-    ) -> bool
+    ) -> bool8
         requires query < 8, problem.count <= 8
         terminates by query -> |nat|::Nat::IncreasingTo(8) {
         cross_covariance(problem, query, 0);
@@ -62,7 +62,7 @@ public machine solve(
     machine finish(
         problem: @mutable Problem,
         query: u64
-    ) -> bool
+    ) -> bool8
         requires query < 8
         terminates by query -> |nat|::Nat::IncreasingTo(8) {
         measure(problem, query, 0, 0.0, 0.0, 0.0);
@@ -72,12 +72,12 @@ public machine solve(
     }
 
     machine good(
-    ) -> bool {
+    ) -> bool8 {
         true
     }
 
     machine bad(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }
@@ -431,7 +431,7 @@ machine assemble_columns(
 machine eliminate(
     problem: @mutable Problem,
     pivot: u64
-) -> bool
+) -> bool8
     terminates by pivot -> |nat|::Nat::IncreasingTo(9) {
     transition pivot <= problem.count && pivot < 9 {
         true -> choose(problem, pivot),
@@ -441,7 +441,7 @@ machine eliminate(
     machine choose(
         problem: @mutable Problem,
         pivot: u64
-    ) -> bool
+    ) -> bool8
         requires pivot < 9
         terminates by pivot -> |nat|::Nat::IncreasingTo(9) {
         let best: u64 = best_row(problem, pivot, pivot, pivot);
@@ -454,7 +454,7 @@ machine eliminate(
         problem: @mutable Problem,
         pivot: u64,
         best: u64
-    ) -> bool
+    ) -> bool8
         requires pivot < 9, best < 9
         terminates by pivot -> |nat|::Nat::IncreasingTo(9) {
         transition magnitude(problem.matrix[best * 10 + pivot]) > 0.000000000001 {
@@ -467,7 +467,7 @@ machine eliminate(
         problem: @mutable Problem,
         pivot: u64,
         best: u64
-    ) -> bool
+    ) -> bool8
         requires pivot < 9, best < 9
         terminates by pivot -> |nat|::Nat::IncreasingTo(9) {
         swap(problem, pivot, best, 0);
@@ -480,12 +480,12 @@ machine eliminate(
     }
 
     machine good(
-    ) -> bool {
+    ) -> bool8 {
         true
     }
 
     machine bad(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }

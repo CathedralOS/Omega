@@ -23,7 +23,7 @@ machine main(
     main.reader.remaining = 4096 as + |numeric_policy|::Wrapping;
     main.reader.exhausted = false;
     mutable observations: |model|::Observations;
-    let valid: bool = blocks? |input|::read_input(@mutable main.reader, @mutable observations);
+    let valid: bool8 = blocks? |input|::read_input(@mutable main.reader, @mutable observations);
     transition valid {
         true -> fit(main, @mutable observations),
         _ -> invalid(main)

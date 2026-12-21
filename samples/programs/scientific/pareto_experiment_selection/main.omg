@@ -71,7 +71,7 @@ machine main(
         let days: |numbers|::Parsed = blocks? |numbers|::read_number();
         let gain: |numbers|::Parsed = blocks? |numbers|::read_number();
         let risk: |numbers|::Parsed = blocks? |numbers|::read_number();
-        let repeated: bool = |selection|::duplicate(application, identifier.value, index);
+        let repeated: bool8 = |selection|::duplicate(application, identifier.value, index);
         transition identifier.valid && provenance.valid && cost.valid && days.valid && gain.valid && risk.valid && identifier.value > 0 && provenance.value > 0
                 && days.value > 0 && risk.value <= 100 && !repeated {
             true -> blocks? store(application, index, identifier.value, provenance.value, cost.value, days.value, gain.value, risk.value),
@@ -113,7 +113,7 @@ machine main(
         crashes? Trap
         terminates?
         blocks? {
-        let clean: bool = blocks? |numbers|::only_whitespace();
+        let clean: bool8 = blocks? |numbers|::only_whitespace();
         transition clean {
             true -> accepted(application),
             false -> invalid(application)

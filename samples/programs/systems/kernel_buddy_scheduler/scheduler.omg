@@ -30,8 +30,8 @@ machine charge(
 public machine dispatch(
     sender: @mutable Task,
     receiver: @mutable Task,
-    sending: bool
-) -> bool
+    sending: bool8
+) -> bool8
     crashes? Trap {
     transition sending && sender.vruntime <= receiver.vruntime {
         true -> produce(sender),
@@ -40,7 +40,7 @@ public machine dispatch(
 
     machine produce(
         task: @mutable Task
-    ) -> bool
+    ) -> bool8
         crashes? Trap {
         charge(task);
         true
@@ -48,7 +48,7 @@ public machine dispatch(
 
     machine consume(
         task: @mutable Task
-    ) -> bool
+    ) -> bool8
         crashes? Trap {
         charge(task);
         false

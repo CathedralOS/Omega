@@ -22,7 +22,7 @@ public machine feasible(
     problem: @Problem,
     x: i32 in |numeric_policy|::Wrapping,
     y: i32 in |numeric_policy|::Wrapping
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> observation(problem, x, y, 0)
@@ -33,7 +33,7 @@ public machine feasible(
         x: i32 in |numeric_policy|::Wrapping,
         y: i32 in |numeric_policy|::Wrapping,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index < 3 {
             true -> inspect(problem, x, y, index),
@@ -46,7 +46,7 @@ public machine feasible(
         x: i32 in |numeric_policy|::Wrapping,
         y: i32 in |numeric_policy|::Wrapping,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index < 3
         terminates? {
         let offset: u64 = 5 + index * 4;
@@ -62,6 +62,6 @@ public machine feasible(
 
 public machine degenerate(
     problem: @Problem
-) -> bool {
+) -> bool8 {
     problem.values[5] == problem.values[9] && problem.values[9] == problem.values[13] && problem.values[6] == problem.values[10] && problem.values[10] == problem.values[14]
 }

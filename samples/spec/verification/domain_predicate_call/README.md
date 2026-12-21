@@ -4,9 +4,9 @@ A call inside a domain predicate is the declaration's body under the subject.
 The predicate records that result, and the caller reads the record.
 
 The requirement is declaration-owned
-call formation in domain and default predicates. `domain bool::Held requires
+call formation in domain and default predicates. `domain bool8::Held requires
 premise(self)` selects `premise`, whose body returns `kept`. Qualifying
-`bool in Held` records that result. `hold(direct)` requires `direct == true`
+`bool8 in Held` records that result. `hold(direct)` requires `direct == true`
 and returns `direct`, so a value other than true takes `bad()` (`crash Trap`).
 
 A data default-domain predicate uses the same declaration-owned call at
@@ -34,7 +34,7 @@ subject arrives. They do not re-establish `Held` after the qualification.
 Each place adds the domain with `as +Held` and passes the value to `hold`'s
 plain parameter with `as -Held`, as [named domain casts](../../../../../wiki/spec/language/domains.md#domain-casts)
 require. The lowered-form checker reads `premise(self)` as `premise`'s body at
-the cast operand (`read/clause_calls.rs`). Reject fragments are `bool::Held`
+the cast operand (`read/clause_calls.rs`). Reject fragments are `bool8::Held`
 and `cannot prove the value of this cast is in the domain it adds`.
 
 On Linux x86_64, after projecting the selected body into the scalar domain
@@ -43,11 +43,11 @@ the native/Psi comparison. All nine twins reject. Windows, macOS, and QEMU were 
 
 - **Establishment:** `premise(self)` is the domain obligation. The body supplies
   the result; the annotation does not establish itself.
-- **Identity:** the subject is one `bool` per place. The call's formal is that
+- **Identity:** the subject is one `bool8` per place. The call's formal is that
   subject.
 - **Composition:** `hold` reads the qualified value. No post-hoc guard replaces
   the domain call.
-- **Soundness:** a body of `false` leaves `true` outside `bool::Held`.
+- **Soundness:** a body of `false` leaves `true` outside `bool8::Held`.
 - **Psi 06–08 through Omega 07–09:** the nine positives agree on this host.
   The other hosted targets are bound and not executed here.
 

@@ -96,7 +96,7 @@ public machine report(
         number(id);
         |console|::Console::write(" group ");
         number(sample_data.records[index as - |numeric_policy|::Saturating].group);
-        let included: bool = audit.assignments[index as - |numeric_policy|::Saturating] == 1;
+        let included: bool8 = audit.assignments[index as - |numeric_policy|::Saturating] == 1;
         transition included {
             true -> test(sample_data, result, audit, id),
             _ -> train(sample_data, result, audit, id)

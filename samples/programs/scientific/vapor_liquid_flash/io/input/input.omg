@@ -17,7 +17,7 @@ public data Feed {
 // No floating parser can manufacture NaN/Inf; exponent and sign tokens refuse.
 public machine parse(
     raw: @mutable Raw
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardInput
     invokes |console|::Console
     blocks?
@@ -31,12 +31,12 @@ public machine parse(
         raw: @mutable Raw,
         value: f64,
         scale: f64,
-        active: bool,
-        dot: bool,
-        digits: bool,
+        active: bool8,
+        dot: bool8,
+        digits: bool8,
         length: u32,
         bytes: u32
-    ) -> bool
+    ) -> bool8
         terminates?
         blocks? {
         transition bytes < 1024 {
@@ -49,12 +49,12 @@ public machine parse(
         raw: @mutable Raw,
         value: f64,
         scale: f64,
-        active: bool,
-        dot: bool,
-        digits: bool,
+        active: bool8,
+        dot: bool8,
+        digits: bool8,
         length: u32,
         bytes: u32
-    ) -> bool
+    ) -> bool8
         requires bytes < 1024
         blocks?
         terminates? {
@@ -70,13 +70,13 @@ public machine parse(
         raw: @mutable Raw,
         value: f64,
         scale: f64,
-        active: bool,
-        dot: bool,
-        digits: bool,
+        active: bool8,
+        dot: bool8,
+        digits: bool8,
         length: u32,
         bytes: u32,
         character: i32
-    ) -> bool
+    ) -> bool8
         requires bytes < 1024
         terminates?
         blocks? {
@@ -90,11 +90,11 @@ public machine parse(
         raw: @mutable Raw,
         value: f64,
         scale: f64,
-        dot: bool,
+        dot: bool8,
         length: u32,
         bytes: u32,
         character: i32
-    ) -> bool
+    ) -> bool8
         requires length < 32 && bytes < 1024
         terminates?
         blocks? {
@@ -112,7 +112,7 @@ public machine parse(
         digit: f64,
         length: u32,
         bytes: u32
-    ) -> bool
+    ) -> bool8
         requires length < 32 && bytes < 1024
         terminates?
         blocks? {
@@ -127,7 +127,7 @@ public machine parse(
         digit: f64,
         length: u32,
         bytes: u32
-    ) -> bool
+    ) -> bool8
         requires length < 32 && bytes < 1024
         terminates?
         blocks? {
@@ -142,13 +142,13 @@ public machine parse(
         raw: @mutable Raw,
         value: f64,
         scale: f64,
-        active: bool,
-        dot: bool,
-        digits: bool,
+        active: bool8,
+        dot: bool8,
+        digits: bool8,
         length: u32,
         bytes: u32,
         character: i32
-    ) -> bool
+    ) -> bool8
         requires bytes < 1024
         terminates?
         blocks? {
@@ -161,11 +161,11 @@ public machine parse(
     machine delimiter(
         raw: @mutable Raw,
         value: f64,
-        active: bool,
-        digits: bool,
+        active: bool8,
+        digits: bool8,
         bytes: u32,
         character: i32
-    ) -> bool
+    ) -> bool8
         requires bytes < 1024
         terminates?
         blocks? {
@@ -178,10 +178,10 @@ public machine parse(
     machine separate(
         raw: @mutable Raw,
         value: f64,
-        active: bool,
-        digits: bool,
+        active: bool8,
+        digits: bool8,
         bytes: u32
-    ) -> bool
+    ) -> bool8
         requires bytes < 1024
         terminates?
         blocks? {
@@ -194,9 +194,9 @@ public machine parse(
     machine capacity(
         raw: @mutable Raw,
         value: f64,
-        digits: bool,
+        digits: bool8,
         bytes: u32
-    ) -> bool
+    ) -> bool8
         requires bytes < 1024
         terminates?
         blocks? {
@@ -210,7 +210,7 @@ public machine parse(
         raw: @mutable Raw,
         value: f64,
         bytes: u32
-    ) -> bool
+    ) -> bool8
         requires raw.count < 17 && bytes < 1024
         terminates?
         blocks? {
@@ -224,9 +224,9 @@ public machine parse(
     machine finish(
         raw: @mutable Raw,
         value: f64,
-        active: bool,
-        digits: bool
-    ) -> bool
+        active: bool8,
+        digits: bool8
+    ) -> bool8
         terminates? {
         transition !active {
             true -> good(),
@@ -237,8 +237,8 @@ public machine parse(
     machine final_capacity(
         raw: @mutable Raw,
         value: f64,
-        digits: bool
-    ) -> bool
+        digits: bool8
+    ) -> bool8
         terminates? {
         transition raw.count < 17 && digits {
             true -> final_store(raw, value),
@@ -249,7 +249,7 @@ public machine parse(
     machine final_store(
         raw: @mutable Raw,
         value: f64
-    ) -> bool
+    ) -> bool8
         requires raw.count < 17
         terminates? {
         raw.values[raw.count] = value;
@@ -260,13 +260,13 @@ public machine parse(
     }
 
     machine good(
-    ) -> bool
+    ) -> bool8
         terminates? {
         true
     }
 
     machine bad(
-    ) -> bool
+    ) -> bool8
         terminates? {
         false
     }
@@ -275,7 +275,7 @@ public machine parse(
 public machine validate(
     raw: @Raw,
     feed: @mutable Feed
-) -> bool
+) -> bool8
     terminates?
     blocks? {
     transition raw.count >= 5 && raw.values[0] >= 2.0 && raw.values[0] <= 8.0 {
@@ -286,7 +286,7 @@ public machine validate(
     machine count(
         raw: @Raw,
         feed: @mutable Feed
-    ) -> bool
+    ) -> bool8
         terminates?
         blocks? {
         let converted: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(raw.values[0]);
@@ -299,7 +299,7 @@ public machine validate(
         raw: @Raw,
         feed: @mutable Feed,
         count: i32
-    ) -> bool
+    ) -> bool8
         terminates?
         blocks? {
         transition count >= 2 && count <= 8 && raw.values[0] == (count as f64) {
@@ -312,7 +312,7 @@ public machine validate(
         raw: @Raw,
         feed: @mutable Feed,
         count: u32
-    ) -> bool
+    ) -> bool8
         terminates?
         blocks? {
         feed.count = count;
@@ -327,7 +327,7 @@ public machine validate(
         feed: @mutable Feed,
         position: u32,
         total: f64
-    ) -> bool
+    ) -> bool8
         terminates?
         blocks? {
         transition position < feed.count && position < 8 {
@@ -341,7 +341,7 @@ public machine validate(
         feed: @mutable Feed,
         position: u32,
         total: f64
-    ) -> bool
+    ) -> bool8
         requires position < 8
         terminates?
         blocks? {
@@ -360,7 +360,7 @@ public machine validate(
         total: f64,
         fraction: f64,
         ratio: f64
-    ) -> bool
+    ) -> bool8
         requires position < 8
         terminates?
         blocks? {
@@ -373,13 +373,13 @@ public machine validate(
 
     machine sum(
         total: f64
-    ) -> bool
+    ) -> bool8
         terminates? {
         total >= 0.999999999999 && total <= 1.000000000001
     }
 
     machine bad(
-    ) -> bool
+    ) -> bool8
         terminates? {
         false
     }

@@ -67,7 +67,7 @@ machine depth(
 public machine construct(
     tree: @mutable Tree,
     book: @mutable Book
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> merge(tree, book, 4)
@@ -77,7 +77,7 @@ public machine construct(
         tree: @mutable Tree,
         book: @mutable Book,
         parent: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         let first: u64 = minimum(tree, 7, 0, 7, 69);
         let second: u64 = minimum(tree, first, 0, 7, 69);
@@ -93,7 +93,7 @@ public machine construct(
         parent: u64,
         first: u64,
         second: u64
-    ) -> bool
+    ) -> bool8
         requires first < 7 && second < 7 && parent < 7
         terminates? {
         let left: u64 = tree.weights[first];
@@ -113,7 +113,7 @@ public machine construct(
         book: @mutable Book,
         parent: u64,
         weight: u64
-    ) -> bool
+    ) -> bool8
         requires parent < 7
         terminates? {
         tree.weights[parent] = weight;
@@ -126,7 +126,7 @@ public machine construct(
     machine measure(
         tree: @mutable Tree,
         book: @mutable Book
-    ) -> bool
+    ) -> bool8
         terminates? {
         book.lengths[0] = depth(tree, 0, 0);
         book.lengths[1] = depth(tree, 1, 0);
@@ -142,7 +142,7 @@ public machine construct(
 // A complete tree exhausts exactly eight slots at width three.
 public machine canonical(
     book: @mutable Book
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> assign(book, 1, 0, 0)
@@ -153,7 +153,7 @@ public machine canonical(
         width: u64,
         symbol: u64,
         code: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition symbol < 4 && code <= 8 {
             true -> visit(book, width, symbol, code),
@@ -166,7 +166,7 @@ public machine canonical(
         width: u64,
         symbol: u64,
         code: u64
-    ) -> bool
+    ) -> bool8
         requires symbol < 4 && code <= 8
         terminates? {
         transition book.lengths[symbol] == width {
@@ -180,7 +180,7 @@ public machine canonical(
         width: u64,
         symbol: u64,
         code: u64
-    ) -> bool
+    ) -> bool8
         requires symbol < 4 && code <= 8
         terminates? {
         book.codes[symbol] = code;
@@ -193,7 +193,7 @@ public machine canonical(
         book: @mutable Book,
         width: u64,
         code: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition width < 3 && code < 8 {
             true -> assign(book, width + 1, 0, code << 1),
@@ -205,7 +205,7 @@ public machine canonical(
         width: u64,
         book: @mutable Book,
         code: u64
-    ) -> bool {
+    ) -> bool8 {
         transition {
             _ -> width == 3 && code == 8 && book.lengths[0] > 0 && book.lengths[1] > 0 && book.lengths[2] > 0 && book.lengths[3] > 0
         }

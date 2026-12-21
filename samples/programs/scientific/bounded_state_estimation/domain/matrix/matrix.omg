@@ -63,7 +63,7 @@ public machine apply(
 
 public machine covariance_valid(
     value: Matrix
-) -> bool {
+) -> bool8 {
     let difference: f64 = value.b - value.c;
     let determinant: f64 = value.a * value.d - value.b * value.c;
     transition {

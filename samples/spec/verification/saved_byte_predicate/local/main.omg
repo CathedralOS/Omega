@@ -15,7 +15,7 @@ machine probe(
     mutable bytes: [u8; 1] = [65u8];
     mutable other: [u8; 1] = [65u8];
     let view: @mutable [u8] = @mutable bytes[0..1];
-    let saved: bool = |byte_observation|::ascii_only(view);
+    let saved: bool8 = |byte_observation|::ascii_only(view);
     other[0] = 255u8;
     transition saved {
         true -> inspect(view),

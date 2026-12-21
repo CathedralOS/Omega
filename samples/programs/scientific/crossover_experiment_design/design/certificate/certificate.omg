@@ -6,7 +6,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 public machine certify(
     request: @|model|::Request,
     allocation: @mutable |model|::Allocation
-) -> bool
+) -> bool8
     terminates? {
     allocation.periods = [
         0 as + |numeric_policy|::Wrapping,
@@ -38,7 +38,7 @@ public machine certify(
         request: @|model|::Request,
         allocation: @mutable |model|::Allocation,
         subject: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition subject >= 0 && subject < 6 && subject < request.subjects {
             true -> scan_period(request, allocation, subject, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping),
@@ -52,7 +52,7 @@ public machine certify(
         subject: i32 in |numeric_policy|::Wrapping,
         period: i32 in |numeric_policy|::Wrapping,
         seen: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition period >= 0 && period < 3 && period < request.treatments {
             true -> guard_index(request, allocation, subject, period, seen, subject * 3 + period),
@@ -67,7 +67,7 @@ public machine certify(
         period: i32 in |numeric_policy|::Wrapping,
         seen: i32 in |numeric_policy|::Wrapping,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index >= 0 && index < 18 {
             true -> read_value(request, allocation, subject, period, seen, index),
@@ -82,7 +82,7 @@ public machine certify(
         period: i32 in |numeric_policy|::Wrapping,
         seen: i32 in |numeric_policy|::Wrapping,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 18
         terminates? {
         let observed: i32 in |numeric_policy|::Wrapping = allocation.cells[index as - |numeric_policy|::Wrapping];
@@ -99,7 +99,7 @@ public machine certify(
         seen: i32 in |numeric_policy|::Wrapping,
         index: i32 in |numeric_policy|::Wrapping,
         value: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition value >= 0 && value < request.treatments && value < 3 {
             true -> unique(request, allocation, subject, period, seen, index, value, treatment_bit(value)),
@@ -116,7 +116,7 @@ public machine certify(
         index: i32 in |numeric_policy|::Wrapping,
         value: i32 in |numeric_policy|::Wrapping,
         bit: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition (seen & bit) == 0 {
             true -> count_index(request, allocation, subject, period, seen | bit, index, value, period * 3 + value),
@@ -133,7 +133,7 @@ public machine certify(
         index: i32 in |numeric_policy|::Wrapping,
         value: i32 in |numeric_policy|::Wrapping,
         count_index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition count_index >= 0 && count_index < 9 {
             true -> count(request, allocation, subject, period, seen, index, value, count_index),
@@ -150,7 +150,7 @@ public machine certify(
         index: i32 in |numeric_policy|::Wrapping,
         value: i32 in |numeric_policy|::Wrapping,
         count_index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires count_index >= 0 && count_index < 9
         terminates? {
         allocation.periods[count_index as - |numeric_policy|::Wrapping] = allocation.periods[count_index as - |numeric_policy|::Wrapping] + 1;
@@ -168,7 +168,7 @@ public machine certify(
         seen: i32 in |numeric_policy|::Wrapping,
         value: i32 in |numeric_policy|::Wrapping,
         previous_index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition previous_index >= 0 && previous_index < 18 {
             true -> read_previous(request, allocation, subject, period, seen, value, previous_index),
@@ -184,7 +184,7 @@ public machine certify(
         seen: i32 in |numeric_policy|::Wrapping,
         value: i32 in |numeric_policy|::Wrapping,
         previous_index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires previous_index >= 0 && previous_index < 18
         terminates? {
         let previous: i32 in |numeric_policy|::Wrapping = allocation.cells[previous_index as - |numeric_policy|::Wrapping];
@@ -201,7 +201,7 @@ public machine certify(
         seen: i32 in |numeric_policy|::Wrapping,
         value: i32 in |numeric_policy|::Wrapping,
         previous: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         let code: i32 in |numeric_policy|::Wrapping = |model|::edge_code(previous, value);
         transition request.forbidden == 0 || code != request.forbidden {
@@ -217,7 +217,7 @@ public machine certify(
         period: i32 in |numeric_policy|::Wrapping,
         seen: i32 in |numeric_policy|::Wrapping,
         edge: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition edge >= 0 && edge < 9 {
             true -> edge_count(request, allocation, subject, period, seen, edge),
@@ -232,7 +232,7 @@ public machine certify(
         period: i32 in |numeric_policy|::Wrapping,
         seen: i32 in |numeric_policy|::Wrapping,
         edge: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires edge >= 0 && edge < 9
         terminates? {
         allocation.carryover[edge as - |numeric_policy|::Wrapping] = allocation.carryover[edge as - |numeric_policy|::Wrapping] + 1;
@@ -246,7 +246,7 @@ public machine certify(
         request: @|model|::Request,
         allocation: @mutable |model|::Allocation,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index >= 0 && index < 9 {
             true -> balanced(request, allocation, index),
@@ -258,7 +258,7 @@ public machine certify(
         request: @|model|::Request,
         allocation: @mutable |model|::Allocation,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 9
         terminates? {
         transition index / 3 >= request.treatments || index % 3 >= request.treatments || allocation.periods[index as - |numeric_policy|::Wrapping] * request.treatments == request.subjects {

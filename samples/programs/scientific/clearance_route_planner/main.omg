@@ -106,7 +106,7 @@ machine main(
         terminates? {
         mutable planner: |graph|::Planner;
         |graph|::build(@mutable planner, @scene, radius);
-        let found: bool = |graph|::solve(@mutable planner);
+        let found: bool8 = |graph|::solve(@mutable planner);
         transition found {
             true -> certify(main, scene, radius, planner),
             false -> infeasible(main, scene, radius, planner)
@@ -120,7 +120,7 @@ machine main(
         planner: |graph|::Planner
     )
         terminates? {
-        let valid: bool = |validation|::route(@scene, @planner, radius);
+        let valid: bool8 = |validation|::route(@scene, @planner, radius);
         transition valid {
             true -> report(main, scene, planner),
             false -> failure(main)
@@ -236,7 +236,7 @@ machine main(
         planner: |graph|::Planner
     )
         terminates? {
-        let valid: bool = |validation|::cut(@scene, @planner, radius);
+        let valid: bool8 = |validation|::cut(@scene, @planner, radius);
         transition valid {
             true -> witness(main, planner),
             false -> failure(main)

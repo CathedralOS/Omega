@@ -27,7 +27,7 @@ public machine correct(
     gross_b: f64,
     tare: f64,
     scale: f64,
-    shared: bool
+    shared: bool8
 ) {
     result.mass_a = (gross_a - tare) * scale;
     result.mass_b = (gross_b - tare) * scale;
@@ -41,7 +41,7 @@ public machine correct(
     machine check_total(
         result: @mutable Mixture,
         scale: f64,
-        shared: bool
+        shared: bool8
     ) {
         result.status = 4;
         transition result.total >= 0.01 {
@@ -53,7 +53,7 @@ public machine correct(
     machine propagate(
         result: @mutable Mixture,
         scale: f64,
-        shared: bool
+        shared: bool8
     ) {
         // Declared standard uncertainties: gross 0.1 and tare 0.2 input units.
         // For f=A/(A+B), derivatives are B/T^2 and -A/T^2.

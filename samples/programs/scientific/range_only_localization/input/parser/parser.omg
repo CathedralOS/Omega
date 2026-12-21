@@ -7,7 +7,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 public machine parse(
     bytes: @[u8],
     problem: @mutable |model|::Problem
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> scan(bytes, problem, 0, 0, 0 as + |numeric_policy|::Wrapping, false, false, false)
@@ -19,10 +19,10 @@ public machine parse(
         cursor: u64,
         field: u64,
         magnitude: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
-        started: bool,
-        digit_seen: bool
-    ) -> bool
+        negative: bool8,
+        started: bool8,
+        digit_seen: bool8
+    ) -> bool8
         terminates? {
         transition cursor < bytes.length {
             true -> byte(bytes, problem, cursor, field, magnitude, negative, started, digit_seen),
@@ -36,10 +36,10 @@ public machine parse(
         cursor: u64,
         field: u64,
         magnitude: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
-        started: bool,
-        digit_seen: bool
-    ) -> bool
+        negative: bool8,
+        started: bool8,
+        digit_seen: bool8
+    ) -> bool8
         requires cursor < bytes.length
         terminates? {
         let value: u8 = bytes[cursor];
@@ -57,9 +57,9 @@ public machine parse(
         cursor: u64,
         field: u64,
         magnitude: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
+        negative: bool8,
         value: u8
-    ) -> bool
+    ) -> bool8
         requires cursor < bytes.length
         terminates? {
         let next: i32 in |numeric_policy|::Wrapping = magnitude * 10 + (value as i32 + |numeric_policy|::Wrapping) - 48;
@@ -75,10 +75,10 @@ public machine parse(
         cursor: u64,
         field: u64,
         magnitude: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
-        started: bool,
-        digit_seen: bool
-    ) -> bool
+        negative: bool8,
+        started: bool8,
+        digit_seen: bool8
+    ) -> bool8
         requires cursor < bytes.length
         terminates? {
         transition {
@@ -94,8 +94,8 @@ public machine parse(
         cursor: u64,
         field: u64,
         magnitude: i32 in |numeric_policy|::Wrapping,
-        negative: bool
-    ) -> bool
+        negative: bool8
+    ) -> bool8
         requires cursor < bytes.length && field < 17
         terminates? {
         transition negative {
@@ -110,7 +110,7 @@ public machine parse(
         cursor: u64,
         field: u64,
         value: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires cursor < bytes.length && field < 17
         terminates? {
         problem.values[field] = value;
@@ -123,10 +123,10 @@ public machine parse(
         problem: @mutable |model|::Problem,
         field: u64,
         magnitude: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
-        started: bool,
-        digit_seen: bool
-    ) -> bool {
+        negative: bool8,
+        started: bool8,
+        digit_seen: bool8
+    ) -> bool8 {
         transition {
             !started -> (field == 17),
             digit_seen && field == 16 -> last(problem, magnitude, negative),
@@ -137,8 +137,8 @@ public machine parse(
     machine last(
         problem: @mutable |model|::Problem,
         magnitude: i32 in |numeric_policy|::Wrapping,
-        negative: bool
-    ) -> bool {
+        negative: bool8
+    ) -> bool8 {
         transition negative {
             true -> final_value(problem, -magnitude),
             false -> final_value(problem, magnitude)
@@ -148,7 +148,7 @@ public machine parse(
     machine final_value(
         problem: @mutable |model|::Problem,
         value: i32 in |numeric_policy|::Wrapping
-    ) -> bool {
+    ) -> bool8 {
         problem.values[16] = value;
         true
     }
@@ -156,7 +156,7 @@ public machine parse(
 
 public machine valid(
     problem: @|model|::Problem
-) -> bool
+) -> bool8
     terminates? {
     transition problem.values[0] <= problem.values[1] && problem.values[2] <= problem.values[3] && problem.values[4] == 3 {
         true -> ranges(problem, 0),
@@ -166,7 +166,7 @@ public machine valid(
     machine ranges(
         problem: @|model|::Problem,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index < 3 {
             true -> range(problem, index),
@@ -177,7 +177,7 @@ public machine valid(
     machine range(
         problem: @|model|::Problem,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index < 3
         terminates? {
         let offset: u64 = 5 + index * 4;

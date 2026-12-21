@@ -43,7 +43,7 @@ machine main(
         terminates? {
         mutable problem: |model|::Problem;
         |fixtures|::load_case(@mutable problem, selector);
-        let valid: bool = |model|::valid_problem(@problem);
+        let valid: bool8 = |model|::valid_problem(@problem);
         transition valid {
             true -> solve(main, @problem),
             _ -> bad_problem(main)

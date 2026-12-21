@@ -18,18 +18,18 @@ public boundary trait Memory {
 
 machine apply(
     cell: @mutable Cell
-) -> bool {
-    let filled: bool = cell.value == 2676586395008836901;
+) -> bool8 {
+    let filled: bool8 = cell.value == 2676586395008836901;
     cell.value = 41;
-    let observed: bool = cell.value == 41;
+    let observed: bool8 = cell.value == 41;
     cell.value = 73;
     filled && observed
 }
 
 machine journey(
     cell: @mutable Cell,
-    first: bool
-) -> bool
+    first: bool8
+) -> bool8
     reaches Memory {
     let selected: @mutable Cell = Memory::fill(cell, 37, 8);
     apply(selected)
@@ -40,9 +40,9 @@ machine main()
     crashes? Trap {
     mutable left: Cell = Cell { value: 37, before: 11, after: 17 };
     mutable right: Cell = Cell { value: 37, before: 23, after: 29 };
-    let first: bool = journey(@mutable left, true);
-    let first_correct: bool = first && left.value == 73 && right.value == 37 && left.before == 11 && left.after == 17 && right.before == 23 && right.after == 29;
-    let second: bool = journey(@mutable right, false);
+    let first: bool8 = journey(@mutable left, true);
+    let first_correct: bool8 = first && left.value == 73 && right.value == 37 && left.before == 11 && left.after == 17 && right.before == 23 && right.after == 29;
+    let second: bool8 = journey(@mutable right, false);
     transition first_correct && second && left.value == 73 && right.value == 73 && left.before == 11 && left.after == 17 && right.before == 23
             && right.after == 29 {
         true -> done(),

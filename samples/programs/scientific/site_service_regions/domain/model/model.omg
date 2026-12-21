@@ -13,8 +13,8 @@ public data Partition {
     site_count: u64;
     cells: [Polygon; 8];
     areas: [f64; 8];
-    adjacency: [bool; 64];
-    valid: bool;
-    nearest: bool;
+    adjacency: [bool8; 64];
+    valid: bool8;
+    nearest: bool8;
     total: f64;
 }

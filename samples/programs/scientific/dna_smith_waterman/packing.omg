@@ -33,7 +33,7 @@ machine letter(
 public machine encode(
     sequence: @[u8],
     packed: @mutable Packed
-) -> bool
+) -> bool8
     terminates? {
     packed.bits = 0u64 as + |numeric_policy|::Wrapping;
     packed.length = 0;
@@ -46,7 +46,7 @@ public machine encode(
         sequence: @[u8],
         packed: @mutable Packed,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index < sequence.length {
             true -> append(sequence, packed, index, code(sequence[index])),
@@ -59,7 +59,7 @@ public machine encode(
         packed: @mutable Packed,
         index: u64,
         pair: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index < sequence.length {
         packed.bits = (packed.bits << 2) | (pair as + |numeric_policy|::Wrapping);
@@ -72,7 +72,7 @@ public machine encode(
     machine finish(
         sequence: @[u8],
         packed: @mutable Packed
-    ) -> bool {
+    ) -> bool8 {
         packed.length = sequence.length;
         true
     }
@@ -81,7 +81,7 @@ public machine encode(
 public machine decode(
     packed: @Packed,
     bases: @mutable [u8; 32]
-) -> bool
+) -> bool8
     terminates? {
     transition packed.length <= 32 {
         true -> extract(packed.bits, packed.length, bases),
@@ -92,7 +92,7 @@ public machine decode(
         bits: u64 in |numeric_policy|::Wrapping,
         count: u64,
         bases: @mutable [u8; 32]
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition count > 0 && count <= 32 {
             true -> store(bits, count - 1, bases),
@@ -104,7 +104,7 @@ public machine decode(
         bits: u64 in |numeric_policy|::Wrapping,
         index: u64,
         bases: @mutable [u8; 32]
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index < 32 {
         bases[index] = letter((bits & 3) as - |numeric_policy|::Wrapping);

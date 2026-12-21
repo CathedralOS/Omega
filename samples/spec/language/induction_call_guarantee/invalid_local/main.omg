@@ -27,15 +27,15 @@ machine use(
 machine observe(
     total: u64 in |numeric_policy|::Wrapping,
     n: u64 in |numeric_policy|::Wrapping
-) -> bool
+) -> bool8
     requires total * 2 == n * (n + 1)
     ensures result == true {
     true
 }
 
 machine hold(
-    direct: bool
-) -> bool
+    direct: bool8
+) -> bool8
     requires direct == true {
     direct
 }
@@ -44,7 +44,7 @@ machine main()
     crashes? Trap {
     let n: u64 in |numeric_policy|::Wrapping = 4u64 as + |numeric_policy|::Wrapping;
     let total: u64 in |numeric_policy|::Wrapping = use (n);
-    let direct: bool = observe(total, n);
+    let direct: bool8 = observe(total, n);
     transition hold(direct) {
         true -> done(),
         _ -> bad()

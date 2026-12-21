@@ -14,7 +14,7 @@ machine inspect(
 machine verify(
     value: |choices|::Chosen<u64>,
     empty: |choices|::Chosen<u64>
-) -> bool {
+) -> bool8 {
     let explicit: |choices|::Choice<u64> = value;
     let alias_again: |choices|::Chosen<u64> = explicit;
     transition {

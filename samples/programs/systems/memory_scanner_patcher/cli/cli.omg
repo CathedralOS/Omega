@@ -24,7 +24,7 @@ public machine edit(
     verb: @[u8],
     address: u64,
     value: u64
-) -> bool
+) -> bool8
     terminates? {
     transition {
         verb == "patch" -> |journal|::patch(image, history, address, value),

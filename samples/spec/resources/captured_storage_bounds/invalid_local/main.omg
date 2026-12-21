@@ -12,7 +12,7 @@ public data Counter [copy]
 
 public machine update(
     counter: @mutable Counter,
-    choose: bool
+    choose: bool8
 )
     crashes? Trap
     terminates? {
@@ -22,7 +22,7 @@ public machine update(
 
     machine pump_loop(
         counter: @mutable Counter,
-        choose: bool
+        choose: bool8
     )
         crashes? Trap
         terminates? {
@@ -35,7 +35,7 @@ public machine update(
 
     machine left(
         counter: @mutable Counter,
-        choose: bool
+        choose: bool8
     )
         crashes? Trap
         terminates? {
@@ -47,7 +47,7 @@ public machine update(
 
     machine right(
         counter: @mutable Counter,
-        choose: bool
+        choose: bool8
     )
         crashes? Trap
         terminates? {
@@ -59,7 +59,7 @@ public machine update(
 
     machine pump_handle(
         counter: @mutable Counter,
-        choose: bool
+        choose: bool8
     )
         crashes? Trap
         terminates? {
@@ -71,7 +71,7 @@ public machine update(
 
     machine pump_next(
         counter: @mutable Counter,
-        choose: bool
+        choose: bool8
     )
         crashes? Trap
         terminates?
@@ -105,7 +105,7 @@ machine intact(
     counter: @Counter,
     origin: u32,
     marker: u32
-) -> bool {
+) -> bool8 {
     counter.before == 0x13579BDF && counter.after == 0x2468ACE0 && counter.pumped == 16 && counter.have == 1 && counter.origin == origin && counter.marker == marker
 }
 

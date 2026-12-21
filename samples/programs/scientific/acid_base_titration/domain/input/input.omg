@@ -11,8 +11,8 @@ public data Reader {
     consumed: i32;
 }
 public data Number [copy] {
-    valid: bool;
-    ended: bool;
+    valid: bool8;
+    ended: bool8;
     value: f64;
 }
 
@@ -55,7 +55,7 @@ machine character(
 
 machine whitespace(
     value: i32
-) -> bool {
+) -> bool8 {
     transition {
         _ -> (value == 32 || value == 10 || value == 13 || value == 9)
     }
@@ -127,7 +127,7 @@ public machine read_number(
         sign: f64,
         accumulated: i64 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping,
-        point: bool,
+        point: bool8,
         fractional: i32 in |numeric_policy|::Wrapping
     ) -> Number
         blocks?
@@ -144,7 +144,7 @@ public machine read_number(
         sign: f64,
         accumulated: i64 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping,
-        point: bool,
+        point: bool8,
         fractional: i32 in |numeric_policy|::Wrapping
     ) -> Number
         requires byte >= 48 && byte <= 57
@@ -162,7 +162,7 @@ public machine read_number(
         sign: f64,
         accumulated: i64 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping,
-        point: bool,
+        point: bool8,
         fractional: i32 in |numeric_policy|::Wrapping
     ) -> Number
         blocks?
@@ -179,7 +179,7 @@ public machine read_number(
         sign: f64,
         accumulated: i64 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping,
-        point: bool,
+        point: bool8,
         fractional: i32 in |numeric_policy|::Wrapping
     ) -> Number
         blocks?
@@ -228,7 +228,7 @@ public machine read_number(
         sign: f64,
         accumulated: i64 in |numeric_policy|::Wrapping,
         fractional: i32 in |numeric_policy|::Wrapping,
-        negative: bool
+        negative: bool8
     ) -> Number
         blocks?
         terminates? {
@@ -254,7 +254,7 @@ public machine read_number(
         sign: f64,
         accumulated: i64 in |numeric_policy|::Wrapping,
         fractional: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
+        negative: bool8,
         exponent: i32 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping
     ) -> Number
@@ -272,7 +272,7 @@ public machine read_number(
         sign: f64,
         accumulated: i64 in |numeric_policy|::Wrapping,
         fractional: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
+        negative: bool8,
         exponent: i32 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping
     ) -> Number
@@ -299,7 +299,7 @@ public machine read_number(
         sign: f64,
         accumulated: i64 in |numeric_policy|::Wrapping,
         fractional: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
+        negative: bool8,
         exponent: i32 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping
     ) -> Number
@@ -314,7 +314,7 @@ public machine read_number(
         sign: f64,
         accumulated: i64 in |numeric_policy|::Wrapping,
         fractional: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
+        negative: bool8,
         exponent: i32 in |numeric_policy|::Wrapping
     ) -> Number
         terminates? {
@@ -484,7 +484,7 @@ public data Input {
 public machine read_input(
     reader: @mutable Reader,
     input: @mutable Input
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardInput
     invokes |console|::Console
     blocks?
@@ -498,7 +498,7 @@ public machine read_input(
     machine scan(
         reader: @mutable Reader,
         input: @mutable Input
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -513,7 +513,7 @@ public machine read_input(
         reader: @mutable Reader,
         input: @mutable Input,
         item: Number
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -527,7 +527,7 @@ public machine read_input(
         reader: @mutable Reader,
         input: @mutable Input,
         item: Number
-    ) -> bool
+    ) -> bool8
         requires input.count >= 0 && input.count < 22
         blocks?
         terminates?
@@ -542,7 +542,7 @@ public machine read_input(
 
 machine validate(
     input: @Input
-) -> bool
+) -> bool8
     terminates? {
     transition input.count >= 7 && input.count <= 22 && input.values[0] >= 0.000001 && input.values[0] <= 1000.0 && input.values[1] >= 0.000001
             && input.values[1] <= 1.0 && input.values[2] >= 0.000000000001 && input.values[2] <= 1.0 && input.values[3] >= 0.00000000000001 && input.values[3] <= input.values[2]
@@ -554,7 +554,7 @@ machine validate(
     machine volumes(
         input: @Input,
         position: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition position >= 6 && position < 22 && position < input.count {
             true -> volume(input, position),
@@ -565,7 +565,7 @@ machine validate(
     machine volume(
         input: @Input,
         position: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires position >= 6 && position < 22
         terminates? {
         transition input.values[position as - |numeric_policy|::Wrapping] >= 0.0 && input.values[position as - |numeric_policy|::Wrapping] <= 1000.0 {

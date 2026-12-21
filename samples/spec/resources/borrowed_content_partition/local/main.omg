@@ -4,8 +4,8 @@
 use {borrowed_partition_support}/main.omg as borrowed_partition_support;
 
 machine exercise(
-    select: bool
-) -> bool {
+    select: bool8
+) -> bool8 {
     mutable strategy: |borrowed_partition_support|::Strategy = |borrowed_partition_support|::Strategy {
         tail: |borrowed_partition_support|::issue(),
         remaining: 48
@@ -25,8 +25,8 @@ machine exercise(
 
 machine main()
     crashes? Trap {
-    let first: bool = exercise(true);
-    let second: bool = exercise(false);
+    let first: bool8 = exercise(true);
+    let second: bool8 = exercise(false);
     transition first && second {
         true -> done(),
         _ -> bad()

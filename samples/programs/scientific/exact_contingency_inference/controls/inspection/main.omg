@@ -21,11 +21,11 @@ machine increment(
 }
 
 machine observe(
-) -> bool {
+) -> bool8 {
     let counter: Counter = increment(Counter { value: 1, untouched: 11 });
     counter.value == 7 && counter.untouched == 11
 }
 
 machine main() {
-    let value: bool = observe();
+    let value: bool8 = observe();
 }

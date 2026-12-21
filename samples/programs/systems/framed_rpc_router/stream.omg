@@ -5,7 +5,7 @@ public data Receiver {
     storage: [u8; 64];
     head: u64;
     used: u64;
-    failed: bool;
+    failed: bool8;
     bad_crc: u64;
     bad_tag: u64;
     wrapped: u64;

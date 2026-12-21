@@ -25,7 +25,7 @@ public data Candidate [copy] {
     log_half: f64;
     hill: f64;
     sse: f64;
-    converged: bool;
+    converged: bool8;
     iterations: u64;
 }
 public data Profile [copy] {

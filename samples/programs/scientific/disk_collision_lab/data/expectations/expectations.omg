@@ -6,7 +6,7 @@ use {omega}/language/core/math/math.omg;
 public machine expected_result(
     lab: @|model|::Lab,
     choice: i32
-) -> bool {
+) -> bool8 {
     transition choice {
         0 -> case_0(lab),
         1 -> case_1(lab),
@@ -20,7 +20,7 @@ public machine expected_result(
 
     machine case_0(
         lab: @|model|::Lab
-    ) -> bool {
+    ) -> bool8 {
         lab.events == 1 && |math|::abs_f64(lab.time - (3.0)) <= 0.000000001 && |math|::abs_f64(lab.momentum_x - (1.0)) <= 0.000000001 && |math|::abs_f64(lab.momentum_y - (0.0)) <= 0.000000001
             && |math|::abs_f64(lab.energy - (0.5)) <= 0.000000001 && |math|::abs_f64(lab.loss - (0.0)) <= 0.000000001 && |math|::abs_f64(lab.disks[0].x - (1.5)) <= 0.000000001
             && |math|::abs_f64(lab.disks[0].y - (0.0)) <= 0.000000001 && |math|::abs_f64(lab.disks[0].vx - (-0.5)) <= 0.000000001 && |math|::abs_f64(lab.disks[0].vy - (0.0)) <= 0.000000001
@@ -30,7 +30,7 @@ public machine expected_result(
 
     machine case_1(
         lab: @|model|::Lab
-    ) -> bool {
+    ) -> bool8 {
         lab.events == 1 && |math|::abs_f64(lab.time - (3.0)) <= 0.000000001 && |math|::abs_f64(lab.momentum_x - (1.0)) <= 0.000000001 && |math|::abs_f64(lab.momentum_y - (0.0)) <= 0.000000001
             && |math|::abs_f64(lab.energy - (0.5)) <= 0.000000001 && |math|::abs_f64(lab.loss - (0.0)) <= 0.000000001 && |math|::abs_f64(lab.disks[0].x - (3.0)) <= 0.000000001
             && |math|::abs_f64(lab.disks[0].y - (0.0)) <= 0.000000001 && |math|::abs_f64(lab.disks[0].vx - (1.0)) <= 0.000000001 && |math|::abs_f64(lab.disks[0].vy - (0.0)) <= 0.000000001
@@ -40,7 +40,7 @@ public machine expected_result(
 
     machine case_2(
         lab: @|model|::Lab
-    ) -> bool {
+    ) -> bool8 {
         lab.events == 2 && |math|::abs_f64(lab.time - (3.0)) <= 0.000000001 && |math|::abs_f64(lab.momentum_x - (3.0)) <= 0.000000001 && |math|::abs_f64(lab.momentum_y - (0.0)) <= 0.000000001
             && |math|::abs_f64(lab.energy - (1.5)) <= 0.000000001 && |math|::abs_f64(lab.loss - (0.0)) <= 0.000000001 && |math|::abs_f64(lab.disks[0].x - (2.0)) <= 0.000000001
             && |math|::abs_f64(lab.disks[0].y - (0.0)) <= 0.000000001 && |math|::abs_f64(lab.disks[0].vx - (0.0)) <= 0.000000001 && |math|::abs_f64(lab.disks[0].vy - (0.0)) <= 0.000000001
@@ -52,7 +52,7 @@ public machine expected_result(
 
     machine case_3(
         lab: @|model|::Lab
-    ) -> bool {
+    ) -> bool8 {
         lab.events == 0 && |math|::abs_f64(lab.time - (3.0)) <= 0.000000001 && |math|::abs_f64(lab.momentum_x - (-1.0)) <= 0.000000001 && |math|::abs_f64(lab.momentum_y - (0.0)) <= 0.000000001
             && |math|::abs_f64(lab.energy - (0.5)) <= 0.000000001 && |math|::abs_f64(lab.loss - (0.0)) <= 0.000000001 && |math|::abs_f64(lab.disks[0].x - (-3.0)) <= 0.000000001
             && |math|::abs_f64(lab.disks[0].y - (0.0)) <= 0.000000001 && |math|::abs_f64(lab.disks[0].vx - (-1.0)) <= 0.000000001 && |math|::abs_f64(lab.disks[0].vy - (0.0)) <= 0.000000001
@@ -62,7 +62,7 @@ public machine expected_result(
 
     machine case_4(
         lab: @|model|::Lab
-    ) -> bool {
+    ) -> bool8 {
         lab.events == 1 && |math|::abs_f64(lab.time - (2.0)) <= 0.000000001 && |math|::abs_f64(lab.momentum_x - (3.0)) <= 0.000000001 && |math|::abs_f64(lab.momentum_y - (0.0)) <= 0.000000001
             && |math|::abs_f64(lab.energy - (1.5)) <= 0.000000001 && |math|::abs_f64(lab.loss - (0.0)) <= 0.000000001 && |math|::abs_f64(lab.disks[0].x - (2.0)) <= 0.000000001
             && |math|::abs_f64(lab.disks[0].y - (0.0)) <= 0.000000001 && |math|::abs_f64(lab.disks[0].vx - (0.0)) <= 0.000000001 && |math|::abs_f64(lab.disks[0].vy - (0.0)) <= 0.000000001
@@ -74,7 +74,7 @@ public machine expected_result(
 
     machine case_5(
         lab: @|model|::Lab
-    ) -> bool {
+    ) -> bool8 {
         lab.events == 1 && |math|::abs_f64(lab.time - (3.0)) <= 0.000000001 && |math|::abs_f64(lab.momentum_x - (1.0)) <= 0.000000001 && |math|::abs_f64(lab.momentum_y - (0.0)) <= 0.000000001
             && |math|::abs_f64(lab.energy - (0.21875)) <= 0.000000001 && |math|::abs_f64(lab.loss - (0.28125)) <= 0.000000001 && |math|::abs_f64(lab.disks[0].x - (1.875)) <= 0.000000001
             && |math|::abs_f64(lab.disks[0].y - (0.0)) <= 0.000000001 && |math|::abs_f64(lab.disks[0].vx - (-0.125)) <= 0.000000001 && |math|::abs_f64(lab.disks[0].vy - (0.0)) <= 0.000000001
@@ -84,7 +84,7 @@ public machine expected_result(
 
     machine case_6(
         lab: @|model|::Lab
-    ) -> bool {
+    ) -> bool8 {
         lab.events == 1 && |math|::abs_f64(lab.time - (3.0)) <= 0.000000001 && |math|::abs_f64(lab.momentum_x - (1.0)) <= 0.000000001 && |math|::abs_f64(lab.momentum_y - (0.0)) <= 0.000000001
             && |math|::abs_f64(lab.energy - (0.5)) <= 0.000000001 && |math|::abs_f64(lab.loss - (0.0)) <= 0.000000001 && |math|::abs_f64(lab.disks[0].x - (2.64)) <= 0.000000001
             && |math|::abs_f64(lab.disks[0].y - (-0.48)) <= 0.000000001 && |math|::abs_f64(lab.disks[0].vx - (0.64)) <= 0.000000001 && |math|::abs_f64(lab.disks[0].vy - (-0.48)) <= 0.000000001
@@ -93,7 +93,7 @@ public machine expected_result(
     }
 
     machine rejected(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }
@@ -101,7 +101,7 @@ public machine expected_result(
 public machine expected_contact(
     lab: @|model|::Lab,
     choice: i32
-) -> bool {
+) -> bool8 {
     transition choice {
         0 -> case_0(lab),
         1 -> case_1(lab),
@@ -115,49 +115,49 @@ public machine expected_contact(
 
     machine case_0(
         lab: @|model|::Lab
-    ) -> bool {
+    ) -> bool8 {
         (lab.events == 1 && lab.first == 0 && lab.second == 1 && |math|::abs_f64(lab.time - 2.0) <= 0.000000001 && |math|::abs_f64(lab.impulse - 1.5) <= 0.000000001)
     }
 
     machine case_1(
         lab: @|model|::Lab
-    ) -> bool {
+    ) -> bool8 {
         (lab.events == 1 && lab.first == 0 && lab.second == 1 && |math|::abs_f64(lab.time - 2.0) <= 0.000000001 && |math|::abs_f64(lab.impulse - 0.0) <= 0.000000001)
     }
 
     machine case_2(
         lab: @|model|::Lab
-    ) -> bool {
+    ) -> bool8 {
         (lab.events == 1 && lab.first == 0 && lab.second == 1 && |math|::abs_f64(lab.time - 2.0) <= 0.000000001 && |math|::abs_f64(lab.impulse - 1.0) <= 0.000000001)
             || (lab.events == 2 && lab.first == 2 && lab.second == 3 && |math|::abs_f64(lab.time - 2.0) <= 0.000000001 && |math|::abs_f64(lab.impulse - 2.0) <= 0.000000001)
     }
 
     machine case_3(
         lab: @|model|::Lab
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 
     machine case_4(
         lab: @|model|::Lab
-    ) -> bool {
+    ) -> bool8 {
         (lab.events == 1 && lab.first == 0 && lab.second == 1 && |math|::abs_f64(lab.time - 2.0) <= 0.000000001 && |math|::abs_f64(lab.impulse - 1.0) <= 0.000000001)
     }
 
     machine case_5(
         lab: @|model|::Lab
-    ) -> bool {
+    ) -> bool8 {
         (lab.events == 1 && lab.first == 0 && lab.second == 1 && |math|::abs_f64(lab.time - 2.0) <= 0.000000001 && |math|::abs_f64(lab.impulse - 1.125) <= 0.000000001)
     }
 
     machine case_6(
         lab: @|model|::Lab
-    ) -> bool {
+    ) -> bool8 {
         (lab.events == 1 && lab.first == 0 && lab.second == 1 && |math|::abs_f64(lab.time - 2.0) <= 0.000000001 && |math|::abs_f64(lab.impulse - 0.6) <= 0.000000001)
     }
 
     machine rejected(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }

@@ -25,7 +25,7 @@ public data Inference [copy] {
 
 public machine margins_valid(
     model: @Model
-) -> bool {
+) -> bool8 {
     model.rows[0] > 0 && model.rows[1] > 0 && model.columns[0] > 0 && model.columns[1] > 0 && model.columns[2] > 0 && model.rows[0] + model.rows[1] <= 8
         && model.rows[0] + model.rows[1] == model.columns[0] + model.columns[1] + model.columns[2] && model.zeros[0] <= 1 && model.zeros[1] <= 1
         && model.zeros[2] <= 1 && model.zeros[3] <= 1 && model.zeros[4] <= 1 && model.zeros[5] <= 1
@@ -34,7 +34,7 @@ public machine margins_valid(
 public machine table_valid(
     model: @Model,
     table: @Table
-) -> bool {
+) -> bool8 {
     table.cells[0] + table.cells[1] + table.cells[2] == model.rows[0] && table.cells[3] + table.cells[4] + table.cells[5] == model.rows[1] && table.cells[0] + table.cells[3] == model.columns[0]
         && table.cells[1] + table.cells[4] == model.columns[1] && table.cells[2] + table.cells[5] == model.columns[2] && (model.zeros[0] == 0
         || table.cells[0] == 0) && (model.zeros[1] == 0 || table.cells[1] == 0) && (model.zeros[2] == 0 || table.cells[2] == 0) && (model.zeros[3] == 0

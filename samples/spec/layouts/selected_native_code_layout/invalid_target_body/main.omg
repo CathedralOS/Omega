@@ -10,7 +10,7 @@ machine selected<T, const Salt: u64>(
 
 machine inspect(
     layout: @|code_layout|::CodeLayout
-) -> bool {
+) -> bool8 {
     transition layout.regions.length > 0 {
         true -> region(layout),
         _ -> false
@@ -18,33 +18,33 @@ machine inspect(
 
     machine region(
         layout: @|code_layout|::CodeLayout
-    ) -> bool
+    ) -> bool8
         requires layout.regions.length > 0 {
         layout.entry != 0 && layout.regions[0].base == layout.entry && layout.regions[0].length > 0
     }
 }
 
 machine query_layout(
-) -> bool {
+) -> bool8 {
     let layout: |code_layout|::CodeLayout = code_layout::<selected < u64, 7 >>();
     inspect(@layout)
 }
 
-const OBSERVED: bool = query_layout();
+const OBSERVED: bool8 = query_layout();
 boundary trait SelectedLayoutCheck {
     machine target_witness(
-    ) -> bool
+    ) -> bool8
         reaches none;
 }
 CheckedLayoutProbe satisfies SelectedLayoutCheck {
     machine target_witness(
-    ) -> bool {
+    ) -> bool8 {
         OBSERVED
     }
 }
 
 machine witness(
-) -> bool {
+) -> bool8 {
     SelectedLayoutCheck::target_witness()
 }
 

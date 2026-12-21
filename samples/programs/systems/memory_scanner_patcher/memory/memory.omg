@@ -4,7 +4,7 @@ use {omega}/language/core/numeric/numeric_conversion.omg as convert;
 // Translation returns 96 for a hole, a protection fault or a split access.
 public data Image {
     bases: [u64; 3];
-    writable: [bool; 3];
+    writable: [bool8; 3];
     bytes: [u8; 96];
 }
 
@@ -12,7 +12,7 @@ machine translate(
     image: @Image,
     address: u64,
     width: u64,
-    writing: bool
+    writing: bool8
 ) -> u64
     terminates? {
     transition width >= 1 && width <= 3 {
@@ -24,7 +24,7 @@ machine translate(
         image: @Image,
         address: u64,
         width: u64,
-        writing: bool,
+        writing: bool8,
         page: u64
     ) -> u64
         terminates? {
@@ -38,7 +38,7 @@ machine translate(
         image: @Image,
         address: u64,
         width: u64,
-        writing: bool,
+        writing: bool8,
         page: u64
     ) -> u64
         terminates?
@@ -54,7 +54,7 @@ machine translate(
         image: @Image,
         address: u64,
         width: u64,
-        writing: bool,
+        writing: bool8,
         page: u64,
         position: u64
     ) -> u64
@@ -113,7 +113,7 @@ public machine write(
     image: @mutable Image,
     address: u64,
     value: u64
-) -> bool
+) -> bool8
     terminates? {
     let slot: u64 = translate(image, address, 2, true);
     transition slot < 95 && value < 65536 {
@@ -125,7 +125,7 @@ public machine write(
         image: @mutable Image,
         slot: u64,
         value: u64
-    ) -> bool
+    ) -> bool8
         requires slot < 95, value < 65536 {
         image.bytes[slot] = |convert|::narrow_u64_to_u8_exact(value % 256);
         image.bytes[slot + 1] = |convert|::narrow_u64_to_u8_exact(value / 256);

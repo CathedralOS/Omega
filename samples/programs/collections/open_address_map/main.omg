@@ -4,7 +4,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 
 data KeyHash<K> = machine(key: @K) -> u64;
 
-data KeyEquality<K> = machine(left: @K, right: @K) -> bool;
+data KeyEquality<K> = machine(left: @K, right: @K) -> bool8;
 
 machine int_hash(
     key: @u64
@@ -15,7 +15,7 @@ machine int_hash(
 machine int_same(
     left: @u64,
     right: @u64
-) -> bool {
+) -> bool8 {
     $left == $right
 }
 
@@ -29,7 +29,7 @@ machine byte_hash(
 machine byte_same(
     left: @[u8; 8],
     right: @[u8; 8]
-) -> bool {
+) -> bool8 {
     left[0] == right[0] && left[1] == right[1] && left[2] == right[2] && left[3] == right[3] && left[4] == right[4] && left[5] == right[5] && left[6] == right[6]
         && left[7] == right[7]
 }

@@ -3,7 +3,7 @@ use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 public data Parsed [copy] {
     value: i64 in |numeric_policy|::Wrapping;
-    valid: bool;
+    valid: bool8;
 }
 
 // One signed decimal per LF-delimited field. Ten digits bound accumulation;
@@ -22,8 +22,8 @@ public machine read_number(
     machine scan(
         accumulated: i64 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
-        sign: bool
+        negative: bool8,
+        sign: bool8
     ) -> Parsed
         terminates?
         blocks? {
@@ -38,8 +38,8 @@ public machine read_number(
     machine classify(
         accumulated: i64 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
-        sign: bool,
+        negative: bool8,
+        sign: bool8,
         byte: i32
     ) -> Parsed
         terminates?
@@ -53,8 +53,8 @@ public machine read_number(
     machine character(
         accumulated: i64 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
-        sign: bool,
+        negative: bool8,
+        sign: bool8,
         byte: i32
     ) -> Parsed
         terminates?
@@ -68,7 +68,7 @@ public machine read_number(
     machine digit(
         accumulated: i64 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
+        negative: bool8,
         byte: i32
     ) -> Parsed
         terminates?
@@ -82,7 +82,7 @@ public machine read_number(
     machine accumulate(
         accumulated: i64 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
+        negative: bool8,
         byte: i32
     ) -> Parsed
         terminates?
@@ -96,7 +96,7 @@ public machine read_number(
     machine finish(
         accumulated: i64 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping,
-        negative: bool
+        negative: bool8
     ) -> Parsed
         terminates? {
         transition negative {
@@ -107,7 +107,7 @@ public machine read_number(
 }
 
 public machine input_complete(
-) -> bool
+) -> bool8
     terminates?
     reaches |process_authority|::StandardInput
     invokes |console|::Console

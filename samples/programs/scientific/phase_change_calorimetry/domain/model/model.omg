@@ -16,7 +16,7 @@ public data Problem [copy] {
 public data Evolution [copy] {
     energy: f64;
     elapsed: f64;
-    success: bool;
+    success: bool8;
 }
 
 public machine temperature(
@@ -64,7 +64,7 @@ public machine fraction(
 machine first_slope(
     material: @Material,
     energy: f64,
-    positive: bool
+    positive: bool8
 ) -> f64 {
     let solid: f64 = material.mass * material.initial;
     let liquid: f64 = material.mass * (material.initial - material.latent);
@@ -77,7 +77,7 @@ machine first_slope(
 machine second_slope(
     material: @Material,
     energy: f64,
-    positive: bool
+    positive: bool8
 ) -> f64 {
     let solid: f64 = -material.mass * material.initial;
     let liquid: f64 = material.mass * (material.latent - material.initial);
@@ -211,7 +211,7 @@ machine nearer(
     current: f64,
     candidate: f64,
     best: f64,
-    positive: bool
+    positive: bool8
 ) -> f64 {
     transition positive {
         true -> forward(current, candidate, best),
@@ -244,7 +244,7 @@ machine nearer(
 machine boundary(
     problem: @Problem,
     energy: f64,
-    positive: bool
+    positive: bool8
 ) -> f64 {
     let far: f64 = match positive {
         true -> 1000000000.0,

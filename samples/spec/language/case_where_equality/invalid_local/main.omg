@@ -10,7 +10,7 @@ data Main {
     left_guard: u64;
     width: u64;
     right_guard: u64;
-    flag: bool;
+    flag: bool8;
 }
 
 machine run_main(

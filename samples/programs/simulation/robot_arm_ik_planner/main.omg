@@ -10,12 +10,12 @@ use {system}/console/console.omg;
 machine near(
     actual: f64,
     expected: f64
-) -> bool {
+) -> bool8 {
     |math|::abs_f64(actual - expected) < 0.000001
 }
 
 machine limits_hold(
-) -> bool
+) -> bool8
     terminates? {
     mutable probe: |arm|::Arm;
     probe.angles = [1.6, -1.3, 1.5, -1.4, 1.2, -1.1];
@@ -29,7 +29,7 @@ machine limits_hold(
 machine verify_path(
     robot: @mutable |arm|::Arm,
     waypoints: @[|arm|::Vector]
-) -> bool
+) -> bool8
     requires waypoints.length == 4
     terminates? {
     robot.angles = [-0.4, 0.45, 0.7, -0.65, 0.35, 0.2];
@@ -42,17 +42,17 @@ machine verify_path(
         waypoints: @[|arm|::Vector],
         index: i32,
         phase: f64
-    ) -> bool
+    ) -> bool8
         requires waypoints.length == 4
         terminates? {
         let target: |arm|::Vector = |trajectory|::interpolate(waypoints, phase);
-        let reached: bool = |trajectory|::track(robot, target);
+        let reached: bool8 = |trajectory|::track(robot, target);
         let obstacle: |arm|::Vector = |arm|::Vector { east: 1.28, north: 0.0, up: 0.35 };
-        let blocked: bool = |trajectory|::collision(robot, obstacle, 0.05);
+        let blocked: bool8 = |trajectory|::collision(robot, obstacle, 0.05);
         let clear_center: |arm|::Vector = |arm|::Vector { east: 1.28, north: 0.0, up: 0.8 };
-        let overhead: bool = |trajectory|::collision(robot, clear_center, 0.05);
-        let expected: bool = index == 4 || index == 5;
-        let midpoint: bool = near(target.east, 1.44375) && near(target.north, 0.084375) && near(target.up, 0.353125);
+        let overhead: bool8 = |trajectory|::collision(robot, clear_center, 0.05);
+        let expected: bool8 = index == 4 || index == 5;
+        let midpoint: bool8 = near(target.east, 1.44375) && near(target.north, 0.084375) && near(target.up, 0.353125);
         transition {
             !reached || overhead || blocked != expected -> failed(),
             index == 4 && !midpoint -> failed(),
@@ -62,14 +62,14 @@ machine verify_path(
     }
 
     machine failed(
-    ) -> bool
+    ) -> bool8
         terminates? {
         false
     }
 
     machine final_pose(
         robot: @|arm|::Arm
-    ) -> bool
+    ) -> bool8
         terminates? {
         near(robot.angles[0], -0.2085165) && near(robot.angles[1], 0.6898091) && near(robot.angles[2], 0.6981556) && near(robot.angles[3], -0.4750770)
             && near(robot.angles[4], 0.3456216) && near(robot.angles[5], 0.2407899)
@@ -86,8 +86,8 @@ machine entry_start()
         |arm|::Vector { east: 1.35, north: 0.35, up: 0.4 },
         |arm|::Vector { east: 1.1, north: 0.4, up: 0.1 }
     ];
-    let clamped: bool = limits_hold();
-    let verified: bool = verify_path(@mutable robot, @waypoints[..]);
+    let clamped: bool8 = limits_hold();
+    let verified: bool8 = verify_path(@mutable robot, @waypoints[..]);
     transition clamped && verified {
         true -> pass(),
         false -> fail()

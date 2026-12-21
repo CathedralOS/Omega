@@ -6,7 +6,7 @@ Owner: **scalar range contracts** in [TASKS.md](../../../../../TASKS.md).
 The requirement is to retain an applied data value's complete predicate across
 transport, saved scalar observations and restoration of current storage.
 
-`pick<T>(Value<T>) -> T` extracts fixed `i32` and `bool` payloads using the
+`pick<T>(Value<T>) -> T` extracts fixed `i32` and `bool8` payloads using the
 selected case's type equation. `NamedValue in Typed<T>` exercises the equivalent
 named domain. `Interval<32>` and `NamedInterval in Ordered<32>` carry
 `lo <= hi && hi <= 32` in their Range alternative. `width_range` consumes that

@@ -2,11 +2,11 @@
 
 Fact: A transparent generic alias retains its underlying case identity and payload type through qualified construction and matching.
 
-The imported `Chosen<T [copy]> = Choice<T>` constructs and matches Some42 and Empty17, with explicit `Choice<u64>` interchange. A qualified generic record pattern supplies42 too; it distinguishes record and case selectors without classifying them by path length. The sole twin changes only the Some payload from the carried u64 to true and rejects for the ordinary bool-to-u64 construction-field guard.
+The imported `Chosen<T [copy]> = Choice<T>` constructs and matches Some42 and Empty17, with explicit `Choice<u64>` interchange. A qualified generic record pattern supplies42 too; it distinguishes record and case selectors without classifying them by path length. The sole twin changes only the Some payload from the carried u64 to true and rejects for the ordinary Boolean-to-u64 construction-field guard.
 
 On the current source, the case names resolve through the alias's expansion
 to `Choice` in stage 02, and each twin is rejected by the ordinary carrier
-check: "requires `Choice` with `T = u64`, but this value carries `bool`". All
+check because `true` cannot supply the `u64` payload of `Choice<u64>`. All
 nine places pass, including the [const name](const_name/README.md) pair:
 constant evaluation selects `Chosen::Some` and `Chosen::Empty` as `Choice`'s
 cases, the payloadless `EMPTY` value lands at its declared `Choice<u64>`, and
@@ -25,15 +25,15 @@ The field, parameter and call-result places pass their first scoped observation 
 
 | Place | Actual source | Native / Terminal | Sole twin |
 | --- | --- | --- | --- |
-| Local (root) | `6defc740839f` | 0 / 0, agrees | Intended bool-to-u64 rejection |
-| [Field](field/README.md) | `417ca5344d79` | 0 / 0, agrees | Intended bool-to-u64 rejection |
-| [Parameter](parameter/README.md) | `417ca5344d79` | 0 / 0, agrees | Intended bool-to-u64 rejection |
-| [Call result](call_result/README.md) | `417ca5344d79` | 0 / 0, agrees | Intended bool-to-u64 rejection |
-| [Match join](match_join/README.md) | `2360394fa4f4` | 0 / 0, agrees | Intended bool-to-u64 rejection |
-| [Const name](const_name/README.md) | `2360394fa4f4` | 0 / 0, agrees | Intended bool-to-u64 rejection |
-| [Nested machine](other_state/README.md) | `2360394fa4f4` | 0 / 0, agrees | Intended bool-to-u64 rejection |
-| [Other machine](other_machine/README.md) | `9715740cac5f` | 0 / 0, agrees | Intended bool-to-u64 rejection |
-| [Selected target](target_body/README.md) | `9715740cac5f` | 0 / 0, agrees | Intended bool-to-u64 rejection |
+| Local (root) | `6defc740839f` | 0 / 0, agrees | Intended Boolean-to-u64 rejection |
+| [Field](field/README.md) | `417ca5344d79` | 0 / 0, agrees | Intended Boolean-to-u64 rejection |
+| [Parameter](parameter/README.md) | `417ca5344d79` | 0 / 0, agrees | Intended Boolean-to-u64 rejection |
+| [Call result](call_result/README.md) | `417ca5344d79` | 0 / 0, agrees | Intended Boolean-to-u64 rejection |
+| [Match join](match_join/README.md) | `2360394fa4f4` | 0 / 0, agrees | Intended Boolean-to-u64 rejection |
+| [Const name](const_name/README.md) | `2360394fa4f4` | 0 / 0, agrees | Intended Boolean-to-u64 rejection |
+| [Nested machine](other_state/README.md) | `2360394fa4f4` | 0 / 0, agrees | Intended Boolean-to-u64 rejection |
+| [Other machine](other_machine/README.md) | `9715740cac5f` | 0 / 0, agrees | Intended Boolean-to-u64 rejection |
+| [Selected target](target_body/README.md) | `9715740cac5f` | 0 / 0, agrees | Intended Boolean-to-u64 rejection |
 
 Match join, real global const values and nested-machine transport pass their first scoped observation in [41416732401](https://github.com/CathedralOS/Omega/actions/runs/41416732401), actual source `2360394fa4f435703471a58e92071de839e17e70`. All three sample/corpus positives agree at native0 / Terminal0 and all twins match the unchanged field-type guard. Authenticated opt1 CLI `bc9628f1cf660eebda22f9765dd8be0ecc681c3ff40c52f2fe33befd96747114`, runner `c77d4ac0d6c327af73a943dc22aad051f155c3a2da9e03ec88ec7918a0196b98`. One producer: prepare882.977s, authenticate1.567s, check31.864s, native/Terminal22.766s, samples72.375s. No compiler edits or earlier-place reruns.
 

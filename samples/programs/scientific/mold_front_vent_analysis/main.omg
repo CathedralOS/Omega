@@ -43,7 +43,7 @@ machine main(
     )
         terminates? {
         mutable cavity: |fill|::Cavity;
-        let valid: bool = |parse|::parse_input(text, @mutable cavity);
+        let valid: bool8 = |parse|::parse_input(text, @mutable cavity);
         transition valid {
             true -> simulate(main, @mutable cavity),
             _ -> invalid(main)

@@ -2,7 +2,7 @@
 
 A Vector constructor with a copyable type parameter preserves Total <= 10 * Length; Length <= 8 proves exact 80u64 - Total.
 
-The [root](main.omg) carries an actual `marker: T` payload with `T = bool`.
+The [root](main.omg) carries an actual `marker: T` payload with `T = bool8`.
 The [u64 payload](u64_payload/main.omg) supplies a second concrete Type. Types
 remain exact source types, not scalar codes or phantom coordinates. Construction
 establishes the index equations; induction establishes the sum bound before the
@@ -70,7 +70,7 @@ Applicable requirements:
 Evidence remains in ticket `e538500b7bb841ca9ef4aced6c4c03ba`. Its frozen failed
 qualification retains the actual 9ed baseline producer and narrowly reviewed
 applicability to the armed base; it establishes the unresolved erased-Vector
-refusal, not equality of unrelated diagnostics. The original bool/u64 source
+refusal, not equality of unrelated diagnostics. The original bool8/u64 source
 hashes remain unchanged. Intermediate producers and failed controls are retained
 as history, without treating unsupported refusals as intended enforcement.
 
@@ -82,8 +82,8 @@ a separate strict authored companion verifies only the expected additions,
 every source/metadata roster and authored result, with no existing-row moves.
 Normal golden records remain pending publication of this compiler change.
 
-Independent receiving accepts the source-produced bool parameter application
-and the same constructor with a u64 marker. The focused bool/u64 captures use
+Independent receiving accepts the source-produced bool8 parameter application
+and the same constructor with a u64 marker. The focused bool8/u64 captures use
 3,860/3,850 steps under the unchanged 65,536-step budget; seven canonical
 source-produced argument mutations each reject with `SourceCarrierMismatch`.
 These focused costs identify those captures, not a general performance bound.

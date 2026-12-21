@@ -6,10 +6,10 @@ public data Inputs {
     values: [i32; 10];
     count: i32 in |numeric_policy|::Wrapping;
     magnitude: i32 in |numeric_policy|::Wrapping;
-    negative: bool;
-    started: bool;
-    digits: bool;
-    valid: bool;
+    negative: bool8;
+    started: bool8;
+    digits: bool8;
+    valid: bool8;
 }
 
 public machine parse(

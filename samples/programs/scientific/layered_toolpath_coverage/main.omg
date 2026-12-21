@@ -17,7 +17,7 @@ machine main(
     blocks?
     terminates? {
     mutable job: |model|::Job;
-    let valid: bool = blocks? |input|::load(@mutable job);
+    let valid: bool8 = blocks? |input|::load(@mutable job);
     transition valid {
         true -> generate(main, @mutable job),
         _ -> invalid(main)
@@ -28,7 +28,7 @@ machine main(
         job: @mutable |model|::Job
     )
         terminates? {
-        let complete: bool = |paths|::paths(job);
+        let complete: bool8 = |paths|::paths(job);
         transition complete {
             true -> success(main, job),
             _ -> internal(main)

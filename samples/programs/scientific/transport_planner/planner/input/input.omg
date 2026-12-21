@@ -8,7 +8,7 @@ public data TransportInput {
 public machine parse_transport(
     bytes: @[u8],
     input: @mutable TransportInput
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> scan(bytes, input, 0, 0, 0 as + |numeric_policy|::Wrapping, false, false, false)
@@ -20,10 +20,10 @@ public machine parse_transport(
         position: u64,
         token: u64,
         value: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
-        started: bool,
-        digit_seen: bool
-    ) -> bool
+        negative: bool8,
+        started: bool8,
+        digit_seen: bool8
+    ) -> bool8
         terminates? {
         transition position < bytes.length {
             true -> character(bytes, input, position, token, value, negative, started, digit_seen, bytes[position]),
@@ -37,11 +37,11 @@ public machine parse_transport(
         position: u64,
         token: u64,
         value: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
-        started: bool,
-        digit_seen: bool,
+        negative: bool8,
+        started: bool8,
+        digit_seen: bool8,
         character: u8
-    ) -> bool
+    ) -> bool8
         requires position < bytes.length
         terminates? {
         transition character == 32 || character == 9 || character == 13 || character == 10 {
@@ -56,11 +56,11 @@ public machine parse_transport(
         position: u64,
         token: u64,
         value: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
-        started: bool,
-        digit_seen: bool,
+        negative: bool8,
+        started: bool8,
+        digit_seen: bool8,
         character: u8
-    ) -> bool
+    ) -> bool8
         requires position < bytes.length
         terminates? {
         transition character == 45 && !started {
@@ -75,9 +75,9 @@ public machine parse_transport(
         position: u64,
         token: u64,
         value: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
+        negative: bool8,
         character: u8
-    ) -> bool
+    ) -> bool8
         requires position < bytes.length
         terminates? {
         transition character >= 48 && character <= 57 && value <= 9 {
@@ -92,10 +92,10 @@ public machine parse_transport(
         position: u64,
         token: u64,
         value: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
-        started: bool,
-        digit_seen: bool
-    ) -> bool
+        negative: bool8,
+        started: bool8,
+        digit_seen: bool8
+    ) -> bool8
         requires position < bytes.length
         terminates? {
         transition started {
@@ -110,9 +110,9 @@ public machine parse_transport(
         position: u64,
         token: u64,
         value: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
-        digit_seen: bool
-    ) -> bool
+        negative: bool8,
+        digit_seen: bool8
+    ) -> bool8
         requires position < bytes.length
         terminates? {
         transition token < 15 && digit_seen {
@@ -127,8 +127,8 @@ public machine parse_transport(
         position: u64,
         token: u64,
         value: i32 in |numeric_policy|::Wrapping,
-        negative: bool
-    ) -> bool
+        negative: bool8
+    ) -> bool8
         requires position < bytes.length && token < 15
         terminates? {
         let signed: i32 in |numeric_policy|::Wrapping = signed_value(value, negative);
@@ -142,10 +142,10 @@ public machine parse_transport(
         input: @mutable TransportInput,
         token: u64,
         value: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
-        started: bool,
-        digit_seen: bool
-    ) -> bool {
+        negative: bool8,
+        started: bool8,
+        digit_seen: bool8
+    ) -> bool8 {
         transition started {
             true -> last(input, token, value, negative, digit_seen),
             false -> (token == 15)
@@ -156,9 +156,9 @@ public machine parse_transport(
         input: @mutable TransportInput,
         token: u64,
         value: i32 in |numeric_policy|::Wrapping,
-        negative: bool,
-        digit_seen: bool
-    ) -> bool {
+        negative: bool8,
+        digit_seen: bool8
+    ) -> bool8 {
         transition token == 14 && digit_seen {
             true -> last_store(input, token, value, negative),
             false -> false
@@ -169,8 +169,8 @@ public machine parse_transport(
         input: @mutable TransportInput,
         token: u64,
         value: i32 in |numeric_policy|::Wrapping,
-        negative: bool
-    ) -> bool
+        negative: bool8
+    ) -> bool8
         requires token == 14 {
         let signed: i32 in |numeric_policy|::Wrapping = signed_value(value, negative);
         input.values[token] = signed as - |numeric_policy|::Wrapping;
@@ -182,7 +182,7 @@ public machine parse_transport(
 
 machine signed_value(
     value: i32 in |numeric_policy|::Wrapping,
-    negative: bool
+    negative: bool8
 ) -> i32 in |numeric_policy|::Wrapping {
     transition negative {
         true -> (0 - value),
@@ -192,7 +192,7 @@ machine signed_value(
 
 public machine valid_margins(
     input: @TransportInput
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> item(input, 0)
@@ -201,7 +201,7 @@ public machine valid_margins(
     machine item(
         input: @TransportInput,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index < 6 {
             true -> check(input, index, input.values[index]),
@@ -213,7 +213,7 @@ public machine valid_margins(
         input: @TransportInput,
         index: u64,
         value: i32
-    ) -> bool
+    ) -> bool8
         requires index < 6
         terminates? {
         transition value >= 0 && value <= 9 {

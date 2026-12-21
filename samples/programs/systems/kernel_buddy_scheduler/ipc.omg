@@ -19,7 +19,7 @@ machine advance(
 public machine send(
     queue: @mutable Ring,
     page: u64
-) -> bool
+) -> bool8
     requires page < 8 {
     transition queue.count < 2 && queue.tail < 2 {
         true -> enqueue(queue, page),
@@ -29,7 +29,7 @@ public machine send(
     machine enqueue(
         queue: @mutable Ring,
         page: u64
-    ) -> bool
+    ) -> bool8
         requires queue.count < 2 && queue.tail < 2 {
         queue.pages[queue.tail] = page;
         queue.tail = advance(queue.tail);

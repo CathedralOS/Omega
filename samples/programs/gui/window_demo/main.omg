@@ -33,7 +33,7 @@ public boundary trait Gui {
     machine window_destroy(
         window: |macos_gui|::Window,
         device: u64
-    ) -> bool
+    ) -> bool8
         reaches GlobalInputObservation + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 
     machine get_dc(
@@ -45,7 +45,7 @@ public boundary trait Gui {
     machine pump_message(
         window_state: @mutable |macos_gui|::Window,
         message: @mutable |windows_gui_host|::WindowsMessage,
-        close_requested: @mutable bool
+        close_requested: @mutable bool8
     ) -> u32
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 
@@ -83,7 +83,7 @@ data Main
     hwnd: u64;
     hdc: u64;
     message: |windows_gui_host|::WindowsMessage;
-    close_requested: bool;
+    close_requested: bool8;
     have: u32;
     alive: u32;
     pumped: i32;
@@ -359,7 +359,7 @@ machine run_demo(
         main: @mutable Main,
         window: |macos_gui|::Window
     ) {
-        let cleaned: bool = Gui::window_destroy(window, main.hdc);
+        let cleaned: bool8 = Gui::window_destroy(window, main.hdc);
         transition cleaned {
             true -> passed(main),
             _ -> failed(main)
@@ -377,7 +377,7 @@ machine run_demo(
         main: @mutable Main,
         window: |macos_gui|::Window
     ) {
-        let cleaned: bool = Gui::window_destroy(window, main.hdc);
+        let cleaned: bool8 = Gui::window_destroy(window, main.hdc);
         transition {
             _ -> failed(main)
         }

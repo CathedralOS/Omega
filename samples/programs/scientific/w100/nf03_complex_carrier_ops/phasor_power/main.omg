@@ -38,7 +38,7 @@ machine main(
     ) {
         main.large = |complex|::Complex { real: 3.0e200, imaginary: 4.0e200 };
         let direct: f64 = |complex|::norm_squared_f64(@main.large);
-        let direct_finite: bool = |float_operations|::F64::is_finite(direct);
+        let direct_finite: bool8 = |float_operations|::F64::is_finite(direct);
         let outcome: |complex|::ComplexMagnitude<f64> = |complex|::try_magnitude_f64(@main.large);
         transition direct_finite {
             false -> magnitude(main, outcome),

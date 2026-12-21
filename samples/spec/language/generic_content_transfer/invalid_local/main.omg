@@ -68,7 +68,7 @@ machine observe(
 }
 
 machine exercise(
-    select: bool
+    select: bool8
 ) -> u64 {
     let original: Region in Owned = RegionRoots::grant(Region { amount: 29 }) as + Owned;
     let returned: Region in Owned = ConservingTransfer::transfer(original);

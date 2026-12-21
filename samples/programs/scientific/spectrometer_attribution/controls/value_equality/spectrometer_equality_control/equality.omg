@@ -7,12 +7,12 @@ use {system}/console/console.omg;
 
 public data Main {}
 
-// A value-returning body uses ordinary Float::equal. Merely returning bool or
+// A value-returning body uses ordinary Float::equal. Merely returning bool8 or
 // sharing the carrier of a resultless law must not grant proposition equality.
 machine same(
     left: f64,
     right: f64
-) -> bool {
+) -> bool8 {
     left == right
 }
 

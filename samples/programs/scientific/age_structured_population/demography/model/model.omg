@@ -29,35 +29,35 @@ public data Balance [copy] {
 
 public machine valid_count(
     value: i64 in |numeric_policy|::Wrapping
-) -> bool
+) -> bool8
     terminates? {
     value >= 0 && value <= 1000000
 }
 
 public machine valid_rate(
     value: i64 in |numeric_policy|::Wrapping
-) -> bool
+) -> bool8
     terminates? {
     value >= 0 && value <= 1000
 }
 
 public machine valid_migration(
     value: i64 in |numeric_policy|::Wrapping
-) -> bool
+) -> bool8
     terminates? {
     value >= -1000000 && value <= 1000000
 }
 
 public machine valid_census(
     census: @Census
-) -> bool
+) -> bool8
     terminates? {
     valid_count(census.newborn) && valid_count(census.juvenile) && valid_count(census.adult)
 }
 
 public machine valid_schedule(
     schedule: @Schedule
-) -> bool
+) -> bool8
     terminates? {
     valid_rate(schedule.survival0) && valid_rate(schedule.survival1) && valid_rate(schedule.survival2) && valid_rate(schedule.fertility0) && valid_rate(schedule.fertility1)
         && valid_rate(schedule.fertility2) && valid_migration(schedule.migration0) && valid_migration(schedule.migration1) && valid_migration(schedule.migration2)

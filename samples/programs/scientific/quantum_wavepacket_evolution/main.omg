@@ -73,7 +73,7 @@ machine main(
     )
         terminates?
         blocks? {
-        let complete: bool = blocks? |input|::ended(@mutable main.reader);
+        let complete: bool8 = blocks? |input|::ended(@mutable main.reader);
         let norm: f64 = probability_norm(@main.problem);
         transition complete && norm > 0.0 {
             true -> conditioning(main, 0, norm),

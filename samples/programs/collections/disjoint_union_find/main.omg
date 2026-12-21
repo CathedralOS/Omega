@@ -146,7 +146,7 @@ machine union_sets(
     sets: @mutable DisjointSet,
     left: u64,
     right: u64
-) -> bool
+) -> bool8
     requires left < 64 && right < 64
     terminates? {
     let root_left: u64 = find(sets, left);
@@ -157,7 +157,7 @@ machine union_sets(
     }
 
     machine unchanged(
-    ) -> bool
+    ) -> bool8
         terminates? {
         false
     }
@@ -166,7 +166,7 @@ machine union_sets(
         sets: @mutable DisjointSet,
         root_left: u64,
         root_right: u64
-    ) -> bool
+    ) -> bool8
         requires root_left < 64 && root_right < 64
         terminates? {
         let rank_left: u64 in |numeric_policy|::Wrapping = sets.rank[root_left];
@@ -182,7 +182,7 @@ machine union_sets(
         sets: @mutable DisjointSet,
         root_left: u64,
         root_right: u64
-    ) -> bool
+    ) -> bool8
         requires root_left < 64 && root_right < 64
         terminates? {
         sets.parent[root_left] = root_right;
@@ -195,7 +195,7 @@ machine union_sets(
         root_right: u64,
         rank_left: u64 in |numeric_policy|::Wrapping,
         rank_right: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires root_left < 64 && root_right < 64
         terminates? {
         sets.parent[root_right] = root_left;
@@ -209,7 +209,7 @@ machine union_sets(
         sets: @mutable DisjointSet,
         root_left: u64,
         rank_left: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires root_left < 64
         terminates? {
         sets.rank[root_left] = rank_left + 1;
@@ -217,7 +217,7 @@ machine union_sets(
     }
 
     machine merged(
-    ) -> bool
+    ) -> bool8
         terminates? {
         true
     }
@@ -363,7 +363,7 @@ machine run_waves(
 
 machine verify_workload(
     sets: @mutable DisjointSet
-) -> bool
+) -> bool8
     terminates? {
     let rep_0: u64 = find(sets, 0);
     let rep_7: u64 = find(sets, 7);
@@ -375,7 +375,7 @@ machine verify_workload(
     let rep_48: u64 = find(sets, 48);
     let rep_55: u64 = find(sets, 55);
     let rep_63: u64 = find(sets, 63);
-    let agreed: bool = rep_0 == rep_7 && rep_0 == rep_35 && rep_8 == rep_39 && rep_16 == rep_31 && rep_48 == rep_55 && rep_0 != rep_8 && rep_16 != rep_48
+    let agreed: bool8 = rep_0 == rep_7 && rep_0 == rep_35 && rep_8 == rep_39 && rep_16 == rep_31 && rep_48 == rep_55 && rep_0 != rep_8 && rep_16 != rep_48
         && rep_48 != rep_63;
     transition agreed && sets.components == 8 {
         true -> checksum_loop(sets, 0, 0 as + |numeric_policy|::Wrapping),
@@ -386,7 +386,7 @@ machine verify_workload(
         sets: @mutable DisjointSet,
         index: u64,
         acc: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index < 64 {
             true -> checksum_step(sets, index, acc),
@@ -398,7 +398,7 @@ machine verify_workload(
         sets: @mutable DisjointSet,
         index: u64,
         acc: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index < 64
         terminates? {
         let rep: u64 = find(sets, index);
@@ -412,13 +412,13 @@ machine verify_workload(
 
     machine check_done(
         acc: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         acc == 12229357013220123104
     }
 
     machine failed(
-    ) -> bool
+    ) -> bool8
         terminates? {
         false
     }
@@ -431,7 +431,7 @@ machine main(
     reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     init(@mutable main.sets);
     run_waves(@mutable main.sets);
-    let ok: bool = verify_workload(@mutable main.sets);
+    let ok: bool8 = verify_workload(@mutable main.sets);
     transition ok {
         true -> pass(),
         _ -> fail()

@@ -66,7 +66,7 @@ machine logarithm(
 public machine infer(
     model: @Model,
     result: @mutable Inference
-) -> bool
+) -> bool8
     requires model.count >= 1
     requires model.count <= 16
     terminates? {
@@ -80,7 +80,7 @@ public machine infer(
         model: @Model,
         result: @mutable Inference,
         symbol: u64
-    ) -> bool
+    ) -> bool8
         requires model.count >= 1
         requires model.count <= 16
         requires symbol <= 1
@@ -100,7 +100,7 @@ public machine infer(
         zero: f64,
         one: f64,
         scale: f64
-    ) -> bool
+    ) -> bool8
         requires model.count >= 1
         requires model.count <= 16
         terminates? {
@@ -117,7 +117,7 @@ public machine infer(
         model: @Model,
         result: @mutable Inference,
         step: u64
-    ) -> bool
+    ) -> bool8
         requires model.count >= 1
         requires model.count <= 16
         requires step >= 1
@@ -133,7 +133,7 @@ public machine infer(
         model: @Model,
         result: @mutable Inference,
         step: u64
-    ) -> bool
+    ) -> bool8
         requires model.count >= 1
         requires model.count <= 16
         requires step >= 1
@@ -151,7 +151,7 @@ public machine infer(
         result: @mutable Inference,
         step: u64,
         symbol: u64
-    ) -> bool
+    ) -> bool8
         requires model.count >= 1
         requires model.count <= 16
         requires step >= 1
@@ -174,7 +174,7 @@ public machine infer(
         zero: f64,
         one: f64,
         scale: f64
-    ) -> bool
+    ) -> bool8
         requires model.count >= 1
         requires model.count <= 16
         requires step >= 1
@@ -192,7 +192,7 @@ public machine infer(
     machine backward_start(
         model: @Model,
         result: @mutable Inference
-    ) -> bool
+    ) -> bool8
         requires model.count >= 1
         requires model.count <= 16
         terminates? {
@@ -207,7 +207,7 @@ public machine infer(
         model: @Model,
         result: @mutable Inference,
         step: u64
-    ) -> bool
+    ) -> bool8
         requires step < 16
         terminates? {
         transition step > 0 {
@@ -220,7 +220,7 @@ public machine infer(
         model: @Model,
         result: @mutable Inference,
         step: u64
-    ) -> bool
+    ) -> bool8
         requires step > 0
         requires step < 16
         terminates? {
@@ -236,7 +236,7 @@ public machine infer(
         result: @mutable Inference,
         step: u64,
         symbol: u64
-    ) -> bool
+    ) -> bool8
         requires step > 0
         requires step < 16
         requires symbol <= 1

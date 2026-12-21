@@ -8,8 +8,8 @@ use arithmetic.omg;
 machine build(
     builder: @mutable BuildPlan
 ) {
-    let valid: bool = |arithmetic|::build_intervals(256);
-    let endpoint: bool = |arithmetic|::build_interval(512);
+    let valid: bool8 = |arithmetic|::build_intervals(256);
+    let endpoint: bool8 = |arithmetic|::build_interval(512);
     transition valid && endpoint {
         true -> publish(builder),
         _ -> refuse()

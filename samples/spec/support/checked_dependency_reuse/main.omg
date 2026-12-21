@@ -18,6 +18,6 @@ public machine count(
 
 public machine equal(
     value: u64
-) -> bool {
+) -> bool8 {
     value == 19u64
 }

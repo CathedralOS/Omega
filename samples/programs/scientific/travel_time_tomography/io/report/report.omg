@@ -50,7 +50,7 @@ public machine write_scaled(
         output: @mutable Output,
         units: i64,
         divisor: i64,
-        started: bool
+        started: bool8
     )
         terminates?
         requires units >= 0
@@ -87,7 +87,7 @@ public machine write_scaled(
         output: @mutable Output,
         units: i64,
         divisor: i64,
-        started: bool
+        started: bool8
     )
         terminates?
         requires units >= 0

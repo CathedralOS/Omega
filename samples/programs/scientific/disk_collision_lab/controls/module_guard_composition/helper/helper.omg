@@ -4,7 +4,7 @@ use {omega}/language/core/math/math.omg;
 public machine accepted(
     lab: @|model|::Measurements,
     choice: i32
-) -> bool {
+) -> bool8 {
     transition choice {
         0 -> test(lab),
         _ -> rejected()
@@ -12,12 +12,12 @@ public machine accepted(
 
     machine test(
         lab: @|model|::Measurements
-    ) -> bool {
+    ) -> bool8 {
         lab.events == 1 && lab.first == 0 && lab.second == 1 && |math|::abs_f64(lab.time - 2.0) <= 0.000000001 && |math|::abs_f64(lab.impulse - 1.5) <= 0.000000001
     }
 
     machine rejected(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }

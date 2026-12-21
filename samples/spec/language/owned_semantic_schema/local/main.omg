@@ -32,7 +32,7 @@ machine describe_here<T>(
 machine equal_bytes(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length == right.length {
         true -> scan(left, right),
         false -> false
@@ -41,7 +41,7 @@ machine equal_bytes(
     machine scan(
         left: @[u8],
         right: @[u8]
-    ) -> bool
+    ) -> bool8
         terminates by left.length
         requires left.length == right.length {
         transition left.length > 0u64 {
@@ -53,7 +53,7 @@ machine equal_bytes(
     machine item(
         left: @[u8],
         right: @[u8]
-    ) -> bool
+    ) -> bool8
         terminates by left.length
         requires left.length == right.length && left.length > 0u64 {
         transition left[0u64] == right[0u64] {
@@ -64,7 +64,7 @@ machine equal_bytes(
 }
 
 machine require_true(
-    value: bool
+    value: bool8
 )
     crashes? Trap {
     transition value {
@@ -84,12 +84,12 @@ machine require_true(
 machine check_qualification<'graph, 'expected>(
     payload: @|reflect|::SchemaNode<'graph>,
     expected_graph: @|reflect|::TypeSchema<'expected>,
-    same: bool
+    same: bool8
 )
     crashes? Trap {
     let expected_fields: |reflect|::SchemaMembers<'expected> = |reflect|::schema_fields(expected_graph);
     let expected: |reflect|::SchemaNode<'expected> = |reflect|::members_get(@expected_fields, 0u64);
-    let observed: bool = equal_bytes(|reflect|::node_qualified_type(payload), |reflect|::node_qualified_type(@expected));
+    let observed: bool8 = equal_bytes(|reflect|::node_qualified_type(payload), |reflect|::node_qualified_type(@expected));
     require_true(observed == same);
 }
 

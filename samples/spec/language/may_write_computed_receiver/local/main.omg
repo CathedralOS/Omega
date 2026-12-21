@@ -56,7 +56,7 @@ public CellAccess satisfies |layout|::AccessPolicy {
 machine choose<'storage>(
     chosen: @'storage mutable CellStorage in Cell::Placed,
     other: @'storage mutable CellStorage in Cell::Placed,
-    pick_chosen: bool
+    pick_chosen: bool8
 ) -> @'storage mutable CellStorage in Cell::Placed {
     transition pick_chosen {
         true -> chosen,

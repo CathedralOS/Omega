@@ -3,14 +3,14 @@
 public data Ball {
     energy: u64;
     speed: u64;
-    rising: bool;
-    valid: bool;
+    rising: bool8;
+    valid: bool8;
 }
 
 public machine step(
     energy: u64,
     speed: u64,
-    rising: bool,
+    rising: bool8,
     divisor: u64
 ) -> Ball
     requires energy <= 100000000, speed <= 10000, divisor >= 1000000000
@@ -36,7 +36,7 @@ machine drag(
     energy: u64,
     kinetic: u64,
     damped: u64,
-    rising: bool
+    rising: bool8
 ) -> Ball
     requires kinetic <= energy, energy <= 100000000, damped <= 10000
     ensures result.energy <= energy, result.speed <= 10000, result.speed * result.speed <= result.energy {
@@ -54,7 +54,7 @@ machine drag(
 machine flight(
     budget: u64,
     speed: u64,
-    rising: bool
+    rising: bool8
 ) -> Ball
     requires budget <= 100000000, speed <= 10100
     ensures result.energy <= budget, result.speed <= 10000, result.speed * result.speed <= result.energy {

@@ -8,7 +8,7 @@ public data Newton [copy] {
     residual: |model|::Vector;
     delta: |model|::Vector;
     field: |rates|::Field;
-    success: bool;
+    success: bool8;
     iteration: u64;
     damping: f64;
     backtracks: u64;
@@ -18,7 +18,7 @@ public data Newton [copy] {
 machine linear(
     newton: @mutable Newton,
     step: f64
-) -> bool {
+) -> bool8 {
     let aa: f64 = 1.0 - step * newton.field.aa;
     let ab: f64 = 0.0 - step * newton.field.ab;
     let ac: f64 = 0.0 - step * newton.field.ac;
@@ -46,7 +46,7 @@ machine linear(
         cb: f64,
         cc: f64,
         determinant: f64
-    ) -> bool {
+    ) -> bool8 {
         let a: f64 = 0.0 - newton.residual.a;
         let b: f64 = 0.0 - newton.residual.b;
         let c: f64 = 0.0 - newton.residual.c;
@@ -57,7 +57,7 @@ machine linear(
     }
 
     machine failed(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }
@@ -136,7 +136,7 @@ public machine implicit(
     ) -> Newton
         terminates? {
         mutable next: Newton = newton;
-        let solved: bool = linear(@mutable next, step);
+        let solved: bool8 = linear(@mutable next, step);
         next.damping = 1.0;
         next.backtracks = 0;
         transition solved {

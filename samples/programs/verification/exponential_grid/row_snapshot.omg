@@ -348,10 +348,10 @@ machine discharge(
 public machine accepts(
     answer: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= 512, answer <= 9000000000 {
     mutable rows: [|arithmetic|::Row; 16];
-    let built: bool = |arithmetic|::collect(@mutable rows, index, 16, 1000000000000000, 1000000000000000);
+    let built: bool8 = |arithmetic|::collect(@mutable rows, index, 16, 1000000000000000, 1000000000000000);
     transition {
         !built -> false,
         _ -> validates(@rows, answer, index)
@@ -362,7 +362,7 @@ public machine validates(
     rows: @[|arithmetic|::Row; 16],
     answer: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= 512, answer <= 9000000000 {
     let cert: |arithmetic|::Certificate = |arithmetic|::snapshot(rows);
     let checked: |arithmetic|::Checked = |arithmetic|::certify(@cert, index, answer);

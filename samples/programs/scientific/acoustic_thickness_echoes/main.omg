@@ -194,7 +194,7 @@ machine main(
         blocks?
         crashes? Trap
         terminates? {
-        let ended: bool = blocks? |tokens|::at_end();
+        let ended: bool8 = blocks? |tokens|::at_end();
         transition ended {
             true -> process(acquisition),
             false -> malformed()

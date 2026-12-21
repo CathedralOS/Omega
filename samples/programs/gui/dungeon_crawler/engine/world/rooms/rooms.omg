@@ -18,8 +18,8 @@ public data Reward [copy] {
 public data Exit<const Rooms: u64> [copy]
     requires Rooms >= 1, destination < Rooms {
     destination: u64;
-    open: bool;
-    needs_key: bool;
+    open: bool8;
+    needs_key: bool8;
 }
 
 public data Room<const Rooms: u64> [copy]
@@ -28,7 +28,7 @@ public data Room<const Rooms: u64> [copy]
     layout: Layout;
     reward: Reward;
     name: [u8; 10];
-    inhabited: bool;
+    inhabited: bool8;
 }
 
 public data Dungeon<const Rooms: u64>
@@ -37,16 +37,16 @@ public data Dungeon<const Rooms: u64>
 }
 
 public data RoomProgress [copy] {
-    visited: bool;
-    cleared: bool;
-    reward_taken: bool;
+    visited: bool8;
+    cleared: bool8;
+    reward_taken: bool8;
 }
 
 public data Progress<const Rooms: u64> [copy]
     requires Rooms >= 1 {
     rooms: [RoomProgress; Rooms];
-    key: bool;
-    won: bool;
+    key: bool8;
+    won: bool8;
 }
 
 public machine exit_for<const Rooms: u64>(
@@ -61,7 +61,7 @@ public machine tile_at<const Rooms: u64>(
     room: @Room<Rooms>,
     column: i32,
     row: i32,
-    key: bool
+    key: bool8
 ) -> i32
     requires Rooms >= 1
     ensures result >= 0 && result <= 4 {
@@ -74,7 +74,7 @@ public machine tile_at<const Rooms: u64>(
         room: @Room<Rooms>,
         column: i32,
         row: i32,
-        key: bool
+        key: bool8
     ) -> i32
         ensures result >= 0 && result <= 4 {
         transition row == 0 && column >= |configuration|::DOOR_COLUMN_START && column <= |configuration|::DOOR_COLUMN_END {
@@ -87,7 +87,7 @@ public machine tile_at<const Rooms: u64>(
         room: @Room<Rooms>,
         column: i32,
         row: i32,
-        key: bool
+        key: bool8
     ) -> i32
         ensures result >= 0 && result <= 4 {
         transition row == |configuration|::ROOM_LAST_ROW && column >= |configuration|::DOOR_COLUMN_START && column <= |configuration|::DOOR_COLUMN_END {
@@ -100,7 +100,7 @@ public machine tile_at<const Rooms: u64>(
         room: @Room<Rooms>,
         column: i32,
         row: i32,
-        key: bool
+        key: bool8
     ) -> i32
         ensures result >= 0 && result <= 4 {
         transition column == 0 && row >= |configuration|::DOOR_ROW_START && row <= |configuration|::DOOR_ROW_END {
@@ -113,7 +113,7 @@ public machine tile_at<const Rooms: u64>(
         room: @Room<Rooms>,
         column: i32,
         row: i32,
-        key: bool
+        key: bool8
     ) -> i32
         ensures result >= 0 && result <= 4 {
         transition column == |configuration|::ROOM_LAST_COLUMN && row >= |configuration|::DOOR_ROW_START && row <= |configuration|::DOOR_ROW_END {
@@ -124,7 +124,7 @@ public machine tile_at<const Rooms: u64>(
 
     machine doorway(
         exit: Exit<Rooms>,
-        key: bool
+        key: bool8
     ) -> i32
         ensures result >= 0 && result <= 4 {
         transition exit.open {
@@ -134,8 +134,8 @@ public machine tile_at<const Rooms: u64>(
     }
 
     machine lock(
-        locked: bool,
-        key: bool
+        locked: bool8,
+        key: bool8
     ) -> i32
         ensures result >= 0 && result <= 4 {
         transition locked && !key {

@@ -18,7 +18,7 @@ machine simulate(
     remaining: u64,
     energy: u64,
     speed: u64,
-    rising: bool,
+    rising: bool8,
     divisor: u64
 )
     requires remaining <= 650, energy <= 100000000, speed <= 10000, divisor >= 1000000000
@@ -35,7 +35,7 @@ machine simulate(
         remaining: u64,
         energy: u64,
         speed: u64,
-        rising: bool,
+        rising: bool8,
         divisor: u64
     )
         requires remaining > 0, remaining <= 650, energy <= 100000000, speed <= 10000, divisor >= 1000000000 {
@@ -59,7 +59,7 @@ machine report(
     tick: u64,
     energy: u64,
     speed: u64,
-    rising: bool
+    rising: bool8
 )
     requires speed <= 10000
     reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
@@ -77,7 +77,7 @@ machine report(
         tick: u64,
         height: u64,
         speed: u64,
-        rising: bool,
+        rising: bool8,
         energy: u64
     ) {
         decimal(tick, 100);
@@ -93,7 +93,7 @@ machine report(
 
     machine sign(
         speed: u64,
-        rising: bool
+        rising: bool8
     ) {
         transition {
             speed > 0 && rising == false -> minus(),

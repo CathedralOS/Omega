@@ -80,7 +80,7 @@ machine partition(
 }
 
 machine exercise(
-    select: bool
+    select: bool8
 ) -> Parts {
     let whole: Region in First & Second = issue();
     partition(whole, 16)
@@ -88,8 +88,8 @@ machine exercise(
 
 machine inspect(
     parts: Parts
-) -> bool {
-    let correct: bool = parts.left.base == 10 && parts.left.length == 16 && parts.right.base == 26 && parts.right.length == 32;
+) -> bool8 {
+    let correct: bool8 = parts.left.base == 10 && parts.left.length == 16 && parts.right.base == 26 && parts.right.length == 32;
     let { left, right } = parts;
     |drop|::drop(left);
     |drop|::drop(right);
@@ -98,8 +98,8 @@ machine inspect(
 
 machine main()
     crashes? Trap {
-    let first: bool = inspect(exercise(true));
-    let second: bool = inspect(exercise(false));
+    let first: bool8 = inspect(exercise(true));
+    let second: bool8 = inspect(exercise(false));
     transition first && second {
         true -> done(),
         _ -> wrong()

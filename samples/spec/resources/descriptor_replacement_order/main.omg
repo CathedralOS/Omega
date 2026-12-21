@@ -13,7 +13,7 @@ data Bundle<'storage> {
 
 machine observe<'storage>(
     bundle: @Bundle<'storage>
-) -> bool {
+) -> bool8 {
     bundle.entries[0].first.value == 41 && bundle.entries[0].second.value == 19
 }
 
@@ -28,7 +28,7 @@ machine change<'storage>(
 machine replace<'storage>(
     bundle: Bundle<'storage>,
     incoming: @'storage Cell
-) -> bool {
+) -> bool8 {
     mutable updated_bundle: Bundle<'storage> = bundle;
     updated_bundle.entries[0].first = change(@mutable updated_bundle, incoming);
     observe(@updated_bundle)
@@ -40,7 +40,7 @@ machine main()
     let new: Cell = Cell { value: 41 };
     let sibling: Cell = Cell { value: 19 };
     let bundle: Bundle = Bundle { entries: [Views { first: @old, second: @sibling }] };
-    let replaced: bool = replace(bundle, @new);
+    let replaced: bool8 = replace(bundle, @new);
     transition replaced && old.value == 17 && sibling.value == 19 {
         true -> done(),
         false -> bad()

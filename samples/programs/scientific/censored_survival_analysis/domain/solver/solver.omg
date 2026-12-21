@@ -155,10 +155,10 @@ public machine analyze(
         requires (index as - |numeric_policy|::Wrapping) >= 0 && (index as - |numeric_policy|::Wrapping) < 32
         terminates? {
         let idx: i32 = index as - |numeric_policy|::Wrapping;
-        let selected: bool = group == -1 || records.group[idx] == group as - |numeric_policy|::Wrapping;
-        let at_risk: bool = selected && records.time[idx] >= time;
-        let failure: bool = selected && records.time[idx] == time && records.event[idx] == 1;
-        let censored: bool = selected && records.time[idx] == time && records.event[idx] == 0;
+        let selected: bool8 = group == -1 || records.group[idx] == group as - |numeric_policy|::Wrapping;
+        let at_risk: bool8 = selected && records.time[idx] >= time;
+        let failure: bool8 = selected && records.time[idx] == time && records.event[idx] == 1;
+        let censored: bool8 = selected && records.time[idx] == time && records.event[idx] == 0;
         let risk_step: i32 in |numeric_policy|::Wrapping = indicator(at_risk);
         let next_risk: i32 in |numeric_policy|::Wrapping = risk + risk_step;
         let event_step: i32 in |numeric_policy|::Wrapping = indicator(failure);
@@ -235,7 +235,7 @@ public machine analyze(
         let zero_flag: i32 in |numeric_policy|::Wrapping = indicator(survival == 0.0);
         table.zero[index as - |numeric_policy|::Wrapping] = zero_flag as - |numeric_policy|::Wrapping;
         table.count = index + 1;
-        let reached: bool = half(table);
+        let reached: bool8 = half(table);
         transition table.median_status == 0 && reached {
             true -> median(records, group, table, logrank, time, survival, greenwood),
             false -> next(records, group, table, logrank, time, survival, greenwood)
@@ -282,7 +282,7 @@ public machine analyze(
 }
 
 machine indicator(
-    condition: bool
+    condition: bool8
 ) -> i32 in |numeric_policy|::Wrapping {
     transition condition {
         true -> 1 as + |numeric_policy|::Wrapping,
@@ -389,7 +389,7 @@ machine product(
 
 machine half(
     table: @|model|::Table
-) -> bool
+) -> bool8
     terminates? {
     mutable twice: [u64 in |numeric_policy|::Wrapping; 4] = table.numerator;
     product(@mutable twice, 2 as + |numeric_policy|::Wrapping);
@@ -401,7 +401,7 @@ machine half(
     machine limb2(
         table: @|model|::Table,
         twice: @[u64 in |numeric_policy|::Wrapping; 4]
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition twice[2] != table.denominator[2] {
             true -> (twice[2] < table.denominator[2]),
@@ -412,7 +412,7 @@ machine half(
     machine limb1(
         table: @|model|::Table,
         twice: @[u64 in |numeric_policy|::Wrapping; 4]
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition twice[1] != table.denominator[1] {
             true -> (twice[1] < table.denominator[1]),

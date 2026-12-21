@@ -9,7 +9,7 @@ public data Reader {
     consumed: i32;
 }
 public data Number [copy] {
-    valid: bool;
+    valid: bool8;
     value: f64;
 }
 
@@ -52,7 +52,7 @@ machine character(
 
 machine whitespace(
     value: i32
-) -> bool {
+) -> bool8 {
     transition {
         _ -> (value == 32 || value == 10 || value == 13 || value == 9)
     }
@@ -153,7 +153,7 @@ public machine number(
 
 public machine ended(
     reader: @mutable Reader
-) -> bool
+) -> bool8
     terminates?
     reaches |process_authority|::StandardInput
     invokes |console|::Console
@@ -165,7 +165,7 @@ public machine ended(
 
     machine scan(
         reader: @mutable Reader
-    ) -> bool
+    ) -> bool8
         terminates?
         blocks? {
         let value: i32 = blocks? character(reader);
@@ -178,7 +178,7 @@ public machine ended(
     machine space(
         reader: @mutable Reader,
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition whitespace(value) {

@@ -15,5 +15,5 @@ public data Fit {
     residual: [f64; 5];
     sse: f64;
     mask: i32;
-    nonidentifiable: bool;
+    nonidentifiable: bool8;
 }

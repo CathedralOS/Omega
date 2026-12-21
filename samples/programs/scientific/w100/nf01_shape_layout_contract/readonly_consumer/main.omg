@@ -9,7 +9,7 @@ machine equals(
     row: u64,
     column: u64,
     expected: i32
-) -> bool {
+) -> bool8 {
     let result: |matrix_layout|::ReadResult = |matrix_layout|::try_read(backing, layout, row, column);
     transition result {
         |matrix_layout|::ReadResult::Ok { value } -> (value == expected),
@@ -19,7 +19,7 @@ machine equals(
 
 machine is_invalid(
     result: |matrix_layout|::ReadResult
-) -> bool {
+) -> bool8 {
     transition result {
         |matrix_layout|::ReadResult::Invalid -> true,
         |matrix_layout|::ReadResult::Ok { value } -> false
@@ -68,13 +68,13 @@ machine main(
     let zero: [i32; 0] = [];
     let backing_view: @[i32] = @backing[..];
     let checked_last: i32 = last_of_valid_layout(backing_view, @layout);
-    let full_valid: bool = |matrix_layout|::valid_readonly(@layout, 6);
-    let full_mutable: bool = |matrix_layout|::valid_mutable(@layout, 6);
-    let empty_valid: bool = |matrix_layout|::valid_readonly(@empty, 0);
-    let empty_mutable: bool = |matrix_layout|::valid_mutable(@empty, 0);
-    let overflow_rejected: bool = !|matrix_layout|::valid_readonly(@huge, 6);
+    let full_valid: bool8 = |matrix_layout|::valid_readonly(@layout, 6);
+    let full_mutable: bool8 = |matrix_layout|::valid_mutable(@layout, 6);
+    let empty_valid: bool8 = |matrix_layout|::valid_readonly(@empty, 0);
+    let empty_mutable: bool8 = |matrix_layout|::valid_mutable(@empty, 0);
+    let overflow_rejected: bool8 = !|matrix_layout|::valid_readonly(@huge, 6);
     let invalid_layout_read: |matrix_layout|::ReadResult = |matrix_layout|::try_read(backing_view, @huge, 0, 0);
-    let invalid_layout_rejected: bool = is_invalid(invalid_layout_read);
+    let invalid_layout_rejected: bool8 = is_invalid(invalid_layout_read);
     let empty_read: |matrix_layout|::ReadResult = |matrix_layout|::try_read(@zero[..], @empty, 0, 0);
     let outside: |matrix_layout|::ReadResult = |matrix_layout|::try_read(backing_view, @layout, 2, 0);
     transition empty_read {
@@ -96,7 +96,7 @@ machine main(
         layout: @|matrix_layout|::Layout2,
         swapped: @|matrix_layout|::Layout2,
         outside: |matrix_layout|::ReadResult,
-        valid: bool
+        valid: bool8
     ) {
         transition outside {
             |matrix_layout|::ReadResult::Invalid -> entries(context, backing, layout, swapped, valid),
@@ -109,15 +109,15 @@ machine main(
         backing: @[i32],
         layout: @|matrix_layout|::Layout2,
         swapped: @|matrix_layout|::Layout2,
-        valid: bool
+        valid: bool8
     ) {
-        let first: bool = equals(backing, layout, 0, 0, 1);
-        let second: bool = equals(backing, layout, 0, 1, 2);
-        let third: bool = equals(backing, layout, 0, 2, 3);
-        let fourth: bool = equals(backing, layout, 1, 0, 4);
-        let fifth: bool = equals(backing, layout, 1, 1, 5);
-        let sixth: bool = equals(backing, layout, 1, 2, 6);
-        let transposed: bool = equals(backing, swapped, 2, 1, 6);
+        let first: bool8 = equals(backing, layout, 0, 0, 1);
+        let second: bool8 = equals(backing, layout, 0, 1, 2);
+        let third: bool8 = equals(backing, layout, 0, 2, 3);
+        let fourth: bool8 = equals(backing, layout, 1, 0, 4);
+        let fifth: bool8 = equals(backing, layout, 1, 1, 5);
+        let sixth: bool8 = equals(backing, layout, 1, 2, 6);
+        let transposed: bool8 = equals(backing, swapped, 2, 1, 6);
         transition valid && first && second && third && fourth && fifth && sixth && transposed {
             true -> good(context),
             false -> bad(context)

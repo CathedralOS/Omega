@@ -11,7 +11,7 @@ machine release(
 
 machine check_ticket(
     ticket: Ticket,
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {

@@ -7,14 +7,14 @@ public data Readings {
     wheel: i32 in |policy|::Wrapping;
     radar: i32 in |policy|::Wrapping;
     counter: i32 in |policy|::Wrapping;
-    fault: bool;
+    fault: bool8;
 }
 
 public machine pack(
     wheel: i32 in |policy|::Wrapping,
     radar: i32 in |policy|::Wrapping,
     counter: i32 in |policy|::Wrapping,
-    fault: bool
+    fault: bool8
 ) -> i32 in |policy|::Wrapping {
     let status: i32 = match fault {
         true -> 1,

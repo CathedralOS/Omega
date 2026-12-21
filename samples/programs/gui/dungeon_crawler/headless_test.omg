@@ -23,7 +23,7 @@ public machine test_initial_frame_contains_hero_and_hud()
     crashes? Trap
     terminates? {
     mutable state: |app|::Main;
-    let ready: bool = |app|::prepare(@mutable state);
+    let ready: bool8 = |app|::prepare(@mutable state);
     require_true(ready);
 
     |app|::render_frame(@mutable state);
@@ -38,7 +38,7 @@ public machine test_east_input_moves_rendered_hero()
     crashes? Trap
     terminates? {
     mutable state: |app|::Main;
-    let ready: bool = |app|::prepare(@mutable state);
+    let ready: bool8 = |app|::prepare(@mutable state);
     require_true(ready);
     hold_east(@mutable state, 8);
     require_true(state.game.actors.items[0].position.x == MOVED_X);
@@ -84,7 +84,7 @@ machine hold_east(
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {

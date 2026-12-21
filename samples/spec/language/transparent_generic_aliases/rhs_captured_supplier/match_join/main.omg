@@ -9,8 +9,8 @@ machine observe(
 }
 
 machine joined(
-    flag: bool
-) -> bool {
+    flag: bool8
+) -> bool8 {
     let Count: u64 = 17u64;
     let Bias: u64 = 9u64;
     let original: |buffers|::Padded<3u64> = [17u8, 0u8, 0u8, 42u8];

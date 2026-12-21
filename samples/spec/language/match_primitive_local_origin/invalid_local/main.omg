@@ -3,7 +3,7 @@
 // The twin selects the other local.
 
 machine choose(
-) -> bool
+) -> bool8
     ensures result == true {
     true
 }

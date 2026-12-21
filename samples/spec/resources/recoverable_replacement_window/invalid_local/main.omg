@@ -23,7 +23,7 @@ data Holder {
 
 machine attempt(
     token: Token,
-    succeed: bool,
+    succeed: bool8,
     observed: u64
 ) -> Outcome {
     transition succeed {
@@ -62,7 +62,7 @@ machine observe(
 
 machine repair(
     holder: @mutable Holder,
-    succeed: bool
+    succeed: bool8
 ) {
     let alias: @mutable Token = @mutable holder.token;
     let first: Outcome = attempt($alias, succeed, observe(@mutable holder.sibling));
@@ -80,7 +80,7 @@ machine main()
     mutable holder: Holder = Holder { token: Token { value: 42 }, sibling: 7 };
     repair(@mutable holder, false);
     repair(@mutable holder, true);
-    let correct: bool = holder.token.value == 44 && holder.sibling == 19;
+    let correct: bool8 = holder.token.value == 44 && holder.sibling == 19;
     |drop|::drop(holder.token);
     transition correct {
         true -> done(),

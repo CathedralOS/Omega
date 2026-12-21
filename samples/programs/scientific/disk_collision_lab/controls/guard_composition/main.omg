@@ -10,7 +10,7 @@ data Probe {
 machine accepted(
     probe: @Probe,
     choice: i32
-) -> bool {
+) -> bool8 {
     transition choice {
         0 -> test(probe),
         _ -> rejected()
@@ -18,12 +18,12 @@ machine accepted(
 
     machine test(
         probe: @Probe
-    ) -> bool {
+    ) -> bool8 {
         |math|::abs_f64(probe.reading - 1.0) <= 0.000000001
     }
 
     machine rejected(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }

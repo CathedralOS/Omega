@@ -22,7 +22,7 @@ public machine integer(
     machine digit(
         value: u64,
         place: u64,
-        started: bool
+        started: bool8
     )
         terminates?
         requires place > 0 {
@@ -50,7 +50,7 @@ public machine integer(
     machine advance(
         value: u64,
         place: u64,
-        started: bool
+        started: bool8
     )
         terminates?
         requires place > 0 {
@@ -105,7 +105,7 @@ public machine number(
     machine digit(
         value: i64 in |numeric_policy|::Wrapping,
         place: i64,
-        started: bool
+        started: bool8
     )
         terminates?
         requires place > 0 {
@@ -133,7 +133,7 @@ public machine number(
     machine advance(
         value: i64 in |numeric_policy|::Wrapping,
         place: i64,
-        started: bool
+        started: bool8
     )
         terminates?
         requires place > 0 {

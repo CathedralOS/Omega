@@ -8,7 +8,7 @@ machine halt(
 
 boundary trait AbortGate {
     machine verify(
-        ready: bool
+        ready: bool8
     ) -> u32
         reaches none
         crashes? Abort;
@@ -16,7 +16,7 @@ boundary trait AbortGate {
 
 StrictGate satisfies AbortGate {
     machine verify(
-        ready: bool
+        ready: bool8
     ) -> u32
         crashes? Abort {
         transition ready {

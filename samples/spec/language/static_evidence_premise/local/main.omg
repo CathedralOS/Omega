@@ -5,42 +5,42 @@
 // Expected exit: 0
 trait Kept {
     machine holds(
-        value: bool
-    ) -> bool
+        value: bool8
+    ) -> bool8
         reaches none;
 }
 
 machine yes_holds(
-    value: bool
-) -> bool {
+    value: bool8
+) -> bool8 {
     true
 }
 
 YesKept satisfies Kept {
     machine holds(
-        value: bool
-    ) -> bool {
+        value: bool8
+    ) -> bool8 {
         yes_holds(value)
     }
 }
 
 machine no_holds(
-    value: bool
-) -> bool {
+    value: bool8
+) -> bool8 {
     false
 }
 
 NoKept satisfies Kept {
     machine holds(
-        value: bool
-    ) -> bool {
+        value: bool8
+    ) -> bool8 {
         no_holds(value)
     }
 }
 
 machine project<const Proof: Kept>(
-    kept: bool
-) -> bool
+    kept: bool8
+) -> bool8
     requires kept == true
     requires Proof::holds(kept)
     ensures result == Proof::holds(kept) {
@@ -48,16 +48,16 @@ machine project<const Proof: Kept>(
 }
 
 machine hold(
-    direct: bool
-) -> bool
+    direct: bool8
+) -> bool8
     requires direct == true {
     true
 }
 
 machine main()
     crashes? Trap {
-    let kept: bool = true;
-    let direct: bool = project::<YesKept>(kept);
+    let kept: bool8 = true;
+    let direct: bool8 = project::<YesKept>(kept);
     transition hold(direct) {
         true -> done(),
         _ -> bad()

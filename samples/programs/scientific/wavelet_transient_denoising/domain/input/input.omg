@@ -9,7 +9,7 @@ public data Reader {
     consumed: i32;
 }
 public data Number [copy] {
-    valid: bool;
+    valid: bool8;
     value: f64;
 }
 
@@ -52,7 +52,7 @@ machine character(
 
 machine whitespace(
     value: i32
-) -> bool {
+) -> bool8 {
     transition {
         _ -> (value == 32 || value == 10 || value == 13 || value == 9)
     }
@@ -112,7 +112,7 @@ public machine number(
         accumulated: f64,
         digits: i32,
         fraction: i32,
-        decimal: bool,
+        decimal: bool8,
         divisor: f64
     ) -> Number
         terminates?
@@ -131,7 +131,7 @@ public machine number(
         accumulated: f64,
         digits: i32,
         fraction: i32,
-        decimal: bool,
+        decimal: bool8,
         divisor: f64
     ) -> Number
         terminates?
@@ -163,7 +163,7 @@ public machine number(
         accumulated: f64,
         digits: i32,
         fraction: i32,
-        decimal: bool,
+        decimal: bool8,
         divisor: f64
     ) -> Number
         terminates?
@@ -196,14 +196,14 @@ public machine number(
         accumulated: f64,
         digits: i32,
         fraction: i32,
-        decimal: bool
+        decimal: bool8
     ) -> Number
         requires digits >= 0 && digits <= 13 {
-        let separated: bool = match value == -1 {
+        let separated: bool8 = match value == -1 {
             true -> true,
             _ -> whitespace(value)
         };
-        let complete: bool = match decimal {
+        let complete: bool8 = match decimal {
             true -> fraction > 0,
             _ -> true
         };
@@ -216,7 +216,7 @@ public machine number(
 
 public machine ended(
     reader: @mutable Reader
-) -> bool
+) -> bool8
     terminates?
     reaches |process_authority|::StandardInput
     invokes |console|::Console
@@ -228,7 +228,7 @@ public machine ended(
 
     machine scan(
         reader: @mutable Reader
-    ) -> bool
+    ) -> bool8
         terminates?
         blocks? {
         let value: i32 = blocks? character(reader);
@@ -241,7 +241,7 @@ public machine ended(
     machine space(
         reader: @mutable Reader,
         value: i32
-    ) -> bool
+    ) -> bool8
         terminates?
         blocks? {
         transition whitespace(value) {

@@ -95,7 +95,7 @@ public machine walk(
 public machine tick(
     game: @mutable Game,
     direction: i32,
-    swing: bool
+    swing: bool8
 )
     requires direction >= -1 && direction < 4 {
     let selected: u64 = game.camera.actor;
@@ -107,7 +107,7 @@ public machine tick(
     machine update(
         game: @mutable Game,
         direction: i32,
-        swing: bool
+        swing: bool8
     )
         requires direction >= -1 && direction < 4 {
         game.clock = |clock|::advance_clock(game.clock);
@@ -177,7 +177,7 @@ machine rewards(
 ) {
     let selected: u64 = game.camera.actor;
     let room: u64 = game.camera.room;
-    let hostile: bool = |systems|::room_has_hostiles(@game.actors, room, game.actors.items[selected].faction);
+    let hostile: bool8 = |systems|::room_has_hostiles(@game.actors, room, game.actors.items[selected].faction);
     transition !hostile {
         true -> mark(game, selected, room),
         _ -> done()
@@ -273,7 +273,7 @@ public machine capture(
 
 public machine verify(
     game: @mutable Game
-) -> bool {
+) -> bool8 {
     reset(game);
     let wall: i32 = |rooms|::tile_at::<|configuration|::ROOM_COUNT>(@game.dungeon.rooms[0], 0, 1, false);
     let door: i32 = |rooms|::tile_at::<|configuration|::ROOM_COUNT>(@game.dungeon.rooms[0], 15, 4, false);

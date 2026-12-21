@@ -8,7 +8,7 @@ public machine convolve(
     kernel: @[f64; 5],
     length: i32 in |numeric_policy|::Wrapping,
     width: i32 in |numeric_policy|::Wrapping,
-    adjoint: bool
+    adjoint: bool8
 )
     terminates? {
     transition {
@@ -21,7 +21,7 @@ public machine convolve(
         kernel: @[f64; 5],
         length: i32 in |numeric_policy|::Wrapping,
         width: i32 in |numeric_policy|::Wrapping,
-        adjoint: bool,
+        adjoint: bool8,
         index: i32 in |numeric_policy|::Wrapping
     )
         terminates? {
@@ -37,7 +37,7 @@ public machine convolve(
         kernel: @[f64; 5],
         length: i32 in |numeric_policy|::Wrapping,
         width: i32 in |numeric_policy|::Wrapping,
-        adjoint: bool,
+        adjoint: bool8,
         index: i32 in |numeric_policy|::Wrapping,
         tap: i32 in |numeric_policy|::Wrapping,
         total: f64
@@ -55,7 +55,7 @@ public machine convolve(
         kernel: @[f64; 5],
         length: i32 in |numeric_policy|::Wrapping,
         width: i32 in |numeric_policy|::Wrapping,
-        adjoint: bool,
+        adjoint: bool8,
         index: i32 in |numeric_policy|::Wrapping,
         tap: i32 in |numeric_policy|::Wrapping,
         total: f64
@@ -79,7 +79,7 @@ public machine convolve(
         kernel: @[f64; 5],
         length: i32 in |numeric_policy|::Wrapping,
         width: i32 in |numeric_policy|::Wrapping,
-        adjoint: bool,
+        adjoint: bool8,
         index: i32 in |numeric_policy|::Wrapping,
         tap: i32 in |numeric_policy|::Wrapping,
         total: f64,
@@ -109,7 +109,7 @@ public machine convolve(
         kernel: @[f64; 5],
         length: i32 in |numeric_policy|::Wrapping,
         width: i32 in |numeric_policy|::Wrapping,
-        adjoint: bool,
+        adjoint: bool8,
         index: i32 in |numeric_policy|::Wrapping,
         total: f64
     )
@@ -126,7 +126,7 @@ public machine convolve(
         kernel: @[f64; 5],
         length: i32 in |numeric_policy|::Wrapping,
         width: i32 in |numeric_policy|::Wrapping,
-        adjoint: bool,
+        adjoint: bool8,
         index: i32 in |numeric_policy|::Wrapping,
         total: f64
     )

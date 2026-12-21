@@ -15,7 +15,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 data Main {
     geometry: |array|::Geometry;
     selection: i32;
-    all: bool;
+    all: bool8;
     sample: i32;
     powers: [f64; 9];
     amplitude: f64;
@@ -185,7 +185,7 @@ machine main(
     )
         terminates? {
         |fixtures|::fixtures_load(@mutable main.geometry, main.selection);
-        let valid: bool = |array|::valid(@main.geometry);
+        let valid: bool8 = |array|::valid(@main.geometry);
         transition valid {
             true -> prepare(main),
             false -> invalid_geometry(main)

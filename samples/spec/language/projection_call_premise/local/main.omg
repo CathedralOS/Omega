@@ -3,20 +3,20 @@
 // Place: local.
 // Expected exit: 0
 data Mark [copy] {
-    kept: bool;
+    kept: bool8;
 }
 
 machine project(
     mark: Mark
-) -> bool
+) -> bool8
     requires mark.kept
     ensures result == true {
     mark.kept
 }
 
 machine hold(
-    direct: bool
-) -> bool
+    direct: bool8
+) -> bool8
     requires direct == true {
     true
 }
@@ -24,7 +24,7 @@ machine hold(
 machine main()
     crashes? Trap {
     let mark: Mark = Mark { kept: true };
-    let direct: bool = project(mark);
+    let direct: bool8 = project(mark);
     transition hold(direct) {
         true -> done(),
         _ -> bad()

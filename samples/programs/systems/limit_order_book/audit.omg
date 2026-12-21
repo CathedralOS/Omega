@@ -3,7 +3,7 @@ use book.omg;
 // A read-only level query sums all orders, including partially filled ones.
 public machine depth(
     ledger: @|book|::Book,
-    buy: bool,
+    buy: bool8,
     price: u64
 ) -> u64
     terminates?
@@ -14,7 +14,7 @@ public machine depth(
 
     machine scan(
         ledger: @|book|::Book,
-        buy: bool,
+        buy: bool8,
         price: u64,
         slot: u64,
         total: u64
@@ -29,7 +29,7 @@ public machine depth(
 
     machine level(
         ledger: @|book|::Book,
-        buy: bool,
+        buy: bool8,
         price: u64,
         slot: u64,
         total: u64
@@ -62,7 +62,7 @@ public machine balanced(
     volume: u64,
     cents: u64,
     outstanding: u64
-) -> bool
+) -> bool8
     terminates?
     crashes? Trap {
     let expected: Totals = Totals {
@@ -82,7 +82,7 @@ public machine balanced(
         expected: Totals,
         slot: u64,
         sums: Totals
-    ) -> bool
+    ) -> bool8
         terminates?
         crashes? Trap {
         transition slot < 12 {
@@ -96,7 +96,7 @@ public machine balanced(
         expected: Totals,
         slot: u64,
         sums: Totals
-    ) -> bool
+    ) -> bool8
         requires slot < 12
         terminates?
         crashes? Trap {
@@ -131,7 +131,7 @@ public machine balanced(
     machine finish(
         expected: Totals,
         sums: Totals
-    ) -> bool {
+    ) -> bool8 {
         sums.bought == expected.bought && sums.sold == expected.sold && sums.paid == expected.paid && sums.received == expected.received && sums.resting == expected.resting
     }
 }

@@ -12,7 +12,7 @@ public machine integral(
     span: f64,
     panels: u64,
     contrast: f64,
-    difference: bool
+    difference: bool8
 ) -> f64
     requires panels >= 1 && panels <= 320 {
     let divisor: f64 = |float_operations|::F64::from_i32(panels as i32);
@@ -28,7 +28,7 @@ public machine integral(
         index: u64,
         sum: f64,
         contrast: f64,
-        difference: bool
+        difference: bool8
     ) -> f64
         requires panels >= 1 && panels <= 320 && index <= panels
         terminates by index -> |nat|::Nat::IncreasingTo(panels) {
@@ -45,7 +45,7 @@ public machine integral(
         index: u64,
         sum: f64,
         contrast: f64,
-        difference: bool
+        difference: bool8
     ) -> f64
         requires panels >= 1 && panels <= 320 && index < panels
         terminates by index -> |nat|::Nat::IncreasingTo(panels) {
@@ -62,7 +62,7 @@ public machine integral(
         index: u64,
         sum: f64,
         contrast: f64,
-        difference: bool
+        difference: bool8
     ) -> f64
         requires panels >= 1 && panels <= 320 && index < panels && index <= 320
         terminates by index -> |nat|::Nat::IncreasingTo(panels) {
@@ -85,7 +85,7 @@ public machine integral(
 machine kernel(
     x: f64,
     contrast: f64,
-    difference: bool
+    difference: bool8
 ) -> f64 {
     let decay: f64 = exponential(0.0 - x);
     let numerator: f64 = x * x * x * decay;
@@ -197,7 +197,7 @@ public machine band(
     minimum: f64,
     maximum: f64,
     contrast: f64,
-    difference: bool
+    difference: bool8
 ) -> f64 {
     transition temperature == 0.0 {
         true -> (0.0),
@@ -209,7 +209,7 @@ public machine band(
         minimum: f64,
         maximum: f64,
         contrast: f64,
-        difference: bool
+        difference: bool8
     ) -> f64 {
         let lower: f64 = 14387.768775039337 / (maximum * temperature);
         // Compute width directly: subtracting reciprocal endpoints needlessly
@@ -225,7 +225,7 @@ public machine band(
         lower: f64,
         span: f64,
         contrast: f64,
-        difference: bool
+        difference: bool8
     ) -> f64 {
         transition lower + span > 80.0 {
             true -> partition(lower, 80.0 - lower, 1, contrast, difference),
@@ -238,7 +238,7 @@ public machine band(
         span: f64,
         panels: u64,
         contrast: f64,
-        difference: bool
+        difference: bool8
     ) -> f64
         requires panels >= 1 && panels <= 321
         terminates by panels -> |nat|::Nat::IncreasingTo(321) {
@@ -253,7 +253,7 @@ public machine band(
         span: f64,
         panels: u64,
         contrast: f64,
-        difference: bool
+        difference: bool8
     ) -> f64
         requires panels >= 1 && panels <= 320
         terminates by panels -> |nat|::Nat::IncreasingTo(321) {

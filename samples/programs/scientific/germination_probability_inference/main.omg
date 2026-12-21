@@ -24,7 +24,7 @@ machine main(
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     main.reader.consumed = 0;
     mutable input: |input|::Input;
-    let valid: bool = blocks? |input|::read_input(@mutable main.reader, @mutable input);
+    let valid: bool8 = blocks? |input|::read_input(@mutable main.reader, @mutable input);
     let alpha0: i32 in |numeric_policy|::Wrapping = input.values[0];
     let beta0: i32 in |numeric_policy|::Wrapping = input.values[1];
     transition valid {

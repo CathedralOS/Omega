@@ -33,7 +33,7 @@ machine main(
     let value_12: |input|::Number = blocks? |input|::number(@mutable application.reader);
     let value_13: |input|::Number = blocks? |input|::number(@mutable application.reader);
     let value_14: |input|::Number = blocks? |input|::number(@mutable application.reader);
-    let finished: bool = blocks? |input|::ended(@mutable application.reader);
+    let finished: bool8 = blocks? |input|::ended(@mutable application.reader);
     transition value_0.valid && value_1.valid && value_2.valid && value_3.valid && value_4.valid && value_5.valid && value_6.valid && value_7.valid
             && value_8.valid && value_9.valid && value_10.valid && value_11.valid && value_12.valid && value_13.valid && value_14.valid && finished {
         true ->

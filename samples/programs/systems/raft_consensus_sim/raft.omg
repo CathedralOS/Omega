@@ -18,11 +18,11 @@ public data Node [copy] {
 }
 public data Cluster [copy] {
     nodes: [Node; 5];
-    split: bool;
+    split: bool8;
 }
 
 public machine check(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -81,7 +81,7 @@ public machine request_vote(
     node: @mutable Node,
     candidate: @Node,
     identity: u64
-) -> bool
+) -> bool8
     crashes? Trap {
     observe(node, candidate.term);
     let offered: u64 = last_term(candidate);
@@ -94,7 +94,7 @@ public machine request_vote(
     machine grant(
         node: @mutable Node,
         identity: u64
-    ) -> bool {
+    ) -> bool8 {
         node.voted_for = identity;
         transition {
             _ -> true
@@ -130,7 +130,7 @@ public machine propose(
 
 public machine is_leader(
     node: @Node
-) -> bool {
+) -> bool8 {
     transition node.role {
         Role::Leader -> true,
         _ -> false
@@ -142,7 +142,7 @@ public machine is_leader(
 public machine append_entries(
     node: @mutable Node,
     leader: @Node
-) -> bool
+) -> bool8
     terminates?
     crashes? Trap {
     observe(node, leader.term);
@@ -154,7 +154,7 @@ public machine append_entries(
     machine accept_term(
         node: @mutable Node,
         leader: @Node
-    ) -> bool
+    ) -> bool8
         terminates?
         crashes? Trap {
         node.role = Role::Follower;
@@ -168,7 +168,7 @@ public machine append_entries(
         node: @mutable Node,
         leader: @Node,
         previous: u64
-    ) -> bool
+    ) -> bool8
         requires previous < 4
         terminates?
         crashes? Trap {
@@ -183,7 +183,7 @@ public machine append_entries(
         node: @mutable Node,
         leader: @Node,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         crashes? Trap {
         transition {
@@ -197,7 +197,7 @@ public machine append_entries(
         node: @mutable Node,
         leader: @Node,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index < 4
         terminates?
         crashes? Trap {
@@ -211,7 +211,7 @@ public machine append_entries(
     machine heartbeat(
         node: @mutable Node,
         leader: @Node
-    ) -> bool {
+    ) -> bool8 {
         transition leader.committed > node.committed {
             true -> advance(node, leader.committed),
             false -> true
@@ -221,7 +221,7 @@ public machine append_entries(
     machine advance(
         node: @mutable Node,
         committed: u64
-    ) -> bool {
+    ) -> bool8 {
         node.committed = committed;
         transition {
             _ -> true
@@ -229,7 +229,7 @@ public machine append_entries(
     }
 
     machine failed(
-    ) -> bool
+    ) -> bool8
         crashes Trap {
         crash Trap;
     }
@@ -240,23 +240,23 @@ public machine append_entries(
 data Round {
     sender: Node;
     source: u64;
-    election: bool;
+    election: bool8;
     replies: u64;
     highest_term: u64;
 }
 
 machine connected(
-    split: bool,
+    split: bool8,
     source: u64,
     peer: u64
-) -> bool {
+) -> bool8 {
     (!split || (source < 2 && peer < 2) || (source >= 2 && peer >= 2))
 }
 
 machine deliver(
     peer: @mutable Node,
     round: @Round
-) -> bool
+) -> bool8
     terminates?
     crashes? Trap {
     transition round.election {
@@ -286,7 +286,7 @@ machine broadcast(
         requires peer < 5
         terminates?
         crashes? Trap {
-        let accepted: bool = deliver(@mutable cluster.nodes[peer], round);
+        let accepted: bool8 = deliver(@mutable cluster.nodes[peer], round);
         record(round, accepted, cluster.nodes[peer].term);
         transition {
             _ -> broadcast(cluster, round, peer + 1)
@@ -299,7 +299,7 @@ machine broadcast(
 
 machine record(
     round: @mutable Round,
-    accepted: bool,
+    accepted: bool8,
     term: u64
 )
     crashes? Trap {
@@ -392,7 +392,7 @@ machine finish(
 public machine run_round(
     cluster: @mutable Cluster,
     source: u64,
-    election: bool
+    election: bool8
 ) -> u64
     requires source < 5
     terminates?
@@ -431,7 +431,7 @@ public machine run_round(
     machine collect(
         cluster: @mutable Cluster,
         source: u64,
-        election: bool
+        election: bool8
     ) -> u64
         requires source < 5
         terminates?

@@ -6,7 +6,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 // interior parent was settled earlier, so equal-height plateaus cannot cycle.
 public machine fill(
     raster: @mutable |raster|::Raster
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> initialize(raster, 0 as + |numeric_policy|::Wrapping)
@@ -15,7 +15,7 @@ public machine fill(
     machine initialize(
         raster: @mutable |raster|::Raster,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index >= 0 && index < 25 {
             true -> initialize_cell(raster, index),
@@ -26,7 +26,7 @@ public machine fill(
     machine initialize_cell(
         raster: @mutable |raster|::Raster,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 25
         terminates? {
         raster.settled[index as - |numeric_policy|::Wrapping] = false;
@@ -42,7 +42,7 @@ public machine fill(
     machine initialize_boundary(
         raster: @mutable |raster|::Raster,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 25
         terminates? {
         raster.filled[index as - |numeric_policy|::Wrapping] = raster.heights[index as - |numeric_policy|::Wrapping];
@@ -54,7 +54,7 @@ public machine fill(
     machine interior(
         raster: @mutable |raster|::Raster,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 25
         terminates? {
         raster.filled[index as - |numeric_policy|::Wrapping] = 99 as + |numeric_policy|::Wrapping;
@@ -68,7 +68,7 @@ public machine fill(
         index: i32 in |numeric_policy|::Wrapping,
         best: i32 in |numeric_policy|::Wrapping,
         level: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index >= 0 && index < 25 {
             true -> candidate(raster, index, best, level),
@@ -81,11 +81,11 @@ public machine fill(
         index: i32 in |numeric_policy|::Wrapping,
         best: i32 in |numeric_policy|::Wrapping,
         level: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 25
         terminates? {
         let cost: i32 in |numeric_policy|::Wrapping = raster.filled[index as - |numeric_policy|::Wrapping];
-        let done: bool = raster.settled[index as - |numeric_policy|::Wrapping];
+        let done: bool8 = raster.settled[index as - |numeric_policy|::Wrapping];
         transition !done && cost < level {
             true -> scan(raster, index + 1, index, cost),
             _ -> scan(raster, index + 1, best, level)
@@ -95,7 +95,7 @@ public machine fill(
     machine selected(
         raster: @mutable |raster|::Raster,
         best: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition best >= 0 && best < 25 {
             true -> settle(raster, best),
@@ -106,7 +106,7 @@ public machine fill(
     machine settle(
         raster: @mutable |raster|::Raster,
         best: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires best >= 0 && best < 25
         terminates? {
         raster.settled[best as - |numeric_policy|::Wrapping] = true;
@@ -119,7 +119,7 @@ public machine fill(
         raster: @mutable |raster|::Raster,
         best: i32 in |numeric_policy|::Wrapping,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index >= 0 && index < 25 && best >= 0 && best < 25 {
             true -> adjacent(raster, best, index),
@@ -131,10 +131,10 @@ public machine fill(
         raster: @mutable |raster|::Raster,
         best: i32 in |numeric_policy|::Wrapping,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 25 && best >= 0 && best < 25
         terminates? {
-        let adjacent: bool = (index / 5 == best / 5 && (index == best + 1 || best == index + 1)) || (index % 5 == best % 5 && (index == best + 5
+        let adjacent: bool8 = (index / 5 == best / 5 && (index == best + 1 || best == index + 1)) || (index % 5 == best % 5 && (index == best + 5
             || best == index + 5));
         transition adjacent && !raster.settled[index as - |numeric_policy|::Wrapping] {
             true -> elevation(raster, best, index),
@@ -146,7 +146,7 @@ public machine fill(
         raster: @mutable |raster|::Raster,
         best: i32 in |numeric_policy|::Wrapping,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 25 && best >= 0 && best < 25
         terminates? {
         let level: i32 in |numeric_policy|::Wrapping = raster.filled[best as - |numeric_policy|::Wrapping];
@@ -162,7 +162,7 @@ public machine fill(
         best: i32 in |numeric_policy|::Wrapping,
         index: i32 in |numeric_policy|::Wrapping,
         level: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 25 && best >= 0 && best < 25
         terminates? {
         transition level < raster.filled[index as - |numeric_policy|::Wrapping] {
@@ -176,7 +176,7 @@ public machine fill(
         best: i32 in |numeric_policy|::Wrapping,
         index: i32 in |numeric_policy|::Wrapping,
         level: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 25 && best >= 0 && best < 25
         terminates? {
         raster.filled[index as - |numeric_policy|::Wrapping] = level;
@@ -190,7 +190,7 @@ public machine fill(
 
 public machine sum_volumes(
     raster: @mutable |raster|::Raster
-) -> bool
+) -> bool8
     terminates? {
     raster.total = 0 as + |numeric_policy|::Wrapping;
     transition {
@@ -200,7 +200,7 @@ public machine sum_volumes(
     machine cell(
         raster: @mutable |raster|::Raster,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index >= 0 && index < 25 {
             true -> label(raster, index),
@@ -211,7 +211,7 @@ public machine sum_volumes(
     machine label(
         raster: @mutable |raster|::Raster,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 25
         terminates? {
         let outlet: i32 in |numeric_policy|::Wrapping = raster.outlets[index as - |numeric_policy|::Wrapping];
@@ -227,7 +227,7 @@ public machine sum_volumes(
         index: i32 in |numeric_policy|::Wrapping,
         outlet: i32 in |numeric_policy|::Wrapping,
         depth: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires outlet >= 0 && outlet < 25
         terminates? {
         raster.volumes[outlet as - |numeric_policy|::Wrapping] = raster.volumes[outlet as - |numeric_policy|::Wrapping] + depth;

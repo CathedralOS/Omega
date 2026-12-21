@@ -40,7 +40,7 @@ public machine solve(
         tour.route[1] = (code / 16) % 4;
         tour.route[2] = (code / 4) % 4;
         tour.route[3] = code % 4;
-        let valid: bool = evaluate(plan, @mutable tour);
+        let valid: bool8 = evaluate(plan, @mutable tour);
         record(certificate, code, @tour, valid);
         transition {
             _ -> next(plan, certificate, code)
@@ -67,7 +67,7 @@ machine record(
     certificate: @mutable |model|::Certificate,
     code: u64,
     tour: @|model|::Tour,
-    valid: bool
+    valid: bool8
 ) {
     transition valid {
         true -> feasible(certificate, code, tour),
@@ -119,7 +119,7 @@ machine record(
 machine evaluate(
     plan: @|model|::Plan,
     tour: @mutable |model|::Tour
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> step(plan, tour, 0)
@@ -129,7 +129,7 @@ machine evaluate(
         plan: @|model|::Plan,
         tour: @mutable |model|::Tour,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index < 4 {
             true -> apply(plan, tour, index),
@@ -141,11 +141,11 @@ machine evaluate(
         plan: @|model|::Plan,
         tour: @mutable |model|::Tour,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index < 4
         terminates? {
         let event: u64 = tour.route[index];
-        let valid: bool = |visit|::visit(plan, tour, event);
+        let valid: bool8 = |visit|::visit(plan, tour, event);
         transition valid {
             true -> service(plan, tour, index),
             false -> false
@@ -156,7 +156,7 @@ machine evaluate(
         plan: @|model|::Plan,
         tour: @mutable |model|::Tour,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index < 4
         terminates? {
         tour.arrivals[index] = tour.time;
@@ -170,7 +170,7 @@ machine evaluate(
     machine finish(
         plan: @|model|::Plan,
         tour: @mutable |model|::Tour
-    ) -> bool {
+    ) -> bool8 {
         tour.dropped_a && tour.dropped_b && tour.load == 0 && tour.position == 0 && tour.time <= plan.horizon
     }
 }

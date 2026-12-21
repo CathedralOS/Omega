@@ -18,7 +18,7 @@ machine main(
     crashes? Trap
     terminates? {
     mutable image: |input|::Image;
-    let valid: bool = blocks? |input|::read_image(@mutable image);
+    let valid: bool8 = blocks? |input|::read_image(@mutable image);
     transition valid {
         true -> analyze(main, @mutable image),
         false -> invalid(main)
@@ -29,7 +29,7 @@ machine main(
         image: @mutable |input|::Image
     )
         terminates? {
-        let complete: bool = |regions|::label_regions(image);
+        let complete: bool8 = |regions|::label_regions(image);
         transition complete {
             true -> report(main, image),
             false -> internal(main)

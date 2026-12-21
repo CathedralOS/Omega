@@ -27,10 +27,10 @@ data Dungeon {
     random: |random_state|::RandomState;
     combat_round: |combat_round|::CombatRound;
     mode: |map|::GameMode;
-    treasure_taken: bool;
-    gold_taken: bool;
-    fountain_used: bool;
-    enemy_defeated: bool;
+    treasure_taken: bool8;
+    gold_taken: bool8;
+    fountain_used: bool8;
+    enemy_defeated: bool8;
 }
 
 machine dungeon_enter_room(
@@ -189,7 +189,7 @@ machine current_room_index(
 
 machine can_travel_to(
     destination: |map|::CellId
-) -> bool {
+) -> bool8 {
     transition {
         destination == |map|::CellId::Empty -> false,
         _ -> true
@@ -200,7 +200,7 @@ machine evaluate_travel_block(
     dungeon: @mutable Dungeon,
     current_room: |rooms|::Room,
     destination_room: |rooms|::Room
-) -> bool {
+) -> bool8 {
     transition {
         current_room.event.kind == |events|::RoomEventKind::Enemy && current_room.event.consumed == false -> gated_enemy_travel(current_room, destination_room),
         _ -> true
@@ -210,7 +210,7 @@ machine evaluate_travel_block(
 machine gated_enemy_travel(
     current_room: |rooms|::Room,
     destination_room: |rooms|::Room
-) -> bool {
+) -> bool8 {
     transition {
         _ -> (destination_room.depth <= current_room.depth)
     }

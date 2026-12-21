@@ -23,8 +23,8 @@ public machine parse_frame(
         position: u64,
         field: i32,
         magnitude: i64 in |numeric_policy|::Wrapping,
-        negative: bool,
-        started: bool
+        negative: bool8,
+        started: bool8
     ) -> Parsed
         terminates? {
         transition position < text.length {
@@ -39,8 +39,8 @@ public machine parse_frame(
         position: u64,
         field: i32,
         magnitude: i64 in |numeric_policy|::Wrapping,
-        negative: bool,
-        started: bool,
+        negative: bool8,
+        started: bool8,
         value: u8
     ) -> Parsed
         terminates? {
@@ -58,7 +58,7 @@ public machine parse_frame(
         position: u64,
         field: i32,
         magnitude: i64 in |numeric_policy|::Wrapping,
-        negative: bool,
+        negative: bool8,
         value: u8
     ) -> Parsed
         terminates? {
@@ -88,8 +88,8 @@ public machine parse_frame(
         position: u64,
         field: i32,
         magnitude: i64 in |numeric_policy|::Wrapping,
-        negative: bool,
-        started: bool
+        negative: bool8,
+        started: bool8
     ) -> Parsed
         terminates? {
         transition {
@@ -106,7 +106,7 @@ public machine parse_frame(
         position: u64,
         field: i32,
         magnitude: i64 in |numeric_policy|::Wrapping,
-        negative: bool
+        negative: bool8
     ) -> Parsed
         requires field >= 0 && field < 7 && position < text.length
         terminates? {
@@ -137,8 +137,8 @@ public machine parse_frame(
         frame: |balance|::Frame,
         field: i32,
         magnitude: i64 in |numeric_policy|::Wrapping,
-        negative: bool,
-        started: bool
+        negative: bool8,
+        started: bool8
     ) -> Parsed {
         transition {
             field == 7 && started == false && negative == false -> (Parsed::Valid { frame: frame }),
@@ -150,7 +150,7 @@ public machine parse_frame(
     machine last(
         frame: |balance|::Frame,
         magnitude: i64 in |numeric_policy|::Wrapping,
-        negative: bool
+        negative: bool8
     ) -> Parsed {
         mutable completed: |balance|::Frame = frame;
         transition negative {

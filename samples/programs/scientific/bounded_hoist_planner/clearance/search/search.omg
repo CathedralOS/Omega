@@ -64,7 +64,7 @@ public machine solve(
         travel.heights[1] = digit(code as + |numeric_policy|::Wrapping, 100 as + |numeric_policy|::Wrapping);
         travel.heights[2] = digit(code as + |numeric_policy|::Wrapping, 10 as + |numeric_policy|::Wrapping);
         travel.heights[3] = digit(code as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping);
-        let valid: bool = evaluate(plan, @mutable travel);
+        let valid: bool8 = evaluate(plan, @mutable travel);
         transition valid {
             true -> feasible(plan, certificate, code, travel),
             false -> next(plan, certificate, code)
@@ -148,7 +148,7 @@ public machine solve(
 machine evaluate(
     plan: @|model|::Plan,
     travel: @mutable |model|::Travel
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> admit(plan, travel, 0, plan.start, 0 as + |numeric_policy|::Saturating)
@@ -160,7 +160,7 @@ machine evaluate(
         index: u64,
         previous: i32 in |numeric_policy|::Saturating,
         cost: i32 in |numeric_policy|::Saturating
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index < 4 {
             true -> span(plan, travel, index, previous, cost),
@@ -174,11 +174,11 @@ machine evaluate(
         index: u64,
         previous: i32 in |numeric_policy|::Saturating,
         cost: i32 in |numeric_policy|::Saturating
-    ) -> bool
+    ) -> bool8
         requires index < 4
         terminates? {
         let height: i32 in |numeric_policy|::Saturating = travel.heights[index];
-        let inside: bool = plan.floors[index] <= height && height <= plan.ceilings[index];
+        let inside: bool8 = plan.floors[index] <= height && height <= plan.ceilings[index];
         let step: i32 in |numeric_policy|::Saturating = difference(height, previous);
         transition inside && step <= 4 {
             true -> admit(plan, travel, index + 1, height, cost + step),
@@ -190,7 +190,7 @@ machine evaluate(
         plan: @|model|::Plan,
         travel: @mutable |model|::Travel,
         cost: i32 in |numeric_policy|::Saturating
-    ) -> bool {
+    ) -> bool8 {
         travel.cost = cost;
         travel.heights[3] == plan.end
     }

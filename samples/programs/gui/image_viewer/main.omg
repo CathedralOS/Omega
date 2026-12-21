@@ -129,7 +129,7 @@ data Main
     opened: |fs|::OpenResult;
     transferred: |fs|::IoResult;
     closed_result: |fs|::UnitResult;
-    read_ok: bool;
+    read_ok: bool8;
     received: u64;
     hwnd: u64;
     hdc: u64;

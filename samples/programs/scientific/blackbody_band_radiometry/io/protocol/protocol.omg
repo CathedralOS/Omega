@@ -12,11 +12,11 @@ public data Protocol {
     accumulator: f64;
     fraction_digits: [i32; 256];
     fraction_count: u64;
-    fraction_nonzero: bool;
-    decimal: bool;
-    negative: bool;
-    digits: bool;
-    started: bool;
+    fraction_nonzero: bool8;
+    decimal: bool8;
+    negative: bool8;
+    digits: bool8;
+    started: bool8;
 }
 
 // Exactly seven bounded signed decimal numbers separated by spaces, tabs or carriage returns.
@@ -24,7 +24,7 @@ public data Protocol {
 // reads at most 256 bytes, and rejects rather than wrapping decimal overflow.
 public machine read(
     protocol: @mutable Protocol
-) -> bool
+) -> bool8
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput
     blocks?
     terminates?
@@ -44,7 +44,7 @@ public machine read(
 
     machine scan_input(
         protocol: @mutable Protocol
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition protocol.length < 256 {
@@ -55,7 +55,7 @@ public machine read(
 
     machine observe(
         protocol: @mutable Protocol
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
@@ -70,7 +70,7 @@ public machine read(
     machine character(
         protocol: @mutable Protocol,
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition value >= 48 && value <= 57 {
@@ -82,7 +82,7 @@ public machine read(
     machine digit(
         protocol: @mutable Protocol,
         value: i32
-    ) -> bool
+    ) -> bool8
         requires value >= 48 && value <= 57
         blocks?
         terminates? {
@@ -95,7 +95,7 @@ public machine read(
     machine accumulate(
         protocol: @mutable Protocol,
         value: i32
-    ) -> bool
+    ) -> bool8
         requires value >= 48 && value <= 57
         blocks?
         terminates? {
@@ -109,7 +109,7 @@ public machine read(
     machine whole(
         protocol: @mutable Protocol,
         digit: f64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         protocol.accumulator = protocol.accumulator * 10.0 + digit;
@@ -121,7 +121,7 @@ public machine read(
     machine fractional(
         protocol: @mutable Protocol,
         digit: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         let count: u64 = protocol.fraction_count;
@@ -135,7 +135,7 @@ public machine read(
         protocol: @mutable Protocol,
         digit: i32,
         position: u64
-    ) -> bool
+    ) -> bool8
         requires position < 256
         blocks?
         terminates? {
@@ -149,7 +149,7 @@ public machine read(
 
     machine accumulated(
         protocol: @mutable Protocol
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         protocol.started = true;
@@ -162,7 +162,7 @@ public machine read(
     machine punctuation(
         protocol: @mutable Protocol,
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition value == 46 && !protocol.decimal && protocol.position < 7 {
@@ -173,7 +173,7 @@ public machine read(
 
     machine decimal(
         protocol: @mutable Protocol
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         protocol.started = true;
@@ -186,7 +186,7 @@ public machine read(
     machine sign(
         protocol: @mutable Protocol,
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition value == 45 && !protocol.started && protocol.position < 7 {
@@ -197,7 +197,7 @@ public machine read(
 
     machine minus(
         protocol: @mutable Protocol
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         protocol.started = true;
@@ -210,7 +210,7 @@ public machine read(
     machine separator(
         protocol: @mutable Protocol,
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition value == 10 {
@@ -222,7 +222,7 @@ public machine read(
     machine whitespace(
         protocol: @mutable Protocol,
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition value == 32 || value == 9 || value == 13 {
@@ -233,7 +233,7 @@ public machine read(
 
     machine finish(
         protocol: @mutable Protocol
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition {
@@ -243,8 +243,8 @@ public machine read(
 
     machine commit(
         protocol: @mutable Protocol,
-        final: bool
-    ) -> bool
+        final: bool8
+    ) -> bool8
         blocks?
         terminates? {
         transition protocol.digits {
@@ -255,8 +255,8 @@ public machine read(
 
     machine empty(
         protocol: @mutable Protocol,
-        final: bool
-    ) -> bool
+        final: bool8
+    ) -> bool8
         blocks?
         terminates? {
         transition protocol.started {
@@ -267,8 +267,8 @@ public machine read(
 
     machine guarded_store(
         protocol: @mutable Protocol,
-        final: bool
-    ) -> bool
+        final: bool8
+    ) -> bool8
         blocks?
         terminates? {
         let position: i32 in |numeric_policy|::Wrapping = protocol.position;
@@ -280,9 +280,9 @@ public machine read(
 
     machine store(
         protocol: @mutable Protocol,
-        final: bool,
+        final: bool8,
         position: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires position >= 0 && position < 7
         blocks?
         terminates? {
@@ -294,9 +294,9 @@ public machine read(
 
     machine negative(
         protocol: @mutable Protocol,
-        final: bool,
+        final: bool8,
         position: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires position >= 0 && position < 7
         blocks?
         terminates? {
@@ -309,9 +309,9 @@ public machine read(
 
     machine positive(
         protocol: @mutable Protocol,
-        final: bool,
+        final: bool8,
         position: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires position >= 0 && position < 7
         blocks?
         terminates? {
@@ -324,8 +324,8 @@ public machine read(
 
     machine reset(
         protocol: @mutable Protocol,
-        final: bool
-    ) -> bool
+        final: bool8
+    ) -> bool8
         blocks?
         terminates? {
         protocol.position = protocol.position + 1;
@@ -343,8 +343,8 @@ public machine read(
 
     machine after(
         protocol: @mutable Protocol,
-        final: bool
-    ) -> bool
+        final: bool8
+    ) -> bool8
         blocks?
         terminates? {
         transition final {
@@ -355,12 +355,12 @@ public machine read(
 
     machine complete(
         protocol: @mutable Protocol
-    ) -> bool {
+    ) -> bool8 {
         protocol.position == 7
     }
 
     machine rejected(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }
@@ -391,7 +391,7 @@ machine integer(
         protocol: @mutable Protocol,
         value: i32 in |numeric_policy|::Wrapping,
         divisor: i32 in |numeric_policy|::Wrapping,
-        started: bool
+        started: bool8
     )
         requires divisor >= 1
         terminates? {
@@ -421,7 +421,7 @@ machine integer(
         protocol: @mutable Protocol,
         value: i32 in |numeric_policy|::Wrapping,
         divisor: i32 in |numeric_policy|::Wrapping,
-        started: bool
+        started: bool8
     )
         requires divisor >= 1
         terminates? {
@@ -435,7 +435,7 @@ machine integer(
         protocol: @mutable Protocol,
         value: i32 in |numeric_policy|::Wrapping,
         divisor: i32 in |numeric_policy|::Wrapping,
-        started: bool
+        started: bool8
     )
         requires divisor >= 1
         terminates? {
@@ -595,11 +595,11 @@ machine decimal_value(
         value: f64,
         weight: f64,
         count: u64,
-        last: bool
+        last: bool8
     ) -> f64
         requires count <= 53
         terminates? {
-        let bit: bool = fraction_bit(protocol);
+        let bit: bool8 = fraction_bit(protocol);
         transition count == 53 {
             true -> rounding(protocol, value, weight, last, bit),
             false -> append(protocol, value, weight, count, bit)
@@ -611,7 +611,7 @@ machine decimal_value(
         value: f64,
         weight: f64,
         count: u64,
-        bit: bool
+        bit: bool8
     ) -> f64
         requires count < 53
         terminates? {
@@ -639,10 +639,10 @@ machine decimal_value(
         protocol: @mutable Protocol,
         value: f64,
         weight: f64,
-        last: bool,
-        guard: bool
+        last: bool8,
+        guard: bool8
     ) -> f64 {
-        let sticky: bool = fraction_sticky(protocol, 0);
+        let sticky: bool8 = fraction_sticky(protocol, 0);
         transition guard && (sticky || last) {
             true -> (value + weight * 2.0),
             false -> (value)
@@ -652,7 +652,7 @@ machine decimal_value(
 
 machine fraction_bit(
     protocol: @mutable Protocol
-) -> bool {
+) -> bool8 {
     let count: u64 = protocol.fraction_count;
     transition {
         _ -> double(protocol, count, 0 as + |numeric_policy|::Wrapping)
@@ -662,7 +662,7 @@ machine fraction_bit(
         protocol: @mutable Protocol,
         remaining: u64,
         carry: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining > 0 && remaining <= 256 {
             true -> digit(protocol, remaining - 1, carry),
@@ -674,7 +674,7 @@ machine fraction_bit(
         protocol: @mutable Protocol,
         position: u64,
         carry: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires position < 256
         terminates by position {
         let prior: i32 in |numeric_policy|::Wrapping = protocol.fraction_digits[position] as i32 + |numeric_policy|::Wrapping;
@@ -690,7 +690,7 @@ machine fraction_bit(
         position: u64,
         value: i32 in |numeric_policy|::Wrapping,
         carry: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires position < 256
         terminates by position {
         protocol.fraction_digits[position] = value as - |numeric_policy|::Wrapping;
@@ -703,7 +703,7 @@ machine fraction_bit(
 machine fraction_sticky(
     protocol: @Protocol,
     position: u64
-) -> bool
+) -> bool8
     requires position <= 256
     terminates by position -> |nat|::Nat::IncreasingTo(256) {
     transition position < protocol.fraction_count && position < 256 {
@@ -714,7 +714,7 @@ machine fraction_sticky(
     machine digit(
         protocol: @Protocol,
         position: u64
-    ) -> bool
+    ) -> bool8
         requires position < 256
         terminates by position -> |nat|::Nat::IncreasingTo(256) {
         transition protocol.fraction_digits[position] != 0 {

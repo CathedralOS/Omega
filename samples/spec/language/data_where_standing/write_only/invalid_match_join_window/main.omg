@@ -39,7 +39,7 @@ machine produce(
 machine compute(
     left: Counter,
     right: Counter,
-    flag: bool
+    flag: bool8
 ) -> i32 {
     let value: i32 = match flag {
         true -> left.cell.value,

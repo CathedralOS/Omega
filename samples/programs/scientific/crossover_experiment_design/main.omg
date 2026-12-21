@@ -71,7 +71,7 @@ machine main(
     )
         terminates? {
         mutable allocation: |model|::Allocation;
-        let found: bool = |search|::solve(request, @mutable allocation);
+        let found: bool8 = |search|::solve(request, @mutable allocation);
         transition found {
             true -> verify(request, @mutable allocation),
             false -> infeasible()
@@ -83,7 +83,7 @@ machine main(
         allocation: @mutable |model|::Allocation
     )
         terminates? {
-        let verified: bool = |certificate|::certify(request, allocation);
+        let verified: bool8 = |certificate|::certify(request, allocation);
         transition verified {
             true -> report(request, allocation),
             false -> defect()

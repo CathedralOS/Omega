@@ -20,7 +20,7 @@ machine cost(
 }
 
 public data Order [copy] {
-    buy: bool;
+    buy: bool8;
     price: u64;
     arrival: u64;
     entered: u64;
@@ -71,15 +71,15 @@ machine best(
         requires slot < 12
         terminates? {
         let resting: Order = book.orders[slot];
-        let crosses: bool = incoming.price == 0 || match incoming.buy {
+        let crosses: bool8 = incoming.price == 0 || match incoming.buy {
             true -> resting.price <= incoming.price,
             _ -> resting.price >= incoming.price
         };
-        let better: bool = match incoming.buy {
+        let better: bool8 = match incoming.buy {
             true -> resting.price < price,
             _ -> resting.price > price
         };
-        let earlier: bool = resting.price == price && resting.arrival < arrival;
+        let earlier: bool8 = resting.price == price && resting.arrival < arrival;
         transition resting.open_units > 0 && resting.buy != incoming.buy && crosses && (winner == 12 || better || earlier) {
             true -> scan(book, incoming, slot + 1, slot, resting.price, resting.arrival),
             _ -> scan(book, incoming, slot + 1, winner, price, arrival)
@@ -189,7 +189,7 @@ machine execute(
 public machine submit(
     book: @mutable Book,
     slot: u64,
-    buy: bool,
+    buy: bool8,
     price: u64,
     units: u64
 )
@@ -204,7 +204,7 @@ public machine submit(
     machine accept(
         book: @mutable Book,
         slot: u64,
-        buy: bool,
+        buy: bool8,
         price: u64,
         units: u64
     )

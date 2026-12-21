@@ -9,7 +9,7 @@ public machine parse(
     bytes: @[u8; 32],
     count: u64,
     model: @mutable |model|::Chronology
-) -> bool
+) -> bool8
     terminates? {
     mutable digits: Digits;
     transition count == 19 || count == 20 {
@@ -22,7 +22,7 @@ public machine parse(
         count: u64,
         model: @mutable |model|::Chronology,
         digits: @mutable Digits
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition count == 19 || bytes[19] == 10 {
             true -> digit(bytes, model, digits, 0 as + |numeric_policy|::Wrapping),
@@ -35,7 +35,7 @@ public machine parse(
         model: @mutable |model|::Chronology,
         digits: @mutable Digits,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index >= 0 && index < 19 {
             true -> read(bytes, model, digits, index),
@@ -48,7 +48,7 @@ public machine parse(
         model: @mutable |model|::Chronology,
         digits: @mutable Digits,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index >= 0
         requires index < 19 {
@@ -65,7 +65,7 @@ public machine parse(
         digits: @mutable Digits,
         index: i32 in |numeric_policy|::Wrapping,
         byte: u8
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index >= 0
         requires index < 19 {
@@ -79,7 +79,7 @@ public machine parse(
     machine intervals(
         model: @mutable |model|::Chronology,
         digits: @Digits
-    ) -> bool
+    ) -> bool8
         terminates? {
         model.lower = [digits.values[0], digits.values[2], digits.values[4]];
         model.upper = [digits.values[1], digits.values[3], digits.values[5]];
@@ -112,7 +112,7 @@ public machine parse(
         model: @mutable |model|::Chronology,
         count: i32 in |numeric_policy|::Wrapping,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index >= 0 && index < 4 && index < count {
             true -> endpoints(model, count, index),
@@ -124,7 +124,7 @@ public machine parse(
         model: @mutable |model|::Chronology,
         count: i32 in |numeric_policy|::Wrapping,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index >= 0
         requires index < 4 {
@@ -138,7 +138,7 @@ public machine parse(
         model: @mutable |model|::Chronology,
         count: i32 in |numeric_policy|::Wrapping,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index >= 0
         requires index < 4 {

@@ -33,7 +33,7 @@ machine run_workload(
 )
     terminates?
     crashes? Trap {
-    let finished: bool = stats.sent_count == 6 && ring.count == 0;
+    let finished: bool8 = stats.sent_count == 6 && ring.count == 0;
     transition !finished && step_index < 24 {
         true -> tick(pool, ring, sender, receiver, stats, step_index),
         false -> done()
@@ -50,8 +50,8 @@ machine run_workload(
         terminates?
         crashes? Trap
         requires step_index < 24 {
-        let sending: bool = stats.sent_count < 6;
-        let ran_sender: bool = |scheduler|::dispatch(sender, receiver, sending);
+        let sending: bool8 = stats.sent_count < 6;
+        let ran_sender: bool8 = |scheduler|::dispatch(sender, receiver, sending);
         transition ran_sender {
             true -> handle_sender(pool, ring, sender, receiver, stats, step_index),
             false -> handle_receiver(pool, ring, sender, receiver, stats, step_index)
@@ -88,7 +88,7 @@ machine run_workload(
         terminates?
         crashes? Trap
         requires step_index < 24 && page < 8 {
-        let queued: bool = |ipc|::send(ring, page);
+        let queued: bool8 = |ipc|::send(ring, page);
         transition queued && stats.sent_count < 1000000 {
             true -> record_send(pool, ring, sender, receiver, stats, step_index, page),
             false -> record_backpressure(pool, ring, sender, receiver, stats, step_index, page)
@@ -255,14 +255,14 @@ public machine entry_start()
     let pair_block: u64 = |conservation|::allocate(@mutable pool, 1);
     let quad_block: u64 = |conservation|::allocate(@mutable pool, 2);
     let oom_page: u64 = |conservation|::allocate(@mutable pool, 0);
-    let unaligned_free: bool = |conservation|::free(@mutable pool, 3, 1);
-    let wrong_order_free: bool = |conservation|::free(@mutable pool, 0, 1);
-    let freed_first: bool = |conservation|::free(@mutable pool, first_page, 0);
-    let freed_second: bool = |conservation|::free(@mutable pool, second_page, 0);
-    let freed_pair: bool = |conservation|::free(@mutable pool, pair_block, 1);
-    let freed_quad: bool = |conservation|::free(@mutable pool, quad_block, 2);
-    let double_free: bool = |conservation|::free(@mutable pool, quad_block, 2);
-    let phase_one_ok: bool = first_page == 0 && second_page == 1 && pair_block == 2 && quad_block == 4 && oom_page == 8 && !unaligned_free && !wrong_order_free
+    let unaligned_free: bool8 = |conservation|::free(@mutable pool, 3, 1);
+    let wrong_order_free: bool8 = |conservation|::free(@mutable pool, 0, 1);
+    let freed_first: bool8 = |conservation|::free(@mutable pool, first_page, 0);
+    let freed_second: bool8 = |conservation|::free(@mutable pool, second_page, 0);
+    let freed_pair: bool8 = |conservation|::free(@mutable pool, pair_block, 1);
+    let freed_quad: bool8 = |conservation|::free(@mutable pool, quad_block, 2);
+    let double_free: bool8 = |conservation|::free(@mutable pool, quad_block, 2);
+    let phase_one_ok: bool8 = first_page == 0 && second_page == 1 && pair_block == 2 && quad_block == 4 && oom_page == 8 && !unaligned_free && !wrong_order_free
         && freed_first && freed_second && freed_pair && freed_quad && !double_free && pool.free_pages == 8 && pool.nodes[0] == 0 && pool.split_count == 3
         && pool.coalesce_count == 3;
 
@@ -278,9 +278,9 @@ public machine entry_start()
         checksum: 17
     };
     run_workload(@mutable pool, @mutable ring, @mutable sender, @mutable receiver, @mutable stats, 0);
-    let unpinned: bool = |conservation|::free(@mutable pool, pinned_block, 2);
+    let unpinned: bool8 = |conservation|::free(@mutable pool, pinned_block, 2);
     let final_checksum: u64 = mix(mix(mix(mix(stats.checksum, sender.vruntime), receiver.vruntime), pool.split_count), pool.coalesce_count);
-    let phase_two_ok: bool = pinned_block == 0 && unpinned && stats.sent_count == 6 && stats.received_count == 6 && stats.backpressure_count == 5
+    let phase_two_ok: bool8 = pinned_block == 0 && unpinned && stats.sent_count == 6 && stats.received_count == 6 && stats.backpressure_count == 5
         && stats.idle_receive_count == 0 && sender.vruntime == 11 && receiver.vruntime == 18 && pool.split_count == 13 && pool.coalesce_count == 13
         && ring.count == 0 && pool.free_pages == 8 && pool.nodes[0] == 0 && final_checksum == 760067889;
     transition phase_one_ok && phase_two_ok {

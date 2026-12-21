@@ -55,7 +55,7 @@ public machine align(
     first: @|sequence|::Sequence,
     second: @|sequence|::Sequence,
     result: @mutable Alignment
-) -> bool
+) -> bool8
     terminates? {
     transition first.length > 0 && first.length <= 16 && second.length > 0 && second.length <= 16 {
         true -> initialize(first, second, result),
@@ -66,7 +66,7 @@ public machine align(
         first: @|sequence|::Sequence,
         second: @|sequence|::Sequence,
         result: @mutable Alignment
-    ) -> bool
+    ) -> bool8
         terminates? {
         result.score = (0) as + |numeric_policy|::Wrapping;
         result.columns = (0) as + |numeric_policy|::Wrapping;
@@ -84,7 +84,7 @@ public machine align(
         second: @|sequence|::Sequence,
         result: @mutable Alignment,
         position: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition position >= 0 && position < 289 {
             true -> split(first, second, result, position),
@@ -97,7 +97,7 @@ public machine align(
         second: @|sequence|::Sequence,
         result: @mutable Alignment,
         position: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         let row: i32 in |numeric_policy|::Wrapping = position / 17;
         let column: i32 in |numeric_policy|::Wrapping = position % 17;
@@ -114,7 +114,7 @@ public machine align(
         position: i32 in |numeric_policy|::Wrapping,
         row: i32 in |numeric_policy|::Wrapping,
         column: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates?
         requires row >= 0 && row < 17, column >= 0 && column < 17 {
         result.scores[row as - |numeric_policy|::Wrapping][column as - |numeric_policy|::Wrapping] = 0;
@@ -128,7 +128,7 @@ public machine align(
         first: @|sequence|::Sequence,
         second: @|sequence|::Sequence,
         result: @mutable Alignment
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition result.row <= first.length {
             true -> column(first, second, result),
@@ -140,7 +140,7 @@ public machine align(
         first: @|sequence|::Sequence,
         second: @|sequence|::Sequence,
         result: @mutable Alignment
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition result.column <= second.length {
             true -> positions(first, second, result),
@@ -152,7 +152,7 @@ public machine align(
         first: @|sequence|::Sequence,
         second: @|sequence|::Sequence,
         result: @mutable Alignment
-    ) -> bool
+    ) -> bool8
         terminates? {
         result.row = result.row + 1;
         result.column = (1) as + |numeric_policy|::Wrapping;
@@ -165,7 +165,7 @@ public machine align(
         first: @|sequence|::Sequence,
         second: @|sequence|::Sequence,
         result: @mutable Alignment
-    ) -> bool
+    ) -> bool8
         terminates? {
         let first_position: i32 in |numeric_policy|::Wrapping = result.row - 1;
         let second_position: i32 in |numeric_policy|::Wrapping = result.column - 1;
@@ -181,7 +181,7 @@ public machine align(
         result: @mutable Alignment,
         first_position: i32 in |numeric_policy|::Wrapping,
         second_position: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition first_position >= 0 && first_position < 16 && second_position >= 0 && second_position < 16 {
             true -> read_bases(first, second, result, first_position, second_position),
@@ -195,7 +195,7 @@ public machine align(
         result: @mutable Alignment,
         first_position: i32 in |numeric_policy|::Wrapping,
         second_position: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates?
         requires first_position >= 0 && first_position < 16, second_position >= 0 && second_position < 16 {
         result.first_base = first.bases[first_position as - |numeric_policy|::Wrapping];
@@ -211,7 +211,7 @@ public machine align(
         first: @|sequence|::Sequence,
         second: @|sequence|::Sequence,
         result: @mutable Alignment
-    ) -> bool
+    ) -> bool8
         terminates? {
         result.substitution = (0 - 1) as + |numeric_policy|::Wrapping;
         transition {
@@ -223,7 +223,7 @@ public machine align(
         first: @|sequence|::Sequence,
         second: @|sequence|::Sequence,
         result: @mutable Alignment
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition result.first_base == result.second_base {
             true -> match_base(first, second, result),
@@ -235,7 +235,7 @@ public machine align(
         first: @|sequence|::Sequence,
         second: @|sequence|::Sequence,
         result: @mutable Alignment
-    ) -> bool
+    ) -> bool8
         terminates? {
         result.substitution = (3) as + |numeric_policy|::Wrapping;
         transition {
@@ -247,7 +247,7 @@ public machine align(
         first: @|sequence|::Sequence,
         second: @|sequence|::Sequence,
         result: @mutable Alignment
-    ) -> bool
+    ) -> bool8
         terminates? {
         let diagonal_row: i32 in |numeric_policy|::Wrapping = result.row - 1;
         let diagonal_column: i32 in |numeric_policy|::Wrapping = result.column - 1;
@@ -271,7 +271,7 @@ public machine align(
         up_column: i32 in |numeric_policy|::Wrapping,
         left_row: i32 in |numeric_policy|::Wrapping,
         left_column: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates?
         requires diagonal_row >= 0
             && diagonal_row < 17, diagonal_column >= 0
@@ -299,7 +299,7 @@ public machine align(
         diagonal: i32 in |numeric_policy|::Wrapping,
         up: i32 in |numeric_policy|::Wrapping,
         left: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition diagonal > result.candidate {
             true -> set_diagonal(first, second, result, diagonal, up, left),
@@ -314,7 +314,7 @@ public machine align(
         diagonal: i32 in |numeric_policy|::Wrapping,
         up: i32 in |numeric_policy|::Wrapping,
         left: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         result.candidate = diagonal;
         result.direction = 1;
@@ -329,7 +329,7 @@ public machine align(
         result: @mutable Alignment,
         up: i32 in |numeric_policy|::Wrapping,
         left: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition up > result.candidate {
             true -> set_up(first, second, result, up, left),
@@ -343,7 +343,7 @@ public machine align(
         result: @mutable Alignment,
         up: i32 in |numeric_policy|::Wrapping,
         left: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         result.candidate = up;
         result.direction = 2;
@@ -357,7 +357,7 @@ public machine align(
         second: @|sequence|::Sequence,
         result: @mutable Alignment,
         left: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition left > result.candidate {
             true -> set_left(first, second, result, left),
@@ -370,7 +370,7 @@ public machine align(
         second: @|sequence|::Sequence,
         result: @mutable Alignment,
         left: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         result.candidate = left;
         result.direction = 3;
@@ -383,7 +383,7 @@ public machine align(
         first: @|sequence|::Sequence,
         second: @|sequence|::Sequence,
         result: @mutable Alignment
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition result.row >= 1 && result.row <= 16 && result.column >= 1 && result.column <= 16 {
             true -> store(first, second, result),
@@ -395,7 +395,7 @@ public machine align(
         first: @|sequence|::Sequence,
         second: @|sequence|::Sequence,
         result: @mutable Alignment
-    ) -> bool
+    ) -> bool8
         terminates?
         requires result.row >= 1 && result.row <= 16, result.column >= 1 && result.column <= 16 {
         result.scores[result.row as - |numeric_policy|::Wrapping][result.column as - |numeric_policy|::Wrapping] = result.candidate as - |numeric_policy|::Wrapping;
@@ -410,7 +410,7 @@ public machine align(
         first: @|sequence|::Sequence,
         second: @|sequence|::Sequence,
         result: @mutable Alignment
-    ) -> bool
+    ) -> bool8
         terminates? {
         result.score = result.candidate;
         result.first_end = result.row;
@@ -424,7 +424,7 @@ public machine align(
         first: @|sequence|::Sequence,
         second: @|sequence|::Sequence,
         result: @mutable Alignment
-    ) -> bool
+    ) -> bool8
         terminates? {
         result.column = result.column + 1;
         transition {
@@ -436,7 +436,7 @@ public machine align(
         first: @|sequence|::Sequence,
         second: @|sequence|::Sequence,
         result: @mutable Alignment
-    ) -> bool
+    ) -> bool8
         terminates? {
         result.row = result.first_end;
         result.column = result.second_end;
@@ -449,7 +449,7 @@ public machine align(
         first: @|sequence|::Sequence,
         second: @|sequence|::Sequence,
         result: @mutable Alignment
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition result.row >= 0 && result.row < 17 && result.column >= 0 && result.column < 17 {
             true -> trace_read(first, second, result),
@@ -461,7 +461,7 @@ public machine align(
         first: @|sequence|::Sequence,
         second: @|sequence|::Sequence,
         result: @mutable Alignment
-    ) -> bool
+    ) -> bool8
         terminates?
         requires result.row >= 0 && result.row < 17, result.column >= 0 && result.column < 17 {
         result.direction = read_direction(@result.directions, result.row, result.column);
@@ -475,7 +475,7 @@ public machine align(
         first: @|sequence|::Sequence,
         second: @|sequence|::Sequence,
         result: @mutable Alignment
-    ) -> bool
+    ) -> bool8
         terminates? {
         let first_position: i32 in |numeric_policy|::Wrapping = result.row - 1;
         let second_position: i32 in |numeric_policy|::Wrapping = result.column - 1;
@@ -491,7 +491,7 @@ public machine align(
         result: @mutable Alignment,
         first_position: i32 in |numeric_policy|::Wrapping,
         second_position: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition first_position >= 0 && first_position < 16 && second_position >= 0 && second_position < 16 {
             true -> trace_pair(first, second, result, first_position, second_position),
@@ -505,7 +505,7 @@ public machine align(
         result: @mutable Alignment,
         first_position: i32 in |numeric_policy|::Wrapping,
         second_position: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates?
         requires first_position >= 0 && first_position < 16, second_position >= 0 && second_position < 16 {
         result.first_base = first.bases[first_position as - |numeric_policy|::Wrapping];
@@ -522,7 +522,7 @@ public machine align(
         first: @|sequence|::Sequence,
         second: @|sequence|::Sequence,
         result: @mutable Alignment
-    ) -> bool
+    ) -> bool8
         terminates? {
         result.row = result.row - 1;
         result.column = result.column - 1;
@@ -535,7 +535,7 @@ public machine align(
         first: @|sequence|::Sequence,
         second: @|sequence|::Sequence,
         result: @mutable Alignment
-    ) -> bool
+    ) -> bool8
         terminates? {
         result.row = result.row - 1;
         result.second_base = 45;
@@ -548,7 +548,7 @@ public machine align(
         first: @|sequence|::Sequence,
         second: @|sequence|::Sequence,
         result: @mutable Alignment
-    ) -> bool
+    ) -> bool8
         terminates? {
         result.column = result.column - 1;
         result.first_base = 45;
@@ -561,7 +561,7 @@ public machine align(
         first: @|sequence|::Sequence,
         second: @|sequence|::Sequence,
         result: @mutable Alignment
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition result.columns >= 0 && result.columns < 32 {
             true -> trace_store(first, second, result),
@@ -573,7 +573,7 @@ public machine align(
         first: @|sequence|::Sequence,
         second: @|sequence|::Sequence,
         result: @mutable Alignment
-    ) -> bool
+    ) -> bool8
         terminates?
         requires result.columns >= 0 && result.columns < 32 {
         result.first_trace[result.columns as - |numeric_policy|::Wrapping] = result.first_base;
@@ -586,7 +586,7 @@ public machine align(
 
     machine finish(
         result: @mutable Alignment
-    ) -> bool
+    ) -> bool8
         terminates? {
         result.first_start = result.row;
         result.second_start = result.column;

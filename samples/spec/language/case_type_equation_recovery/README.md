@@ -1,6 +1,6 @@
 # Case-recovered type equations
 
-Matching `Value::Integer` or `Value::Boolean` recovers `T == i32` or `T == bool` from the data's default domain, so the generic extractor `extract<T>(v: Value<T>) -> T` returns each payload as `T`, and the specialization for `Value<i32>` or `Value<bool>` keeps only the arm its instance admits.
+Matching `Value::Integer` or `Value::Boolean` recovers `T == i32` or `T == bool8` from the data's default domain, so the generic extractor `extract<T>(v: Value<T>) -> T` returns each payload as `T`, and the specialization for `Value<i32>` or `Value<bool8>` keeps only the arm its instance admits.
 
 Owning task: **domain default predicate unification** in
 [TASKS.md](../../../../../TASKS.md). Exact requirement: a case match combines the
@@ -9,7 +9,7 @@ including when the result is checked against an enclosing generic return type
 ([case constraints](../../../../../wiki/spec/language/data_and_literals.md#case-constraints),
 [static type equality](../../../../../wiki/spec/language/generics.md#static-type-equality)).
 The sibling row [case_dependent_default_domain](../../case_dependent_default_domain/README.md)
-closes the closed-instance side (`Value<bool>` admits only `Boolean`, `Range`
+closes the closed-instance side (`Value<bool8>` admits only `Boolean`, `Range`
 recovers `lo <= hi`); this row closes the generic side that row never exercised.
 
 ## Baseline defect
@@ -23,7 +23,7 @@ error: machine `extract` state `entry` return value expects `T`, but the value i
 ```
 
 A second defect sat behind it. A `match` or `transition` that lists an arm for a
-case its instance refutes (`Value::Integer` on `Value<bool>`) passed `--check`
+case its instance refutes (`Value::Integer` on `Value<bool8>`) passed `--check`
 and then failed Terminal production with `case observation lost its exact
 selected case`.
 
@@ -34,26 +34,26 @@ The data declaration states one type equation per case in its default-domain
 the equations of the selected case over the subject's applied arguments:
 
 - On an open application (`Value<T>` with `T` rigid in `extract`) the selected
-  case contributes `T == i32` or `T == bool`, so inside that arm `T` is `i32` or
-  `bool` exactly as inside a `transition T == u32` branch. The `i32` payload is a
-  `T` in one arm and the `bool` payload is a `T` in the other. The two arms hold
+  case contributes `T == i32` or `T == bool8`, so inside that arm `T` is `i32` or
+  `bool8` exactly as inside a `transition T == u32` branch. The `i32` payload is a
+  `T` in one arm and the `bool8` payload is a `T` in the other. The two arms hold
   different equations for one binder, so each is judged against the destination
   `T`, not against the other arm.
-- On a closed instance (`Value<i32>`, `Value<bool>`) the instance already
+- On a closed instance (`Value<i32>`, `Value<bool8>`) the instance already
   decided each equation, so the case it refutes can never hold. Its world is
   empty, the arm is unreachable, and typed preparation drops it, re-anchoring
   the match's completed subject on a surviving arm. No later stage rosters a
   tag, payload or successor for a case the instance cannot carry.
 
 The consuming operation is `extract`'s dispatch, written once against that
-recorded list. Every place only transports the `Value<i32>`/`Value<bool>` pair.
+recorded list. Every place only transports the `Value<i32>`/`Value<bool8>` pair.
 
 ## Places
 
 All projects bind `ProgramEntry` for the four hosted targets, declare
 `Expected exit: 0` and are run with `mbx xtask sample-gate --filter samples/cli/facts/case_type_equation_recovery`, which requires the
 Terminal Psi interpreter and the native image to agree. `main` observes `7`
-and `9` from `Value<i32>` and `true` and `false` from `Value<bool>`, so an
+and `9` from `Value<i32>` and `true` and `false` from `Value<bool8>`, so an
 extractor that returns a constant, the wrong payload, or the other case's
 payload traps.
 
@@ -77,14 +77,10 @@ pinned in this folder under the same sentence:
 [its twin](transition_rows/invalid/main.omg).
 
 Each `invalid/main.omg` differs from its positive by one line: the `Boolean`
-alternative of the default domain loses `T == bool`. That removes one
+alternative of the default domain loses `T == bool8`. That removes one
 requirement from the recorded list, so matching `Boolean` no longer recovers the
-equation and the `bool` payload is no longer a `T`. The diagnostic names the
-missing requirement:
-
-```text
-error: machine `extract` state `entry` return value expects `T`, but the value is delivered as `bool`
-```
+equation and the `bool8` payload is no longer a `T`. The local twin reports that
+the `bool8` payload conflicts with the common `i32` result of the match.
 
 ## Requirement layers
 
@@ -94,12 +90,12 @@ error: machine `extract` state `entry` return value expects `T`, but the value i
   The dispatch itself establishes the equation; no caller guard stands in for it.
 - **Identity and lifetime.** The equation is read at the arm's own expressions.
   It does not leak into the other arm or past the dispatch.
-- **Composition.** Calls substitute the exact `Value<i32>`/`Value<bool>`
+- **Composition.** Calls substitute the exact `Value<i32>`/`Value<bool8>`
   actuals; joins and nested or forwarding machines carry them unchanged.
 - **Soundness boundaries.** The twin shows the equation is a premise taken from
-  the declaration, not assumed from the destination: without `T == bool` the
+  the declaration, not assumed from the destination: without `T == bool8` the
   generic body is rejected, and so is the `Value<i32>` specialization.
-- **Checked-to-Terminal Psi.** `extract<i32>` and `extract<bool>` each lower a
+- **Checked-to-Terminal Psi.** `extract<i32>` and `extract<bool8>` each lower a
   one-case dispatch over an instance whose other case is refuted; the dropped
   arm contributes no tag, payload or successor.
 - **Provider settlement, layout, instruction selection, encoding.** No new

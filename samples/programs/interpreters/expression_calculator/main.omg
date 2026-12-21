@@ -163,7 +163,7 @@ machine precedence(
 machine binds_tighter(
     top: u8,
     incoming: u8
-) -> bool
+) -> bool8
     terminates? {
     transition precedence(top) > precedence(incoming) {
         true -> yes(),
@@ -171,7 +171,7 @@ machine binds_tighter(
     }
 
     machine yes(
-    ) -> bool
+    ) -> bool8
         terminates? {
         true
     }
@@ -179,7 +179,7 @@ machine binds_tighter(
     machine equal_left(
         top: u8,
         incoming: u8
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition precedence(top) == precedence(incoming) && incoming != 94 && incoming != 126 {
             true -> yes(),
@@ -188,7 +188,7 @@ machine binds_tighter(
     }
 
     machine no(
-    ) -> bool
+    ) -> bool8
         terminates? {
         false
     }
@@ -240,9 +240,9 @@ data Main {
     // The number being read, and whether a digit has been seen since the last
     // flush.
     number: i32 in |numeric_policy|::Wrapping;
-    in_number: bool;
+    in_number: bool8;
     // True when the next token must be an operand or unary minus.
-    expect_value: bool;
+    expect_value: bool8;
     cursor: u64;
     symbol: u8;
     values: ValueStack;

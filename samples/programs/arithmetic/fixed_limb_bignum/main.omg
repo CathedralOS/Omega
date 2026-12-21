@@ -107,7 +107,7 @@ machine bignum_copy(
 machine bignum_equals(
     left: @Bignum,
     right: @Bignum
-) -> bool {
+) -> bool8 {
     transition {
         _ -> loop_(left, right, 0)
     }
@@ -116,7 +116,7 @@ machine bignum_equals(
         left: @Bignum,
         right: @Bignum,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates by index -> Nat::IncreasingTo(8) {
         transition index < 8 {
             true -> check_limb(left, right, index),
@@ -128,7 +128,7 @@ machine bignum_equals(
         left: @Bignum,
         right: @Bignum,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates by index -> Nat::IncreasingTo(8)
         requires index < 8 {
         let l: u32 = left.limbs[index] as - |numeric_policy|::Wrapping;
@@ -540,7 +540,7 @@ machine bignum_render_decimal(
 machine bytes40_equal(
     left: @[u8; 40],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition right.length == 40 {
         true -> loop_(left, right, 0),
         _ -> (false)
@@ -550,7 +550,7 @@ machine bytes40_equal(
         left: @[u8; 40],
         right: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates by index -> Nat::IncreasingTo(40) {
         transition index < 40 && right.length == 40 {
             true -> check_byte(left, right, index),
@@ -562,7 +562,7 @@ machine bytes40_equal(
         left: @[u8; 40],
         right: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates by index -> Nat::IncreasingTo(40)
         requires index < 40 && right.length == 40 {
         transition left[index] == right[index] {
@@ -689,13 +689,13 @@ machine main(
     let rem_1e9: u32 = bignum_divmod_small(@main.prod, 1000000000, @mutable main.quot);
     bignum_render_decimal(@main.prod, @mutable main.digits);
 
-    let sum_ok: bool = add_carry == 0 && bignum_equals(@main.sum, @main.expected_sum);
-    let diff_ok: bool = sub_borrow == 0 && bignum_equals(@main.diff, @main.expected_diff);
-    let rt_ok: bool = rt_borrow == 0 && bignum_equals(@main.roundtrip, @main.a);
-    let prod_ok: bool = bignum_equals(@main.prod, @main.expected_prod);
-    let div_ok: bool = rem_1e9 == 440310785 && bignum_equals(@main.quot, @main.expected_quot);
-    let dec_ok: bool = bytes40_equal(@main.digits, expected_digits);
-    let cmp_ok: bool = cmp_ab == -1 && cmp_ba == 1 && cmp_aa == 0;
+    let sum_ok: bool8 = add_carry == 0 && bignum_equals(@main.sum, @main.expected_sum);
+    let diff_ok: bool8 = sub_borrow == 0 && bignum_equals(@main.diff, @main.expected_diff);
+    let rt_ok: bool8 = rt_borrow == 0 && bignum_equals(@main.roundtrip, @main.a);
+    let prod_ok: bool8 = bignum_equals(@main.prod, @main.expected_prod);
+    let div_ok: bool8 = rem_1e9 == 440310785 && bignum_equals(@main.quot, @main.expected_quot);
+    let dec_ok: bool8 = bytes40_equal(@main.digits, expected_digits);
+    let cmp_ok: bool8 = cmp_ab == -1 && cmp_ba == 1 && cmp_aa == 0;
 
     transition cmp_ok && sum_ok && diff_ok && rt_ok && prod_ok && div_ok && dec_ok {
         true -> pass(),

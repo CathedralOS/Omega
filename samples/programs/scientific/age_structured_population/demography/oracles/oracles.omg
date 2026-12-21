@@ -5,9 +5,9 @@ use demography/model/model.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 public machine reference_checks(
-) -> bool
+) -> bool8
     terminates? {
-    mutable verified: bool = true;
+    mutable verified: bool8 = true;
     mutable births_census: |model|::Census = |model|::Census {
         newborn: 80i64 as + |numeric_policy|::Wrapping,
         juvenile: 40i64 as + |numeric_policy|::Wrapping,

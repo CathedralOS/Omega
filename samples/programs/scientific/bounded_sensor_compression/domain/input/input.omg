@@ -5,7 +5,7 @@ use {system}/console/console.omg;
 // Finite binary stdin protocol. One lookahead rejects over-capacity input.
 public machine read_input(
     input: @mutable |model|::InputBuffer
-) -> bool
+) -> bool8
     terminates?
     reaches |process_authority|::StandardInput
     invokes |console|::Console
@@ -19,7 +19,7 @@ public machine read_input(
     machine read(
         input: @mutable |model|::InputBuffer,
         index: i32
-    ) -> bool
+    ) -> bool8
         terminates?
         blocks? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
@@ -34,7 +34,7 @@ public machine read_input(
         input: @mutable |model|::InputBuffer,
         index: i32,
         value: i32
-    ) -> bool
+    ) -> bool8
         terminates?
         blocks? {
         transition index >= 0 && index < 56 && value >= 0 && value <= 255 {
@@ -47,7 +47,7 @@ public machine read_input(
         input: @mutable |model|::InputBuffer,
         index: i32,
         value: i32
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 56 && value >= 0 && value <= 255
         terminates?
         blocks? {
@@ -60,14 +60,14 @@ public machine read_input(
     machine done(
         input: @mutable |model|::InputBuffer,
         index: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         input.length = index;
         true
     }
 
     machine invalid(
-    ) -> bool
+    ) -> bool8
         terminates? {
         false
     }
@@ -76,7 +76,7 @@ public machine read_input(
 public machine parse_records(
     input: @|model|::InputBuffer,
     records: @mutable |model|::SensorBlock
-) -> bool
+) -> bool8
     terminates? {
     transition input.length >= 5 && input.length <= 35 {
         true -> header(input, records),
@@ -86,7 +86,7 @@ public machine parse_records(
     machine header(
         input: @|model|::InputBuffer,
         records: @mutable |model|::SensorBlock
-    ) -> bool
+    ) -> bool8
         terminates? {
         let count: i32 = input.bytes[1] as i32;
         let tolerance: i32 = input.bytes[2] as i32;
@@ -101,7 +101,7 @@ public machine parse_records(
         records: @mutable |model|::SensorBlock,
         count: i32,
         tolerance: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         records.count = count;
         records.tolerance = tolerance;
@@ -114,7 +114,7 @@ public machine parse_records(
         input: @|model|::InputBuffer,
         records: @mutable |model|::SensorBlock,
         index: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index >= 0 && index < records.count && index < 16 {
             true -> sample(input, records, index),
@@ -126,7 +126,7 @@ public machine parse_records(
         input: @|model|::InputBuffer,
         records: @mutable |model|::SensorBlock,
         index: i32
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 16
         terminates? {
         let value: i32 = (input.bytes[3 + index * 2] as i32) + (input.bytes[4 + index * 2] as i32) * 256;
@@ -141,7 +141,7 @@ public machine parse_records(
         records: @mutable |model|::SensorBlock,
         index: i32,
         value: i32
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 16
         terminates? {
         records.values[index] = value;
@@ -151,13 +151,13 @@ public machine parse_records(
     }
 
     machine done(
-    ) -> bool
+    ) -> bool8
         terminates? {
         true
     }
 
     machine invalid(
-    ) -> bool
+    ) -> bool8
         terminates? {
         false
     }
@@ -166,7 +166,7 @@ public machine parse_records(
 public machine parse_stream(
     input: @|model|::InputBuffer,
     stream: @mutable |model|::SensorStream
-) -> bool
+) -> bool8
     terminates? {
     transition input.length >= 7 && input.length <= 54 && input.bytes[0] == 1 {
         true -> begin(input, stream),
@@ -176,7 +176,7 @@ public machine parse_stream(
     machine begin(
         input: @|model|::InputBuffer,
         stream: @mutable |model|::SensorStream
-    ) -> bool
+    ) -> bool8
         requires input.length >= 7 && input.length <= 54
         terminates? {
         stream.length = input.length - 1;
@@ -189,7 +189,7 @@ public machine parse_stream(
         input: @|model|::InputBuffer,
         stream: @mutable |model|::SensorStream,
         index: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index >= 0 && index < stream.length && index < 53 {
             true -> store(input, stream, index),
@@ -201,7 +201,7 @@ public machine parse_stream(
         input: @|model|::InputBuffer,
         stream: @mutable |model|::SensorStream,
         index: i32
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 53
         terminates? {
         stream.bytes[index] = input.bytes[index + 1];
@@ -211,13 +211,13 @@ public machine parse_stream(
     }
 
     machine done(
-    ) -> bool
+    ) -> bool8
         terminates? {
         true
     }
 
     machine invalid(
-    ) -> bool
+    ) -> bool8
         terminates? {
         false
     }

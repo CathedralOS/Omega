@@ -81,7 +81,7 @@ public machine read_token(
 // The complete stream ends after the declared records; surplus numeric data
 // and malformed trailing characters are both rejected.
 public machine at_end(
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardInput
     invokes |console|::Console
     blocks?
@@ -92,7 +92,7 @@ public machine at_end(
     }
 
     machine scan(
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
@@ -105,7 +105,7 @@ public machine at_end(
 
     machine whitespace(
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition value == 32 || value == 10 || value == 13 || value == 9 {

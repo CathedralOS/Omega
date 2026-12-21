@@ -79,7 +79,7 @@ public machine cell_count(
 
 public machine valid(
     cavity: @Cavity
-) -> bool
+) -> bool8
     terminates? {
     let gate_count: i32 in |numeric_policy|::Wrapping = cell_count(cavity.gates);
     cavity.gates != 0 && (cavity.walls & (cavity.gates | cavity.vents)) == 0 && (cavity.gates & cavity.vents) == 0 && cavity.budget >= gate_count
@@ -236,7 +236,7 @@ public machine cavity_simulate(
 // an expected checksum of one fixture. Whole-map byte oracles are external.
 public machine balanced(
     cavity: @Cavity
-) -> bool
+) -> bool8
     terminates? {
     let partition: i32 in |numeric_policy|::Wrapping = cavity.walls | cavity.filled | cavity.trapped | cavity.vented;
     let walls_count: i32 in |numeric_policy|::Wrapping = cell_count(cavity.walls);
@@ -290,7 +290,7 @@ machine write_first(
 }
 
 public machine arrival_row_holds(
-) -> bool {
+) -> bool8 {
     mutable row: [i32 in |numeric_policy|::Wrapping; 4] = [
         1 as + |numeric_policy|::Wrapping,
         2 as + |numeric_policy|::Wrapping,

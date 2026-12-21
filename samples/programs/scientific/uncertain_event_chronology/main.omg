@@ -33,7 +33,7 @@ machine main(
     )
         terminates? {
         mutable model: |model|::Chronology;
-        let valid: bool = |input|::parse(@main.bytes, count, @mutable model);
+        let valid: bool8 = |input|::parse(@main.bytes, count, @mutable model);
         transition valid {
             true -> solve(main, @mutable model),
             false -> invalid(main)
@@ -142,7 +142,7 @@ machine number(
         main: @mutable Main,
         value: i32 in |numeric_policy|::Wrapping,
         divisor: i32 in |numeric_policy|::Wrapping,
-        started: bool
+        started: bool8
     )
         terminates? {
         transition divisor > 0 {
@@ -155,7 +155,7 @@ machine number(
         main: @mutable Main,
         value: i32 in |numeric_policy|::Wrapping,
         divisor: i32 in |numeric_policy|::Wrapping,
-        started: bool
+        started: bool8
     )
         terminates?
         requires divisor > 0 {

@@ -19,7 +19,7 @@ machine observe(
 machine accepted(
     lab: @Measurements,
     choice: i32
-) -> bool {
+) -> bool8 {
     transition choice {
         0 -> test(lab),
         _ -> rejected()
@@ -27,12 +27,12 @@ machine accepted(
 
     machine test(
         lab: @Measurements
-    ) -> bool {
+    ) -> bool8 {
         |math|::abs_f64(lab.reading - 1.0) <= 0.000000001
     }
 
     machine rejected(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }

@@ -10,7 +10,7 @@ public data Filter {
     observation_noise: f64;
     innovation: f64;
     innovation_variance: f64;
-    updated: bool;
+    updated: bool8;
 }
 
 public machine initialize(
@@ -48,8 +48,8 @@ public machine predict(
 public machine observe(
     filter: @mutable Filter,
     measurement: f64,
-    position_axis: bool
-) -> bool {
+    position_axis: bool8
+) -> bool8 {
     transition position_axis {
         true -> update(filter, measurement, |matrix|::Vector { position: 1.0, velocity: 0.0 }),
         false -> update(filter, measurement, |matrix|::Vector { position: 0.0, velocity: 1.0 })
@@ -59,7 +59,7 @@ public machine observe(
         filter: @mutable Filter,
         measurement: f64,
         axis: |matrix|::Vector
-    ) -> bool {
+    ) -> bool8 {
         let projection: |matrix|::Vector = |matrix|::apply(filter.covariance, axis);
         filter.innovation = measurement - axis.position * filter.estimate.position - axis.velocity * filter.estimate.velocity;
         filter.innovation_variance = axis.position * projection.position + axis.velocity * projection.velocity + filter.observation_noise;
@@ -73,7 +73,7 @@ public machine observe(
         filter: @mutable Filter,
         axis: |matrix|::Vector,
         projection: |matrix|::Vector
-    ) -> bool {
+    ) -> bool8 {
         let gain: |matrix|::Vector = |matrix|::Vector {
             position: projection.position / filter.innovation_variance,
             velocity: projection.velocity / filter.innovation_variance

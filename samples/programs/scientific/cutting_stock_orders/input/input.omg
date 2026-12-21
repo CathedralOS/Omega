@@ -6,7 +6,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 public machine parse(
     bytes: @[u8; 32],
     orders: @mutable |model|::Orders
-) -> bool
+) -> bool8
     terminates? {
     let z: i32 in |numeric_policy|::Wrapping = 0 as + |numeric_policy|::Wrapping;
     orders.values = [z, z, z, z, z, z, z];
@@ -19,7 +19,7 @@ public machine parse(
         orders: @mutable |model|::Orders,
         position: i32,
         field: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition position >= 0 && position < 25 && field >= 0 && field < 7 {
             true -> character(bytes, orders, position, field),
@@ -32,7 +32,7 @@ public machine parse(
         orders: @mutable |model|::Orders,
         position: i32,
         field: i32
-    ) -> bool
+    ) -> bool8
         terminates?
         requires position >= 0 && position < 25 && field >= 0 && field < 7 {
         let byte: i32 in |numeric_policy|::Wrapping = |numeric_conversion|::widen_u8_to_i32(bytes[position]) as + |numeric_policy|::Wrapping;
@@ -48,7 +48,7 @@ public machine parse(
         position: i32,
         field: i32,
         byte: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates?
         requires position >= 0 && position < 25 && field >= 0 && field < 7 {
         transition byte == 32 {
@@ -63,7 +63,7 @@ public machine parse(
         position: i32,
         field: i32,
         byte: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates?
         requires position >= 0 && position < 25 && field >= 0 && field < 7 {
         transition byte >= 48 && byte <= 57 && field >= 0 && field < 7 {
@@ -78,7 +78,7 @@ public machine parse(
         position: i32,
         field: i32,
         byte: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates?
         requires position >= 0 && position < 25 && field >= 0 && field < 7 {
         orders.values[field] = orders.values[field] * 10 + byte - 48;
@@ -89,7 +89,7 @@ public machine parse(
 
     machine validate(
         orders: @|model|::Orders
-    ) -> bool {
+    ) -> bool8 {
         orders.values[0] > 0 && orders.values[3] > 0 && orders.values[4] > 0 && orders.values[5] > 0 && orders.values[6] > 0
     }
 }

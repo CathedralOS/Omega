@@ -18,14 +18,14 @@ public data Envelope {
     constraints: i32 in |numeric_policy|::Wrapping;
     bound: f64;
     area: f64;
-    valid: bool;
-    window_active: bool;
+    valid: bool8;
+    window_active: bool8;
 }
 
 public machine load(
     envelope: @mutable Envelope,
     packet: @|mod|::Packet
-) -> bool
+) -> bool8
     terminates? {
     transition packet.valid && packet.count >= 2 {
         true -> header(envelope, packet),
@@ -35,7 +35,7 @@ public machine load(
     machine header(
         envelope: @mutable Envelope,
         packet: @|mod|::Packet
-    ) -> bool
+    ) -> bool8
         terminates? {
         let bound: i32 = packet.values[0];
         let count: i32 in |numeric_policy|::Wrapping = packet.values[1] as i32 + |numeric_policy|::Wrapping;
@@ -50,7 +50,7 @@ public machine load(
         packet: @|mod|::Packet,
         bound: i32,
         count: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         envelope.bound = |float_operations|::F64::from_i32(bound);
         envelope.constraints = count;
@@ -75,7 +75,7 @@ public machine load(
         envelope: @mutable Envelope,
         packet: @|mod|::Packet,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index >= 0 && index < envelope.constraints && index < 8 {
             true -> offsets(envelope, packet, index, 2 + index * 3),
@@ -88,7 +88,7 @@ public machine load(
         packet: @|mod|::Packet,
         index: i32 in |numeric_policy|::Wrapping,
         offset: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition offset >= 0 && offset < 24 && index >= 0 && index < 8 {
             true -> coefficients(envelope, packet, index, offset),
@@ -101,7 +101,7 @@ public machine load(
         packet: @|mod|::Packet,
         index: i32 in |numeric_policy|::Wrapping,
         offset: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires offset >= 0 && offset < 24 && index >= 0 && index < 8
         terminates? {
         let a: i32 = packet.values[offset as - |numeric_policy|::Wrapping];
@@ -120,7 +120,7 @@ public machine load(
         a: i32,
         b: i32,
         limit: i32
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 8
         terminates? {
         envelope.a[index as - |numeric_policy|::Wrapping] = |float_operations|::F64::from_i32(a);

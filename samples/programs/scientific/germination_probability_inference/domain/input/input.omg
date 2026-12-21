@@ -8,7 +8,7 @@ public data Reader {
     consumed: i32;
 }
 public data Number [copy] {
-    valid: bool;
+    valid: bool8;
     value: i32 in |numeric_policy|::Wrapping;
 }
 public data Input {
@@ -18,7 +18,7 @@ public data Input {
 
 machine whitespace(
     value: i32
-) -> bool {
+) -> bool8 {
     transition {
         _ -> (value == 32 || value == 9 || value == 10 || value == 13)
     }
@@ -127,7 +127,7 @@ machine number(
 
 machine ended(
     reader: @mutable Reader
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |process_authority|::StandardInput {
@@ -140,7 +140,7 @@ machine ended(
     machine space(
         reader: @mutable Reader,
         byte: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition whitespace(byte) {
@@ -153,7 +153,7 @@ machine ended(
 public machine read_input(
     reader: @mutable Reader,
     input: @mutable Input
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardInput
     invokes |console|::Console
     blocks?
@@ -168,7 +168,7 @@ public machine read_input(
         reader: @mutable Reader,
         input: @mutable Input,
         position: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition position >= 0 && position < 4 {
@@ -181,7 +181,7 @@ public machine read_input(
         reader: @mutable Reader,
         input: @mutable Input,
         position: i32
-    ) -> bool
+    ) -> bool8
         requires position >= 0 && position < 4
         blocks?
         terminates? {
@@ -197,7 +197,7 @@ public machine read_input(
         input: @mutable Input,
         position: i32,
         value: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires position >= 0 && position < 4
         blocks?
         terminates? {
@@ -210,7 +210,7 @@ public machine read_input(
     machine shape(
         reader: @mutable Reader,
         input: @mutable Input
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         let length: i32 = (4 + 2 * input.values[2]) as - |numeric_policy|::Wrapping;
@@ -226,7 +226,7 @@ public machine read_input(
         input: @mutable Input,
         position: i32,
         length: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition position >= 4 && position < 20 && position < length {
@@ -240,7 +240,7 @@ public machine read_input(
         input: @mutable Input,
         position: i32,
         length: i32
-    ) -> bool
+    ) -> bool8
         requires position >= 4 && position < 20
         blocks?
         terminates? {
@@ -257,7 +257,7 @@ public machine read_input(
         position: i32,
         length: i32,
         value: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires position >= 4 && position < 20
         blocks?
         terminates? {
@@ -271,11 +271,11 @@ public machine read_input(
         reader: @mutable Reader,
         input: @mutable Input,
         length: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         input.count = length;
-        let finished: bool = blocks? ended(reader);
+        let finished: bool8 = blocks? ended(reader);
         transition finished {
             true -> counts(input, 4),
             _ -> false
@@ -285,7 +285,7 @@ public machine read_input(
     machine counts(
         input: @Input,
         position: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition position >= 4 && position < 19 && position < input.count {
             true -> pair(input, position),
@@ -296,7 +296,7 @@ public machine read_input(
     machine pair(
         input: @Input,
         position: i32
-    ) -> bool
+    ) -> bool8
         requires position >= 4 && position < 19
         terminates? {
         transition input.values[position] <= input.values[position + 1] {

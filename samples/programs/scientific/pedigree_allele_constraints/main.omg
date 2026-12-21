@@ -19,7 +19,7 @@ machine main(
     blocks?
     terminates? {
     mutable pedigree: |model|::Pedigree;
-    let accepted: bool = blocks? |input|::read(@mutable pedigree);
+    let accepted: bool8 = blocks? |input|::read(@mutable pedigree);
     transition accepted {
         true -> infer(main, @pedigree),
         _ -> invalid(main)

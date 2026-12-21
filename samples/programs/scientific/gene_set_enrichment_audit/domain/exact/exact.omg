@@ -106,7 +106,7 @@ public machine tail(
 public machine less(
     left: Fraction,
     right: Fraction
-) -> bool {
+) -> bool8 {
     left.numerator * right.denominator < right.numerator * left.denominator
 }
 

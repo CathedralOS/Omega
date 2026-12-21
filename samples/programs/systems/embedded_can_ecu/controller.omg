@@ -19,7 +19,7 @@ public data Controller {
 // Re-enable only after two consecutive healthy frames.
 machine watchdog(
     mode: Mode,
-    fresh: bool
+    fresh: bool8
 ) -> Mode {
     transition {
         fresh && mode == Mode::Safe -> Mode::Recover,
@@ -67,7 +67,7 @@ public machine tick(
     readings: @|frame|::Readings,
     expected: i32 in |policy|::Wrapping
 ) {
-    let fresh: bool = readings.counter == expected && !readings.fault;
+    let fresh: bool8 = readings.counter == expected && !readings.fault;
     controller.mode = watchdog(controller.mode, fresh);
     // Predict the previous motor impulse minus rolling drag, even on a miss.
     controller.estimate = controller.estimate + controller.drive - 4;

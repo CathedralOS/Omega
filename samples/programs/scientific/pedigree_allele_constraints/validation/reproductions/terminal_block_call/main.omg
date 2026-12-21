@@ -1,13 +1,13 @@
 // Expected exit: 0
 // Complete reproduction of documented terminal call acknowledgements.
 public machine wait(
-) -> bool
+) -> bool8
     blocks? {
     true
 }
 
 public machine relay(
-) -> bool
+) -> bool8
     blocks? {
     transition {
         _ -> blocks? wait()
@@ -17,7 +17,7 @@ public machine relay(
 machine main()
     blocks?
     crashes? Trap {
-    let observed: bool = blocks? relay();
+    let observed: bool8 = blocks? relay();
     transition observed {
         true -> done(),
         _ -> failed()

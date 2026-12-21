@@ -8,7 +8,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 // A finite cap and finite/positive curvature checks report failure explicitly.
 machine multiply(
     grid: @mutable |grid|::Grid,
-    direction: bool
+    direction: bool8
 )
     terminates? {
     transition {
@@ -17,7 +17,7 @@ machine multiply(
 
     machine row(
         grid: @mutable |grid|::Grid,
-        direction: bool,
+        direction: bool8,
         index: u64 in |numeric_policy|::Saturating
     )
         terminates? {
@@ -29,7 +29,7 @@ machine multiply(
 
     machine begin(
         grid: @mutable |grid|::Grid,
-        direction: bool,
+        direction: bool8,
         index: u64 in |numeric_policy|::Saturating
     )
         terminates? {
@@ -41,7 +41,7 @@ machine multiply(
 
     machine csr_entry(
         grid: @mutable |grid|::Grid,
-        direction: bool,
+        direction: bool8,
         index: u64 in |numeric_policy|::Saturating,
         position: u64 in |numeric_policy|::Saturating
     )
@@ -54,7 +54,7 @@ machine multiply(
 
     machine value(
         grid: @mutable |grid|::Grid,
-        direction: bool,
+        direction: bool8,
         index: u64 in |numeric_policy|::Saturating,
         position: u64 in |numeric_policy|::Saturating
     )

@@ -3,7 +3,7 @@ use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 public data Input [copy] {
     value: i32 in |numeric_policy|::Saturating;
-    valid: bool;
+    valid: bool8;
 }
 
 // One signed decimal token terminated by LF or EOF, at most five digits.
@@ -25,8 +25,8 @@ public machine read_integer(
     machine scan(
         input: @mutable Input,
         digits: u32,
-        negative: bool,
-        started: bool
+        negative: bool8,
+        started: bool8
     )
         blocks?
         terminates? {
@@ -41,8 +41,8 @@ public machine read_integer(
     machine classify(
         input: @mutable Input,
         digits: u32,
-        negative: bool,
-        started: bool,
+        negative: bool8,
+        started: bool8,
         byte: i32
     )
         blocks?
@@ -56,8 +56,8 @@ public machine read_integer(
     machine sign(
         input: @mutable Input,
         digits: u32,
-        negative: bool,
-        started: bool,
+        negative: bool8,
+        started: bool8,
         byte: i32
     )
         blocks?
@@ -71,7 +71,7 @@ public machine read_integer(
     machine digit(
         input: @mutable Input,
         digits: u32,
-        negative: bool,
+        negative: bool8,
         byte: i32
     )
         blocks?
@@ -85,7 +85,7 @@ public machine read_integer(
     machine append(
         input: @mutable Input,
         digits: u32,
-        negative: bool,
+        negative: bool8,
         byte: i32
     )
         requires digits < 5
@@ -100,7 +100,7 @@ public machine read_integer(
     machine finish(
         input: @mutable Input,
         digits: u32,
-        negative: bool
+        negative: bool8
     ) {
         transition digits > 0 {
             true -> signed(input, negative),
@@ -110,7 +110,7 @@ public machine read_integer(
 
     machine signed(
         input: @mutable Input,
-        negative: bool
+        negative: bool8
     ) {
         input.valid = true;
         transition negative {
@@ -177,7 +177,7 @@ public machine write_integer(
     machine digit(
         value: i32 in |numeric_policy|::Saturating,
         divisor: i32 in |numeric_policy|::Saturating,
-        started: bool
+        started: bool8
     )
         requires divisor > 0
         terminates? {
@@ -204,7 +204,7 @@ public machine write_integer(
     machine next(
         value: i32 in |numeric_policy|::Saturating,
         divisor: i32 in |numeric_policy|::Saturating,
-        started: bool
+        started: bool8
     )
         terminates? {
         transition divisor >= 10 {

@@ -16,7 +16,7 @@ public machine collect(
     remaining: u64,
     previous_low: u64,
     previous_high: u64
-) -> bool
+) -> bool8
     requires index <= 512, remaining > 0, remaining <= 16, previous_low <= 2000000000000000, previous_high <= 2000000000000000
     terminates by remaining {
     let divisor: u64 = (17 - remaining) * 512;
@@ -39,7 +39,7 @@ public machine collect(
         divisor: u64,
         low: u64,
         high: u64
-    ) -> bool
+    ) -> bool8
         requires index <= 512, remaining > 0, remaining <= 16, previous_low <= 2000000000000000, previous_high <= 2000000000000000, divisor > 0, divisor <= 8192, low <= 2000000000000000, high <= 2000000000000000, low * divisor <= previous_low * index, previous_high * index <= high * divisor {
         let pair: Remainders = remainders(previous_low, previous_high, index, divisor, low, high);
         rows[16 - remaining] = Row {
@@ -120,7 +120,7 @@ public machine snapshot(
 }
 
 public data Checked {
-    valid: bool;
+    valid: bool8;
     evidence: Evidence;
 }
 
@@ -281,7 +281,7 @@ machine accumulate(
 // separate so the executable always checks every row and both witnesses.
 public machine build_interval(
     index: u64
-) -> bool
+) -> bool8
     requires index <= 512 {
     let answer: u64 = |exponential|::exp_q8_billionths(index);
     let lower0: u64 = 1000000000000000;
@@ -330,10 +330,10 @@ public machine build_interval(
 
 public machine build_intervals(
     index: u64
-) -> bool
+) -> bool8
     requires index <= 512
     terminates by index {
-    let valid: bool = build_interval(index);
+    let valid: bool8 = build_interval(index);
     transition {
         !valid -> false,
         index == 0 -> true,
@@ -370,7 +370,7 @@ machine check_range(
     lower: u128,
     upper: u128,
     answer: u128
-) -> bool {
+) -> bool8 {
     let checked: Checked = check_certificate_range(lower, upper, answer, 0);
     transition {
         _ -> checked.valid

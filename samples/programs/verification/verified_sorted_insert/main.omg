@@ -17,7 +17,7 @@ use {omega}/language/core/process/process_exit.omg;
 
 machine sorted(
     values: @[i32; 16]
-) -> bool
+) -> bool8
     requires true {
     check_sorted(values, 15)
 }
@@ -25,7 +25,7 @@ machine sorted(
 machine check_sorted(
     values: @[i32; 16],
     remaining: u64
-) -> bool
+) -> bool8
     requires remaining <= 15
     terminates by remaining in 0..=15 {
     transition remaining >= 1 {
@@ -36,7 +36,7 @@ machine check_sorted(
     machine inspect(
         values: @[i32; 16],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining >= 1
         requires remaining <= 15 {
         let prev: u64 = remaining - 1;

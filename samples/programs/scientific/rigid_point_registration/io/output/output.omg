@@ -42,7 +42,7 @@ public machine number(
     machine digit(
         value: i64 in |numeric_policy|::Wrapping,
         place: i64 in |numeric_policy|::Wrapping,
-        started: bool
+        started: bool8
     )
         requires place > 0
         terminates? {
@@ -69,7 +69,7 @@ public machine number(
     machine advance(
         value: i64 in |numeric_policy|::Wrapping,
         place: i64 in |numeric_policy|::Wrapping,
-        started: bool
+        started: bool8
     )
         requires place > 0
         terminates? {

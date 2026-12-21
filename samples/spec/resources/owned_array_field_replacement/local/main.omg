@@ -14,7 +14,7 @@ data Packet {
 
 machine installed(
     values: @[u64; 2]
-) -> bool {
+) -> bool8 {
     values[0] == 7 && values[1] == 4
 }
 

@@ -6,7 +6,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 // Coordinates are checked before linearization, preventing row wrapping.
 public machine label_regions(
     image: @mutable |input|::Image
-) -> bool
+) -> bool8
     terminates? {
     image.components = 0 as + |numeric_policy|::Wrapping;
     transition {
@@ -16,7 +16,7 @@ public machine label_regions(
     machine scan(
         image: @mutable |input|::Image,
         position: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition position >= 0 && position < 64 && position < image.length {
             true -> candidate(image, position),
@@ -27,7 +27,7 @@ public machine label_regions(
     machine candidate(
         image: @mutable |input|::Image,
         position: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires position >= 0 && position < 64
         terminates? {
         let intensity: i32 in |numeric_policy|::Wrapping = image.pixels[position as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
@@ -41,7 +41,7 @@ public machine label_regions(
     machine seed(
         image: @mutable |input|::Image,
         position: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires position >= 0 && position < 64
         terminates? {
         image.components = image.components + 1;
@@ -57,7 +57,7 @@ public machine label_regions(
     machine dequeue(
         image: @mutable |input|::Image,
         seed: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition image.head >= 0 && image.head < 64 && image.head < image.tail {
             true -> cell(image, seed),
@@ -68,7 +68,7 @@ public machine label_regions(
     machine cell(
         image: @mutable |input|::Image,
         seed: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires image.head >= 0 && image.head < 64
         terminates? {
         let cell: i32 in |numeric_policy|::Wrapping = image.queue[image.head as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
@@ -83,7 +83,7 @@ public machine label_regions(
         seed: i32 in |numeric_policy|::Wrapping,
         cell: i32 in |numeric_policy|::Wrapping,
         direction: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition direction < 9 {
             true -> coordinates(image, seed, cell, direction),
@@ -96,7 +96,7 @@ public machine label_regions(
         seed: i32 in |numeric_policy|::Wrapping,
         cell: i32 in |numeric_policy|::Wrapping,
         direction: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition image.width > 0 {
             true -> coordinates_valid(image, seed, cell, direction),
@@ -109,7 +109,7 @@ public machine label_regions(
         seed: i32 in |numeric_policy|::Wrapping,
         cell: i32 in |numeric_policy|::Wrapping,
         direction: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires image.width > 0
         terminates? {
         let horizontal: i32 in |numeric_policy|::Wrapping = direction % 3 - 1;
@@ -130,7 +130,7 @@ public machine label_regions(
         cell: i32 in |numeric_policy|::Wrapping,
         direction: i32 in |numeric_policy|::Wrapping,
         neighbour: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition neighbour >= 0 && neighbour < 64 {
             true -> inspect(image, seed, cell, direction, neighbour),
@@ -144,7 +144,7 @@ public machine label_regions(
         cell: i32 in |numeric_policy|::Wrapping,
         direction: i32 in |numeric_policy|::Wrapping,
         neighbour: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires neighbour >= 0 && neighbour < 64
         terminates? {
         let intensity: i32 in |numeric_policy|::Wrapping = image.pixels[neighbour as - |numeric_policy|::Wrapping] as i32 + |numeric_policy|::Wrapping;
@@ -161,7 +161,7 @@ public machine label_regions(
         cell: i32 in |numeric_policy|::Wrapping,
         direction: i32 in |numeric_policy|::Wrapping,
         neighbour: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires neighbour >= 0 && neighbour < 64
         terminates? {
         transition image.tail >= 0 && image.tail < 64 {
@@ -176,7 +176,7 @@ public machine label_regions(
         cell: i32 in |numeric_policy|::Wrapping,
         direction: i32 in |numeric_policy|::Wrapping,
         neighbour: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires neighbour >= 0 && neighbour < 64 && image.tail >= 0 && image.tail < 64
         terminates? {
         image.labels[neighbour as - |numeric_policy|::Wrapping] = image.components as - |numeric_policy|::Wrapping as i32;

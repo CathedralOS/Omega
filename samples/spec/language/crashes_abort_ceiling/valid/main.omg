@@ -6,7 +6,7 @@ machine halt()
 }
 
 machine guard(
-    ok: bool
+    ok: bool8
 )
     crashes? Abort {
     transition ok {

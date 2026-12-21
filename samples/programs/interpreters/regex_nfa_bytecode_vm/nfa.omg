@@ -12,7 +12,7 @@ public data State [copy] {
     case Jump(target: u64);
     case Consume(byte: u8, target: u64);
     case Split(first: u64, second: u64);
-    case Save(number: u64, closing: bool, target: u64);
+    case Save(number: u64, closing: bool8, target: u64);
 }
 
 public data Graph {

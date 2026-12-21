@@ -12,7 +12,7 @@ machine build(
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
     Build::bind(builder, macos_x86_64::ProgramEntry, |app|::main);
-    let take_branch: bool = false;
+    let take_branch: bool8 = false;
     transition take_branch {
         true -> blocks? untaken(),
         false -> done()

@@ -52,7 +52,7 @@ public machine number(
     machine tens(
         left: u64 in |numeric_policy|::Wrapping,
         count: u64 in |numeric_policy|::Wrapping,
-        high: bool
+        high: bool8
     )
         terminates? {
         transition left >= 10 {
@@ -64,7 +64,7 @@ public machine number(
     machine middle(
         left: u64 in |numeric_policy|::Wrapping,
         count: u64 in |numeric_policy|::Wrapping,
-        high: bool
+        high: bool8
     ) {
         transition count > 0 || high {
             true -> low(left, count),

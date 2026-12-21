@@ -15,13 +15,13 @@ data Main {
 machine within_one(
     observed: f64,
     expected: f64
-) -> bool {
+) -> bool8 {
     observed >= expected - 1.0 && observed <= expected + 1.0
 }
 
 machine check_case_0(
     main: @mutable Main
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardOutput {
     |console|::Console::write_line("domain case: nominal");
     |mixture|::correct(@mutable main.result, 3.0, 5.0, 1.0, 1.0, true);
@@ -46,7 +46,7 @@ machine check_case_0(
 
 machine check_case_1(
     main: @mutable Main
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardOutput {
     |console|::Console::write_line("domain case: independent_tares");
     |mixture|::correct(@mutable main.result, 3.0, 5.0, 1.0, 1.0, false);
@@ -71,7 +71,7 @@ machine check_case_1(
 
 machine check_case_2(
     main: @mutable Main
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardOutput {
     |console|::Console::write_line("domain case: equal_shared");
     |mixture|::correct(@mutable main.result, 3.0, 3.0, 1.0, 1.0, true);
@@ -93,7 +93,7 @@ machine check_case_2(
 
 machine check_case_3(
     main: @mutable Main
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardOutput {
     |console|::Console::write_line("domain case: equal_independent");
     |mixture|::correct(@mutable main.result, 3.0, 3.0, 1.0, 1.0, false);
@@ -115,7 +115,7 @@ machine check_case_3(
 
 machine check_case_4(
     main: @mutable Main
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardOutput {
     |console|::Console::write_line("domain case: milligrams");
     |mixture|::correct(@mutable main.result, 300.0, 500.0, 100.0, 0.001, true);
@@ -139,7 +139,7 @@ machine check_case_4(
 
 machine check_case_5(
     main: @mutable Main
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardOutput {
     |console|::Console::write_line("domain case: off_target");
     |mixture|::correct(@mutable main.result, 3.0, 7.0, 1.0, 1.0, true);
@@ -161,7 +161,7 @@ machine check_case_5(
 
 machine check_case_6(
     main: @mutable Main
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardOutput {
     |console|::Console::write_line("domain case: large_batch");
     |mixture|::correct(@mutable main.result, 21.0, 41.0, 1.0, 1.0, true);
@@ -186,7 +186,7 @@ machine check_case_6(
 
 machine check_case_7(
     main: @mutable Main
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardOutput {
     |console|::Console::write_line("domain case: zero_component");
     |mixture|::correct(@mutable main.result, 1.0, 5.0, 1.0, 1.0, true);
@@ -210,7 +210,7 @@ machine check_case_7(
 
 machine check_case_8(
     main: @mutable Main
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardOutput {
     |console|::Console::write_line("domain case: threshold_exact");
     |mixture|::correct(@mutable main.result, 5.0, 7.0, 1.0, 0.001, true);
@@ -234,7 +234,7 @@ machine check_case_8(
 
 machine check_case_9(
     main: @mutable Main
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardOutput {
     |console|::Console::write_line("domain case: near_zero");
     |mixture|::correct(@mutable main.result, 1.0, 2.0, 0.0, 0.001, true);
@@ -243,7 +243,7 @@ machine check_case_9(
 
 machine check_case_10(
     main: @mutable Main
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardOutput {
     |console|::Console::write_line("domain case: zero_total");
     |mixture|::correct(@mutable main.result, 1.0, 1.0, 1.0, 1.0, true);
@@ -252,7 +252,7 @@ machine check_case_10(
 
 machine check_case_11(
     main: @mutable Main
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardOutput {
     |console|::Console::write_line("domain case: negative");
     |mixture|::correct(@mutable main.result, 0.0, 5.0, 1.0, 1.0, true);
@@ -261,7 +261,7 @@ machine check_case_11(
 
 machine check_case_12(
     main: @mutable Main
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardOutput {
     |console|::Console::write_line("domain case: maximum");
     |mixture|::correct(@mutable main.result, 999.0, 999.0, 0.0, 1.0, true);

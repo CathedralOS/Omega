@@ -3,7 +3,7 @@
 machine power_of_two(
     positive: u64,
     negative: i64
-) -> bool {
+) -> bool8 {
     (1u64 <<% positive) == 8u64 && (1u32 <<% negative) == 2147483648u32
 }
 
@@ -11,7 +11,7 @@ machine unsigned_counts(
     first: u64,
     largest: u64,
     distance: u64
-) -> bool {
+) -> bool8 {
     (1u24 <<% first) == 65536u24 && (1u24 <<% largest) == 32768u24 && (1u48 <<% distance) == 2097152u48 && (1u7 <<% distance) == 2u7
 }
 
@@ -20,13 +20,13 @@ machine signed_counts(
     second: i64,
     third: i64,
     smallest: i64
-) -> bool {
+) -> bool8 {
     (1u24 <<% first) == 8388608u24 && (1u24 <<% second) == 8388608u24 && (1u7 <<% first) == 64u7 && (1u7 <<% third) == 32u7 && (1u13 <<% smallest) == 32u13
 }
 
 machine high_count(
     distance: u64
-) -> bool {
+) -> bool8 {
     (3u13 <<% distance) == 192u13 && (-4096i13 >>% distance) == -64i13
 }
 

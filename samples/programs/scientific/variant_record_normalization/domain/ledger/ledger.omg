@@ -62,7 +62,7 @@ public machine add(
         requires index < 32
         terminates? {
         let previous: |normalization|::Variant = ledger.variants[index as - |numeric_policy|::Wrapping];
-        let same: bool = |sequence|::equal(@previous.inserted, @variant.inserted);
+        let same: bool8 = |sequence|::equal(@previous.inserted, @variant.inserted);
         transition previous.contig == variant.contig && previous.position == variant.position && previous.removed == variant.removed && same {
             true -> merge(ledger, variant, index),
             _ -> search(ledger, variant, index + 1)

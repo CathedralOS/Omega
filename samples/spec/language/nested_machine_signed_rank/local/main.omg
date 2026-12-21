@@ -65,8 +65,8 @@ machine count(
 
 machine perform(
     counter: @mutable u64,
-    active: bool,
-    second: bool
+    active: bool8,
+    second: bool8
 )
     crashes? Trap {
     let amount: u64 = match active {
@@ -79,7 +79,7 @@ machine perform(
     };
     mutable remaining: Remaining = Remaining { canary: 641, values: [amount, amount] };
     count(counter, @mutable remaining, slot);
-    let preserved: bool = match second {
+    let preserved: bool8 = match second {
         true -> remaining.values[0] == amount && remaining.values[1] == 7,
         false -> remaining.values[0] == 7 && remaining.values[1] == amount
     };
@@ -126,11 +126,11 @@ machine main()
     check_rank(7, -2i64);
     mutable first_count: u64 = 3;
     perform(@mutable first_count, true, false);
-    let first: bool = first_count == 6;
+    let first: bool8 = first_count == 6;
     perform(@mutable first_count, false, false);
     mutable second_count: u64 = 3;
     perform(@mutable second_count, true, true);
-    let second: bool = second_count == 6;
+    let second: bool8 = second_count == 6;
     perform(@mutable second_count, false, true);
     transition first && second && first_count == 6 && second_count == 6 {
         true -> done(),

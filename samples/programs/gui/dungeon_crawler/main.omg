@@ -19,7 +19,7 @@ public data FramePacer
 }
 
 public machine init_pacer(
-    ok: bool,
+    ok: bool8,
     frequency: u64,
     now: u64
 ) -> FramePacer {
@@ -57,7 +57,7 @@ public machine init_pacer(
 
 public machine advance_pacer(
     pacer: @mutable FramePacer,
-    ok: bool,
+    ok: bool8,
     now: u64
 ) {
     let last: u64 = pacer.last_counter;
@@ -107,7 +107,7 @@ public machine advance_pacer(
     machine reset_counter(
         pacer: @mutable FramePacer,
         now: u64,
-        ok: bool
+        ok: bool8
     ) {
         transition ok {
             true -> store_now(pacer, now),
@@ -132,13 +132,13 @@ public data Main
     frame: |frame|::Frame;
     pixels: [i32; |configuration|::FRAME_PIXELS];
     message: |windows_gui_host|::WindowsMessage;
-    close_requested: bool;
-    dirty: bool;
+    close_requested: bool8;
+    dirty: bool8;
     cursor: u64;
     pumped: u32;
     direction: i32;
-    swing: bool;
-    held: [bool; 4];
+    swing: bool8;
+    held: [bool8; 4];
     order: [i32; 4];
 }
 
@@ -267,10 +267,10 @@ machine sync_direction(
     main: @mutable Main,
     slot: u64,
     dir: i32,
-    down: bool
+    down: bool8
 )
     requires slot < 4 {
-    let was_down: bool = main.held[slot];
+    let was_down: bool8 = main.held[slot];
     transition down && !was_down {
         true -> pressed(main, slot, dir),
         _ -> check_release(main, slot, dir, down, was_down)
@@ -290,8 +290,8 @@ machine sync_direction(
         main: @mutable Main,
         slot: u64,
         dir: i32,
-        down: bool,
-        was_down: bool
+        down: bool8,
+        was_down: bool8
     )
         requires slot < 4 {
         transition !down && was_down {
@@ -316,11 +316,11 @@ machine sync_direction(
 
 public machine update_controls(
     main: @mutable Main,
-    north: bool,
-    east: bool,
-    south: bool,
-    west: bool,
-    swing: bool
+    north: bool8,
+    east: bool8,
+    south: bool8,
+    west: bool8,
+    swing: bool8
 ) {
     main.swing = swing;
     sync_direction(main, 0, 0, north);
@@ -350,8 +350,8 @@ public machine update_controls(
 
 public machine prepare(
     main: @mutable Main
-) -> bool {
-    let verified: bool = |game|::verify(@mutable main.game);
+) -> bool8 {
+    let verified: bool8 = |game|::verify(@mutable main.game);
     transition verified {
         true -> ready(main),
         _ -> (false)
@@ -359,7 +359,7 @@ public machine prepare(
 
     machine ready(
         main: @mutable Main
-    ) -> bool {
+    ) -> bool8 {
         |game|::reset(@mutable main.game);
         main.close_requested = false;
         main.dirty = true;
