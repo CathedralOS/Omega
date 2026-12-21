@@ -704,7 +704,6 @@
 12 source/subsystems/compiler/psi/semantics/references/ends/reference_ends.omg
 42 source/subsystems/compiler/psi/semantics/references/returned-addresses/returned_addresses.omg
 2 source/subsystems/compiler/psi/semantics/references/value-identity/value_identity.omg
-3 source/subsystems/compiler/psi/semantics/scalars/observations/target-ranges/tables/flat_tables.omg
 2 source/subsystems/compiler/psi/semantics/storage-bounds/storage_bounds.omg
 1 source/subsystems/compiler/psi/semantics/storage/borrows/borrowed-storage-write-frames/claims_and_alias_tables.omg
 2 source/subsystems/compiler/psi/semantics/storage/plain_affine/claims-and-indices/claims_plan_tables.omg
