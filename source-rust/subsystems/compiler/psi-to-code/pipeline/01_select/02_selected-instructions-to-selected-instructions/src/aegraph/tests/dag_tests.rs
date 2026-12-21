@@ -908,7 +908,7 @@ fn byte_extension_program(
     plan.target = target;
     plan.entry = function.machine;
     plan.contracts = Arc::new(
-        selected_instructions::SelectedProgramContracts::default()
+        crate::machine_fixture::native_contracts(target, function.machine)
             .with_selected_value_ranges(vec![(function.machine, Arc::new(ranges))]),
     );
     plan.functions = vec![function].into();
@@ -1095,10 +1095,18 @@ fn neighboring_extensions(
     let mut second = first.clone();
     let other = semantic_vocabulary::MachineId::new(9).unwrap();
     Arc::make_mut(&mut second.contracts).machine = other;
-    plan.contracts = Arc::new((*plan.contracts).clone().with_selected_value_ranges(vec![
-        (first.machine, Arc::new(selected_input_range(0, 255))),
-        (other, Arc::new(selected_input_range(0, 256))),
-    ]));
+    plan.contracts = Arc::new(
+        crate::machine_fixture::program_contracts(
+            target,
+            other,
+            vec![first.machine, other],
+            calling_conventions::CallingPolicy::native_for_target(target),
+        )
+        .with_selected_value_ranges(vec![
+            (first.machine, Arc::new(selected_input_range(0, 255))),
+            (other, Arc::new(selected_input_range(0, 256))),
+        ]),
+    );
     plan.entry = other;
     plan.functions = vec![first, second].into();
     (program, environment)

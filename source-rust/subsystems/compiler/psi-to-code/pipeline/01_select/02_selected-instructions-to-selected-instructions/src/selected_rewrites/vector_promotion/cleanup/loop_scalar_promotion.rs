@@ -40,7 +40,6 @@ use semantic_vocabulary::PlaceId;
 use terminal_psi::StructuralAccess;
 
 const MAX_PROMOTED_SCALAR_FIELDS_PER_LOOP: usize = 6;
-const PROMOTION_GPR_PRESSURE_RESERVE: usize = 6;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct FieldKey {
@@ -277,6 +276,7 @@ fn build_cfg_graphs(
 /// virtual registers across natural loops.
 pub(super) fn promote_loop_scalar_fields(
     function: &mut SelectedFunction,
+    allocatable_gprs: usize,
     environment: &ValidatedTargetRegisterEnvironment,
     slot_size_of: &impl Fn(LocalStorageSlotId) -> usize,
     is_multi_def: &impl Fn(VirtualRegisterId) -> bool,
@@ -300,12 +300,8 @@ pub(super) fn promote_loop_scalar_fields(
     let Some(jump_row) = environment.constraint(keys.jump) else {
         return false;
     };
-    let allocatable_gprs = environment
-        .physical()
-        .model()
-        .class(gpr64_class)
-        .map_or(0, |info| info.views.len());
-    if allocatable_gprs <= PROMOTION_GPR_PRESSURE_RESERVE {
+    let reserve = super::gpr_pressure_reserve(allocatable_gprs);
+    if allocatable_gprs <= reserve {
         return false;
     }
     let arch = environment.target().architecture;
@@ -1265,7 +1261,7 @@ pub(super) fn promote_loop_scalar_fields(
                 num_gpr_vregs,
             );
             let gpr_headroom = allocatable_gprs
-                .saturating_sub(peak_gpr.saturating_add(PROMOTION_GPR_PRESSURE_RESERVE))
+                .saturating_sub(peak_gpr.saturating_add(reserve))
                 .min(MAX_PROMOTED_SCALAR_FIELDS_PER_LOOP);
             if gpr_headroom == 0 {
                 continue;

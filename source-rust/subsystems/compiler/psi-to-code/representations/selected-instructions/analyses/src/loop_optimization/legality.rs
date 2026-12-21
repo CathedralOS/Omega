@@ -29,6 +29,7 @@
 
 use crate::loop_optimization::cost::{LoopShape, ZmmExecution};
 use crate::simd_cost::SimdProfile;
+#[cfg(test)]
 use calling_conventions::CallingPolicy;
 use register_homes::FunctionAllocationLegality;
 use register_model::{
@@ -194,41 +195,41 @@ pub struct LoopLegalityTarget {
 }
 
 impl LoopLegalityTarget {
-    /// Preserve the short-form bank for narrower alternatives in the same search.
-    pub fn with_zmm_widening(
-        mut self,
-        features: X86FeatureSet,
-        physical: &ValidatedPhysicalRegisterModel,
-        reservations: &ValidatedRegisterReservationProfile,
+    /// Price the forms in this loop against the proven bank at its header.
+    pub fn for_block(
+        machine: &crate::FunctionMachineContext,
+        block: selected_instructions::SelectedBlockId,
+        bank: LoopVectorBank,
+        has_vex_three_operand: bool,
     ) -> Self {
-        let bank = LoopVectorBank::for_zmm(features);
-        self.zmm_units = (self.target.architecture == Architecture::X86_64
-            && bank == LoopVectorBank::Zmm
-            && features.contains(X86TargetFeature::Avx512bw))
-        .then(|| bank.capacities(physical, reservations).1)
-        .filter(|&units| units > 0);
-        self
+        let features = machine.x86_features_at_block(block);
+        let mut result = Self::from_capacity(
+            machine.target(),
+            machine.is_external_win64(),
+            has_vex_three_operand,
+            machine.gpr_capacity(),
+            machine.vector_bank_capacity(block, bank),
+        );
+        if features.contains(X86TargetFeature::Avx512bw)
+            && features.contains(X86TargetFeature::Avx512f)
+        {
+            result.zmm_units = Some(machine.vector_capacity_at_block(block, false, true))
+                .filter(|&units| units > 0);
+        }
+        result
     }
 
     pub fn supports_zmm_widening(&self) -> bool {
         self.zmm_units.is_some() && self.target.architecture == Architecture::X86_64
     }
 
-    /// Derive exact target bank capacities from a validated physical register
-    /// model and active reservation profile, deduplicating overlapping XMM/YMM
-    /// views by their underlying `RegisterUnitId`.
-    pub fn from_register_environment(
+    fn from_capacity(
         target: NativeTarget,
-        physical: &ValidatedPhysicalRegisterModel,
-        reservations: &ValidatedRegisterReservationProfile,
+        is_win64_abi: bool,
         has_vex_three_operand: bool,
-        policy: CallingPolicy,
-        bank: LoopVectorBank,
+        allocatable_gpr_units: u16,
+        allocatable_vector_units: u16,
     ) -> Self {
-        let (allocatable_gpr_units, allocatable_vector_units) =
-            bank.capacities(physical, reservations);
-        let is_win64_abi =
-            target.architecture == Architecture::X86_64 && policy == CallingPolicy::MicrosoftX64;
         let uses_destructive_two_address_sse =
             target.architecture == Architecture::X86_64 && !has_vex_three_operand;
         let (volatile_vector_units, callee_save_vector_cost_q4) =
@@ -247,39 +248,47 @@ impl LoopLegalityTarget {
         }
     }
 
-    /// Construct a target legality profile directly from `NativeTarget` and
-    /// `SimdProfile` when a full `ValidatedPhysicalRegisterModel` is not needed.
-    pub const fn from_target_profile(
+    #[cfg(test)]
+    pub(super) fn from_target_profile(
         target: NativeTarget,
         profile: &SimdProfile,
         has_vex_three_operand: bool,
     ) -> Self {
-        let is_win64_abi = matches!(
-            CallingPolicy::native_for_target(target),
-            CallingPolicy::MicrosoftX64
-        );
-        let uses_destructive_two_address_sse =
-            matches!(target.architecture, Architecture::X86_64) && !has_vex_three_operand;
-        let allocatable_gpr_units = profile.registers.gpr;
-        let allocatable_vector_units = profile.registers.vector;
-        let (volatile_vector_units, callee_save_vector_cost_q4) =
-            abi_vector_volatility(target, is_win64_abi, allocatable_vector_units);
-
-        Self {
-            zmm_units: None,
-            zmm_execution: ZmmExecution::Split256,
+        Self::from_capacity(
             target,
-            is_win64_abi,
-            uses_destructive_two_address_sse,
-            allocatable_gpr_units,
-            allocatable_vector_units,
-            volatile_vector_units,
-            callee_save_vector_cost_q4,
-        }
+            CallingPolicy::native_for_target(target) == CallingPolicy::MicrosoftX64,
+            has_vex_three_operand,
+            profile.registers.gpr,
+            profile.registers.vector,
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_x86(
+        target: NativeTarget,
+        policy: CallingPolicy,
+        features: X86FeatureSet,
+        bank: LoopVectorBank,
+    ) -> Self {
+        let environment =
+            register_environment::baseline_target_register_environment(target).unwrap();
+        let function =
+            crate::feature_availability::tests::guarded_function(X86TargetFeature::Avx512vl);
+        let machine = crate::FunctionMachineContext::from_policies(
+            &function,
+            &environment,
+            policy,
+            target::TargetCpuFeaturePolicies::X86_64 {
+                guaranteed: features.with_implied(),
+                disabled: X86FeatureSet::EMPTY,
+            },
+            X86FeatureSet::EMPTY,
+        );
+        Self::for_block(&machine, function.entry_block, bank, true)
     }
 }
 
-const fn abi_vector_volatility(
+fn abi_vector_volatility(
     target: NativeTarget,
     is_win64_abi: bool,
     allocatable_vectors: u16,
@@ -287,11 +296,8 @@ const fn abi_vector_volatility(
     match (target.architecture, is_win64_abi) {
         // Win64 ABI: XMM0-XMM5 volatile (6), XMM6-XMM15 nonvolatile (10).
         (Architecture::X86_64, true) => {
-            let volatile = if allocatable_vectors < 6 {
-                allocatable_vectors
-            } else {
-                6
-            };
+            // EVEX adds volatile XMM16..31 without changing the save set.
+            let volatile = allocatable_vectors.min(6) + allocatable_vectors.saturating_sub(16);
             (volatile, WIN64_NONVOLATILE_VECTOR_SAVE_COST_Q4)
         }
         // System V AMD64 ABI: all vector registers are caller-saved (volatile).
@@ -397,19 +403,11 @@ pub fn extract_loop_register_constraints(
     legality: &FunctionAllocationLegality,
     loop_blocks: &[SelectedBlockId],
     physical: &ValidatedPhysicalRegisterModel,
-    reservations: &ValidatedRegisterReservationProfile,
+    target_caps: &LoopLegalityTarget,
     backedge_transport_copies: u16,
     two_address_tied_vector_ops: u16,
     has_reduction: bool,
 ) -> LoopRegisterConstraints {
-    let target_caps = LoopLegalityTarget::from_register_environment(
-        reservations.target(),
-        physical,
-        reservations,
-        true,
-        CallingPolicy::native_for_target(reservations.target()),
-        LoopVectorBank::Baseline,
-    );
     let mut constraints = LoopRegisterConstraints {
         backedge_transport_copies,
         two_address_tied_vector_ops,
@@ -581,7 +579,7 @@ pub fn validate_loop_shape_tier2(
     let active_vectors_in_bank = required_vectors.min(available_vectors);
     // High ZMM16..31 are volatile even under the Microsoft ABI.
     let volatile = if zmm {
-        available_vectors.saturating_sub(if target.is_win64_abi { 10 } else { 0 })
+        abi_vector_volatility(target.target, target.is_win64_abi, available_vectors).0
     } else {
         target.volatile_vector_units
     };
@@ -861,16 +859,11 @@ mod tests {
             ..LoopRegisterConstraints::default()
         };
         let shape_2x = LoopShape::vector_group(1, 2, 1, false);
-        let environment =
-            register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
-                .unwrap();
         let capabilities = |policy, bank| {
-            LoopLegalityTarget::from_register_environment(
-                environment.target(),
-                environment.physical(),
-                environment.reservations(),
-                true,
+            LoopLegalityTarget::test_x86(
+                NativeTarget::windows_x64(),
                 policy,
+                X86FeatureSet::from_feature(X86TargetFeature::Avx512vl),
                 bank,
             )
         };
@@ -921,7 +914,7 @@ mod tests {
             assert_eq!(wide.volatile_vector_units, wide.allocatable_vector_units);
             assert_eq!(
                 capabilities(CallingPolicy::MicrosoftX64, bank).volatile_vector_units,
-                6
+                22
             );
         }
     }
@@ -971,12 +964,10 @@ mod tests {
         let env =
             register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
                 .unwrap();
-        let target = LoopLegalityTarget::from_register_environment(
+        let target = LoopLegalityTarget::test_x86(
             NativeTarget::windows_x64(),
-            env.physical(),
-            env.reservations(),
-            true,
             CallingPolicy::MicrosoftX64,
+            X86FeatureSet::EMPTY,
             LoopVectorBank::Baseline,
         );
 
@@ -1022,7 +1013,7 @@ mod tests {
             &legality,
             &[loop_block],
             env.physical(),
-            env.reservations(),
+            &target,
             1,
             0,
             false,

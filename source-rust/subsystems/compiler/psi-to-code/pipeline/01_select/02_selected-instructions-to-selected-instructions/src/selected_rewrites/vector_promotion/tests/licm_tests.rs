@@ -1030,8 +1030,14 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
             guaranteed: X86FeatureSet::from_feature(feature).with_implied(),
             disabled: X86FeatureSet::EMPTY,
         };
-        super::licm::hoist_with_policies(
-            policies,
+        super::licm::hoist_with_machine(
+            &FunctionMachineContext::from_policies(
+                &function,
+                &env,
+                calling_conventions::CallingPolicy::native_for_target(env.target()),
+                policies,
+                target::X86FeatureSet::EMPTY,
+            ),
             &mut function,
             &env,
             vec_class,
@@ -1127,8 +1133,14 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
             },
             disabled: target::X86FeatureSet::EMPTY,
         };
-        super::licm::hoist_with_policies(
-            policies,
+        super::licm::hoist_with_machine(
+            &FunctionMachineContext::from_policies(
+                &function,
+                &env,
+                calling_conventions::CallingPolicy::native_for_target(env.target()),
+                policies,
+                target::X86FeatureSet::EMPTY,
+            ),
             &mut function,
             &env,
             vec_class,
@@ -1231,8 +1243,14 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
                     guaranteed,
                     disabled: target::X86FeatureSet::EMPTY,
                 };
-                super::licm::hoist_with_policies(
-                    policies,
+                super::licm::hoist_with_machine(
+                    &FunctionMachineContext::from_policies(
+                        &guarded,
+                        &env,
+                        calling_conventions::CallingPolicy::native_for_target(env.target()),
+                        policies,
+                        target::X86FeatureSet::EMPTY,
+                    ),
                     &mut guarded,
                     &env,
                     vec_class,

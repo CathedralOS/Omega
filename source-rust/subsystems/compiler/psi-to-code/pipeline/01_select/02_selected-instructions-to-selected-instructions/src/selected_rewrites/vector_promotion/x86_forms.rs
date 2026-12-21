@@ -4,12 +4,12 @@ use super::{
     StructuralRewriteError, ValidatedTargetRegisterEnvironment, constraint_row,
     packed_vector_scalar_type, renumber_function,
 };
-use crate::selected_rewrites::loop_optimization::LoopFeatureAvailability;
 use crate::selected_rewrites::structural_rewrites::instruction_from_row;
-use selected_instruction_analyses::feature_availability::analyze_feature_availability;
+use selected_instruction_analyses::FunctionMachineContext;
+
 use selected_instructions::instructions::SseIntegerOp;
 use selected_instructions::{
-    RegisterOperation, SelectedFunction, SelectedInstructionId, SelectedInstructionKind as Kind,
+    SelectedFunction, SelectedInstructionId, SelectedInstructionKind as Kind,
     SelectedInstructionPlan, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
 };
 use std::sync::Arc;
@@ -22,10 +22,13 @@ pub(crate) fn select_x86_forms(
     if environment.target().architecture != Architecture::X86_64 {
         return Ok(false);
     }
-    let deployment = plan.contracts.x86_deployment_features().with_implied();
-    let policies = LoopFeatureAvailability::target_policies(environment, Some(&plan.contracts));
+    let entries = FunctionMachineContext::entry_features(
+        &plan.functions.iter().collect::<Vec<_>>(),
+        Some(&plan.contracts),
+        &[X86TargetFeature::Avx, X86TargetFeature::Bmi1],
+    );
     let mut changed = Vec::new();
-    for index in 0..plan.functions.len() {
+    for (index, entry) in entries.into_iter().enumerate() {
         let function = &plan.functions[index];
         if !function.instructions().any(|instruction| {
             matches!(
@@ -40,23 +43,15 @@ pub(crate) fn select_x86_forms(
         }) {
             continue;
         }
-        let availability = function
-            .instructions()
-            .any(|instruction| {
-                matches!(
-                    instruction.kind,
-                    Kind::RegisterAccess {
-                        operation: RegisterOperation::CpuFeatureProbe(_)
-                    }
-                )
-            })
-            .then(|| analyze_feature_availability(function, policies));
+        let Some(machine) =
+            FunctionMachineContext::with_entry(function, &plan.contracts, environment, entry)
+        else {
+            continue;
+        };
         let mut next_instruction = None;
         for block_index in 0..plan.functions[index].blocks.len() {
             let block = &plan.functions[index].blocks[block_index];
-            let features = availability
-                .as_ref()
-                .map_or(deployment, |facts| facts.x86_features_at_block(block.id));
+            let features = machine.x86_features_at_block(block.id);
             let use_tzcnt = features.contains(X86TargetFeature::Bmi1)
                 && block.instructions.iter().any(|instruction| {
                     matches!(

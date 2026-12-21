@@ -7,12 +7,12 @@ use super::*;
 use crate::selected_rewrites::rewrites::window_hazards::{UnrosteredReach, unrostered_reach};
 use calling_conventions::ValueLocation;
 use selected_instruction_analyses::allocation_legality::compute::evex_vl_eligible_registers;
-use selected_instruction_analyses::feature_availability::analyze_feature_availability;
+
 use selected_instruction_analyses::loop_optimization::legality::LoopVectorBank;
 use selected_instructions::scratch::{StampMap, StampSet};
 use selected_instructions::{SelectedImageAddressReference, SelectedMemoryAccessOrigin};
 use semantic_vocabulary::{MachineId, OperationId, PlaceId, StructuralPlaceKind};
-use target::{TargetCpuFeaturePolicies, X86FeatureSet, X86TargetFeature};
+use target::{X86FeatureSet, X86TargetFeature};
 use terminal_psi::{ByteSequenceCarrier, StructuralAccess, StructuralTypeShape};
 
 /// Generation-stamped dense map keyed by `VirtualRegisterId`, tracking live
@@ -118,7 +118,12 @@ const MAX_HOISTED_VEC_LOADS_PER_LOOP: usize = 16;
 const MAX_HOISTED_SCALAR_LOADS_AARCH64: usize = 8;
 const MAX_HOISTED_SCALAR_LOADS_X86_64: usize = 6;
 const VEC_PRESSURE_RESERVE: usize = 4;
-const GPR_PRESSURE_RESERVE: usize = 6;
+// Physical reservations are already excluded. Keep up to six temporaries
+// for addressing, tied operands and edge copies, capped at a third of the
+// usable bank so small banks still have room for invariant values.
+fn gpr_pressure_reserve(capacity: usize) -> usize {
+    (capacity / 3).min(6)
+}
 const CHEAP_ADDRESS_OFFSET_EXTRA_RESERVE: usize = 2;
 
 fn scalar_load_info(kind: &SelectedInstructionKind) -> Option<(u32, u32)> {
@@ -1529,8 +1534,8 @@ pub(super) fn hoist_loop_invariants(
     slot_size_of: impl Fn(LocalStorageSlotId) -> usize,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
 ) -> bool {
-    hoist_with_policies(
-        TargetCpuFeaturePolicies::None,
+    hoist_with_machine(
+        &FunctionMachineContext::baseline(function, environment),
         function,
         environment,
         vec128_class,
@@ -1547,8 +1552,8 @@ pub(super) fn hoist_loop_invariants(
 /// natural loops into their unique `Jump` preheader, with CSE and a
 /// target-aware vector register pressure cap.
 /// Preserves `blocks_and_calls_unchanged` and exact `provenance` accounting.
-pub(super) fn hoist_with_policies(
-    policies: TargetCpuFeaturePolicies,
+pub(super) fn hoist_with_machine(
+    machine: &FunctionMachineContext,
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     vec128_class: RegisterClassId,
@@ -1562,10 +1567,11 @@ pub(super) fn hoist_with_policies(
         &slot_size_of,
         &is_multi_def,
         Motion::Full,
-        policies,
+        machine,
     );
     let promoted = loop_scalar_promotion::promote_loop_scalar_fields(
         function,
+        usize::from(machine.gpr_capacity()),
         environment,
         &slot_size_of,
         &is_multi_def,
@@ -1611,7 +1617,7 @@ pub(super) fn hoist_scalar_bits(
         |_| 0,
         is_multi_def,
         Motion::ScalarBits,
-        TargetCpuFeaturePolicies::None,
+        &FunctionMachineContext::baseline(function, environment),
     )
 }
 
@@ -1622,7 +1628,7 @@ fn hoist_invariants(
     slot_size_of: impl Fn(LocalStorageSlotId) -> usize,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
     motion: Motion,
-    policies: TargetCpuFeaturePolicies,
+    machine: &FunctionMachineContext,
 ) -> bool {
     let num_blocks = function.blocks.len();
     if num_blocks < 2 {
@@ -1887,30 +1893,17 @@ fn hoist_invariants(
     let view_places = collect_borrowed_view_places(function);
     let ptr_info = build_pointer_origins(function, &is_multi_def);
     // A guard inside the loop cannot justify executing a ZMM load in its preheader.
-    let availability = (num_vec_vregs != 0
-        && matches!(policies, TargetCpuFeaturePolicies::X86_64 { .. }))
-    .then(|| analyze_feature_availability(function, policies));
-    let eligible_short = availability
-        .as_ref()
-        .filter(|facts| {
-            function.blocks.iter().any(|block| {
-                facts
-                    .x86_features_at_block(block.id)
-                    .contains(X86TargetFeature::Avx512vl)
-            })
-        })
-        .map(|facts| {
-            evex_vl_eligible_registers(function, |block| facts.x86_features_at_block(block))
-        })
-        .unwrap_or_default();
-    let vector_capacity = |bank: LoopVectorBank| {
-        let (_, vectors) = bank.capacities(environment.physical(), environment.reservations());
-        usize::from(vectors)
+    let eligible_short = if num_vec_vregs != 0
+        && function.blocks.iter().any(|block| {
+            machine
+                .x86_features_at_block(block.id)
+                .contains(X86TargetFeature::Avx512vl)
+        }) {
+        evex_vl_eligible_registers(function, |block| machine.x86_features_at_block(block))
+    } else {
+        Vec::new()
     };
-    let baseline_capacity = vector_capacity(LoopVectorBank::Baseline);
-    let allocatable_gprs = gpr64_class
-        .and_then(|c| environment.physical().model().class(c))
-        .map_or(0, |c| c.views.len());
+    let allocatable_gprs = usize::from(machine.gpr_capacity());
 
     enum EphemeralVecTransferUses {
         Inline([VirtualRegisterId; 2], u8),
@@ -2207,9 +2200,8 @@ fn hoist_invariants(
             &gpr_vregs,
             num_gpr_vregs,
         );
-        let features = availability.as_ref().map_or(X86FeatureSet::EMPTY, |facts| {
-            facts.x86_features_at_block(function.blocks[preheader].id)
-        });
+        let destination = function.blocks[preheader].id;
+        let features = machine.x86_features_at_block(destination);
         let instructions = ordered_blocks.iter().flat_map(|&index| {
             let block = &function.blocks[index];
             block
@@ -2224,16 +2216,13 @@ fn hoist_invariants(
             vector_classes[2],
             &eligible_short,
         );
-        let allocatable_vecs = match bank {
-            LoopVectorBank::Baseline => baseline_capacity,
-            LoopVectorBank::ShortEvex | LoopVectorBank::Zmm => vector_capacity(bank),
-        };
+        let allocatable_vecs = usize::from(machine.vector_bank_capacity(destination, bank));
         let vec_headroom = allocatable_vecs
             .saturating_sub(VEC_PRESSURE_RESERVE)
             .saturating_sub(peak_live_vecs)
             .min(MAX_HOISTED_VEC_LOADS_PER_LOOP);
         let gpr_pressure_budget = allocatable_gprs
-            .saturating_sub(GPR_PRESSURE_RESERVE)
+            .saturating_sub(gpr_pressure_reserve(allocatable_gprs))
             .saturating_sub(peak_live_gprs);
         let gpr_headroom = gpr_pressure_budget.min(if allocatable_gprs >= 24 {
             MAX_HOISTED_SCALAR_LOADS_AARCH64

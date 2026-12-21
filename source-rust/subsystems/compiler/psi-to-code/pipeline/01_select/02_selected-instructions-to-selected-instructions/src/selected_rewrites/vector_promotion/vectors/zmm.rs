@@ -2,16 +2,13 @@
 // Keep each original result definition in place. Only hoist a load across
 // a store when both addresses resolve to distinct local frame slots.
 use super::*;
-use crate::selected_rewrites::loop_optimization::LoopFeatureAvailability;
+
 use crate::selected_rewrites::structural_rewrites::instruction_from_row;
-use selected_instruction_analyses::feature_availability::{
-    analyze_feature_availability, compute_x86_entry_feature,
-};
 use selected_instructions::{
-    RegisterOperation, SelectedInstructionKind as Kind, SelectedProgramContracts,
+    SelectedInstructionKind as Kind, SelectedProgramContracts,
     instructions::{IntegerBinary512 as Binary, IntegerUnary512 as Unary},
 };
-use target::{CpuFeature, X86TargetFeature};
+use target::X86TargetFeature;
 
 #[path = "halves.rs"]
 mod halves;
@@ -198,35 +195,17 @@ pub(super) fn promote(
     keys: &SelectedConstraintKeys,
 ) -> Result<(), StructuralRewriteError> {
     use X86TargetFeature::{Avx512bw, Avx512f};
-    let policies = LoopFeatureAvailability::target_policies(environment, Some(contracts));
-    let probes = |instruction: &SelectedInstruction| {
-        matches!(
-            instruction.kind,
-            Kind::RegisterAccess {
-                operation: RegisterOperation::CpuFeatureProbe(CpuFeature::X86_64(feature))
-            } if target::X86FeatureSet::from_feature(feature).with_implied().contains(Avx512f)
-        )
-    };
-    if !contracts
-        .x86_deployment_features()
-        .with_implied()
-        .contains(Avx512f)
-        && !functions
-            .iter()
-            .any(|function| function.instructions().any(probes))
-    {
-        return Ok(());
-    }
-    let foundation = compute_x86_entry_feature(functions, contracts, Avx512f);
-    let byte_word = compute_x86_entry_feature(functions, contracts, Avx512bw);
-    for ((function, foundation), byte_word) in functions.iter_mut().zip(foundation).zip(byte_word) {
-        if is_checked_assembly_function(Some(contracts), function.machine)
-            || (!foundation && !function.instructions().any(probes))
-        {
+    let entries =
+        FunctionMachineContext::entry_features(functions, Some(contracts), &[Avx512f, Avx512bw]);
+    for (function, entry) in functions.iter_mut().zip(entries) {
+        if is_checked_assembly_function(Some(contracts), function.machine) {
             continue;
         }
-        let facts = (!byte_word && function.instructions().any(probes))
-            .then(|| analyze_feature_availability(function, policies));
+        let Some(machine) =
+            FunctionMachineContext::with_entry(function, contracts, environment, entry)
+        else {
+            continue;
+        };
         let has_wide_storage = halves::Copies::has_wide_storage(function);
         let mut next = function
             .instructions_and_terminators()
@@ -239,17 +218,11 @@ pub(super) fn promote(
         let mut copies = None;
         for index in 0..function.blocks.len() {
             let block = &function.blocks[index];
-            let available = |feature| {
-                facts.as_ref().is_some_and(|availability| {
-                    availability
-                        .x86_features_at_block(block.id)
-                        .contains(feature)
-                })
-            };
-            if !foundation && !available(Avx512f) {
+            let features = machine.x86_features_at_block(block.id);
+            if !features.contains(Avx512f) {
                 continue;
             }
-            let has_bw = byte_word || available(Avx512bw);
+            let has_bw = features.contains(Avx512bw);
             if has_wide_storage
                 && block.instructions.len() >= 32
                 && !function

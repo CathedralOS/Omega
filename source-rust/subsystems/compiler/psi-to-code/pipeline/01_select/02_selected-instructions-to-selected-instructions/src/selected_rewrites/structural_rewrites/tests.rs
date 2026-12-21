@@ -18,6 +18,12 @@ fn program(target: NativeTarget, functions: Vec<SelectedFunction>) -> SelectedPr
     let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
     plan.target = target;
     plan.entry = functions[0].machine;
+    plan.contracts = Arc::new(crate::machine_fixture::program_contracts(
+        target,
+        plan.entry,
+        functions.iter().map(|function| function.machine).collect(),
+        calling_conventions::CallingPolicy::native_for_target(target),
+    ));
     plan.functions = functions.into();
     SelectedProgram {
         work_schedule: plan.work_schedule,

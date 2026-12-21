@@ -782,6 +782,10 @@ fn aegraph_only_folds_a_shift_across_an_independent_load_with_lookback() {
             build_single_block_fn(target, 1, 3, body, VirtualRegisterId(3));
         let mut model = TargetCostModel::for_architecture(target.architecture);
         model.search.lookback = lookback;
+        let machine = selected_instruction_analyses::FunctionMachineContext::baseline(
+            &function,
+            &environment,
+        );
         optimize_function_aegraph_with_model(
             &mut function,
             &environment,
@@ -789,6 +793,7 @@ fn aegraph_only_folds_a_shift_across_an_independent_load_with_lookback() {
             class,
             None,
             &model,
+            &machine,
         );
         let output = &function.blocks[0].instructions;
         if load_base == 0 && lookback {

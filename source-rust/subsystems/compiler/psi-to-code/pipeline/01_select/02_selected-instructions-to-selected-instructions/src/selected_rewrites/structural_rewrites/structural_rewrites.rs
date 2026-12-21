@@ -107,10 +107,11 @@ impl StructuralRewrite {
                         keys.materialize_i64,
                     ))?
                     .class;
-                let entries = crate::aegraph::dp_extract::vector_entry_features(
+                use selected_instruction_analyses::FunctionMachineContext;
+                let entries = FunctionMachineContext::entry_features(
                     functions,
-                    environment.target(),
                     Some(contracts),
+                    &[target::X86TargetFeature::Avx512vl],
                 );
                 let mut model =
                     crate::aegraph::dp_extract::TargetCostModel::for_target(environment.target());
@@ -122,12 +123,14 @@ impl StructuralRewrite {
                     .enumerate()
                     .filter(|(_, function)| !requires_assembly_sequence(function.machine))
                 {
-                    let model = model.with_x86_features(
-                        entries
-                            .get(index)
-                            .copied()
-                            .unwrap_or(target::X86FeatureSet::EMPTY),
-                    );
+                    let Some(machine) = FunctionMachineContext::with_entry(
+                        function,
+                        contracts,
+                        environment,
+                        entries[index],
+                    ) else {
+                        continue;
+                    };
                     // Each preceding stage invalidates register ranges for changed bodies.
                     // The surviving intervals name this exact input until we rewrite it.
                     let ranges =
@@ -139,6 +142,7 @@ impl StructuralRewrite {
                         class,
                         ranges,
                         &model,
+                        &machine,
                     ) {
                         selected_instructions::compaction::prune_dead_metadata(function);
                         selected_instructions::compaction::renumber_function(function);

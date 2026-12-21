@@ -11,12 +11,12 @@
 // steady-state loop fronted by an overflow-free remaining-count guard with the
 // original 128-bit loop preserved as the exact cleanup tail.
 
+#[cfg(test)]
 use calling_conventions::CallingPolicy;
 use register_environment::ValidatedTargetRegisterEnvironment;
+use selected_instruction_analyses::FunctionMachineContext;
 use selected_instruction_analyses::access_footprint::analyze_loop_access_footprints;
-use selected_instruction_analyses::feature_availability::{
-    FeatureAvailability, analyze_feature_availability,
-};
+
 use selected_instruction_analyses::loop_optimization::legality::LoopVectorBank;
 use selected_instruction_analyses::loop_optimization::{
     FeatureRequirementStatus, LoopDemand, LoopDependenceVerdict, LoopIndependenceSummary,
@@ -27,10 +27,9 @@ use selected_instruction_analyses::loop_optimization::{
 };
 use selected_instruction_analyses::simd_cost::SimdProfile;
 use selected_instructions::{SelectedBlockId, SelectedFunction, SelectedProgramContracts};
-use target::{
-    Architecture, CpuFeature, CpuFeaturePolicy, ObjectFormat, TargetCpuFeaturePolicies,
-    X86FeatureSet, X86TargetFeature,
-};
+use target::{Architecture, CpuFeature, ObjectFormat, X86TargetFeature};
+#[cfg(test)]
+use target::{TargetCpuFeaturePolicies, X86FeatureSet};
 
 pub(crate) mod cleanup;
 pub(crate) mod counted_loop;
@@ -57,43 +56,19 @@ pub(crate) enum LoopFeatureAvailability {
 }
 
 impl LoopFeatureAvailability {
-    /// Derive `TargetCpuFeaturePolicies` from the target architecture and
-    /// deployment contracts.
-    pub(crate) fn target_policies(
-        environment: &ValidatedTargetRegisterEnvironment,
-        contracts: Option<&SelectedProgramContracts>,
-    ) -> TargetCpuFeaturePolicies {
-        if environment.target().architecture != Architecture::X86_64 {
-            return TargetCpuFeaturePolicies::None;
-        }
-        let deployment = contracts
-            .map(|program_contracts| program_contracts.x86_deployment_features())
-            .unwrap_or(X86FeatureSet::EMPTY);
-        TargetCpuFeaturePolicies::X86_64 {
-            guaranteed: X86FeatureSet::BASELINE_X86_64
-                .union(deployment)
-                .with_implied(),
-            disabled: X86FeatureSet::EMPTY,
-        }
-    }
-
-    /// Resolve per-loop AVX2 availability from a function's `FeatureAvailability`
-    /// must-analysis at `loop_header`. `Disabled` always resolves to `UnavailableAvx2`.
-    pub(crate) fn from_analysis(
-        availability: &FeatureAvailability,
-        loop_header: SelectedBlockId,
-    ) -> Self {
-        let avx2 = CpuFeature::X86_64(X86TargetFeature::Avx2);
-        match availability.policies().policy(avx2) {
-            Some(CpuFeaturePolicy::Disabled) | None => Self::UnavailableAvx2,
-            Some(CpuFeaturePolicy::Guaranteed) => Self::GuaranteedAvx2,
-            Some(CpuFeaturePolicy::Runtime) => {
-                if availability.is_available_at_block(loop_header, avx2) {
-                    Self::EstablishedAvx2ByBlock(loop_header)
-                } else {
-                    Self::UnavailableAvx2
-                }
-            }
+    fn from_machine(machine: &FunctionMachineContext, header: SelectedBlockId) -> Self {
+        if !machine
+            .x86_features_at_block(header)
+            .contains(X86TargetFeature::Avx2)
+        {
+            Self::UnavailableAvx2
+        } else if machine
+            .deployment_x86_features()
+            .contains(X86TargetFeature::Avx2)
+        {
+            Self::GuaranteedAvx2
+        } else {
+            Self::EstablishedAvx2ByBlock(header)
         }
     }
 
@@ -135,8 +110,16 @@ pub(crate) fn optimize_program_loops(
             environment.target().object_format,
             ObjectFormat::Elf | ObjectFormat::MachO | ObjectFormat::Coff
         );
-    let policies = LoopFeatureAvailability::target_policies(environment, contracts);
-    for function in functions {
+    let entries = FunctionMachineContext::entry_features(
+        functions,
+        contracts,
+        &[
+            X86TargetFeature::Avx2,
+            X86TargetFeature::Avx512vl,
+            X86TargetFeature::Avx512bw,
+        ],
+    );
+    for (function, entry) in functions.iter_mut().zip(entries) {
         let is_checked_assembly = contracts
             .and_then(|program_contracts| program_contracts.function_abi(function.machine))
             .is_some_and(|abi| {
@@ -146,18 +129,16 @@ pub(crate) fn optimize_program_loops(
             continue;
         }
         let structural = function.contracts.structural.clone();
-        if is_x86_64 {
-            let report = optimize_function_loops_with_versioning(
+        if is_x86_64
+            && let Some(machine) = contracts.and_then(|contracts| {
+                FunctionMachineContext::with_entry(function, contracts, environment, entry)
+            })
+        {
+            let report = optimize_with_machine(
                 function,
                 structural.as_ref(),
                 environment,
-                policies,
-                contracts
-                    .and_then(|contracts| contracts.function_abi(function.machine))
-                    .map_or_else(
-                        || CallingPolicy::native_for_target(environment.target()),
-                        |abi| abi.call_plan.policy,
-                    ),
+                machine,
                 allow_runtime_versioning,
             );
             total_widened += report.widened_loops;
@@ -193,6 +174,7 @@ pub(crate) fn optimize_function_loops_with_policies(
 /// optionally emitting runtime `SelectedLoopVersioning` probes (`CpuFeatureProbe(Avx2)`
 /// and break-even trip-count guards) for unguarded profitable loops when `policies`
 /// allows `Runtime` AVX2.
+#[cfg(test)]
 pub(crate) fn optimize_function_loops_with_versioning(
     function: &mut SelectedFunction,
     structural: Option<&target_vocabulary::LegalizedStructuralContract>,
@@ -201,18 +183,44 @@ pub(crate) fn optimize_function_loops_with_versioning(
     policy: CallingPolicy,
     allow_runtime_versioning: bool,
 ) -> FunctionLoopOptimizationReport {
+    let machine = FunctionMachineContext::from_policies(
+        function,
+        environment,
+        policy,
+        policies,
+        X86FeatureSet::EMPTY,
+    );
+    optimize_with_machine(
+        function,
+        structural,
+        environment,
+        machine,
+        allow_runtime_versioning,
+    )
+}
+
+fn optimize_with_machine(
+    function: &mut SelectedFunction,
+    structural: Option<&target_vocabulary::LegalizedStructuralContract>,
+    environment: &ValidatedTargetRegisterEnvironment,
+    mut machine: FunctionMachineContext,
+    allow_runtime_versioning: bool,
+) -> FunctionLoopOptimizationReport {
     let discovered = discover_counted_128_loops(function);
     let mut report = FunctionLoopOptimizationReport::default();
     if discovered.is_empty() {
         return report;
     }
 
-    let availability = analyze_feature_availability(function, policies);
     let profile = SimdProfile::for_target(environment.target());
     let keys = environment.selected_keys();
 
+    let mut changed = false;
     for candidate in discovered {
-        let feature = LoopFeatureAvailability::from_analysis(&availability, candidate.header_block);
+        if changed {
+            machine.refresh(function);
+        }
+        let feature = LoopFeatureAvailability::from_machine(&machine, candidate.header_block);
         let (decision, emit_action) = evaluate_loop_candidate_with_versioning(
             function,
             &candidate,
@@ -221,8 +229,7 @@ pub(crate) fn optimize_function_loops_with_versioning(
             &keys,
             profile,
             feature,
-            &availability,
-            policy,
+            &machine,
             allow_runtime_versioning,
         );
         let emitted = match emit_action {
@@ -256,6 +263,7 @@ pub(crate) fn optimize_function_loops_with_versioning(
                 minimum_groups,
             ),
         };
+        changed = emitted;
         if emitted {
             report.widened_loops += 1;
         }
@@ -284,22 +292,15 @@ enum EmitAction {
 }
 
 fn loop_legality_target(
-    environment: &ValidatedTargetRegisterEnvironment,
-    policy: CallingPolicy,
-    features: X86FeatureSet,
+    machine: &FunctionMachineContext,
+    header: SelectedBlockId,
     plan: &WideningPlan,
 ) -> LoopLegalityTarget {
-    LoopLegalityTarget::from_register_environment(
-        environment.target(),
-        environment.physical(),
-        environment.reservations(),
-        true,
-        policy,
-        LoopVectorBank::for_short_forms(
-            features,
-            plan.body_specs.iter().map(|(_, spec)| spec.kind_256),
-        ),
-    )
+    let bank = LoopVectorBank::for_short_forms(
+        machine.x86_features_at_block(header),
+        plan.body_specs.iter().map(|(_, spec)| spec.kind_256),
+    );
+    LoopLegalityTarget::for_block(machine, header, bank, true)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -311,11 +312,10 @@ fn evaluate_loop_candidate_with_versioning(
     keys: &selected_instructions::SelectedConstraintKeys,
     profile: &'static SimdProfile,
     feature: LoopFeatureAvailability,
-    availability: &FeatureAvailability,
-    policy: CallingPolicy,
+    machine: &FunctionMachineContext,
     allow_runtime_versioning: bool,
 ) -> (LoopOptimizationDecision, EmitAction) {
-    let features = availability.x86_features_at_block(candidate.header_block);
+    let availability = machine.availability();
     if !allow_runtime_versioning || feature.allows_avx2() {
         let (decision, selected) = evaluate_loop_candidate(
             function,
@@ -325,8 +325,7 @@ fn evaluate_loop_candidate_with_versioning(
             keys,
             profile,
             feature,
-            policy,
-            features,
+            machine,
         );
         let action = match selected {
             Some((shape, plan)) => EmitAction::DirectWide { shape, plan },
@@ -345,8 +344,7 @@ fn evaluate_loop_candidate_with_versioning(
         keys,
         profile,
         LoopFeatureAvailability::GuaranteedAvx2,
-        policy,
-        features,
+        machine,
     );
     let Some((shape, plan)) = maybe_selected else {
         return (decision, EmitAction::None);
@@ -384,7 +382,7 @@ fn evaluate_loop_candidate_with_versioning(
             .unwrap_or(1)
             .saturating_mul(6),
     };
-    let legality_target = loop_legality_target(environment, policy, features, &plan);
+    let legality_target = loop_legality_target(machine, candidate.header_block, &plan);
     let constraints = LoopRegisterConstraints {
         live_through_gprs: plan.live_gprs,
         live_through_vectors: 0,
@@ -446,7 +444,7 @@ fn evaluate_loop_candidate_with_versioning(
 
 /// Analyze and widen qualifying counted 128-bit loops in a single function
 /// with an explicit `LoopFeatureAvailability` override.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn optimize_function_loops(
     function: &mut SelectedFunction,
     structural: Option<&target_vocabulary::LegalizedStructuralContract>,
@@ -471,8 +469,7 @@ pub(crate) fn optimize_function_loops(
             &keys,
             profile,
             feature,
-            CallingPolicy::native_for_target(environment.target()),
-            X86FeatureSet::EMPTY,
+            &FunctionMachineContext::baseline(function, environment),
         );
         if let Some((shape, plan)) = maybe_plan
             && let Some(emitted_body_block) =
@@ -532,8 +529,7 @@ fn evaluate_loop_candidate(
     keys: &selected_instructions::SelectedConstraintKeys,
     profile: &'static SimdProfile,
     feature: LoopFeatureAvailability,
-    policy: CallingPolicy,
-    features: X86FeatureSet,
+    machine: &FunctionMachineContext,
 ) -> (LoopOptimizationDecision, Option<(LoopShape, WideningPlan)>) {
     let iterations = match candidate.bound {
         LoopBound::Runtime(_) => LoopIterationKind::Runtime,
@@ -695,8 +691,7 @@ fn evaluate_loop_candidate(
             .unwrap_or(1)
             .saturating_mul(6),
     };
-    let legality_target = loop_legality_target(environment, policy, features, &plan)
-        .with_zmm_widening(features, environment.physical(), environment.reservations());
+    let legality_target = loop_legality_target(machine, candidate.header_block, &plan);
     let constraints = LoopRegisterConstraints {
         live_through_gprs: plan.live_gprs,
         live_through_vectors: 0,

@@ -20,6 +20,8 @@ use std::sync::Arc;
 use target::NativeTarget;
 use target_vocabulary::TerminalPsiProvenance;
 
+use crate::machine_fixture::{machine_contracts, native_contracts};
+
 fn i64_ty() -> ScalarType {
     ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap())
 }
@@ -116,6 +118,7 @@ fn validate_selected_program(
     let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
     plan.target = target;
     plan.entry = func.machine;
+    plan.contracts = Arc::new(native_contracts(target, func.machine));
     plan.functions = vec![func].into();
     let program = selected_instructions::SelectedProgram {
         work_schedule: plan.work_schedule,

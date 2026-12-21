@@ -10,9 +10,7 @@ fn promote(function: &mut SelectedFunction, feature: Feature) {
     let environment =
         register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
             .unwrap();
-    let plan = selected_instructions::test_support::placeholder_plan(1);
-    let contracts = (*plan.contracts)
-        .clone()
+    let contracts = native_contracts(environment.target(), function.machine)
         .with_x86_deployment_features(X86FeatureSet::from_feature(feature));
     super::super::zmm::promote(
         std::slice::from_mut(function),

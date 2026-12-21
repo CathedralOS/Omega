@@ -536,7 +536,7 @@ pub(crate) fn normalize_baseline_simd(
         inlined_callees = outcome.inlined_callees;
     }
     if run_promote {
-        promote_packed_functions(&mut functions, Some(contracts.publication()), environment)?;
+        promote_packed_functions(&mut functions, Some(&contracts), environment)?;
     }
     if functions.len() > 1 && !functions.is_sorted_by_key(|function| function.machine) {
         functions.sort_by_key(|function| function.machine);

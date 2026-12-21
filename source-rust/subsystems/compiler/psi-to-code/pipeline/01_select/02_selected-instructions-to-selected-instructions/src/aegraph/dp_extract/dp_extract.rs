@@ -20,63 +20,14 @@
 
 // Provenance: scalar latency and throughput constants were calibrated with
 // `aegraph/bytes/cost_calibrator.rs` (M4 baseline: 0.254 ns 1-cycle `add`),
-// while SIMD operation costs and both register budgets come from
-// `selected_instruction_analyses::simd_cost::SimdProfile`.
+// SIMD operation and spill costs come from `SimdProfile`. The function
+// machine context supplies the physical budgets at each extraction block.
 
+use selected_instruction_analyses::FunctionMachineContext;
 pub(crate) use selected_instruction_analyses::simd_cost::OpCost;
 use selected_instruction_analyses::simd_cost::{RegisterBudget, SimdProfile};
-use selected_instructions::{
-    SelectedFunction, SelectedInstruction, SelectedInstructionKind, SelectedProgramContracts,
-};
-use target::{Architecture, NativeTarget, X86FeatureSet, X86TargetFeature};
-
-pub(super) fn probes_avx512vl(instruction: &SelectedInstruction) -> bool {
-    matches!(
-        instruction.kind,
-        SelectedInstructionKind::RegisterAccess {
-            operation: selected_instructions::RegisterOperation::CpuFeatureProbe(
-                target::CpuFeature::X86_64(X86TargetFeature::Avx512vl)
-            )
-        }
-    )
-}
-
-// Compute call-site proofs before any function bodies change. VL implies F
-// in the target vocabulary and enables EVEX for the extractor's short vectors.
-pub(crate) fn vector_entry_features(
-    functions: &[SelectedFunction],
-    target: NativeTarget,
-    contracts: Option<&SelectedProgramContracts>,
-) -> Vec<X86FeatureSet> {
-    let Some(contracts) = contracts.filter(|_| target.architecture == Architecture::X86_64) else {
-        return Vec::new();
-    };
-    let deployment = contracts.x86_deployment_features().with_implied();
-    let feature = X86TargetFeature::Avx512vl;
-    if deployment.contains(feature) {
-        return vec![deployment; functions.len()];
-    }
-    if !functions
-        .iter()
-        .any(|function| function.instructions().any(probes_avx512vl))
-    {
-        return Vec::new();
-    }
-    selected_instruction_analyses::feature_availability::compute_x86_entry_feature(
-        functions, contracts, feature,
-    )
-    .into_iter()
-    .map(|proved| {
-        if proved {
-            deployment
-                .union(X86FeatureSet::from_feature(feature))
-                .with_implied()
-        } else {
-            deployment
-        }
-    })
-    .collect()
-}
+use selected_instructions::SelectedBlockId;
+use target::{Architecture, NativeTarget};
 
 mod bounded;
 mod simd;
@@ -183,12 +134,12 @@ pub(crate) struct TargetCostModel {
     pub(crate) search: SearchPolicy,
     pub(crate) arch: Architecture,
     /// Available general-purpose register budget before spills occur
-    /// (defaults: `24` on AArch64, `12` on x86-64).
+    /// after applying the function context at the extraction block.
     pub(crate) target_reg_budget: u16,
     /// Penalty in cycles per GPR exceeding `target_reg_budget`.
     pub(crate) spill_penalty_per_reg: u32,
     /// Available 128-bit vector register budget before spills occur
-    /// (24 on M4, 28 on Neoverse and 14 or 30 on x86-64).
+    /// for short forms at the extraction block.
     pub(crate) target_vec_reg_budget: u16,
     /// Penalty in cycles per vector register exceeding `target_vec_reg_budget`.
     pub(crate) vec_spill_penalty_per_reg: u32,
@@ -241,15 +192,15 @@ impl TargetCostModel {
         }
     }
 
-    pub(crate) fn with_x86_features(mut self, features: X86FeatureSet) -> Self {
-        if self.arch == Architecture::X86_64
-            && features.contains(X86TargetFeature::Avx512f)
-            && features.contains(X86TargetFeature::Avx512vl)
-        {
-            // Reserve the same two scratch registers as the 16-register profile.
-            self.target_vec_reg_budget = 32 - 2;
-            self.table.simd.registers.vector = self.target_vec_reg_budget;
-        }
+    pub(crate) fn at_block(
+        mut self,
+        machine: &FunctionMachineContext,
+        block: SelectedBlockId,
+    ) -> Self {
+        let budget = machine.register_budget_at_block(block, &self.table.simd, true, false);
+        self.target_reg_budget = budget.gpr;
+        self.target_vec_reg_budget = budget.vector;
+        self.table.simd.registers = budget;
         self
     }
 
@@ -1300,23 +1251,6 @@ mod tests {
     use register_environment::baseline_target_register_environment;
     use selected_instructions::VirtualRegisterId;
     use target::NativeTarget;
-
-    #[test]
-    fn vector_budget_requires_proven_evex_support() {
-        let model = TargetCostModel::for_target(NativeTarget::linux_x64());
-        let features = X86FeatureSet::from_feature(X86TargetFeature::Avx512vl).with_implied();
-        let wide = model.with_x86_features(features);
-        assert_eq!(wide.target_vec_reg_budget, 30);
-        assert_eq!(wide.register_budget().spill_cycles(0, 20), 0);
-        for feature in [X86TargetFeature::Avx2, X86TargetFeature::Avx512f] {
-            let narrow =
-                model.with_x86_features(X86FeatureSet::from_feature(feature).with_implied());
-            assert_eq!(narrow.target_vec_reg_budget, 14);
-            assert!(narrow.register_budget().spill_cycles(0, 20) > 0);
-        }
-        let arm = TargetCostModel::for_target(NativeTarget::linux_arm64());
-        assert_eq!(arm.with_x86_features(features), arm);
-    }
 
     #[test]
     fn placed_scalar_pressure_counts_live_outputs_and_reuses_scratch() {
