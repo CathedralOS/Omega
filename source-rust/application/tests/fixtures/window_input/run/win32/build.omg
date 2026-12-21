@@ -17,7 +17,6 @@ machine build(
     let allowed: [BoundaryServiceReference; 19] = [
         Build::service::<|native_exec|::NativeImageLoad>(builder),
         Build::service::<|unsafe|::ForeignCodeExecution>(builder),
-        Build::service::<|presentation|::SurfacePresentation>(builder),
         Build::service::<|presentation|::WindowEventObservation>(builder),
         Build::service::<|presentation|::WindowEventDispatch>(builder),
         Build::service::<|presentation|::GlobalInputObservation>(builder),
@@ -32,11 +31,12 @@ machine build(
         Build::service::<|streams|::StandardInput>(builder),
         Build::service::<|streams|::StandardOutput>(builder),
         Build::service::<|streams|::ProcessArguments>(builder),
+        Build::service::<|presentation|::SurfacePresentation>(builder),
         Build::service::<|presentation|::WindowManagement>(builder),
         Build::service::<|process|::ProcessExit>(builder)
     ];
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    _ = |dependency|::add(builder, system, @allowed[17..19]);
+    _ = |dependency|::add(builder, system, @allowed[16..19]);
     let window: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "window" });
     _ = |dependency|::add(builder, window, @allowed[..]);
 

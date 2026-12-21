@@ -64,7 +64,7 @@ public machine main()
             send_test(@window);
             // Waiting twice must leave the first queued message intact.
             let ready: bool = blocks? |api|::WindowHost::wait(@window) && blocks? |api|::WindowHost::wait(@window);
-            let correct: bool = ready && drain(@mutable window, 0, 256) && resize(@mutable window);
+            let correct: bool = ready && drain(@mutable window, 0, 256) && resize(@mutable window) && draw_client(window.handle);
             |api|::WindowHost::close(@mutable window);
             transition correct && window.backend == 0 && window.handle == 0 && custom_client(@mutable window) {
                 true -> {},
@@ -75,6 +75,26 @@ public machine main()
         },
         false -> {
             |process|::ProcessExit::exit_process(77);
+        }
+    }
+}
+
+// This caller and the system dependency both omit filesystem authority.
+machine draw_client(
+    handle: u64
+) -> bool8
+    reaches |presentation|::SurfacePresentation {
+    let device: u64 = |gui|::WindowsGuiHost::get_dc(handle);
+    transition device != 0 {
+        false -> false,
+        true -> {
+            mutable pixels: [i32; 4096];
+            pixels[0] = 0x118844;
+            let info: [i32; 11] = [40, 64, -64, 0x00200001, 0, 0, 0, 0, 0, 0, 0];
+            let direct: i32 = |gui|::WindowsGuiHost::stretch_dibits(device, 0, 0, 64, 64, 0, 0, 64, 64, @pixels[0], @info[0], 0, 0x00CC0020);
+            let fixed: i32 = |gui|::WindowsGuiHost::stretch_dibits_4096(device, 0, 0, 64, 64, 0, 0, 64, 64, @pixels, @info, 0, 0x00CC0020);
+            let released: i32 = |gui|::WindowsGuiHost::release_dc(handle, device);
+            direct > 0 && fixed > 0 && released != 0
         }
     }
 }
