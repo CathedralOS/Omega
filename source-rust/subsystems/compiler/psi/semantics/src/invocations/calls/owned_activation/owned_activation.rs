@@ -151,9 +151,10 @@ pub fn field_matches_carrier(
     if let terminal_psi::StructuralFieldType::Structural(actual) = field.field_type {
         return actual == expected;
     }
-    module.structural_type(expected).is_some_and(|carrier| {
-        field.field_type.canonical_leaf_shape().as_ref() == Some(&carrier.shape)
-    })
+    terminal_psi::unique_structural_declaration(&module.types.structural_types, expected, &[])
+        .is_some_and(|carrier| {
+            field.field_type.canonical_leaf_shape().as_ref() == Some(&carrier.shape)
+        })
 }
 
 fn declared_operands<'a>(
@@ -1130,5 +1131,46 @@ mod preparation_commitment_tests {
         unrelated.type_name = "OtherStorage".into();
         assert!(reopen(&unrelated.application_identity().unwrap()).is_err());
         assert!(reopen("Fixed").is_err());
+    }
+
+    #[test]
+    fn field_matches_carrier_rejects_duplicate_structural_type_declarations() {
+        use semantic_vocabulary::{ScalarType, StructuralFieldId, StructuralTypeId};
+        use terminal_psi::{
+            BindingRelevance, StructuralFieldDeclaration, StructuralFieldType,
+            StructuralTypeDeclaration, TerminalIdentityIndex,
+        };
+
+        let carrier_id = StructuralTypeId::new(1).unwrap();
+        let field = StructuralFieldDeclaration {
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            inline_carrier: None,
+            id: StructuralFieldId::new(1).unwrap(),
+            identity: TerminalIdentityIndex::ABSENT,
+            relevance: BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Scalar(ScalarType::Boolean),
+            storage: None,
+        };
+        let carrier = StructuralTypeDeclaration {
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            id: carrier_id,
+            identity: TerminalIdentityIndex::ABSENT,
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+            scalar_restriction: None,
+            requires: Vec::new(),
+        };
+        let mut module = TerminalModule::declarations();
+        module.types.structural_types.push(carrier.clone());
+        assert!(field_matches_carrier(&module, &field, carrier_id));
+
+        module.types.structural_types.push(carrier);
+        assert!(!field_matches_carrier(&module, &field, carrier_id));
     }
 }
