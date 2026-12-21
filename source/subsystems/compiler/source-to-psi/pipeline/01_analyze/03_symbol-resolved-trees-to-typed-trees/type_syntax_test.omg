@@ -5181,3 +5181,54 @@ public machine test_policy_operator_and_argument_boundaries()
     require_ok(!|tside|::accepts_runtime_argument(@typed.pool, wrapping, saturating));
     require_ok(!|tside|::accepts_runtime_argument(@typed.pool, nested, nested));
 }
+
+public machine test_policy_comparison_bool8_and_non_bool_twins()
+    satisfies PolicyBoundaryTests::run
+    crashes? Trap {
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let bool8_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_BOOL, 0u32, 8u32, 0u32);
+    let binder: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, 1u32, 0u32, 0u32);
+    let wrapping_u64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_U64, 7u32, 0u32);
+
+    // Positive: bool8 comparison operator signature is accepted and select returns bool8 (not legacy bool).
+    let start_ok: u32 = typed.pool.args_count;
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, binder));
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, binder));
+    let sig_bool8: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, start_ok, 2u32, bool8_ty);
+    typed.sym_types[10] = sig_bool8;
+    typed.policy_operators[10] = |tside|::PolicyOperator {
+        owner: 7u32,
+        right_owner: 0u32,
+        spelling: |semantics|::OP_LESS_EQUAL,
+        left: true,
+        right: false
+    };
+    let le: |exprs|::TableBinaryExpression = |exprs|::TableBinaryExpression {
+        operator: |exprs|::BinaryOperator::LessOrEqual,
+        policy: |numeric|::ARITH_EXACT,
+        ..
+    };
+    require_ok(|policy_operators|::select(le, wrapping_u64, |tside|::TYPE_U64, 0u64, @mutable typed) == bool8_ty);
+
+    // Negative twin: a non-boolean comparison return type (u64) fails closed in retain.
+    let start_bad: u32 = typed.pool.args_count;
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, binder));
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, binder));
+    let sig_u64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, start_bad, 2u32, |tside|::TYPE_U64);
+    typed.sym_types[11] = sig_u64;
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    resolved.active_module = 1u32;
+    resolved.symbol_parent[11] = 1u32;
+    mutable pool: |strings|::StringPool;
+    mutable refs: |types|::TypeReferenceTable;
+    mutable params: |machines|::ParameterPage;
+    let bad_decl: |machines|::Machine = |machines|::Machine {
+        is_public: true,
+        spelling: |semantics|::OperatorSpellingResult { found: true, op: |semantics|::OP_LESS_EQUAL },
+        ..
+    };
+    |policy_operators|::retain(@pool, @refs, @params, bad_decl, 7u32, 12u32, @resolved, @mutable typed);
+    require_ok(typed.policy_operators[11].owner == 0u32);
+}
