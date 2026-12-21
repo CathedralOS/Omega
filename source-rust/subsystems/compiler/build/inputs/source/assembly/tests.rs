@@ -829,7 +829,7 @@ fn explicit_float_types_literals_and_imports_keep_the_full_catalog() {
     let root = directory.path().join("build.omg");
     for (import, statement) in [
         ("", "let value: f64 = 1u8 as f64;"),
-        ("", "_ = 0.5;"),
+        ("", "let value: bool = 0.5 < 1.0;"),
         ("use {omega}/language/core/float/float_operations.omg;", ""),
     ] {
         std::fs::write(

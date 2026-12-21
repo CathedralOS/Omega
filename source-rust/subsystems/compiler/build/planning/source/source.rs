@@ -1295,7 +1295,7 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
             None,
             &declaration,
             &Default::default(),
-            crate::build_execution::BuildSubjectValidation::NeedsOwnerCheck,
+            crate::build_execution::BuildSubjectValidation::EntryOnly,
             &mut recheck_timings,
         )
         .expect("rejoin build stage via side tables without TypedTrees");

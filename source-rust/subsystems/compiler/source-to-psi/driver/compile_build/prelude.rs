@@ -62,6 +62,19 @@ impl BuildStageSource {
         {
             return None;
         }
+        // Only the seed has to be a compiler intrinsic. Its private proof
+        // modules can be ordinary files in the same captured core.
+        for id in &private {
+            let file = files.get(*id)?;
+            if file.origin != source_admission::SourceOrigin::Toolchain
+                || file.package_root != seed.package_root
+                || file.package_identity.is_some()
+                || file.dependency_scope != seed.dependency_scope
+                || !files.source_is_selected(*id)
+            {
+                return None;
+            }
+        }
         Some(private)
     }
 
@@ -70,7 +83,6 @@ impl BuildStageSource {
             .into_iter()
             .map(|id| {
                 let file = self.parsed.files.get(id)?;
-                self.parsed.files.bundled_core_file(id)?;
                 Some(file.clone())
             })
             .collect()
