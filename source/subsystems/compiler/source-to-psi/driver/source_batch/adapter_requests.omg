@@ -25,7 +25,7 @@ public machine specialization(
 }
 
 // Declaration indices are local to a file. Both symbols must round-trip
-// through this entry's root table before reading either declaration.
+// through the current page's root table before reading either declaration.
 public machine root(
     roots: @|parser|::ParsedRootItems,
     entry: @|resolution|::ResolvedPage,
@@ -103,19 +103,40 @@ machine prepare_pair(
     }
 }
 
-public machine seed(
+public data Coverage {
+    remaining: u64;
+}
+
+// The body walk visits strictly increasing generations once. A template's
+// generic binder belongs to exactly one generation, so each request can
+// contribute at most once to coverage. Both declarations must then match
+// this page, even when several files share the same module scope.
+public machine seed_page(
     roots: @|parser|::ParsedRootItems,
-    entry: @|resolution|::ResolvedPage,
+    binding: @|resolution|::ResolvedPage,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     requests: @[Request],
+    coverage: @mutable Coverage,
     prepared: @mutable |preparation|::PreparedSyntaxSideTable
 )
     terminates by requests.length {
-    transition {
-        requests.length == 0 || !|preparation|::is_ok(prepared) -> {},
-        !prepare_pair(roots, entry, resolved, typed, requests[0], prepared) ->
-            |preparation|::record_refusal(prepared, |preparation|::PREP_REFUSAL_BINDER_CONTRACT, 0, 0, requests[0].adapter),
-        _ -> seed(roots, entry, resolved, typed, @requests[1..], prepared)
+    transition requests.length > 0 && |preparation|::is_ok(prepared) {
+        false -> {},
+        true -> {
+            let request: Request = requests[0];
+            let owner: u64 = request.adapter as u64;
+            match {
+                request.adapter <= |symbols|::ROOT_SYMBOL || request.adapter > resolved.symbol_count || owner == 0 || owner > resolved.type_parameters.length ->
+                    |preparation|::record_refusal(prepared, |preparation|::PREP_REFUSAL_BINDER_CONTRACT, 0, 0, request.adapter),
+                resolved.type_parameters[owner - 1].start.generation != binding.generation -> {},
+                coverage.remaining == 0 || !prepare_pair(roots, binding, resolved, typed, request, prepared) ->
+                    |preparation|::record_refusal(prepared, |preparation|::PREP_REFUSAL_BINDER_CONTRACT, 0, 0, request.adapter),
+                _ -> {
+                    coverage.remaining = coverage.remaining - 1;
+                }
+            };
+            seed_page(roots, binding, resolved, typed, @requests[1..], coverage, prepared)
+        }
     }
 }

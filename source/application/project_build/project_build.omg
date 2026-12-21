@@ -4,6 +4,7 @@ use {compiler_facade}/build_publication.omg;
 use {build_entry}/host/local_query_pages.omg as local_pages;
 use project_build/test_schedule.omg as registered_plan;
 use {application_test_groups}/adapter_plan.omg;
+use {application_test_groups}/registered_sources.omg;
 use {compiler_source_to_psi}/driver/source_batch/adapter_requests.omg;
 use {compiler_facade}/test_discovery.omg;
 use {application_test_groups}/roster.omg;
@@ -5696,7 +5697,7 @@ machine prepare_test_run(
                             );
                             let ready: |test_entries|::DiscoveryOutcome = match {
                                 !(discovery in |test_entries|::DiscoveryOutcome::Ready) -> discovery,
-                                !prepare_adapters(roster, pages, page_slabs, @mutable product.checked) -> |test_entries|::DiscoveryOutcome::AdapterRefused,
+                                !prepare_adapters(roster, pages, page_slabs, product) -> |test_entries|::DiscoveryOutcome::AdapterRefused,
                                 _ -> |registered_plan|::report(roster, route, target, execution, product)
                             };
                             match ready in |test_entries|::DiscoveryOutcome::Ready {
@@ -5720,7 +5721,7 @@ machine prepare_adapters(
     plan: @|roster|::Plan,
     pages: @mutable |build_sources|::Workspace,
     slabs: @mutable |page_slabs|::PageSlabs,
-    workspace: @mutable |frontend|::Stage06Workspace
+    product: @mutable |bound|::Workspace
 ) -> bool8
     terminates?
     crashes? Trap {
@@ -5730,10 +5731,27 @@ machine prepare_adapters(
     transition {
         count == 0 -> true,
         count > requests.length || plan.count > plan.tests.length || length > pages.pool.length -> false,
-        !(lower_with_adapters(pages, slabs, workspace, @requests[..count]) in BatchStep::Ready) -> false,
-        !(load_entry_from_slabs(@pages.entry_binding, @slabs.typed_pages[..], @slabs.prepared_pages[..], workspace) in SourceCheck::Pending) -> false,
-        !|ir|::is_ok(@workspace.lowered) || !|frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) -> false,
-        _ -> |registered_plan|::verify_adapters(@plan.tests[..plan.count], @pages.pool[..length], @pages.entry_binding, workspace, 0)
+        !(lower_with_adapters(pages, slabs, @mutable product.checked, @requests[..count]) in BatchStep::Ready) -> false,
+        !(load_entry_from_slabs(@pages.entry_binding, @slabs.typed_pages[..], @slabs.prepared_pages[..], @mutable product.checked) in SourceCheck::Pending) ->
+            false,
+        !|ir|::is_ok(@product.checked.lowered) || !|frontend|::check_lowered(@product.checked.lowered, @product.checked.typed, @mutable product.checked.verdict) ->
+            false,
+        _ ->
+            |registered_sources|::verify_adapters(
+                |registered_plan|::captured_pages(
+                    pages,
+                    product,
+                    @slabs.additional[..],
+                    @slabs.additional_bindings[..],
+                    @slabs.typed_pages[..],
+                    @slabs.prepared_pages[..]
+                ),
+                @plan.tests[..plan.count],
+                @pages.pool[..length],
+                @pages.entry_binding,
+                @product.checked,
+                0
+            )
     }
 }
 
@@ -5866,8 +5884,7 @@ machine write_test_results(
     }
 }
 
-// Execute registered Build test groups on the Psi interpreter. A group with
-// an adapter or private filesystem input fails closed.
+// Execute only the selected, checked roster on the Psi interpreter.
 public machine run_registered_test_groups(
     command: SourceCommand,
     display_path: @[u8],

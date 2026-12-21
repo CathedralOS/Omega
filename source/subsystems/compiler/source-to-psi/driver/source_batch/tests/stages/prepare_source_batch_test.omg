@@ -1,3 +1,4 @@
+use driver/source_batch/adapter_requests.omg as adapters;
 use driver/source_batch/packed_syntax.omg as packed;
 use {omega}/language/core/memory/layout.omg;
 use {prepared_typed_trees_to_lowered_program}/lower/lower_syntax.omg as stage05;
@@ -63,6 +64,64 @@ public machine test_forward_initializers_share_one_evaluation_of_their_common_in
     |prepare|::prepare_typed_file(@parsed.roots, @resolved, @mutable typed, @mutable prepared);
     check(|prep|::is_ok(@prepared) && prepared.metrics.const_folded_count == 3);
     check(prepared.expr_const[0].kind == |prep|::CONST_UINT && prepared.expr_const[0].u64_val == 10);
+}
+
+public machine test_adapter_uses_its_own_declaration_page()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap {
+    let bytes: @[u8] = "machine first() {}trait Cases { machine test() crashes? Trap; } data Action = machine() crashes? Trap; machine wrap<const Test: Action>() crashes? Trap { Test(); } machine second() satisfies Cases::test crashes? Trap {}";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 18), file(1, 18, 201)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|type_batch|::type_with_entry(
+        @bytes[..18],
+        @pages[0].parsed.roots,
+        @bindings[0],
+        bytes,
+        @pages[1..],
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output[..]
+    ) in |type_batch|::ModuleResult::Complete);
+    mutable prepared: |prep|::PreparedSyntaxSideTable;
+    mutable facts: [|prepare|::PreparedPage; 2];
+    let adapter: u32 = bindings[1].root_syms[2];
+    let test: u32 = bindings[1].root_syms[3];
+    check(adapter != 0 && test != 0 && bindings[0].root_syms[0] != 0);
+    let selected: [|adapters|::Request; 1] = [|adapters|::Request { adapter: adapter, test: test }];
+    check(|prepare|::prepare_with_adapters(
+        @pages[0].parsed.roots,
+        @bindings[0],
+        @pages[1..],
+        @bindings[1..],
+        @output[..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable prepared,
+        @mutable facts[..],
+        @selected[..]
+    ) in |prepare|::ModuleResult::Complete);
+    check(|adapters|::specialization(@prepared, adapter, test) != 0);
+    let mixed: [|adapters|::Request; 1] = [|adapters|::Request { adapter: adapter, test: bindings[0].root_syms[0] }];
+    check(|prepare|::prepare_with_adapters(
+        @pages[0].parsed.roots,
+        @bindings[0],
+        @pages[1..],
+        @bindings[1..],
+        @output[..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable prepared,
+        @mutable facts[..],
+        @mixed[..]
+    ) in |prepare|::ModuleResult::Refused);
 }
 
 public machine test_prepare_calls_across_pages()

@@ -319,6 +319,27 @@ public machine discover(
     )
 }
 
+// A page can only be interpreted against its own syntax generation
+// and the admitted Product that owns its symbol and specialization IDs.
+machine checked_page(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    binding: @|resolution|::ResolvedPage,
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|preparation|::PreparedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    verdict: @|checking|::CheckedProgramVerdict
+) -> bool8 {
+    transition {
+        !|symbols|::is_ok(table) || !|types|::is_ok(typed) || !|preparation|::is_ok(prepared) || !|ir|::is_ok(program) || !|checking|::is_admitted(verdict) ->
+            false,
+        verdict.checked_machine_count != program.machine_count || !table.has_file_selection || table.module_in_build_scope[0] -> false,
+        binding.generation == 0 || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation != binding.generation -> false,
+        _ -> (roots.tables.text.sources[0].text_len as u64) == source.length
+    }
+}
+
 machine discover_page(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
@@ -334,12 +355,8 @@ machine discover_page(
     output: @mutable [Entry]
 ) -> bool8 {
     transition {
-        !|symbols|::is_ok(table) || !|types|::is_ok(typed) || !|preparation|::is_ok(prepared) || !|ir|::is_ok(program) || !|checking|::is_admitted(verdict) ->
-            false,
-        verdict.checked_machine_count != program.machine_count || !table.has_file_selection || table.module_in_build_scope[0] -> false,
-        binding.generation == 0 || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation != binding.generation -> false,
-        (roots.tables.text.sources[0].text_len as u64) != source.length || roots.count > output.length || roots.count > roots.items.length || roots.count > binding.root_syms.length ->
-            false,
+        !checked_page(source, roots, binding, table, typed, prepared, program, verdict) -> false,
+        roots.count > output.length || roots.count > roots.items.length || roots.count > binding.root_syms.length -> false,
         _ -> walk(source, roots, binding, table, typed, prepared, fact_values, expr_types, expr_const, program, output, 0)
     }
 }
@@ -435,15 +452,18 @@ public data CheckedProduct = |frontend|::Stage06Workspace;
 public data ProductPage = |resolution|::ResolvedPage;
 
 // Rejoin a registered symbol to its declaration before reading contracts.
-// Only the entry page owns the shared expression and predicate rows.
+// Read both contracts from the selected file's own predicate rows.
 machine registered_body(
     source: @[u8],
+    roots: @|parser|::ParsedRootItems,
     binding: @ProductPage,
     product: @CheckedProduct,
+    facts: @[|syntax|::PageHandle],
+    expr_types: @[u32],
+    values: @[|preparation|::ConstValue],
     symbol: u32,
     required_symbol: u32
 ) -> bool8 {
-    let roots: @|parser|::ParsedRootItems = @product.parsed.roots;
     let table: @|symbols|::ResolvedSyntaxSideTable = @product.resolved;
     let typed: @|types|::TypedSyntaxSideTable = @product.typed;
     let index: u64 = |adapter_requests|::root(roots, binding, table, symbol);
@@ -457,9 +477,6 @@ machine registered_body(
                 |parser|::Root::Machine { declaration } -> {
                     let path: |syntax|::PageHandleSpan = declaration.path;
                     let part: u64 = path.start.arena_index as u64;
-                    let facts: @[|syntax|::PageHandle] = @typed.fact_values[..];
-                    let expr_types: @[u32] = @typed.expr_types[..];
-                    let values: @[|preparation|::ConstValue] = @product.prepared.expr_const[..];
                     transition {
                         declaration.bodyless || path.count != 1 || path.start.generation != binding.generation -> false,
                         part == 0 || part >(roots.used as u64) || part > roots.members.length || name(source, binding, table, roots.members[part - 1]) != table.symbol_name[slot] ->
@@ -515,9 +532,59 @@ machine lowered_id(
     }
 }
 
+// Neither a declaration ordinal nor a source generation is unique
+// across files. Bind resolution, typing and preparation to one module.
+machine imported_page(
+    binding: @ProductPage,
+    page: @|typing|::TypedPage,
+    facts: @|prep|::PreparedPage,
+    table: @|symbols|::ResolvedSyntaxSideTable
+) -> bool8 {
+    let scope: u32 = binding.module_scope;
+    let slot: u64 = (scope as u64) -| 1;
+    transition {
+        binding.source_id == 0 || binding.declarations_only || binding.headers_only || binding.member_owner != 0 || page.headers_only || page.member_owner != 0 ->
+            false,
+        page.source_id != binding.source_id || facts.source_id != binding.source_id || page.generation != binding.generation || facts.generation != binding.generation ->
+            false,
+        page.module_scope != scope || facts.module_scope != scope || scope <= |symbols|::ROOT_SYMBOL || scope > table.symbol_count || slot >= |symbols|::MAX_SYMBOLS ->
+            false,
+        table.symbol_kind[slot] != |symbols|::KIND_MODULE || table.symbol_name[slot] != 0 || table.symbol_parent[slot] != |symbols|::SYMBOL_NONE -> false,
+        table.module_in_build_scope[slot] || table.module_filename[slot] == 0 -> false,
+        _ -> true
+    }
+}
+
 // Stage 04 authorized this exact static argument. A template symbol alone
 // cannot distinguish its separate specializations for different tests.
 // Stage 07 checks the lowered fixture and proves invocation on return.
+machine page_adapter_id(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    binding: @ProductPage,
+    product: @CheckedProduct,
+    facts: @[|syntax|::PageHandle],
+    expr_types: @[u32],
+    values: @[|preparation|::ConstValue],
+    machine_id: u32,
+    machine_symbol: u32,
+    required_symbol: u32,
+    adapter_symbol: u32
+) -> u32 {
+    let program: @|ir|::LoweredProgram = @product.lowered;
+    let slot: u64 = (machine_id as u64) -| 1;
+    transition {
+        machine_id == 0 || machine_symbol == adapter_symbol || required_symbol == 0 -> 0,
+        !checked_page(source, roots, binding, @product.resolved, @product.typed, @product.prepared, program, @product.verdict) -> 0,
+        roots.count > roots.items.length || roots.count > binding.root_syms.length -> 0,
+        slot >= program.machine_requirement.length || program.machine_requirement[slot] != required_symbol -> 0,
+        lowered_id(program, |preparation|::find_monomorphic_spec(@product.prepared.specs, machine_symbol), machine_symbol) != machine_id -> 0,
+        !registered_body(source, roots, binding, product, facts, expr_types, values, machine_symbol, required_symbol) -> 0,
+        !registered_body(source, roots, binding, product, facts, expr_types, values, adapter_symbol, 0) -> 0,
+        _ -> lowered_id(program, |adapter_requests|::specialization(@product.prepared, adapter_symbol, machine_symbol), adapter_symbol)
+    }
+}
+
 public machine adapter_id(
     source: @[u8],
     binding: @ProductPage,
@@ -527,16 +594,53 @@ public machine adapter_id(
     required_symbol: u32,
     adapter_symbol: u32
 ) -> u32 {
-    let roots: @|parser|::ParsedRootItems = @product.parsed.roots;
     transition {
-        machine_id == 0 || machine_symbol == adapter_symbol || required_symbol == 0 -> 0,
         binding.module_scope != |symbols|::ROOT_SYMBOL || binding.headers_only || binding.declarations_only || binding.member_owner != 0 -> 0,
-        !product.resolved.has_file_selection || product.resolved.module_in_build_scope[0] || !|preparation|::is_ok(@product.prepared) -> 0,
-        binding.generation == 0 || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation != binding.generation || (roots.tables.text.sources[0].text_len as u64) != source.length ->
-            0,
-        !registered_body(source, binding, product, machine_symbol, required_symbol) || !registered_body(source, binding, product, adapter_symbol, 0) -> 0,
-        lowered_id(@product.lowered, |preparation|::find_monomorphic_spec(@product.prepared.specs, machine_symbol), machine_symbol) != machine_id -> 0,
-        _ -> lowered_id(@product.lowered, |adapter_requests|::specialization(@product.prepared, adapter_symbol, machine_symbol), adapter_symbol)
+        _ ->
+            page_adapter_id(
+                source,
+                @product.parsed.roots,
+                binding,
+                product,
+                @product.typed.fact_values[..],
+                @product.typed.expr_types[..],
+                @product.prepared.expr_const[..],
+                machine_id,
+                machine_symbol,
+                required_symbol,
+                adapter_symbol
+            )
+    }
+}
+
+public machine imported_adapter_id(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    binding: @ProductPage,
+    page: @|typing|::TypedPage,
+    facts: @|prep|::PreparedPage,
+    product: @CheckedProduct,
+    machine_id: u32,
+    machine_symbol: u32,
+    required_symbol: u32,
+    adapter_symbol: u32
+) -> u32 {
+    transition imported_page(binding, page, facts, @product.resolved) {
+        false -> 0,
+        true ->
+            page_adapter_id(
+                source,
+                roots,
+                binding,
+                product,
+                @page.fact_values[..],
+                @page.expr_types[..],
+                @facts.expr_const[..],
+                machine_id,
+                machine_symbol,
+                required_symbol,
+                adapter_symbol
+            )
     }
 }
 
@@ -568,25 +672,14 @@ public machine discover_imported(
     product: @CheckedProduct,
     entries: @mutable [Entry]
 ) -> Discovery {
-    let table: @|symbols|::ResolvedSyntaxSideTable = @product.resolved;
-    let scope: u32 = binding.module_scope;
-    let slot: u64 = (scope as u64) -| 1;
     transition {
-        binding.source_id == 0 || binding.declarations_only || binding.headers_only || binding.member_owner != 0 || page.headers_only || page.member_owner != 0 ->
-            Discovery::Refused,
-        page.source_id != binding.source_id || facts.source_id != binding.source_id || page.generation != binding.generation || facts.generation != binding.generation ->
-            Discovery::Refused,
-        page.module_scope != scope || facts.module_scope != scope || scope <= |symbols|::ROOT_SYMBOL || scope > table.symbol_count || slot >= |symbols|::MAX_SYMBOLS ->
-            Discovery::Refused,
-        table.symbol_kind[slot] != |symbols|::KIND_MODULE || table.symbol_name[slot] != 0 || table.symbol_parent[slot] != |symbols|::SYMBOL_NONE ->
-            Discovery::Refused,
-        table.module_in_build_scope[slot] || table.module_filename[slot] == 0 -> Discovery::Refused,
+        !imported_page(binding, page, facts, @product.resolved) -> Discovery::Refused,
         _ -> {
             transition discover_page(
                     source,
                     roots,
                     binding,
-                    table,
+                    @product.resolved,
                     @product.typed,
                     @product.prepared,
                     @page.fact_values[..],
