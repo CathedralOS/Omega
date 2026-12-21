@@ -965,8 +965,8 @@ case-match-view-local-array-escape-refused	refuse	1	0	@158
 view-input-two-slices-ambiguous-refused	refuse	2	0	machine bad(a: @[u8], b: @[u8]) -> @[u8] { a }
 match-call-param-upper-oob-refused	refuse	2	0	items[idx]
 match-call-param-upper-no-ensures-refused	refuse	2	0	items[idx]
-slice-len-alias-mut-local-refused	refuse	2	0	..c_len], chunk)
-slice-len-alias-wrong-slice-refused	refuse	2	0	..c_len], chunk)
+slice-len-alias-mut-local-refused	refuse	2	0	copy_eq(@mutable buf[0u64..c_len], chunk)
+slice-len-alias-wrong-slice-refused	refuse	2	0	copy_eq(@mutable buf[0u64..c_len], chunk)
 eq-index-peer-wrong-polarity-refused	refuse	2	0	need_both(a, b, r1.out_len), _ -> 0u64 }
 eq-index-peer-mut-local-refused	refuse	2	0	need_both(a, b, r1.out_len) }
 diff-floor-off-by-one-refused	refuse	2	0	entries[2u64], false -> 0u8 } }
@@ -1994,7 +1994,7 @@ pr320_param_sum_upper_ok	exit	42
 pr320_param_sum_upper_overflow_bad	refuse	2	0	ensures result <= value + alignment
 pr320_param_sum_upper_strict_bad	refuse	2	0	ensures result < value + alignment
 pr321_let_block_slice_diff_and_param_sum_ok	exit	42
-pr321_let_block_slice_diff_bad	refuse	2	0	let got: u64 = check_tail(before, after, outer.length + 1u64, before.length);
+pr321_let_block_slice_diff_bad	refuse	2	0	check_tail(before, after, outer.length + 1u64, before.length);
 pr321_param_sum_caller_overflow_bad	refuse	2	0	aligned + 64u64
 pr322_cond_rec_self_and_eq_hull_ok	exit	42
 pr322_cond_rec_self_bad	refuse	2	0	ensures result.count != 1u64 || result.index < items.length
