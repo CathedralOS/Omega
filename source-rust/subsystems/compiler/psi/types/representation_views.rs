@@ -35,7 +35,13 @@ pub fn declaration<'types>(
     match (stored, &declaration.shape) {
         (Some(stored), StructuralTypeShape::PrimitiveScalar(logical))
             if reference_storage_view_is_compatible(stored, *logical) => {}
-        (None, StructuralTypeShape::Record { .. } | StructuralTypeShape::FixedArray { .. }) => {}
+        (None, StructuralTypeShape::Record { storage, .. })
+            if !matches!(
+                storage,
+                crate::StructuralRecordStorage::AccessView(_)
+                    | crate::StructuralRecordStorage::Accessor(_)
+            ) => {}
+        (None, StructuralTypeShape::FixedArray { .. }) => {}
         _ => return None,
     }
     Some(declaration)
@@ -88,5 +94,41 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn access_view_and_accessor_records_cannot_be_aggregate_representation_views() {
+        let storage_decl = |raw, storage| StructuralTypeDeclaration {
+            id: StructuralTypeId::new(raw).unwrap(),
+            identity: TerminalIdentityIndex::ABSENT,
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            shape: StructuralTypeShape::Record {
+                fields: Vec::new(),
+                storage,
+            },
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            quotient_carrier: None,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        };
+        let authored = semantic_vocabulary::AuthoredRecordStorage {
+            byte_size: 4,
+            byte_alignment: 4,
+        };
+        let packed = storage_decl(1, crate::StructuralRecordStorage::Packed);
+        let access_view = storage_decl(2, crate::StructuralRecordStorage::AccessView(authored));
+        let accessor = storage_decl(3, crate::StructuralRecordStorage::Accessor(authored));
+        let rows = [&packed, &access_view, &accessor];
+        assert_eq!(
+            declaration(rows.into_iter(), packed.id, None),
+            Some(&packed)
+        );
+        assert_eq!(declaration(rows.into_iter(), access_view.id, None), None);
+        assert_eq!(declaration(rows.into_iter(), accessor.id, None), None);
     }
 }

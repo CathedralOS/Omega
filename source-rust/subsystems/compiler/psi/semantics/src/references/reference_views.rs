@@ -682,17 +682,25 @@ pub(super) fn storage_scalars_satisfy<'types>(
             declaration,
         )
         .is_some_and(|integer| accepts(ScalarType::Integer(integer))),
-        StructuralTypeShape::Record { fields, .. } => fields
-            .iter()
-            .filter(|field| !field.relevance.is_erased())
-            .all(|field| match field.field_type {
-                terminal_psi::StructuralFieldType::Structural(child) => {
-                    storage_scalars_satisfy(types.clone(), child, active, accepts)
-                }
-                terminal_psi::StructuralFieldType::Atomic(_)
-                | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_) => false,
-                _ => field.field_type.scalar_type().is_some_and(accepts),
-            }),
+        StructuralTypeShape::Record { fields, storage }
+            if !matches!(
+                storage,
+                terminal_psi::StructuralRecordStorage::AccessView(_)
+                    | terminal_psi::StructuralRecordStorage::Accessor(_)
+            ) =>
+        {
+            fields
+                .iter()
+                .filter(|field| !field.relevance.is_erased())
+                .all(|field| match field.field_type {
+                    terminal_psi::StructuralFieldType::Structural(child) => {
+                        storage_scalars_satisfy(types.clone(), child, active, accepts)
+                    }
+                    terminal_psi::StructuralFieldType::Atomic(_)
+                    | terminal_psi::StructuralFieldType::AtomicBoundedInteger(_) => false,
+                    _ => field.field_type.scalar_type().is_some_and(accepts),
+                })
+        }
         _ => false,
     };
     active.pop();
@@ -733,6 +741,8 @@ pub fn borrowed_field_presentation(
     if let Some(expected) = expected
         && presentation != terminal_psi::StructuralFieldType::Structural(expected.id)
         && expected.scalar_restriction.is_none()
+        && !expected.owns_linear_claim
+        && expected.requires.is_empty()
         && let StructuralTypeShape::PrimitiveScalar(presented) = expected.shape
         && let Some(StructuralTypeShape::PrimitiveScalar(stored)) =
             presentation.canonical_leaf_shape()
@@ -826,32 +836,51 @@ pub fn reference_referent_compatible<'types>(
     referent: StructuralTypeId,
     access: StructuralAccess,
 ) -> bool {
-    let Some(source_shape) = crate::structural_shape(types.clone(), source) else {
+    let Some(source_declaration) = crate::structural_declaration(types.clone(), source) else {
         return false;
     };
     if source == referent {
         return true;
     }
-    if crate::structural_shape(types.clone(), referent)
-        .is_some_and(|target| shared_byte_descriptor_reference_shapes(source_shape, target, access))
-    {
+    let Some(referent_declaration) = crate::structural_declaration(types, referent) else {
+        return false;
+    };
+    if shared_byte_descriptor_reference_shapes(
+        &source_declaration.shape,
+        &referent_declaration.shape,
+        access,
+    ) {
         return true;
     }
     if matches!(
-        source_shape,
+        source_declaration.shape,
         StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BoundedOwned { .. })
-    ) && crate::structural_declaration(types.clone(), referent)
-        .is_some_and(|row| row.shape == *source_shape)
+    ) && referent_declaration.shape == source_declaration.shape
     {
         return true;
     }
-    let Some(StructuralTypeShape::PrimitiveScalar(target)) =
-        crate::structural_shape(types, referent)
+    let (
+        StructuralTypeShape::PrimitiveScalar(source_scalar),
+        StructuralTypeShape::PrimitiveScalar(target_scalar),
+    ) = (&source_declaration.shape, &referent_declaration.shape)
     else {
         return false;
     };
-    matches!(source_shape, StructuralTypeShape::PrimitiveScalar(source)
-        if scalar_reference_view_admits(access, *source, *target))
+    let source_restricted = source_declaration.scalar_restriction.is_some()
+        || source_declaration.owns_linear_claim
+        || !source_declaration.requires.is_empty();
+    let target_restricted = referent_declaration.scalar_restriction.is_some()
+        || referent_declaration.owns_linear_claim
+        || !referent_declaration.requires.is_empty();
+    let invariants_admit = match access {
+        StructuralAccess::Owned => false,
+        StructuralAccess::SharedBorrow => !target_restricted,
+        StructuralAccess::WriteOnlyBorrow => {
+            !source_restricted && !referent_declaration.owns_linear_claim
+        }
+        StructuralAccess::MutableBorrow => !source_restricted && !target_restricted,
+    };
+    invariants_admit && scalar_reference_view_admits(access, *source_scalar, *target_scalar)
 }
 #[cfg(test)]
 mod scalar_view_admission_tests;
