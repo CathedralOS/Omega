@@ -794,7 +794,9 @@ public machine guarded_field_length(
                         let usable: bool8 = (edge.less || edge.equal || edge.greater) && (allow_equal || !edge.equal);
                         let left_bound: bool8 = usable && !edge.greater;
                         let right_bound: bool8 = usable && !edge.less;
-                        transition {
+                        // A miss belongs to this edge only. The next guard may
+                        // establish the bound on either side of a comparison.
+                        match {
                             left_bound && branch.right.local == receiver_local && branch.right.delta == 0i128 ->
                                 matches_unchanged_field(program, facts, history, root_local, field_offset, branch.left_value),
                             right_bound && branch.left.local == receiver_local && branch.left.delta == 0i128 ->

@@ -812,6 +812,57 @@ public machine test_ordered_limits_require_a_strict_edge_for_the_same_cursor()
     );
 }
 
+public machine test_adjacent_read_requires_the_successor_inside_the_bound()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "machine peek(a: @[u8], i: u64, n: u64) -> u8 requires i <= n && n <= a.length { transition i == n { true -> 0, false -> { let j: u64 = i + 1; transition j == n { true -> 0, false -> a[j+1] } } } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "machine peek(a: @[u8], i: u64, n: u64) -> u8 requires n <= a.length { transition i == n { true -> 0, false -> { let j: u64 = i +% 1; transition j == n { true -> 0, false -> a[j] } } } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "machine peek(a: @[u8], i: u64, n: u64) -> u8 requires i <= n && n <= a.length { transition i == n { true -> 0, false -> { let j: u64 = i +% 1; transition j == n { true -> 0, false -> a[j] } } } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine step(i: u64, n: u64) -> u64 { transition i <= n { true -> { transition i != n { true -> i + 1, false -> i } }, false -> i } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine peek(a: @[u8], i: u64, n: u64) -> u8 requires i <= n && n <= a.length { transition i == n { true -> 0, false -> { let j: u64 = i + 1; transition j == n { true -> 0, false -> a[j] } } } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine peek(a: @[u8], i: u64, n: u64, k: u64) -> u8 requires i <= n && n <= k && k <= a.length { transition i == n { true -> 0, false -> { let j: u64 = i + 1; transition j == n { true -> 0, false -> a[j] } } } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine peek(a: @[u8], i: u64, n: u64) -> u8 requires i <= n && n <= a.length { transition i == n { true -> 0, false -> { let j: u64 = i + 1; transition i == n { true -> 0, false -> a[j] } } } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "machine peek(a: @[u8], i: u64, n: u64) -> u8 requires i <= n && n <= a.length { transition i == n { true -> 0, false -> { let j: u64 = i + 1; transition j == 1 { true -> 0, false -> a[j] } } } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "machine peek(a: @[u8], b: @[u8], i: u64, n: u64) -> u8 requires i <= n && n <= b.length { transition i == n { true -> 0, false -> { let j: u64 = i + 1; transition j == n { true -> 0, false -> a[j] } } } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+}
+
 public machine test_return_order_follows_only_the_declared_relations()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
@@ -889,6 +940,26 @@ public machine test_guarded_field_length_subtraction()
     let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
     let index: u8 = |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS;
     let overflow: u8 = |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
+    expect(
+        "data Path [copy] { start: u64; } machine read(bytes: @[u64], a: Path, b: Path) -> u64 { transition b.start > bytes.length || a.start > bytes.length { true -> 0, false -> bytes.length - a.start } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { start: u64; } machine read(bytes: @[u64], a: Path, b: Path) -> u64 { transition b.start < bytes.length && bytes.length > a.start { true -> bytes[a.start], false -> 0 } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { start: u64; } machine read(bytes: @[u64], a: Path, b: Path) -> u64 { transition b.start > bytes.length && a.start > bytes.length { true -> 0, false -> bytes.length - a.start } }",
+        overflow,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { start: u64; } machine read(bytes: @[u64], a: Path, b: Path) -> u64 { transition b.start < bytes.length || bytes.length > a.start { true -> bytes[a.start], false -> 0 } }",
+        index,
+        @mutable workspace
+    );
     expect(
         "data Path { start: u64; } machine read(bytes: @[u64], path: Path) -> u64 { transition { path.start > bytes.length -> 0, _ -> bytes.length - path.start } }",
         ok,

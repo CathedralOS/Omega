@@ -573,7 +573,7 @@ machine comparison(
                 op == |ir|::OP_EQ || op == |ir|::OP_NE || op == |ir|::OP_LT || op == |ir|::OP_LE || op == |ir|::OP_GT || op == |ir|::OP_GE -> {
                     let left_op: Operand = operand(program, facts, verdict, test.arg_a);
                     let right_op: Operand = operand(program, facts, verdict, test.arg_b);
-                    let alt: AltOperands = difference_alt(program, facts, verdict, test.arg_a, test.arg_b, left_op, right_op);
+                    let alt: AltOperands = alternate_comparison(program, facts, verdict, test.arg_a, test.arg_b, left_op, right_op);
                     Branch {
                         positive: yes,
                         negative: no,
@@ -689,7 +689,7 @@ machine build_diff_alt(
     }
 }
 
-machine difference_alt(
+machine alternate_comparison(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
@@ -701,7 +701,20 @@ machine difference_alt(
     transition {
         singleton(right_op) && right_op.float_kind == FLOAT_NONE -> build_diff_alt(program, facts, verdict, left_id, right_op.range.minimum, true),
         singleton(left_op) && left_op.float_kind == FLOAT_NONE -> build_diff_alt(program, facts, verdict, right_id, left_op.range.minimum, false),
-        _ -> AltOperands { .. }
+        left_op.local == 0 || right_op.local == 0 || left_op.float_kind != FLOAT_NONE || right_op.float_kind != FLOAT_NONE -> AltOperands { .. },
+        _ -> {
+            // Preserve the named locals for range refinement. Also expose
+            // their exact initializers so a guard on j = i + 1 can be
+            // matched against a use of the same affine expression.
+            let left: Operand = affine_operand(program, facts, verdict, left_id);
+            let right: Operand = affine_operand(program, facts, verdict, right_id);
+            let changed: bool8 = left.local != left_op.local || right.local != right_op.local || left.delta != left_op.delta || right.delta != right_op.delta;
+            AltOperands {
+                valid: changed && left.local != 0 && right.local != 0,
+                left: left,
+                right: right
+            }
+        }
     }
 }
 

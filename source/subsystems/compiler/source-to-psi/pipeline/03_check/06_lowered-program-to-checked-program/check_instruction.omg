@@ -588,6 +588,17 @@ machine check_instruction(
                     // establish that this instruction cannot trap.
                     let trapping: bool8 = inst.imm_u64 == 3u64 && workspace.normal_path && |cverdict|::is_ok(verdict);
                     let covered: bool8 = trapping && |crash_contracts|::contract_for(workspace, machine_idx).trap.unconditional;
+                    // The same strict upper bound proves that a successor
+                    // fits exact addition and cannot wrap under wrapping addition.
+                    let step_fits: bool8 = |cverdict|::is_ok(verdict) && op == |lpir|::OP_ADD && inst.type_id == |lowered_types|::TYPE_U64 && |order_proof|::below(
+                        program,
+                        machine_idx,
+                        |branch_bounds|::affine_operand(program, facts, verdict, |order_proof|::successor_base(program, inst)),
+                        |order_proof|::Limit::Any,
+                        @workspace.branches[..],
+                        @workspace.dominators[block_local_slot].positive,
+                        @workspace.dominators[block_local_slot].negative
+                    );
                     match |cverdict|::is_ok(verdict) && (inst.imm_u64 == 0u64 || (trapping && !covered)) && inst.arg_a > 0u32 && inst.arg_b > 0u32
                             && ((inst.arg_a - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES && ((inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
                         true -> {
@@ -627,19 +638,8 @@ machine check_instruction(
                                 inst.arg_a,
                                 inst.arg_b as u64
                             ) || |scalar_facts|::fits_distance(@mutable workspace.calls, program, verdict, inst.type_id, inst.arg_b, inst.arg_a as u64)
-                                || |guards|::difference_bound_fits_sum(program, facts, machine_idx, inst.type_id, inst.arg_a, inst.arg_b) || (inst.type_id == |lowered_types|::TYPE_U64
-                                && |order_proof|::below(
-                                program,
-                                machine_idx,
-                                |branch_bounds|::Operand {
-                                    local: |branch_bounds|::stable_local(program, |order_proof|::successor_base(program, inst)),
-                                    ..
-                                },
-                                |order_proof|::Limit::Any,
-                                @workspace.branches[..],
-                                @workspace.dominators[block_local_slot].positive,
-                                @workspace.dominators[block_local_slot].negative
-                            )) || |record_index|::bounded_sum(
+                                || |guards|::difference_bound_fits_sum(program, facts, machine_idx, inst.type_id, inst.arg_a, inst.arg_b) || step_fits
+                                || |record_index|::bounded_sum(
                                 program,
                                 facts,
                                 machine_idx,
@@ -757,6 +757,12 @@ machine check_instruction(
                                             let dominators: |check_workspace|::Dominators = workspace.dominators[block_local_slot];
                                             |branch_bounds|::relative(@workspace.branches[..], @dominators.positive, @dominators.negative, left, right)
                                         }
+                                    };
+                                    match step_fits && inst.imm_u64 == 1u64 {
+                                        true -> {
+                                            verdict.exact_arithmetic_proved[inst_slot] = true;
+                                        },
+                                        false -> {}
                                     };
                                     let policy_result: |cverdict|::Interval = match inst.imm_u64 == 3u64 {
                                         true -> |integer_bounds|::trapping_normal_arithmetic(op, a, b, relation, effective_width, is_signed),
