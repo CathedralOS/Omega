@@ -20,7 +20,7 @@ use project_build/source_path.omg;
 use read_file.omg as pages;
 use {backend_target}/target_profile.omg as targets;
 use {checked_program}/checked_program_verdict.omg as verdict;
-use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
+use {compiler_facade}/inspection.omg as publication_api;
 use {cli_inspection}/inspection.omg;
 use {cli_inspection}/metrics/measurements.omg as measure;
 use {cli_inspection}/summary.omg as inspection_summary;
@@ -529,35 +529,12 @@ machine publish_for_analysis(
     transition selection_failed {
         true -> AnalysisPublication::Refused,
         false -> {
-            mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
-            custody.requested_target_id = target as u32;
-            custody.selection_target_id = target as u32;
-            let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = match request.has_machine && selected_id != 0u32 {
-                true ->
-                    |stage07_canonical|::publish_checked_callable(
-                        @checked.resolved,
-                        @checked.typed,
-                        @checked.lowered,
-                        @checked.verdict,
-                        @custody,
-                        |stage07_canonical|::CallablePurpose::Inspection,
-                        selected_id,
-                        selected_symbol,
-                        @mutable publication.publication,
-                        artifact_bytes
-                    ),
-                false ->
-                    |stage07_canonical|::publish_canonical_psiart_with_custody(
-                        @checked.resolved,
-                        @checked.typed,
-                        @checked.lowered,
-                        @checked.verdict,
-                        @custody,
-                        @mutable publication.publication,
-                        artifact_bytes
-                    )
+            let subject: |publication_api|::InspectionSubject = match request.has_machine && selected_id != 0u32 {
+                true -> |publication_api|::InspectionSubject::Machine { machine_id: selected_id, symbol: selected_symbol },
+                false -> |publication_api|::InspectionSubject::Program
             };
-            transition |inspection|::published_length(published.result.ok, published.result.written, artifact_bytes.length) {
+            let published: |publication_api|::InspectionArtifact = |publication_api|::publish_for_inspection(checked, |publication_api|::inspection_request(target), subject, publication, artifact_bytes);
+            transition |inspection|::published_length(published.ok, published.written, artifact_bytes.length) {
                 0u64 -> {
                     let reason: @[u8] = match request.has_machine {
                         true -> "could not publish inspected machine to checked Psi",
