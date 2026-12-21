@@ -215,9 +215,12 @@ public data ParameterComparison [copy] {
 
 // Guard operands identify parameter locals and optional one-based field
 // ordinals. A record alternative uses field ordinals relative to self.
+// When `is_length` is true, `local` is a slice/array parameter whose `.length`
+// is measured (`field` must be zero).
 public data GuardSubject [copy] {
     local: u32;
     field: u32;
+    is_length: bool8;
 }
 
 public data ScalarGuard [copy] {

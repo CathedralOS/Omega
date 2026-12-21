@@ -7057,8 +7057,8 @@ public machine test_length_bound_tracks_both_fields()
         machine_id: 1,
         carrier: |lowered_types|::TYPE_U64,
         predicate: |lpir|::ScalarGuard::LengthBound {
-            value: |lpir|::GuardSubject { local: parameter, field: 2 },
-            collection: |lpir|::GuardSubject { local: parameter, field: 1 }
+            value: |lpir|::GuardSubject { local: parameter, field: 2, is_length: false },
+            collection: |lpir|::GuardSubject { local: parameter, field: 1, is_length: false }
         }
     };
     program.guard_count = 1;
@@ -9698,7 +9698,7 @@ public machine test_scalar_guard_not_equal_twins()
             machine_id: 1u32,
             carrier: |lowered_types|::TYPE_I32,
             predicate: |lpir|::ScalarGuard::NotEqual {
-                subject: |lpir|::GuardSubject { local: p_d, field: 0u32 },
+                subject: |lpir|::GuardSubject { local: p_d, field: 0u32, is_length: false },
                 value: 0i128
             }
         },

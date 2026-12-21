@@ -663,7 +663,7 @@ machine check_instruction(
                                 inst.arg_a,
                                 inst.arg_b as u64
                             ) || |scalar_facts|::fits_distance(@mutable workspace.calls, program, verdict, inst.type_id, inst.arg_b, inst.arg_a as u64)
-                                || |guards|::difference_bound_fits_sum(program, machine_idx, inst.type_id, inst.arg_a, inst.arg_b) || (block_local_slot < workspace.dominators.length
+                                || |guards|::difference_bound_fits_sum(program, facts, machine_idx, inst.type_id, inst.arg_a, inst.arg_b) || (block_local_slot < workspace.dominators.length
                                 && |branch_bounds|::branch_difference_bound(
                                 program,
                                 facts,

@@ -218,8 +218,8 @@ public machine test_subtraction_guard_must_order_the_same_fields()
         machine_id: 1,
         carrier: |types|::TYPE_U32,
         predicate: |ir|::ScalarGuard::Ordered {
-            lower: |ir|::GuardSubject { local: input, field: 2 },
-            upper: |ir|::GuardSubject { local: input, field: 1 }
+            lower: |ir|::GuardSubject { local: input, field: 2, is_length: false },
+            upper: |ir|::GuardSubject { local: input, field: 1, is_length: false }
         },
         ..
     };
@@ -263,7 +263,7 @@ public machine test_nonzero_entry_guard_proves_only_the_guarded_divisor()
             machine_id: 1,
             carrier: |types|::TYPE_I32,
             predicate: |ir|::ScalarGuard::NotEqual {
-                subject: |ir|::GuardSubject { local: denominator, field: 0 },
+                subject: |ir|::GuardSubject { local: denominator, field: 0, is_length: false },
                 value: 0i128
             }
         },
