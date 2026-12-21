@@ -396,10 +396,160 @@ machine shifted_stores()
     check_shift(@buffers.fields.source, @mutable buffers.input_halves, 33u64, 2i32);
 }
 
+machine add_bytes(
+    source: @[u8; 173],
+    destination: @mutable [u8; 173],
+    bias: u8,
+    lane: u64
+)
+    requires lane <= 172u64
+    terminates by lane -> |nat|::Nat::IncreasingTo(172)
+{
+    transition lane < 172u64 {
+        true -> write(source, destination, bias, lane),
+        false -> done()
+    }
+    machine write(
+        source: @[u8; 173],
+        destination: @mutable [u8; 173],
+        bias: u8,
+        lane: u64
+    )
+        requires lane < 172u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(172)
+    {
+        destination[lane] = source[lane] +| bias;
+        transition {
+            _ -> add_bytes(source, destination, bias, lane + 1u64)
+        }
+    }
+    machine done() {
+    }
+}
+
+machine subtract_bytes(
+    source: @[u8; 173],
+    destination: @mutable [u8; 173],
+    bias: u8,
+    lane: u64
+)
+    requires lane <= 172u64
+    terminates by lane -> |nat|::Nat::IncreasingTo(172)
+{
+    transition lane < 172u64 {
+        true -> write(source, destination, bias, lane),
+        false -> done()
+    }
+    machine write(
+        source: @[u8; 173],
+        destination: @mutable [u8; 173],
+        bias: u8,
+        lane: u64
+    )
+        requires lane < 172u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(172)
+    {
+        destination[lane] = bias -| source[lane];
+        transition {
+            _ -> subtract_bytes(source, destination, bias, lane + 1u64)
+        }
+    }
+    machine done() {
+    }
+}
+
+machine add_halves(
+    source: @[i16; 173],
+    destination: @mutable [i16; 173],
+    bias: i16,
+    lane: u64
+)
+    requires lane <= 172u64
+    terminates by lane -> |nat|::Nat::IncreasingTo(172)
+{
+    transition lane < 172u64 {
+        true -> write(source, destination, bias, lane),
+        false -> done()
+    }
+    machine write(
+        source: @[i16; 173],
+        destination: @mutable [i16; 173],
+        bias: i16,
+        lane: u64
+    )
+        requires lane < 172u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(172)
+    {
+        destination[lane] = source[lane] +| bias;
+        transition {
+            _ -> add_halves(source, destination, bias, lane + 1u64)
+        }
+    }
+    machine done() {
+    }
+}
+
+machine subtract_halves(
+    source: @[i16; 173],
+    destination: @mutable [i16; 173],
+    bias: i16,
+    lane: u64
+)
+    requires lane <= 172u64
+    terminates by lane -> |nat|::Nat::IncreasingTo(172)
+{
+    transition lane < 172u64 {
+        true -> write(source, destination, bias, lane),
+        false -> done()
+    }
+    machine write(
+        source: @[i16; 173],
+        destination: @mutable [i16; 173],
+        bias: i16,
+        lane: u64
+    )
+        requires lane < 172u64
+        terminates by lane -> |nat|::Nat::IncreasingTo(172)
+    {
+        destination[lane] = bias -| source[lane];
+        transition {
+            _ -> subtract_halves(source, destination, bias, lane + 1u64)
+        }
+    }
+    machine done() {
+    }
+}
+
+machine saturating_maps()
+    satisfies IntegerMaps::check
+    terminates?
+    crashes? Trap
+{
+    mutable buffers: Buffers;
+    seed(@mutable buffers, 0u64);
+    // Lanes 1 through 160 include complete XMM and YMM groups. Lane 171 is scalar.
+    add_bytes(@buffers.input_bytes, @mutable buffers.output_bytes, 245u8, 1u64);
+    check(buffers.output_bytes[1] == 246u8 && buffers.output_bytes[11] == 255u8);
+    check(buffers.output_bytes[159] == 255u8 && buffers.output_bytes[171] == 255u8);
+    subtract_bytes(@buffers.input_bytes, @mutable buffers.output_bytes, 10u8, 1u64);
+    check(buffers.output_bytes[1] == 9u8 && buffers.output_bytes[11] == 0u8);
+    check(buffers.output_bytes[159] == 0u8 && buffers.output_bytes[171] == 0u8);
+    buffers.input_halves[2] = -100i16;
+    add_halves(@buffers.input_halves, @mutable buffers.output_halves, 32760i16, 1u64);
+    check(buffers.output_halves[1] == 32761i16 && buffers.output_halves[2] == 32660i16);
+    check(buffers.output_halves[9] == 32767i16 && buffers.output_halves[171] == 32767i16);
+    subtract_halves(@buffers.input_halves, @mutable buffers.output_halves, -32760i16, 1u64);
+    check(buffers.output_halves[1] == -32761i16 && buffers.output_halves[2] == -32660i16);
+    check(buffers.output_halves[9] == -32768i16 && buffers.output_halves[171] == -32768i16);
+    check(buffers.output_halves[0] == 0i16 && buffers.output_halves[172] == 0i16);
+    check(buffers.output_bytes[0] == 0u8 && buffers.output_bytes[172] == 0u8);
+}
+
 public machine main()
     terminates?
     crashes? Trap
 {
     maps_and_tails();
+    saturating_maps();
     shifted_stores();
 }

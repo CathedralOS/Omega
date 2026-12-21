@@ -122,21 +122,6 @@ pub(super) fn plan(
             output.class,
         ));
     }
-    // The additional saturating map forms have no YMM or SSE plan here.
-    if candidate.dag.iter().any(|node| {
-        matches!(
-            node,
-            VecDagNode::Binary {
-                op: VectorBinaryOp::SaturatingAddU8
-                    | VectorBinaryOp::SaturatingSubU8
-                    | VectorBinaryOp::SaturatingAddI16
-                    | VectorBinaryOp::SaturatingSubI16,
-                ..
-            }
-        )
-    }) {
-        return None;
-    }
     let lanes = candidate.domain.vector_lanes() * 2;
     if features.contains(X86TargetFeature::Avx2)
         && !matches!(candidate.limit, LoopLimit::Constant(end) if end < lanes)
@@ -399,11 +384,11 @@ impl VectorBinaryOp {
                 operation: absolute_difference::Operation::WrappedWords,
                 ..
             } => SseIntegerOp::SubDoublewords,
-            Self::SaturatingAddU8
-            | Self::SaturatingSubU8
-            | Self::SaturatingAddI16
-            | Self::SaturatingSubI16
-            | Self::Difference { .. } => return None,
+            Self::SaturatingAddU8 => SseIntegerOp::AddBytesUnsignedSaturating,
+            Self::SaturatingSubU8 => SseIntegerOp::SubBytesUnsignedSaturating,
+            Self::SaturatingAddI16 => SseIntegerOp::AddWordsSignedSaturating,
+            Self::SaturatingSubI16 => SseIntegerOp::SubWordsSignedSaturating,
+            Self::Difference { .. } => return None,
         })
     }
 
@@ -464,11 +449,11 @@ impl VectorBinaryOp {
                 operation: absolute_difference::Operation::WrappedWords,
                 ..
             } => Kind::PackedSubI32x8Reg,
-            Self::SaturatingAddU8
-            | Self::SaturatingSubU8
-            | Self::SaturatingAddI16
-            | Self::SaturatingSubI16
-            | Self::Difference { .. } => return None,
+            Self::SaturatingAddU8 => Kind::PackedSaturatingAddU8x32Reg,
+            Self::SaturatingSubU8 => Kind::PackedSaturatingSubU8x32Reg,
+            Self::SaturatingAddI16 => Kind::PackedSaturatingAddI16x16Reg,
+            Self::SaturatingSubI16 => Kind::PackedSaturatingSubI16x16Reg,
+            Self::Difference { .. } => return None,
         })
     }
 }
@@ -490,13 +475,13 @@ impl VectorMemory {
         if self.wide() {
             let kind = op.avx2_operation()?;
             let key = match op {
-                VectorBinaryOp::SaturatingAddU8
-                | VectorBinaryOp::SaturatingSubU8
-                | VectorBinaryOp::SaturatingAddI16
-                | VectorBinaryOp::SaturatingSubI16 => return None,
                 VectorBinaryOp::SubF32x4 => constraints.keys.packed_sub_f32x8_reg?,
                 VectorBinaryOp::MulF32x4 => constraints.keys.packed_mul_f32x8_reg?,
                 VectorBinaryOp::Difference { .. }
+                | VectorBinaryOp::SaturatingAddU8
+                | VectorBinaryOp::SaturatingSubU8
+                | VectorBinaryOp::SaturatingAddI16
+                | VectorBinaryOp::SaturatingSubI16
                 | VectorBinaryOp::AddU8x16
                 | VectorBinaryOp::SubU8x16
                 | VectorBinaryOp::BitAndU8x16
@@ -547,6 +532,8 @@ pub(super) fn destructive_inputs(
     if !matches!(
         operation,
         VectorBinaryOp::SubU8x16
+            | VectorBinaryOp::SaturatingSubU8
+            | VectorBinaryOp::SaturatingSubI16
             | VectorBinaryOp::SubI16x8
             | VectorBinaryOp::SubI32x4
             | VectorBinaryOp::AddF32x4

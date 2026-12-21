@@ -13,6 +13,22 @@ use selected_instructions::instructions::{SseIntegerOp, SseUnaryOp};
 
 fn sse_binary(operation: SseIntegerOp, destination_xmm: u8, source_xmm: u8) -> Insn {
     match operation {
+        SseIntegerOp::AddBytesUnsignedSaturating => Insn::AddBytesUnsignedSaturating {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::SubBytesUnsignedSaturating => Insn::SubBytesUnsignedSaturating {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::AddWordsSignedSaturating => Insn::AddWordsSignedSaturating {
+            destination_xmm,
+            source_xmm,
+        },
+        SseIntegerOp::SubWordsSignedSaturating => Insn::SubWordsSignedSaturating {
+            destination_xmm,
+            source_xmm,
+        },
         SseIntegerOp::AddBytes => Insn::AddBytes {
             destination_xmm,
             source_xmm,

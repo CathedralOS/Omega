@@ -2618,9 +2618,33 @@ fn avx2_f32x8_min_max_and_converts_encode_validate_and_reject_bit_flips() {
 }
 
 #[test]
-fn signed_byte_ymm_forms_emit_one_instruction_with_exact_operands() {
+fn byte_and_word_ymm_forms_emit_one_instruction_with_exact_operands() {
     let physical = crate::validated_x86_64_physical_register_model();
     let cases: &[(Kind, Family, &[&str], &[u8])] = &[
+        (
+            Kind::PackedSaturatingAddU8x32Reg,
+            Family::PackedSaturatingAddU8x32Reg,
+            &["ymm1", "ymm2", "ymm0"],
+            &[0xc5, 0xf5, 0xdc, 0xc2],
+        ),
+        (
+            Kind::PackedSaturatingSubU8x32Reg,
+            Family::PackedSaturatingSubU8x32Reg,
+            &["ymm1", "ymm2", "ymm0"],
+            &[0xc5, 0xf5, 0xd8, 0xc2],
+        ),
+        (
+            Kind::PackedSaturatingAddI16x16Reg,
+            Family::PackedSaturatingAddI16x16Reg,
+            &["ymm1", "ymm2", "ymm0"],
+            &[0xc5, 0xf5, 0xed, 0xc2],
+        ),
+        (
+            Kind::PackedSaturatingSubI16x16Reg,
+            Family::PackedSaturatingSubI16x16Reg,
+            &["ymm1", "ymm2", "ymm0"],
+            &[0xc5, 0xf5, 0xe9, 0xc2],
+        ),
         (
             Kind::PackedSaturatingAddI8x32Reg,
             Family::PackedSaturatingAddI8x32Reg,

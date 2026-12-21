@@ -627,6 +627,8 @@ macro_rules! effect_tag_arms {
             $enum::PackedSubU8x32Reg => 652,
             $enum::PackedSaturatingAddU8x32Reg => 739,
             $enum::PackedSaturatingSubU8x32Reg => 740,
+            $enum::PackedSaturatingAddI16x16Reg => 2010,
+            $enum::PackedSaturatingSubI16x16Reg => 2011,
             $enum::PackedMulHighRoundScaleI16x8RawReg => 741,
             $enum::PackedMulHighRoundScaleI16x16RawReg => 742,
             $enum::PackedXorU8x32Reg => 653,

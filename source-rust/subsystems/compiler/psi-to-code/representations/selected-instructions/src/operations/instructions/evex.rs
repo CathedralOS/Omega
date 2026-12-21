@@ -100,11 +100,13 @@ impl SelectedInstructionKind {
             | Self::PackedSaturatingAddI8x16Reg
             | Self::PackedSaturatingAddU16x8Reg
             | Self::PackedSaturatingAddU8x16Reg
+            | Self::PackedSaturatingAddI16x16Reg
             | Self::PackedSaturatingAddU8x32Reg
             | Self::PackedSaturatingSubI16x8Reg
             | Self::PackedSaturatingSubI8x16Reg
             | Self::PackedSaturatingSubU16x8Reg
             | Self::PackedSaturatingSubU8x16Reg
+            | Self::PackedSaturatingSubI16x16Reg
             | Self::PackedSaturatingSubU8x32Reg
             | Self::PackedShuffleBytesU8x32Reg
             | Self::PackedSubI16x16Reg

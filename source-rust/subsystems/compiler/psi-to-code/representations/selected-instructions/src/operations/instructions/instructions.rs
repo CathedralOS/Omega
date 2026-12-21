@@ -56,6 +56,10 @@ impl Bmi2ShiftDirection {
 /// Doubleword multiplication and min/max require SSE4.1. Float ops require SSE1; others require SSE2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SseIntegerOp {
+    AddBytesUnsignedSaturating,
+    SubBytesUnsignedSaturating,
+    AddWordsSignedSaturating,
+    SubWordsSignedSaturating,
     AddBytes,
     SubBytes,
     AddWords,
@@ -1041,6 +1045,8 @@ pub enum SelectedInstructionKind {
     PackedSubU8x32Reg,
     PackedSaturatingAddU8x32Reg,
     PackedSaturatingSubU8x32Reg,
+    PackedSaturatingAddI16x16Reg,
+    PackedSaturatingSubI16x16Reg,
     PackedXorU8x32Reg,
     PackedAndU8x32Reg,
     PackedOrU8x32Reg,
@@ -2038,6 +2044,8 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedSubU8x32Reg
             | $crate::SelectedInstructionKind::PackedSaturatingAddU8x32Reg
             | $crate::SelectedInstructionKind::PackedSaturatingSubU8x32Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingAddI16x16Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingSubI16x16Reg
             | $crate::SelectedInstructionKind::PackedXorU8x32Reg
             | $crate::SelectedInstructionKind::PackedAndU8x32Reg
             | $crate::SelectedInstructionKind::PackedOrU8x32Reg

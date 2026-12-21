@@ -200,6 +200,8 @@ vl_binary!(destination_ymm, left_ymm, right_ymm, encode_ymm, decode_ymm, {
     VpsubdYmm => (1, 0x01, 0xfa),
     VpaddusbYmm => (1, 0x01, 0xdc),
     VpsubusbYmm => (1, 0x01, 0xd8),
+    VpaddswYmm => (1, 0x01, 0xed),
+    VpsubswYmm => (1, 0x01, 0xe9),
     VpminubYmm => (1, 0x01, 0xda),
     VpmaxubYmm => (1, 0x01, 0xde),
     VpminswYmm => (1, 0x01, 0xea),
