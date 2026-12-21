@@ -35,6 +35,8 @@ mod assembly_obligations;
 mod each_custody;
 mod goals;
 mod knowledge_index;
+#[cfg(test)]
+mod loan_phase;
 mod machine;
 mod preparation;
 mod semantic_facts;
