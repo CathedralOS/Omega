@@ -45,9 +45,9 @@ pub(crate) use derivation::{
     derive_runtime_spill_with_excluded_slots, is_foreign_call_return_transport,
 };
 pub(crate) use dominance::{BlockDominance, require_defined_uses, require_dominated_uses};
-pub use rewrite::{
-    spill_selected_runtime_value, spill_selected_runtime_value_with_crossing_status,
-};
+#[cfg(test)]
+pub use rewrite::spill_selected_runtime_value;
+pub use rewrite::spill_selected_runtime_value_with_crossing_status;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuntimeSpillSpanPolicy {

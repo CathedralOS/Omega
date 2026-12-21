@@ -848,8 +848,8 @@ fn recover_single_function_pass(
                 PostAllocationSelectedTransformation::RuntimeSplit,
             )
         } else {
-            let Some((function, register)) =
-                select_roster_candidate(&failure, roster, domain.as_ref())
+            let Some((function, register, pressure_block)) =
+                select_spill(&failure, roster, domain.as_ref())
             else {
                 if !pending_spills.is_empty() {
                     drop(domain);
@@ -960,21 +960,28 @@ fn recover_single_function_pass(
                     )
                 }
             } else {
+                let spill = |span_policy| {
+                    crate::allocation::rewrites::runtime_spill::rewrite::spill_at_pressure(
+                        &selected,
+                        function,
+                        register,
+                        environment,
+                        dominance,
+                        crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions {
+                            span_policy,
+                            budget,
+                            pressure_block,
+                            excluded_slots: &[],
+                        },
+                    )
+                };
                 let mut bounded_already = None;
                 if allow_shared
                     && pending_pressure.is_empty()
                     && round_had_single_failure
                     && pending_spills.is_empty()
                 {
-                    match spill_selected_runtime_value_with_crossing_status(
-                        &selected,
-                        function,
-                        register,
-                        environment,
-                        budget,
-                        RuntimeSpillSpanPolicy::UnitWriteCrossing,
-                        dominance,
-                    ) {
+                    match spill(RuntimeSpillSpanPolicy::UnitWriteCrossing) {
                         Ok((crossing, false)) => {
                             bounded_already = Some(crossing);
                         }
@@ -1023,27 +1030,12 @@ fn recover_single_function_pass(
                         PostAllocationSelectedTransformation::RuntimeSpill,
                     )
                 } else if failed_crossing.is_some() {
-                    let spill_result = if allow_shared {
-                        spill_selected_runtime_value(
-                            &selected,
-                            function,
-                            register,
-                            environment,
-                            budget,
-                            dominance,
-                        )
+                    let spill_result = spill(if allow_shared {
+                        RuntimeSpillSpanPolicy::UnitWriteBounded
                     } else {
-                        spill_selected_runtime_value_with_crossing_status(
-                            &selected,
-                            function,
-                            register,
-                            environment,
-                            budget,
-                            RuntimeSpillSpanPolicy::PerUse,
-                            dominance,
-                        )
-                        .map(|(rewrite, _)| rewrite)
-                    };
+                        RuntimeSpillSpanPolicy::PerUse
+                    })
+                    .map(|(rewrite, _)| rewrite);
                     match spill_result {
                         Ok(rewrite) => {
                             *performed_spill = true;
@@ -1084,6 +1076,7 @@ fn recover_single_function_pass(
                             crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions {
                                 span_policy,
                                 budget,
+                                pressure_block,
                                 excluded_slots: &claimed_shared_slots,
                             },
                         ) {
@@ -1137,14 +1130,15 @@ fn recover_single_function_pass(
                                 &mut claimed_shared_slots,
                             )?;
                             let flushed_selected = flushed.selected();
-                            let re_admitted = match crate::allocation::rewrites::runtime_spill::derive_runtime_spill(
+                            let re_admitted = match crate::allocation::rewrites::runtime_spill::derive_runtime_spill_with_excluded_slots(
                                 &flushed_selected,
                                 function,
                                 register,
                                 environment,
-                                span_policy,
-                                budget,
                                 dominance,
+                                crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions {
+                                    span_policy, budget, pressure_block, excluded_slots: &[],
+                                },
                             ) {
                                 Ok(admitted) => admitted,
                                 Err(error) if inadmissible(&error) => {

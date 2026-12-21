@@ -10834,6 +10834,15 @@ fn runtime_split_before_fixed_use_rebinds_duplicate_same_view_and_refuses_usedef
 
 #[test]
 fn x86_loop_state_survives_heavy_exit_use() {
+    check_loop_state(false);
+}
+
+#[test]
+fn x86_loop_state_prefers_local_updates_to_sparse_inputs() {
+    check_loop_state(true);
+}
+
+fn check_loop_state(local: bool) {
     use operation_evidence::provenance::ValueDefinitionSite;
     use selected_instructions::{SelectedValueBinding, SelectedValueTransport};
     use semantic_vocabulary::ValueId;
@@ -10842,8 +10851,12 @@ fn x86_loop_state_survives_heavy_exit_use() {
     let env = environment();
     let keys = env.selected_keys();
     let class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
-    assert_eq!(homes_in(&env, class), 14);
-    let mut body = Body { environment: &env, instructions: vec![] };
+    // The live output pointer occupies one of the 15 allocatable views.
+    assert_eq!(homes_in(&env, class) - 1, 14);
+    let mut body = Body {
+        environment: &env,
+        instructions: vec![],
+    };
     let mut registers = vec![VirtualRegister {
         origin: VirtualRegisterOrigin::EntryParameter {
             parameter_index: 0,
@@ -10854,18 +10867,34 @@ fn x86_loop_state_survives_heavy_exit_use() {
     // Five values live through the loop, eleven inputs and one counter.
     for register in 1..=17 {
         let instruction = body.push(
-            SelectedInstructionKind::Load64 { byte_offset: register * 8 },
+            SelectedInstructionKind::Load64 {
+                byte_offset: register * 8,
+            },
             keys.load64.unwrap(),
             &[0, register],
         );
         registers.push(VirtualRegister {
-            origin: VirtualRegisterOrigin::InstructionScratch { instruction, operand: 1 },
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction,
+                source_value: ValueId::new(u64::from(register) + 1).unwrap(),
+            },
+            definition_site: Some(ValueDefinitionSite::Node {
+                block: BlockId::new(1).unwrap(),
+                node: register - 1,
+            }),
             ..scratch(register, class, unsigned(64))
         });
     }
     body.push(SelectedInstructionKind::Jump, keys.jump, &[]);
     for input in 6..=16 {
-        body.push(SelectedInstructionKind::CompareI64Zero, keys.compare_i64_zero, &[input]);
+        body.push(
+            SelectedInstructionKind::Store {
+                byte_offset: input * 8,
+                byte_size: 8,
+            },
+            keys.store.unwrap(),
+            &[0, input],
+        );
     }
     let update = body.push(
         SelectedInstructionKind::WrappingAddI64Immediate { offset: 1 },
@@ -10879,20 +10908,40 @@ fn x86_loop_state_survives_heavy_exit_use() {
             parameter_index: 0,
         },
         definition_site: Some(ValueDefinitionSite::BlockParameter {
-            block: BlockId::new(2).unwrap(), position: 0,
+            block: BlockId::new(2).unwrap(),
+            position: 0,
         }),
         ..scratch(18, class, unsigned(64))
     });
     registers.push(VirtualRegister {
-        origin: VirtualRegisterOrigin::InstructionScratch { instruction: update, operand: 1 },
+        origin: VirtualRegisterOrigin::InstructionResult {
+            instruction: update,
+            source_value: ValueId::new(20).unwrap(),
+        },
+        definition_site: Some(ValueDefinitionSite::Node {
+            block: BlockId::new(2).unwrap(),
+            node: 11,
+        }),
         ..scratch(19, class, unsigned(64))
     });
-    body.push(SelectedInstructionKind::CompareI64Zero, keys.compare_i64_zero, &[19]);
-    body.push(SelectedInstructionKind::ConditionalBranchZero, keys.conditional_branch, &[]);
+    body.push(
+        SelectedInstructionKind::CompareI64Zero,
+        keys.compare_i64_zero,
+        &[19],
+    );
+    body.push(
+        SelectedInstructionKind::ConditionalBranchZero,
+        keys.conditional_branch,
+        &[],
+    );
     let exit_start = body.instructions.len();
     for register in 1..=5 {
-        for _ in 0..16 {
-            body.push(SelectedInstructionKind::CompareI64Zero, keys.compare_i64_zero, &[register]);
+        for _ in 0..40 {
+            body.push(
+                SelectedInstructionKind::CompareI64Zero,
+                keys.compare_i64_zero,
+                &[register],
+            );
         }
     }
     let successor = |block: u32, edge, argument: Option<u32>| SelectedSuccessor {
@@ -10900,28 +10949,60 @@ fn x86_loop_state_survives_heavy_exit_use() {
         psi_edge: Some(EdgeId::new(edge).unwrap()),
         block: SelectedBlockId(block),
         source_target: BlockId::new(u64::from(block) + 1).unwrap(),
-        bindings: argument.into_iter().map(|register| SelectedValueBinding {
-            semantic: ValueBinding {
-                argument: ValueId::new(u64::from(register) + 1).unwrap(),
-                parameter: ValueId::new(19).unwrap(),
-                scalar_type: unsigned(64),
-            },
-            transport: SelectedValueTransport::Registers {
-                argument: VirtualRegisterId(register),
-                parameter: VirtualRegisterId(18),
-            },
-        }).collect(),
-        structural_bindings: vec![], structural_case: None, work: vec![],
+        bindings: argument
+            .into_iter()
+            .map(|register| SelectedValueBinding {
+                semantic: ValueBinding {
+                    argument: ValueId::new(u64::from(register) + 1).unwrap(),
+                    parameter: ValueId::new(19).unwrap(),
+                    scalar_type: unsigned(64),
+                },
+                transport: SelectedValueTransport::Registers {
+                    argument: VirtualRegisterId(register),
+                    parameter: VirtualRegisterId(18),
+                },
+            })
+            .collect(),
+        structural_bindings: vec![],
+        structural_case: None,
+        work: vec![],
     };
     let mut selected = program(&env, vec![], registers, body, vec![]);
     let function = &mut Arc::make_mut(&mut selected.plan).functions[0];
     let entry = &mut function.blocks[0];
     let exit = entry.instructions.split_off(exit_start);
     let mut inner = entry.instructions.split_off(18);
-    let ret = std::mem::replace(&mut entry.terminator, SelectedTerminator::Jump {
-        instruction: entry.instructions.pop().unwrap(),
-        successor: successor(1, 2, Some(17)),
-    });
+    if local {
+        let mut loads: Vec<_> = entry.instructions.drain(5..16).collect();
+        for register in 1..=5 {
+            inner.push(crate::allocation::rewrites::instruction(
+                SelectedInstructionId(300 + register),
+                SelectedInstructionKind::Store {
+                    byte_offset: register * 8,
+                    byte_size: 8,
+                },
+                env.constraint(keys.store.unwrap()).unwrap(),
+                &[VirtualRegisterId(0), VirtualRegisterId(register)],
+            ));
+        }
+        loads.append(&mut inner);
+        inner = loads;
+    }
+    let ret = std::mem::replace(
+        &mut entry.terminator,
+        SelectedTerminator::Jump {
+            instruction: entry.instructions.pop().unwrap(),
+            successor: successor(1, 2, Some(17)),
+        },
+    );
+    assert!(matches!(
+        inner.last().unwrap().kind,
+        SelectedInstructionKind::ConditionalBranchZero
+    ));
+    assert!(matches!(
+        inner[inner.len() - 2].kind,
+        SelectedInstructionKind::CompareI64Zero
+    ));
     let branch = SelectedTerminator::ConditionalBranchZero {
         instruction: inner.pop().unwrap(),
         when_nonzero: successor(1, 3, Some(19)),
@@ -10931,15 +11012,49 @@ fn x86_loop_state_survives_heavy_exit_use() {
         function.blocks.push(SelectedBlock {
             id: SelectedBlockId(block),
             origin: SelectedBlockOrigin::Source(BlockId::new(u64::from(block) + 1).unwrap()),
-            instructions, terminator,
+            instructions,
+            terminator,
         });
     }
+    for register in &function.virtual_registers {
+        if let (
+            VirtualRegisterOrigin::InstructionResult { instruction, .. },
+            Some(ValueDefinitionSite::Node { block, .. }),
+        ) = (register.origin, register.definition_site)
+        {
+            let owner = function.blocks.instruction_block(instruction).unwrap();
+            assert_eq!(function.blocks[owner].source_block(), block);
+        }
+    }
     let (_, recovered) = recover_full_pressure(&env, &selected);
-    let traffic: Vec<_> = recovered.function.blocks.iter().map(|block| {
-        block.instructions.iter().filter(|row| matches!(row.kind,
-            SelectedInstructionKind::Load64Frame { .. } | SelectedInstructionKind::Store64 { .. }
-        )).count()
-    }).collect();
-    assert_eq!(traffic[1], 0, "{traffic:?}");
+    let traffic: Vec<_> = recovered
+        .function
+        .blocks
+        .iter()
+        .map(|block| {
+            block
+                .instructions
+                .iter()
+                .filter(|row| {
+                    matches!(
+                        row.kind,
+                        SelectedInstructionKind::Load64Frame { .. }
+                            | SelectedInstructionKind::Store64 { .. }
+                    )
+                })
+                .count()
+        })
+        .collect();
+    eprintln!("{traffic:?}");
+    for block in &recovered.function.blocks {
+        for row in &block.instructions {
+            if let Some((FrameStorageSlotId::Local(LocalStorageSlotId::Spill { register }), ..)) =
+                row.kind.direct_frame_access()
+            {
+                assert!(register.0 <= 5, "hot spill {register:?} {traffic:?}");
+            }
+        }
+    }
+    assert_eq!(traffic[1], if local { 3 } else { 0 }, "{traffic:?}");
     assert!(traffic[0] >= 3 && traffic[2] >= 3, "{traffic:?}");
 }

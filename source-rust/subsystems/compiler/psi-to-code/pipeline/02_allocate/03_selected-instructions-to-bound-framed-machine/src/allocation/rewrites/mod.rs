@@ -52,8 +52,10 @@ pub use runtime_rematerialization::{
     rematerialize_selected_runtime_value,
 };
 pub(crate) use runtime_spill::BlockDominance;
+#[cfg(test)]
+pub use runtime_spill::spill_selected_runtime_value;
 pub use runtime_spill::{
-    RuntimeSpillError, RuntimeSpillSpanPolicy, ValidatedRuntimeSpill, spill_selected_runtime_value,
+    RuntimeSpillError, RuntimeSpillSpanPolicy, ValidatedRuntimeSpill,
     spill_selected_runtime_value_with_crossing_status,
 };
 pub use runtime_split::{RuntimeSplitError, ValidatedRuntimeSplit, split_selected_runtime_value};

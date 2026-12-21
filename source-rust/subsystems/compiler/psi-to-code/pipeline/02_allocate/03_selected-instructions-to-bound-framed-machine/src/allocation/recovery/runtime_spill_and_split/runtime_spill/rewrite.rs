@@ -10,8 +10,9 @@ use selected_instructions::{
 };
 
 use super::{
-    BlockDominance, RuntimeSpillDerivation, RuntimeSpillError, RuntimeSpillReceipt,
-    RuntimeSpillSpanPolicy, SpillWidth, ValidatedRuntimeSpill, admission, derive_runtime_spill,
+    BlockDominance, RuntimeSpillDerivation, RuntimeSpillError, RuntimeSpillOptions,
+    RuntimeSpillReceipt, RuntimeSpillSpanPolicy, SpillWidth, ValidatedRuntimeSpill, admission,
+    derive_runtime_spill_with_excluded_slots,
 };
 use crate::allocation::ValidatedSelectedAnalysis;
 use crate::allocation::rewrites::settlement_gaps::{push_position, remap};
@@ -41,6 +42,7 @@ fn reload_for_use(
     Ok(reloaded)
 }
 
+#[cfg(test)]
 pub fn spill_selected_runtime_value(
     source: &impl ValidatedSelectedAnalysis,
     function_index: usize,
@@ -70,14 +72,36 @@ pub fn spill_selected_runtime_value_with_crossing_status(
     span_policy: RuntimeSpillSpanPolicy,
     dominance: &BlockDominance,
 ) -> Result<(ValidatedRuntimeSpill, bool), RuntimeSpillError> {
-    let admitted = derive_runtime_spill(
+    spill_at_pressure(
         source,
         function_index,
         register,
         environment,
-        span_policy,
-        budget,
         dominance,
+        RuntimeSpillOptions {
+            span_policy,
+            budget,
+            pressure_block: None,
+            excluded_slots: &[],
+        },
+    )
+}
+
+pub(crate) fn spill_at_pressure(
+    source: &impl ValidatedSelectedAnalysis,
+    function_index: usize,
+    register: VirtualRegisterId,
+    environment: &ValidatedTargetRegisterEnvironment,
+    dominance: &BlockDominance,
+    options: RuntimeSpillOptions<'_>,
+) -> Result<(ValidatedRuntimeSpill, bool), RuntimeSpillError> {
+    let admitted = derive_runtime_spill_with_excluded_slots(
+        source,
+        function_index,
+        register,
+        environment,
+        dominance,
+        options,
     )?;
     let crossed_unit_write = admitted.crossed_unit_write;
     let transformed = apply_runtime_spill(

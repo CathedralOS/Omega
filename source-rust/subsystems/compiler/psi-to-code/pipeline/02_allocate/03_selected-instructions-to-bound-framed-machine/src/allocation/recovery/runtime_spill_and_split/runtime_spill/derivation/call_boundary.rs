@@ -168,6 +168,7 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
     dominance: &BlockDominance,
     use_positions: &mut [slot::BlockUsePositions],
     retained_uses: &mut Vec<(SelectedInstructionId, u16)>,
+    pressure_block: Option<SelectedBlockId>,
 ) -> CallBoundaryPlan {
     let block_count = function.blocks.len();
     if block_count == 0 || definitions.len() != 1 || is_spill_slot_reload_def(function, victim) {
@@ -604,7 +605,15 @@ pub(super) fn plan_call_boundary_and_loop_hoists(
             }
         }
         stack.clear();
-        if !loop_valid {
+        // Hoisting a reload across the failed definition recreates the
+        // interference that this spill was selected to remove.
+        if !loop_valid
+            || pressure_block.is_some_and(|block| {
+                members
+                    .iter()
+                    .any(|&member| function.blocks[member].id == block)
+            })
+        {
             continue;
         }
         // Find a valid call-free hoisting preheader for `header`:
@@ -924,6 +933,7 @@ mod tests {
             &dominance,
             &mut use_positions,
             &mut retained_uses,
+            None,
         );
         assert!(
             plan.hoisted_loop_reloads.is_empty(),
@@ -940,6 +950,23 @@ mod tests {
         };
         let mut clean_fn = clobbering_preheader_fn;
         clean_fn.blocks = SelectedBlocks::from(clean_blocks);
+        // Pressure inside the loop must leave the reload at its use.
+        let pressured = plan_call_boundary_and_loop_hoists(
+            &clean_fn,
+            victim_reg,
+            &victim,
+            &definitions,
+            &definition_anchors,
+            &dedicated_tie_uses,
+            &dominance,
+            &mut use_positions,
+            &mut retained_uses,
+            Some(SelectedBlockId(2)),
+        );
+        assert!(pressured.hoisted_loop_reloads.is_empty());
+        assert_eq!(use_positions[2].unpinned, vec![0]);
+        assert!(!use_positions[1].end_of_block);
+
         let clean_plan = plan_call_boundary_and_loop_hoists(
             &clean_fn,
             victim_reg,
@@ -950,6 +977,7 @@ mod tests {
             &dominance,
             &mut use_positions,
             &mut retained_uses,
+            None,
         );
         assert_eq!(clean_plan.hoisted_loop_reloads.len(), 1);
         assert_eq!(clean_plan.hoisted_loop_reloads[0].preheader_block, 1);

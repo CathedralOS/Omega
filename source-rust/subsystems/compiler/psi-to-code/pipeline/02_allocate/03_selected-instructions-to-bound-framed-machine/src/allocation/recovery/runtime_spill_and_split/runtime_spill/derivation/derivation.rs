@@ -278,6 +278,7 @@ pub(crate) struct RuntimeSpillDerivation<'env> {
 pub(crate) struct RuntimeSpillOptions<'a> {
     pub(crate) span_policy: RuntimeSpillSpanPolicy,
     pub(crate) budget: optimization_core::OptimizationWorkBudget,
+    pub(crate) pressure_block: Option<selected_instructions::SelectedBlockId>,
     pub(crate) excluded_slots: &'a [selected_instructions::LocalStorageSlotId],
 }
 
@@ -299,6 +300,7 @@ pub(crate) fn derive_runtime_spill<'env>(
         RuntimeSpillOptions {
             span_policy,
             budget,
+            pressure_block: None,
             excluded_slots: &[],
         },
     )
@@ -316,6 +318,7 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
         span_policy,
         budget,
         excluded_slots,
+        pressure_block,
     } = options;
     let (plan, function) =
         crate::allocation::rewrites::plan_function(source, function_index, environment, || {
@@ -530,6 +533,7 @@ pub(crate) fn derive_runtime_spill_with_excluded_slots<'env>(
             dominance,
             &mut scanned.use_positions,
             &mut scanned.retained_uses,
+            pressure_block,
         )
     } else {
         call_boundary::CallBoundaryPlan::empty()
