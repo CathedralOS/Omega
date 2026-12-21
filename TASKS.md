@@ -10,8 +10,6 @@ Use the [sample loop](AGENTS.md#the-sample-loop) for a repair. Find Rust owners 
 
 ## Compiler and proof closure
 
-- **OMEGA-LAYOUT-POLICY.** Expose `OmegaLayout<Value>` / `OmegaPolicy<Value>` in `source/library/core/memory/` as the named default `Layout<Value>` policy matching [wiki/spec/layouts/plans.md](wiki/spec/layouts/plans.md).
-  Acceptance: `OmegaLayout<T>` resolves as a `LayoutStorage<T, OmegaPolicy<T>>` alias whose validated plan matches default Omega storage across layout queries, recasts, and native/Psi tests.
 - **SIZED-BOOL-TYPING.** Implement [Boolean carriers](wiki/spec/language/numeric_values.md#width-indexed-booleans) in both compilers, including positive static widths, canonical type identity and contextual truth results.
   Acceptance: Both frontends agree on `bool1`, `bool8`, `bool<Width>`, generic positivity and guards without stored results. Reject zero or runtime widths, ambiguous materialization and implicit integer conversions.
 - **SIZED-BOOL-EXECUTION.** Preserve width through reflection, layouts, Psi publication and verification, interpreter and native ABIs. Cover packed fields, arrays, padding, generic calls, optimized code and foreign storage.
