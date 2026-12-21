@@ -98,6 +98,7 @@ machine drain(
 ) -> bool
     terminates? {
     mutable event: |api|::Event;
+    event.input.click_count = 2;
     _ = |api|::WindowHost::poll(window, @mutable event);
     let seen: u32 = found | checked(@event);
     transition {
@@ -119,7 +120,7 @@ machine checked(
         event.kind == |input|::MOTION && event.input.horizontal == 12.0 && event.input.vertical == 17.0 && buttons.left && buttons.right && !buttons.middle && !buttons.side_one && buttons.side_two && (event.input.modifiers & |input|::SHIFT) != 0 ->
             4,
         event.kind == |input|::MOTION && event.input.horizontal == 12.0 && !buttons.left && !buttons.right && !buttons.side_two -> 64,
-        event.kind == |input|::BUTTON && event.input.button == 1 && event.input.pressed -> 8,
+        event.kind == |input|::BUTTON && event.input.button == 1 && event.input.pressed && event.input.click_count == 0 -> 8,
         event.kind == |input|::SCROLL && event.input.vertical == 1.0 -> {
             transition event.input.scroll_position {
                 |input|::ScrollPosition::Client { x, y } ->

@@ -64,6 +64,12 @@ owns both records. Only the fields listed for the current event are meaningful.
 | `SCROLL` | Signed `horizontal` (right positive) and `vertical` (up positive) deltas. `unit` distinguishes wheel `STEPS`, precise `PIXELS` and Wayland `SURFACE` distances. `scroll_position` is `Client { x, y }` in the same coordinates as motion or `Unavailable` if the window system could not convert the point. |
 | `FOCUS` | `focused` reports keyboard focus. Clear application-held keys and buttons on focus loss. |
 
+On a button press, `event.input.click_count` reports the native count.
+Win32 reports 2 for a double-click message and 1 for a regular press.
+AppKit provides the click count from the mouse event. X11 and Wayland
+leave counting to the client and report 0. Releases always report 0.
+Use the event time and client coordinates for application click policies.
+
 Use `event.input.timestamp_ms` for intervals between key, text, motion,
 button and scroll events from the same window. It holds the low 32 bits
 of the native event time in milliseconds. Subtract modulo 2^32 across a

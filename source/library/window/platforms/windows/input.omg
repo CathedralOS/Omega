@@ -156,6 +156,11 @@ public machine decode(
                 false -> {
                     event.kind = |input|::BUTTON;
                     event.input.pressed = kind != 514 && kind != 517 && kind != 520 && kind != 524;
+                    event.input.click_count = match {
+                        kind == 515 || kind == 518 || kind == 521 || kind == 525 -> 2,
+                        event.input.pressed -> 1,
+                        _ -> 0
+                    };
                     transition {
                         kind <= 515 -> {
                             event.input.button = |input|::LEFT;

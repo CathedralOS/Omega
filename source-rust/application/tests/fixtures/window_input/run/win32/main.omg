@@ -46,6 +46,10 @@ machine send_test(
     _ = Test::post(window.handle, 512, 0, 0x0011000D);
     _ = Test::post(window.handle, 513, 9, 0x0011000C);
     _ = Test::post(window.handle, 514, 0, 0x0011000C);
+    // Right, middle and second side button double clicks.
+    _ = Test::post(window.handle, 518, 2, 0x0011000C);
+    _ = Test::post(window.handle, 521, 16, 0x0011000C);
+    _ = Test::post(window.handle, 525, 0x00020040, 0x0011000C);
     _ = Test::post(window.handle, 522, 0x0078000C, 0x0011FFF4);
 }
 
@@ -82,7 +86,7 @@ machine drain(
     _ = |api|::WindowHost::poll(window, @mutable event);
     let seen: u32 = found | checked(window.handle, @event);
     transition {
-        seen == 255 -> true,
+        seen == 2047 -> true,
         remaining > 0 -> drain(window, seen, remaining - 1),
         _ -> false
     }
@@ -114,10 +118,19 @@ machine checked(
             4,
         event.kind == |input|::MOTION && event.input.horizontal == 13.0 && !buttons.left && !buttons.right && !buttons.middle && !buttons.side_one && !buttons.side_two ->
             128,
-        event.kind == |input|::BUTTON && event.input.button == |input|::LEFT && event.input.pressed && keys == |input|::CONTROL -> 8,
+        event.kind == |input|::BUTTON && event.input.button == |input|::LEFT && event.input.pressed && event.input.click_count == 1 && keys == |input|::CONTROL ->
+            8,
+        event.kind == |input|::BUTTON && event.input.pressed && event.input.click_count == 2 -> {
+            transition event.input.button {
+                2 -> 256,
+                3 -> 512,
+                5 -> 1024,
+                _ -> 0
+            }
+        },
         event.kind == |input|::SCROLL && event.input.vertical == 1.0 && keys == (|input|::SHIFT | |input|::CONTROL) && wheel_at_expected_point(handle, event.input.scroll_position) ->
             16,
-        event.kind == |input|::BUTTON && event.input.button == |input|::LEFT && !event.input.pressed && keys == 0 -> 32,
+        event.kind == |input|::BUTTON && event.input.button == |input|::LEFT && !event.input.pressed && event.input.click_count == 0 && keys == 0 -> 32,
         _ -> 0
     }
 }
@@ -200,7 +213,8 @@ machine messages(
             }
         },
         client && |gui|::windows_message_kind(@window.win32_message) == 0x0203 ->
-            seen && delivered && event.kind == |input|::BUTTON && event.input.button == |input|::LEFT && event.input.pressed && event.input.timestamp_ms == (window.win32_message.words[4] & 0xFFFF_FFFF),
+            seen && delivered && event.kind == |input|::BUTTON && event.input.button == |input|::LEFT && event.input.pressed && event.input.click_count == 2
+                && event.input.timestamp_ms == (window.win32_message.words[4] & 0xFFFF_FFFF),
         _ -> messages(window, seen, remaining - 1)
     }
 }

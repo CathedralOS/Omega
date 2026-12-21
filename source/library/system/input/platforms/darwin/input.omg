@@ -41,6 +41,7 @@ public data Selectors {
     repeat_key: u64;
     position: u64;
     button: u64;
+    click_count: u64;
     delta_x: u64;
     delta_y: u64;
     precise: u64;
@@ -64,6 +65,7 @@ public machine configure(
     selectors.repeat_key = |cocoa|::macos_objc_selector("isARepeat");
     selectors.position = |cocoa|::macos_objc_selector("locationInWindow");
     selectors.button = |cocoa|::macos_objc_selector("buttonNumber");
+    selectors.click_count = |cocoa|::macos_objc_selector("clickCount");
     selectors.delta_x = |cocoa|::macos_objc_selector("scrollingDeltaX");
     selectors.delta_y = |cocoa|::macos_objc_selector("scrollingDeltaY");
     selectors.precise = |cocoa|::macos_objc_selector("hasPreciseScrollingDeltas");

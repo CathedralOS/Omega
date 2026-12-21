@@ -177,6 +177,10 @@ public machine decode(
                     event.kind = |input|::BUTTON;
                     event.input.button = pointer_button(record, window.selectors.button);
                     event.input.pressed = kind == 1 || kind == 3 || kind == 25;
+                    event.input.click_count = match event.input.pressed {
+                        true -> value(record, window.selectors.click_count),
+                        false -> 0
+                    };
                     |input|::set_button(@mutable window.input.buttons, event.input.button, event.input.pressed);
                     true
                 }
