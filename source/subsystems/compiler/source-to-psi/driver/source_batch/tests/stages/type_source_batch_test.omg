@@ -806,9 +806,12 @@ public machine test_float_carriers_follow_the_literal_spelling()
     crashes? Trap {
     expect("machine sample() -> f32 { 1.25f32 }", |types|::TYPE_F32, |types|::TYPE_REFUSAL_NONE);
     expect("machine sample() -> f64 { 1.25f64 }", |types|::TYPE_F64, |types|::TYPE_REFUSAL_NONE);
-    expect("machine sample() -> f32 { 1.25e2 }", |types|::TYPE_UNTYPED_FLOAT, |types|::TYPE_REFUSAL_NONE);
+    expect("machine sample() -> f32 { 1.25e2 }", |types|::TYPE_F32, |types|::TYPE_REFUSAL_NONE);
+    expect("machine sample() -> f64 { 1.25e2 }", |types|::TYPE_F64, |types|::TYPE_REFUSAL_NONE);
     expect("machine sample() -> f32 { - 1.25f32 }", |types|::TYPE_F32, |types|::TYPE_REFUSAL_NONE);
     expect("machine sample() -> f32 { -1.25f32 }", |types|::TYPE_F32, |types|::TYPE_REFUSAL_NONE);
+    expect("machine sample() -> f64 { -1.25f64 }", |types|::TYPE_F64, |types|::TYPE_REFUSAL_NONE);
+    expect("machine sample(x: f32) -> f32 { x-1.25f32 }", |types|::TYPE_F32, |types|::TYPE_REFUSAL_NONE);
     expect("machine sample() -> f64 { 1.25f32 }", |types|::TYPE_F32, |types|::TYPE_REFUSAL_TYPE_MISMATCH);
     expect("machine sample() -> f32 { 1.25f64 }", |types|::TYPE_F64, |types|::TYPE_REFUSAL_TYPE_MISMATCH);
     expect("const A = - 3.5f32;", |types|::TYPE_F32, |types|::TYPE_REFUSAL_NONE);
@@ -833,6 +836,22 @@ public machine test_float_carriers_follow_the_literal_spelling()
         check(count > 0 && count <= typed.expr_types.length);
         check(typed.expr_types[count - 1] == expected);
     }
+}
+
+public machine test_transition_blocks_check_the_tail_at_the_return_type()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage03Workspace;
+    let blocks: @[u8] = "machine choose(flag: bool8, a: u32) -> bool24 { transition flag { true -> { true }, false -> { let n: u32 = 7; n == a && n > 0 } } }";
+    check(|envelope|::parse_resolve_and_type_text(blocks, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let floating: @[u8] = "machine choose(flag: bool8) -> f32 { transition flag { true -> { 1.0 }, false -> { 2.0 } } }";
+    check(|envelope|::parse_resolve_and_type_text(floating, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let stored: @[u8] = "machine choose(flag: bool8) -> bool24 { transition flag { true -> { flag }, false -> false } }";
+    check(|envelope|::parse_resolve_and_type_text(stored, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    // An empty target is a terminal exit checked during lowering. A
+    // nonempty block without a tail is an expression of unit type.
+    let unit: @[u8] = "machine choose(flag: bool8) -> bool8 { transition flag { true -> { let n: u32 = 7; }, false -> false } }";
+    check(|envelope|::parse_resolve_and_type_text(unit, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
 }
 
 public machine test_boolean_equality_takes_fresh_operand_width_from_its_peer()

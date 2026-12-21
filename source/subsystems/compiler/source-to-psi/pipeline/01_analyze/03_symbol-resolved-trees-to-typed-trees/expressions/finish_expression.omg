@@ -711,6 +711,10 @@ machine finish_expression_type(
                         |exprs|::ExpressionNode::ArrayLiteral { elements } -> |destinations|::unify_array_elements(tables, elements, typed),
                         |exprs|::ExpressionNode::Block { value } ->
                             match {
+                                // The tail produces the block value. Apply the receiving type
+                                // there while its literal or operator is still visible.
+                                value.tail.arena_index != 0 && expected_type != |tside|::TYPE_NONE ->
+                                    |destinations|::destination_type(tables, resolved, value.tail, expected_type, typed),
                                 value.tail.arena_index != 0 -> |queries|::get_expr_type(typed, value.tail),
                                 |flow|::ends_in_crash(@tables.statements, value) || |flow|::ends_in_dispatch(@tables.statements, value) -> |tside|::TYPE_NEVER,
                                 _ -> |tside|::TYPE_UNIT
