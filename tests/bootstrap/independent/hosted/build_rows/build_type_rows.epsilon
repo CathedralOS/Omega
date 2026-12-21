@@ -156,12 +156,12 @@ machine Main::domain_requirement(@mutable self) {
     assert self.compiler.parser.boundary_trait_count == 1;
     let param: i32 = self.compiler.parser.callable_signatures[0].first_parameter;
     let view: i32 = self.compiler.parser.machine_parameters[param].type_reference;
-    assert self.compiler.abstract_service_type(source, view, 1) == 0;
+    assert self.compiler.abstract_service_type(source, view, 1, 0) == 0;
     let predicate: i32 = self.compiler.parser.domains[0].first_requirement;
     assert self.compiler.parser.requirements[predicate].expression >= 0;
     assert self.compiler.parser.requirements[predicate].expression < self.compiler.parser.expression_count;
     self.compiler.parser.requirements[predicate].expression = -1;
-    assert self.compiler.abstract_service_type(source, view, 1) == 0;
+    assert self.compiler.abstract_service_type(source, view, 1, 0) == 0;
 }
 
 machine Main::complete(@mutable self) {
