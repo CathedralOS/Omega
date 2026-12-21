@@ -1,30 +1,13 @@
+use {native_stack_demand}/model/linux_stack.omg;
+use {backend_target}/target_profile.omg as tp;
+use {image_emission_hosted_program}/hosted_program.omg as hp;
+use {native_stack_demand}/stack_demand.omg as demand;
+use {physical_recipes}/frame_and_imports.omg as recipe;
 use {image_emission_hosted_entry_storage}/hosted_entry_storage.omg as storage;
 // Hosted Unit entry surface, header-target, and x86-64 owned-stack verification.
 // 1:1 port of image-emission/src/entries/hosted_unit_entry/{hosted_unit_entry,owned_stack}.rs.
 
 public const MAX_U64: u64 = 0xffffffffffffffffu64;
-
-public const SURFACE_PHYSICAL: u64 = 0u64;
-public const SURFACE_PROVISIONED_UNIT: u64 = 1u64;
-public const SURFACE_DARWIN_RECEIVER: u64 = 2u64;
-public const SURFACE_LINUX_RECEIVER: u64 = 3u64;
-public const SURFACE_LINUX_ARGUMENTS: u64 = 4u64;
-public const SURFACE_LINUX_ARM64_RECEIVER: u64 = 5u64;
-public const SURFACE_WINDOWS_RECEIVER: u64 = 6u64;
-public const SURFACE_DARWIN_UNIT: u64 = 7u64;
-public const SURFACE_DARWIN_X86_64_UNIT: u64 = 8u64;
-public const SURFACE_WINDOWS_UNIT: u64 = 9u64;
-public const SURFACE_WINDOWS_ARM64_UNIT: u64 = 10u64;
-public const SURFACE_LINUX_UNIT: u64 = 11u64;
-public const SURFACE_LINUX_ARM64_UNIT: u64 = 12u64;
-
-public const TARGET_MACOS_ARM64: u64 = 1u64;
-public const TARGET_MACOS_X64: u64 = 2u64;
-public const TARGET_WINDOWS_X64: u64 = 3u64;
-public const TARGET_WINDOWS_ARM64: u64 = 4u64;
-public const TARGET_LINUX_X64: u64 = 5u64;
-public const TARGET_LINUX_ARM64: u64 = 6u64;
-public const TARGET_UNSUPPORTED: u64 = 0u64;
 
 public data ExecutableRegion [copy] {
     is_compiler_function: bool8;
@@ -192,45 +175,16 @@ machine bytes_equal_at(
     }
 }
 
-public machine unit_entry_surface(
-    target: u64
+public machine call_overhead(
+    target: u8
 ) -> U64Result {
-    match target == TARGET_MACOS_ARM64 {
-        true -> U64Result { ok: true, value: SURFACE_DARWIN_UNIT },
-        false ->
-            match target == TARGET_MACOS_X64 {
-                true -> U64Result { ok: true, value: SURFACE_DARWIN_X86_64_UNIT },
-                false ->
-                    match target == TARGET_WINDOWS_X64 {
-                        true -> U64Result { ok: true, value: SURFACE_WINDOWS_UNIT },
-                        false ->
-                            match target == TARGET_WINDOWS_ARM64 {
-                                true -> U64Result { ok: true, value: SURFACE_WINDOWS_ARM64_UNIT },
-                                false ->
-                                    match target == TARGET_LINUX_X64 {
-                                        true -> U64Result { ok: true, value: SURFACE_LINUX_UNIT },
-                                        false ->
-                                            match target == TARGET_LINUX_ARM64 {
-                                                true -> U64Result { ok: true, value: SURFACE_LINUX_ARM64_UNIT },
-                                                false -> U64Result { ok: false, value: 0u64 }
-                                            }
-                                    }
-                            }
-                    }
-            }
-    }
-}
-
-public machine call_overhead_checked(
-    target: u64
-) -> U64Result {
-    match target == TARGET_MACOS_ARM64 || target == TARGET_WINDOWS_ARM64 || target == TARGET_LINUX_ARM64 {
+    match target == |tp|::PROFILE_MACOS_ARM64 || target == |tp|::PROFILE_WINDOWS_ARM64 || target == |tp|::PROFILE_LINUX_ARM64 {
         true -> U64Result { ok: true, value: 0u64 },
         false ->
-            match target == TARGET_WINDOWS_X64 {
+            match target == |tp|::PROFILE_WINDOWS_X64 {
                 true -> U64Result { ok: true, value: 40u64 },
                 false ->
-                    match target == TARGET_MACOS_X64 || target == TARGET_LINUX_X64 {
+                    match target == |tp|::PROFILE_MACOS_X64 || target == |tp|::PROFILE_LINUX_X64 {
                         true -> U64Result { ok: true, value: 8u64 },
                         false -> U64Result { ok: false, value: 0u64 }
                     }
@@ -238,24 +192,11 @@ public machine call_overhead_checked(
     }
 }
 
-public machine call_overhead(
-    target: u64
-) -> u64 {
-    match target == TARGET_MACOS_ARM64 || target == TARGET_WINDOWS_ARM64 || target == TARGET_LINUX_ARM64 {
-        true -> 0u64,
-        false ->
-            match target == TARGET_WINDOWS_X64 {
-                true -> 40u64,
-                false -> 8u64
-            }
-    }
-}
-
 public machine compute_owned_stack_bytes(
     ceiling_bytes: u64,
-    target: u64
+    target: u8
 ) -> U64Result {
-    let overhead_res: U64Result = call_overhead_checked(target);
+    let overhead_res: U64Result = call_overhead(target);
     match overhead_res.ok {
         false -> U64Result { ok: false, value: 0u64 },
         true -> {
@@ -503,14 +444,14 @@ machine pe_check_coff(
 
 public machine pe_entry_points_to(
     bytes: @[u8],
-    target: u64,
+    target: u8,
     shim_offset: u64,
     expected_shim: @[u8]
 ) -> bool8 {
-    let machine_res: U16Result = match target == TARGET_WINDOWS_X64 {
+    let machine_res: U16Result = match target == |tp|::PROFILE_WINDOWS_X64 {
         true -> U16Result { ok: true, value: 0x8664u16 },
         false ->
-            match target == TARGET_WINDOWS_ARM64 {
+            match target == |tp|::PROFILE_WINDOWS_ARM64 {
                 true -> U16Result { ok: true, value: 0xaa64u16 },
                 false -> U16Result { ok: false, value: 0u16 }
             }
@@ -889,12 +830,13 @@ machine macho_scan_commands_loop(
 public machine macho_main_points_to(
     bytes: @[u8],
     shim_offset: u64,
-    target: u64
+    target: u8,
+    expected_shim: @[u8]
 ) -> bool8 {
-    let cpu_res: U32Result = match target == TARGET_MACOS_ARM64 {
+    let cpu_res: U32Result = match target == |tp|::PROFILE_MACOS_ARM64 {
         true -> U32Result { ok: true, value: 0x0100000cu32 },
         false ->
-            match target == TARGET_MACOS_X64 {
+            match target == |tp|::PROFILE_MACOS_X64 {
                 true -> U32Result { ok: true, value: 0x01000007u32 },
                 false -> U32Result { ok: false, value: 0u32 }
             }
@@ -928,7 +870,7 @@ public machine macho_main_points_to(
                         false -> false,
                         true -> {
                             let expected_entry: U64Result = checked_add_u64(final_state.text, shim_offset);
-                            expected_entry.ok && final_state.entry == expected_entry.value
+                            expected_entry.ok && final_state.entry == expected_entry.value && bytes_equal_at(bytes, final_state.entry, expected_shim)
                         }
                     }
                 }
@@ -995,11 +937,11 @@ machine read_rip_relative_pointer(
 }
 
 machine validate_x86_64_tail(
-    target: u64,
+    target: u8,
     bytes: @[u8],
     cursor: u64
 ) -> bool8 {
-    let c6: U64Result = match target == TARGET_LINUX_X64 {
+    let c6: U64Result = match target == |tp|::PROFILE_LINUX_X64 {
         true -> {
             let linux_tail: [u8; 11] = [
                 0x31u8,
@@ -1017,7 +959,7 @@ machine validate_x86_64_tail(
             read_exact_cursor(bytes, cursor, @linux_tail[..])
         },
         false ->
-            match target == TARGET_MACOS_X64 || target == TARGET_WINDOWS_X64 {
+            match target == |tp|::PROFILE_MACOS_X64 || target == |tp|::PROFILE_WINDOWS_X64 {
                 true -> {
                     let ret_tail: [u8; 3] = [0x31u8, 0xc0u8, 0xc3u8];
                     read_exact_cursor(bytes, cursor, @ret_tail[..])
@@ -1029,7 +971,7 @@ machine validate_x86_64_tail(
 }
 
 public machine validate_x86_64_owned_entry_bytes(
-    target: u64,
+    target: u8,
     bytes: @[u8],
     address: u64,
     entry: u64,
@@ -1055,13 +997,13 @@ public machine validate_x86_64_owned_entry_bytes(
                             match c2.ok {
                                 false -> false,
                                 true -> {
-                                    let c3: U64Result = match target == TARGET_WINDOWS_X64 {
+                                    let c3: U64Result = match target == |tp|::PROFILE_WINDOWS_X64 {
                                         true -> {
                                             let shadow: [u8; 4] = [0x48u8, 0x83u8, 0xecu8, 0x20u8];
                                             read_exact_cursor(bytes, c2.value, @shadow[..])
                                         },
                                         false ->
-                                            match target == TARGET_MACOS_X64 || target == TARGET_LINUX_X64 {
+                                            match target == |tp|::PROFILE_MACOS_X64 || target == |tp|::PROFILE_LINUX_X64 {
                                                 true -> c2,
                                                 false -> U64Result { ok: false, value: 0u64 }
                                             }
@@ -1100,136 +1042,107 @@ public machine validate_x86_64_owned_entry_bytes(
     }
 }
 
-public const REGION_ORIGIN_COMPILER_FUNCTION: u8 = 1u8;
+// Check the unit shim at the end of the final text. Receiver and argument
+// entries have separate instructions. A mapped Linux prefix must not be
+// accepted as a plain loader call.
+public data UnitStack [copy] {
+    case Loader;
+    case Owned(original_bss: u64, output_bss: u64, bss_address: u64, partitions: |storage|::HostedEntryPartitions);
+}
 
-machine regions_sorted_by_offset_soa_loop(
-    offsets: @[u64],
-    idx: u64
-) -> bool8
-    requires idx <= offsets.length
-    terminates by offsets.length - idx {
-    match idx >= offsets.length {
-        true -> true,
-        false -> {
-            let next_idx: u64 = idx + 1u64;
-            match next_idx >= offsets.length {
-                true -> true,
-                false ->
-                    match offsets[next_idx] < offsets[idx] {
-                        true -> false,
-                        false -> regions_sorted_by_offset_soa_loop(offsets, next_idx)
-                    }
-            }
-        }
+public data UnitEntry [copy] {
+    profile: u8;
+    machine_id: u64;
+    symbol_id: u64;
+    body_offset: u64;
+    text_address: u64;
+    artifact_text_bytes: u64;
+    stack: UnitStack;
+}
+
+machine image_points_to(
+    input: UnitEntry,
+    image: @[u8],
+    shim: @[u8]
+) -> bool8 {
+    let profile: u8 = input.profile;
+    let offset: u64 = input.artifact_text_bytes;
+    transition {
+        profile == |tp|::PROFILE_LINUX_X64 -> elf_entry_points_to(image, 62u16, input.text_address, offset, shim),
+        profile == |tp|::PROFILE_LINUX_ARM64 -> elf_entry_points_to(image, 183u16, input.text_address, offset, shim),
+        profile == |tp|::PROFILE_WINDOWS_ARM64 || profile == |tp|::PROFILE_WINDOWS_X64 -> pe_entry_points_to(image, profile, offset, shim),
+        _ -> macho_main_points_to(image, offset, profile, shim)
     }
 }
 
-public machine regions_sorted_by_offset_soa(
-    offsets: @[u64]
+machine direct_loader(
+    profile: u8,
+    measured: |demand|::StackDemandResult
 ) -> bool8 {
-    regions_sorted_by_offset_soa_loop(offsets, 0u64)
+    let host: bool8 = |demand|::stack_demand_requires_host_stack(measured);
+    transition {
+        profile == |tp|::PROFILE_WINDOWS_X64 || profile == |tp|::PROFILE_WINDOWS_ARM64 -> host,
+        profile == |tp|::PROFILE_LINUX_X64 || profile == |tp|::PROFILE_LINUX_ARM64 -> {
+            let plan: |linux_stack|::LinuxStack = |linux_stack|::plan(
+                measured.known_stack_bytes,
+                call_overhead(profile).value,
+                host,
+                |tp|::POSIX_LOADER_STACK_LIMIT_BYTES,
+                |tp|::LOADER_STACK_HEADROOM_BYTES
+            );
+            plan.ok && plan.mapping_bytes == 0
+        },
+        _ -> profile == |tp|::PROFILE_MACOS_ARM64 || profile == |tp|::PROFILE_MACOS_X64
+    }
 }
 
-machine bs_region_offset_lower_bound_soa(
-    offsets: @[u64],
-    target_offset: u64,
-    lo: u64,
-    span: u64
-) -> u64
-    requires lo <= offsets.length && span <= offsets.length - lo
-    ensures result <= offsets.length
-    terminates by span {
-    let half: u64 = span >> 1u64;
-    match half < span && half < offsets.length - lo {
-        false -> lo,
-        true -> {
-            let mid: u64 = lo + half;
-            let rem: u64 = span - half;
-            match mid < offsets.length && rem >= 1u64 {
-                false -> lo,
+public machine validate_unit_shim(
+    input: UnitEntry,
+    measured: |demand|::StackDemandResult,
+    regions: @[ExecutableRegion],
+    extents: @[|recipe|::PrivateRamExtent],
+    text: @[u8],
+    image: @[u8]
+) -> bool8 {
+    let offset: u64 = input.artifact_text_bytes;
+    let profile: u8 = input.profile;
+    transition {
+        measured.status != |demand|::ERR_OK || measured.target_id != (profile as u32) || |demand|::entry_machine(measured.root) != input.machine_id || input.body_offset >= offset || offset >= text.length ->
+            false,
+        _ -> {
+            let shim: @[u8] = @text[offset..];
+            match unique_region(regions, input.symbol_id, offset, shim.length) && image_points_to(input, image, shim) {
+                false -> false,
                 true ->
-                    match offsets[mid] < target_offset {
-                        true -> {
-                            let right_lo: u64 = mid + 1u64;
-                            let right_span: u64 = rem - 1u64;
-                            match right_lo <= offsets.length && right_span <= offsets.length - right_lo {
-                                true -> bs_region_offset_lower_bound_soa(offsets, target_offset, right_lo, right_span),
-                                false -> lo
-                            }
-                        },
-                        false -> bs_region_offset_lower_bound_soa(offsets, target_offset, lo, half)
+                    match input.stack {
+                        UnitStack::Loader -> direct_loader(profile, measured) && |hp|::matches_hosted_loader_entry(profile, offset, input.body_offset, shim),
+                        UnitStack::Owned { original_bss, output_bss, bss_address, partitions } -> {
+                            let size: U64Result = compute_owned_stack_bytes(measured.known_stack_bytes, profile);
+                            let address: U64Result = checked_add_u64(input.text_address, offset);
+                            let body: U64Result = checked_add_u64(input.text_address, input.body_offset);
+                            mutable unused: [|storage|::PrivateRamPlacement; 0] = [];
+                            let placed: |storage|::PlaceResult = |storage|::place_hosted_entry_partitions(
+                                size.value,
+                                original_bss,
+                                extents,
+                                |storage|::Placement::Measure,
+                                @mutable unused[..]
+                            );
+                            let actual: |storage|::HostedEntryPartitions = placed.partitions;
+                            profile == |tp|::PROFILE_WINDOWS_X64 && size.ok && address.ok && body.ok && placed.status == |storage|::STATUS_OK
+                                && actual.saved_continuation_offset == partitions.saved_continuation_offset && actual.stack_offset == partitions.stack_offset
+                                && actual.stack_byte_count == partitions.stack_byte_count && actual.allocation_offset == partitions.allocation_offset
+                                && actual.end_offset == partitions.end_offset && |storage|::validate_hosted_entry_partitions(
+                                |demand|::stack_demand_has_finite_ceiling(measured),
+                                measured.known_stack_bytes,
+                                partitions,
+                                original_bss,
+                                output_bss,
+                                bss_address
+                            ) == |storage|::STATUS_OK && validate_x86_64_owned_entry_bytes(profile, shim, address.value, body.value, bss_address, partitions)
+                        }
                     }
             }
-        }
-    }
-}
-
-machine count_matching_regions_sorted_soa_loop(
-    origins: @[u8],
-    offsets: @[u64],
-    byte_counts: @[u64],
-    symbol_hashes: @[u64],
-    idx: u64,
-    target_offset: u64,
-    target_byte_count: u64,
-    target_symbol_hash: u64,
-    found_count: u64
-) -> u64
-    requires origins.length == offsets.length && offsets.length == byte_counts.length && offsets.length == symbol_hashes.length
-    requires idx <= offsets.length && found_count <= 2u64
-    terminates by offsets.length - idx {
-    match idx >= offsets.length || found_count >= 2u64 {
-        true -> found_count,
-        false ->
-            match offsets[idx] != target_offset {
-                true -> found_count,
-                false -> {
-                    let is_match: bool8 = origins[idx] == REGION_ORIGIN_COMPILER_FUNCTION && byte_counts[idx] == target_byte_count && symbol_hashes[idx] == target_symbol_hash;
-                    let next_count: u64 = match is_match {
-                        true -> found_count + 1u64,
-                        false -> found_count
-                    };
-                    count_matching_regions_sorted_soa_loop(
-                        origins,
-                        offsets,
-                        byte_counts,
-                        symbol_hashes,
-                        idx + 1u64,
-                        target_offset,
-                        target_byte_count,
-                        target_symbol_hash,
-                        next_count
-                    )
-                }
-            }
-    }
-}
-
-public machine has_unique_compiler_region_soa(
-    origins: @[u8],
-    offsets: @[u64],
-    byte_counts: @[u64],
-    symbol_hashes: @[u64],
-    target_offset: u64,
-    target_byte_count: u64,
-    target_symbol_hash: u64
-) -> bool8 {
-    let cols_ok: bool8 = origins.length == offsets.length && offsets.length == byte_counts.length && offsets.length == symbol_hashes.length;
-    match !cols_ok || !regions_sorted_by_offset_soa(offsets) {
-        true -> false,
-        false -> {
-            let start: u64 = bs_region_offset_lower_bound_soa(offsets, target_offset, 0u64, offsets.length);
-            count_matching_regions_sorted_soa_loop(
-                origins,
-                offsets,
-                byte_counts,
-                symbol_hashes,
-                start,
-                target_offset,
-                target_byte_count,
-                target_symbol_hash,
-                0u64
-            ) == 1u64
         }
     }
 }

@@ -325,7 +325,6 @@
 6 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/post_alloc_opt/aarch64/ldpstp.omg
 1 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/post_alloc_opt/spill_reload.omg
 4 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-elf/dynamic/tables.omg
-2 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/entries/hosted_unit_stacks/hosted_unit_stacks.omg
 3 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/function_fragments/layout_selections/layout_selections.omg
 8 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/image/validation/attribution_and_receipts.omg
 1 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/object_artifact/runtime_scalar_custody/runtime_scalar_custody.omg

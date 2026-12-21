@@ -734,7 +734,7 @@
 1 source/subsystems/compiler/source-to-psi/driver/source_batch/semantics/natural_ranking.omg
 2 source/subsystems/compiler/source-to-psi/driver/source_batch/semantics/trait_arguments.omg
 1 source/subsystems/compiler/source-to-psi/driver/source_batch/stream_source_batch.omg
-14 source/subsystems/compiler/source-to-psi/driver/source_batch/type_source_batch.omg
+13 source/subsystems/compiler/source-to-psi/driver/source_batch/type_source_batch.omg
 2 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/cursor.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/simd_scan.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/assembly/assembly_contracts.omg
