@@ -373,17 +373,23 @@ machine find_exact_candidates_in_chunk(
     requires i <= end && end <= cands.length && s_start <= s_end && s_end <= sel.length && acc.count <= i
     terminates by end - i {
     transition i < end {
-        true ->
-            match selected_range_matches_cand(sel, s_start, s_end, cands[i]) {
-                true -> {
-                    let first: u64 = match acc.count == 0 {
-                        true -> i,
-                        _ -> acc.first_idx
-                    };
-                    find_exact_candidates_in_chunk(cands, i + 1, end, sel, s_start, s_end, ExactMatchAcc { count: acc.count + 1, first_idx: first })
-                },
-                _ -> find_exact_candidates_in_chunk(cands, i + 1, end, sel, s_start, s_end, acc)
-            },
+        true -> {
+            let cand: CandidateRow = cands[i];
+            match cand.provider_declaration == 0 || cand.provider_identity == 0 || cand.candidate_identity == 0 {
+                true -> find_exact_candidates_in_chunk(cands, i + 1, end, sel, s_start, s_end, acc),
+                _ ->
+                    match selected_range_matches_cand(sel, s_start, s_end, cand) {
+                        true -> {
+                            let first: u64 = match acc.count == 0 {
+                                true -> i,
+                                _ -> acc.first_idx
+                            };
+                            find_exact_candidates_in_chunk(cands, i + 1, end, sel, s_start, s_end, ExactMatchAcc { count: acc.count + 1, first_idx: first })
+                        },
+                        _ -> find_exact_candidates_in_chunk(cands, i + 1, end, sel, s_start, s_end, acc)
+                    }
+            }
+        },
         _ -> acc
     }
 }
@@ -403,7 +409,7 @@ machine select_chunks_loop(
             let bid: u64 = cands[i].boundary_id;
             let c_end: u64 = chunk_end_boundary(cands, i + 1, cands_n, bid);
             let req: u64 = cands[i].requirement_id;
-            match req == 0 || c_end > cands.length || !chunk_req_uniform(cands, i, c_end, req) {
+            match bid == 0 || req == 0 || c_end > cands.length || !chunk_req_uniform(cands, i, c_end, req) {
                 true -> PI_ERR_INVALID_CATALOG,
                 _ -> {
                     let s_start: u64 = pp_sel_lt(sel, 0, sel_n, req);
@@ -438,7 +444,7 @@ machine select_chunks_loop(
                                                 },
                                                 _ -> {
                                                     let winner: CandidateRow = cands[found.first_idx];
-                                                    match winner.provider_declaration == 0 {
+                                                    match winner.provider_declaration == 0 || winner.provider_identity == 0 || winner.candidate_identity == 0 {
                                                         true -> PI_ERR_INVALID_CATALOG,
                                                         _ ->
                                                             match out.selection_count >= MAX_CANDIDATES {
@@ -452,10 +458,7 @@ machine select_chunks_loop(
                                                                         provider_declaration: winner.provider_declaration
                                                                     };
                                                                     out.selection_count = cnt + 1;
-                                                                    match c_end > i && c_end <= cands_n && cands_n - c_end < cands_n - i {
-                                                                        true -> select_chunks_loop(cands, c_end, cands_n, sel, sel_n, out),
-                                                                        _ -> PI_ERR_INVALID_CATALOG
-                                                                    }
+                                                                    select_chunks_loop(cands, c_end, cands_n, sel, sel_n, out)
                                                                 }
                                                             }
                                                     }
@@ -604,7 +607,7 @@ machine settle_nb_rows_loop(
             match !row.contract_ok {
                 true -> NB_ERR_CONTRACT_REFUSED,
                 _ ->
-                    match !row.has_identity {
+                    match row.boundary_id == 0 || !row.has_identity {
                         true -> NB_ERR_NO_IDENTITY,
                         _ ->
                             match row.competes_with_provider || row.competes_with_builtin {
@@ -1294,7 +1297,7 @@ machine select_chunks_unbounded_loop(
             let bid: u64 = cands[i].boundary_id;
             let c_end: u64 = chunk_end_boundary(cands, i + 1, cands_n, bid);
             let req: u64 = cands[i].requirement_id;
-            match req == 0 || c_end > cands.length || !chunk_req_uniform(cands, i, c_end, req) {
+            match bid == 0 || req == 0 || c_end > cands.length || !chunk_req_uniform(cands, i, c_end, req) {
                 true -> PI_ERR_INVALID_CATALOG,
                 _ -> {
                     let s_start: u64 = pp_sel_lt(sel, 0, sel_n, req);
@@ -1329,7 +1332,7 @@ machine select_chunks_unbounded_loop(
                                                 },
                                                 _ -> {
                                                     let winner: CandidateRow = cands[found.first_idx];
-                                                    match winner.provider_declaration == 0 {
+                                                    match winner.provider_declaration == 0 || winner.provider_identity == 0 || winner.candidate_identity == 0 {
                                                         true -> PI_ERR_INVALID_CATALOG,
                                                         _ ->
                                                             match summary.selection_count >= out_selections.length {
@@ -1343,19 +1346,7 @@ machine select_chunks_unbounded_loop(
                                                                         provider_declaration: winner.provider_declaration
                                                                     };
                                                                     summary.selection_count = cnt + 1;
-                                                                    match c_end > i && c_end <= cands_n && cands_n - c_end < cands_n - i {
-                                                                        true ->
-                                                                            select_chunks_unbounded_loop(
-                                                                                cands,
-                                                                                c_end,
-                                                                                cands_n,
-                                                                                sel,
-                                                                                sel_n,
-                                                                                out_selections,
-                                                                                summary
-                                                                            ),
-                                                                        _ -> PI_ERR_INVALID_CATALOG
-                                                                    }
+                                                                    select_chunks_unbounded_loop(cands, c_end, cands_n, sel, sel_n, out_selections, summary)
                                                                 }
                                                             }
                                                     }
@@ -1510,7 +1501,7 @@ machine settle_nb_rows_unbounded_loop(
             match !row.contract_ok {
                 true -> NB_ERR_CONTRACT_REFUSED,
                 _ ->
-                    match !row.has_identity {
+                    match row.boundary_id == 0 || !row.has_identity {
                         true -> NB_ERR_NO_IDENTITY,
                         _ ->
                             match row.competes_with_provider || row.competes_with_builtin {

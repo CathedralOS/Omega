@@ -525,29 +525,33 @@ machine rejoin_supplied_loop(
                             match exact[idx].plan_report_fingerprint != sup.provider_plan_report_identity {
                                 true -> SEB_ERR_SUPPLIED_REPORT_MISMATCH,
                                 _ ->
-                                    match $out_count >= out_settlements.length {
-                                        true -> SEB_ERR_CAPACITY,
-                                        _ -> {
-                                            seen[idx] = true;
-                                            let rem: u64 = $remaining;
-                                            match rem > 0 {
-                                                true -> {
-                                                    $remaining = rem - 1;
-                                                },
-                                                _ -> {}
-                                            };
-                                            let s_n: u64 = $out_count;
-                                            out_settlements[s_n] = PreparedSettlement {
-                                                requirement_id: sup.requirement_id,
-                                                plan_report_fingerprint: exact[idx].plan_report_fingerprint,
-                                                realization_kind: REAL_FOREIGN,
-                                                same_stack_bytes: sup.same_stack_bytes,
-                                                same_stack_alignment: SAME_STACK_ALIGNMENT,
-                                                execution_identity: nonzero_u64(sup.requirement_id ^ sup.provider_plan_report_identity)
-                                            };
-                                            $out_count = s_n + 1;
-                                            rejoin_supplied_loop(supplied, i + 1, sup_n, exact, exact_n, seen, remaining, out_settlements, out_count)
-                                        }
+                                    match sup.same_stack_bytes == 0 {
+                                        true -> SEB_ERR_SAME_STACK_REFUSED,
+                                        _ ->
+                                            match $out_count >= out_settlements.length {
+                                                true -> SEB_ERR_CAPACITY,
+                                                _ -> {
+                                                    seen[idx] = true;
+                                                    let rem: u64 = $remaining;
+                                                    match rem > 0 {
+                                                        true -> {
+                                                            $remaining = rem - 1;
+                                                        },
+                                                        _ -> {}
+                                                    };
+                                                    let s_n: u64 = $out_count;
+                                                    out_settlements[s_n] = PreparedSettlement {
+                                                        requirement_id: sup.requirement_id,
+                                                        plan_report_fingerprint: exact[idx].plan_report_fingerprint,
+                                                        realization_kind: REAL_FOREIGN,
+                                                        same_stack_bytes: sup.same_stack_bytes,
+                                                        same_stack_alignment: SAME_STACK_ALIGNMENT,
+                                                        execution_identity: nonzero_u64(sup.requirement_id ^ sup.provider_plan_report_identity)
+                                                    };
+                                                    $out_count = s_n + 1;
+                                                    rejoin_supplied_loop(supplied, i + 1, sup_n, exact, exact_n, seen, remaining, out_settlements, out_count)
+                                                }
+                                            }
                                     }
                             }
                     }
@@ -836,35 +840,39 @@ machine rejoin_supplied_inline_loop(
                             match exact[idx].plan_report_fingerprint != sup.provider_plan_report_identity {
                                 true -> SEB_ERR_SUPPLIED_REPORT_MISMATCH,
                                 _ ->
-                                    match $out_count >= out_settlements.length {
-                                        true -> SEB_ERR_CAPACITY,
-                                        _ -> {
-                                            let next_rem: u64 = match remaining > 0 {
-                                                true -> remaining - 1,
-                                                _ -> 0
-                                            };
-                                            let s_n: u64 = $out_count;
-                                            out_settlements[s_n] = PreparedSettlement {
-                                                requirement_id: sup.requirement_id,
-                                                plan_report_fingerprint: exact[idx].plan_report_fingerprint,
-                                                realization_kind: REAL_FOREIGN,
-                                                same_stack_bytes: sup.same_stack_bytes,
-                                                same_stack_alignment: SAME_STACK_ALIGNMENT,
-                                                execution_identity: nonzero_u64(sup.requirement_id ^ sup.provider_plan_report_identity)
-                                            };
-                                            $out_count = s_n + 1;
-                                            rejoin_supplied_inline_loop(
-                                                supplied,
-                                                i + 1,
-                                                sup_n,
-                                                exact,
-                                                exact_n,
-                                                seen_mask | bit,
-                                                next_rem,
-                                                out_settlements,
-                                                out_count
-                                            )
-                                        }
+                                    match sup.same_stack_bytes == 0 {
+                                        true -> SEB_ERR_SAME_STACK_REFUSED,
+                                        _ ->
+                                            match $out_count >= out_settlements.length {
+                                                true -> SEB_ERR_CAPACITY,
+                                                _ -> {
+                                                    let next_rem: u64 = match remaining > 0 {
+                                                        true -> remaining - 1,
+                                                        _ -> 0
+                                                    };
+                                                    let s_n: u64 = $out_count;
+                                                    out_settlements[s_n] = PreparedSettlement {
+                                                        requirement_id: sup.requirement_id,
+                                                        plan_report_fingerprint: exact[idx].plan_report_fingerprint,
+                                                        realization_kind: REAL_FOREIGN,
+                                                        same_stack_bytes: sup.same_stack_bytes,
+                                                        same_stack_alignment: SAME_STACK_ALIGNMENT,
+                                                        execution_identity: nonzero_u64(sup.requirement_id ^ sup.provider_plan_report_identity)
+                                                    };
+                                                    $out_count = s_n + 1;
+                                                    rejoin_supplied_inline_loop(
+                                                        supplied,
+                                                        i + 1,
+                                                        sup_n,
+                                                        exact,
+                                                        exact_n,
+                                                        seen_mask | bit,
+                                                        next_rem,
+                                                        out_settlements,
+                                                        out_count
+                                                    )
+                                                }
+                                            }
                                     }
                             }
                     }

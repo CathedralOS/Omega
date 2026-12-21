@@ -240,6 +240,31 @@ public machine test_provider_installation()
     empty_over_sel.artifact_psi = 1;
     empty_over_sel.selected_count = 17;
     require_true(|pib|::select_provider_candidates(@empty_over_sel).status == |pib|::PI_ERR_CAPACITY);
+
+    // 5. Zero boundary_id fails closed as invalid catalog, and candidates with
+    //    zero declaration/provider/candidate identities are skipped (mirroring provider_installation.rs).
+    mutable zero_bid: |pib|::InstallInput = make_valid_install_input();
+    zero_bid.candidates[1].boundary_id = 0;
+    require_true(|pib|::select_provider_candidates(@zero_bid).status == |pib|::PI_ERR_INVALID_CATALOG);
+
+    mutable zero_cand_id: |pib|::InstallInput = make_valid_install_input();
+    zero_cand_id.candidates[2].provider_identity = 0;
+    zero_cand_id.selected[1].provider_identity = 0;
+    let r_zci: |pib|::InstallResult = |pib|::select_provider_candidates(@zero_cand_id);
+    require_true(r_zci.status == |pib|::PI_ERR_SELECTED_MISMATCH && r_zci.error_boundary == 10);
+
+    // An unresolved candidate (0 identity) alongside a valid selected candidate is skipped cleanly.
+    mutable skip_zero_cand: |pib|::InstallInput = make_valid_install_input();
+    skip_zero_cand.candidates[1].candidate_identity = 0;
+    skip_zero_cand.selected[2] = |pib|::SelectedAdapterRow {
+        requirement_id: 100,
+        provider_declaration: 11,
+        provider_identity: 12,
+        machine_identity: 0
+    };
+    skip_zero_cand.selected_count = 3;
+    let r_sz: |pib|::InstallResult = |pib|::select_provider_candidates(@skip_zero_cand);
+    require_true(r_sz.status == |pib|::PI_OK && r_sz.selection_count == 2 && r_sz.selections[0].candidate_machine == 18);
 }
 
 public machine test_native_binding_settlements()
@@ -316,6 +341,11 @@ public machine test_native_binding_settlements()
     mutable empty_over_call: |pib|::NativeBindingInput;
     empty_over_call.calling_count = 17;
     require_true(|pib|::settle_native_bindings(@empty_over_call).status == |pib|::NB_ERR_CAPACITY);
+
+    // 7. Zero boundary_id fails closed with NB_ERR_NO_IDENTITY.
+    mutable zero_nb_bid: |pib|::NativeBindingInput = make_valid_nb_input();
+    zero_nb_bid.rows[0].boundary_id = 0;
+    require_true(|pib|::settle_native_bindings(@zero_nb_bid).status == |pib|::NB_ERR_NO_IDENTITY);
 }
 
 machine fill_unbounded_install_sorted(
@@ -539,6 +569,20 @@ public machine test_provider_installation_unbounded()
         @mutable out_sorted[..]
     );
     require_true(r_ambig.status == |pib|::PI_ERR_AMBIGUOUS_SELECTED && r_ambig.error_boundary == 300 && r_ambig.selection_count == 0);
+
+    // Zero boundary_id fails closed on unbounded path too.
+    mutable zero_bid_cands: [|pib|::CandidateRow; 96] = sorted_cands;
+    zero_bid_cands[0].boundary_id = 0;
+    let r_zbid_u: |pib|::UnboundedInstallSummary = |pib|::select_provider_candidates_unbounded(
+        900,
+        900,
+        @zero_bid_cands[..],
+        @sorted_sel[..],
+        @mutable empty_cands_scratch[..],
+        @mutable empty_sel_scratch[..],
+        @mutable out_sorted[..]
+    );
+    require_true(r_zbid_u.status == |pib|::PI_ERR_INVALID_CATALOG && r_zbid_u.selection_count == 0);
 }
 
 machine fill_ambig_sel_copy(
@@ -756,4 +800,18 @@ public machine test_native_binding_settlements_unbounded()
         @mutable small_out[..]
     );
     require_true(r_cap_out.status == |pib|::NB_ERR_CAPACITY && r_cap_out.settled_count == 0);
+
+    // Zero boundary_id fails closed on unbounded native binding path.
+    mutable zero_bid_rows: [|pib|::RetainedNativeBindingRow; 64] = sorted_rows;
+    zero_bid_rows[0].boundary_id = 0;
+    let r_zbid_nb: |pib|::UnboundedNativeBindingSummary = |pib|::settle_native_bindings_unbounded(
+        7,
+        true,
+        @zero_bid_rows[..],
+        @sorted_calling[..],
+        @mutable empty_bids[..],
+        @mutable empty_calling_scratch[..],
+        @mutable out_perm[..]
+    );
+    require_true(r_zbid_nb.status == |pib|::NB_ERR_NO_IDENTITY && r_zbid_nb.settled_count == 0);
 }
