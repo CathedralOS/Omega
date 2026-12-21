@@ -533,6 +533,26 @@ machine comparison(
                         false -> comparison(program, facts, verdict, inner.value, yes, no)
                     }
                 },
+                // A branch on an immutable Boolean is the comparison
+                // with true. Negation and literal comparisons above have
+                // already selected which successor carries that truth.
+                op == |ir|::OP_LOAD_LOCAL && condition <= 4294967295 ->
+                    Branch {
+                        positive: yes,
+                        negative: no,
+                        op: |ir|::OP_EQ,
+                        left_value: condition as u32,
+                        left: Operand {
+                            local: stable_local(program, condition as u32),
+                            range: |checks|::Interval { known: true, minimum: 0i128, maximum: 1i128 },
+                            ..
+                        },
+                        right: Operand {
+                            range: |checks|::Interval { known: true, minimum: 1i128, maximum: 1i128 },
+                            ..
+                        },
+                        ..
+                    },
                 op == |ir|::OP_LOG_AND -> Branch {
                         positive: yes,
                         negative: no,
