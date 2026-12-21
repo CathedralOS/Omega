@@ -1,0 +1,99 @@
+// Compare the operands of an exact subtraction without changing the
+// checker's facts. The range proof consumes the remaining possible orders.
+use entry_guards.omg as guards;
+use proofs/bounds/branch_bounds.omg as bounds;
+use proofs/bounds/projection_bounds.omg as projection;
+use {lowered_program_names}/lowered_types.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use check_workspace.omg;
+use scalar_facts.omg;
+
+machine order(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    machine_idx: u32,
+    block_idx: u32,
+    inst: |ir|::LoweredInst,
+    is_signed: bool8,
+    left: |bounds|::Operand,
+    right: |bounds|::Operand,
+    branches: @[|bounds|::Branch],
+    dominators: @|check_workspace|::Dominators,
+    history: @|projection|::History
+) -> |bounds|::Order {
+    let edge: |bounds|::Order = match inst.arg_a == inst.arg_b {
+        true -> |bounds|::Order { equal: true, .. },
+        false -> |bounds|::relative(branches, @dominators.positive, @dominators.negative, left, right)
+    };
+    transition {
+        inst.arg_a == inst.arg_b || is_signed -> edge,
+        _ -> {
+            let rhs: u32 = |bounds|::unique_immutable_init(program, inst.arg_b);
+            transition {
+                subtracts_remainder(program, inst, left, rhs) -> |bounds|::Order { greater: true, .. },
+                |guards|::proves_arithmetic_relation(block_idx, program, history, machine_idx, inst, program.guard_count) ->
+                    |bounds|::Order { equal: true, greater: true, .. },
+                left.delta != 0i128 || right.delta != 0i128 -> edge,
+                _ -> {
+                    let lhs: u32 = |bounds|::unique_immutable_init(program, inst.arg_a);
+                    let a: Subject = subject(program, facts, lhs, left.local);
+                    let b: Subject = subject(program, facts, rhs, right.local);
+                    transition a.length && |projection|::guarded_field_length(
+                            program,
+                            facts,
+                            history,
+                            rhs,
+                            a.local,
+                            |projection|::LengthUse::Subtraction,
+                            branches,
+                            @dominators.positive,
+                            @dominators.negative
+                        ) {
+                        true -> |bounds|::Order { equal: true, greater: true, .. },
+                        false -> |scalar_facts|::difference_order(program, facts, machine_idx, inst.type_id, a.local, a.length, b.local, b.length, edge)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// For unsigned operands the remainder is strictly below its divisor.
+machine subtracts_remainder(
+    program: @|ir|::LoweredProgram,
+    inst: |ir|::LoweredInst,
+    left: |bounds|::Operand,
+    rhs: u32
+) -> bool8 {
+    transition rhs > 0u32 && (rhs as u64) <= program.insts.length {
+        false -> false,
+        true -> {
+            let row: |ir|::LoweredInst = program.insts[(rhs - 1u32) as u64];
+            let divisor: u32 = |bounds|::stable_local(program, row.arg_b);
+            row.op == |ir|::OP_MOD && row.type_id == inst.type_id && (row.arg_b == inst.arg_a || (divisor != |ir|::LOCAL_NONE && left.delta == 0i128
+                && divisor == left.local))
+        }
+    }
+}
+
+// Parameter comparisons distinguish a scalar from a collection's length.
+data Subject [copy] {
+    local: u32;
+    length: bool8;
+}
+
+machine subject(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    value: u32,
+    local: u32
+) -> Subject {
+    let id: u64 = value as u64;
+    transition id > 0u64 && id <= program.insts.length && program.insts[id - 1u64].op == |ir|::OP_COLLECTION_LENGTH {
+        true -> Subject {
+                local: |bounds|::stable_collection_local(program, facts, program.insts[id - 1u64].arg_a),
+                length: true
+            },
+        false -> Subject { local: local, length: false }
+    }
+}

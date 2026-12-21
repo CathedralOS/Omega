@@ -1,5 +1,6 @@
 use entry_guards.omg as guards;
 use proofs/bounds/branch_bounds.omg;
+use proofs/bounds/subtraction.omg;
 use result_fields.omg;
 use call_progress.omg;
 use deadlock_graph.omg;
@@ -594,61 +595,22 @@ machine check_instruction(
                             let right: |branch_bounds|::Operand = |branch_bounds|::operand(program, facts, verdict, inst.arg_b);
                             let a: |cverdict|::Interval = |scalar_facts|::interval(verdict, lhs_slot, left.range);
                             let b: |cverdict|::Interval = |scalar_facts|::interval(verdict, rhs_slot, right.range);
-                            let relation: |branch_bounds|::Order = match {
-                                op != |lpir|::OP_SUB -> |branch_bounds|::Order { less: true, equal: true, greater: true },
-                                inst.arg_a == inst.arg_b -> |branch_bounds|::Order { equal: true, .. },
-                                _ -> {
-                                    let dominators: |check_workspace|::Dominators = workspace.dominators[block_local_slot];
-                                    let edge: |branch_bounds|::Order = |branch_bounds|::relative(
-                                        @workspace.branches[..],
-                                        @dominators.positive,
-                                        @dominators.negative,
+                            let relation: |branch_bounds|::Order = match op == |lpir|::OP_SUB {
+                                false -> |branch_bounds|::Order { less: true, equal: true, greater: true },
+                                true ->
+                                    |subtraction|::order(
+                                        program,
+                                        facts,
+                                        machine_idx,
+                                        block_idx,
+                                        inst,
+                                        is_signed,
                                         left,
-                                        right
-                                    );
-                                    let rem_init: u32 = |branch_bounds|::unique_immutable_init(program, inst.arg_b);
-                                    let sub_of_mod: bool8 = match !is_signed && rem_init > 0u32 && (rem_init as u64) <= program.insts.length {
-                                        false -> false,
-                                        true -> {
-                                            let rem_row: |lpir|::LoweredInst = program.insts[(rem_init - 1u32) as u64];
-                                            let mod_div_local: u32 = |branch_bounds|::stable_local(program, rem_row.arg_b);
-                                            rem_row.op == |lpir|::OP_MOD && rem_row.type_id == inst.type_id && (rem_row.arg_b == inst.arg_a || (mod_div_local != |lpir|::LOCAL_NONE
-                                                && left.delta == 0i128 && mod_div_local == left.local))
-                                        }
-                                    };
-                                    match {
-                                        is_signed -> edge,
-                                        sub_of_mod -> |branch_bounds|::Order { greater: true, .. },
-                                        |guards|::proves_arithmetic_relation(block_idx, program, @workspace.history, machine_idx, inst, program.guard_count) ->
-                                            |branch_bounds|::Order { equal: true, greater: true, .. },
-                                        left.delta == 0i128 && right.delta == 0i128 -> {
-                                            let a_unwrapped: u64 = |branch_bounds|::unique_immutable_init(program, inst.arg_a) as u64;
-                                            let b_unwrapped: u64 = |branch_bounds|::unique_immutable_init(program, inst.arg_b) as u64;
-                                            let left_is_len: bool8 = a_unwrapped > 0u64 && a_unwrapped <= program.insts.length && program.insts[a_unwrapped - 1u64].op == |lpir|::OP_COLLECTION_LENGTH;
-                                            let right_is_len: bool8 = b_unwrapped > 0u64 && b_unwrapped <= program.insts.length && program.insts[b_unwrapped - 1u64].op == |lpir|::OP_COLLECTION_LENGTH;
-                                            let diff_left: u32 = match left_is_len {
-                                                true -> |branch_bounds|::stable_collection_local(program, facts, program.insts[a_unwrapped - 1u64].arg_a),
-                                                false -> left.local
-                                            };
-                                            let diff_right: u32 = match right_is_len {
-                                                true -> |branch_bounds|::stable_collection_local(program, facts, program.insts[b_unwrapped - 1u64].arg_a),
-                                                false -> right.local
-                                            };
-                                            |scalar_facts|::difference_order(
-                                                program,
-                                                facts,
-                                                machine_idx,
-                                                inst.type_id,
-                                                diff_left,
-                                                left_is_len,
-                                                diff_right,
-                                                right_is_len,
-                                                edge
-                                            )
-                                        },
-                                        _ -> edge
-                                    }
-                                }
+                                        right,
+                                        @workspace.branches[..],
+                                        @workspace.dominators[block_local_slot],
+                                        @workspace.history
+                                    )
                             };
                             let independent: |cverdict|::Interval = |integer_bounds|::exact(op, a, b, relation, effective_width, is_signed);
                             let sum: bool8 = !independent.known && op == |lpir|::OP_ADD && !is_signed && carrier.known && |integer_bounds|::within(
