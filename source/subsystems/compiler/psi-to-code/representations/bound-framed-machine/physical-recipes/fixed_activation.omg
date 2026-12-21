@@ -61,7 +61,8 @@ public data SplitSwitchSite [copy] {
 }
 
 public data FixedTransferSummary [copy] {
-    arch: u8;
+    target: |tp|::NativeTarget;
+    storage: u8;
     worker_machine_id: u64;
     root_may_suspend: bool8;
     stack_top: u32;

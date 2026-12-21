@@ -1,4 +1,12 @@
+use {native_stack_demand}/model/physical_stack.omg as ps;
 use {backend_calling_conventions}/vocabulary.omg as cc;
+use {backend_target}/target_profile.omg as tp;
+use {backend_calling_conventions}/plans/call_plan_evaluation.omg as cp;
+use {backend_calling_conventions}/plans/plan_identity.omg as pi;
+use {physical_recipes}/fixed_activation.omg as physical;
+use {target_vocabulary}/calling/fixed_activation.omg as activation;
+use {native_stack_demand}/stack_demand.omg as demand;
+use {compiler_foundation}/language-core/machine/native_arch.omg as na;
 use suspension.omg;
 use fixed_activation.omg as fa;
 
@@ -154,212 +162,183 @@ public machine test_may_suspend_fixpoint_and_stub_overheads()
     // Stub overheads: x86_64 SysV (shadow=0, outgoing=16 -> align16(24)+8 = 40),
     // x86_64 Win64 (shadow=32, outgoing=8 -> align16(48)+8 = 56),
     // AArch64 (outgoing=8 -> align16(24) = 32), Wasm -> invalid.
-    let sysv: |fa|::CheckedU64 = |fa|::split_switch_stub_overhead(|fa|::ARCH_X86_64, 0u64, 16u64);
+    let sysv: |fa|::CheckedU64 = |fa|::split_switch_stub_overhead(|tp|::target_linux_x64(), 16);
     assert_true(sysv.ok);
     assert_eq_u64(sysv.value, 40u64);
 
-    let win64: |fa|::CheckedU64 = |fa|::split_switch_stub_overhead(|fa|::ARCH_X86_64, 32u64, 8u64);
+    let win64: |fa|::CheckedU64 = |fa|::split_switch_stub_overhead(|tp|::target_windows_x64(), 8);
     assert_true(win64.ok);
     assert_eq_u64(win64.value, 56u64);
 
-    let arm: |fa|::CheckedU64 = |fa|::split_switch_stub_overhead(|fa|::ARCH_AARCH64, 0u64, 8u64);
+    let arm: |fa|::CheckedU64 = |fa|::split_switch_stub_overhead(|tp|::target_linux_arm64(), 8);
     assert_true(arm.ok);
     assert_eq_u64(arm.value, 32u64);
 
-    let wasm: |fa|::CheckedU64 = |fa|::split_switch_stub_overhead(|fa|::ARCH_WASM32, 0u64, 0u64);
+    let wasm: |fa|::CheckedU64 = |fa|::split_switch_stub_overhead(|tp|::target_wasm32_wasi(), 0);
     assert_true(!wasm.ok);
+}
+
+machine body(
+    worker: u64,
+    ceiling: u64,
+    alignment: u32
+) -> |demand|::StackDemandResult {
+    |demand|::StackDemandResult {
+        entry: worker,
+        target_id: |tp|::PROFILE_LINUX_X64 as u32,
+        known_stack_bytes: ceiling,
+        stack_alignment: alignment,
+        ..
+    }
+}
+
+machine split_job(
+    worker: u64
+) -> |fa|::ActivationRequest {
+    let target: |tp|::NativeTarget = |tp|::target_linux_x64();
+    |fa|::ActivationRequest {
+        target: target,
+        worker: worker,
+        storage: |activation|::STORAGE_SPLIT,
+        call: |cp|::CallPlanSummary {
+            policy: |cc|::policy_native_for_target(target),
+            stack_alignment: 16,
+            ..
+        },
+        bridge_bytes: 8,
+        marshal_frame_bytes: 8,
+        full_body: body(worker, 240, 16),
+        retained_body: body(worker, 64, 16),
+        ..
+    }
 }
 
 public machine test_measure_split_activation_switches_and_storage_modes()
     satisfies FixedActivationTests::run
     crashes? Trap {
-    let empty_val: |cc|::OptValueShape = |cc|::OptValueShape { some: false, .. };
+    let params: [|pi|::PlacementRef; 0] = [];
     let demands: [|fa|::SplitCalleeDemandRow; 3] = [
         // Suspending caller 1 -> non-suspending callee 5 (recorded once, deduped on second row).
-        |fa|::SplitCalleeDemandRow {
-            caller: 1u64,
-            callee: 5u64,
-            outgoing_copy_bytes: 16u64,
-            callee_ceiling_bytes: 120u64,
-            callee_stack_alignment: 16u64
-        },
-        |fa|::SplitCalleeDemandRow {
-            caller: 1u64,
-            callee: 5u64,
-            outgoing_copy_bytes: 16u64,
-            callee_ceiling_bytes: 120u64,
-            callee_stack_alignment: 16u64
-        },
+        |fa|::SplitCalleeDemandRow { caller: 1, outgoing_copy_bytes: 16, body: body(5, 120, 16) },
+        |fa|::SplitCalleeDemandRow { caller: 1, outgoing_copy_bytes: 16, body: body(5, 120, 16) },
         // Suspending caller 1 -> suspending callee 2 (skipped as non-switch).
-        |fa|::SplitCalleeDemandRow {
-            caller: 1u64,
-            callee: 2u64,
-            outgoing_copy_bytes: 0u64,
-            callee_ceiling_bytes: 200u64,
-            callee_stack_alignment: 16u64
-        }
+        |fa|::SplitCalleeDemandRow { caller: 1, outgoing_copy_bytes: 0, body: body(2, 200, 16) }
     ];
-    mutable sites: [|fa|::SplitSwitchSiteRow; 4] = [
-        |fa|::empty_switch_site(),
-        |fa|::empty_switch_site(),
-        |fa|::empty_switch_site(),
-        |fa|::empty_switch_site()
-    ];
+    mutable sites: [|physical|::SplitSwitchSite; 4];
+    mutable index: [|fa|::SwitchIndex; 101];
     mutable may_suspend: [bool8; 101];
     may_suspend[1] = true;
     may_suspend[2] = true;
 
     // Split with suspending root 1: retained_stack = 64 + 32 = 96, exec = align16(120 + 40) = 160.
-    let split_res: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
-        |fa|::ARCH_X86_64,
-        |fa|::STORAGE_SPLIT,
-        false,
-        0u64,
-        16u64,
-        32u64,
-        empty_val,
-        empty_val,
-        1u64,
-        32u64,
-        240u64,
-        16u64,
-        64u64,
-        16u64,
+    let split_res: |fa|::ActivationPlan = |fa|::measure_activation_storage(
+        split_job(1),
+        @params[..],
         @may_suspend[..],
         @demands[..],
+        @mutable index[..],
         @mutable sites[..]
     );
     assert_eq_u64(split_res.status, |fa|::FIX_STATUS_OK);
-    assert_true(split_res.root_may_suspend);
-    assert_eq_u64(split_res.retained_stack, 96u64);
-    assert_eq_u64(split_res.execution_stack_bytes as u64, 160u64);
-    assert_eq_u64(split_res.switch_count, 1u64);
-    assert_eq_u64(sites[0u64].caller, 1u64);
-    assert_eq_u64(sites[0u64].callee, 5u64);
+    assert_true(split_res.transfer.root_may_suspend);
+    assert_eq_u64(split_res.layout.stack_top, 304u64);
+    assert_eq_u64(split_res.transfer.execution_stack_bytes as u64, 160u64);
+    assert_eq_u64(split_res.transfer.split_switch_count as u64, 1u64);
+    assert_eq_u64(sites[0u64].caller_machine_id, 1u64);
+    assert_eq_u64(sites[0u64].callee_machine_id, 5u64);
     assert_eq_u64(sites[0u64].outgoing_copy_bytes as u64, 16u64);
 
+    assert_eq_u64(split_res.layout.stack_bottom, 208);
+    assert_eq_u64(split_res.transfer.stack_top as u64, 304);
+    assert_true(split_res.transfer.storage == |activation|::STORAGE_SPLIT);
+    // A duplicate needs no second output slot, even on dirty scratch.
+    assert_eq_u64(
+        |fa|::measure_activation_storage(split_job(1), @params[..], @may_suspend[..], @demands[..], @mutable index[..], @mutable sites[..1]).status,
+        |fa|::FIX_STATUS_OK
+    );
+    assert_eq_u64(
+        |fa|::measure_activation_storage(split_job(1), @params[..], @may_suspend[..], @demands[..], @mutable index[..100], @mutable sites[..]).status,
+        |fa|::FIX_STATUS_CAPACITY_EXCEEDED
+    );
+    assert_eq_u64(
+        |fa|::measure_activation_storage(split_job(1), @params[..], @may_suspend[..], @demands[..], @mutable index[..], @mutable sites[..0]).status,
+        |fa|::FIX_STATUS_CAPACITY_EXCEEDED
+    );
+    mutable conflict: [|fa|::SplitCalleeDemandRow; 2] = [demands[0], demands[1]];
+    conflict[1].body.known_stack_bytes = 512;
+    assert_eq_u64(
+        |fa|::measure_activation_storage(split_job(1), @params[..], @may_suspend[..], @conflict[..], @mutable index[..], @mutable sites[..]).status,
+        |fa|::FIX_STATUS_INVALID_DEMAND
+    );
+    conflict[1] = demands[1];
+    conflict[1].outgoing_copy_bytes = 32;
+    assert_eq_u64(
+        |fa|::measure_activation_storage(split_job(1), @params[..], @may_suspend[..], @conflict[..], @mutable index[..], @mutable sites[..]).status,
+        |fa|::FIX_STATUS_INVALID_DEMAND
+    );
+    conflict[1] = demands[1];
+    conflict[1].body.has_hosted_instruction = true;
+    assert_eq_u64(
+        |fa|::measure_activation_storage(split_job(1), @params[..], @may_suspend[..], @conflict[..], @mutable index[..], @mutable sites[..]).status,
+        |fa|::FIX_STATUS_INVALID_DEMAND
+    );
+
     // Split with non-suspending root 5: retained_stack = 0, execution_stack = align16(240 + 32) = 272.
-    let nosusp_res: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
-        |fa|::ARCH_X86_64,
-        |fa|::STORAGE_SPLIT,
-        false,
-        0u64,
-        16u64,
-        32u64,
-        empty_val,
-        empty_val,
-        5u64,
-        32u64,
-        240u64,
-        16u64,
-        64u64,
-        16u64,
+    let nosusp_res: |fa|::ActivationPlan = |fa|::measure_activation_storage(
+        split_job(5),
+        @params[..],
         @may_suspend[..],
         @demands[..],
+        @mutable index[..],
         @mutable sites[..]
     );
     assert_eq_u64(nosusp_res.status, |fa|::FIX_STATUS_OK);
-    assert_true(!nosusp_res.root_may_suspend);
-    assert_eq_u64(nosusp_res.retained_stack, 0u64);
-    assert_eq_u64(nosusp_res.execution_stack_bytes as u64, 272u64);
-    assert_eq_u64(nosusp_res.switch_count, 0u64);
+    assert_true(!nosusp_res.transfer.root_may_suspend);
+    assert_eq_u64(nosusp_res.layout.stack_top, nosusp_res.layout.stack_bottom);
+    assert_eq_u64(nosusp_res.transfer.execution_stack_bytes as u64, 272u64);
+    assert_eq_u64(nosusp_res.transfer.split_switch_count as u64, 0u64);
 
     // Clobbered execution owner register rejects.
-    let clobbered: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
-        |fa|::ARCH_X86_64,
-        |fa|::STORAGE_FIXED,
-        true,
-        0u64,
-        16u64,
-        32u64,
-        empty_val,
-        empty_val,
-        1u64,
-        32u64,
-        240u64,
-        16u64,
-        64u64,
-        16u64,
+    mutable clobbered_request: |fa|::ActivationRequest = split_job(1);
+    clobbered_request.storage = |activation|::STORAGE_FIXED;
+    clobbered_request.owner_register_clobbered = true;
+    let clobbered: |fa|::ActivationPlan = |fa|::measure_activation_storage(
+        clobbered_request,
+        @params[..],
         @may_suspend[..],
         @demands[..],
+        @mutable index[..],
         @mutable sites[..]
     );
     assert_eq_u64(clobbered.status, |fa|::FIX_STATUS_OWNER_REG_CLOBBERED);
 
     // Preserve first occurrence order across interleaved callers and large callee IDs.
     let multi_demands: [|fa|::SplitCalleeDemandRow; 6] = [
-        |fa|::SplitCalleeDemandRow {
-            caller: 1u64,
-            callee: 63u64,
-            outgoing_copy_bytes: 0u64,
-            callee_ceiling_bytes: 80u64,
-            callee_stack_alignment: 16u64
-        },
-        |fa|::SplitCalleeDemandRow {
-            caller: 2u64,
-            callee: 63u64,
-            outgoing_copy_bytes: 0u64,
-            callee_ceiling_bytes: 96u64,
-            callee_stack_alignment: 16u64
-        },
-        |fa|::SplitCalleeDemandRow {
-            caller: 1u64,
-            callee: 63u64,
-            outgoing_copy_bytes: 0u64,
-            callee_ceiling_bytes: 80u64,
-            callee_stack_alignment: 16u64
-        },
-        |fa|::SplitCalleeDemandRow {
-            caller: 1u64,
-            callee: 100u64,
-            outgoing_copy_bytes: 0u64,
-            callee_ceiling_bytes: 64u64,
-            callee_stack_alignment: 16u64
-        },
-        |fa|::SplitCalleeDemandRow {
-            caller: 1u64,
-            callee: 100u64,
-            outgoing_copy_bytes: 0u64,
-            callee_ceiling_bytes: 64u64,
-            callee_stack_alignment: 16u64
-        },
-        |fa|::SplitCalleeDemandRow {
-            caller: 2u64,
-            callee: 100u64,
-            outgoing_copy_bytes: 0u64,
-            callee_ceiling_bytes: 64u64,
-            callee_stack_alignment: 16u64
-        }
+        |fa|::SplitCalleeDemandRow { caller: 1, outgoing_copy_bytes: 0, body: body(63, 80, 16) },
+        |fa|::SplitCalleeDemandRow { caller: 2, outgoing_copy_bytes: 0, body: body(63, 96, 16) },
+        |fa|::SplitCalleeDemandRow { caller: 1, outgoing_copy_bytes: 0, body: body(63, 80, 16) },
+        |fa|::SplitCalleeDemandRow { caller: 1, outgoing_copy_bytes: 0, body: body(100, 64, 16) },
+        |fa|::SplitCalleeDemandRow { caller: 1, outgoing_copy_bytes: 0, body: body(100, 64, 16) },
+        |fa|::SplitCalleeDemandRow { caller: 2, outgoing_copy_bytes: 0, body: body(100, 64, 16) }
     ];
-    let multi_res: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
-        |fa|::ARCH_X86_64,
-        |fa|::STORAGE_SPLIT,
-        false,
-        0u64,
-        16u64,
-        32u64,
-        empty_val,
-        empty_val,
-        1u64,
-        32u64,
-        240u64,
-        16u64,
-        64u64,
-        16u64,
+    let multi_res: |fa|::ActivationPlan = |fa|::measure_activation_storage(
+        split_job(1),
+        @params[..],
         @may_suspend[..],
         @multi_demands[..],
+        @mutable index[..],
         @mutable sites[..]
     );
     assert_eq_u64(multi_res.status, |fa|::FIX_STATUS_OK);
-    assert_eq_u64(multi_res.switch_count, 4u64);
-    assert_eq_u64(sites[0u64].caller, 1u64);
-    assert_eq_u64(sites[0u64].callee, 63u64);
-    assert_eq_u64(sites[1u64].caller, 2u64);
-    assert_eq_u64(sites[1u64].callee, 63u64);
-    assert_eq_u64(sites[2u64].caller, 1u64);
-    assert_eq_u64(sites[2u64].callee, 100u64);
-    assert_eq_u64(sites[3u64].caller, 2u64);
-    assert_eq_u64(sites[3u64].callee, 100u64);
+    assert_eq_u64(multi_res.transfer.split_switch_count as u64, 4u64);
+    assert_eq_u64(sites[0u64].caller_machine_id, 1u64);
+    assert_eq_u64(sites[0u64].callee_machine_id, 63u64);
+    assert_eq_u64(sites[1u64].caller_machine_id, 2u64);
+    assert_eq_u64(sites[1u64].callee_machine_id, 63u64);
+    assert_eq_u64(sites[2u64].caller_machine_id, 1u64);
+    assert_eq_u64(sites[2u64].callee_machine_id, 100u64);
+    assert_eq_u64(sites[3u64].caller_machine_id, 2u64);
+    assert_eq_u64(sites[3u64].callee_machine_id, 100u64);
 
     // layout_fits refuses non-power-of-two alignment.
     let bad_align_layout: |fa|::FixedActivationLayout = |fa|::FixedActivationLayout {
@@ -371,139 +350,84 @@ public machine test_measure_split_activation_switches_and_storage_modes()
     };
     assert_true(!|fa|::layout_fits(|fa|::PackLayoutResult { status: |fa|::FIX_STATUS_OK, layout: bad_align_layout }, 64u64, 1024u64));
 
-    // fixed_linkage_overhead accepts known Wasm arches and fails closed on unknown arch tags.
-    let wasm_overhead: |fa|::CheckedU64 = |fa|::fixed_linkage_overhead(|fa|::ARCH_WASM32, 0u64);
-    assert_true(wasm_overhead.ok);
-    assert_eq_u64(wasm_overhead.value, 0u64);
-    let bad_overhead: |fa|::CheckedU64 = |fa|::fixed_linkage_overhead(99u64, 0u64);
-    assert_true(!bad_overhead.ok);
+    mutable unsupported: |fa|::ActivationRequest = split_job(1);
+    unsupported.target = |tp|::target_wasm32_wasi();
+    assert_eq_u64(
+        |fa|::measure_activation_storage(unsupported, @params[..], @may_suspend[..], @demands[..], @mutable index[..], @mutable sites[..]).status,
+        |fa|::FIX_STATUS_UNSUPPORTED_ARCH
+    );
+    unsupported.target.architecture = 99;
+    assert_true(!|fa|::split_switch_stub_overhead(unsupported.target, 0).ok);
 
     // Unknown storage tag fails closed with FIX_STATUS_UNSUPPORTED_STORAGE.
-    let bad_storage: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
-        |fa|::ARCH_X86_64,
-        99u64,
-        false,
-        0u64,
-        16u64,
-        32u64,
-        empty_val,
-        empty_val,
-        1u64,
-        32u64,
-        240u64,
-        16u64,
-        64u64,
-        16u64,
+    mutable bad_storage_request: |fa|::ActivationRequest = split_job(1);
+    bad_storage_request.storage = 99;
+    let bad_storage: |fa|::ActivationPlan = |fa|::measure_activation_storage(
+        bad_storage_request,
+        @params[..],
         @may_suspend[..],
         @demands[..],
+        @mutable index[..],
         @mutable sites[..]
     );
     assert_eq_u64(bad_storage.status, |fa|::FIX_STATUS_UNSUPPORTED_STORAGE);
 
     // Split mode with an entry outside the suspension table fails closed instead of misclassifying as non-suspending.
-    let oob_entry: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
-        |fa|::ARCH_X86_64,
-        |fa|::STORAGE_SPLIT,
-        false,
-        0u64,
-        16u64,
-        32u64,
-        empty_val,
-        empty_val,
-        101u64,
-        32u64,
-        240u64,
-        16u64,
-        64u64,
-        16u64,
+    let oob_entry: |fa|::ActivationPlan = |fa|::measure_activation_storage(
+        split_job(101),
+        @params[..],
         @may_suspend[..],
         @demands[..],
+        @mutable index[..],
         @mutable sites[..]
     );
     assert_eq_u64(oob_entry.status, |fa|::FIX_STATUS_CAPACITY_EXCEEDED);
 
     // Non-power-of-two call_stack_alignment, full_body_alignment, retained_body_alignment, and callee_stack_alignment fail closed.
-    let bad_call_align: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
-        |fa|::ARCH_X86_64,
-        |fa|::STORAGE_FIXED,
-        false,
-        0u64,
-        12u64,
-        32u64,
-        empty_val,
-        empty_val,
-        1u64,
-        32u64,
-        240u64,
-        16u64,
-        64u64,
-        16u64,
+    mutable bad_call_align_request: |fa|::ActivationRequest = split_job(1);
+    bad_call_align_request.storage = |activation|::STORAGE_FIXED;
+    bad_call_align_request.call.stack_alignment = 12;
+    let bad_call_align: |fa|::ActivationPlan = |fa|::measure_activation_storage(
+        bad_call_align_request,
+        @params[..],
         @may_suspend[..],
         @demands[..],
+        @mutable index[..],
         @mutable sites[..]
     );
     assert_eq_u64(bad_call_align.status, |fa|::FIX_STATUS_INVALID_ALIGNMENT);
 
-    let bad_full_align: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
-        |fa|::ARCH_X86_64,
-        |fa|::STORAGE_SPLIT,
-        false,
-        0u64,
-        16u64,
-        32u64,
-        empty_val,
-        empty_val,
-        5u64,
-        32u64,
-        240u64,
-        12u64,
-        64u64,
-        16u64,
+    mutable bad_full_align_request: |fa|::ActivationRequest = split_job(5);
+    bad_full_align_request.full_body.stack_alignment = 12;
+    let bad_full_align: |fa|::ActivationPlan = |fa|::measure_activation_storage(
+        bad_full_align_request,
+        @params[..],
         @may_suspend[..],
         @demands[..],
+        @mutable index[..],
         @mutable sites[..]
     );
     assert_eq_u64(bad_full_align.status, |fa|::FIX_STATUS_INVALID_ALIGNMENT);
 
-    let bad_ret_align: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
-        |fa|::ARCH_X86_64,
-        |fa|::STORAGE_SPLIT,
-        false,
-        0u64,
-        16u64,
-        32u64,
-        empty_val,
-        empty_val,
-        1u64,
-        32u64,
-        240u64,
-        16u64,
-        64u64,
-        12u64,
+    mutable bad_ret_align_request: |fa|::ActivationRequest = split_job(1);
+    bad_ret_align_request.retained_body.stack_alignment = 12;
+    let bad_ret_align: |fa|::ActivationPlan = |fa|::measure_activation_storage(
+        bad_ret_align_request,
+        @params[..],
         @may_suspend[..],
         @demands[..],
+        @mutable index[..],
         @mutable sites[..]
     );
     assert_eq_u64(bad_ret_align.status, |fa|::FIX_STATUS_INVALID_ALIGNMENT);
 
-    let bad_callee_demands: [|fa|::SplitCalleeDemandRow; 1] = [|fa|::SplitCalleeDemandRow { caller: 1u64, callee: 5u64, outgoing_copy_bytes: 16u64, callee_ceiling_bytes: 120u64, callee_stack_alignment: 12u64 }];
-    let bad_callee_align: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
-        |fa|::ARCH_X86_64,
-        |fa|::STORAGE_SPLIT,
-        false,
-        0u64,
-        16u64,
-        32u64,
-        empty_val,
-        empty_val,
-        1u64,
-        32u64,
-        240u64,
-        16u64,
-        64u64,
-        16u64,
+    let bad_callee_demands: [|fa|::SplitCalleeDemandRow; 1] = [|fa|::SplitCalleeDemandRow { caller: 1, outgoing_copy_bytes: 16, body: body(5, 120, 12) }];
+    let bad_callee_align: |fa|::ActivationPlan = |fa|::measure_activation_storage(
+        split_job(1),
+        @params[..],
         @may_suspend[..],
         @bad_callee_demands[..],
+        @mutable index[..],
         @mutable sites[..]
     );
     assert_eq_u64(bad_callee_align.status, |fa|::FIX_STATUS_INVALID_ALIGNMENT);
@@ -513,52 +437,35 @@ public machine test_fixed_activation_checked_bounds_and_alignment()
     satisfies FixedActivationTests::run
     crashes? Trap {
     let flags: [bool8; 6] = [false, true, false, false, false, false];
-    let empty_val: |cc|::OptValueShape = |cc|::OptValueShape { some: false, .. };
+    let params: [|pi|::PlacementRef; 0] = [];
     let no_demands: [|fa|::SplitCalleeDemandRow; 0] = [];
-    mutable sites: [|fa|::SplitSwitchSiteRow; 2] = [|fa|::empty_switch_site(), |fa|::empty_switch_site()];
-    let over_u32_align: u64 = 4294967296u64;
-
-    // 4 GiB alignment with zero bytes has stack_top == 0 but exceeds u32 layout alignment.
-    let bad_fixed_align: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
-        |fa|::ARCH_X86_64,
-        |fa|::STORAGE_FIXED,
-        false,
-        0u64,
-        16u64,
-        0u64,
-        empty_val,
-        empty_val,
-        1u64,
-        0u64,
-        0u64,
-        over_u32_align,
-        0u64,
-        16u64,
-        @flags[0..0],
-        @no_demands[..],
-        @mutable sites[..]
+    mutable sites: [|physical|::SplitSwitchSite; 2];
+    mutable index: [|fa|::SwitchIndex; 6];
+    // The stack stage publishes u32 alignments. Check zero, an out-of-range
+    // layout alignment at the transfer boundary and an oversized displacement.
+    mutable oversized: |fa|::ActivationRequest = split_job(1);
+    oversized.storage = |activation|::STORAGE_FIXED;
+    oversized.full_body.stack_alignment = 0;
+    assert_eq_u64(
+        |fa|::measure_activation_storage(oversized, @params[..], @flags[..], @no_demands[..], @mutable index[..], @mutable sites[..]).status,
+        |fa|::FIX_STATUS_INVALID_ALIGNMENT
     );
-    assert_eq_u64(bad_fixed_align.status, |fa|::FIX_STATUS_INVALID_ALIGNMENT);
+    let huge: |fa|::FixedActivationLayout = |fa|::FixedActivationLayout { alignment: 4294967296u64, .. };
+    assert_eq_u64(|fa|::transfer_layout_status(huge), |fa|::FIX_STATUS_INVALID_ALIGNMENT);
+    oversized.full_body = body(1, 2147483647u64, 16);
+    assert_eq_u64(
+        |fa|::measure_activation_storage(oversized, @params[..], @flags[..], @no_demands[..], @mutable index[..], @mutable sites[..]).status,
+        |fa|::FIX_STATUS_DISPLACEMENT_EXCEEDED
+    );
 
     // Split mode with an unknown caller in callee_demands fails closed instead of silently skipping.
-    let oob_demands: [|fa|::SplitCalleeDemandRow; 1] = [|fa|::SplitCalleeDemandRow { caller: 64u64, callee: 5u64, outgoing_copy_bytes: 0u64, callee_ceiling_bytes: 64u64, callee_stack_alignment: 16u64 }];
-    let bad_caller: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
-        |fa|::ARCH_X86_64,
-        |fa|::STORAGE_SPLIT,
-        false,
-        0u64,
-        16u64,
-        32u64,
-        empty_val,
-        empty_val,
-        1u64,
-        32u64,
-        240u64,
-        16u64,
-        64u64,
-        16u64,
+    let oob_demands: [|fa|::SplitCalleeDemandRow; 1] = [|fa|::SplitCalleeDemandRow { caller: 64, outgoing_copy_bytes: 0, body: body(5, 64, 16) }];
+    let bad_caller: |fa|::ActivationPlan = |fa|::measure_activation_storage(
+        split_job(1),
+        @params[..],
         @flags[..],
         @oob_demands[..],
+        @mutable index[..],
         @mutable sites[..]
     );
     assert_eq_u64(bad_caller.status, |fa|::FIX_STATUS_CAPACITY_EXCEEDED);
@@ -689,115 +596,217 @@ public machine test_split_switches_from_transitive_suspension()
     ));
     assert_true(may_suspend128[100] && may_suspend128[110] && !may_suspend128[80] && !may_suspend128[125]);
 
-    let empty_val: |cc|::OptValueShape = |cc|::OptValueShape { some: false, .. };
+    let params: [|pi|::PlacementRef; 0] = [];
     let demands: [|fa|::SplitCalleeDemandRow; 5] = [
         |fa|::SplitCalleeDemandRow {
-            caller: 100u64,
-            callee: 80u64,
-            outgoing_copy_bytes: 16u64,
-            callee_ceiling_bytes: 128u64,
-            callee_stack_alignment: 16u64
+            caller: 100,
+            outgoing_copy_bytes: 16,
+            body: body(80, 128, 16)
         },
         |fa|::SplitCalleeDemandRow {
-            caller: 100u64,
-            callee: 80u64,
-            outgoing_copy_bytes: 16u64,
-            callee_ceiling_bytes: 128u64,
-            callee_stack_alignment: 16u64
+            caller: 100,
+            outgoing_copy_bytes: 16,
+            body: body(80, 128, 16)
         },
+        |fa|::SplitCalleeDemandRow { caller: 100, outgoing_copy_bytes: 0, body: body(110, 64, 16) },
+        |fa|::SplitCalleeDemandRow { caller: 80, outgoing_copy_bytes: 0, body: body(125, 64, 16) },
         |fa|::SplitCalleeDemandRow {
-            caller: 100u64,
-            callee: 110u64,
-            outgoing_copy_bytes: 0u64,
-            callee_ceiling_bytes: 64u64,
-            callee_stack_alignment: 16u64
-        },
-        |fa|::SplitCalleeDemandRow {
-            caller: 80u64,
-            callee: 125u64,
-            outgoing_copy_bytes: 0u64,
-            callee_ceiling_bytes: 64u64,
-            callee_stack_alignment: 16u64
-        },
-        |fa|::SplitCalleeDemandRow {
-            caller: 110u64,
-            callee: 125u64,
-            outgoing_copy_bytes: 32u64,
-            callee_ceiling_bytes: 192u64,
-            callee_stack_alignment: 32u64
+            caller: 110,
+            outgoing_copy_bytes: 32,
+            body: body(125, 192, 32)
         }
     ];
-    mutable sites: [|fa|::SplitSwitchSiteRow; 8];
+    mutable sites: [|physical|::SplitSwitchSite; 8];
+    mutable index: [|fa|::SwitchIndex; 128];
 
-    let plan_ok: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
-        |fa|::ARCH_X86_64,
-        |fa|::STORAGE_SPLIT,
-        false,
-        0u64,
-        16u64,
-        32u64,
-        empty_val,
-        empty_val,
-        100u64,
-        32u64,
-        240u64,
-        16u64,
-        64u64,
-        16u64,
+    let plan_ok: |fa|::ActivationPlan = |fa|::measure_activation_storage(
+        split_job(100),
+        @params[..],
         @may_suspend128[..],
         @demands[..],
+        @mutable index[..],
         @mutable sites[..]
     );
     assert_eq_u64(plan_ok.status, |fa|::FIX_STATUS_OK);
-    assert_true(plan_ok.root_may_suspend);
-    assert_eq_u64(plan_ok.switch_count, 2u64);
-    assert_eq_u64(sites[0u64].caller, 100u64);
-    assert_eq_u64(sites[0u64].callee, 80u64);
-    assert_eq_u64(sites[1u64].caller, 110u64);
-    assert_eq_u64(sites[1u64].callee, 125u64);
+    assert_true(plan_ok.transfer.root_may_suspend);
+    assert_eq_u64(plan_ok.transfer.split_switch_count as u64, 2u64);
+    assert_eq_u64(sites[0u64].caller_machine_id, 100u64);
+    assert_eq_u64(sites[0u64].callee_machine_id, 80u64);
+    assert_eq_u64(sites[1u64].caller_machine_id, 110u64);
+    assert_eq_u64(sites[1u64].callee_machine_id, 125u64);
 
     // Negative twin 1: OOB caller (>= may_suspend.length) fails closed with FIX_STATUS_CAPACITY_EXCEEDED.
-    let oob_caller_demands: [|fa|::SplitCalleeDemandRow; 1] = [|fa|::SplitCalleeDemandRow { caller: 128u64, callee: 80u64, outgoing_copy_bytes: 0u64, callee_ceiling_bytes: 64u64, callee_stack_alignment: 16u64 }];
-    let plan_oob_caller: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
-        |fa|::ARCH_X86_64,
-        |fa|::STORAGE_SPLIT,
-        false,
-        0u64,
-        16u64,
-        32u64,
-        empty_val,
-        empty_val,
-        100u64,
-        32u64,
-        240u64,
-        16u64,
-        64u64,
-        16u64,
+    let oob_caller_demands: [|fa|::SplitCalleeDemandRow; 1] = [|fa|::SplitCalleeDemandRow { caller: 128, outgoing_copy_bytes: 0, body: body(80, 64, 16) }];
+    let plan_oob_caller: |fa|::ActivationPlan = |fa|::measure_activation_storage(
+        split_job(100),
+        @params[..],
         @may_suspend128[..],
         @oob_caller_demands[..],
+        @mutable index[..],
         @mutable sites[..]
     );
     assert_eq_u64(plan_oob_caller.status, |fa|::FIX_STATUS_CAPACITY_EXCEEDED);
 
-    let unknown_callee: [|fa|::SplitCalleeDemandRow; 1] = [|fa|::SplitCalleeDemandRow { caller: 100, callee: 128, callee_stack_alignment: 16,.. }];
-    let plan_oob_callee: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
-        |fa|::ARCH_X86_64,
-        |fa|::STORAGE_SPLIT,
-        false,
-        0u64,
-        16u64,
-        32u64,
-        empty_val,
-        empty_val,
-        100u64,
-        32u64,
-        240u64,
-        16u64,
-        64u64,
-        16u64,
+    let unknown_callee: [|fa|::SplitCalleeDemandRow; 1] = [|fa|::SplitCalleeDemandRow { caller: 100, outgoing_copy_bytes: 0, body: body(128, 0, 16) }];
+    let plan_oob_callee: |fa|::ActivationPlan = |fa|::measure_activation_storage(
+        split_job(100),
+        @params[..],
         @may_suspend128[..],
         @unknown_callee[..],
+        @mutable index[..],
         @mutable sites[..]
     );
     assert_eq_u64(plan_oob_callee.status, |fa|::FIX_STATUS_CAPACITY_EXCEEDED);
+}
+
+// The caller keeps 48 bytes live across the call, so the measured peak is
+// 48 + 192. A hosted instruction has the same known bytes but no finite bound.
+machine measured_worker(
+    profile: u8,
+    leaf: |ps|::LocalStackExtent
+) -> |demand|::StackDemandResult {
+    let functions: [|ps|::PhysicalStackFunction; 2] = [
+        |ps|::PhysicalStackFunction {
+            machine_id: 1,
+            local: |ps|::local_finite(64),
+            call_count: 1,
+            ..
+        },
+        |ps|::PhysicalStackFunction { machine_id: 7, local: leaf, .. }
+    ];
+    let calls: [|ps|::PhysicalStackCall; 1] = [|ps|::PhysicalStackCall { target: 7, caller_live_bytes: 48,.. }];
+    let foreign_calls: [|ps|::PhysicalForeignStackCall; 0] = [];
+    let callbacks: [u64; 0] = [];
+    let private_demands: [|ps|::PrivateDemandEntry; 0] = [];
+    mutable nodes: [|demand|::VisitNode; 2];
+    mutable stack: [|demand|::DfsFrame; 2];
+    mutable path: [u64; 2];
+    mutable contributing: [u64; 2];
+    |demand|::derive_physical_stack_demand(
+        1,
+        |demand|::StackEntry::Primary { primary: 1 },
+        profile as u32,
+        @functions[..],
+        @calls[..],
+        @foreign_calls[..],
+        @callbacks[..],
+        @private_demands[..],
+        @mutable nodes[..],
+        @mutable stack[..],
+        @mutable path[..],
+        @mutable contributing[..]
+    )
+}
+
+public machine test_native_call_and_stack_contracts()
+    satisfies FixedActivationTests::run
+    crashes? Trap {
+    let sig: [|cc|::ValueShape; 1] = [|cc|::shape_integer(8, 8)];
+    mutable parameters: [|pi|::PlacementRef; 1];
+    mutable locations: [|cc|::ValueLocation; 8];
+    mutable clobbers: [|na|::MachineRegister; 64];
+    mutable ranges: [|cp|::ByteInterval; 8];
+    mutable stack: [|cp|::ByteInterval; 8];
+    let flags: [bool8; 0] = [];
+    let rows: [|fa|::SplitCalleeDemandRow; 0] = [];
+    mutable index: [|fa|::SwitchIndex; 0];
+    mutable sites: [|physical|::SplitSwitchSite; 0];
+    mutable job: |fa|::ActivationRequest = split_job(1);
+    job.storage = |activation|::STORAGE_FIXED;
+    job.target = |tp|::target_windows_x64();
+    job.full_body = measured_worker(|tp|::PROFILE_WINDOWS_X64, |ps|::local_finite(192));
+    job.call = |cp|::evaluate_call_plan(
+        |cc|::policy_native_for_target(job.target),
+        @sig[..],
+        true,
+        |cc|::shape_float(8),
+        @mutable parameters[..],
+        @mutable locations[..],
+        @mutable clobbers[..],
+        @mutable ranges[..],
+        @mutable stack[..]
+    );
+    let win: |fa|::ActivationPlan = |fa|::measure_activation_storage(job, @parameters[..], @flags[..], @rows[..], @mutable index[..], @mutable sites[..]);
+    assert_eq_u64(win.status, |fa|::FIX_STATUS_OK);
+    assert_true(|tp|::native_target_eq(win.transfer.target, job.target));
+    assert_true(win.transfer.worker_machine_id == 1 && win.transfer.storage == |activation|::STORAGE_FIXED);
+    assert_true(win.transfer.argument_offset == 560 && win.transfer.argument_bytes == 8);
+    assert_true(win.transfer.result_offset == 568 && win.transfer.result_bytes == 8);
+    assert_true(win.layout.stack_bottom == 576 && win.transfer.stack_top == 880);
+    assert_true(win.transfer.execution_stack_bytes == 0 && win.transfer.execution_alignment == 16);
+    job.call.shadow_bytes = 0;
+    assert_eq_u64(
+        |fa|::measure_activation_storage(job, @parameters[..], @flags[..], @rows[..], @mutable index[..], @mutable sites[..]).status,
+        |fa|::FIX_STATUS_INCOMPATIBLE_PLAN
+    );
+    job.target = |tp|::target_linux_arm64();
+    job.full_body = measured_worker(|tp|::PROFILE_LINUX_ARM64, |ps|::local_finite(192));
+    assert_eq_u64(
+        |fa|::measure_activation_storage(job, @parameters[..], @flags[..], @rows[..], @mutable index[..], @mutable sites[..]).status,
+        |fa|::FIX_STATUS_INCOMPATIBLE_PLAN
+    );
+    job.call = |cp|::evaluate_call_plan(
+        |cc|::policy_native_for_target(job.target),
+        @sig[..],
+        true,
+        |cc|::shape_float(8),
+        @mutable parameters[..],
+        @mutable locations[..],
+        @mutable clobbers[..],
+        @mutable ranges[..],
+        @mutable stack[..]
+    );
+    let arm: |fa|::ActivationPlan = |fa|::measure_activation_storage(job, @parameters[..], @flags[..], @rows[..], @mutable index[..], @mutable sites[..]);
+    assert_eq_u64(arm.status, |fa|::FIX_STATUS_OK);
+    assert_true(arm.transfer.argument_offset == 432 && arm.transfer.result_offset == 440);
+    assert_true(arm.layout.stack_bottom == 448 && arm.transfer.stack_top == 720);
+    mutable bad: |fa|::ActivationRequest = job;
+    bad.call.entry_control.kind = |cc|::ENTRY_CTRL_SUPERVISOR_CALL;
+    assert_eq_u64(
+        |fa|::measure_activation_storage(bad, @parameters[..], @flags[..], @rows[..], @mutable index[..], @mutable sites[..]).status,
+        |fa|::FIX_STATUS_INCOMPATIBLE_PLAN
+    );
+    bad = job;
+    bad.call.param_count = 0;
+    assert_eq_u64(
+        |fa|::measure_activation_storage(bad, @parameters[..], @flags[..], @rows[..], @mutable index[..], @mutable sites[..]).status,
+        |fa|::FIX_STATUS_INCOMPATIBLE_PLAN
+    );
+    bad = job;
+    bad.full_body = measured_worker(|tp|::PROFILE_LINUX_ARM64, |ps|::local_hosted_instruction(192));
+    assert_true(bad.full_body.status == |demand|::ERR_OK && bad.full_body.known_stack_bytes == 240 && bad.full_body.has_hosted_instruction);
+    assert_eq_u64(
+        |fa|::measure_activation_storage(bad, @parameters[..], @flags[..], @rows[..], @mutable index[..], @mutable sites[..]).status,
+        |fa|::FIX_STATUS_INVALID_DEMAND
+    );
+    bad = job;
+    bad.full_body.has_hosted_bindings = true;
+    assert_eq_u64(
+        |fa|::measure_activation_storage(bad, @parameters[..], @flags[..], @rows[..], @mutable index[..], @mutable sites[..]).status,
+        |fa|::FIX_STATUS_INVALID_DEMAND
+    );
+    bad = job;
+    bad.full_body.status = |demand|::ERR_CYCLE;
+    assert_eq_u64(
+        |fa|::measure_activation_storage(bad, @parameters[..], @flags[..], @rows[..], @mutable index[..], @mutable sites[..]).status,
+        |fa|::FIX_STATUS_INVALID_DEMAND
+    );
+    bad = job;
+    bad.full_body.target_id = |tp|::PROFILE_LINUX_X64 as u32;
+    assert_eq_u64(
+        |fa|::measure_activation_storage(bad, @parameters[..], @flags[..], @rows[..], @mutable index[..], @mutable sites[..]).status,
+        |fa|::FIX_STATUS_INVALID_DEMAND
+    );
+    bad = job;
+    bad.worker = 2;
+    assert_eq_u64(
+        |fa|::measure_activation_storage(bad, @parameters[..], @flags[..], @rows[..], @mutable index[..], @mutable sites[..]).status,
+        |fa|::FIX_STATUS_INVALID_DEMAND
+    );
+    bad = job;
+    bad.bridge_bytes = 18446744073709551615u64;
+    assert_eq_u64(
+        |fa|::measure_activation_storage(bad, @parameters[..], @flags[..], @rows[..], @mutable index[..], @mutable sites[..]).status,
+        |fa|::FIX_STATUS_OVERFLOW
+    );
 }
