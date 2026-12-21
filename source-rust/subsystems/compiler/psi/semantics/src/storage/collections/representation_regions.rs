@@ -92,7 +92,8 @@ fn representation_shape_byte_extent<'a>(
             length: terminal_psi::ArrayExtent::Literal(length),
         } => {
             let element = types.unique(*element)?;
-            matches!(element.shape, StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer)) if !integer.is_address() && integer.sign() == IntegerSign::Unsigned && integer.bits()==Some(8)).then_some(*length)
+            crate::storage::collection_backing::is_unrestricted_unsigned_byte(element)
+                .then_some(*length)
         }
         StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
             capacity, ..
@@ -209,4 +210,81 @@ pub fn whole_representation_region_goal<'a>(
         return None;
     };
     whole_representation_count_goal(source_length, source.size.checked_div(target.size)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{BoundedIntegerType, IntegerValue, Proposition};
+    use terminal_psi::{
+        ArrayExtent, StructuralFieldType, StructuralMultiplicity, TerminalIdentityIndex,
+    };
+
+    fn ty(raw: u64) -> StructuralTypeId {
+        StructuralTypeId::new(raw).unwrap()
+    }
+
+    fn decl(raw: u64, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: ty(raw),
+            identity: TerminalIdentityIndex(raw as u32),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn representation_byte_extent_rejects_restricted_byte_arrays() {
+        let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+        let u8_scalar = ScalarType::Integer(u8_type);
+        let nonzero_u8 = BoundedIntegerType::new(
+            u8_type,
+            IntegerValue::Unsigned(1),
+            IntegerValue::Unsigned(255),
+        )
+        .unwrap();
+
+        let plain_u8 = decl(1, StructuralTypeShape::PrimitiveScalar(u8_scalar));
+        let mut bounded_u8 = decl(2, StructuralTypeShape::PrimitiveScalar(u8_scalar));
+        bounded_u8.scalar_restriction =
+            Some(StructuralFieldType::BoundedInteger(Box::new(nonzero_u8)));
+        let mut requires_u8 = decl(3, StructuralTypeShape::PrimitiveScalar(u8_scalar));
+        requires_u8.requires.push(Proposition::Truth);
+        let mut linear_u8 = decl(4, StructuralTypeShape::PrimitiveScalar(u8_scalar));
+        linear_u8.owns_linear_claim = true;
+
+        let array_of = |id, elem| {
+            decl(
+                id,
+                StructuralTypeShape::FixedArray {
+                    element: ty(elem),
+                    length: ArrayExtent::Literal(16),
+                },
+            )
+        };
+        let types = [
+            plain_u8,
+            bounded_u8,
+            requires_u8,
+            linear_u8,
+            array_of(5, 1),
+            array_of(6, 2),
+            array_of(7, 3),
+            array_of(8, 4),
+        ];
+
+        assert_eq!(representation_byte_extent(types.iter(), ty(5)), Some(16));
+        assert_eq!(representation_byte_extent(types.iter(), ty(6)), None);
+        assert_eq!(representation_byte_extent(types.iter(), ty(7)), None);
+        assert_eq!(representation_byte_extent(types.iter(), ty(8)), None);
+    }
 }
