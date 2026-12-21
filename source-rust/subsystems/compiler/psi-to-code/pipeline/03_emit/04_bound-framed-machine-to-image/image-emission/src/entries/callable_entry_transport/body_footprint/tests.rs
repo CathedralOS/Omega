@@ -474,3 +474,25 @@ fn unique_key_lookup_handles_small_direct_sorted_and_unsorted_index_modes() {
         Err(UniqueKeyLookupError::Missing)
     );
 }
+
+#[test]
+fn carried_effects_require_the_measured_entry_and_mask_contract() {
+    let model = target_x86_64::x86_64_physical_register_model_ref();
+    let entry = MachineId::new(1).unwrap();
+    let measurement = installation_admission::cpu::EntryCpu {
+        entry,
+        effects: Ok(Footprint::default().finish(model).unwrap()),
+        masked_refusal: Some("callee can enable interrupts"),
+    };
+    assert!(
+        measurement
+            .require(entry, Preemption::NotApplicable)
+            .is_ok()
+    );
+    assert!(measurement.require(entry, Preemption::Masked).is_err());
+    assert!(
+        measurement
+            .require(MachineId::new(2).unwrap(), Preemption::NotApplicable)
+            .is_err()
+    );
+}

@@ -1,10 +1,7 @@
-// We validate and bind callable entry transports against sealed `ObjectArtifact` bodies.
-// Default binding uses the frame planner’s measured effects. Explicit CPU observation
-// independently checks the encoded body. We verify that
-// `NativeEntryBridgeRequest` from the body's entry ABI and observed effects, and verify that
-// the attached transport either carries the exact verified bridge bytes (when a bridge or
-// installed interrupt wrapper is required) or omits the bridge when identity transport suffices
-// and the checked complete effects match verbatim.
+// Bind the callable transport using the entry ABI and the CPU effects measured
+// by frame planning. Explicit CPU observation independently checks encoded
+// effects. A bridge must match its request and complete effects. Identity
+// transport needs only the checked complete effects.
 //
 // Execution domains stay strictly separated here: a privileged installed body cannot be bound
 // as an ordinary callable entry, and an installed private entry must keep its retained
