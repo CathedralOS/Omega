@@ -20,7 +20,7 @@ pub(super) struct Problem {
     pub domains: Vec<Vec<usize>>, // Legal view indices per collapsed allocation domain.
     pub interference: Vec<(usize, usize)>, // Undirected domain interference edges.
     pub early: Vec<(usize, usize)>, // Directed `(def_domain, use_domain)` early-clobber edges.
-    pub copies: Vec<(usize, usize)>, // Copy-affinity domain pairs scored as broken when views differ.
+    pub copies: Vec<(usize, usize)>, // Unit pair costs. Multiplicity encodes capped loop weight.
 }
 
 type Cost = (usize, usize);

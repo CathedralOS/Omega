@@ -8,6 +8,7 @@ pub(super) fn record(
     attempt: u64,
     legality: &FunctionAllocationLegality,
     ranges: &FunctionLiveRanges,
+    depths: &[u32],
 ) {
     let join = |entries: Vec<String>| entries.join(" ");
     let mut vertices = Vec::new();
@@ -86,9 +87,7 @@ pub(super) fn record(
             .collect(),
     );
     let copies = join(
-        ranges
-            .copy_affinities
-            .iter()
+        super::weighted_copies(ranges, depths)
             .map(|copy| format!("{}.{}", copy.source.0, copy.destination.0))
             .collect(),
     );

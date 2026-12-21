@@ -65,6 +65,7 @@ pub(crate) fn compute_function_with_avoided_views_and_scratch(
                 inputs.legality,
                 inputs.ranges,
                 inputs.physical,
+                inputs.selected,
                 &[],
                 None,
             );
@@ -100,6 +101,7 @@ pub(crate) fn capture(retained: &crate::RetainedAllocation) {
             refined.as_deref().unwrap_or(legality),
             ranges,
             physical,
+            Some(function),
             &facts.preservation.callee_saved_units,
             Some(homes),
         );
@@ -122,6 +124,7 @@ fn observe(
     legality: &FunctionAllocationLegality,
     ranges: &FunctionLiveRanges,
     physical: &ValidatedPhysicalRegisterModel,
+    selected: Option<&selected_instructions::SelectedFunction>,
     saved: &[RegisterUnitId],
     homes: Option<&FunctionRegisterHomes>,
 ) {
@@ -148,8 +151,13 @@ fn observe(
         peak = peak.max(live);
     }
     let machine = ranges.machine.get();
-    graph::record(attempt, legality, ranges);
-    let (count, report) = match project(legality, ranges, physical, saved, homes) {
+    use crate::allocation::assignment::runtime_spill::recovery::{LoopTopologyScratch, compute_loop_depths_into};
+    let mut topology = LoopTopologyScratch::default();
+    if !ranges.copy_affinities.is_empty() {
+        compute_loop_depths_into(ranges, selected, &mut topology);
+    }
+    graph::record(attempt, legality, ranges, &topology.depths);
+    let (count, report) = match project(legality, ranges, physical, saved, homes, &topology.depths) {
         Some((problem, assignment)) => {
             witness(
                 "problems.csv",
@@ -195,12 +203,21 @@ fn observe(
     );
 }
 
+// Repeated unit penalties preserve the capture and certificate formats.
+// Both sides of the equality projection must see the same multiplicities.
+fn weighted_copies<'a>(ranges: &'a FunctionLiveRanges, depths: &'a [u32]) -> impl Iterator<Item=&'a selected_instructions::CopyAffinity> {
+    ranges.copy_affinities.iter().flat_map(|copy| {
+        std::iter::repeat_n(copy, usize::from(super::prepared_affinities::copy_weight(copy, depths)))
+    })
+}
+
 fn project(
     legality: &FunctionAllocationLegality,
     ranges: &FunctionLiveRanges,
     physical: &ValidatedPhysicalRegisterModel,
     saved: &[RegisterUnitId],
     homes: Option<&FunctionRegisterHomes>,
+    depths: &[u32],
 ) -> Option<(Problem, Option<Vec<usize>>)> {
     if !ranges.consecutive_tuples.is_empty()
         || legality
@@ -354,7 +371,7 @@ fn project(
             problem.early.push((definition, used));
         }
     }
-    for copy in &ranges.copy_affinities {
+    for copy in weighted_copies(ranges, depths) {
         problem
             .copies
             .push((lookup(copy.source)?, lookup(copy.destination)?));
@@ -574,7 +591,7 @@ mod tests {
         };
 
         let (problem, assigned) =
-            project(&legality, &ranges, physical, &[], Some(&homes)).expect("valid projection");
+            project(&legality, &ranges, physical, &[], Some(&homes), &[]).expect("valid projection");
         assert_eq!(problem.domains.len(), 4);
         assert_eq!(
             problem.domains[0],
@@ -590,11 +607,11 @@ mod tests {
         // Negative twin 1: conflicting home views within the same equality component.
         let mut conflicting_homes = homes;
         conflicting_homes.assignments[1].view = views[3];
-        assert!(project(&legality, &ranges, physical, &[], Some(&conflicting_homes)).is_none());
+        assert!(project(&legality, &ranges, physical, &[], Some(&conflicting_homes), &[]).is_none());
 
         // Negative twin 2: empty-span virtual register referenced by a tie fails closed.
         let mut empty_tied_legality = legality;
         empty_tied_legality.virtual_registers[0].spans.clear();
-        assert!(project(&empty_tied_legality, &ranges, physical, &[], None).is_none());
+        assert!(project(&empty_tied_legality, &ranges, physical, &[], None, &[]).is_none());
     }
 }

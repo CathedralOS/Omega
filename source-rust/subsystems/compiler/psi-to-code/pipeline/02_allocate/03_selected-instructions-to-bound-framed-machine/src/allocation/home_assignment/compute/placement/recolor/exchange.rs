@@ -1,6 +1,6 @@
 // Bounded two-view Kempe-style exchange around missed copies and retirement of
 // singly occupied callee-saved views, committing only complete moves with
-// positive copy gain and non-negative loop-weighted votes.
+// positive loop-weighted gain, breaking ties by static copies removed.
 
 use super::super::{PreparedAffinities, PreservationPreference};
 use super::{AllocationDomain, PreparedConflicts, RegisterViewId, assign, candidates};
@@ -133,7 +133,7 @@ impl Trial<'_, '_> {
                 }
             }
         }
-        if gain.0 > 0 && gain.1 >= 0 {
+        if (gain.1, gain.0) > (0, 0) {
             return Some(());
         }
         // Moving a fixed-register copy break along a chain may expose
@@ -185,7 +185,7 @@ impl Trial<'_, '_> {
 
     fn improve(&mut self, preference: &PreservationPreference) -> Option<()> {
         // An exchange can free a view for an earlier copy. Each completed
-        // rescan either stops or strictly decreases the number of misses.
+        // rescan either stops or strictly decreases (weighted misses, static misses).
         // All scans share one budget.
         while self.coalesce()? {}
 
