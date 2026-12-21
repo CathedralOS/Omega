@@ -233,7 +233,6 @@ public machine test_wired_all_memory_providers_entrypoints()
     crashes? Trap {
     assert_true(|mprove|::mprov_ranges_intersect(0u64, 8u64, 4u64, 12u64));
     assert_true(!|mprove|::mprov_ranges_intersect(0u64, 4u64, 4u64, 8u64));
-    assert_true(|mprove|::mprov_empty_transported_table().count == 0u64);
 
     let b1: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding {
         allocation_slot: 1u64,

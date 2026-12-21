@@ -36,11 +36,6 @@ public machine mprov_bind_dynamic_provider_storage_unbounded(
     |es|::bind_dynamic_provider_storage_unbounded(home_owner_place_id, request, supply, allocations, descriptors)
 }
 
-public machine mprov_empty_transported_table(
-) -> |lc|::TransportedClaimTable {
-    |lc|::empty_transported_table()
-}
-
 public machine mprov_domain_slice_insert_sorted(
     domains: @mutable [u64],
     count: u64,
@@ -55,43 +50,6 @@ public machine mprov_domain_slice_remove(
     target_domain: u64
 ) -> u64 {
     |lc|::domain_slice_remove(domains, count, target_domain)
-}
-
-public machine mprov_reject_access_transfer_plan_with_scratch(
-    has_loan_completions: bool,
-    result_place_in_use: bool,
-    has_result_establishments: bool,
-    rejection_tag: u8,
-    extent_operand: |lc|::RejectionOperandInput,
-    value_operand: |lc|::RejectionOperandInput,
-    transported_inputs: @[|lc|::TransportedClaim],
-    transported_input_count: u64,
-    result_claim_path_hashes: @[u64],
-    result_claim_active: @[bool],
-    result_claim_count: u64,
-    completion_receipt_count: u64,
-    transported_scratch: @mutable [|lc|::TransportedClaim],
-    received_scratch: @mutable [u64]
-) -> |lc|::RejectionCheckOutcome
-    requires transported_input_count <= transported_inputs.length
-    requires result_claim_count <= result_claim_path_hashes.length
-    requires result_claim_count <= result_claim_active.length {
-    |lc|::reject_access_transfer_plan_with_scratch(
-        has_loan_completions,
-        result_place_in_use,
-        has_result_establishments,
-        rejection_tag,
-        extent_operand,
-        value_operand,
-        transported_inputs,
-        transported_input_count,
-        result_claim_path_hashes,
-        result_claim_active,
-        result_claim_count,
-        completion_receipt_count,
-        transported_scratch,
-        received_scratch
-    )
 }
 
 public machine mprov_bindings_equal(
@@ -517,34 +475,6 @@ public machine mprov_domain_slice_contains(
     target_domain: u64
 ) -> bool {
     |lc|::domain_slice_contains(domains, count, target_domain)
-}
-
-public machine mprov_insert_transported_claim_slice(
-    entries: @mutable [|lc|::TransportedClaim],
-    count: u64,
-    path_hash: u64,
-    claim_id: u64
-) -> |lc|::SliceCountOutcome
-    ensures result.count <= entries.length {
-    |lc|::insert_transported_claim_slice(entries, count, path_hash, claim_id)
-}
-
-public machine mprov_remove_transported_claim_slice(
-    entries: @mutable [|lc|::TransportedClaim],
-    count: u64,
-    path_hash: u64
-) -> |lc|::SliceRemoveOutcome
-    ensures result.count <= entries.length {
-    |lc|::remove_transported_claim_slice(entries, count, path_hash)
-}
-
-public machine mprov_insert_received_claim_slice(
-    claim_ids: @mutable [u64],
-    count: u64,
-    claim_id: u64
-) -> |lc|::SliceCountOutcome
-    ensures result.count <= claim_ids.length {
-    |lc|::insert_received_claim_slice(claim_ids, count, claim_id)
 }
 
 public machine mprov_complete_access_initialization_plan(
