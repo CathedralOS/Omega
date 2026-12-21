@@ -6,7 +6,7 @@ use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 
 use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 use {function_identity}/function_identity.omg as fi;
-use {target_vocabulary}/publication.omg;
+use {native_machine_forms}/entry.omg as publication;
 use {operation_operands}/integer_arithmetic.omg as integer;
 use {admit_abstract_lowering}/establishment_and_atomics.omg as abstract_lower;
 use {admit_calling_policy_plans}/plans/calling_policies.omg as call_plans;

@@ -4,7 +4,7 @@ use arm64_opcodes.omg as opcodes;
 use x86_memory_forms.omg as x86_bytes;
 use x86_integer.omg;
 use arm64_integer.omg;
-use {target_vocabulary}/arithmetic.omg;
+use {native_machine_forms}/arithmetic.omg;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 
 machine callee_saved_reg_limit(

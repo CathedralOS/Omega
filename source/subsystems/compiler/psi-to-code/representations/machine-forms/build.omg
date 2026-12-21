@@ -1,0 +1,9 @@
+use {omega}/build/dependency.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "native_machine_forms" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../function-identity" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../targets/runtime-abi" }));
+}

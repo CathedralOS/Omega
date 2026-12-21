@@ -3,7 +3,7 @@ use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 // local calls (`SCALAR_CALL`) compiled through all 5 canonical `psi-to-code`
 // stages (00 admit -> 01 select -> 02 rewrite -> 03 allocate -> 04 emit).
 
-use {target_vocabulary}/publication.omg;
+use {native_machine_forms}/entry.omg as publication;
 use {psi_wire_block_wire}/block_wire.omg;
 use {psi_artifact_codec}/integer_evidence.omg as facts;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;

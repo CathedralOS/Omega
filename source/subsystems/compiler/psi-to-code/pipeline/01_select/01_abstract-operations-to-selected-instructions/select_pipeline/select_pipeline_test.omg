@@ -1,8 +1,8 @@
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
-use {target_vocabulary}/publication.omg;
-use {target_vocabulary}/arithmetic.omg;
+use {native_machine_forms}/entry.omg as publication;
+use {native_machine_forms}/arithmetic.omg;
 use {arithmetic_policies_and_shifts}/arithmetic_policies_and_shifts.omg as arith_policy;
 use {operation_operands}/integer_arithmetic.omg as integer;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;

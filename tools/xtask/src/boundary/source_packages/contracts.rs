@@ -102,14 +102,17 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
             "/lowering/vectorize/vectorize_schedule.omg",
             "simd_cost.omg",
         ),
-        (WASM, "psi-to-code/representations/target-operations/target-vocabulary") => {
-            reads_from("/emit.omg", "publication.omg")
-        }
+        (WASM, "psi-to-code/representations/machine-forms") => reads_from("/emit.omg", "entry.omg"),
         // Alpha encodes bound arithmetic directly from its typed form.
-        (
-            "psi-to-code/targets/isa-alpha",
-            "psi-to-code/representations/target-operations/target-vocabulary",
-        ) => reads(&["arithmetic.omg"]),
+        ("psi-to-code/targets/isa-alpha", "psi-to-code/representations/machine-forms") => {
+            reads(&["arithmetic.omg", "opcodes.omg"])
+        }
+        ("psi-to-code/targets/isa-aarch64", "psi-to-code/representations/machine-forms") => {
+            reads_from(
+                "/encoding/scalar_float_and_system_forms.omg",
+                "aarch64_logical_immediate.omg",
+            )
+        }
         // Build retains the admitted source and its two side tables. It does
         // not resolve names or run type checking.
         (
@@ -252,8 +255,8 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
         // Admission owns hosted import selection. Bound images consume the
         // typed metadata and the standalone Mach-O reader checks the ABI.
         (ADMIT_NATIVE, HOSTED_ABI) => reads(&["hosted_imports.omg"]),
-        ("psi-to-code/representations/target-operations/target-vocabulary", HOSTED_ABI) => {
-            reads_from("/publication.omg", "hosted_imports.omg")
+        ("psi-to-code/representations/machine-forms", HOSTED_ABI) => {
+            reads_from("/entry.omg", "hosted_imports.omg")
         }
         (EMIT_NATIVE, HOSTED_ABI) => fixture(&["hosted_imports.omg"]),
         (package, HOSTED_ABI) => match package.strip_prefix(EMIT_NATIVE) {
@@ -517,8 +520,7 @@ mod tests {
         let plan = format!("{COMPILER}psi-to-code/representations/abstract-operations");
         let ops = format!("{COMPILER}psi-to-code/representations/operation-operands");
         let arith = format!("{owner}/integer_arithmetic.omg");
-        let published =
-            format!("{COMPILER}psi-to-code/representations/target-operations/target-vocabulary");
+        let published = format!("{COMPILER}psi-to-code/representations/machine-forms");
         assert!(permits(&owner, &plan, "build.omg", None));
         assert!(permits(
             &owner,
@@ -532,7 +534,7 @@ mod tests {
             &arith,
             Some("integer_arithmetic.omg")
         ));
-        assert!(permits(&owner, &published, &file, Some("publication.omg")));
+        assert!(permits(&owner, &published, &file, Some("entry.omg")));
         let identity = format!("{COMPILER}psi-to-code/representations/function-identity");
         assert!(permits(&owner, &identity, "build.omg", None));
         assert!(!permits(
@@ -553,12 +555,7 @@ mod tests {
             &file,
             Some("integer_arithmetic.omg")
         ));
-        assert!(!permits(
-            &owner,
-            &published,
-            &arith,
-            Some("publication.omg")
-        ));
+        assert!(!permits(&owner, &published, &arith, Some("entry.omg")));
         assert!(!permits(
             &owner,
             &format!("{COMPILER}{CODEC}"),
@@ -601,10 +598,9 @@ mod tests {
     }
 
     #[test]
-    fn alpha_reads_only_arithmetic_from_the_target_vocabulary() {
+    fn alpha_reads_only_machine_opcodes_and_arithmetic() {
         let owner = format!("{COMPILER}psi-to-code/targets/isa-alpha");
-        let provider =
-            format!("{COMPILER}psi-to-code/representations/target-operations/target-vocabulary");
+        let provider = format!("{COMPILER}psi-to-code/representations/machine-forms");
         let file = format!("{owner}/operations.omg");
         assert!(permits(&owner, &provider, "build.omg", None));
         assert!(permits(&owner, &provider, &file, Some("arithmetic.omg")));

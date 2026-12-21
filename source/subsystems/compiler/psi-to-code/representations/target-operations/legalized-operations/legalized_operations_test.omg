@@ -1,6 +1,6 @@
 use {backend_target}/target_profile.omg as tp;
 use {function_identity}/function_identity.omg as fi;
-use {target_vocabulary}/arithmetic.omg as arith;
+use {native_machine_forms}/arithmetic.omg as arith;
 use {target_vocabulary}/facts/execution_facts.omg as ef;
 use legalized_plan.omg as lp;
 use geometry/native_geometry.omg as ng;

@@ -5,7 +5,7 @@
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {function_identity}/function_identity.omg as fi;
-use {target_vocabulary}/publication.omg;
+use {native_machine_forms}/entry.omg as publication;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;

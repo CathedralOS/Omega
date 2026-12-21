@@ -2,7 +2,7 @@
 // runtime index matching, storage reach bounds, and primitive array shape rules.
 // Mirrors `structural_unit_input.rs`, `structural_reference_input.rs`, and `primitive_geometry.rs` 1:1.
 
-use {target_vocabulary}/arithmetic.omg as arith;
+use {native_machine_forms}/arithmetic.omg as arith;
 use {target_vocabulary}/operations.omg as ops;
 use {target_vocabulary}/calling/calling.omg as callv;
 

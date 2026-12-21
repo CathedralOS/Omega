@@ -1,7 +1,7 @@
 // Process builds receive the common Stage 00 input. Explicit core
 // exports and components inspect an artifact with no process entry ABI,
 // then pass the same admitted operations to the target.
-use {target_vocabulary}/publication.omg;
+use {native_machine_forms}/entry.omg as publication;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {native_front_half_pipeline}/front_half_pipeline.omg as front;
 use {native_abstract_operations}/abstract_operation_program.omg as ir;

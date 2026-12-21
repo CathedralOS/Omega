@@ -5,7 +5,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "bound_framed_machine" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target-operations/target-vocabulary" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../machine-forms" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../function-identity" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../selected-instructions/physical-recipes" }));
     _ = builder.tests.group::<|test|::BoundFramedMachineTests::run, |test|::run_bound_framed_machine_test>();

@@ -5,6 +5,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "emit_native_pipeline" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/machine-forms" }));
     // hosted_stack.omg composes stack demand with the entry shim.
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/runtime-abi" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../encoding-and-layout/encoding/entry_encoders" }));
@@ -14,9 +15,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/function-identity" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/target-operations/target-vocabulary" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/selected-instructions" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/selected-instructions/operations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/bound-framed-machine" }));
     // Hosted profiles and instruction encoders.
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../targets/target" }));

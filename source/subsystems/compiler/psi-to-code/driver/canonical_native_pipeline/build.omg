@@ -10,6 +10,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "canonical_native_pipeline" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/machine-forms" }));
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../../pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/admit_pipeline" })
@@ -20,7 +21,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/abstract-operations/optimization-unit" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/operation-operands" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/function-identity" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/target-operations/target-vocabulary" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../targets/calling-conventions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/wire" }));

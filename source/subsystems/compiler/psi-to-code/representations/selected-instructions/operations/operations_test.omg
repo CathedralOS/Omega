@@ -4,7 +4,7 @@ use atomic.omg as at;
 use calls/call_helpers.omg as ch;
 use calls/call_slots.omg as cs;
 use instructions/ieee_float_arithmetic.omg as fp;
-use instructions/instruction_forms.omg as forms;
+use {native_machine_forms}/instruction_forms.omg as forms;
 use instructions/instruction_introspection.omg as ii;
 use values.omg as vals;
 use operations.omg as ops_ep;

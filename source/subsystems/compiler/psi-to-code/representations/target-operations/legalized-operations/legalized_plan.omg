@@ -1,3 +1,4 @@
+use {native_machine_forms}/entry.omg as entry_contract;
 // Legalized operation plan sealing, preparation receipts, function ABI lookup,
 // and prepared callable invocation routing.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/src/lib.rs` 1:1.
@@ -204,8 +205,8 @@ public machine seal_prepared_execution_plan(
     transition !plan.has_execution {
         true -> PlanSealResult { error: PLAN_SEAL_ERR_NO_EXECUTION, receipt: empty_receipt },
         _ -> {
-            let same_psi: bool = |pubf|::terminal_id_eq(plan.execution_roots.psi, plan.psi);
-            let same_unit: bool = |pubf|::digest32_eq(@plan.execution_roots.optimization_unit, @plan.optimization_unit);
+            let same_psi: bool = |entry_contract|::terminal_id_eq(plan.execution_roots.psi, plan.psi);
+            let same_unit: bool = |entry_contract|::digest32_eq(@plan.execution_roots.optimization_unit, @plan.optimization_unit);
             let roots_ok: bool = same_psi && same_unit && plan.execution_roots.work_schedule_marker == plan.work_schedule_marker && plan.execution_roots.entry == plan.entry;
             transition !roots_ok {
                 true -> PlanSealResult { error: PLAN_SEAL_ERR_ROOTS_MISMATCH, receipt: empty_receipt },

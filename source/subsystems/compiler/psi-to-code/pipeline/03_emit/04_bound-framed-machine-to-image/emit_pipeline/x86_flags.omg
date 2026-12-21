@@ -3,7 +3,7 @@
 // them. Resolve targets only within this function. Unknown targets and
 // jump cycles without a decision leave the flags live.
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
-use {native_selected_instructions}/selected_instruction_program.omg as selected;
+use {native_machine_forms}/opcodes.omg as machine_forms;
 use {encoding_and_layout_x86_peephole}/x86_peephole.omg as flags;
 
 machine event(
@@ -11,8 +11,8 @@ machine event(
 ) -> u8 {
     let op: u8 = row.opcode;
     match {
-        row.reads_flags || op == |selected|::SEL_OP_MAT_BOOL || op == |selected|::SEL_OP_CSEL -> |flags|::FLAG_EVENT_READ_OR_BARRIER,
-        op == |selected|::SEL_OP_CMP_RR || op == |selected|::SEL_OP_CMP_RI || op == |selected|::SEL_OP_CMP_ZERO || op == |selected|::SEL_OP_TEST_RR || op == |selected|::SEL_OP_TEST_RI ->
+        row.reads_flags || op == |machine_forms|::OP_MAT_BOOL || op == |machine_forms|::OP_CSEL -> |flags|::FLAG_EVENT_READ_OR_BARRIER,
+        op == |machine_forms|::OP_CMP_RR || op == |machine_forms|::OP_CMP_RI || op == |machine_forms|::OP_CMP_ZERO || op == |machine_forms|::OP_TEST_RR || op == |machine_forms|::OP_TEST_RI ->
             |flags|::FLAG_EVENT_WRITE,
         _ -> |flags|::FLAG_EVENT_NONE
     }
@@ -55,8 +55,8 @@ public machine dead_after(
             _ -> {
                 let term: |bound|::BoundTerminatorEntry = program.terminators[slot];
                 transition {
-                    term.terminator_kind == |selected|::SEL_TERM_FUSED_CMP_BRANCH -> false,
-                    term.terminator_kind != |selected|::SEL_TERM_JUMP -> true,
+                    term.terminator_kind == |machine_forms|::TERM_FUSED_CMP_BRANCH -> false,
+                    term.terminator_kind != |machine_forms|::TERM_JUMP -> true,
                     _ -> {
                         let target: u64 = find(blocks, term.taken_target_block, 0);
                         transition target < blocks.length {
@@ -164,8 +164,8 @@ public machine dead_after_cached(
                         cache[local_slot] = 3u8;
                         let term: |bound|::BoundTerminatorEntry = program.terminators[slot];
                         transition {
-                            term.terminator_kind == |selected|::SEL_TERM_FUSED_CMP_BRANCH -> false,
-                            term.terminator_kind != |selected|::SEL_TERM_JUMP -> true,
+                            term.terminator_kind == |machine_forms|::TERM_FUSED_CMP_BRANCH -> false,
+                            term.terminator_kind != |machine_forms|::TERM_JUMP -> true,
                             _ -> {
                                 let target: u64 = find_cached(blocks, term.taken_target_block, 0);
                                 transition target < blocks.length {
@@ -217,7 +217,7 @@ public machine dead_after_cached(
                     true -> {
                         cache[local_slot] = code;
                         let term: |bound|::BoundTerminatorEntry = program.terminators[slot];
-                        transition term.terminator_kind == |selected|::SEL_TERM_JUMP {
+                        transition term.terminator_kind == |machine_forms|::TERM_JUMP {
                             false -> {},
                             true -> {
                                 let target: u64 = find_cached(blocks, term.taken_target_block, 0);

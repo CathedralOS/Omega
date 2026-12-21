@@ -6,10 +6,9 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "backend_isa_alpha" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/machine-forms" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/bound-framed-machine" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/selected-instructions" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../representations/target-operations/target-vocabulary" }));
     _ = builder.tests.group::<|ft|::AlphaFrameTests::run, |ft|::run_alpha_frame_test>();
     _ = builder.tests.group::<|bt|::AlphaBindingTests::run, |bt|::run_alpha_binding_test>();
 }

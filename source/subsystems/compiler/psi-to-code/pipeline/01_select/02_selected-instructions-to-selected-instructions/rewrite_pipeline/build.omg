@@ -5,6 +5,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "rewrite_selected_pipeline" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/machine-forms" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/selected-instructions/analyses" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../selected_rewrites/constant-condition-rewrites" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/wire" }));
@@ -22,7 +23,5 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../selected_rewrites/vector_promotion/scalar/strength-reduce-and-cleanup" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/selected-instructions" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/selected-instructions/operations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/target-operations/target-vocabulary" }));
     _ = builder.tests.group::<|test|::RewritePipelineTests::run, |test|::with_rewrite_bufs>();
 }

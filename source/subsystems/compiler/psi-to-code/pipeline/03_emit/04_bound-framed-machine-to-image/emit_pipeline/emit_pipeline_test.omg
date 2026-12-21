@@ -8,9 +8,9 @@ use hosted_stack.omg;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {function_identity}/function_identity.omg as fi;
-use {target_vocabulary}/publication.omg;
-use {target_vocabulary}/arithmetic.omg;
-use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {native_machine_forms}/entry.omg as publication;
+use {native_machine_forms}/arithmetic.omg;
+use {native_machine_forms}/opcodes.omg as machine_forms;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {backend_isa_alpha}/encoding.omg as alpha;
@@ -138,7 +138,7 @@ machine seed_bound_add_constants(
         instructions_len: 3u64
     };
     bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 0u8,
         source_left_preg: |bound_ir|::PHYS_REG_NONE,
         source_right_preg: |bound_ir|::PHYS_REG_NONE,
@@ -146,7 +146,7 @@ machine seed_bound_add_constants(
         ..
     };
     bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 1u8,
         source_left_preg: |bound_ir|::PHYS_REG_NONE,
         source_right_preg: |bound_ir|::PHYS_REG_NONE,
@@ -154,14 +154,14 @@ machine seed_bound_add_constants(
         ..
     };
     bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        opcode: |machine_forms|::OP_ADD_RR,
         destination_preg: 2u8,
         source_left_preg: 0u8,
         source_right_preg: 1u8,
         ..
     };
     bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 2u8,
         ..
     };
@@ -261,7 +261,7 @@ public machine test_emit_integer_word_extensions(
     bufs.bound.blocks[0].instructions_len = 1;
     bufs.bound.terminators[0].condition_preg = 0;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_EXTEND_INTEGER_WORD,
+        opcode: |machine_forms|::OP_EXTEND_INTEGER_WORD,
         word_extension: |arithmetic|::IntegerWordExtension { bits: 24, signed: true },
         destination_preg: 0,
         source_left_preg: 0,
@@ -314,7 +314,7 @@ public machine test_arm64_external_calls(
     require_ok(!|emitter|::imports_match_profile(@bufs.bound.external_imports, |target_profile_mod|::PROFILE_MACOS_ARM64, 0));
     mutable bytes: [u8; 20];
     mutable call: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CALL_EXTERNAL,
+        opcode: |machine_forms|::OP_CALL_EXTERNAL,
         call_arg_count: 3,
         ..
     };
@@ -351,21 +351,21 @@ public machine test_arm64_external_calls(
     bufs.bound.instruction_count = 2;
     bufs.bound.blocks[0].instructions_len = 2;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CALL_EXTERNAL,
+        opcode: |machine_forms|::OP_CALL_EXTERNAL,
         call_target_id: 1,
         destination_preg: 0,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CALL_EXTERNAL,
+        opcode: |machine_forms|::OP_CALL_EXTERNAL,
         call_target_id: 0,
         call_arg_count: 1,
         destination_preg: |bound_ir|::PHYS_REG_NONE,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         ..
     };
-    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_CRASH, .. };
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |machine_forms|::TERM_CRASH, .. };
     bufs.bound.external_imports.count = 2;
     bufs.bound.external_imports.entries[1] = |publication|::ExternalImportEntry {
         boundary_id: 1,
@@ -417,7 +417,7 @@ machine test_linux_syscall_arguments(
     bufs.bound.external_imports.entries[0].syscall_number = 39;
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CALL_EXTERNAL,
+        opcode: |machine_forms|::OP_CALL_EXTERNAL,
         call_target_id: 0,
         destination_preg: 0,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
@@ -533,7 +533,7 @@ public machine test_emit_crash_terminator_ud2_and_brk0(
             instructions_start: 0u64,
             instructions_len: 0u64
         };
-        out_prog.terminators[0] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_CRASH, .. };
+        out_prog.terminators[0] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |machine_forms|::TERM_CRASH, .. };
     }
 }
 
@@ -590,7 +590,7 @@ public machine test_unit_entry_zeroes_exit_register_and_pe_reports_buffer_too_sm
         instructions_start: 0u64,
         instructions_len: 0u64
     };
-    bufs.bound.terminators[1] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT, .. };
+    bufs.bound.terminators[1] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |machine_forms|::TERM_RETURN_UNIT, .. };
     let x64_helper: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
@@ -656,7 +656,7 @@ public machine test_unit_entry_zeroes_exit_register_and_pe_reports_buffer_too_sm
             instructions_start: 0u64,
             instructions_len: 0u64
         };
-        out_prog.terminators[0] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT, .. };
+        out_prog.terminators[0] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |machine_forms|::TERM_RETURN_UNIT, .. };
     }
 }
 
@@ -724,7 +724,7 @@ public machine test_emit_sext_i8_i16_i32_x86_64_and_aarch64(
             instructions_len: 3u64
         };
         out_prog.instructions[0] = |bound_ir|::BoundInstructionEntry {
-            opcode: |selected_ir|::SEL_OP_SEXT_I8,
+            opcode: |machine_forms|::OP_SEXT_I8,
             destination_preg: 0u8,
             destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
             source_left_preg: 0u8,
@@ -733,7 +733,7 @@ public machine test_emit_sext_i8_i16_i32_x86_64_and_aarch64(
             ..
         };
         out_prog.instructions[1] = |bound_ir|::BoundInstructionEntry {
-            opcode: |selected_ir|::SEL_OP_SEXT_I16,
+            opcode: |machine_forms|::OP_SEXT_I16,
             destination_preg: 1u8,
             destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
             source_left_preg: 0u8,
@@ -742,7 +742,7 @@ public machine test_emit_sext_i8_i16_i32_x86_64_and_aarch64(
             ..
         };
         out_prog.instructions[2] = |bound_ir|::BoundInstructionEntry {
-            opcode: |selected_ir|::SEL_OP_SEXT_I32,
+            opcode: |machine_forms|::OP_SEXT_I32,
             destination_preg: 0u8,
             destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
             source_left_preg: 1u8,
@@ -751,7 +751,7 @@ public machine test_emit_sext_i8_i16_i32_x86_64_and_aarch64(
             ..
         };
         out_prog.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-            terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+            terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
             condition_preg: 0u8,
             ..
         };
@@ -854,7 +854,7 @@ machine seed_three_block_branch_cfg(
         instructions_len: 1u64
     };
     bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 0u8,
         source_left_preg: |bound_ir|::PHYS_REG_NONE,
         source_right_preg: |bound_ir|::PHYS_REG_NONE,
@@ -862,7 +862,7 @@ machine seed_three_block_branch_cfg(
         ..
     };
     bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
+        terminator_kind: |machine_forms|::TERM_COND_BRANCH,
         condition_preg: 0u8,
         taken_target_block: 2u64,
         fallthrough_target_block: 3u64,
@@ -875,7 +875,7 @@ machine seed_three_block_branch_cfg(
         instructions_len: 1u64
     };
     bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 0u8,
         source_left_preg: |bound_ir|::PHYS_REG_NONE,
         source_right_preg: |bound_ir|::PHYS_REG_NONE,
@@ -883,7 +883,7 @@ machine seed_three_block_branch_cfg(
         ..
     };
     bound.terminators[1] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -894,7 +894,7 @@ machine seed_three_block_branch_cfg(
         instructions_len: 1u64
     };
     bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 0u8,
         source_left_preg: |bound_ir|::PHYS_REG_NONE,
         source_right_preg: |bound_ir|::PHYS_REG_NONE,
@@ -902,7 +902,7 @@ machine seed_three_block_branch_cfg(
         ..
     };
     bound.terminators[2] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -988,68 +988,74 @@ machine seed_rich_scalar_program(
     // r0 = 100; r1 = 3; r0 = r0 + 25; r0 = r0 - 5; r0 = r0 >>s 1; r0 = r0 << r1;
     // cmp r0, 10; r2 = mat_bool(EQ); r0 = r0 / r1; r0 = r0 % r1; [optional: r0 = r0 + (r1 << 2)]
     out_prog.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 0u8,
         immediate_value: 100u64,
         ..
     };
     out_prog.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 1u8,
         immediate_value: 3u64,
         ..
     };
     out_prog.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        opcode: |machine_forms|::OP_ADD_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         immediate_value: 25u64,
         ..
     };
     out_prog.instructions[3] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SUB_RI,
+        opcode: |machine_forms|::OP_SUB_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         immediate_value: 5u64,
         ..
     };
     out_prog.instructions[4] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SHR_S_RI,
+        opcode: |machine_forms|::OP_SHR_S_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         shift_amount: 1u8,
         ..
     };
     out_prog.instructions[5] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SHL_RR,
+        opcode: |machine_forms|::OP_SHL_RR,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         source_right_preg: 1u8,
         ..
     };
     out_prog.instructions[6] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RI,
+        opcode: |machine_forms|::OP_CMP_RI,
         source_left_preg: 0u8,
         immediate_value: 10u64,
         ..
     };
     out_prog.instructions[7] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        opcode: |machine_forms|::OP_MAT_BOOL,
         destination_preg: 2u8,
         auxiliary_kind: 0u8,
         ..
     };
     out_prog.instructions[8] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_DIV_RR,
+        opcode: |machine_forms|::OP_DIV_RR,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         source_right_preg: 1u8,
         ..
     };
+    out_prog.instructions[8].integer_registers = |machine_forms|::integer_registers(
+        out_prog.target_arch,
+        out_prog.instructions[8].opcode,
+        out_prog.instructions[8].trapping.form,
+        out_prog.instructions[8].saturating
+    );
     match include_shifted_alu {
         true -> {
             out_prog.instructions[9] = |bound_ir|::BoundInstructionEntry {
-                opcode: |selected_ir|::SEL_OP_SHIFTED_ALU_RR,
+                opcode: |machine_forms|::OP_SHIFTED_ALU_RR,
                 destination_preg: 0u8,
                 source_left_preg: 0u8,
                 source_right_preg: 1u8,
@@ -1061,7 +1067,7 @@ machine seed_rich_scalar_program(
         false -> {}
     };
     out_prog.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -1154,31 +1160,31 @@ machine seed_two_function_call_program(
         instructions_len: 1u64
     };
     out_prog.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
+        opcode: |machine_forms|::OP_CALL_DIRECT,
         destination_preg: 0u8,
         call_target_id: 2u64,
         ..
     };
     out_prog.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        opcode: |machine_forms|::OP_ADD_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         immediate_value: 1u64,
         ..
     };
     out_prog.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 0u8,
         immediate_value: 41u64,
         ..
     };
     out_prog.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
     out_prog.terminators[1] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -1390,7 +1396,7 @@ machine seed_spill_and_mem_program(
     };
     // 0: spill[1] = 42u64 (1-based spilled destination)
     out_prog.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: |bound_ir|::PHYS_REG_NONE,
         destination_spill_slot: 1u16,
         source_left_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
@@ -1400,7 +1406,7 @@ machine seed_spill_and_mem_program(
     };
     // 1: r0 = spill[1] & 255u64 (spilled lhs reload + SEL_OP_AND_MASK)
     out_prog.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_AND_MASK,
+        opcode: |machine_forms|::OP_AND_MASK,
         destination_preg: 0u8,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         source_left_preg: |bound_ir|::PHYS_REG_NONE,
@@ -1411,7 +1417,7 @@ machine seed_spill_and_mem_program(
     };
     // 2: [r1 + 16] = r0 (8-byte store)
     out_prog.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_STORE_MEM,
+        opcode: |machine_forms|::OP_STORE_MEM,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         source_left_preg: 1u8,
         source_left_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
@@ -1423,7 +1429,7 @@ machine seed_spill_and_mem_program(
     };
     // 3: r0 = [r1 + 16] (8-byte load)
     out_prog.instructions[3] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_LOAD_MEM,
+        opcode: |machine_forms|::OP_LOAD_MEM,
         destination_preg: 0u8,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         source_left_preg: 1u8,
@@ -1435,7 +1441,7 @@ machine seed_spill_and_mem_program(
     };
     // 4: r2 = byte [r1 + 3] (1-byte load)
     out_prog.instructions[4] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_LOAD_MEM,
+        opcode: |machine_forms|::OP_LOAD_MEM,
         destination_preg: 2u8,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         source_left_preg: 1u8,
@@ -1446,7 +1452,7 @@ machine seed_spill_and_mem_program(
         ..
     };
     out_prog.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -1543,8 +1549,8 @@ public machine test_spilled_integer_inputs_and_result(
         crashes? Trap {
         seed_spill_and_mem_program(arch, @mutable bufs.bound);
         bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-            opcode: |selected_ir|::SEL_OP_SATURATING_INTEGER,
-            register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+            opcode: |machine_forms|::OP_SATURATING_INTEGER,
+            register_class: |machine_forms|::REG_CLASS_GPR64,
             writes_flags: true,
             saturating: |arithmetic|::SaturatingForm {
                 operation: |arithmetic|::SAT_OP_ADD,
@@ -1558,6 +1564,12 @@ public machine test_spilled_integer_inputs_and_result(
             source_right_spill_slot: 1,
             ..
         };
+        bufs.bound.instructions[1].integer_registers = |machine_forms|::integer_registers(
+            bufs.bound.target_arch,
+            bufs.bound.instructions[1].opcode,
+            bufs.bound.instructions[1].trapping.form,
+            bufs.bound.instructions[1].saturating
+        );
         require_ok(emit_image(@bufs.bound, profile, @mutable bufs.workspace, @mutable bufs.image_output[..]).admitted);
         bufs.bound.instructions[1].source_right_spill_slot = 2;
         require_ok(!emit_image(@bufs.bound, profile, @mutable bufs.workspace, @mutable bufs.image_output[..]).admitted);
@@ -1614,13 +1626,13 @@ machine seed_nonzero_entry_spilled_return_program(
     };
     // Helper: r0 = 7u64; r0 = (r0 + (r0 << 2)) << 1 (= 7 * 10 = 70)
     out_prog.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 0u8,
         immediate_value: 7u64,
         ..
     };
     out_prog.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MUL_ADD_SHIFTED,
+        opcode: |machine_forms|::OP_MUL_ADD_SHIFTED,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         auxiliary_kind: 2u8,
@@ -1629,19 +1641,19 @@ machine seed_nonzero_entry_spilled_return_program(
     };
     // Entry: spill[1] = call machine 2(); return spill[1]
     out_prog.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
+        opcode: |machine_forms|::OP_CALL_DIRECT,
         destination_preg: |bound_ir|::PHYS_REG_NONE,
         destination_spill_slot: 1u16,
         call_target_id: 2u64,
         ..
     };
     out_prog.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
     out_prog.terminators[1] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: |bound_ir|::PHYS_REG_NONE,
         condition_spill_slot: 1u16,
         ..
@@ -1751,35 +1763,47 @@ machine seed_signed_div_rem_program(
     };
     // r0 = 84; r1 = 2; r2 = sdiv(r0, r1); r0 = srem(r0, r1) + r2 -> return r2
     out_prog.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 0u8,
         immediate_value: 84u64,
         ..
     };
     out_prog.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 1u8,
         immediate_value: 2u64,
         ..
     };
     out_prog.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_DIV_RR,
+        opcode: |machine_forms|::OP_DIV_RR,
         destination_preg: 2u8,
         source_left_preg: 0u8,
         source_right_preg: 1u8,
         auxiliary_kind: 1u8,
         ..
     };
+    out_prog.instructions[2].integer_registers = |machine_forms|::integer_registers(
+        out_prog.target_arch,
+        out_prog.instructions[2].opcode,
+        out_prog.instructions[2].trapping.form,
+        out_prog.instructions[2].saturating
+    );
     out_prog.instructions[3] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_REM_RR,
+        opcode: |machine_forms|::OP_REM_RR,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         source_right_preg: 1u8,
         auxiliary_kind: 1u8,
         ..
     };
+    out_prog.instructions[3].integer_registers = |machine_forms|::integer_registers(
+        out_prog.target_arch,
+        out_prog.instructions[3].opcode,
+        out_prog.instructions[3].trapping.form,
+        out_prog.instructions[3].saturating
+    );
     out_prog.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 2u8,
         ..
     };
@@ -1875,7 +1899,7 @@ public machine test_coalesced_copy_elision(
         crashes? Trap {
         seed_bound_add_constants(arch, @mutable bufs.bound);
         bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-            opcode: |selected_ir|::SEL_OP_COPY_I64,
+            opcode: |machine_forms|::OP_COPY_I64,
             destination_preg: 1u8,
             source_left_preg: 0u8,
             source_right_preg: |bound_ir|::PHYS_REG_NONE,
@@ -1938,7 +1962,7 @@ machine seed_saturating_arith_program(
         false -> 1u8
     };
     out_prog.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SATURATING_INTEGER,
+        opcode: |machine_forms|::OP_SATURATING_INTEGER,
         destination_preg: r_a,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         source_left_preg: r_b,
@@ -1952,8 +1976,14 @@ machine seed_saturating_arith_program(
         },
         ..
     };
+    out_prog.instructions[0].integer_registers = |machine_forms|::integer_registers(
+        out_prog.target_arch,
+        out_prog.instructions[0].opcode,
+        out_prog.instructions[0].trapping.form,
+        out_prog.instructions[0].saturating
+    );
     out_prog.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SATURATING_INTEGER,
+        opcode: |machine_forms|::OP_SATURATING_INTEGER,
         destination_preg: r_b,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         source_left_preg: r_a,
@@ -1967,8 +1997,14 @@ machine seed_saturating_arith_program(
         },
         ..
     };
+    out_prog.instructions[1].integer_registers = |machine_forms|::integer_registers(
+        out_prog.target_arch,
+        out_prog.instructions[1].opcode,
+        out_prog.instructions[1].trapping.form,
+        out_prog.instructions[1].saturating
+    );
     out_prog.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SATURATING_INTEGER,
+        opcode: |machine_forms|::OP_SATURATING_INTEGER,
         destination_preg: 0u8,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         source_left_preg: 0u8,
@@ -1982,8 +2018,14 @@ machine seed_saturating_arith_program(
         },
         ..
     };
+    out_prog.instructions[2].integer_registers = |machine_forms|::integer_registers(
+        out_prog.target_arch,
+        out_prog.instructions[2].opcode,
+        out_prog.instructions[2].trapping.form,
+        out_prog.instructions[2].saturating
+    );
     out_prog.instructions[3] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SATURATING_INTEGER,
+        opcode: |machine_forms|::OP_SATURATING_INTEGER,
         destination_preg: 0u8,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         source_left_preg: 0u8,
@@ -1997,8 +2039,14 @@ machine seed_saturating_arith_program(
         },
         ..
     };
+    out_prog.instructions[3].integer_registers = |machine_forms|::integer_registers(
+        out_prog.target_arch,
+        out_prog.instructions[3].opcode,
+        out_prog.instructions[3].trapping.form,
+        out_prog.instructions[3].saturating
+    );
     out_prog.instructions[4] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SATURATING_INTEGER,
+        opcode: |machine_forms|::OP_SATURATING_INTEGER,
         destination_preg: 2u8,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         source_left_preg: 0u8,
@@ -2012,8 +2060,14 @@ machine seed_saturating_arith_program(
         },
         ..
     };
+    out_prog.instructions[4].integer_registers = |machine_forms|::integer_registers(
+        out_prog.target_arch,
+        out_prog.instructions[4].opcode,
+        out_prog.instructions[4].trapping.form,
+        out_prog.instructions[4].saturating
+    );
     out_prog.instructions[5] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SATURATING_INTEGER,
+        opcode: |machine_forms|::OP_SATURATING_INTEGER,
         destination_preg: 0u8,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         source_left_preg: 2u8,
@@ -2027,8 +2081,14 @@ machine seed_saturating_arith_program(
         },
         ..
     };
+    out_prog.instructions[5].integer_registers = |machine_forms|::integer_registers(
+        out_prog.target_arch,
+        out_prog.instructions[5].opcode,
+        out_prog.instructions[5].trapping.form,
+        out_prog.instructions[5].saturating
+    );
     out_prog.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -2123,8 +2183,8 @@ public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
     require_ok(!bad_arm_sat.admitted && bad_arm_sat.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
 
     seed_signed_div_rem_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
-    bufs.bound.instructions[2].auxiliary_kind = |selected_ir|::SEL_DIV_WRAPPING_SIGNED;
-    bufs.bound.instructions[3].auxiliary_kind = |selected_ir|::SEL_DIV_WRAPPING_SIGNED;
+    bufs.bound.instructions[2].auxiliary_kind = |machine_forms|::DIV_WRAPPING_SIGNED;
+    bufs.bound.instructions[3].auxiliary_kind = |machine_forms|::DIV_WRAPPING_SIGNED;
     let wrapping_x64: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
@@ -2142,8 +2202,8 @@ public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
     require_ok(!bad_x64_div.admitted && bad_x64_div.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
 
     seed_signed_div_rem_program(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
-    bufs.bound.instructions[2].auxiliary_kind = |selected_ir|::SEL_DIV_WRAPPING_SIGNED;
-    bufs.bound.instructions[3].auxiliary_kind = |selected_ir|::SEL_DIV_WRAPPING_SIGNED;
+    bufs.bound.instructions[2].auxiliary_kind = |machine_forms|::DIV_WRAPPING_SIGNED;
+    bufs.bound.instructions[3].auxiliary_kind = |machine_forms|::DIV_WRAPPING_SIGNED;
     let wrapping_arm64: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_ARM64,
@@ -2284,7 +2344,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
     // 2. Verify SEL_TERM_JUMP fallthrough elision saves 5 bytes on x86-64 and 4 bytes on AArch64.
     seed_three_block_branch_cfg(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+        terminator_kind: |machine_forms|::TERM_JUMP,
         taken_target_block: 2u64,
         ..
     };
@@ -2307,7 +2367,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
 
     seed_three_block_branch_cfg(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+        terminator_kind: |machine_forms|::TERM_JUMP,
         taken_target_block: 2u64,
         ..
     };
@@ -2331,7 +2391,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
     // 3. Verify branch inversion on taken == next_block_id (I64_LT = 5 -> I64_GE = 7 -> x86 JGE 0x8D / ARM64 GE 10).
     seed_three_block_branch_cfg(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RR,
+        opcode: |machine_forms|::OP_CMP_RR,
         destination_preg: |bound_ir|::PHYS_REG_NONE,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         source_left_preg: 0u8,
@@ -2341,7 +2401,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
+        terminator_kind: |machine_forms|::TERM_FUSED_CMP_BRANCH,
         branch_condition_kind: 5u64, // I64_LT; inverted to I64_GE (0x8D) since taken=2 is next block
         taken_target_block: 2u64,
         fallthrough_target_block: 3u64,
@@ -2367,7 +2427,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
     );
     require_ok(!bad_fused_x64.admitted && bad_fused_x64.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
 
-    bufs.bound.terminators[0].terminator_kind = |selected_ir|::SEL_TERM_COND_BRANCH;
+    bufs.bound.terminators[0].terminator_kind = |machine_forms|::TERM_COND_BRANCH;
     bufs.bound.terminators[0].condition_preg = 0u8;
     bufs.bound.terminators[0].branch_condition_kind = 5u64;
     let bad_cond_x64: |emitter|::EmittedNativeImage = emit_image(
@@ -2393,7 +2453,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
                 let cond_kind: u64 = idx + 2u64;
                 seed_three_block_branch_cfg(|bound_ir|::BOUND_ARCH_X86_64, @mutable b.bound);
                 b.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-                    opcode: |selected_ir|::SEL_OP_CMP_RR,
+                    opcode: |machine_forms|::OP_CMP_RR,
                     destination_preg: |bound_ir|::PHYS_REG_NONE,
                     destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
                     source_left_preg: 0u8,
@@ -2403,7 +2463,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
                     ..
                 };
                 b.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-                    terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
+                    terminator_kind: |machine_forms|::TERM_FUSED_CMP_BRANCH,
                     branch_condition_kind: cond_kind,
                     taken_target_block: 3u64,
                     fallthrough_target_block: 2u64,
@@ -2420,7 +2480,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
 
                 seed_three_block_branch_cfg(|bound_ir|::BOUND_ARCH_AARCH64, @mutable b.bound);
                 b.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-                    opcode: |selected_ir|::SEL_OP_CMP_RR,
+                    opcode: |machine_forms|::OP_CMP_RR,
                     destination_preg: |bound_ir|::PHYS_REG_NONE,
                     destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
                     source_left_preg: 0u8,
@@ -2430,7 +2490,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
                     ..
                 };
                 b.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-                    terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
+                    terminator_kind: |machine_forms|::TERM_FUSED_CMP_BRANCH,
                     branch_condition_kind: cond_kind,
                     taken_target_block: 3u64,
                     fallthrough_target_block: 2u64,
@@ -2582,13 +2642,13 @@ public machine test_emit_compact_aarch64_movn_movz_and_x86_64_imm8(
     bufs.bound.instruction_count = 1u64;
     bufs.bound.blocks[0].instructions_len = 1u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 0u8,
         immediate_value: 18446744073709551615u64,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -2619,20 +2679,20 @@ public machine test_emit_compact_aarch64_movn_movz_and_x86_64_imm8(
     bufs.bound.instruction_count = 2u64;
     bufs.bound.blocks[0].instructions_len = 2u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        opcode: |machine_forms|::OP_ADD_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         immediate_value: 42u64,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RI,
+        opcode: |machine_forms|::OP_CMP_RI,
         source_left_preg: 0u8,
         immediate_value: 100u64,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -2658,20 +2718,20 @@ public machine test_emit_aarch64_cbz_cbnz_and_shifted_imm12(
     bufs.bound.instruction_count = 2u64;
     bufs.bound.blocks[0].instructions_len = 2u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        opcode: |machine_forms|::OP_ADD_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         immediate_value: 4096u64,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RI,
+        opcode: |machine_forms|::OP_CMP_RI,
         source_left_preg: 0u8,
         immediate_value: 65536u64,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -2708,7 +2768,7 @@ public machine test_emit_aarch64_cbz_cbnz_and_shifted_imm12(
         instructions_len: 0u64
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
+        terminator_kind: |machine_forms|::TERM_COND_BRANCH,
         condition_preg: 0u8,
         branch_condition_kind: 2u64, // NONZERO -> CBNZ X0, block 3 (+2 words)
         taken_target_block: 3u64,
@@ -2716,12 +2776,12 @@ public machine test_emit_aarch64_cbz_cbnz_and_shifted_imm12(
         ..
     };
     bufs.bound.terminators[1] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
     bufs.bound.terminators[2] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -2746,14 +2806,14 @@ public machine test_emit_aarch64_logical_immediates_and_orr_bitmask_loads(
     bufs.bound.blocks[0].instructions_len = 4u64;
     // 1. MOV_IMM64(0x5555_5555_5555_5555) -> single 4-byte ORR X0, XZR, #0x5555...
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: 0u8,
         immediate_value: 6148914691236517205u64,
         ..
     };
     // 2. AND_RI(x0, x0, 15) -> single 4-byte AND X0, X0, #0xF (0x9240_0C00 -> LE: 00 0C 40 92)
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_AND_RI,
+        opcode: |machine_forms|::OP_AND_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         immediate_value: 15u64,
@@ -2761,7 +2821,7 @@ public machine test_emit_aarch64_logical_immediates_and_orr_bitmask_loads(
     };
     // 3. OR_RI(x0, x0, 1) -> single 4-byte ORR X0, X0, #1 (0xB240_0000 -> LE: 00 00 40 B2)
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_OR_RI,
+        opcode: |machine_forms|::OP_OR_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         immediate_value: 1u64,
@@ -2769,14 +2829,14 @@ public machine test_emit_aarch64_logical_immediates_and_orr_bitmask_loads(
     };
     // 4. XOR_RI(x0, x0, 1) -> single 4-byte EOR X0, X0, #1 (0xD240_0000 -> LE: 00 00 40 D2)
     bufs.bound.instructions[3] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_XOR_RI,
+        opcode: |machine_forms|::OP_XOR_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         immediate_value: 1u64,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -2808,21 +2868,21 @@ public machine test_emit_x86_64_lea_three_operand_add_sub_ri(
     bufs.bound.instruction_count = 2u64;
     bufs.bound.blocks[0].instructions_len = 2u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        opcode: |machine_forms|::OP_ADD_RI,
         destination_preg: 2u8, // rdx
         source_left_preg: 7u8, // rdi
         immediate_value: 42u64,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SUB_RI,
+        opcode: |machine_forms|::OP_SUB_RI,
         destination_preg: 0u8, // rax
         source_left_preg: 2u8, // rdx
         immediate_value: 16u64,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -2852,28 +2912,28 @@ public machine test_emit_x86_64_compact_shift_by_one_and_lea_double(
     bufs.bound.instruction_count = 3u64;
     bufs.bound.blocks[0].instructions_len = 3u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SHL_RI,
+        opcode: |machine_forms|::OP_SHL_RI,
         destination_preg: 0u8, // rax
         source_left_preg: 7u8, // rdi
         shift_amount: 1u8,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SHR_U_RI,
+        opcode: |machine_forms|::OP_SHR_U_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         shift_amount: 1u8,
         ..
     };
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SHR_S_RI,
+        opcode: |machine_forms|::OP_SHR_S_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         shift_amount: 1u8,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -2905,35 +2965,35 @@ public machine test_emit_aarch64_mvn_cmn_and_x86_64_not_neg_imm(
     bufs.bound.instruction_count = 4u64;
     bufs.bound.blocks[0].instructions_len = 4u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_XOR_RI,
+        opcode: |machine_forms|::OP_XOR_RI,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         immediate_value: 18446744073709551615u64,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        opcode: |machine_forms|::OP_ADD_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         immediate_value: 18446744073709551600u64, // -16
         ..
     };
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SUB_RI,
+        opcode: |machine_forms|::OP_SUB_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         immediate_value: 18446744073709547520u64, // -4096
         ..
     };
     bufs.bound.instructions[3] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RI,
+        opcode: |machine_forms|::OP_CMP_RI,
         destination_preg: |bound_ir|::PHYS_REG_NONE,
         source_left_preg: 0u8,
         immediate_value: 18446744073709551615u64, // -1
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -2963,35 +3023,35 @@ public machine test_emit_aarch64_mvn_cmn_and_x86_64_not_neg_imm(
     bufs.bound.instruction_count = 4u64;
     bufs.bound.blocks[0].instructions_len = 4u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        opcode: |machine_forms|::OP_ADD_RI,
         destination_preg: 0u8, // rax
         source_left_preg: 7u8, // rdi
         immediate_value: 18446744073709551600u64, // -16
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_XOR_RI,
+        opcode: |machine_forms|::OP_XOR_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         immediate_value: 18446744073709551615u64, // !0
         ..
     };
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        opcode: |machine_forms|::OP_ADD_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         immediate_value: 18446744073709550616u64, // -1000
         ..
     };
     bufs.bound.instructions[3] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RI,
+        opcode: |machine_forms|::OP_CMP_RI,
         destination_preg: |bound_ir|::PHYS_REG_NONE,
         source_left_preg: 0u8,
         immediate_value: 18446744073709550616u64, // -1000
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -3026,7 +3086,7 @@ public machine test_emit_aarch64_lsr_asr_shifted_alu_and_x86_64_test_zero(
     bufs.bound.instruction_count = 2u64;
     bufs.bound.blocks[0].instructions_len = 2u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SHIFTED_ALU_RR,
+        opcode: |machine_forms|::OP_SHIFTED_ALU_RR,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         source_right_preg: 2u8,
@@ -3035,7 +3095,7 @@ public machine test_emit_aarch64_lsr_asr_shifted_alu_and_x86_64_test_zero(
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SHIFTED_ALU_RR,
+        opcode: |machine_forms|::OP_SHIFTED_ALU_RR,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         source_right_preg: 2u8,
@@ -3044,7 +3104,7 @@ public machine test_emit_aarch64_lsr_asr_shifted_alu_and_x86_64_test_zero(
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -3066,21 +3126,21 @@ public machine test_emit_aarch64_lsr_asr_shifted_alu_and_x86_64_test_zero(
     bufs.bound.instruction_count = 2u64;
     bufs.bound.blocks[0].instructions_len = 2u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RI,
+        opcode: |machine_forms|::OP_CMP_RI,
         destination_preg: |bound_ir|::PHYS_REG_NONE,
         source_left_preg: 0u8, // rax
         immediate_value: 0u64,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RI,
+        opcode: |machine_forms|::OP_CMP_RI,
         destination_preg: |bound_ir|::PHYS_REG_NONE,
         source_left_preg: 8u8, // r8
         immediate_value: 0u64,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -3109,35 +3169,35 @@ public machine test_emit_x86_64_inc_dec_and_identity_zero_shift_elision(
     bufs.bound.instruction_count = 4u64;
     bufs.bound.blocks[0].instructions_len = 4u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        opcode: |machine_forms|::OP_ADD_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         immediate_value: 1u64,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SUB_RI,
+        opcode: |machine_forms|::OP_SUB_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         immediate_value: 1u64,
         ..
     };
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        opcode: |machine_forms|::OP_ADD_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         immediate_value: 0u64,
         ..
     };
     bufs.bound.instructions[3] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_OR_RI,
+        opcode: |machine_forms|::OP_OR_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         immediate_value: 0u64,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -3160,28 +3220,28 @@ public machine test_emit_x86_64_inc_dec_and_identity_zero_shift_elision(
     bufs.bound.instruction_count = 3u64;
     bufs.bound.blocks[0].instructions_len = 3u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        opcode: |machine_forms|::OP_ADD_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         immediate_value: 0u64,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SHL_RI,
+        opcode: |machine_forms|::OP_SHL_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         shift_amount: 0u8,
         ..
     };
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SHR_S_RI,
+        opcode: |machine_forms|::OP_SHR_S_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         shift_amount: 0u8,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -3206,7 +3266,7 @@ public machine test_emit_x86_64_compact_mem_disp0_and_disp8(
     bufs.bound.instruction_count = 3u64;
     bufs.bound.blocks[0].instructions_len = 3u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_LOAD_MEM,
+        opcode: |machine_forms|::OP_LOAD_MEM,
         destination_preg: 0u8, // rax
         source_left_preg: 7u8, // rdi
         memory_offset: 0u32,
@@ -3214,7 +3274,7 @@ public machine test_emit_x86_64_compact_mem_disp0_and_disp8(
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_STORE_MEM,
+        opcode: |machine_forms|::OP_STORE_MEM,
         source_left_preg: 7u8, // rdi
         source_right_preg: 0u8, // rax
         memory_offset: 8u32,
@@ -3222,7 +3282,7 @@ public machine test_emit_x86_64_compact_mem_disp0_and_disp8(
         ..
     };
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_LOAD_MEM,
+        opcode: |machine_forms|::OP_LOAD_MEM,
         destination_preg: 0u8, // rax
         source_left_preg: 5u8, // rbp
         memory_offset: 0u32,
@@ -3230,7 +3290,7 @@ public machine test_emit_x86_64_compact_mem_disp0_and_disp8(
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -3268,14 +3328,14 @@ public machine test_emit_x86_64_compact_frame_and_spill_slots(
     bufs.bound.instruction_count = 1u64;
     bufs.bound.blocks[0].instructions_len = 1u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
         destination_preg: |bound_ir|::PHYS_REG_NONE,
         destination_spill_slot: 1u16,
         immediate_value: 42u64,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: |bound_ir|::PHYS_REG_NONE,
         condition_spill_slot: 1u16,
         ..
@@ -3306,7 +3366,7 @@ public machine test_emit_sel_op_neg_x86_64_and_aarch64(
     bufs.bound.instruction_count = 1u64;
     bufs.bound.blocks[0].instructions_len = 1u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_NEG,
+        opcode: |machine_forms|::OP_NEG,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
@@ -3315,7 +3375,7 @@ public machine test_emit_sel_op_neg_x86_64_and_aarch64(
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         condition_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         ..
@@ -3334,7 +3394,7 @@ public machine test_emit_sel_op_neg_x86_64_and_aarch64(
     bufs.bound.instruction_count = 1u64;
     bufs.bound.blocks[0].instructions_len = 1u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_NEG,
+        opcode: |machine_forms|::OP_NEG,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
@@ -3343,7 +3403,7 @@ public machine test_emit_sel_op_neg_x86_64_and_aarch64(
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         condition_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         ..
@@ -3369,21 +3429,21 @@ public machine test_emit_sel_op_mul_ri_x86_64_imm8_and_imm32(
     bufs.bound.instruction_count = 2u64;
     bufs.bound.blocks[0].instructions_len = 2u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MUL_RI,
+        opcode: |machine_forms|::OP_MUL_RI,
         destination_preg: 0u8,
         source_left_preg: 7u8,
         immediate_value: 77u64,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MUL_RI,
+        opcode: |machine_forms|::OP_MUL_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         immediate_value: 1000u64,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -3428,7 +3488,7 @@ public machine test_emit_test_bit_branch_aarch64_tbz_tbnz_and_x86_64_bt(
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_TEST_BIT_BRANCH,
+        terminator_kind: |machine_forms|::TERM_TEST_BIT_BRANCH,
         condition_preg: 0u8,
         branch_condition_kind: 99u64, // 64 | 35 -> TBNZ bit 35 (b5=1, b40=3)
         taken_target_block: 2u64,
@@ -3436,12 +3496,12 @@ public machine test_emit_test_bit_branch_aarch64_tbz_tbnz_and_x86_64_bt(
         ..
     };
     bufs.bound.terminators[1] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
     bufs.bound.terminators[2] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -3479,7 +3539,7 @@ public machine test_emit_test_bit_branch_aarch64_tbz_tbnz_and_x86_64_bt(
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_TEST_BIT_BRANCH,
+        terminator_kind: |machine_forms|::TERM_TEST_BIT_BRANCH,
         condition_preg: 7u8, // rdi
         branch_condition_kind: 5u64, // TBZ bit 5 -> BT + JNC
         taken_target_block: 2u64,
@@ -3487,12 +3547,12 @@ public machine test_emit_test_bit_branch_aarch64_tbz_tbnz_and_x86_64_bt(
         ..
     };
     bufs.bound.terminators[1] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
     bufs.bound.terminators[2] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -3522,7 +3582,7 @@ public machine test_emit_test_rr_and_test_ri_x86_64_and_aarch64(
     bufs.bound.instruction_count = 3u64;
     bufs.bound.blocks[0].instructions_len = 3u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_TEST_RR,
+        opcode: |machine_forms|::OP_TEST_RR,
         destination_preg: |bound_ir|::PHYS_REG_NONE,
         source_left_preg: 7u8, // rdi
         source_right_preg: 6u8, // rsi
@@ -3530,7 +3590,7 @@ public machine test_emit_test_rr_and_test_ri_x86_64_and_aarch64(
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_TEST_RI,
+        opcode: |machine_forms|::OP_TEST_RI,
         destination_preg: |bound_ir|::PHYS_REG_NONE,
         source_left_preg: 0u8, // rax
         immediate_value: 7u64,
@@ -3538,7 +3598,7 @@ public machine test_emit_test_rr_and_test_ri_x86_64_and_aarch64(
         ..
     };
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_TEST_RI,
+        opcode: |machine_forms|::OP_TEST_RI,
         destination_preg: |bound_ir|::PHYS_REG_NONE,
         source_left_preg: 7u8, // rdi
         immediate_value: 7u64,
@@ -3546,7 +3606,7 @@ public machine test_emit_test_rr_and_test_ri_x86_64_and_aarch64(
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -3573,7 +3633,7 @@ public machine test_emit_test_rr_and_test_ri_x86_64_and_aarch64(
     bufs.bound.instruction_count = 2u64;
     bufs.bound.blocks[0].instructions_len = 2u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_TEST_RR,
+        opcode: |machine_forms|::OP_TEST_RR,
         destination_preg: |bound_ir|::PHYS_REG_NONE,
         source_left_preg: 0u8,
         source_right_preg: 1u8,
@@ -3581,7 +3641,7 @@ public machine test_emit_test_rr_and_test_ri_x86_64_and_aarch64(
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_TEST_RI,
+        opcode: |machine_forms|::OP_TEST_RI,
         destination_preg: |bound_ir|::PHYS_REG_NONE,
         source_left_preg: 0u8,
         immediate_value: 7u64,
@@ -3589,7 +3649,7 @@ public machine test_emit_test_rr_and_test_ri_x86_64_and_aarch64(
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -3613,7 +3673,7 @@ public machine test_emit_arm64_bic_orn_eon_and_x86_64_compact_add_rr(
     bufs.bound.instruction_count = 3u64;
     bufs.bound.blocks[0].instructions_len = 3u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SHIFTED_ALU_RR,
+        opcode: |machine_forms|::OP_SHIFTED_ALU_RR,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         source_right_preg: 1u8,
@@ -3622,7 +3682,7 @@ public machine test_emit_arm64_bic_orn_eon_and_x86_64_compact_add_rr(
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SHIFTED_ALU_RR,
+        opcode: |machine_forms|::OP_SHIFTED_ALU_RR,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         source_right_preg: 1u8,
@@ -3631,7 +3691,7 @@ public machine test_emit_arm64_bic_orn_eon_and_x86_64_compact_add_rr(
         ..
     };
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SHIFTED_ALU_RR,
+        opcode: |machine_forms|::OP_SHIFTED_ALU_RR,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         source_right_preg: 1u8,
@@ -3640,7 +3700,7 @@ public machine test_emit_arm64_bic_orn_eon_and_x86_64_compact_add_rr(
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -3660,14 +3720,14 @@ public machine test_emit_arm64_bic_orn_eon_and_x86_64_compact_add_rr(
     bufs.bound.instruction_count = 1u64;
     bufs.bound.blocks[0].instructions_len = 1u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        opcode: |machine_forms|::OP_ADD_RR,
         destination_preg: 0u8, // rax
         source_left_preg: 0u8, // rax
         source_right_preg: 7u8, // rdi
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -3692,14 +3752,14 @@ public machine test_emit_x86_64_short_rax_imm32_encodings(
     bufs.bound.instruction_count = 2u64;
     bufs.bound.blocks[0].instructions_len = 2u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        opcode: |machine_forms|::OP_ADD_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         immediate_value: 1000u64,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RI,
+        opcode: |machine_forms|::OP_CMP_RI,
         destination_preg: |bound_ir|::PHYS_REG_NONE,
         source_left_preg: 0u8,
         immediate_value: 1000u64,
@@ -3707,7 +3767,7 @@ public machine test_emit_x86_64_short_rax_imm32_encodings(
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -3740,7 +3800,7 @@ public machine test_emit_arm64_pre_post_index_prologue_and_epilogue(
     bufs.bound.instruction_count = 0u64;
     bufs.bound.blocks[0].instructions_len = 0u64;
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -3780,21 +3840,21 @@ public machine test_emit_sel_op_ror_ri_x86_64_and_aarch64(
     bufs.bound.instruction_count = 2u64;
     bufs.bound.blocks[0].instructions_len = 2u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ROR_RI,
+        opcode: |machine_forms|::OP_ROR_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         shift_amount: 1u8,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ROR_RI,
+        opcode: |machine_forms|::OP_ROR_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         shift_amount: 7u8,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -3814,14 +3874,14 @@ public machine test_emit_sel_op_ror_ri_x86_64_and_aarch64(
     bufs.bound.instruction_count = 1u64;
     bufs.bound.blocks[0].instructions_len = 1u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ROR_RI,
+        opcode: |machine_forms|::OP_ROR_RI,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         shift_amount: 7u8,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -3847,7 +3907,7 @@ public machine test_emit_sel_op_csel_x86_64_and_aarch64(
     bufs.bound.instruction_count = 2u64;
     bufs.bound.blocks[0].instructions_len = 2u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CSEL,
+        opcode: |machine_forms|::OP_CSEL,
         destination_preg: 0u8,
         source_left_preg: 7u8,
         source_right_preg: 0u8,
@@ -3856,7 +3916,7 @@ public machine test_emit_sel_op_csel_x86_64_and_aarch64(
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CSEL,
+        opcode: |machine_forms|::OP_CSEL,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         source_right_preg: 6u8,
@@ -3865,7 +3925,7 @@ public machine test_emit_sel_op_csel_x86_64_and_aarch64(
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -3885,7 +3945,7 @@ public machine test_emit_sel_op_csel_x86_64_and_aarch64(
     bufs.bound.instruction_count = 1u64;
     bufs.bound.blocks[0].instructions_len = 1u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CSEL,
+        opcode: |machine_forms|::OP_CSEL,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         source_right_preg: 2u8,
@@ -3894,7 +3954,7 @@ public machine test_emit_sel_op_csel_x86_64_and_aarch64(
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -3931,14 +3991,14 @@ public machine test_emit_x86_64_short_backward_jmp_and_jcc_rel8(
         instructions_len: 0u64
     };
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        opcode: |machine_forms|::OP_ADD_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         immediate_value: 1u64,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RI,
+        opcode: |machine_forms|::OP_CMP_RI,
         destination_preg: |bound_ir|::PHYS_REG_NONE,
         source_left_preg: 0u8,
         immediate_value: 10u64,
@@ -3946,14 +4006,14 @@ public machine test_emit_x86_64_short_backward_jmp_and_jcc_rel8(
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
+        terminator_kind: |machine_forms|::TERM_FUSED_CMP_BRANCH,
         branch_condition_kind: 5u64, // I64_LT -> JL (0x7C = 124)
         taken_target_block: 1u64,
         fallthrough_target_block: 2u64,
         ..
     };
     bufs.bound.terminators[1] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -3973,7 +4033,7 @@ public machine test_emit_x86_64_short_backward_jmp_and_jcc_rel8(
     bufs.bound.instruction_count = 0u64;
     bufs.bound.blocks[0].instructions_len = 0u64;
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+        terminator_kind: |machine_forms|::TERM_JUMP,
         taken_target_block: 1u64,
         ..
     };
@@ -4001,42 +4061,42 @@ public machine test_emit_x86_64_elides_redundant_rex_on_mat_bool_and_narrow_mem(
     bufs.bound.instruction_count = 5u64;
     bufs.bound.blocks[0].instructions_len = 5u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        opcode: |machine_forms|::OP_MAT_BOOL,
         destination_preg: 0u8,
         auxiliary_kind: 0u8, // EQ
         reads_flags: true,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_LOAD_MEM,
+        opcode: |machine_forms|::OP_LOAD_MEM,
         destination_preg: 0u8,
         source_left_preg: 7u8,
         memory_width_bytes: 4u8,
         ..
     };
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_LOAD_MEM,
+        opcode: |machine_forms|::OP_LOAD_MEM,
         destination_preg: 0u8,
         source_left_preg: 7u8,
         memory_width_bytes: 1u8,
         ..
     };
     bufs.bound.instructions[3] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_STORE_MEM,
+        opcode: |machine_forms|::OP_STORE_MEM,
         source_left_preg: 7u8,
         source_right_preg: 0u8,
         memory_width_bytes: 1u8,
         ..
     };
     bufs.bound.instructions[4] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_STORE_MEM,
+        opcode: |machine_forms|::OP_STORE_MEM,
         source_left_preg: 7u8,
         source_right_preg: 7u8, // DIL requires REX 0x40!
         memory_width_bytes: 1u8,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -4076,7 +4136,7 @@ public machine test_emit_arm64_multireg_pre_post_index_stp_ldp(
     bufs.bound.functions[0].has_calls = true;
     bufs.bound.functions[0].callee_saved_mask = (1u32 << 19u32) | (1u32 << 20u32);
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -4122,7 +4182,7 @@ public machine test_emit_x86_64_push_pop_callee_saved_prologue_and_epilogue(
     bufs.bound.functions[0].callee_saved_mask = (1u32 << 3u32) | (1u32 << 12u32);
     bufs.bound.functions[0].callee_saved_count = 2u64;
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -4162,14 +4222,14 @@ public machine test_emit_aarch64_sel_op_mneg(
     bufs.bound.instruction_count = 1u64;
     bufs.bound.blocks[0].instructions_len = 1u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MNEG,
+        opcode: |machine_forms|::OP_MNEG,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         source_right_preg: 2u8,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -4194,7 +4254,7 @@ public machine test_emit_x86_64_scaled_index_lea(
     bufs.bound.instruction_count = 2u64;
     bufs.bound.blocks[0].instructions_len = 2u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SHIFTED_ALU_RR,
+        opcode: |machine_forms|::OP_SHIFTED_ALU_RR,
         destination_preg: 0u8,
         source_left_preg: 7u8,
         source_right_preg: 6u8,
@@ -4203,7 +4263,7 @@ public machine test_emit_x86_64_scaled_index_lea(
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SHIFTED_ALU_RR,
+        opcode: |machine_forms|::OP_SHIFTED_ALU_RR,
         destination_preg: 8u8,
         source_left_preg: 5u8,
         source_right_preg: 12u8,
@@ -4212,7 +4272,7 @@ public machine test_emit_x86_64_scaled_index_lea(
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -4241,35 +4301,35 @@ public machine test_emit_x86_64_compact_and_masks_movzx_mov32_and32(
     bufs.bound.instruction_count = 4u64;
     bufs.bound.blocks[0].instructions_len = 4u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_AND_RI,
+        opcode: |machine_forms|::OP_AND_RI,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         immediate_value: 255u64,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_AND_RI,
+        opcode: |machine_forms|::OP_AND_RI,
         destination_preg: 0u8,
         source_left_preg: 7u8,
         immediate_value: 65535u64,
         ..
     };
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_AND_MASK,
+        opcode: |machine_forms|::OP_AND_MASK,
         destination_preg: 0u8,
         source_left_preg: 6u8,
         immediate_value: 4294967295u64,
         ..
     };
     bufs.bound.instructions[3] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_AND_RI,
+        opcode: |machine_forms|::OP_AND_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         immediate_value: 2147483903u64, // 0x8000_00FF
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -4297,21 +4357,21 @@ public machine test_emit_mat_bool_ge_gt_conditions_x86_64_and_aarch64(
     bufs.bound.instruction_count = 2u64;
     bufs.bound.blocks[0].instructions_len = 2u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        opcode: |machine_forms|::OP_MAT_BOOL,
         destination_preg: 0u8,
         auxiliary_kind: 6u8, // IGE
         reads_flags: true,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        opcode: |machine_forms|::OP_MAT_BOOL,
         destination_preg: 0u8,
         auxiliary_kind: 9u8, // UGT
         reads_flags: true,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -4330,21 +4390,21 @@ public machine test_emit_mat_bool_ge_gt_conditions_x86_64_and_aarch64(
     bufs.bound.instruction_count = 2u64;
     bufs.bound.blocks[0].instructions_len = 2u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        opcode: |machine_forms|::OP_MAT_BOOL,
         destination_preg: 0u8,
         auxiliary_kind: 6u8, // IGE -> inv_cond = LT (11 = 0xB)
         reads_flags: true,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        opcode: |machine_forms|::OP_MAT_BOOL,
         destination_preg: 0u8,
         auxiliary_kind: 9u8, // UGT -> inv_cond = LS (9 = 0x9)
         reads_flags: true,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -4372,28 +4432,28 @@ public machine test_emit_mul_ri_lea_x86_64_and_shifted_add_sub_aarch64(
     bufs.bound.instruction_count = 3u64;
     bufs.bound.blocks[0].instructions_len = 3u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MUL_RI,
+        opcode: |machine_forms|::OP_MUL_RI,
         destination_preg: 0u8,
         source_left_preg: 7u8,
         immediate_value: 3u64,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MUL_RI,
+        opcode: |machine_forms|::OP_MUL_RI,
         destination_preg: 8u8,
         source_left_preg: 9u8,
         immediate_value: 5u64,
         ..
     };
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MUL_RI,
+        opcode: |machine_forms|::OP_MUL_RI,
         destination_preg: 0u8,
         source_left_preg: 5u8,
         immediate_value: 9u64,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -4418,28 +4478,28 @@ public machine test_emit_mul_ri_lea_x86_64_and_shifted_add_sub_aarch64(
     bufs.bound.instruction_count = 3u64;
     bufs.bound.blocks[0].instructions_len = 3u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MUL_RI,
+        opcode: |machine_forms|::OP_MUL_RI,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         immediate_value: 9u64,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MUL_RI,
+        opcode: |machine_forms|::OP_MUL_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         immediate_value: 18446744073709551609u64, // -7 = 1 - 2^3
         ..
     };
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MUL_RI,
+        opcode: |machine_forms|::OP_MUL_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         immediate_value: 16u64, // 2^4
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -4470,7 +4530,7 @@ public machine test_emit_aarch64_ubfx_and_sbfx(
     bufs.bound.instruction_count = 2u64;
     bufs.bound.blocks[0].instructions_len = 2u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_UBFX,
+        opcode: |machine_forms|::OP_UBFX,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         shift_amount: 8u8,
@@ -4478,7 +4538,7 @@ public machine test_emit_aarch64_ubfx_and_sbfx(
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SBFX,
+        opcode: |machine_forms|::OP_SBFX,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         shift_amount: 16u8,
@@ -4486,7 +4546,7 @@ public machine test_emit_aarch64_ubfx_and_sbfx(
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -4518,42 +4578,42 @@ public machine test_emit_aarch64_split24_add_sub_and_bitwise_identities(
     bufs.bound.instruction_count = 5u64;
     bufs.bound.blocks[0].instructions_len = 5u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        opcode: |machine_forms|::OP_ADD_RI,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         immediate_value: 74565u64, // 0x12345
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        opcode: |machine_forms|::OP_ADD_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         immediate_value: 18446744073709477051u64, // -0x12345
         ..
     };
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_AND_RI,
+        opcode: |machine_forms|::OP_AND_RI,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         immediate_value: 18446744073709551615u64,
         ..
     };
     bufs.bound.instructions[3] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_AND_RI,
+        opcode: |machine_forms|::OP_AND_RI,
         destination_preg: 2u8,
         source_left_preg: 0u8,
         immediate_value: 0u64,
         ..
     };
     bufs.bound.instructions[4] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_OR_RI,
+        opcode: |machine_forms|::OP_OR_RI,
         destination_preg: 3u8,
         source_left_preg: 0u8,
         immediate_value: 18446744073709551615u64,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -4590,7 +4650,7 @@ public machine test_emit_aarch64_ror_shifted_logical_alu(
     bufs.bound.instruction_count = 2u64;
     bufs.bound.blocks[0].instructions_len = 2u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SHIFTED_ALU_RR,
+        opcode: |machine_forms|::OP_SHIFTED_ALU_RR,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         source_right_preg: 2u8,
@@ -4599,7 +4659,7 @@ public machine test_emit_aarch64_ror_shifted_logical_alu(
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SHIFTED_ALU_RR,
+        opcode: |machine_forms|::OP_SHIFTED_ALU_RR,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         source_right_preg: 2u8,
@@ -4608,7 +4668,7 @@ public machine test_emit_aarch64_ror_shifted_logical_alu(
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -4637,35 +4697,35 @@ public machine test_emit_self_operand_alu_rr_fast_paths_x86_64_and_aarch64(
     bufs.bound.instruction_count = 4u64;
     bufs.bound.blocks[0].instructions_len = 4u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SUB_RR,
+        opcode: |machine_forms|::OP_SUB_RR,
         destination_preg: 0u8,
         source_left_preg: 7u8,
         source_right_preg: 7u8,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_XOR_RR,
+        opcode: |machine_forms|::OP_XOR_RR,
         destination_preg: 8u8,
         source_left_preg: 9u8,
         source_right_preg: 9u8,
         ..
     };
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_AND_RR,
+        opcode: |machine_forms|::OP_AND_RR,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         source_right_preg: 0u8,
         ..
     };
     bufs.bound.instructions[3] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_OR_RR,
+        opcode: |machine_forms|::OP_OR_RR,
         destination_preg: 0u8,
         source_left_preg: 7u8,
         source_right_preg: 7u8,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -4689,28 +4749,28 @@ public machine test_emit_self_operand_alu_rr_fast_paths_x86_64_and_aarch64(
     bufs.bound.instruction_count = 3u64;
     bufs.bound.blocks[0].instructions_len = 3u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SUB_RR,
+        opcode: |machine_forms|::OP_SUB_RR,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         source_right_preg: 1u8,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_AND_RR,
+        opcode: |machine_forms|::OP_AND_RR,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         source_right_preg: 0u8,
         ..
     };
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_OR_RR,
+        opcode: |machine_forms|::OP_OR_RR,
         destination_preg: 2u8,
         source_left_preg: 1u8,
         source_right_preg: 1u8,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -4738,37 +4798,37 @@ public machine test_emits_aarch64_csinc_csinv_csneg_and_refuses_invalid_variants
     bufs.bound.instruction_count = 3u64;
     bufs.bound.blocks[0].instructions_len = 3u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CSEL,
+        opcode: |machine_forms|::OP_CSEL,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         source_right_preg: 2u8,
         auxiliary_kind: 3u8,
-        shift_amount: |selected_ir|::SEL_CSEL_INC,
+        shift_amount: |machine_forms|::CSEL_INC,
         reads_flags: true,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CSEL,
+        opcode: |machine_forms|::OP_CSEL,
         destination_preg: 3u8,
         source_left_preg: 4u8,
         source_right_preg: 5u8,
         auxiliary_kind: 2u8,
-        shift_amount: |selected_ir|::SEL_CSEL_INV,
+        shift_amount: |machine_forms|::CSEL_INV,
         reads_flags: true,
         ..
     };
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CSEL,
+        opcode: |machine_forms|::OP_CSEL,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         source_right_preg: 0u8,
         auxiliary_kind: 3u8,
-        shift_amount: |selected_ir|::SEL_CSEL_NEG,
+        shift_amount: |machine_forms|::CSEL_NEG,
         reads_flags: true,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -4798,12 +4858,12 @@ public machine test_emits_aarch64_csinc_csinv_csneg_and_refuses_invalid_variants
     bufs.bound.instruction_count = 1u64;
     bufs.bound.blocks[0].instructions_len = 1u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CSEL,
+        opcode: |machine_forms|::OP_CSEL,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         source_right_preg: 2u8,
         auxiliary_kind: 2u8,
-        shift_amount: |selected_ir|::SEL_CSEL_NEG,
+        shift_amount: |machine_forms|::CSEL_NEG,
         reads_flags: true,
         ..
     };
@@ -4833,56 +4893,56 @@ public machine test_emit_x86_64_mul_and_ri_identities_and_short_test_rax(
     bufs.bound.instruction_count = 7u64;
     bufs.bound.blocks[0].instructions_len = 7u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MUL_RI,
+        opcode: |machine_forms|::OP_MUL_RI,
         destination_preg: 0u8,
         source_left_preg: 7u8,
         immediate_value: 0u64,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MUL_RI,
+        opcode: |machine_forms|::OP_MUL_RI,
         destination_preg: 7u8,
         source_left_preg: 7u8,
         immediate_value: 1u64,
         ..
     };
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MUL_RI,
+        opcode: |machine_forms|::OP_MUL_RI,
         destination_preg: 7u8,
         source_left_preg: 7u8,
         immediate_value: 2u64,
         ..
     };
     bufs.bound.instructions[3] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MUL_RI,
+        opcode: |machine_forms|::OP_MUL_RI,
         destination_preg: 0u8,
         source_left_preg: 7u8,
         immediate_value: 2u64,
         ..
     };
     bufs.bound.instructions[4] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_AND_RI,
+        opcode: |machine_forms|::OP_AND_RI,
         destination_preg: 8u8,
         source_left_preg: 7u8,
         immediate_value: 0u64,
         ..
     };
     bufs.bound.instructions[5] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_AND_RI,
+        opcode: |machine_forms|::OP_AND_RI,
         destination_preg: 7u8,
         source_left_preg: 7u8,
         immediate_value: 18446744073709551615u64,
         ..
     };
     bufs.bound.instructions[6] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_TEST_RI,
+        opcode: |machine_forms|::OP_TEST_RI,
         source_left_preg: 0u8,
         immediate_value: 18446744071562067968u64,
         writes_flags: true,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -4913,37 +4973,37 @@ public machine test_emit_aarch64_csel_xzr_zero_one_all_ones(
     bufs.bound.instruction_count = 3u64;
     bufs.bound.blocks[0].instructions_len = 3u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CSEL,
+        opcode: |machine_forms|::OP_CSEL,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         source_right_preg: 1u8,
         auxiliary_kind: 3u8,
-        shift_amount: |selected_ir|::SEL_CSEL_ZERO,
+        shift_amount: |machine_forms|::CSEL_ZERO,
         reads_flags: true,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CSEL,
+        opcode: |machine_forms|::OP_CSEL,
         destination_preg: 2u8,
         source_left_preg: 3u8,
         source_right_preg: 3u8,
         auxiliary_kind: 2u8,
-        shift_amount: |selected_ir|::SEL_CSEL_ONE,
+        shift_amount: |machine_forms|::CSEL_ONE,
         reads_flags: true,
         ..
     };
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CSEL,
+        opcode: |machine_forms|::OP_CSEL,
         destination_preg: 4u8,
         source_left_preg: 5u8,
         source_right_preg: 5u8,
         auxiliary_kind: 3u8,
-        shift_amount: |selected_ir|::SEL_CSEL_ALL_ONES,
+        shift_amount: |machine_forms|::CSEL_ALL_ONES,
         reads_flags: true,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -4972,7 +5032,7 @@ public machine test_emit_aarch64_extended_reg_add_sub_and_refuses_invalid(
     bufs.bound.instruction_count = 3u64;
     bufs.bound.blocks[0].instructions_len = 3u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SHIFTED_ALU_RR,
+        opcode: |machine_forms|::OP_SHIFTED_ALU_RR,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         source_right_preg: 2u8,
@@ -4981,7 +5041,7 @@ public machine test_emit_aarch64_extended_reg_add_sub_and_refuses_invalid(
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SHIFTED_ALU_RR,
+        opcode: |machine_forms|::OP_SHIFTED_ALU_RR,
         destination_preg: 3u8,
         source_left_preg: 4u8,
         source_right_preg: 5u8,
@@ -4990,7 +5050,7 @@ public machine test_emit_aarch64_extended_reg_add_sub_and_refuses_invalid(
         ..
     };
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SHIFTED_ALU_RR,
+        opcode: |machine_forms|::OP_SHIFTED_ALU_RR,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         source_right_preg: 2u8,
@@ -4999,7 +5059,7 @@ public machine test_emit_aarch64_extended_reg_add_sub_and_refuses_invalid(
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -5029,7 +5089,7 @@ public machine test_emit_aarch64_extended_reg_add_sub_and_refuses_invalid(
     bufs.bound.instruction_count = 1u64;
     bufs.bound.blocks[0].instructions_len = 1u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SHIFTED_ALU_RR,
+        opcode: |machine_forms|::OP_SHIFTED_ALU_RR,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         source_right_preg: 2u8,
@@ -5060,43 +5120,43 @@ public machine test_emits_aarch64_shifted_and_extended_cmp_rr_and_refuses_invali
     bufs.bound.instruction_count = 4u64;
     bufs.bound.blocks[0].instructions_len = 4u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RR,
+        opcode: |machine_forms|::OP_CMP_RR,
         source_left_preg: 1u8,
         source_right_preg: 2u8,
-        auxiliary_kind: |selected_ir|::SEL_CMP_RR_SHIFTED,
+        auxiliary_kind: |machine_forms|::CMP_RR_SHIFTED,
         shift_amount: 3u8,
         writes_flags: true,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RR,
+        opcode: |machine_forms|::OP_CMP_RR,
         source_left_preg: 1u8,
         source_right_preg: 2u8,
-        auxiliary_kind: |selected_ir|::SEL_CMP_RR_SHIFTED,
+        auxiliary_kind: |machine_forms|::CMP_RR_SHIFTED,
         shift_amount: 132u8,
         writes_flags: true,
         ..
     };
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RR,
+        opcode: |machine_forms|::OP_CMP_RR,
         source_left_preg: 3u8,
         source_right_preg: 4u8,
-        auxiliary_kind: |selected_ir|::SEL_CMP_RR_EXTENDED,
+        auxiliary_kind: |machine_forms|::CMP_RR_EXTENDED,
         shift_amount: 18u8,
         writes_flags: true,
         ..
     };
     bufs.bound.instructions[3] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RR,
+        opcode: |machine_forms|::OP_CMP_RR,
         source_left_preg: 5u8,
         source_right_preg: 6u8,
-        auxiliary_kind: |selected_ir|::SEL_CMP_RR_EXTENDED,
+        auxiliary_kind: |machine_forms|::CMP_RR_EXTENDED,
         shift_amount: 32u8,
         writes_flags: true,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -5138,10 +5198,10 @@ public machine test_emits_aarch64_shifted_and_extended_cmp_rr_and_refuses_invali
     bufs.bound.instruction_count = 1u64;
     bufs.bound.blocks[0].instructions_len = 1u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RR,
+        opcode: |machine_forms|::OP_CMP_RR,
         source_left_preg: 1u8,
         source_right_preg: 2u8,
-        auxiliary_kind: |selected_ir|::SEL_CMP_RR_SHIFTED,
+        auxiliary_kind: |machine_forms|::CMP_RR_SHIFTED,
         shift_amount: 3u8,
         writes_flags: true,
         ..
@@ -5168,34 +5228,34 @@ public machine test_emits_aarch64_shifted_tst_and_bics_and_refuses_invalid(
     bufs.bound.instruction_count = 3u64;
     bufs.bound.blocks[0].instructions_len = 3u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_TEST_RR,
+        opcode: |machine_forms|::OP_TEST_RR,
         source_left_preg: 1u8,
         source_right_preg: 2u8,
-        auxiliary_kind: |selected_ir|::SEL_TEST_RR_SHIFTED,
+        auxiliary_kind: |machine_forms|::TEST_RR_SHIFTED,
         shift_amount: 197u8,
         writes_flags: true,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_TEST_RR,
+        opcode: |machine_forms|::OP_TEST_RR,
         source_left_preg: 3u8,
         source_right_preg: 4u8,
-        auxiliary_kind: |selected_ir|::SEL_TEST_RR_BICS,
+        auxiliary_kind: |machine_forms|::TEST_RR_BICS,
         shift_amount: 0u8,
         writes_flags: true,
         ..
     };
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_TEST_RR,
+        opcode: |machine_forms|::OP_TEST_RR,
         source_left_preg: 3u8,
         source_right_preg: 4u8,
-        auxiliary_kind: |selected_ir|::SEL_TEST_RR_BICS,
+        auxiliary_kind: |machine_forms|::TEST_RR_BICS,
         shift_amount: 71u8,
         writes_flags: true,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -5225,10 +5285,10 @@ public machine test_emits_aarch64_shifted_tst_and_bics_and_refuses_invalid(
     bufs.bound.instruction_count = 1u64;
     bufs.bound.blocks[0].instructions_len = 1u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_TEST_RR,
+        opcode: |machine_forms|::OP_TEST_RR,
         source_left_preg: 1u8,
         source_right_preg: 2u8,
-        auxiliary_kind: |selected_ir|::SEL_TEST_RR_BICS,
+        auxiliary_kind: |machine_forms|::TEST_RR_BICS,
         shift_amount: 0u8,
         writes_flags: true,
         ..
@@ -5248,19 +5308,19 @@ public machine test_packed_load_before_jump_observes_successor_flags(
     crashes? Trap {
     seed_three_block_branch_cfg(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_LOAD_MEM,
+        opcode: |machine_forms|::OP_LOAD_MEM,
         destination_preg: 0,
         source_left_preg: 7,
         memory_width_bytes: 3,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+        terminator_kind: |machine_forms|::TERM_JUMP,
         taken_target_block: 2,
         ..
     };
     bufs.bound.terminators[1] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+        terminator_kind: |machine_forms|::TERM_JUMP,
         taken_target_block: 9,
         ..
     };
@@ -5273,7 +5333,7 @@ public machine test_packed_load_before_jump_observes_successor_flags(
     );
     require_ok(dead.admitted);
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        opcode: |machine_forms|::OP_MAT_BOOL,
         reads_flags: true,
         destination_preg: 0,
         ..
@@ -5286,7 +5346,7 @@ public machine test_packed_load_before_jump_observes_successor_flags(
     );
     require_ok(!live.admitted && live.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING && live.refusal_site == 0);
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_ZERO,
+        opcode: |machine_forms|::OP_CMP_ZERO,
         writes_flags: true,
         source_left_preg: 0,
         ..
@@ -5315,7 +5375,7 @@ public machine test_zero_materialization_respects_live_x86_flags(
     bufs.bound.instructions[3] = bufs.bound.instructions[1];
     bufs.bound.instructions[0].immediate_value = 0;
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RI,
+        opcode: |machine_forms|::OP_CMP_RI,
         destination_preg: |bound_ir|::PHYS_REG_NONE,
         source_left_preg: 0,
         source_right_preg: |bound_ir|::PHYS_REG_NONE,
@@ -5325,7 +5385,7 @@ public machine test_zero_materialization_respects_live_x86_flags(
     };
     bufs.bound.instructions[2] = bufs.bound.instructions[0];
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
+        terminator_kind: |machine_forms|::TERM_FUSED_CMP_BRANCH,
         branch_condition_kind: 2,
         taken_target_block: 3,
         fallthrough_target_block: 2,
@@ -5350,7 +5410,7 @@ public machine test_zero_materialization_respects_live_x86_flags(
     bufs.bound.instruction_count = 4;
     bufs.bound.blocks[0].instructions_len = 4;
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CMP_RR,
+        opcode: |machine_forms|::OP_CMP_RR,
         destination_preg: |bound_ir|::PHYS_REG_NONE,
         source_left_preg: 0,
         source_right_preg: 0,
@@ -5358,14 +5418,14 @@ public machine test_zero_materialization_respects_live_x86_flags(
         ..
     };
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SUB_RR,
+        opcode: |machine_forms|::OP_SUB_RR,
         destination_preg: 8,
         source_left_preg: 0,
         source_right_preg: 0,
         ..
     };
     bufs.bound.instructions[3] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MAT_BOOL,
+        opcode: |machine_forms|::OP_MAT_BOOL,
         destination_preg: 0,
         reads_flags: true,
         ..
@@ -5494,7 +5554,7 @@ machine check_shift_series(
             false -> {},
             true -> {
                 bound.instructions[index] = |bound_ir|::BoundInstructionEntry {
-                    opcode: |selected_ir|::SEL_OP_SHIFTED_ALU_RR,
+                    opcode: |machine_forms|::OP_SHIFTED_ALU_RR,
                     destination_preg: 3u8,
                     source_left_preg: 1u8,
                     source_right_preg: 0u8,
@@ -5540,8 +5600,8 @@ machine fill_page(
         true -> {
             bound.instructions[i] = |bound_ir|::BoundInstructionEntry {
                 opcode: match i < 409 {
-                    true -> |selected_ir|::SEL_OP_MOV_IMM64,
-                    false -> |selected_ir|::SEL_OP_NOP
+                    true -> |machine_forms|::OP_MOV_IMM64,
+                    false -> |machine_forms|::OP_NOP
                 },
                 destination_preg: 0,
                 source_left_preg: |bound_ir|::PHYS_REG_NONE,
@@ -5567,7 +5627,7 @@ public machine test_jump_patch_crosses_text_page(
     bufs.bound.instructions[412] = bufs.bound.instructions[1];
     bufs.bound.instructions[413] = bufs.bound.instructions[2];
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+        terminator_kind: |machine_forms|::TERM_JUMP,
         taken_target_block: 3,
         ..
     };
@@ -5623,8 +5683,8 @@ public machine test_aarch64_trapping_shift_image_words(
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
     bufs.bound.instructions[1].immediate_value = 3u64;
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_TRAPPING_INTEGER,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        opcode: |machine_forms|::OP_TRAPPING_INTEGER,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
         destination_preg: 2u8,
         source_left_preg: 0u8,
         source_right_preg: 1u8,
@@ -5642,6 +5702,12 @@ public machine test_aarch64_trapping_shift_image_words(
         },
         ..
     };
+    bufs.bound.instructions[2].integer_registers = |machine_forms|::integer_registers(
+        bufs.bound.target_arch,
+        bufs.bound.instructions[2].opcode,
+        bufs.bound.instructions[2].trapping.form,
+        bufs.bound.instructions[2].saturating
+    );
     let image: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_ARM64,
@@ -5701,43 +5767,43 @@ public machine test_emit_scalar_bit_ops_x86_64_and_aarch64(
     bufs.bound.instruction_count = 4u64;
     bufs.bound.blocks[0].instructions_len = 4u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        opcode: |machine_forms|::OP_BIT_OP,
         destination_preg: 0u8,
         source_left_preg: 7u8,
         source_right_preg: |bound_ir|::PHYS_REG_NONE,
         shift_amount: 64u8,
-        auxiliary_kind: |selected_ir|::SEL_BIT_OP_LEADING_ZEROS,
+        auxiliary_kind: |machine_forms|::BIT_OP_LEADING_ZEROS,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        opcode: |machine_forms|::OP_BIT_OP,
         destination_preg: 8u8,
         source_left_preg: 9u8,
         source_right_preg: |bound_ir|::PHYS_REG_NONE,
         shift_amount: 32u8,
-        auxiliary_kind: |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS,
+        auxiliary_kind: |machine_forms|::BIT_OP_TRAILING_ZEROS,
         ..
     };
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        opcode: |machine_forms|::OP_BIT_OP,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         source_right_preg: |bound_ir|::PHYS_REG_NONE,
         shift_amount: 8u8,
-        auxiliary_kind: |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS,
+        auxiliary_kind: |machine_forms|::BIT_OP_TRAILING_ZEROS,
         ..
     };
     bufs.bound.instructions[3] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        opcode: |machine_forms|::OP_BIT_OP,
         destination_preg: 0u8,
         source_left_preg: 0u8,
         source_right_preg: |bound_ir|::PHYS_REG_NONE,
         shift_amount: 64u8,
-        auxiliary_kind: |selected_ir|::SEL_BIT_OP_SWAP_BYTES,
+        auxiliary_kind: |machine_forms|::BIT_OP_SWAP_BYTES,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -5764,29 +5830,29 @@ public machine test_emit_scalar_bit_ops_x86_64_and_aarch64(
     bufs.bound.instruction_count = 6u64;
     bufs.bound.blocks[0].instructions_len = 6u64;
     bufs.bound.instructions[0].shift_amount = 8u8;
-    bufs.bound.instructions[0].auxiliary_kind = |selected_ir|::SEL_BIT_OP_LEADING_ZEROS;
+    bufs.bound.instructions[0].auxiliary_kind = |machine_forms|::BIT_OP_LEADING_ZEROS;
     bufs.bound.instructions[1].shift_amount = 16u8;
-    bufs.bound.instructions[1].auxiliary_kind = |selected_ir|::SEL_BIT_OP_LEADING_ZEROS;
+    bufs.bound.instructions[1].auxiliary_kind = |machine_forms|::BIT_OP_LEADING_ZEROS;
     bufs.bound.instructions[2].shift_amount = 16u8;
-    bufs.bound.instructions[2].auxiliary_kind = |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS;
+    bufs.bound.instructions[2].auxiliary_kind = |machine_forms|::BIT_OP_TRAILING_ZEROS;
     bufs.bound.instructions[3].shift_amount = 8u8;
-    bufs.bound.instructions[3].auxiliary_kind = |selected_ir|::SEL_BIT_OP_SWAP_BYTES;
+    bufs.bound.instructions[3].auxiliary_kind = |machine_forms|::BIT_OP_SWAP_BYTES;
     bufs.bound.instructions[4] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        opcode: |machine_forms|::OP_BIT_OP,
         destination_preg: 0u8,
         source_left_preg: 7u8,
         source_right_preg: |bound_ir|::PHYS_REG_NONE,
         shift_amount: 16u8,
-        auxiliary_kind: |selected_ir|::SEL_BIT_OP_SWAP_BYTES,
+        auxiliary_kind: |machine_forms|::BIT_OP_SWAP_BYTES,
         ..
     };
     bufs.bound.instructions[5] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        opcode: |machine_forms|::OP_BIT_OP,
         destination_preg: 8u8,
         source_left_preg: 9u8,
         source_right_preg: |bound_ir|::PHYS_REG_NONE,
         shift_amount: 32u8,
-        auxiliary_kind: |selected_ir|::SEL_BIT_OP_SWAP_BYTES,
+        auxiliary_kind: |machine_forms|::BIT_OP_SWAP_BYTES,
         ..
     };
     let x64_narrow: |emitter|::EmittedNativeImage = emit_image(
@@ -5823,79 +5889,79 @@ public machine test_emit_scalar_bit_ops_x86_64_and_aarch64(
     bufs.bound.instruction_count = 8u64;
     bufs.bound.blocks[0].instructions_len = 8u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        opcode: |machine_forms|::OP_BIT_OP,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         source_right_preg: |bound_ir|::PHYS_REG_NONE,
         shift_amount: 64u8,
-        auxiliary_kind: |selected_ir|::SEL_BIT_OP_LEADING_ZEROS,
+        auxiliary_kind: |machine_forms|::BIT_OP_LEADING_ZEROS,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        opcode: |machine_forms|::OP_BIT_OP,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         source_right_preg: |bound_ir|::PHYS_REG_NONE,
         shift_amount: 16u8,
-        auxiliary_kind: |selected_ir|::SEL_BIT_OP_LEADING_ZEROS,
+        auxiliary_kind: |machine_forms|::BIT_OP_LEADING_ZEROS,
         ..
     };
     bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        opcode: |machine_forms|::OP_BIT_OP,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         source_right_preg: |bound_ir|::PHYS_REG_NONE,
         shift_amount: 64u8,
-        auxiliary_kind: |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS,
+        auxiliary_kind: |machine_forms|::BIT_OP_TRAILING_ZEROS,
         ..
     };
     bufs.bound.instructions[3] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        opcode: |machine_forms|::OP_BIT_OP,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         source_right_preg: |bound_ir|::PHYS_REG_NONE,
         shift_amount: 8u8,
-        auxiliary_kind: |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS,
+        auxiliary_kind: |machine_forms|::BIT_OP_TRAILING_ZEROS,
         ..
     };
     bufs.bound.instructions[4] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        opcode: |machine_forms|::OP_BIT_OP,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         source_right_preg: |bound_ir|::PHYS_REG_NONE,
         shift_amount: 64u8,
-        auxiliary_kind: |selected_ir|::SEL_BIT_OP_SWAP_BYTES,
+        auxiliary_kind: |machine_forms|::BIT_OP_SWAP_BYTES,
         ..
     };
     bufs.bound.instructions[5] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        opcode: |machine_forms|::OP_BIT_OP,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         source_right_preg: |bound_ir|::PHYS_REG_NONE,
         shift_amount: 32u8,
-        auxiliary_kind: |selected_ir|::SEL_BIT_OP_SWAP_BYTES,
+        auxiliary_kind: |machine_forms|::BIT_OP_SWAP_BYTES,
         ..
     };
     bufs.bound.instructions[6] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        opcode: |machine_forms|::OP_BIT_OP,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         source_right_preg: |bound_ir|::PHYS_REG_NONE,
         shift_amount: 16u8,
-        auxiliary_kind: |selected_ir|::SEL_BIT_OP_SWAP_BYTES,
+        auxiliary_kind: |machine_forms|::BIT_OP_SWAP_BYTES,
         ..
     };
     bufs.bound.instructions[7] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_BIT_OP,
+        opcode: |machine_forms|::OP_BIT_OP,
         destination_preg: 0u8,
         source_left_preg: 1u8,
         source_right_preg: |bound_ir|::PHYS_REG_NONE,
         shift_amount: 8u8,
-        auxiliary_kind: |selected_ir|::SEL_BIT_OP_SWAP_BYTES,
+        auxiliary_kind: |machine_forms|::BIT_OP_SWAP_BYTES,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -6174,8 +6240,8 @@ public machine test_emit_pipeline_entrypoints(
 
     // x86_flags: events classifies CMP_RR (write), MAT_BOOL (read/barrier), and NOP (none)
     mutable rows: [|bound_ir|::BoundInstructionEntry; 3];
-    rows[0u64].opcode = |selected_ir|::SEL_OP_CMP_RR;
-    rows[1u64].opcode = |selected_ir|::SEL_OP_MAT_BOOL;
+    rows[0u64].opcode = |machine_forms|::OP_CMP_RR;
+    rows[1u64].opcode = |machine_forms|::OP_MAT_BOOL;
     mutable flag_out: [u8; 3] = [0u8, 0u8, 0u8];
     |x86_flags|::events(@rows[..], @mutable flag_out[..], 0u64);
     require_ok(flag_out[0u64] != 0u8 && flag_out[1u64] != 0u8 && flag_out[0u64] != flag_out[1u64] && flag_out[2u64] == 0u8);
@@ -6194,14 +6260,14 @@ public machine test_emit_empty_selections_disables_x86_optimizations(
     bufs.bound.instruction_count = 1u64;
     bufs.bound.blocks[0].instructions_len = 1u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        opcode: |machine_forms|::OP_MOV_IMM64,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
         destination_preg: 0u8,
         immediate_value: 0u64,
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
         condition_preg: 0u8,
         ..
     };
@@ -6238,23 +6304,23 @@ public machine test_emit_empty_selections_disables_x86_optimizations(
         instructions_len: 1u64
     };
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_NOP,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        opcode: |machine_forms|::OP_NOP,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_NOP,
-        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        opcode: |machine_forms|::OP_NOP,
+        register_class: |machine_forms|::REG_CLASS_GPR64,
         ..
     };
     // Block 1 jumps to fallthrough Block 2; Block 2 jumps backward to Block 1.
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+        terminator_kind: |machine_forms|::TERM_JUMP,
         taken_target_block: 2u64,
         ..
     };
     bufs.bound.terminators[1] = |bound_ir|::BoundTerminatorEntry {
-        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+        terminator_kind: |machine_forms|::TERM_JUMP,
         taken_target_block: 1u64,
         ..
     };
@@ -6340,8 +6406,8 @@ public machine test_entry_after_trap_block(
     bufs.bound.functions[0].entry_block_id = 9;
     bufs.bound.blocks[0].instructions_len = 0;
     bufs.bound.blocks[1] = |bound_ir|::BoundBlockEntry { block_id: 9, .. };
-    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_CRASH, .. };
-    bufs.bound.terminators[1] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT, .. };
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |machine_forms|::TERM_CRASH, .. };
+    bufs.bound.terminators[1] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |machine_forms|::TERM_RETURN_UNIT, .. };
     let linux: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
@@ -6404,14 +6470,14 @@ public machine test_emit_alpha_batched_relocatable_link(
         instructions_len: 1u64
     };
     bufs.bound.instructions[0u64] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
+        opcode: |machine_forms|::OP_CALL_DIRECT,
         destination_preg: |bound_ir|::PHYS_REG_NONE,
         call_target_id: 2u64,
         call_arg_start: 0u64,
         call_arg_count: 0u64,
         ..
     };
-    bufs.bound.terminators[0u64].terminator_kind = |selected_ir|::SEL_TERM_RETURN_UNIT;
+    bufs.bound.terminators[0u64].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
 
     let first_res: |emitter|::EmittedNativeImage = |emitter|::emit_batch(
         @mutable bufs.workspace.text_bytes[..],
@@ -6456,7 +6522,7 @@ public machine test_emit_alpha_batched_relocatable_link(
         instructions_start: 0u64,
         instructions_len: 0u64
     };
-    bufs.bound.terminators[0u64].terminator_kind = |selected_ir|::SEL_TERM_RETURN_UNIT;
+    bufs.bound.terminators[0u64].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
 
     let final_res: |emitter|::EmittedNativeImage = |emitter|::emit_batch(
         @mutable bufs.workspace.text_bytes[..],
@@ -6541,7 +6607,7 @@ machine seed_alpha_chain_batch(
                 match calls_next {
                     true -> {
                         prog.instructions[inst_cursor] = |bound_ir|::BoundInstructionEntry {
-                            opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
+                            opcode: |machine_forms|::OP_CALL_DIRECT,
                             destination_preg: |bound_ir|::PHYS_REG_NONE,
                             call_target_id: total,
                             call_arg_start: 0u64,
@@ -6551,7 +6617,7 @@ machine seed_alpha_chain_batch(
                     },
                     false -> {}
                 };
-                prog.terminators[local_idx].terminator_kind = |selected_ir|::SEL_TERM_RETURN_UNIT;
+                prog.terminators[local_idx].terminator_kind = |machine_forms|::TERM_RETURN_UNIT;
                 fill_chain(prog, base, local_idx + 1u64, count, total, inst_cursor + inst_len)
             }
         }
@@ -6902,7 +6968,7 @@ public machine test_emit_windows_import_calls(
         state.bound.instruction_count = 2;
         state.bound.blocks[0].instructions_len = 2;
         let call: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
-            opcode: |selected_ir|::SEL_OP_CALL_EXTERNAL,
+            opcode: |machine_forms|::OP_CALL_EXTERNAL,
             destination_preg: 0,
             destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
             ..
@@ -6910,7 +6976,7 @@ public machine test_emit_windows_import_calls(
         state.bound.instructions[0] = call;
         state.bound.instructions[1] = call;
         state.bound.instructions[1].call_target_id = 1;
-        state.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT, .. };
+        state.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |machine_forms|::TERM_RETURN_UNIT, .. };
         let result_image: |emitter|::EmittedNativeImage = emit_image(@state.bound, profile, @mutable state.workspace, @mutable state.image_output[..]);
         require_ok(result_image.admitted && result_image.object_format == |target_profile_mod|::FMT_COFF);
         require_ok(state.workspace.state.slot_call_count == 2 && result_image.image_byte_length <= state.image_output.length);
@@ -6987,7 +7053,7 @@ public machine test_emit_macho_external_imports_and_refusals(
     bufs.bound.instruction_count = 2u64;
     bufs.bound.blocks[0].instructions_len = 2u64;
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CALL_EXTERNAL,
+        opcode: |machine_forms|::OP_CALL_EXTERNAL,
         call_target_id: 0u64,
         call_arg_count: 0u64,
         destination_preg: 0u8,
@@ -6995,14 +7061,14 @@ public machine test_emit_macho_external_imports_and_refusals(
         ..
     };
     bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_CALL_EXTERNAL,
+        opcode: |machine_forms|::OP_CALL_EXTERNAL,
         call_target_id: 1u64,
         call_arg_count: 0u64,
         destination_preg: |bound_ir|::PHYS_REG_NONE,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         ..
     };
-    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_RETURN_UNIT, .. };
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |machine_forms|::TERM_RETURN_UNIT, .. };
 
     let emitted: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,

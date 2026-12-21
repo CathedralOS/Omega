@@ -1,3 +1,4 @@
+use {native_machine_forms}/entry.omg as entry_contract;
 // Boundary execution bindings, compiler builtin roles, IEEE-754 float arithmetic
 // append-only operation catalog, conventional sum layouts, and normalized
 // foreign/system-call realizations.
@@ -7,7 +8,7 @@ use {wire}/hashes/digest_encoder.omg as de;
 use {backend_target}/target_profile.omg as tp;
 use {backend_target}/image/component_locator.omg as cl;
 use {function_identity}/function_identity.omg as fi;
-use arithmetic.omg as arith;
+use {native_machine_forms}/arithmetic.omg as arith;
 use operations.omg as ops;
 use calling/calling.omg as callv;
 use calling/fixed_activation.omg as fact;
@@ -268,7 +269,7 @@ public machine digest32_is_zero(
     d: @[u8; 32]
 ) -> bool {
     let zero: [u8; 32] = digest32_zero();
-    |pubf|::digest32_eq(d, @zero)
+    |entry_contract|::digest32_eq(d, @zero)
 }
 
 // Mirrors `ProviderExecutionBinding::from_execution_record`.
@@ -1047,7 +1048,7 @@ public machine native_binding_stack_permits(
                 },
                 _ -> {
                     transition stack.kind == STACK_BOUNDED {
-                        true -> |pubf|::digest32_eq(@stack.execution.receipt, receipt),
+                        true -> |entry_contract|::digest32_eq(@stack.execution.receipt, receipt),
                         _ -> false
                     }
                 }
@@ -1315,7 +1316,7 @@ public machine component_slot_matches_provider(
         true -> false,
         _ -> {
             let expected: [u8; 32] = |cl|::component_export_slot(enc, provider.vocabulary_marker, @provider.program_fingerprint, application_commitment);
-            |pubf|::digest32_eq(locator_slot_commitment, @expected)
+            |entry_contract|::digest32_eq(locator_slot_commitment, @expected)
         }
     }
 }

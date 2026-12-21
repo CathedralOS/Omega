@@ -1,7 +1,7 @@
 use emit_pipeline.omg as pipeline;
 use text_buffer.omg as text;
 use x86_memory_forms.omg as x86_bytes;
-use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {native_machine_forms}/opcodes.omg as machine_forms;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_isa_x86_64}/encoding/scalar_and_float_forms.omg as x86_scalar;
 use {backend_isa_x86_64}/encoding/selected_form_encoding.omg as x86_selected;
@@ -42,7 +42,7 @@ machine encode_x86_64_test_rr(
     let lhs: u8 = inst.source_left_preg;
     let rhs: u8 = inst.source_right_preg;
     match {
-        inst.auxiliary_kind != |selected_ir|::SEL_TEST_RR_PLAIN || inst.shift_amount != 0u8 ->
+        inst.auxiliary_kind != |machine_forms|::TEST_RR_PLAIN || inst.shift_amount != 0u8 ->
             |text|::EncodeCursor {
                 status: |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP,
                 site: site,
@@ -147,7 +147,7 @@ machine append_x86_scalar_bit_op(
     let hi_dst: bool = dst >= 8u8;
     transition {
         pos > |text|::REL32_SPAN -> |text|::INVALID_OFFSET,
-        aux == |selected_ir|::SEL_BIT_OP_LEADING_ZEROS -> {
+        aux == |machine_forms|::BIT_OP_LEADING_ZEROS -> {
             match width {
                 64u8 -> {
                     let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_leading_zeros(true, lhs, dst, @mutable workspace.instruction_scratch[..]);
@@ -234,7 +234,7 @@ machine append_x86_scalar_bit_op(
                 _ -> |text|::INVALID_OFFSET
             }
         },
-        aux == |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS -> {
+        aux == |machine_forms|::BIT_OP_TRAILING_ZEROS -> {
             match width {
                 64u8 -> {
                     let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_trailing_zeros(true, lhs, dst, @mutable workspace.instruction_scratch[..]);
@@ -323,7 +323,7 @@ machine append_x86_scalar_bit_op(
                 _ -> |text|::INVALID_OFFSET
             }
         },
-        aux == |selected_ir|::SEL_BIT_OP_SWAP_BYTES -> {
+        aux == |machine_forms|::BIT_OP_SWAP_BYTES -> {
             match width {
                 64u8 -> {
                     let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_swap_bytes(true, lhs, dst, @mutable workspace.instruction_scratch[..]);

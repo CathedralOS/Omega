@@ -2,7 +2,7 @@
 // Mirrors `identity/identity.rs`, `identity/calling.rs` primitives, and `facts/code_catalogs.rs` 1:1.
 
 use {wire}/hashes/digest_encoder.omg as de;
-use arithmetic.omg as arith;
+use {native_machine_forms}/arithmetic.omg as arith;
 
 // MachineRegister wire tags (matching `identity::encode_register` 1:1).
 public const REG_X86_RAX: u8 = 0u8;

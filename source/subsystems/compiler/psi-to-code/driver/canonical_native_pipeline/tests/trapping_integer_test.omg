@@ -1,4 +1,4 @@
-use {target_vocabulary}/arithmetic.omg;
+use {native_machine_forms}/arithmetic.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;

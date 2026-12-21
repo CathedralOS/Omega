@@ -3,7 +3,7 @@ use text_buffer.omg as text;
 use arm64_opcodes.omg as opcodes;
 use frames.omg;
 use x86_memory_forms.omg as x86_bytes;
-use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {native_machine_forms}/opcodes.omg as machine_forms;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 
 // The caller keeps the stack arguments above the shadow area at the
@@ -210,7 +210,7 @@ machine prepare_result_address(
     let bank: |bound_ir|::ScalarCallLayout = |bound_ir|::argument_bank(layout, arch, true);
     let stack: u64 = outgoing_slots(inst.call_arg_count, bank.register_count);
     transition {
-        pos > |text|::REL32_SPAN || inst.opcode != |selected_ir|::SEL_OP_CALL_DIRECT || inst.high_result.present -> |text|::INVALID_OFFSET,
+        pos > |text|::REL32_SPAN || inst.opcode != |machine_forms|::OP_CALL_DIRECT || inst.high_result.present -> |text|::INVALID_OFFSET,
         slots > 510 || inst.result_storage_bytes == 0 || (inst.result_storage_bytes as u64) + shadow > slots * 8 -> |text|::INVALID_OFFSET,
         arch == |bound_ir|::BOUND_ARCH_X86_64 && hidden < 16 && shadow <= 32 && stack <= |bound_ir|::MAX_PARAMETERS -> {
             let delta: u64 = match stack > 0 {
@@ -241,8 +241,8 @@ machine emit_call_arg_marshaling(
         true -> text_len,
         false -> {
             let bank: u64 = layout.register_count;
-            transition bank == 0 || bank > 8 || arg_count > |bound_ir|::MAX_PARAMETERS || (arg_count > bank && opcode != |selected_ir|::SEL_OP_CALL_DIRECT
-                    && opcode != |selected_ir|::SEL_OP_CALL_EXTERNAL) || layout.shadow_bytes > 32 || text_len > |text|::REL32_SPAN {
+            transition bank == 0 || bank > 8 || arg_count > |bound_ir|::MAX_PARAMETERS || (arg_count > bank && opcode != |machine_forms|::OP_CALL_DIRECT
+                    && opcode != |machine_forms|::OP_CALL_EXTERNAL) || layout.shadow_bytes > 32 || text_len > |text|::REL32_SPAN {
                 true -> |text|::INVALID_OFFSET,
                 false ->
                     match {

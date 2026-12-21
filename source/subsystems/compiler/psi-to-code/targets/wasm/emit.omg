@@ -1,7 +1,7 @@
 // Lower the selected program to a validated core module. A component wraps
 // that same module and derives WIT from its exported function signature.
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
-use {target_vocabulary}/publication.omg;
+use {native_machine_forms}/entry.omg as publication;
 use integer_arithmetic.omg as arithmetic;
 use lowering/atomics_and_memory64.omg as atomics;
 use lowering/cfg/cfg_stackifier.omg as stackifier;

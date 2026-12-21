@@ -1,5 +1,6 @@
-use {target_vocabulary}/publication.omg;
-use {target_vocabulary}/arithmetic.omg;
+use {native_machine_forms}/opcodes.omg as machine_forms;
+use {native_machine_forms}/entry.omg as publication;
+use {native_machine_forms}/arithmetic.omg;
 
 // Canonical flat handoff contract produced by Stage 03
 // (`03_selected-instructions-to-bound-framed-machine`) and consumed by Stage 04
@@ -174,6 +175,7 @@ public data BoundInstructionEntry [copy] {
     // A nonzero extent requests a caller-owned, frame-local result slot.
     result_storage_bytes: u16;
     opcode: u8;
+    integer_registers: |machine_forms|::IntegerRegisters;
     trapping: TrappingInteger;
     saturating: |arithmetic|::SaturatingForm;
     word_extension: |arithmetic|::IntegerWordExtension;

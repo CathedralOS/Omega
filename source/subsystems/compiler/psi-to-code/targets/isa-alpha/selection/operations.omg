@@ -1,6 +1,6 @@
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
-use {native_selected_instructions}/selected_instruction_program.omg as selected;
-use {target_vocabulary}/arithmetic.omg;
+use {native_machine_forms}/opcodes.omg as machine_forms;
+use {native_machine_forms}/arithmetic.omg;
 use lowering/frame.omg;
 use tape.omg;
 
@@ -396,7 +396,7 @@ machine saturating_div_rem(
         false -> |tape|::DIV
     };
     transition {
-        !signed && width == 64 -> div_rem(t, out, is_rem, |selected|::SEL_DIV_UNSIGNED),
+        !signed && width == 64 -> div_rem(t, out, is_rem, |machine_forms|::DIV_UNSIGNED),
         !reduce(t, out, 7, width, signed) || !reduce(t, out, 6, width, signed) -> false,
         !signed -> {
             |tape|::pair(t, out, div_op, 7, 6);
@@ -506,11 +506,11 @@ machine div_rem(
         false -> |tape|::DIV
     };
     transition {
-        mode == |selected|::SEL_DIV_SIGNED -> {
+        mode == |machine_forms|::DIV_SIGNED -> {
             |tape|::pair(t, out, op, 7, 6);
             true
         },
-        mode == |selected|::SEL_DIV_WRAPPING_SIGNED -> {
+        mode == |machine_forms|::DIV_WRAPPING_SIGNED -> {
             |tape|::immediate(t, out, 3, 9223372036854775808u64);
             |tape|::pair(t, out, |tape|::JEQ, 5, 3);
             let check_neg1: u64 = |tape|::forward(t, out);
@@ -532,7 +532,7 @@ machine div_rem(
             |tape|::resolve(t, out, done);
             true
         },
-        mode == |selected|::SEL_DIV_UNSIGNED -> {
+        mode == |machine_forms|::DIV_UNSIGNED -> {
             |tape|::byte(t, out, |tape|::JZ);
             |tape|::byte(t, out, 6);
             let trap_zero: u64 = |tape|::forward(t, out);
@@ -818,8 +818,8 @@ machine trapping_integer(
                         out,
                         is_rem,
                         match signed {
-                            true -> |selected|::SEL_DIV_SIGNED,
-                            false -> |selected|::SEL_DIV_UNSIGNED
+                            true -> |machine_forms|::DIV_SIGNED,
+                            false -> |machine_forms|::DIV_UNSIGNED
                         }
                     ),
                 !reduce(t, out, 7, width, signed) || !reduce(t, out, 6, width, signed) -> false,
@@ -1287,13 +1287,13 @@ machine scalar_bit_op(
 ) -> bool {
     let aux: u8 = op.auxiliary_kind;
     let width: u8 = op.shift_amount;
-    let valid_aux: bool = aux == |selected|::SEL_BIT_OP_LEADING_ZEROS || aux == |selected|::SEL_BIT_OP_TRAILING_ZEROS || aux == |selected|::SEL_BIT_OP_SWAP_BYTES;
+    let valid_aux: bool = aux == |machine_forms|::BIT_OP_LEADING_ZEROS || aux == |machine_forms|::BIT_OP_TRAILING_ZEROS || aux == |machine_forms|::BIT_OP_SWAP_BYTES;
     let valid_width: bool = width == 8u8 || width == 16u8 || width == 32u8 || width == 64u8;
     transition {
         op.source_right_preg != |bound|::PHYS_REG_NONE || op.source_right_spill_slot != |bound|::SPILL_SLOT_NONE -> false,
         !valid_aux || !valid_width -> false,
         !reduce(t, out, 7, width as u16, false) -> false,
-        aux == |selected|::SEL_BIT_OP_LEADING_ZEROS -> {
+        aux == |machine_forms|::BIT_OP_LEADING_ZEROS -> {
             |tape|::pair(t, out, |tape|::MOV, 5, 7);
             match width {
                 8u8 -> {
@@ -1326,7 +1326,7 @@ machine scalar_bit_op(
             |tape|::resolve(t, out, done);
             true
         },
-        aux == |selected|::SEL_BIT_OP_TRAILING_ZEROS -> {
+        aux == |machine_forms|::BIT_OP_TRAILING_ZEROS -> {
             |tape|::pair(t, out, |tape|::MOV, 5, 7);
             |tape|::immediate(t, out, 7, width as u64);
             |tape|::byte(t, out, |tape|::JZ);
@@ -1415,18 +1415,18 @@ machine calculate(
 ) -> bool {
     let code: u8 = op.opcode;
     transition {
-        code == |selected|::SEL_OP_MOV_IMM64 -> {
+        code == |machine_forms|::OP_MOV_IMM64 -> {
             |tape|::immediate(t, out, 7, op.immediate_value);
             true
         },
-        code == |selected|::SEL_OP_FRAME_ADDRESS -> {
+        code == |machine_forms|::OP_FRAME_ADDRESS -> {
             transition op.source_left_preg != |bound|::PHYS_REG_NONE || op.source_left_spill_slot != |bound|::SPILL_SLOT_NONE || op.source_right_preg != |bound|::PHYS_REG_NONE
                     || op.source_right_spill_slot != |bound|::SPILL_SLOT_NONE {
                 true -> false,
                 false -> |frame|::frame_address(t, out, func, op.memory_offset as u64, 7u8)
             }
         },
-        code == |selected|::SEL_OP_RESULT_POINTER || (code == |selected|::SEL_OP_COPY_I64 && func.indirect_result && op.source_left_preg == 0u8 && op.source_left_spill_slot == |bound|::SPILL_SLOT_NONE) -> {
+        code == |machine_forms|::OP_RESULT_POINTER || (code == |machine_forms|::OP_COPY_I64 && func.indirect_result && op.source_left_preg == 0u8 && op.source_left_spill_slot == |bound|::SPILL_SLOT_NONE) -> {
             transition !func.indirect_result || op.source_left_spill_slot != |bound|::SPILL_SLOT_NONE || (op.source_left_preg != |bound|::PHYS_REG_NONE
                     && op.source_left_preg != 0u8) || op.source_right_preg != |bound|::PHYS_REG_NONE || op.source_right_spill_slot != |bound|::SPILL_SLOT_NONE {
                 true -> false,
@@ -1437,28 +1437,28 @@ machine calculate(
             }
         },
         !|frame|::read_home(t, out, func, op.source_left_preg, op.source_left_spill_slot, 5) -> false,
-        code == |selected|::SEL_OP_ALPHA_BOOL_NOT -> {
+        code == |machine_forms|::OP_ALPHA_BOOL_NOT -> {
             |tape|::immediate(t, out, 7, 1);
             |tape|::pair(t, out, |tape|::SUB, 7, 5);
             true
         },
-        code == |selected|::SEL_OP_NEG -> {
+        code == |machine_forms|::OP_NEG -> {
             |tape|::immediate(t, out, 7, 0);
             |tape|::pair(t, out, |tape|::SUB, 7, 5);
             true
         },
-        code == |selected|::SEL_OP_LOAD_MEM -> load_mem(t, out, op),
+        code == |machine_forms|::OP_LOAD_MEM -> load_mem(t, out, op),
         _ -> {
             |tape|::pair(t, out, |tape|::MOV, 7, 5);
             transition {
-                code == |selected|::SEL_OP_COPY_I64 -> true,
-                |selected|::is_extension(code) -> {
-                    let form: |arithmetic|::IntegerWordExtension = |selected|::extension(code, op.word_extension);
+                code == |machine_forms|::OP_COPY_I64 -> true,
+                |machine_forms|::is_extension(code) -> {
+                    let form: |arithmetic|::IntegerWordExtension = |machine_forms|::extension(code, op.word_extension);
                     form.bits < 64 && reduce(t, out, 7, form.bits as u16, form.signed)
                 },
-                code == |selected|::SEL_OP_UBFX || code == |selected|::SEL_OP_SBFX -> bitfield_extract(t, out, op, code == |selected|::SEL_OP_SBFX),
-                code == |selected|::SEL_OP_BIT_OP -> scalar_bit_op(t, out, op),
-                code == |selected|::SEL_OP_MUL_ADD_SHIFTED ->
+                code == |machine_forms|::OP_UBFX || code == |machine_forms|::OP_SBFX -> bitfield_extract(t, out, op, code == |machine_forms|::OP_SBFX),
+                code == |machine_forms|::OP_BIT_OP -> scalar_bit_op(t, out, op),
+                code == |machine_forms|::OP_MUL_ADD_SHIFTED ->
                     match op.source_right_preg == |bound|::PHYS_REG_NONE && op.source_right_spill_slot == |bound|::SPILL_SLOT_NONE && op.auxiliary_kind >= 1u8
                             && op.auxiliary_kind <= 63u8 && op.shift_amount <= 63u8 {
                         false -> false,
@@ -1470,13 +1470,13 @@ machine calculate(
                         }
                     },
                 _ -> {
-                    let trap_unary: bool = code == |selected|::SEL_OP_TRAPPING_INTEGER && (op.trapping.form.operation == |arithmetic|::TRAP_OP_CONVERT_SIGNED
+                    let trap_unary: bool = code == |machine_forms|::OP_TRAPPING_INTEGER && (op.trapping.form.operation == |arithmetic|::TRAP_OP_CONVERT_SIGNED
                         || op.trapping.form.operation == |arithmetic|::TRAP_OP_CONVERT_UNSIGNED);
-                    let shift_imm: bool = code == |selected|::SEL_OP_SHL_RI || code == |selected|::SEL_OP_SHR_U_RI || code == |selected|::SEL_OP_SHR_S_RI
-                        || code == |selected|::SEL_OP_ROR_RI;
-                    let immediate: bool = code == |selected|::SEL_OP_ALPHA_COMPARE_RI || code == |selected|::SEL_OP_ADD_RI || code == |selected|::SEL_OP_SUB_RI
-                        || code == |selected|::SEL_OP_MUL_RI || code == |selected|::SEL_OP_AND_RI || code == |selected|::SEL_OP_AND_MASK || code == |selected|::SEL_OP_OR_RI
-                        || code == |selected|::SEL_OP_XOR_RI;
+                    let shift_imm: bool = code == |machine_forms|::OP_SHL_RI || code == |machine_forms|::OP_SHR_U_RI || code == |machine_forms|::OP_SHR_S_RI
+                        || code == |machine_forms|::OP_ROR_RI;
+                    let immediate: bool = code == |machine_forms|::OP_ALPHA_COMPARE_RI || code == |machine_forms|::OP_ADD_RI || code == |machine_forms|::OP_SUB_RI
+                        || code == |machine_forms|::OP_MUL_RI || code == |machine_forms|::OP_AND_RI || code == |machine_forms|::OP_AND_MASK || code == |machine_forms|::OP_OR_RI
+                        || code == |machine_forms|::OP_XOR_RI;
                     let ready: bool = match {
                         trap_unary -> op.source_right_preg == |bound|::PHYS_REG_NONE && op.source_right_spill_slot == |bound|::SPILL_SLOT_NONE,
                         shift_imm ->
@@ -1495,54 +1495,54 @@ machine calculate(
                     };
                     transition {
                         !ready -> false,
-                        code == |selected|::SEL_OP_ALPHA_MIN_MAX -> min_max(t, out, op.auxiliary_kind),
-                        code == |selected|::SEL_OP_ALPHA_COMPARE_RR || code == |selected|::SEL_OP_ALPHA_COMPARE_RI -> compare(t, out, op.auxiliary_kind),
-                        code == |selected|::SEL_OP_SATURATING_INTEGER -> saturating_integer(t, out, op.saturating),
-                        code == |selected|::SEL_OP_TRAPPING_INTEGER -> trapping_integer(t, out, op.trapping),
-                        code == |selected|::SEL_OP_DIV_RR || code == |selected|::SEL_OP_REM_RR ->
-                            div_rem(t, out, code == |selected|::SEL_OP_REM_RR, op.auxiliary_kind),
-                        code == |selected|::SEL_OP_AND_RR || code == |selected|::SEL_OP_AND_RI || code == |selected|::SEL_OP_AND_MASK -> {
+                        code == |machine_forms|::OP_ALPHA_MIN_MAX -> min_max(t, out, op.auxiliary_kind),
+                        code == |machine_forms|::OP_ALPHA_COMPARE_RR || code == |machine_forms|::OP_ALPHA_COMPARE_RI -> compare(t, out, op.auxiliary_kind),
+                        code == |machine_forms|::OP_SATURATING_INTEGER -> saturating_integer(t, out, op.saturating),
+                        code == |machine_forms|::OP_TRAPPING_INTEGER -> trapping_integer(t, out, op.trapping),
+                        code == |machine_forms|::OP_DIV_RR || code == |machine_forms|::OP_REM_RR ->
+                            div_rem(t, out, code == |machine_forms|::OP_REM_RR, op.auxiliary_kind),
+                        code == |machine_forms|::OP_AND_RR || code == |machine_forms|::OP_AND_RI || code == |machine_forms|::OP_AND_MASK -> {
                             bitwise_64(t, out, 0u8);
                             true
                         },
-                        code == |selected|::SEL_OP_OR_RR || code == |selected|::SEL_OP_OR_RI -> {
+                        code == |machine_forms|::OP_OR_RR || code == |machine_forms|::OP_OR_RI -> {
                             bitwise_64(t, out, 1u8);
                             true
                         },
-                        code == |selected|::SEL_OP_XOR_RR || code == |selected|::SEL_OP_XOR_RI -> {
+                        code == |machine_forms|::OP_XOR_RR || code == |machine_forms|::OP_XOR_RI -> {
                             bitwise_64(t, out, 2u8);
                             true
                         },
-                        code == |selected|::SEL_OP_SHL_RR || code == |selected|::SEL_OP_SHL_RI -> {
+                        code == |machine_forms|::OP_SHL_RR || code == |machine_forms|::OP_SHL_RI -> {
                             shift_64(t, out, 0u8);
                             true
                         },
-                        code == |selected|::SEL_OP_SHR_U_RR || code == |selected|::SEL_OP_SHR_U_RI -> {
+                        code == |machine_forms|::OP_SHR_U_RR || code == |machine_forms|::OP_SHR_U_RI -> {
                             shift_64(t, out, 1u8);
                             true
                         },
-                        code == |selected|::SEL_OP_SHR_S_RR || code == |selected|::SEL_OP_SHR_S_RI -> {
+                        code == |machine_forms|::OP_SHR_S_RR || code == |machine_forms|::OP_SHR_S_RI -> {
                             shift_64(t, out, 2u8);
                             true
                         },
-                        code == |selected|::SEL_OP_ROR_RI -> {
+                        code == |machine_forms|::OP_ROR_RI -> {
                             ror_64_imm(t, out, op.shift_amount);
                             true
                         },
-                        code == |selected|::SEL_OP_MNEG -> {
+                        code == |machine_forms|::OP_MNEG -> {
                             |tape|::pair(t, out, |tape|::MUL, 7, 6);
                             |tape|::immediate(t, out, 3, 0u64);
                             |tape|::pair(t, out, |tape|::SUB, 3, 7);
                             |tape|::pair(t, out, |tape|::MOV, 7, 3);
                             true
                         },
-                        code == |selected|::SEL_OP_SHIFTED_ALU_RR -> shifted_alu_rr(t, out, op.auxiliary_kind, op.shift_amount),
-                        op.auxiliary_kind != |selected|::SEL_ARITH_WRAPPING -> false,
+                        code == |machine_forms|::OP_SHIFTED_ALU_RR -> shifted_alu_rr(t, out, op.auxiliary_kind, op.shift_amount),
+                        op.auxiliary_kind != |machine_forms|::ARITH_WRAPPING -> false,
                         _ -> {
                             let opcode: u8 = match {
-                                code == |selected|::SEL_OP_ADD_RR || code == |selected|::SEL_OP_ADD_RI -> |tape|::ADD,
-                                code == |selected|::SEL_OP_SUB_RR || code == |selected|::SEL_OP_SUB_RI -> |tape|::SUB,
-                                code == |selected|::SEL_OP_MUL_RR || code == |selected|::SEL_OP_MUL_RI -> |tape|::MUL,
+                                code == |machine_forms|::OP_ADD_RR || code == |machine_forms|::OP_ADD_RI -> |tape|::ADD,
+                                code == |machine_forms|::OP_SUB_RR || code == |machine_forms|::OP_SUB_RI -> |tape|::SUB,
+                                code == |machine_forms|::OP_MUL_RR || code == |machine_forms|::OP_MUL_RI -> |tape|::MUL,
                                 _ -> 0
                             };
                             |tape|::pair(t, out, opcode, 7, 6);
@@ -1605,11 +1605,11 @@ machine emit_direct_register(
             let left_in_reg: bool = is_allocatable_register(left_reg, op.source_left_spill_slot);
             let right_in_reg: bool = is_allocatable_register(right_reg, op.source_right_spill_slot);
             transition {
-                code == |selected|::SEL_OP_MOV_IMM64 -> {
+                code == |machine_forms|::OP_MOV_IMM64 -> {
                     |tape|::immediate(t, out, dst_reg, op.immediate_value);
                     DIRECT_EMITTED
                 },
-                code == |selected|::SEL_OP_FRAME_ADDRESS -> {
+                code == |machine_forms|::OP_FRAME_ADDRESS -> {
                     transition op.source_left_preg != |bound|::PHYS_REG_NONE || op.source_left_spill_slot != |bound|::SPILL_SLOT_NONE || op.source_right_preg != |bound|::PHYS_REG_NONE
                             || op.source_right_spill_slot != |bound|::SPILL_SLOT_NONE {
                         true -> DIRECT_REJECTED,
@@ -1620,7 +1620,7 @@ machine emit_direct_register(
                             }
                     }
                 },
-                code == |selected|::SEL_OP_RESULT_POINTER || (code == |selected|::SEL_OP_COPY_I64 && func.indirect_result && op.source_left_preg == 0u8 && op.source_left_spill_slot == |bound|::SPILL_SLOT_NONE) -> {
+                code == |machine_forms|::OP_RESULT_POINTER || (code == |machine_forms|::OP_COPY_I64 && func.indirect_result && op.source_left_preg == 0u8 && op.source_left_spill_slot == |bound|::SPILL_SLOT_NONE) -> {
                     transition !func.indirect_result || op.source_left_spill_slot != |bound|::SPILL_SLOT_NONE || (op.source_left_preg != |bound|::PHYS_REG_NONE
                             && op.source_left_preg != 0u8) || op.source_right_preg != |bound|::PHYS_REG_NONE || op.source_right_spill_slot != |bound|::SPILL_SLOT_NONE {
                         true -> DIRECT_REJECTED,
@@ -1630,24 +1630,24 @@ machine emit_direct_register(
                         }
                     }
                 },
-                code == |selected|::SEL_OP_COPY_I64 && left_in_reg -> {
+                code == |machine_forms|::OP_COPY_I64 && left_in_reg -> {
                     match dst_reg != left_reg {
                         true -> |tape|::pair(t, out, |tape|::MOV, dst_reg, left_reg),
                         false -> {}
                     };
                     DIRECT_EMITTED
                 },
-                code == |selected|::SEL_OP_ALPHA_BOOL_NOT && left_in_reg && dst_reg != left_reg -> {
+                code == |machine_forms|::OP_ALPHA_BOOL_NOT && left_in_reg && dst_reg != left_reg -> {
                     |tape|::immediate(t, out, dst_reg, 1u64);
                     |tape|::pair(t, out, |tape|::SUB, dst_reg, left_reg);
                     DIRECT_EMITTED
                 },
-                code == |selected|::SEL_OP_NEG && left_in_reg && dst_reg != left_reg -> {
+                code == |machine_forms|::OP_NEG && left_in_reg && dst_reg != left_reg -> {
                     |tape|::immediate(t, out, dst_reg, 0u64);
                     |tape|::pair(t, out, |tape|::SUB, dst_reg, left_reg);
                     DIRECT_EMITTED
                 },
-                code == |selected|::SEL_OP_LOAD_MEM && left_in_reg -> {
+                code == |machine_forms|::OP_LOAD_MEM && left_in_reg -> {
                     let width: u8 = match op.memory_width_bytes == 0u8 {
                         true -> 8u8,
                         false -> op.memory_width_bytes
@@ -1673,7 +1673,7 @@ machine emit_direct_register(
                         _ -> DIRECT_FALLBACK
                     }
                 },
-                code == |selected|::SEL_OP_MUL_ADD_SHIFTED && left_in_reg -> {
+                code == |machine_forms|::OP_MUL_ADD_SHIFTED && left_in_reg -> {
                     transition op.source_right_preg != |bound|::PHYS_REG_NONE || op.source_right_spill_slot != |bound|::SPILL_SLOT_NONE || op.auxiliary_kind < 1u8
                             || op.auxiliary_kind > 63u8 || op.shift_amount > 63u8 {
                         true -> DIRECT_REJECTED,
@@ -1689,7 +1689,7 @@ machine emit_direct_register(
                         }
                     }
                 },
-                code == |selected|::SEL_OP_ALPHA_COMPARE_RR && left_in_reg && right_in_reg -> {
+                code == |machine_forms|::OP_ALPHA_COMPARE_RR && left_in_reg && right_in_reg -> {
                     let predicate: u8 = op.auxiliary_kind;
                     transition {
                         predicate > 4u8 -> DIRECT_REJECTED,
@@ -1713,7 +1713,7 @@ machine emit_direct_register(
                         }
                     }
                 },
-                code == |selected|::SEL_OP_ALPHA_COMPARE_RI && left_in_reg -> {
+                code == |machine_forms|::OP_ALPHA_COMPARE_RI && left_in_reg -> {
                     let predicate: u8 = op.auxiliary_kind;
                     transition {
                         predicate > 4u8 -> DIRECT_REJECTED,
@@ -1738,10 +1738,10 @@ machine emit_direct_register(
                         }
                     }
                 },
-                (code == |selected|::SEL_OP_ADD_RR || code == |selected|::SEL_OP_SUB_RR || code == |selected|::SEL_OP_MUL_RR) && op.auxiliary_kind == |selected|::SEL_ARITH_WRAPPING && left_in_reg && right_in_reg -> {
+                (code == |machine_forms|::OP_ADD_RR || code == |machine_forms|::OP_SUB_RR || code == |machine_forms|::OP_MUL_RR) && op.auxiliary_kind == |machine_forms|::ARITH_WRAPPING && left_in_reg && right_in_reg -> {
                     let arith_opcode: u8 = match code {
-                        |selected|::SEL_OP_ADD_RR -> |tape|::ADD,
-                        |selected|::SEL_OP_SUB_RR -> |tape|::SUB,
+                        |machine_forms|::OP_ADD_RR -> |tape|::ADD,
+                        |machine_forms|::OP_SUB_RR -> |tape|::SUB,
                         _ -> |tape|::MUL
                     };
                     transition {
@@ -1768,31 +1768,31 @@ machine emit_direct_register(
                         }
                     }
                 },
-                (code == |selected|::SEL_OP_ADD_RI || code == |selected|::SEL_OP_SUB_RI || code == |selected|::SEL_OP_MUL_RI) && op.auxiliary_kind == |selected|::SEL_ARITH_WRAPPING && left_in_reg -> {
+                (code == |machine_forms|::OP_ADD_RI || code == |machine_forms|::OP_SUB_RI || code == |machine_forms|::OP_MUL_RI) && op.auxiliary_kind == |machine_forms|::ARITH_WRAPPING && left_in_reg -> {
                     let imm: u64 = op.immediate_value;
                     transition {
-                        (code == |selected|::SEL_OP_ADD_RI || code == |selected|::SEL_OP_SUB_RI) && imm == 0u64 -> {
+                        (code == |machine_forms|::OP_ADD_RI || code == |machine_forms|::OP_SUB_RI) && imm == 0u64 -> {
                             match dst_reg != left_reg {
                                 true -> |tape|::pair(t, out, |tape|::MOV, dst_reg, left_reg),
                                 false -> {}
                             };
                             DIRECT_EMITTED
                         },
-                        code == |selected|::SEL_OP_MUL_RI && imm == 1u64 -> {
+                        code == |machine_forms|::OP_MUL_RI && imm == 1u64 -> {
                             match dst_reg != left_reg {
                                 true -> |tape|::pair(t, out, |tape|::MOV, dst_reg, left_reg),
                                 false -> {}
                             };
                             DIRECT_EMITTED
                         },
-                        code == |selected|::SEL_OP_MUL_RI && imm == 0u64 -> {
+                        code == |machine_forms|::OP_MUL_RI && imm == 0u64 -> {
                             |tape|::immediate(t, out, dst_reg, 0u64);
                             DIRECT_EMITTED
                         },
                         _ -> {
                             let arith_opcode: u8 = match code {
-                                |selected|::SEL_OP_ADD_RI -> |tape|::ADD,
-                                |selected|::SEL_OP_SUB_RI -> |tape|::SUB,
+                                |machine_forms|::OP_ADD_RI -> |tape|::ADD,
+                                |machine_forms|::OP_SUB_RI -> |tape|::SUB,
                                 _ -> |tape|::MUL
                             };
                             match dst_reg != left_reg {
@@ -1818,8 +1818,8 @@ public machine emit(
     op: @|bound|::BoundInstructionEntry
 ) -> bool {
     transition {
-        op.opcode == |selected|::SEL_OP_NOP -> true,
-        op.opcode == |selected|::SEL_OP_STORE_MEM -> store_mem(t, out, func, op),
+        op.opcode == |machine_forms|::OP_NOP -> true,
+        op.opcode == |machine_forms|::OP_STORE_MEM -> store_mem(t, out, func, op),
         _ -> {
             let direct: u8 = emit_direct_register(t, out, func, op);
             transition {
@@ -4276,7 +4276,7 @@ public machine emit_initialize_byte_run(
                             |tape|::pair(t, out, |tape|::MOV, 5u8, 14u8);
                             |tape|::pair(t, out, |tape|::MOV, 7u8, 14u8);
                             |tape|::immediate(t, out, 6u8, elem_align);
-                            _ = div_rem(t, out, true, |selected|::SEL_DIV_UNSIGNED);
+                            _ = div_rem(t, out, true, |machine_forms|::DIV_UNSIGNED);
                             |tape|::byte(t, out, |tape|::JZ);
                             |tape|::byte(t, out, 7u8);
                             let aligned_ok: u64 = |tape|::forward(t, out);
@@ -4382,7 +4382,7 @@ public machine emit_split_run(
             |tape|::resolve(t, out, count_zero);
             |tape|::immediate(t, out, 6u8, 1u64);
             |tape|::resolve(t, out, count_ready);
-            _ = div_rem(t, out, false, |selected|::SEL_DIV_UNSIGNED);
+            _ = div_rem(t, out, false, |machine_forms|::DIV_UNSIGNED);
             // R7 = stride; compute left_len (R5), right_len (R6), right_count (R8), right_base (R9).
             |tape|::pair(t, out, |tape|::MOV, 5u8, 7u8);
             |tape|::pair(t, out, |tape|::MUL, 5u8, 33u8);

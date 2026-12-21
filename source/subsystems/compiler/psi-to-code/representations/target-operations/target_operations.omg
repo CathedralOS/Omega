@@ -1,3 +1,4 @@
+use {native_machine_forms}/entry.omg as entry_contract;
 // Entry point for `source/subsystems/compiler/psi-to-code/representations/target-operations`.
 // TargetOperationPlan root header, machine lookup, and unified subpackage facade.
 //
@@ -16,7 +17,7 @@ use {legalized_operations}/scalar_graph.omg as sg;
 use {legalized_operations}/structural/structural_inputs.omg as si;
 use {legalized_operations}/structural/structural_step_walker.omg as ssw;
 use {legalized_operations}/validation.omg as val;
-use {target_vocabulary}/arithmetic.omg as arith;
+use {native_machine_forms}/arithmetic.omg as arith;
 use {target_vocabulary}/calling/boundary.omg as bnd;
 use {target_vocabulary}/calling/calling.omg as callv;
 use {target_vocabulary}/identity/calling_and_foreign_identity.omg as cfid;
@@ -232,7 +233,7 @@ public machine verify_target_vocabulary_facts(
     owner_op_id: u64,
     case_slot: |vals|::TargetCasePointerSlot,
     digest_sample: @[u8; 32],
-    admitted_entry: |pubf|::AdmittedEntry,
+    admitted_entry: |entry_contract|::AdmittedEntry,
     selected_profile: u8
 ) -> TargetVocabularyFactsSummary {
     let atomic_ok: bool = |tvops|::atomic_ordering_is_legal(atomic_event_kind, atomic_ordering);
@@ -242,7 +243,7 @@ public machine verify_target_vocabulary_facts(
     let owner: |prov|::CallSiteOwner = |prov|::owner_operation(owner_op_id);
     let slot_cnt: u32 = |vals|::case_pointer_slot_index_count(case_slot);
     let zero_dig: bool = |bnd|::digest32_is_zero(digest_sample);
-    let entry_match: bool = |pubf|::entry_matches_profile(admitted_entry, selected_profile);
+    let entry_match: bool = |entry_contract|::entry_matches_profile(admitted_entry, selected_profile);
     TargetVocabularyFactsSummary {
         atomic_legal: atomic_ok,
         publishes_abi: pub_abi,

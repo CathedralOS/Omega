@@ -2,7 +2,7 @@
 // (`SelectedInstructionProgram` -> `BoundFramedMachineProgram`) across
 // x86-64 (SysV AMD64 & Microsoft x64) AArch64 (Darwin AAPCS64) and Alpha.
 
-use {target_vocabulary}/arithmetic.omg;
+use {native_machine_forms}/arithmetic.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;

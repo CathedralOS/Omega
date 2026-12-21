@@ -9,12 +9,12 @@
 //   - `instructions/` : instruction forms, introspection, IEEE float forms,
 //                       and AArch64 logical immediate encoding
 
-use instructions/aarch64_logical_immediate.omg as op_a64;
+use {native_machine_forms}/aarch64_logical_immediate.omg as op_a64;
 use atomic.omg as op_at;
 use calls/call_helpers.omg as op_ch;
 use calls/call_slots.omg as op_cs;
 use instructions/ieee_float_arithmetic.omg as op_fp;
-use instructions/instruction_forms.omg as op_forms;
+use {native_machine_forms}/instruction_forms.omg as op_forms;
 use instructions/instruction_introspection.omg as op_ii;
 use values.omg as op_vals;
 

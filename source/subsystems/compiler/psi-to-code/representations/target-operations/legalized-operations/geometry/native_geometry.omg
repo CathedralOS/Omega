@@ -2,7 +2,7 @@
 // and per-place structural producer lookup.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/target-operations/legalized-operations/src/native_geometry.rs` 1:1.
 
-use {target_vocabulary}/arithmetic.omg as arith;
+use {native_machine_forms}/arithmetic.omg as arith;
 
 public data CatalogSliceKey [copy] {
     decl_ptr: u64;
