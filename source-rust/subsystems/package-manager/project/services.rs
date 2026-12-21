@@ -684,7 +684,7 @@ pub(super) struct HandoffSources<'a> {
     pub timings: bool,
 }
 
-enum HandoffFailure {
+pub(super) enum HandoffFailure {
     Compile(CompileFailure),
     NeedsLiveBuild(usize),
 }
@@ -695,14 +695,9 @@ impl From<CompileFailure> for HandoffFailure {
     }
 }
 
-impl HandoffFailure {
-    fn into_compile_failure(self) -> CompileFailure {
-        match self {
-            Self::Compile(failure) => failure,
-            Self::NeedsLiveBuild(_) => {
-                refused("restored bundled Build has no live planning source")
-            }
-        }
+impl From<Vec<Diagnostic>> for HandoffFailure {
+    fn from(diagnostics: Vec<Diagnostic>) -> Self {
+        Self::Compile(diagnostics.into())
     }
 }
 
@@ -1100,13 +1095,12 @@ impl HandoffSources<'_> {
         products: &mut DependencyProducts,
         scope: project_build::DependencyCheck,
         alongside: bool,
-    ) -> Result<(project_build::PlannedProduct, DependencyRechecks), CompileFailure> {
+    ) -> Result<(project_build::PlannedProduct, DependencyRechecks), HandoffFailure> {
         let alongside = alongside && project_build::rechecks_outlive_caller();
         project_build::with_build_rechecks(|| {
             let opened = self
                 .dependency_inputs(settled, purpose, target, products)
-                .map_err(HandoffFailure::into_compile_failure)
-                .and_then(|inputs| settled.open_pending(inputs, scope));
+                .and_then(|inputs| settled.open_pending(inputs, scope).map_err(Into::into));
             if alongside
                 && opened.is_ok()
                 && products
@@ -1118,7 +1112,7 @@ impl HandoffSources<'_> {
                 let mut pending = Vec::with_capacity(products.pending.len() + 1);
                 for dependency in std::mem::take(&mut products.pending) {
                     let PendingDependency::Recheck(recheck) = dependency else {
-                        return Err(refused("a component supplier cannot defer settlement"));
+                        return Err(refused("a component supplier cannot defer settlement").into());
                     };
                     pending.push(recheck);
                 }

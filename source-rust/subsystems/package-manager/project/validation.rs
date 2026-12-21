@@ -1,9 +1,8 @@
 // Runs full-package Product checks for every dependency a Build explicitly marked for validation.
 //! Check the complete inventory of each dependency the Build explicitly selected.
-use super::services::HandoffSources;
+use super::services::{HandoffFailure, HandoffSources};
 use diagnostics::Diagnostic;
 use project_build::SettledDependency;
-use project_build::build_execution::CompileFailure;
 use target::TargetProfile;
 
 impl HandoffSources<'_> {
@@ -12,7 +11,7 @@ impl HandoffSources<'_> {
         settled: &SettledDependency,
         target: TargetProfile,
         parent_products: &mut super::services::DependencyProducts,
-    ) -> Result<(), CompileFailure> {
+    ) -> Result<(), HandoffFailure> {
         for subject in &settled.evaluated().dependency_validation {
             // Match by `Arc::ptr_eq` on the evaluated configuration plus exact inputs
             // so validation always checks the specific Build execution the parent selected.

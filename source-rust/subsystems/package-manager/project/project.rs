@@ -76,7 +76,9 @@ struct ResolvedProject {
 /// materialized lazily against the active `PackageBuildSession`.
 pub(crate) struct PackageReviewBuilds(Vec<PackageReviewBuildEntry>);
 
-pub(crate) struct BundledReviewBuildContext {
+struct BundledBuildContext {
+    staged: bool,
+    diagnostic_sink: DiagnosticSinkGrant,
     source: AcquiredBuildSource,
     bundled_store_key: [u8; 32], // Domain-separated key into `bundled-build-store/v1`.
     profile: TargetProfile,      // Host Build profile used if live materialization is needed.
@@ -84,7 +86,7 @@ pub(crate) struct BundledReviewBuildContext {
 
 struct PackageReviewBuildEntry {
     build: std::sync::Mutex<project_build::SettledDependency>, // Upgraded in place from restored to live on a review-store miss.
-    bundled_context: Option<BundledReviewBuildContext>, // Present only for eligible immutable bundled dependencies.
+    bundled_context: Option<BundledBuildContext>, // Present only for eligible immutable bundled dependencies.
 }
 
 /// Resolved package graph and the Build results that produced it.
@@ -187,7 +189,7 @@ impl PackageReviewBuilds {
 }
 
 fn materialize_bundled_live_build(
-    context: &BundledReviewBuildContext,
+    context: &BundledBuildContext,
     restored: &project_build::SettledDependency,
     session: &mut PackageBuildSession,
 ) -> Result<project_build::SettledDependency, project_build::build_evaluation_result::CompileFailure>
@@ -215,12 +217,12 @@ fn materialize_bundled_live_build(
         .retain_root(context.source.clone())
         .map_err(|error| invalid(error.to_string()))?;
     let mut host = SourceHost {
-        staged: false,
+        staged: context.staged,
         keep_live_bundled_builds: true,
         check_log: None,
         root_programs: Default::default(),
         root_network: Default::default(),
-        diagnostic_sink: DiagnosticSinkGrant::Default,
+        diagnostic_sink: context.diagnostic_sink,
         session,
         acquisitions: &mut acquisitions,
         profile: context.profile,
@@ -350,8 +352,10 @@ pub fn resolve_build_sources(
             .filter(|_| {
                 crate::review::is_eligible_bundled_review_evaluated(dependency.build.evaluated())
             })
-            .map(|bundled_store_key| BundledReviewBuildContext {
+            .map(|bundled_store_key| BundledBuildContext {
                 source: dependency.source,
+                staged: false,
+                diagnostic_sink: DiagnosticSinkGrant::Default,
                 bundled_store_key,
                 profile,
             });
@@ -1229,7 +1233,7 @@ fn open_products_with(
             open_timings.record_result(OPEN_RESOLVE_JOIN, || host.join(acquired, returned))?;
         host.ensure_live_before_lock(&resolved.root, profiles, preparation.has_accepted_lock())?;
         host.preparation.frontends.clear();
-        let settled = host.settled;
+        let mut settled = host.settled;
         let project = open_timings.record_result(OPEN_RESOLVE_LOCKFILE, || {
             preparation.complete_source_resolution(resolved.sources)
         })?;
@@ -1294,30 +1298,60 @@ fn open_products_with(
             .into_iter()
             .map(|(target, decision)| {
                 let product = decision.and_then(|accepted| {
-                    let sources = services::HandoffSources {
-                        profile,
-                        settled: &settled,
-                        accepted,
-                        timings,
+                    let (planned, rechecks, mut dependencies) = loop {
+                        let sources = services::HandoffSources {
+                            profile,
+                            settled: &settled,
+                            accepted,
+                            timings,
+                        };
+                        // The same Build host can have different accepted bindings per section.
+                        let mut dependencies = sources.deployment_products(&root, target);
+                        if accepted.is_none() {
+                            dependencies.check_handoffs = batch.cloned();
+                        }
+                        let opened = sources
+                            .validate_dependencies(&root, target, &mut dependencies)
+                            .and_then(|()| {
+                                sources.dependency_product(
+                                    &root,
+                                    DependencyPurpose::Product,
+                                    target,
+                                    &mut dependencies,
+                                    project_build::DependencyCheck::DemandedClosure,
+                                    alongside,
+                                )
+                            });
+                        match opened {
+                            Ok((planned, rechecks)) => break (planned, rechecks, dependencies),
+                            Err(services::HandoffFailure::Compile(failure)) => {
+                                return Err(error(failure.into()));
+                            }
+                            Err(services::HandoffFailure::NeedsLiveBuild(index)) => {
+                                // A target slot alone cannot prove the joined inputs match.
+                                // Reopen only the missing Build against its frozen graph, then
+                                // retry with the same policy after all earlier rechecks settled.
+                                let child = &mut settled[index];
+                                let bundled_store_key =
+                                    child.bundled_store_key.ok_or_else(|| {
+                                        error("missing bundled Build context".to_owned().into())
+                                    })?;
+                                let context = BundledBuildContext {
+                                    source: child.source.clone(),
+                                    bundled_store_key,
+                                    profile,
+                                    staged,
+                                    diagnostic_sink: root_inputs.diagnostic_sink,
+                                };
+                                child.build = materialize_bundled_live_build(
+                                    &context,
+                                    &child.build,
+                                    &mut session,
+                                )
+                                .map_err(|failure| error(failure.into()))?;
+                            }
+                        }
                     };
-                    // The same Build host can have different accepted bindings per section.
-                    let mut dependencies = sources.deployment_products(&root, target);
-                    if accepted.is_none() {
-                        dependencies.check_handoffs = batch.cloned();
-                    }
-                    sources
-                        .validate_dependencies(&root, target, &mut dependencies)
-                        .map_err(|failure| error(failure.into()))?;
-                    let (planned, rechecks) = sources
-                        .dependency_product(
-                            &root,
-                            package_compilation::build_declarations::DependencyPurpose::Product,
-                            target,
-                            &mut dependencies,
-                            project_build::DependencyCheck::DemandedClosure,
-                            alongside,
-                        )
-                        .map_err(|failure| error(failure.into()))?;
                     owed.push((
                         target,
                         Rc::new(RefCell::new(OwedRechecks::Running(rechecks))),

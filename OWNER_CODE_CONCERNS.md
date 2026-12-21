@@ -89,13 +89,6 @@ framework or a list of unimplemented features.
 - Cost: AudioQueue fails with an internal lowering error before the compiler can publish the program or diagnose the conversion at its source.
 - Reported: 2026-12-21, Codex, while cross-building PCM capture.
 
-### Restored bundled packages can reach product opening without a planning source
-- Category: Verifying costs more than writing.
-- Where: [project_build.rs:244](source-rust/subsystems/compiler/build/project_build.rs#L244), [package-manager project.rs:173](source-rust/subsystems/package-manager/project/project.rs#L173)
-- Saw: `omega build --target linux_x86_64 source-rust/application/tests/fixtures/linux_window/run/portable/build.omg` repeatedly refused “restored bundled Build has no live planning source” with the existing worker-78 `OMEGA_CACHE_DIR=target/xfinal` after selection/paste builds. The input fixtures failed there too. Fresh caches passed cold, warm, sequential and concurrent builds; the offending cache creation sequence is unconfirmed.
-- Cost: Reusing a cache can break valid projects. Replan when restoration cannot support the requested product opening; preserve admission checks.
-- Reported: 2026-12-20, Codex, while checking Linux clipboard transfers.
-
 ### Field-entry assignments collapse to a flag before access policy publication
 - Category: A verdict with nothing behind it.
 - Where: [policy.rs:325](source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/views/policy.rs#L325), [views.rs:126](source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/views.rs#L126), [qualifications.rs:698](source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/publication/qualifications.rs#L698).
