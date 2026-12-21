@@ -690,6 +690,8 @@ machine check_preconditions(
             eff_left_length == eff_right_length && (a == b || (left_local != |lpir|::LOCAL_NONE && left_local == right_local)) ->
                 !(relation in |lpir|::ParameterRelation::Less),
             inherited_comparison(program, caller_machine_idx, carrier, relation, left_local, eff_left_length, right_local, eff_right_length) -> true,
+            carrier == |lowered_types|::TYPE_U64 && !eff_left_length && eff_right_length && !(relation in |lpir|::ParameterRelation::Equal) && block < |check_workspace|::MAX_MACHINE_BLOCKS && |index_bounds|::guarded_index_below_length(program, facts, workspace, verdict, caller_machine_idx, block_idx, block, eff_right, eff_left) ->
+                true,
             _ -> {
                 let first: |cverdict|::Interval = match eff_left_length {
                     true -> workspace.collection_lengths[a - 1],
