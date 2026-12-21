@@ -35,6 +35,19 @@ pub enum CollectionViewDescriptor {
     DeclaredLength(u64),
 }
 
+pub(crate) fn is_unrestricted_unsigned_byte(declaration: &StructuralTypeDeclaration) -> bool {
+    declaration.scalar_restriction.is_none()
+        && !declaration.owns_linear_claim
+        && declaration.requires.is_empty()
+        && matches!(
+            declaration.shape,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer))
+                if integer.sign() == IntegerSign::Unsigned
+                    && integer.bits() == Some(8)
+                    && !integer.is_address()
+        )
+}
+
 pub fn collection_view_descriptor(
     shape: &StructuralTypeShape,
     extent: Option<CollectionExtent>,
@@ -50,13 +63,7 @@ pub fn collection_view_descriptor(
         StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
             capacity, ..
         }) if extent == Some(CollectionExtent::Fixed(*capacity))
-            && element.is_some_and(|declaration| {
-                declaration.scalar_restriction.is_none()
-                    && matches!(declaration.shape,
-                    StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer))
-                        if integer.sign() == IntegerSign::Unsigned
-                            && integer.bits() == Some(8) && !integer.is_address())
-            })
+            && element.is_some_and(is_unrestricted_unsigned_byte)
             && region == terminal_psi::ElementViewRegion::WholeCollection
             && !matches!(
                 source_path.last(),
@@ -92,15 +99,9 @@ fn collection_shape_backing<'types>(
     element: StructuralTypeId,
 ) -> Option<CollectionBacking> {
     collection_shape_backing_with(shape, element, |id| {
-        types.find_declaration(id).is_some_and(|declaration| {
-            matches!(
-                declaration.shape,
-                StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer))
-                    if integer.sign() == IntegerSign::Unsigned
-                        && integer.bits() == Some(8)
-                        && !integer.is_address()
-            )
-        })
+        types
+            .find_declaration(id)
+            .is_some_and(is_unrestricted_unsigned_byte)
     })
 }
 
@@ -198,4 +199,92 @@ pub(crate) fn collection_view_preserves_coordinates_indexed(
     region: terminal_psi::ElementViewRegion,
 ) -> bool {
     collection_view_preserves_coordinates(types, collection, element, region)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{BoundedIntegerType, IntegerType, IntegerValue, Proposition};
+    use terminal_psi::{
+        ElementViewRegion, StructuralFieldType, StructuralMultiplicity, TerminalIdentityIndex,
+    };
+
+    fn ty(raw: u64) -> StructuralTypeId {
+        StructuralTypeId::new(raw).unwrap()
+    }
+
+    fn decl(raw: u64, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: ty(raw),
+            identity: TerminalIdentityIndex(raw as u32),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn byte_collection_backing_and_descriptors_require_unrestricted_u8_elements() {
+        let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+        let u8_scalar = ScalarType::Integer(u8_type);
+        let nonzero_u8 = BoundedIntegerType::new(
+            u8_type,
+            IntegerValue::Unsigned(1),
+            IntegerValue::Unsigned(255),
+        )
+        .unwrap();
+
+        let plain_u8 = decl(1, StructuralTypeShape::PrimitiveScalar(u8_scalar));
+        let mut bounded_u8 = decl(2, StructuralTypeShape::PrimitiveScalar(u8_scalar));
+        bounded_u8.scalar_restriction =
+            Some(StructuralFieldType::BoundedInteger(Box::new(nonzero_u8)));
+        let mut requires_u8 = decl(3, StructuralTypeShape::PrimitiveScalar(u8_scalar));
+        requires_u8.requires.push(Proposition::Truth);
+        let mut linear_u8 = decl(4, StructuralTypeShape::PrimitiveScalar(u8_scalar));
+        linear_u8.owns_linear_claim = true;
+
+        let bounded_view_shape =
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
+                capacity: 8,
+                access: None,
+            });
+        let byte_seq = decl(5, bounded_view_shape.clone());
+        let types = [plain_u8, bounded_u8, requires_u8, linear_u8, byte_seq];
+
+        assert!(collection_backing(types.iter(), ty(5), ty(1)).is_some());
+        assert!(collection_backing(types.iter(), ty(5), ty(2)).is_none());
+        assert!(collection_backing(types.iter(), ty(5), ty(3)).is_none());
+        assert!(collection_backing(types.iter(), ty(5), ty(4)).is_none());
+
+        assert_eq!(
+            collection_view_descriptor(
+                &bounded_view_shape,
+                Some(CollectionExtent::Fixed(8)),
+                ElementViewRegion::WholeCollection,
+                &[],
+                Some(&types[0]),
+            ),
+            Some(CollectionViewDescriptor::DeclaredLength(8))
+        );
+        for restricted in [&types[1], &types[2], &types[3]] {
+            assert_eq!(
+                collection_view_descriptor(
+                    &bounded_view_shape,
+                    Some(CollectionExtent::Fixed(8)),
+                    ElementViewRegion::WholeCollection,
+                    &[],
+                    Some(restricted),
+                ),
+                None
+            );
+        }
+    }
 }
