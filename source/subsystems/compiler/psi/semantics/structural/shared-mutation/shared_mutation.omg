@@ -14,12 +14,14 @@ public const SM_SHAPE_REF_OTHER: u8 = 6u8;
 public const SM_SHAPE_ELEMENT_VIEW: u8 = 7u8;
 public const SM_SHAPE_FIXED_ARRAY: u8 = 8u8;
 public const SM_SHAPE_COMPOSITE: u8 = 9u8;
+public const SM_SHAPE_ELEMENT_VIEW_WRITABLE: u8 = 10u8;
 
 public const SM_FIELD_SCALAR: u8 = 0u8;
 public const SM_FIELD_ATOMIC: u8 = 1u8;
 public const SM_FIELD_STRUCTURAL: u8 = 2u8;
 public const SM_FIELD_BYTE_SHARED: u8 = 3u8;
 public const SM_FIELD_BYTE_MUT_VIEW: u8 = 4u8;
+public const SM_FIELD_ATOMIC_BOUNDED_INTEGER: u8 = 5u8;
 
 public data SharedMutTypeRow [copy] {
     type_id: u32;
@@ -142,7 +144,8 @@ machine find_first_type_step(
 machine leaf_type_mutation(
     type_row: SharedMutTypeRow
 ) -> u8 {
-    transition type_row.shape == SM_SHAPE_OPAQUE || type_row.shape == SM_SHAPE_BYTE_SEQ_MUT_VIEW || type_row.shape == SM_SHAPE_REF_OTHER || type_row.shape > SM_SHAPE_COMPOSITE {
+    transition type_row.shape == SM_SHAPE_OPAQUE || type_row.shape == SM_SHAPE_BYTE_SEQ_MUT_VIEW || type_row.shape == SM_SHAPE_REF_OTHER || type_row.shape == SM_SHAPE_ELEMENT_VIEW_WRITABLE
+            || type_row.shape > SM_SHAPE_ELEMENT_VIEW_WRITABLE {
         true -> MUT_UNBOUNDED,
         false -> {
             transition type_row.shape == SM_SHAPE_PRIMITIVE_SCALAR || type_row.shape == SM_SHAPE_BYTE_SEQ_SHARED {
@@ -503,7 +506,7 @@ machine mut_dfs_step(
                                                                 remaining_pushes
                                                             ),
                                                         false -> {
-                                                            transition field_row.kind == SM_FIELD_ATOMIC {
+                                                            transition field_row.kind == SM_FIELD_ATOMIC || field_row.kind == SM_FIELD_ATOMIC_BOUNDED_INTEGER {
                                                                 true ->
                                                                     mut_dfs_step(
                                                                         types,
@@ -713,7 +716,7 @@ public machine shared_mutation_for_field_with_scratch(
     transition field.is_erased || field.kind == SM_FIELD_SCALAR || field.kind == SM_FIELD_BYTE_SHARED {
         true -> MUT_NONE,
         false -> {
-            transition field.kind == SM_FIELD_ATOMIC {
+            transition field.kind == SM_FIELD_ATOMIC || field.kind == SM_FIELD_ATOMIC_BOUNDED_INTEGER {
                 true -> MUT_INLINE,
                 false -> {
                     transition field.kind == SM_FIELD_STRUCTURAL {
