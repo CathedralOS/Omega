@@ -11,7 +11,7 @@ pub struct ElementRepresentationLeaf {
     pub path: Vec<StructuralPathSegment>, // Path from the element root to this scalar leaf.
     pub offset: u64, // Byte offset from the element root, reconciled via reference_storage_projection.
     pub scalar_type: ScalarType,
-    pub bounds: Option<BoundedIntegerType>, // Present only for bounded/atomic-bounded integer fields.
+    pub bounds: Option<BoundedIntegerType>, // Present only for bounded integer fields.
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ElementRepresentationLayout {
@@ -116,8 +116,7 @@ pub(crate) fn element_representation_layout<'a>(
                     }
                     let child = match &field.field_type {
                         StructuralFieldType::Scalar(scalar) => scalar_layout(*scalar, None)?,
-                        StructuralFieldType::BoundedInteger(bounds)
-                        | StructuralFieldType::AtomicBoundedInteger(bounds) => scalar_layout(
+                        StructuralFieldType::BoundedInteger(bounds) => scalar_layout(
                             ScalarType::Integer(bounds.integer_type()),
                             Some(**bounds),
                         )?,
@@ -287,4 +286,129 @@ pub fn element_representation_relation<'a>(
         source_layout,
         target_layout,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use language_core::BindingRelevance;
+    use semantic_vocabulary::{IntegerSign, IntegerType, StructuralFieldId};
+    use terminal_psi::{
+        StructuralFieldDeclaration, StructuralMultiplicity, StructuralRecordStorage,
+        StructuralTypeDeclaration, TerminalIdentityIndex,
+    };
+
+    fn single_field_record(id: u64, field_type: StructuralFieldType) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            id: StructuralTypeId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            declaration_identity: Default::default(),
+            requires: Vec::new(),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+            shape: StructuralTypeShape::Record {
+                fields: vec![StructuralFieldDeclaration {
+                    id: StructuralFieldId::new(id).unwrap(),
+                    identity: TerminalIdentityIndex(100 + id as u32),
+                    declaration_identity: Default::default(),
+                    inline_carrier: None,
+                    relevance: BindingRelevance::Relevant,
+                    storage: None,
+                    field_type,
+                }],
+                storage: StructuralRecordStorage::Packed,
+            },
+        }
+    }
+
+    #[test]
+    fn element_representation_rejects_atomic_and_atomic_bounded_fields() {
+        let u32_type = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let bounds = BoundedIntegerType::new(
+            u32_type,
+            IntegerValue::Unsigned(0u64.into()),
+            IntegerValue::Unsigned(10u64.into()),
+        )
+        .unwrap();
+        let plain_scalar = single_field_record(
+            1,
+            StructuralFieldType::Scalar(ScalarType::Integer(u32_type)),
+        );
+        let plain_bounded =
+            single_field_record(2, StructuralFieldType::BoundedInteger(Box::new(bounds)));
+        let plain_bounded_copy =
+            single_field_record(3, StructuralFieldType::BoundedInteger(Box::new(bounds)));
+        let atomic_scalar = single_field_record(
+            4,
+            StructuralFieldType::Atomic(ScalarType::Integer(u32_type)),
+        );
+        let atomic_bounded = single_field_record(
+            5,
+            StructuralFieldType::AtomicBoundedInteger(Box::new(bounds)),
+        );
+        let types = [
+            plain_scalar,
+            plain_bounded,
+            plain_bounded_copy,
+            atomic_scalar,
+            atomic_bounded,
+        ];
+        let id = |raw| StructuralTypeId::new(raw).unwrap();
+
+        assert!(
+            element_representation_relation(
+                types.iter(),
+                id(2),
+                id(1),
+                StructuralAccess::SharedBorrow
+            )
+            .is_some()
+        );
+        assert!(
+            element_representation_relation(
+                types.iter(),
+                id(2),
+                id(1),
+                StructuralAccess::MutableBorrow
+            )
+            .is_none()
+        );
+        assert!(
+            element_representation_relation(
+                types.iter(),
+                id(2),
+                id(3),
+                StructuralAccess::MutableBorrow
+            )
+            .is_some()
+        );
+
+        for access in [
+            StructuralAccess::SharedBorrow,
+            StructuralAccess::MutableBorrow,
+        ] {
+            for (source, target) in [
+                (1, 4),
+                (4, 1),
+                (4, 4),
+                (1, 5),
+                (5, 1),
+                (2, 5),
+                (5, 2),
+                (5, 5),
+            ] {
+                assert!(
+                    element_representation_relation(types.iter(), id(source), id(target), access)
+                        .is_none(),
+                    "expected atomic representation relation ({source} -> {target}, {access:?}) to be rejected"
+                );
+            }
+        }
+    }
 }
