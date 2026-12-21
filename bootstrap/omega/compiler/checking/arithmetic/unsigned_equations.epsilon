@@ -381,7 +381,7 @@ machine OmegaScalarCompiler::capture_equation_term(@mutable self, source: @[u8],
     }
     machine save(term: OmegaEquationTerm) {
         let index: i32 = self.equation_term_count;
-        transition index < 16384 { true -> append(index, term) _ -> -1 }
+        transition index < self.equation_terms.len { true -> append(index, term) _ -> -1 }
     }
     machine append(index: i32, term: OmegaEquationTerm) {
         self.equation_terms[index] = term;

@@ -18307,7 +18307,7 @@ machine OmegaScalarCompiler::call_forwards_exit_predicate(
         }
     }
     machine owner_machine(callee: i32, machine_index: i32) {
-        transition (machine_index >= 0) && (machine_index < 16384) {
+        transition (machine_index >= 0) && (machine_index < self.construction.total.machine_count) {
             true -> file(callee, self.construction.machines[machine_index].unit)
             _ -> 0
         }
@@ -18483,6 +18483,8 @@ machine OmegaScalarCompiler::exit_predicate_matches_callee(
             _ -> check_const(ch, th, c_slot, t_slot)
         }
     }
+    // The forwarding check validated the callee owner before loading its
+    // syntax. A constant must still belong to the caller's file.
     machine check_const(ch: OmegaRelativeSpan, th: OmegaRelativeSpan, c_slot: i32, t_slot: i32) {
         transition (c_slot < 0) && (t_slot < 0) &&
             (self.span_equals(source, ch.start, ch.end, source[th.start..th.end]) == 1) &&
@@ -18490,7 +18492,6 @@ machine OmegaScalarCompiler::exit_predicate_matches_callee(
               ((self.parser.sources.unit_count <= 1) ||
                (self.parser.sources.unit_at(ch.start) == self.parser.sources.unit_at(th.start)))) ||
              ((self.construction.active == 1) &&
-              (self.state_owners[callee] >= 0) && (self.state_owners[callee] < 16384) &&
               (self.construction.machines[self.state_owners[callee]].unit == self.parser.unit_index))) {
             true -> check_const_decl(ch, th)
             _ -> 0
