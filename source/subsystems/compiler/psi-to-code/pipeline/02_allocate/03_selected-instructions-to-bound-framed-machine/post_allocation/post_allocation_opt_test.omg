@@ -2,8 +2,7 @@ use {post_allocation_machine}/addressing.omg as memory;
 use {selected_instruction_operations}/instructions/instruction_introspection.omg as ii;
 use unit_liveness.omg as ul;
 use plan.omg as pl;
-use optimization.omg as opt;
-use post_allocation.omg as entry;
+use post_allocation.omg as opt;
 
 public trait PostAllocationOptTests {
     machine run()
@@ -59,17 +58,39 @@ public machine test_extra_units_and_frame_address_preserve_clobbers()
         }
     ];
     mutable suffixes: [u8; 3] = [0u8, 0u8, 0u8];
-    let block_eff: u8 = |ul|::compute_block_and_suffix_effects(@insts[..], extra, @mutable suffixes[..]);
+    let offsets: [u32; 2] = [0, 3];
+    mutable block: [u8; 1];
+    require_ok(|ul|::compute_function_suffix_effects_csr(@offsets[..], @insts[..], extra, @mutable block[..], @mutable suffixes[..]));
+    let block_eff: u8 = block[0];
     require_ok(extra == flags_bit && block_eff == |ul|::EFFECT_READS && suffixes[0u64] == |ul|::EFFECT_READS && suffixes[1u64] == |ul|::EFFECT_READS
         && suffixes[2u64] == |ul|::EFFECT_TRANSPARENT);
+}
+
+machine propagate(
+    effects: @[u8],
+    offsets: @[u32],
+    targets: @[u32],
+    live: @mutable [bool8]
+) -> bool8 {
+    mutable pred_offsets: [u32; 6];
+    mutable pred_counts: [u32; 5];
+    mutable predecessors: [u32; 5];
+    mutable queue: [u32; 5];
+    |ul|::compute_unit_liveness_csr(
+        effects,
+        offsets,
+        targets,
+        live,
+        @mutable pred_offsets[..],
+        @mutable pred_counts[..],
+        @mutable predecessors[..],
+        @mutable queue[..]
+    )
 }
 
 public machine test_worklist_liveness_propagates_through_transparent_and_stops_at_kill()
     satisfies PostAllocationOptTests::run
     crashes? Trap {
-    // CFG: 0 (Transparent) -> 1 (Kills) -> 2 (Transparent) -> 3 (Reads)
-    //      0 (Transparent) -> 4 (Transparent) -> 3 (Reads)
-    // Expected live_in: 3=true (Reads), 2=true, 4=true, 0=true (via 4), 1=false (Kills blocks propagation).
     let effects: [u8; 5] = [
         |ul|::EFFECT_TRANSPARENT,
         |ul|::EFFECT_KILLS,
@@ -77,49 +98,55 @@ public machine test_worklist_liveness_propagates_through_transparent_and_stops_a
         |ul|::EFFECT_READS,
         |ul|::EFFECT_TRANSPARENT
     ];
-    let edges: [|ul|::CfgEdge; 5] = [
-        |ul|::CfgEdge { src: 0u32, dst: 1u32 },
-        |ul|::CfgEdge { src: 1u32, dst: 2u32 },
-        |ul|::CfgEdge { src: 2u32, dst: 3u32 },
-        |ul|::CfgEdge { src: 0u32, dst: 4u32 },
-        |ul|::CfgEdge { src: 4u32, dst: 3u32 }
-    ];
-    mutable live_in: [bool8; 5] = [false, false, false, false, false];
-    |ul|::compute_unit_liveness_worklist(@effects[..], @edges[..], @mutable live_in[..]);
-    require_ok(
-        live_in[0u64] && !live_in[1u64] && live_in[2u64] && live_in[3u64] && live_in[4u64]
-            // After a Transparent suffix in block 1, successor 2 has live_in=true => live!
-            && |ul|::is_live_after_instruction(1u32, |ul|::EFFECT_TRANSPARENT, @edges[..], @live_in[..])
-            // After a Kills suffix in block 0 => dead!
-            && !|ul|::is_live_after_instruction(0u32, |ul|::EFFECT_KILLS, @edges[..], @live_in[..])
-    );
+    let offsets: [u32; 6] = [0, 2, 3, 4, 4, 5];
+    let targets: [u32; 5] = [1, 4, 2, 3, 3];
+    mutable live: [bool8; 5];
+    require_ok(propagate(@effects[..], @offsets[..], @targets[..], @mutable live[..]));
+    require_ok(live[0] && !live[1] && live[2] && live[3] && live[4]);
+    let starts: [u32; 6] = [0, 1, 2, 2, 2, 2];
+    let suffix: [u8; 2] = [|ul|::EFFECT_KILLS, |ul|::EFFECT_TRANSPARENT];
+    require_ok(|ul|::is_live_after_instruction_csr(1, 0, @starts[..], @suffix[..], @offsets[..], @targets[..], @live[..]));
+    require_ok(!|ul|::is_live_after_instruction_csr(0, 0, @starts[..], @suffix[..], @offsets[..], @targets[..], @live[..]));
 }
 
 public machine test_worklist_liveness_dead_loop_back_edge_stays_dead()
     satisfies PostAllocationOptTests::run
     crashes? Trap {
-    // Loop: 0 (Transparent) -> 1 (Transparent) -> 2 (Kills) -> 1 (back-edge), 2 -> 3 (Transparent exit)
-    // No block reads FLAGS => all live_in are false!
     let effects: [u8; 4] = [
         |ul|::EFFECT_TRANSPARENT,
         |ul|::EFFECT_TRANSPARENT,
         |ul|::EFFECT_KILLS,
         |ul|::EFFECT_TRANSPARENT
     ];
-    let edges: [|ul|::CfgEdge; 4] = [
-        |ul|::CfgEdge { src: 0u32, dst: 1u32 },
-        |ul|::CfgEdge { src: 1u32, dst: 2u32 },
-        |ul|::CfgEdge { src: 2u32, dst: 1u32 },
-        |ul|::CfgEdge { src: 2u32, dst: 3u32 }
-    ];
-    mutable live_in: [bool8; 4] = [false, false, false, false];
-    |ul|::compute_unit_liveness_worklist(@effects[..], @edges[..], @mutable live_in[..]);
-    require_ok(!live_in[0u64] && !live_in[1u64] && !live_in[2u64] && !live_in[3u64] && !|ul|::is_live_after_instruction(
-        1u32,
-        |ul|::EFFECT_TRANSPARENT,
-        @edges[..],
-        @live_in[..]
-    ));
+    let offsets: [u32; 5] = [0, 1, 2, 4, 4];
+    let targets: [u32; 4] = [1, 2, 1, 3];
+    mutable live: [bool8; 4];
+    require_ok(propagate(@effects[..], @offsets[..], @targets[..], @mutable live[..]));
+    require_ok(!live[0] && !live[1] && !live[2] && !live[3]);
+    let starts: [u32; 5] = [0, 0, 1, 1, 1];
+    let suffix: [u8; 1] = [|ul|::EFFECT_TRANSPARENT];
+    require_ok(!|ul|::is_live_after_instruction_csr(1, 0, @starts[..], @suffix[..], @offsets[..], @targets[..], @live[..]));
+}
+
+public machine test_invalid_successors_and_effects_keep_units_live()
+    satisfies PostAllocationOptTests::run
+    crashes? Trap {
+    let offsets: [u32; 3] = [0, 1, 1];
+    let good: [u32; 1] = [1];
+    let bad: [u32; 1] = [7];
+    let starts: [u32; 3] = [0, 2, 2];
+    let suffix: [u8; 2] = [|ul|::EFFECT_TRANSPARENT, 9];
+    mutable live: [bool8; 2];
+    require_ok(|ul|::is_live_after_instruction_csr(0, 0, @starts[..], @suffix[..], @offsets[..], @bad[..], @live[..]));
+    require_ok(!|ul|::is_live_after_instruction_csr(0, 0, @starts[..], @suffix[..], @offsets[..], @good[..], @live[..]));
+    require_ok(|ul|::is_live_after_instruction_csr(0, 1, @starts[..], @suffix[..], @offsets[..], @good[..], @live[..]));
+    mutable effects: [u8; 2] = [|ul|::EFFECT_KILLS, 9];
+    require_ok(!propagate(@effects[..], @offsets[..], @good[..], @mutable live[..]));
+    require_ok(live[0] && live[1]);
+    effects[1] = |ul|::EFFECT_KILLS;
+    live = [false, false];
+    require_ok(!propagate(@effects[..], @offsets[..], @bad[..], @mutable live[..]));
+    require_ok(live[0] && live[1]);
 }
 
 machine make_valid_roots(
@@ -196,7 +223,9 @@ public machine test_prepared_homes_stable_sort_and_first_match_lookup()
         |pl|::VirtualRegisterHome { virtual_register: 1u32, class_id: 0u16, view_id: 2u16 }
     ];
     require_ok(!|pl|::is_homes_sorted(@homes[..]));
-    |pl|::prepare_homes_stable_sort(@mutable homes[..]);
+    mutable order: [u64; 5];
+    mutable copy: [|pl|::VirtualRegisterHome; 5];
+    require_ok(|pl|::prepare_homes_stable_sort(@mutable homes[..], @mutable order[..], @mutable copy[..]));
     require_ok(|pl|::is_homes_sorted(@homes[..]));
     let h0: |pl|::HomeLookupResult = |pl|::lookup_home_sorted(@homes[..], 0u32);
     let h1: |pl|::HomeLookupResult = |pl|::lookup_home_sorted(@homes[..], 1u32);
@@ -485,31 +514,6 @@ machine make_opt_instruction(
     }
 }
 
-machine make_opt_effect_row(
-    instruction_id: u32,
-    kind_tag: u8,
-    immediate_value: u64,
-    has_declared_form: bool8,
-    flags_bit: u64
-) -> |opt|::InstructionEffectsRow {
-    mutable row: |opt|::InstructionEffectsRow;
-    row.instruction_id = instruction_id;
-    row.kind_tag = kind_tag;
-    row.immediate_value = immediate_value;
-    row.alternatives[0u64] = make_opt_baseline_form();
-    match has_declared_form {
-        true -> {
-            row.alternatives[1u64] = make_opt_xor_zero_form(flags_bit);
-            row.alternative_count = 2u64;
-            row
-        },
-        false -> {
-            row.alternative_count = 1u64;
-            row
-        }
-    }
-}
-
 machine make_generous_budget(
 ) -> |opt|::OptimizationWorkBudget {
     |opt|::OptimizationWorkBudget {
@@ -524,409 +528,302 @@ machine make_generous_budget(
     }
 }
 
+// A short program for rule and rollback tests. Each descriptor uses the
+// same flat ranges and alternative table as a multi-function compilation.
+data Fixture [copy] {
+    target: u8;
+    instruction_count: u64;
+    instructions: [|opt|::PostAllocationInstruction; 5];
+    effects: [|opt|::InstructionEffectsRow; 5];
+    blocks: [|opt|::PostAllocationBlock; 3];
+    effect_blocks: [|opt|::BlockEffectsRow; 3];
+    block_count: u64;
+    effect_function_count: u64;
+    successors: [u32; 3];
+    forms: [|opt|::AlternativeFormDesc; 3];
+    rule: u16;
+    rule_count: u64;
+    budget: |opt|::OptimizationWorkBudget;
+    action_capacity: u64;
+}
+
+data Outcome [copy] {
+    run: |opt|::OptimizationRun;
+    instructions: [|opt|::PostAllocationInstruction; 5];
+    execution: |opt|::RuleExecution;
+    actions: [|opt|::PostAllocationAction; 5];
+}
+
+machine fixture(
+    count: u64
+) -> Fixture {
+    mutable f: Fixture;
+    f.target = |opt|::ARCH_X86_64;
+    f.instruction_count = count;
+    f.block_count = 1;
+    f.effect_function_count = 1;
+    f.blocks[0].inst_count = count;
+    f.effect_blocks[0].inst_count = count;
+    f.forms = [
+        make_opt_baseline_form(),
+        make_opt_xor_zero_form(1),
+        make_opt_xor_zero_form(1)
+    ];
+    f.rule = |opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION;
+    f.rule_count = 1;
+    f.budget = make_generous_budget();
+    f.action_capacity = 5;
+    fill(@mutable f, 0);
+    f.effects[0].immediate_value = 0;
+    f.effects[0].kind_tag = |opt|::KIND_MATERIALIZE_I64_SIGNED;
+    f
+
+    machine fill(
+        f: @mutable Fixture,
+        i: u64
+    )
+        requires i <= 5u64
+        terminates by 5u64 - i {
+        transition i < 5u64 {
+            false -> {},
+            true -> {
+                let id: u32 = (i + 1u64) as u32;
+                f.instructions[i] = make_opt_instruction(id, 0, 0, 0, |opt|::FAMILY_MATERIALIZE_I64, 0);
+                f.effects[i] = |opt|::InstructionEffectsRow {
+                    instruction_id: id,
+                    kind_tag: |opt|::KIND_MATERIALIZE_I64_UNSIGNED,
+                    immediate_value: 7,
+                    alt_count: 2,
+                    ..
+                };
+                fill(f, i + 1u64)
+            }
+        }
+    }
+}
+
+machine execute_fixture(
+    f: Fixture
+) -> Outcome
+    crashes? Trap {
+    transition f.instruction_count <= 5u64 && f.block_count <= 3u64 && f.effect_function_count <= 2u64 && f.action_capacity <= 5u64 && f.rule_count <= 1u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let functions: [|opt|::PostAllocationFunction; 1] = [|opt|::PostAllocationFunction { machine_id: 1, block_count: f.block_count,.. }];
+            mutable effect_functions: [|opt|::FunctionEffectsRow; 2];
+            effect_functions[0] = |opt|::FunctionEffectsRow { machine_id: 1, block_count: f.block_count, .. };
+            let rules: [u16; 1] = [f.rule];
+            mutable instructions: [|opt|::PostAllocationInstruction; 5] = f.instructions;
+            mutable working: [|opt|::PostAllocationInstruction; 5];
+            mutable descs: [|ul|::InstUnitDesc; 5];
+            mutable starts: [u32; 4];
+            mutable block_effects: [u8; 3];
+            mutable suffix: [u8; 5];
+            mutable offsets: [u32; 4];
+            mutable targets: [u32; 3];
+            mutable live: [bool8; 3];
+            mutable pred_offsets: [u32; 4];
+            mutable counts: [u32; 3];
+            mutable preds: [u32; 3];
+            mutable queue: [u32; 3];
+            mutable executions: [|opt|::RuleExecution; 1];
+            mutable actions: [|opt|::PostAllocationAction; 5];
+            let run: |opt|::OptimizationRun = |opt|::execute(
+                f.target,
+                @functions[..],
+                @f.blocks[0u64..f.block_count],
+                @mutable instructions[0u64..f.instruction_count],
+                @f.successors[..],
+                @effect_functions[0u64..f.effect_function_count],
+                @f.effect_blocks[0u64..f.block_count],
+                @f.effects[0u64..f.instruction_count],
+                @f.forms[..],
+                @rules[0u64..f.rule_count],
+                f.budget,
+                @mutable working[..],
+                @mutable descs[..],
+                @mutable starts[..],
+                @mutable block_effects[..],
+                @mutable suffix[..],
+                @mutable offsets[..],
+                @mutable targets[..],
+                @mutable live[..],
+                @mutable pred_offsets[..],
+                @mutable counts[..],
+                @mutable preds[..],
+                @mutable queue[..],
+                @mutable executions[..],
+                @mutable actions[0u64..f.action_capacity]
+            );
+            Outcome {
+                run: run,
+                instructions: instructions,
+                execution: executions[0],
+                actions: actions
+            }
+        }
+    }
+}
+
 public machine test_opt_zero_materialization_dead_flags_and_later_reader()
     satisfies PostAllocationOptTests::run
     crashes? Trap {
-    let flags_bit: u64 = 1u64;
-    let rules: [u16; 4] = [
-        |opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION,
-        0u16,
-        0u16,
-        0u16
-    ];
-    // Case 1: dead flags -> rewrites instruction 1 to variant 1 and adds FLAGS clobber.
-    mutable plan1: |opt|::PostAllocationPlan;
-    plan1.target_architecture = |opt|::ARCH_X86_64;
-    plan1.function_count = 1u64;
-    plan1.functions[0u64].machine_id = 1u32;
-    plan1.functions[0u64].block_count = 1u64;
-    plan1.functions[0u64].successor_block_count = 1u64;
-    plan1.functions[0u64].blocks[0u64].block_id = 0u32;
-    plan1.functions[0u64].blocks[0u64].instruction_count = 2u64;
-    plan1.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_instruction(1u32, 0u64, 0u64, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
-    plan1.functions[0u64].blocks[0u64].instructions[1u64] = make_opt_instruction(2u32, 0u64, 0u64, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
-    mutable effects1: |opt|::PreAllocationEffectPlan;
-    effects1.function_count = 1u64;
-    effects1.functions[0u64].machine_id = 1u32;
-    effects1.functions[0u64].block_count = 1u64;
-    effects1.functions[0u64].blocks[0u64].block_id = 0u32;
-    effects1.functions[0u64].blocks[0u64].instruction_count = 2u64;
-    effects1.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_effect_row(1u32, |opt|::KIND_MATERIALIZE_I64_SIGNED, 0u64, true, flags_bit);
-    effects1.functions[0u64].blocks[0u64].instructions[1u64] = make_opt_effect_row(2u32, |opt|::KIND_MATERIALIZE_I64_UNSIGNED, 7u64, true, flags_bit);
-    let run1: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
-        @mutable plan1,
-        @effects1,
-        @rules[..],
-        1u64,
-        make_generous_budget()
-    );
-    require_ok(run1.status == |opt|::OPT_STATUS_OK && run1.execution_count == 1u64 && run1.executions[0u64].candidates == 1u64 && run1.executions[0u64].action_count == 1u64
-        && run1.executions[0u64].actions[0u64].instruction_id == 1u32 && run1.executions[0u64].actions[0u64].selected_variant == 1u32 && plan1.functions[0u64].blocks[0u64].instructions[0u64].alternative_variant == 1u32
-        && plan1.functions[0u64].blocks[0u64].instructions[0u64].unit_clobbers_mask == flags_bit && plan1.functions[0u64].blocks[0u64].instructions[1u64].alternative_variant == 0u32
-        && run1.usage.candidates == 1u64 && run1.usage.commits == 1u64 && run1.usage.validation_steps == 1u64);
-    // Case 2: later flag reader in same block keeps baseline.
-    mutable plan2: |opt|::PostAllocationPlan = plan1;
-    plan2.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_instruction(1u32, 0u64, 0u64, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
-    plan2.functions[0u64].blocks[0u64].instructions[1u64] = make_opt_instruction(2u32, flags_bit, 0u64, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
-    let run2: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
-        @mutable plan2,
-        @effects1,
-        @rules[..],
-        1u64,
-        make_generous_budget()
-    );
-    require_ok(run2.status == |opt|::OPT_STATUS_OK && run2.executions[0u64].candidates == 1u64 && run2.executions[0u64].action_count == 0u64 && plan2.functions[0u64].blocks[0u64].instructions[0u64].alternative_variant == 0u32
-        && run2.usage.commits == 0u64 && run2.usage.validation_steps == 1u64);
+    mutable f: Fixture = fixture(2);
+    let dead: Outcome = execute_fixture(f);
+    require_ok(dead.run.status == |opt|::OPT_STATUS_OK && dead.run.execution_count == 1 && dead.execution.candidates == 1 && dead.execution.action_count == 1);
+    require_ok(dead.actions[0].instruction_id == 1 && dead.actions[0].selected_variant == 1 && dead.instructions[0].alternative_variant == 1 && dead.instructions[0].unit_clobbers_mask == 1
+        && dead.instructions[1].alternative_variant == 0);
+    require_ok(dead.run.usage.candidates == 1 && dead.run.usage.commits == 1 && dead.run.usage.validation_steps == 1);
+    f.instructions[1].unit_uses_mask = 1;
+    let live: Outcome = execute_fixture(f);
+    require_ok(live.run.status == |opt|::OPT_STATUS_OK && live.execution.candidates == 1 && live.execution.action_count == 0 && live.instructions[0].alternative_variant == 0);
+    require_ok(live.run.usage.commits == 0 && live.run.usage.validation_steps == 1);
 }
 
 public machine test_opt_flag_kill_frame_address_and_loop_back_edge()
     satisfies PostAllocationOptTests::run
     crashes? Trap {
-    let flags_bit: u64 = 1u64;
-    let rules: [u16; 4] = [
-        |opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION,
-        0u16,
-        0u16,
-        0u16
-    ];
-    // Case 1: FrameAddress clobbering FLAGS between zero-mat and reader must NOT kill FLAGS.
-    mutable plan_fa: |opt|::PostAllocationPlan;
-    plan_fa.target_architecture = |opt|::ARCH_X86_64;
-    plan_fa.function_count = 1u64;
-    plan_fa.functions[0u64].machine_id = 1u32;
-    plan_fa.functions[0u64].block_count = 1u64;
-    plan_fa.functions[0u64].successor_block_count = 1u64;
-    plan_fa.functions[0u64].blocks[0u64].block_id = 0u32;
-    plan_fa.functions[0u64].blocks[0u64].instruction_count = 3u64;
-    plan_fa.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_instruction(1u32, 0u64, 0u64, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
-    plan_fa.functions[0u64].blocks[0u64].instructions[1u64] = make_opt_instruction(2u32, 0u64, 0u64, flags_bit, |opt|::FAMILY_FRAME_ADDRESS, 0u32);
-    plan_fa.functions[0u64].blocks[0u64].instructions[2u64] = make_opt_instruction(3u32, flags_bit, 0u64, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
-    mutable effects_fa: |opt|::PreAllocationEffectPlan;
-    effects_fa.function_count = 1u64;
-    effects_fa.functions[0u64].machine_id = 1u32;
-    effects_fa.functions[0u64].block_count = 1u64;
-    effects_fa.functions[0u64].blocks[0u64].block_id = 0u32;
-    effects_fa.functions[0u64].blocks[0u64].instruction_count = 3u64;
-    effects_fa.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_effect_row(1u32, |opt|::KIND_MATERIALIZE_I64_SIGNED, 0u64, true, flags_bit);
-    effects_fa.functions[0u64].blocks[0u64].instructions[1u64] = make_opt_effect_row(2u32, |opt|::KIND_MATERIALIZE_I64_UNSIGNED, 7u64, false, flags_bit);
-    effects_fa.functions[0u64].blocks[0u64].instructions[2u64] = make_opt_effect_row(3u32, |opt|::KIND_MATERIALIZE_I64_UNSIGNED, 7u64, false, flags_bit);
-    let run_fa: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
-        @mutable plan_fa,
-        @effects_fa,
-        @rules[..],
-        1u64,
-        make_generous_budget()
-    );
-    require_ok(run_fa.status == |opt|::OPT_STATUS_OK && run_fa.executions[0u64].action_count == 0u64 && plan_fa.functions[0u64].blocks[0u64].instructions[0u64].alternative_variant == 0u32);
-    // Case 2: real flag definition before reader frees the candidate.
-    plan_fa.functions[0u64].blocks[0u64].instructions[1u64] = make_opt_instruction(2u32, 0u64, flags_bit, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
-    let run_def: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
-        @mutable plan_fa,
-        @effects_fa,
-        @rules[..],
-        1u64,
-        make_generous_budget()
-    );
-    require_ok(run_def.status == |opt|::OPT_STATUS_OK && run_def.executions[0u64].action_count == 1u64);
-    // Case 3: loop back-edge where block 1 defines FLAGS before reading -> candidate in block 0 rewrites.
-    mutable plan_loop: |opt|::PostAllocationPlan;
-    plan_loop.target_architecture = |opt|::ARCH_X86_64;
-    plan_loop.function_count = 1u64;
-    plan_loop.functions[0u64].machine_id = 1u32;
-    plan_loop.functions[0u64].block_count = 3u64;
-    plan_loop.functions[0u64].successor_block_count = 3u64;
-    plan_loop.functions[0u64].edge_count = 3u64;
-    plan_loop.functions[0u64].edges[0u64] = |ul|::CfgEdge { src: 0u32, dst: 1u32 };
-    plan_loop.functions[0u64].edges[1u64] = |ul|::CfgEdge { src: 1u32, dst: 0u32 };
-    plan_loop.functions[0u64].edges[2u64] = |ul|::CfgEdge { src: 1u32, dst: 2u32 };
-    plan_loop.functions[0u64].blocks[0u64].block_id = 0u32;
-    plan_loop.functions[0u64].blocks[0u64].instruction_count = 2u64;
-    plan_loop.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_instruction(1u32, 0u64, 0u64, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
-    plan_loop.functions[0u64].blocks[0u64].instructions[1u64] = make_opt_instruction(2u32, 0u64, 0u64, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
-    plan_loop.functions[0u64].blocks[1u64].block_id = 1u32;
-    plan_loop.functions[0u64].blocks[1u64].instruction_count = 2u64;
-    plan_loop.functions[0u64].blocks[1u64].instructions[0u64] = make_opt_instruction(3u32, 0u64, flags_bit, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
-    plan_loop.functions[0u64].blocks[1u64].instructions[1u64] = make_opt_instruction(4u32, flags_bit, 0u64, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
-    plan_loop.functions[0u64].blocks[2u64].block_id = 2u32;
-    plan_loop.functions[0u64].blocks[2u64].instruction_count = 1u64;
-    plan_loop.functions[0u64].blocks[2u64].instructions[0u64] = make_opt_instruction(5u32, 0u64, 0u64, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
-    mutable effects_loop: |opt|::PreAllocationEffectPlan;
-    effects_loop.function_count = 1u64;
-    effects_loop.functions[0u64].machine_id = 1u32;
-    effects_loop.functions[0u64].block_count = 3u64;
-    effects_loop.functions[0u64].blocks[0u64].block_id = 0u32;
-    effects_loop.functions[0u64].blocks[0u64].instruction_count = 2u64;
-    effects_loop.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_effect_row(1u32, |opt|::KIND_MATERIALIZE_I64_SIGNED, 0u64, true, flags_bit);
-    effects_loop.functions[0u64].blocks[0u64].instructions[1u64] = make_opt_effect_row(2u32, |opt|::KIND_MATERIALIZE_I64_UNSIGNED, 7u64, false, flags_bit);
-    effects_loop.functions[0u64].blocks[1u64].block_id = 1u32;
-    effects_loop.functions[0u64].blocks[1u64].instruction_count = 2u64;
-    effects_loop.functions[0u64].blocks[1u64].instructions[0u64] = make_opt_effect_row(3u32, |opt|::KIND_MATERIALIZE_I64_UNSIGNED, 7u64, false, flags_bit);
-    effects_loop.functions[0u64].blocks[1u64].instructions[1u64] = make_opt_effect_row(4u32, |opt|::KIND_MATERIALIZE_I64_UNSIGNED, 7u64, false, flags_bit);
-    effects_loop.functions[0u64].blocks[2u64].block_id = 2u32;
-    effects_loop.functions[0u64].blocks[2u64].instruction_count = 1u64;
-    effects_loop.functions[0u64].blocks[2u64].instructions[0u64] = make_opt_effect_row(5u32, |opt|::KIND_MATERIALIZE_I64_UNSIGNED, 7u64, false, flags_bit);
-    let run_loop: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
-        @mutable plan_loop,
-        @effects_loop,
-        @rules[..],
-        1u64,
-        make_generous_budget()
-    );
-    require_ok(run_loop.status == |opt|::OPT_STATUS_OK && run_loop.executions[0u64].action_count == 1u64);
+    mutable f: Fixture = fixture(3);
+    f.instructions[1] = make_opt_instruction(2, 0, 0, 1, |opt|::FAMILY_FRAME_ADDRESS, 0);
+    f.instructions[2].unit_uses_mask = 1;
+    expect_actions(f, 0);
+    f.instructions[1].alternative_family = |opt|::FAMILY_OTHER;
+    expect_actions(f, 1);
+    f.instructions[1] = make_opt_instruction(2, 0, 1, 0, |opt|::FAMILY_OTHER, 0);
+    expect_actions(f, 1);
+
+    f = fixture(5);
+    f.block_count = 3;
+    f.blocks[0] = |opt|::PostAllocationBlock { inst_count: 2, succ_count: 1, .. };
+    f.blocks[1] = |opt|::PostAllocationBlock {
+        inst_start: 2,
+        inst_count: 2,
+        block_id: 1,
+        succ_start: 1,
+        succ_count: 2
+    };
+    f.blocks[2] = |opt|::PostAllocationBlock { inst_start: 4, inst_count: 1, block_id: 2, .. };
+    f.effect_blocks[0].inst_count = 2;
+    f.effect_blocks[1] = |opt|::BlockEffectsRow { inst_start: 2, inst_count: 2, block_id: 1 };
+    f.effect_blocks[2] = |opt|::BlockEffectsRow { inst_start: 4, inst_count: 1, block_id: 2 };
+    f.successors = [1, 0, 2];
+    f.instructions[2].unit_defs_mask = 1;
+    f.instructions[3].unit_uses_mask = 1;
+    expect_actions(f, 1);
+    f.instructions[2].unit_defs_mask = 0;
+    expect_actions(f, 0);
+    f.successors[1] = 3;
+    let bad_edge: Outcome = execute_fixture(f);
+    require_ok(bad_edge.run.status == |opt|::OPT_ERR_ROSTER_MISMATCH && bad_edge.run.error_block_index == 1 && bad_edge.instructions[0].alternative_variant == 0);
+    f.successors[1] = 0;
+    f.blocks[2].inst_count = 2;
+    f.effect_blocks[2].inst_count = 2;
+    let invalid: Outcome = execute_fixture(f);
+    require_ok(invalid.run.status == |opt|::OPT_ERR_ROSTER_MISMATCH && invalid.run.error_block_index == 2 && invalid.instructions[0].alternative_variant == 0);
+}
+
+machine expect_actions(
+    f: Fixture,
+    count: u64
+)
+    crashes? Trap {
+    let result: Outcome = execute_fixture(f);
+    require_ok(result.run.status == |opt|::OPT_STATUS_OK && result.execution.action_count == count && result.instructions[0].alternative_variant as u64 == count);
+}
+
+public machine test_store64_frame_preserves_live_condition_flags()
+    satisfies PostAllocationOptTests::run
+    crashes? Trap {
+    mutable f: Fixture = fixture(3);
+    f.instructions[1] = make_opt_instruction(2, 0, 0, 1, |opt|::FAMILY_STORE64, 0);
+    f.instructions[2] = make_opt_instruction(3, 1, 0, 0, |opt|::FAMILY_OTHER, 0);
+    require_ok(|opt|::may_preserve_clobbers_family(|opt|::FAMILY_STORE64));
+    expect_actions(f, 0);
+    f.instructions[1].alternative_family = |opt|::FAMILY_OTHER;
+    expect_actions(f, 1);
 }
 
 public machine test_opt_empty_extra_preserves_table_and_error_guards()
     satisfies PostAllocationOptTests::run
     crashes? Trap {
-    let flags_bit: u64 = 1u64;
-    let rules: [u16; 4] = [
-        |opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION,
-        0u16,
-        0u16,
-        0u16
-    ];
-    // Candidate 0 needs FLAGS (builds table once), candidate 1 already defines FLAGS (extra=0, skips rebuild & preserves table!),
-    // candidate 2 needs FLAGS (reuses table from candidate 0 -> total liveness_table_builds == 1!), instruction 3 reads FLAGS.
-    // Candidate 0 is killed by candidate 1's FLAGS def -> rewrites; candidate 1 has extra=0 -> rewrites; candidate 2 sees reader at 3 -> kept!
-    mutable plan: |opt|::PostAllocationPlan;
-    plan.target_architecture = |opt|::ARCH_X86_64;
-    plan.function_count = 1u64;
-    plan.functions[0u64].machine_id = 1u32;
-    plan.functions[0u64].block_count = 1u64;
-    plan.functions[0u64].successor_block_count = 1u64;
-    plan.functions[0u64].blocks[0u64].block_id = 0u32;
-    plan.functions[0u64].blocks[0u64].instruction_count = 4u64;
-    plan.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_instruction(1u32, 0u64, 0u64, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
-    plan.functions[0u64].blocks[0u64].instructions[1u64] = make_opt_instruction(2u32, 0u64, flags_bit, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
-    plan.functions[0u64].blocks[0u64].instructions[2u64] = make_opt_instruction(3u32, 0u64, 0u64, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
-    plan.functions[0u64].blocks[0u64].instructions[3u64] = make_opt_instruction(4u32, flags_bit, 0u64, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
-    mutable effects: |opt|::PreAllocationEffectPlan;
-    effects.function_count = 1u64;
-    effects.functions[0u64].machine_id = 1u32;
-    effects.functions[0u64].block_count = 1u64;
-    effects.functions[0u64].blocks[0u64].block_id = 0u32;
-    effects.functions[0u64].blocks[0u64].instruction_count = 4u64;
-    effects.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_effect_row(1u32, |opt|::KIND_MATERIALIZE_I64_SIGNED, 0u64, true, flags_bit);
-    effects.functions[0u64].blocks[0u64].instructions[1u64] = make_opt_effect_row(2u32, |opt|::KIND_MATERIALIZE_I64_UNSIGNED, 0u64, true, flags_bit);
-    effects.functions[0u64].blocks[0u64].instructions[2u64] = make_opt_effect_row(3u32, |opt|::KIND_MATERIALIZE_I64_SIGNED, 0u64, true, flags_bit);
-    effects.functions[0u64].blocks[0u64].instructions[3u64] = make_opt_effect_row(4u32, |opt|::KIND_MATERIALIZE_I64_UNSIGNED, 7u64, false, flags_bit);
-    let run_reuse: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
-        @mutable plan,
-        @effects,
-        @rules[..],
-        1u64,
-        make_generous_budget()
-    );
-    require_ok(run_reuse.status == |opt|::OPT_STATUS_OK && run_reuse.executions[0u64].candidates == 3u64 && run_reuse.executions[0u64].action_count == 2u64
-        && run_reuse.executions[0u64].actions[0u64].instruction_id == 1u32 && run_reuse.executions[0u64].actions[1u64].instruction_id == 2u32
-        && plan.functions[0u64].blocks[0u64].instructions[2u64].alternative_variant == 0u32 && run_reuse.liveness_table_builds == 1u64);
-    // Already-selected form is not rewritten again.
-    let run_again: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
-        @mutable plan,
-        @effects,
-        @rules[..],
-        1u64,
-        make_generous_budget()
-    );
-    require_ok(run_again.status == |opt|::OPT_STATUS_OK && run_again.executions[0u64].candidates == 3u64 && run_again.executions[0u64].action_count == 0u64
-        && run_again.usage.commits == 0u64);
-    // Missing declared form rejects by rule and site.
-    effects.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_effect_row(1u32, |opt|::KIND_MATERIALIZE_I64_SIGNED, 0u64, false, flags_bit);
-    let run_missing: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
-        @mutable plan,
-        @effects,
-        @rules[..],
-        1u64,
-        make_generous_budget()
-    );
-    require_ok(run_missing.status == |opt|::OPT_ERR_MISSING_DECLARED_FORM && run_missing.error_optimization == |opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION
-        && run_missing.error_function_index == 0u64 && run_missing.error_instruction_id == 1u32);
-    // Unsupported rule -> ERR_NO_EXECUTOR; wrong target arch -> ERR_TARGET_MISMATCH; zero rules -> fast path OK.
-    let bad_rules: [u16; 4] = [|opt|::OPT_COPY_PROPAGATION, 0u16, 0u16, 0u16];
-    let run_no_exec: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
-        @mutable plan,
-        @effects,
-        @bad_rules[..],
-        1u64,
-        make_generous_budget()
-    );
-    plan.target_architecture = |opt|::ARCH_AARCH64;
-    let run_arch: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
-        @mutable plan,
-        @effects,
-        @rules[..],
-        1u64,
-        make_generous_budget()
-    );
-    let run_empty: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
-        @mutable plan,
-        @effects,
-        @rules[..],
-        0u64,
-        make_generous_budget()
-    );
-    // Exhausted budget rejects with OPT_ERR_BUDGET_EXHAUSTED.
-    plan.target_architecture = |opt|::ARCH_X86_64;
-    effects.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_effect_row(1u32, |opt|::KIND_MATERIALIZE_I64_SIGNED, 0u64, true, flags_bit);
-    mutable tight_budget: |opt|::OptimizationWorkBudget = make_generous_budget();
-    tight_budget.max_rule_evaluations = 0u64;
-    let run_budget: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
-        @mutable plan,
-        @effects,
-        @rules[..],
-        1u64,
-        tight_budget
-    );
-    require_ok(run_no_exec.status == |opt|::OPT_ERR_NO_EXECUTOR && run_arch.status == |opt|::OPT_ERR_TARGET_MISMATCH && run_arch.error_required_architecture == |opt|::ARCH_X86_64
-        && run_arch.error_actual_architecture == |opt|::ARCH_AARCH64 && run_empty.status == |opt|::OPT_STATUS_OK && run_empty.usage.iterations == 1u64
-        && run_empty.usage.rule_evaluations == 0u64 && run_budget.status == |opt|::OPT_ERR_BUDGET_EXHAUSTED);
+    mutable f: Fixture = fixture(4);
+    f.instructions[1].unit_defs_mask = 1;
+    f.effects[1].immediate_value = 0;
+    f.effects[2].immediate_value = 0;
+    f.instructions[3].unit_uses_mask = 1;
+    let first: Outcome = execute_fixture(f);
+    require_ok(first.run.status == |opt|::OPT_STATUS_OK && first.execution.candidates == 3 && first.execution.action_count == 2 && first.run.liveness_table_builds == 1);
+    require_ok(first.actions[0].instruction_id == 1 && first.actions[1].instruction_id == 2 && first.instructions[2].alternative_variant == 0);
+    f.instructions = first.instructions;
+    let again: Outcome = execute_fixture(f);
+    require_ok(again.run.status == |opt|::OPT_STATUS_OK && again.execution.candidates == 3 && again.execution.action_count == 0 && again.run.usage.commits == 0);
+
+    // Switching the first form into a family that can preserve clobbers invalidates the table.
+    f = fixture(2);
+    f.effects[0].alt_start = 1;
+    f.effects[0].alt_count = 1;
+    f.forms[1].family = |opt|::FAMILY_FRAME_ADDRESS;
+    f.forms[2].family = |opt|::FAMILY_MATERIALIZE_I64;
+    f.effects[1].alt_start = 2;
+    f.effects[1].alt_count = 1;
+    f.effects[1].immediate_value = 0;
+    let changed: Outcome = execute_fixture(f);
+    require_ok(changed.run.status == |opt|::OPT_STATUS_OK && changed.execution.action_count == 2 && changed.run.liveness_table_builds == 2);
 }
 
-public machine test_fail_closed_oob_successor_liveness_and_action_capacity()
+public machine test_rejected_rules_rosters_and_output_capacity_roll_back()
     satisfies PostAllocationOptTests::run
     crashes? Trap {
-    // 1. Out-of-bounds CFG successor is treated fail-closed as live (true).
-    let live_in: [bool8; 2] = [false, false];
-    let oob_edges: [|ul|::CfgEdge; 1] = [|ul|::CfgEdge { src: 0u32, dst: 99u32 }];
-    require_ok(|ul|::is_live_after_instruction(0u32, |ul|::EFFECT_TRANSPARENT, @oob_edges[..], @live_in[..]));
-    // Positive twin: in-bounds dead successor returns false.
-    let ok_edges: [|ul|::CfgEdge; 1] = [|ul|::CfgEdge { src: 0u32, dst: 1u32 }];
-    require_ok(!|ul|::is_live_after_instruction(0u32, |ul|::EFFECT_TRANSPARENT, @ok_edges[..], @live_in[..]));
+    mutable f: Fixture = fixture(2);
+    f.effects[1].immediate_value = 0;
+    f.action_capacity = 1;
+    let exhausted: Outcome = execute_fixture(f);
+    require_ok(exhausted.run.status == |opt|::OPT_ERR_CAPACITY_EXCEEDED && exhausted.run.error_instruction_id == 2 && exhausted.instructions[0].alternative_variant == 0
+        && exhausted.instructions[1].alternative_variant == 0);
+    f.action_capacity = 2;
+    f.effects[1].alt_count = 4;
+    reject(f, |opt|::OPT_ERR_CAPACITY_EXCEEDED);
+    f.effects[1].alt_count = 1;
+    let missing: Outcome = execute_fixture(f);
+    require_ok(missing.run.status == |opt|::OPT_ERR_MISSING_DECLARED_FORM && missing.run.error_optimization == f.rule && missing.run.error_function_index == 0
+        && missing.run.error_instruction_id == 2 && missing.instructions[0].alternative_variant == 0);
+    f.effects[1].alt_count = 2;
+    f.budget.max_rule_evaluations = 0;
+    reject(f, |opt|::OPT_ERR_BUDGET_EXHAUSTED);
+    f.budget = make_generous_budget();
+    f.effect_function_count = 2;
+    reject(f, |opt|::OPT_ERR_ROSTER_MISMATCH);
+    f.effect_function_count = 1;
+    f.effects[1].instruction_id = 99;
+    reject(f, |opt|::OPT_ERR_ROSTER_MISMATCH);
 
-    // 2. Exceeding MAX_ACTIONS (16) returns OPT_ERR_CAPACITY_EXCEEDED without mutating the 17th instruction.
-    let flags_bit: u64 = 1u64;
-    mutable plan: |opt|::PostAllocationPlan;
-    mutable effects: |opt|::PreAllocationEffectPlan;
-    plan.target_architecture = |opt|::ARCH_X86_64;
-    plan.function_count = 1u64;
-    plan.functions[0u64].machine_id = 1u32;
-    plan.functions[0u64].block_count = 3u64;
-    plan.functions[0u64].successor_block_count = 3u64;
-    effects.function_count = 1u64;
-    effects.functions[0u64].machine_id = 1u32;
-    effects.functions[0u64].block_count = 3u64;
-    plan.functions[0u64].blocks[0u64].block_id = 0u32;
-    plan.functions[0u64].blocks[0u64].instruction_count = 6u64;
-    effects.functions[0u64].blocks[0u64].block_id = 0u32;
-    effects.functions[0u64].blocks[0u64].instruction_count = 6u64;
-    plan.functions[0u64].blocks[1u64].block_id = 1u32;
-    plan.functions[0u64].blocks[1u64].instruction_count = 6u64;
-    effects.functions[0u64].blocks[1u64].block_id = 1u32;
-    effects.functions[0u64].blocks[1u64].instruction_count = 6u64;
-    plan.functions[0u64].blocks[2u64].block_id = 2u32;
-    plan.functions[0u64].blocks[2u64].instruction_count = 5u64;
-    effects.functions[0u64].blocks[2u64].block_id = 2u32;
-    effects.functions[0u64].blocks[2u64].instruction_count = 5u64;
+    f = fixture(1);
+    f.rule = |opt|::OPT_COPY_PROPAGATION;
+    reject(f, |opt|::OPT_ERR_NO_EXECUTOR);
+    f.rule = |opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION;
+    f.target = |opt|::ARCH_AARCH64;
+    let arch: Outcome = execute_fixture(f);
+    require_ok(arch.run.status == |opt|::OPT_ERR_TARGET_MISMATCH && arch.run.error_required_architecture == |opt|::ARCH_X86_64 && arch.run.error_actual_architecture == f.target);
+    f.rule_count = 0;
+    let empty: Outcome = execute_fixture(f);
+    require_ok(empty.run.status == |opt|::OPT_STATUS_OK && empty.run.usage.iterations == 1 && empty.run.usage.rule_evaluations == 0);
 
-    fill_zero_mat_block(@mutable plan.functions[0u64].blocks[0u64], @mutable effects.functions[0u64].blocks[0u64], 6u64, 1u32, flags_bit, 0u64);
-    fill_zero_mat_block(@mutable plan.functions[0u64].blocks[1u64], @mutable effects.functions[0u64].blocks[1u64], 6u64, 7u32, flags_bit, 0u64);
-    fill_zero_mat_block(@mutable plan.functions[0u64].blocks[2u64], @mutable effects.functions[0u64].blocks[2u64], 5u64, 13u32, flags_bit, 0u64);
-
-    let rules: [u16; 4] = [
-        |opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION,
-        0u16,
-        0u16,
-        0u16
-    ];
-    let run_cap: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
-        @mutable plan,
-        @effects,
-        @rules[..],
-        1u64,
-        make_generous_budget()
-    );
-    require_ok(run_cap.status == |opt|::OPT_ERR_CAPACITY_EXCEEDED && run_cap.error_instruction_id == 17u32);
-    // Atomic rollback: neither block 0 (earlier instructions) nor block 2 (17th instruction) may be mutated on error.
-    require_ok(plan.functions[0u64].blocks[0u64].instructions[0u64].alternative_variant == 0u32);
-    require_ok(plan.functions[0u64].blocks[2u64].instructions[4u64].alternative_variant == 0u32);
-
-    // 3. Unvalidated later block with instruction_count > MAX_INSTRUCTIONS fails closed without mutating block 0.
-    plan.functions[0u64].blocks[2u64].instruction_count = 9u64;
-    effects.functions[0u64].blocks[2u64].instruction_count = 9u64;
-    let run_oob_blk: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
-        @mutable plan,
-        @effects,
-        @rules[..],
-        1u64,
-        make_generous_budget()
-    );
-    require_ok(run_oob_blk.status == |opt|::OPT_ERR_ROSTER_MISMATCH && run_oob_blk.error_block_index == 2u64);
-    require_ok(plan.functions[0u64].blocks[0u64].instructions[0u64].alternative_variant == 0u32);
-
-    // 4. alternative_count > MAX_ALTERNATIVES fails closed with OPT_ERR_CAPACITY_EXCEEDED without mutating plan.
-    plan.functions[0u64].block_count = 1u64;
-    plan.functions[0u64].successor_block_count = 1u64;
-    effects.functions[0u64].block_count = 1u64;
-    plan.functions[0u64].blocks[0u64].instruction_count = 1u64;
-    effects.functions[0u64].blocks[0u64].instruction_count = 1u64;
-    effects.functions[0u64].blocks[0u64].instructions[0u64].alternative_count = |opt|::MAX_ALTERNATIVES + 1u64;
-    let run_alt_cap: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
-        @mutable plan,
-        @effects,
-        @rules[..],
-        1u64,
-        make_generous_budget()
-    );
-    require_ok(run_alt_cap.status == |opt|::OPT_ERR_CAPACITY_EXCEEDED);
-    require_ok(plan.functions[0u64].blocks[0u64].instructions[0u64].alternative_variant == 0u32);
-
-    // 5. Budget exhaustion after rewrite rolls back mutations atomically.
-    effects.functions[0u64].blocks[0u64].instructions[0u64].alternative_count = 2u64;
-    mutable zero_commit_budget: |opt|::OptimizationWorkBudget = make_generous_budget();
-    zero_commit_budget.max_commits_per_instruction = 0u64;
-    zero_commit_budget.min_commits = 0u64;
-    let run_budget_rb: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
-        @mutable plan,
-        @effects,
-        @rules[..],
-        1u64,
-        zero_commit_budget
-    );
-    require_ok(run_budget_rb.status == |opt|::OPT_ERR_BUDGET_EXHAUSTED);
-    require_ok(plan.functions[0u64].blocks[0u64].instructions[0u64].alternative_variant == 0u32);
-
-    machine fill_zero_mat_block(
-        blk: @mutable |opt|::PostAllocationBlock,
-        eblk: @mutable |opt|::BlockEffectsRow,
-        count: u64,
-        base_id: u32,
-        flags_bit: u64,
-        idx: u64
+    machine reject(
+        f: Fixture,
+        status: u8
     )
-        requires count <= |opt|::MAX_INSTRUCTIONS && idx <= count && base_id <= 100u32
-        terminates by count - idx {
-        transition idx < count {
-            true -> {
-                let id: u32 = base_id + (idx as u32);
-                blk.instructions[idx] = make_opt_instruction(id, 0u64, 0u64, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
-                eblk.instructions[idx] = make_opt_effect_row(id, |opt|::KIND_MATERIALIZE_I64_SIGNED, 0u64, true, flags_bit);
-                fill_zero_mat_block(blk, eblk, count, base_id, flags_bit, idx + 1u64)
-            },
-            _ -> {}
-        }
+        crashes? Trap {
+        let result: Outcome = execute_fixture(f);
+        require_ok(result.run.status == status && result.instructions[0].alternative_variant == 0);
     }
 }
 
-public machine test_fail_closed_unknown_tags_views_and_instruction_id_mismatch()
+public machine test_unknown_access_views_and_duplicate_operands()
     satisfies PostAllocationOptTests::run
     crashes? Trap {
-    // 1. Unknown block effect or OOB CFG edge marks all live_in = true; unknown suffix_effect returns live = true.
-    let bad_eff: [u8; 2] = [|ul|::EFFECT_KILLS, 9u8];
-    let ok_edges: [|ul|::CfgEdge; 1] = [|ul|::CfgEdge { src: 0u32, dst: 1u32 }];
-    mutable live_in: [bool8; 2] = [false, false];
-    |ul|::compute_unit_liveness_worklist(@bad_eff[..], @ok_edges[..], @mutable live_in[..]);
-    require_ok(live_in[0u64] && live_in[1u64]);
-
-    let ok_eff: [u8; 2] = [|ul|::EFFECT_KILLS, |ul|::EFFECT_KILLS];
-    let bad_edges: [|ul|::CfgEdge; 1] = [|ul|::CfgEdge { src: 0u32, dst: 7u32 }];
-    mutable live_in2: [bool8; 2] = [false, false];
-    |ul|::compute_unit_liveness_worklist(@ok_eff[..], @bad_edges[..], @mutable live_in2[..]);
-    require_ok(live_in2[0u64] && live_in2[1u64]);
-
-    let dead_live_in: [bool8; 2] = [false, false];
-    require_ok(|ul|::is_live_after_instruction(0u32, 9u8, @ok_edges[..], @dead_live_in[..]));
-
-    // 2. Unknown op.access fails closed in resolve_operand_footprint.
+    // Unknown op.access fails closed in resolve_operand_footprint.
     let homes: [|pl|::VirtualRegisterHome; 1] = [|pl|::VirtualRegisterHome { virtual_register: 0u32, class_id: 1u16, view_id: 0u16 }];
     let views: [|pl|::PhysicalViewDesc; 1] = [|pl|::PhysicalViewDesc { view_id: 0u16, class_id: 1u16, storage_units_mask: 1u64, write_units_mask: 1u64, write_semantics: 0u8 }];
     let bad_op: |pl|::SelectedOperandDesc = |pl|::SelectedOperandDesc {
@@ -940,7 +837,7 @@ public machine test_fail_closed_unknown_tags_views_and_instruction_id_mismatch()
     let bad_fp: |pl|::OperandResolutionResult = |pl|::resolve_operand_footprint(bad_op, @homes[..], @views[..]);
     require_ok(bad_fp.status.error_code == |pl|::ERR_HOME_CLASS_MISMATCH);
 
-    // 3. Unknown physical view in negated applicability check fails closed with ERR_UNKNOWN_VIEW instead of applicable=true,
+    // Unknown physical view in negated applicability check fails closed with ERR_UNKNOWN_VIEW instead of applicable=true,
     //    and unknown appl.kind fails closed with ERR_NO_APPLICABLE_ALTERNATIVE.
     let fps: [|pl|::PhysicalOperandFootprint; 2] = [
         |pl|::PhysicalOperandFootprint {
@@ -989,54 +886,7 @@ public machine test_fail_closed_unknown_tags_views_and_instruction_id_mismatch()
     let bad_kind_appl: |pl|::AlternativeApplicability = |pl|::AlternativeApplicability { kind: 99u8, arg0: 0u16, arg1: 1u16, arg2: 0u16 };
     let bad_kind_res: |pl|::ApplicabilityResult = |pl|::is_applicable(1u32, @fps[..], bad_kind_appl, @views[..]);
     require_ok(bad_kind_res.status.error_code == |pl|::ERR_NO_APPLICABLE_ALTERNATIVE && !bad_kind_res.applicable);
-
-    // 4. Extra function in effects plan or mismatched instruction_id fails closed with OPT_ERR_ROSTER_MISMATCH without mutating plan.
-    let flags_bit: u64 = 1u64;
-    mutable plan: |opt|::PostAllocationPlan;
-    mutable effects: |opt|::PreAllocationEffectPlan;
-    plan.target_architecture = |opt|::ARCH_X86_64;
-    plan.function_count = 1u64;
-    plan.functions[0u64].machine_id = 1u32;
-    plan.functions[0u64].block_count = 1u64;
-    plan.functions[0u64].successor_block_count = 1u64;
-    plan.functions[0u64].blocks[0u64].block_id = 0u32;
-    plan.functions[0u64].blocks[0u64].instruction_count = 1u64;
-    plan.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_instruction(10u32, 0u64, 0u64, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
-
-    effects.function_count = 2u64;
-    effects.functions[0u64].machine_id = 1u32;
-    effects.functions[0u64].block_count = 1u64;
-    effects.functions[0u64].blocks[0u64].block_id = 0u32;
-    effects.functions[0u64].blocks[0u64].instruction_count = 1u64;
-    effects.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_effect_row(10u32, |opt|::KIND_MATERIALIZE_I64_SIGNED, 0u64, true, flags_bit);
-
-    let rules: [u16; 4] = [
-        |opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION,
-        0u16,
-        0u16,
-        0u16
-    ];
-    let run_fn_cnt: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
-        @mutable plan,
-        @effects,
-        @rules[..],
-        1u64,
-        make_generous_budget()
-    );
-    require_ok(run_fn_cnt.status == |opt|::OPT_ERR_ROSTER_MISMATCH && plan.functions[0u64].blocks[0u64].instructions[0u64].alternative_variant == 0u32);
-
-    effects.function_count = 1u64;
-    effects.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_effect_row(99u32, |opt|::KIND_MATERIALIZE_I64_SIGNED, 0u64, true, flags_bit);
-    let run_inst_id: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
-        @mutable plan,
-        @effects,
-        @rules[..],
-        1u64,
-        make_generous_budget()
-    );
-    require_ok(run_inst_id.status == |opt|::OPT_ERR_ROSTER_MISMATCH && plan.functions[0u64].blocks[0u64].instructions[0u64].alternative_variant == 0u32);
-
-    // 5. lookup_home_sorted fails closed on unsorted homes even when target sits at index `vreg`.
+    // lookup_home_sorted fails closed on unsorted homes even when target sits at index `vreg`.
     let unsorted_homes: [|pl|::VirtualRegisterHome; 3] = [
         |pl|::VirtualRegisterHome { virtual_register: 0u32, class_id: 0u16, view_id: 0u16 },
         |pl|::VirtualRegisterHome { virtual_register: 5u32, class_id: 0u16, view_id: 1u16 },
@@ -1045,7 +895,7 @@ public machine test_fail_closed_unknown_tags_views_and_instruction_id_mismatch()
     let uns_hit: |pl|::HomeLookupResult = |pl|::lookup_home_sorted(@unsorted_homes[..], 0u32);
     require_ok(!uns_hit.found);
 
-    // 6. Duplicate view_id rows and duplicate operand rows fail closed.
+    // Duplicate view_id rows and duplicate operand rows fail closed.
     let dup_views: [|pl|::PhysicalViewDesc; 2] = [
         |pl|::PhysicalViewDesc {
             view_id: 0u16,
@@ -1072,42 +922,13 @@ public machine test_fail_closed_unknown_tags_views_and_instruction_id_mismatch()
     };
     let dup_op_res: |pl|::ApplicabilityResult = |pl|::is_applicable(1u32, @dup_fps[..], dup_op_appl, @views[..]);
     require_ok(dup_op_res.status.error_code == |pl|::ERR_MISSING_APPLICABILITY_OPERAND && !dup_op_res.applicable);
-
-    // 7. Rewriting an instruction across the may_preserve_clobbers_family boundary invalidates cached liveness.
-    mutable plan_inv: |opt|::PostAllocationPlan;
-    mutable effects_inv: |opt|::PreAllocationEffectPlan;
-    plan_inv.target_architecture = |opt|::ARCH_X86_64;
-    plan_inv.function_count = 1u64;
-    plan_inv.functions[0u64].machine_id = 1u32;
-    plan_inv.functions[0u64].block_count = 1u64;
-    plan_inv.functions[0u64].successor_block_count = 1u64;
-    plan_inv.functions[0u64].blocks[0u64].block_id = 0u32;
-    plan_inv.functions[0u64].blocks[0u64].instruction_count = 2u64;
-    plan_inv.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_instruction(1u32, 0u64, 0u64, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
-    plan_inv.functions[0u64].blocks[0u64].instructions[1u64] = make_opt_instruction(2u32, 0u64, 0u64, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
-    effects_inv.function_count = 1u64;
-    effects_inv.functions[0u64].machine_id = 1u32;
-    effects_inv.functions[0u64].block_count = 1u64;
-    effects_inv.functions[0u64].blocks[0u64].block_id = 0u32;
-    effects_inv.functions[0u64].blocks[0u64].instruction_count = 2u64;
-    effects_inv.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_effect_row(1u32, |opt|::KIND_MATERIALIZE_I64_SIGNED, 0u64, true, flags_bit);
-    effects_inv.functions[0u64].blocks[0u64].instructions[0u64].alternatives[1u64].family = |opt|::FAMILY_FRAME_ADDRESS;
-    effects_inv.functions[0u64].blocks[0u64].instructions[1u64] = make_opt_effect_row(2u32, |opt|::KIND_MATERIALIZE_I64_SIGNED, 0u64, true, flags_bit);
-    let run_inv: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
-        @mutable plan_inv,
-        @effects_inv,
-        @rules[..],
-        1u64,
-        make_generous_budget()
-    );
-    require_ok(run_inv.status == |opt|::OPT_STATUS_OK && run_inv.executions[0u64].action_count == 2u64 && run_inv.liveness_table_builds == 2u64);
 }
 
 public machine test_find_declared_form_wide_slice_and_single_rule_slice()
     satisfies PostAllocationOptTests::run
     crashes? Trap {
     let flags_bit: u64 = 1u64;
-    // 6-element alternatives slice (> MAX_ALTERNATIVES = 4) finds optimization-selected form at index 5.
+    // The selected form is present only in the longer slice.
     mutable alts: [|opt|::AlternativeFormDesc; 6];
     alts[0u64] = make_opt_baseline_form();
     alts[1u64] = make_opt_baseline_form();
@@ -1115,88 +936,11 @@ public machine test_find_declared_form_wide_slice_and_single_rule_slice()
     alts[3u64] = make_opt_baseline_form();
     alts[4u64] = make_opt_baseline_form();
     alts[5u64] = make_opt_xor_zero_form(flags_bit);
-    let found: |opt|::DeclaredFormLookup = |opt|::find_declared_form(|opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION, @alts[..], 6u64);
+    let found: |opt|::DeclaredFormLookup = |opt|::find_declared_form(|opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION, @alts[..]);
     require_ok(found.found && found.form.variant == 1u32 && found.form.implicit_unit_clobbers_mask == flags_bit);
-    let miss: |opt|::DeclaredFormLookup = |opt|::find_declared_form(|opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION, @alts[..], 5u64);
+    let miss: |opt|::DeclaredFormLookup = |opt|::find_declared_form(|opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION, @alts[0u64..5u64]);
     require_ok(!miss.found);
-
-    // 1-element rule slice (shorter than MAX_RULES = 4) executes cleanly without padding.
-    let single_rule: [u16; 1] = [|opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION];
-    mutable plan: |opt|::PostAllocationPlan;
-    plan.target_architecture = |opt|::ARCH_X86_64;
-    plan.function_count = 1u64;
-    plan.functions[0u64].machine_id = 1u32;
-    plan.functions[0u64].block_count = 1u64;
-    plan.functions[0u64].successor_block_count = 1u64;
-    plan.functions[0u64].blocks[0u64].block_id = 0u32;
-    plan.functions[0u64].blocks[0u64].instruction_count = 1u64;
-    plan.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_instruction(1u32, 0u64, 0u64, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
-    mutable effects: |opt|::PreAllocationEffectPlan;
-    effects.function_count = 1u64;
-    effects.functions[0u64].machine_id = 1u32;
-    effects.functions[0u64].block_count = 1u64;
-    effects.functions[0u64].blocks[0u64].block_id = 0u32;
-    effects.functions[0u64].blocks[0u64].instruction_count = 1u64;
-    effects.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_effect_row(1u32, |opt|::KIND_MATERIALIZE_I64_SIGNED, 0u64, true, flags_bit);
-    let run_one: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
-        @mutable plan,
-        @effects,
-        @single_rule[..],
-        1u64,
-        make_generous_budget()
-    );
-    require_ok(run_one.status == |opt|::OPT_STATUS_OK && run_one.executions[0u64].action_count == 1u64 && plan.functions[0u64].blocks[0u64].instructions[0u64].alternative_variant == 1u32);
-}
-
-public machine test_store64_frame_preserves_live_condition_flags()
-    satisfies PostAllocationOptTests::run
-    crashes? Trap {
-    let flags_bit: u64 = 1u64;
-    let rules: [u16; 1] = [|opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION];
-    // Negative twin: FAMILY_STORE64 conservatively declares FLAGS clobber on the rare
-    // dynamic-alignment path, so it must NOT kill live FLAGS before a FLAGS-reading instruction.
-    mutable plan_s64: |opt|::PostAllocationPlan;
-    plan_s64.target_architecture = |opt|::ARCH_X86_64;
-    plan_s64.function_count = 1u64;
-    plan_s64.functions[0u64].machine_id = 1u32;
-    plan_s64.functions[0u64].block_count = 1u64;
-    plan_s64.functions[0u64].successor_block_count = 1u64;
-    plan_s64.functions[0u64].blocks[0u64].block_id = 0u32;
-    plan_s64.functions[0u64].blocks[0u64].instruction_count = 3u64;
-    plan_s64.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_instruction(1u32, 0u64, 0u64, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
-    plan_s64.functions[0u64].blocks[0u64].instructions[1u64] = make_opt_instruction(2u32, 0u64, 0u64, flags_bit, |opt|::FAMILY_STORE64, 0u32);
-    plan_s64.functions[0u64].blocks[0u64].instructions[2u64] = make_opt_instruction(3u32, flags_bit, 0u64, 0u64, |opt|::FAMILY_OTHER, 0u32);
-    mutable effects: |opt|::PreAllocationEffectPlan;
-    effects.function_count = 1u64;
-    effects.functions[0u64].machine_id = 1u32;
-    effects.functions[0u64].block_count = 1u64;
-    effects.functions[0u64].blocks[0u64].block_id = 0u32;
-    effects.functions[0u64].blocks[0u64].instruction_count = 3u64;
-    effects.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_effect_row(1u32, |opt|::KIND_MATERIALIZE_I64_SIGNED, 0u64, true, flags_bit);
-    effects.functions[0u64].blocks[0u64].instructions[1u64] = make_opt_effect_row(2u32, |opt|::KIND_OTHER, 0u64, false, 0u64);
-    effects.functions[0u64].blocks[0u64].instructions[2u64] = make_opt_effect_row(3u32, |opt|::KIND_OTHER, 0u64, false, 0u64);
-    let run_s64: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
-        @mutable plan_s64,
-        @effects,
-        @rules[..],
-        1u64,
-        make_generous_budget()
-    );
-    require_ok(|opt|::may_preserve_clobbers_family(|opt|::FAMILY_STORE64) && run_s64.status == |opt|::OPT_STATUS_OK && run_s64.executions[0u64].action_count == 0u64
-        && plan_s64.functions[0u64].blocks[0u64].instructions[0u64].alternative_variant == 0u32);
-
-    // Positive twin: an ordinary clobbering instruction (FAMILY_OTHER) genuinely kills FLAGS,
-    // so MaterializeI64(0) IS rewritten to xor-zero.
-    mutable plan_kill: |opt|::PostAllocationPlan = plan_s64;
-    plan_kill.functions[0u64].blocks[0u64].instructions[1u64].alternative_family = |opt|::FAMILY_OTHER;
-    let run_kill: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
-        @mutable plan_kill,
-        @effects,
-        @rules[..],
-        1u64,
-        make_generous_budget()
-    );
-    require_ok(run_kill.status == |opt|::OPT_STATUS_OK && run_kill.executions[0u64].action_count == 1u64 && plan_kill.functions[0u64].blocks[0u64].instructions[0u64].alternative_variant == 1u32);
+    expect_actions(fixture(1), 1);
 }
 
 machine verify_live_range_loop(
@@ -1220,7 +964,7 @@ machine verify_live_range_loop(
 public machine test_unbounded_csr_unit_liveness_and_fail_closed()
     satisfies PostAllocationOptTests::run
     crashes? Trap {
-    // 1. 20-block CFG (> old 16-block ceiling):
+    // 20-block CFG (> old 16-block ceiling):
     //    Blocks 0..17: 18 transparent blocks chained 0 -> 1 -> ... -> 18.
     //    Block 18: reads FLAGS (1 instruction), no successors.
     //    Block 19: [nop, kills FLAGS] -> succ 18 (live_in[19] = false, live_after(19, 0) = false, live_after(19, 1) = true).
@@ -1334,7 +1078,7 @@ public machine test_unbounded_csr_unit_liveness_and_fail_closed()
         0u8,
         0u8
     ];
-    require_ok(|entry|::post_allocation_compute_function_suffix_effects_csr(
+    require_ok(|ul|::compute_function_suffix_effects_csr(
         @block_inst_offsets[..],
         @insts[..],
         flags_bit,
@@ -1500,7 +1244,7 @@ public machine test_unbounded_csr_unit_liveness_and_fail_closed()
         0u32,
         0u32
     ];
-    require_ok(|entry|::post_allocation_compute_unit_liveness_csr(
+    require_ok(|ul|::compute_unit_liveness_csr(
         @block_effects[..],
         @succ_offsets[..],
         @succ_targets[..],
@@ -1514,16 +1258,8 @@ public machine test_unbounded_csr_unit_liveness_and_fail_closed()
     require_ok(!live_in[19u64]);
 
     // CSR live_after queries:
-    require_ok(|entry|::post_allocation_is_live_after_instruction_csr(
-        0u64,
-        0u64,
-        @block_inst_offsets[..],
-        @suffix_effects[..],
-        @succ_offsets[..],
-        @succ_targets[..],
-        @live_in[..]
-    ));
-    require_ok(!|entry|::post_allocation_is_live_after_instruction_csr(
+    require_ok(|ul|::is_live_after_instruction_csr(0u64, 0u64, @block_inst_offsets[..], @suffix_effects[..], @succ_offsets[..], @succ_targets[..], @live_in[..]));
+    require_ok(!|ul|::is_live_after_instruction_csr(
         18u64,
         0u64,
         @block_inst_offsets[..],
@@ -1532,7 +1268,7 @@ public machine test_unbounded_csr_unit_liveness_and_fail_closed()
         @succ_targets[..],
         @live_in[..]
     ));
-    require_ok(!|entry|::post_allocation_is_live_after_instruction_csr(
+    require_ok(!|ul|::is_live_after_instruction_csr(
         19u64,
         0u64,
         @block_inst_offsets[..],
@@ -1541,7 +1277,7 @@ public machine test_unbounded_csr_unit_liveness_and_fail_closed()
         @succ_targets[..],
         @live_in[..]
     ));
-    require_ok(|entry|::post_allocation_is_live_after_instruction_csr(
+    require_ok(|ul|::is_live_after_instruction_csr(
         19u64,
         1u64,
         @block_inst_offsets[..],
@@ -1551,9 +1287,9 @@ public machine test_unbounded_csr_unit_liveness_and_fail_closed()
         @live_in[..]
     ));
 
-    // 2. Fail-closed negative twin: truncated succ_offsets in is_live_after_instruction_csr returns true.
+    // Fail-closed negative twin: truncated succ_offsets in is_live_after_instruction_csr returns true.
     let empty_succ_offsets: [u32; 1] = [0u32];
-    require_ok(|entry|::post_allocation_is_live_after_instruction_csr(
+    require_ok(|ul|::is_live_after_instruction_csr(
         19u64,
         1u64,
         @block_inst_offsets[..],
@@ -1563,7 +1299,7 @@ public machine test_unbounded_csr_unit_liveness_and_fail_closed()
         @live_in[..]
     ));
     // Out-of-range inst_index fails closed (true).
-    require_ok(|entry|::post_allocation_is_live_after_instruction_csr(
+    require_ok(|ul|::is_live_after_instruction_csr(
         19u64,
         5u64,
         @block_inst_offsets[..],
@@ -1573,9 +1309,9 @@ public machine test_unbounded_csr_unit_liveness_and_fail_closed()
         @live_in[..]
     ));
 
-    // 3. Fail-closed negative twin: undersized pred_blocks_scratch sets all live_in to true and returns false.
+    // Fail-closed negative twin: undersized pred_blocks_scratch sets all live_in to true and returns false.
     mutable tiny_pred_blocks: [u32; 2] = [0u32, 0u32];
-    require_ok(!|entry|::post_allocation_compute_unit_liveness_csr(
+    require_ok(!|ul|::compute_unit_liveness_csr(
         @block_effects[..],
         @succ_offsets[..],
         @succ_targets[..],
@@ -1587,7 +1323,7 @@ public machine test_unbounded_csr_unit_liveness_and_fail_closed()
     ));
     require_ok(verify_live_range_loop(@live_in[..], 0u64, 20u64, true));
 
-    // 4. Fast-exit path: when no block is transparent, succeeds without touching pred_blocks_scratch.
+    // Fast-exit path: when no block is transparent, succeeds without touching pred_blocks_scratch.
     let no_trans_effects: [u8; 2] = [|ul|::EFFECT_KILLS, |ul|::EFFECT_READS];
     let two_succ_offsets: [u32; 3] = [0u32, 1u32, 1u32];
     let two_succ_targets: [u32; 1] = [1u32];
@@ -1595,7 +1331,7 @@ public machine test_unbounded_csr_unit_liveness_and_fail_closed()
     mutable empty_u32_a: [u32; 1] = [0u32];
     mutable empty_u32_b: [u32; 1] = [0u32];
     mutable two_wl: [u32; 2] = [0u32, 0u32];
-    require_ok(|entry|::post_allocation_compute_unit_liveness_csr(
+    require_ok(|ul|::compute_unit_liveness_csr(
         @no_trans_effects[..],
         @two_succ_offsets[..],
         @two_succ_targets[..],
@@ -1608,32 +1344,24 @@ public machine test_unbounded_csr_unit_liveness_and_fail_closed()
     require_ok(!two_live[0u64] && two_live[1u64]);
 }
 
-public machine test_wired_all_post_allocation_entrypoints()
+public machine test_initial_plan_and_clobber_predicates()
     satisfies PostAllocationOptTests::run
     crashes? Trap {
-    require_ok(|entry|::post_allocation_may_preserve_clobbers_family(|opt|::FAMILY_FRAME_ADDRESS));
-    let st: |pl|::PlanStatus = |entry|::post_allocation_plan_ok();
+    require_ok(|opt|::may_preserve_clobbers_family(|opt|::FAMILY_FRAME_ADDRESS));
+    let st: |pl|::PlanStatus = |pl|::plan_ok();
     require_ok(st.error_code == |pl|::PLAN_OK);
-    require_ok(|entry|::post_allocation_extra_units_mask(1u64, 3u64) == 2u64);
+    require_ok(|ul|::extra_units_mask(1u64, 3u64) == 2u64);
 }
 
-public machine test_unbounded_post_allocation_opt_beyond_all_caps()
+public machine test_multiple_functions_rules_and_atomic_commit()
     satisfies PostAllocationOptTests::run
     crashes? Trap {
-    // Exceed all 7 legacy optimization.omg caps simultaneously:
-    // - 6 functions (> MAX_FUNCTIONS = 4)
-    // - 10 blocks in fn 0 (> MAX_BLOCKS = 8), 15 blocks total
-    // - 10 instructions in fn 0 block 0 (> MAX_INSTRUCTIONS = 8), 38 total
-    // - 6 alternatives per candidate with match at index 5 (> MAX_ALTERNATIVES = 4)
-    // - 5 rules (> MAX_RULES = 4)
-    // - 18 CFG edges in fn 0 (> MAX_EDGES = 16)
-    // - 24 committed actions (> MAX_ACTIONS = 16)
-    mutable functions: [|opt|::FlatPostAllocationFunction; 6];
-    mutable eff_functions: [|opt|::FlatFunctionEffectsRow; 6];
-    mutable blocks: [|opt|::FlatPostAllocationBlock; 15];
-    mutable eff_blocks: [|opt|::FlatBlockEffectsRow; 15];
+    mutable functions: [|opt|::PostAllocationFunction; 6];
+    mutable eff_functions: [|opt|::FunctionEffectsRow; 6];
+    mutable blocks: [|opt|::PostAllocationBlock; 15];
+    mutable eff_blocks: [|opt|::BlockEffectsRow; 15];
     mutable instructions: [|opt|::PostAllocationInstruction; 38];
-    mutable eff_instructions: [|opt|::FlatInstructionEffectsRow; 38];
+    mutable eff_instructions: [|opt|::InstructionEffectsRow; 38];
     mutable succ_targets: [u32; 18];
     mutable alternatives: [|opt|::AlternativeFormDesc; 6];
 
@@ -1664,7 +1392,7 @@ public machine test_unbounded_post_allocation_opt_beyond_all_caps()
     mutable pred_counts: [u32; 16];
     mutable pred_blocks: [u32; 24];
     mutable worklist: [u32; 16];
-    mutable executions: [|opt|::FlatRuleExecution; 5];
+    mutable executions: [|opt|::RuleExecution; 5];
     mutable actions: [|opt|::PostAllocationAction; 32];
 
     let generous_budget: |opt|::OptimizationWorkBudget = |opt|::OptimizationWorkBudget {
@@ -1681,20 +1409,17 @@ public machine test_unbounded_post_allocation_opt_beyond_all_caps()
     // Negative twin 1: undersized actions_out (10 < 24) fails closed with OPT_ERR_CAPACITY_EXCEEDED
     // and leaves `instructions` completely untouched (atomic rollback).
     mutable tiny_actions: [|opt|::PostAllocationAction; 10];
-    let cap_run: |opt|::FlatOptimizationRun = |entry|::post_allocation_execute_optimizations_into(
+    let cap_run: |opt|::OptimizationRun = |opt|::execute(
         |opt|::ARCH_X86_64,
         @functions[..],
-        6u64,
         @blocks[..],
         @mutable instructions[..],
         @succ_targets[..],
         @eff_functions[..],
-        6u64,
         @eff_blocks[..],
         @eff_instructions[..],
         @alternatives[..],
         @rules[..],
-        5u64,
         generous_budget,
         @mutable working_insts[..],
         @mutable inst_descs[..],
@@ -1726,20 +1451,17 @@ public machine test_unbounded_post_allocation_opt_beyond_all_caps()
         min_validation_steps: 64u64,
         min_commits: 5u64
     };
-    let budget_run: |opt|::FlatOptimizationRun = |entry|::post_allocation_execute_optimizations_into(
+    let budget_run: |opt|::OptimizationRun = |opt|::execute(
         |opt|::ARCH_X86_64,
         @functions[..],
-        6u64,
         @blocks[..],
         @mutable instructions[..],
         @succ_targets[..],
         @eff_functions[..],
-        6u64,
         @eff_blocks[..],
         @eff_instructions[..],
         @alternatives[..],
         @rules[..],
-        5u64,
         tight_budget,
         @mutable working_insts[..],
         @mutable inst_descs[..],
@@ -1761,20 +1483,17 @@ public machine test_unbounded_post_allocation_opt_beyond_all_caps()
 
     // Negative twin 3: undersized working_instructions_scratch fails closed before execution.
     mutable short_working: [|opt|::PostAllocationInstruction; 8];
-    let short_work_run: |opt|::FlatOptimizationRun = |entry|::post_allocation_execute_optimizations_into(
+    let short_work_run: |opt|::OptimizationRun = |opt|::execute(
         |opt|::ARCH_X86_64,
         @functions[..],
-        6u64,
         @blocks[..],
         @mutable instructions[..],
         @succ_targets[..],
         @eff_functions[..],
-        6u64,
         @eff_blocks[..],
         @eff_instructions[..],
         @alternatives[..],
         @rules[..],
-        5u64,
         generous_budget,
         @mutable short_working[..],
         @mutable inst_descs[..],
@@ -1797,20 +1516,17 @@ public machine test_unbounded_post_allocation_opt_beyond_all_caps()
     // Positive: execute all 5 rules over 6 functions, 15 blocks (10 in fn 0), 38 instructions (10 in blk 0),
     // 6 alternatives per candidate, and 18 CFG edges in fn 0.
     // Expected: 24 commits on rule 0 (14 in fn 0 + 10 in fns 1..5); 4 candidates in fn 0 blocks 5..8 blocked by live FLAGS.
-    let ok_run: |opt|::FlatOptimizationRun = |entry|::post_allocation_execute_optimizations_into(
+    let ok_run: |opt|::OptimizationRun = |opt|::execute(
         |opt|::ARCH_X86_64,
         @functions[..],
-        6u64,
         @blocks[..],
         @mutable instructions[..],
         @succ_targets[..],
         @eff_functions[..],
-        6u64,
         @eff_blocks[..],
         @eff_instructions[..],
         @alternatives[..],
         @rules[..],
-        5u64,
         generous_budget,
         @mutable working_insts[..],
         @mutable inst_descs[..],
@@ -1880,8 +1596,8 @@ public machine test_unbounded_post_allocation_opt_beyond_all_caps()
     }
 
     machine init_functions(
-        fns: @mutable [|opt|::FlatPostAllocationFunction],
-        efns: @mutable [|opt|::FlatFunctionEffectsRow],
+        fns: @mutable [|opt|::PostAllocationFunction],
+        efns: @mutable [|opt|::FunctionEffectsRow],
         i: u64
     )
         requires fns.length == 6u64 && efns.length == 6u64 && i <= 6u64
@@ -1897,13 +1613,8 @@ public machine test_unbounded_post_allocation_opt_beyond_all_caps()
                     false -> 1u64
                 };
                 let mid: u32 = 10u32 + (i as u32);
-                fns[i] = |opt|::FlatPostAllocationFunction {
-                    block_start: b_start,
-                    block_count: b_cnt,
-                    successor_block_count: b_cnt,
-                    machine_id: mid
-                };
-                efns[i] = |opt|::FlatFunctionEffectsRow { block_start: b_start, block_count: b_cnt, machine_id: mid };
+                fns[i] = |opt|::PostAllocationFunction { block_start: b_start, block_count: b_cnt, machine_id: mid };
+                efns[i] = |opt|::FunctionEffectsRow { block_start: b_start, block_count: b_cnt, machine_id: mid };
                 init_functions(fns, efns, i + 1u64)
             },
             _ -> {}
@@ -1911,8 +1622,8 @@ public machine test_unbounded_post_allocation_opt_beyond_all_caps()
     }
 
     machine init_fn0_blocks(
-        blks: @mutable [|opt|::FlatPostAllocationBlock],
-        eblks: @mutable [|opt|::FlatBlockEffectsRow],
+        blks: @mutable [|opt|::PostAllocationBlock],
+        eblks: @mutable [|opt|::BlockEffectsRow],
         i: u64
     )
         requires blks.length == 15u64 && eblks.length == 15u64 && i <= 10u64
@@ -1936,14 +1647,14 @@ public machine test_unbounded_post_allocation_opt_beyond_all_caps()
                     false -> 0u64
                 };
                 let bid: u32 = i as u32;
-                blks[i] = |opt|::FlatPostAllocationBlock {
+                blks[i] = |opt|::PostAllocationBlock {
                     inst_start: i_start,
                     inst_count: i_cnt,
                     succ_start: s_start,
                     succ_count: s_cnt,
                     block_id: bid
                 };
-                eblks[i] = |opt|::FlatBlockEffectsRow { inst_start: i_start, inst_count: i_cnt, block_id: bid };
+                eblks[i] = |opt|::BlockEffectsRow { inst_start: i_start, inst_count: i_cnt, block_id: bid };
                 init_fn0_blocks(blks, eblks, i + 1u64)
             },
             _ -> {}
@@ -1951,8 +1662,8 @@ public machine test_unbounded_post_allocation_opt_beyond_all_caps()
     }
 
     machine init_other_fn_blocks(
-        blks: @mutable [|opt|::FlatPostAllocationBlock],
-        eblks: @mutable [|opt|::FlatBlockEffectsRow],
+        blks: @mutable [|opt|::PostAllocationBlock],
+        eblks: @mutable [|opt|::BlockEffectsRow],
         i: u64
     )
         requires blks.length == 15u64 && eblks.length == 15u64 && i <= 5u64
@@ -1961,14 +1672,14 @@ public machine test_unbounded_post_allocation_opt_beyond_all_caps()
             true -> {
                 let b_idx: u64 = 10u64 + i;
                 let i_start: u64 = 28u64 + i * 2u64;
-                blks[b_idx] = |opt|::FlatPostAllocationBlock {
+                blks[b_idx] = |opt|::PostAllocationBlock {
                     inst_start: i_start,
                     inst_count: 2u64,
                     succ_start: 0u64,
                     succ_count: 0u64,
                     block_id: 0u32
                 };
-                eblks[b_idx] = |opt|::FlatBlockEffectsRow { inst_start: i_start, inst_count: 2u64, block_id: 0u32 };
+                eblks[b_idx] = |opt|::BlockEffectsRow { inst_start: i_start, inst_count: 2u64, block_id: 0u32 };
                 init_other_fn_blocks(blks, eblks, i + 1u64)
             },
             _ -> {}
@@ -2003,7 +1714,7 @@ public machine test_unbounded_post_allocation_opt_beyond_all_caps()
 
     machine init_instructions(
         insts: @mutable [|opt|::PostAllocationInstruction],
-        einsts: @mutable [|opt|::FlatInstructionEffectsRow],
+        einsts: @mutable [|opt|::InstructionEffectsRow],
         i: u64
     )
         requires insts.length == 38u64 && einsts.length == 38u64 && i <= 38u64
@@ -2044,7 +1755,7 @@ public machine test_unbounded_post_allocation_opt_beyond_all_caps()
                     unit_defs_mask: defs_mask,
                     unit_clobbers_mask: 0u64
                 };
-                einsts[i] = |opt|::FlatInstructionEffectsRow {
+                einsts[i] = |opt|::InstructionEffectsRow {
                     immediate_value: 0u64,
                     alt_start: 0u64,
                     alt_count: 6u64,
@@ -2058,7 +1769,7 @@ public machine test_unbounded_post_allocation_opt_beyond_all_caps()
     }
 }
 
-public machine test_prepare_homes_stable_sort_with_scratch()
+public machine test_home_sort_rejects_short_scratch()
     satisfies PostAllocationOptTests::run
     crashes? Trap {
     mutable homes: [|pl|::VirtualRegisterHome; 5];
@@ -2070,10 +1781,10 @@ public machine test_prepare_homes_stable_sort_with_scratch()
 
     mutable small_order: [u64; 3];
     mutable copy_buf: [|pl|::VirtualRegisterHome; 5];
-    require_ok(!|entry|::post_allocation_prepare_homes_stable_sort_with_scratch(@mutable homes[..], @mutable small_order[..], @mutable copy_buf[..]));
+    require_ok(!|pl|::prepare_homes_stable_sort(@mutable homes[..], @mutable small_order[..], @mutable copy_buf[..]));
 
     mutable order_buf: [u64; 5];
-    require_ok(|entry|::post_allocation_prepare_homes_stable_sort_with_scratch(@mutable homes[..], @mutable order_buf[..], @mutable copy_buf[..]));
+    require_ok(|pl|::prepare_homes_stable_sort(@mutable homes[..], @mutable order_buf[..], @mutable copy_buf[..]));
     require_ok(|pl|::is_homes_sorted(@homes[..]));
     require_ok(homes[0u64].virtual_register == 10u32 && homes[1u64].virtual_register == 20u32);
     // Relative order of duplicate virtual_register=30 preserved: view_id 10, 30, 50.

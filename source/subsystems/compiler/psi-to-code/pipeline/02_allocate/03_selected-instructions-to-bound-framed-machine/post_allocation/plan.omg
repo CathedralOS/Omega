@@ -145,7 +145,7 @@ machine validate_roots_tail(
                         _ ->
                             match f.constraints_physical_id != f.physical_model_id || f.constraints_id != f.effects_constraints_id {
                                 true -> ERR_REGISTER_CONSTRAINT_CATALOG_MISMATCH,
-                                _ -> PLAN_OK
+                                false -> PLAN_OK
                             }
                     }
             }
@@ -185,7 +185,7 @@ machine is_homes_sorted_loop(
                 _ -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -193,66 +193,6 @@ public machine is_homes_sorted(
     homes: @[VirtualRegisterHome]
 ) -> bool8 {
     is_homes_sorted_loop(homes, 0u64)
-}
-
-// Stable insertion step: shifts elements strictly greater than `key.virtual_register`
-// right by one, preserving relative order of duplicate virtual registers.
-machine insert_home_step(
-    homes: @mutable [VirtualRegisterHome],
-    pos: u64,
-    key: VirtualRegisterHome
-)
-    requires pos < homes.length
-    terminates by pos {
-    transition pos > 0u64 {
-        true -> {
-            let prev: VirtualRegisterHome = homes[pos - 1u64];
-            match prev.virtual_register > key.virtual_register {
-                true -> {
-                    homes[pos] = prev;
-                    insert_home_step(homes, pos - 1u64, key)
-                },
-                _ -> {
-                    homes[pos] = key;
-                }
-            }
-        },
-        _ -> {
-            homes[0u64] = key;
-        }
-    }
-}
-
-machine sort_homes_loop(
-    homes: @mutable [VirtualRegisterHome],
-    idx: u64
-)
-    requires idx <= homes.length
-    terminates by homes.length - idx {
-    transition idx < homes.length {
-        true -> {
-            let key: VirtualRegisterHome = homes[idx];
-            insert_home_step(homes, idx, key);
-            sort_homes_loop(homes, idx + 1u64)
-        },
-        _ -> {}
-    }
-}
-
-public machine prepare_homes_stable_sort(
-    homes: @mutable [VirtualRegisterHome]
-) {
-    match is_homes_sorted(homes) {
-        true -> {},
-        _ -> {
-            transition homes.length > 1u64 {
-                true -> {
-                    sort_homes_loop(homes, 1u64);
-                },
-                _ -> {}
-            }
-        }
-    }
 }
 
 machine home_order_lt(
@@ -397,7 +337,7 @@ machine scatter_homes_loop(
 
 // O(N) sorted fast-path + O(N log N) stable index-heapsort preserving order across duplicate virtual registers.
 // Fails closed if caller scratch slices are smaller than `homes.length`.
-public machine prepare_homes_stable_sort_with_scratch(
+public machine prepare_homes_stable_sort(
     homes: @mutable [VirtualRegisterHome],
     order_scratch: @mutable [u64],
     copy_scratch: @mutable [VirtualRegisterHome]
