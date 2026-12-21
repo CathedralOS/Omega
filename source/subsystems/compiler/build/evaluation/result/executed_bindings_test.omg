@@ -1,7 +1,7 @@
 use {build_evaluation_host_results}/service_catalog.omg as reflection;
 use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as wire;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade_build_inputs}/binding_names.omg as symbols;
 use executed_bindings.omg as bindings;
 
 public trait ExecutedBindingTests {

@@ -1,7 +1,7 @@
 // configuration.rs::root_binding_requests. The Build publication is scratch
 // space for the next compilation. Own only the paths the Build executed.
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_facade_build_inputs}/binding_names.omg as symbols;
 
 public data Executed {
     names: |symbols|::NamePool;
@@ -13,18 +13,7 @@ public machine path(
     names: @|symbols|::NamePool,
     id: u32
 ) -> @[u8] {
-    let index: u64 = (id as u64) -| 1;
-    transition {
-        id == 0 || id > names.count || index >= names.starts.length || index >= names.lengths.length -> "",
-        _ -> {
-            let start: u64 = names.starts[index] as u64;
-            let end: u64 = start + (names.lengths[index] as u64);
-            transition start < end && end <= (names.byte_len as u64) && end <= names.bytes.length {
-                true -> @names.bytes[start..end],
-                false -> ""
-            }
-        }
-    }
+    |symbols|::path(names, id)
 }
 
 machine clear(

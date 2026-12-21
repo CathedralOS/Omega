@@ -1,0 +1,12 @@
+// Build supplies the file selection and import identities before resolution.
+use {symbol_table}/source_selection.omg as inputs;
+
+public data SourceSelection = |inputs|::SourceSelection;
+public data SourceImportBinding = |inputs|::SourceImportBinding;
+public data SourceNamespace = |inputs|::SourceNamespace;
+public data SourceRoots = |inputs|::SourceRoots;
+public data DeferredBodies = |inputs|::DeferredBodies;
+public const SRC_MAX_FILES: u64 = |inputs|::SRC_MAX_FILES;
+public const SRC_MAX_IMPORTS: u64 = |inputs|::SRC_MAX_IMPORTS;
+public const SEL_ALL: u8 = |inputs|::SEL_ALL;
+public const SEL_EXPLICIT: u8 = |inputs|::SEL_EXPLICIT;

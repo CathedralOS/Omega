@@ -1,0 +1,23 @@
+// Source-backed import paths retain the original file identity and byte range.
+use {syntax_trees_text}/names/identifiers.omg as names;
+use {syntax_trees_text}/storage/relocation.omg as spans;
+
+public data Identifier = |names|::Identifier;
+public data IdentifierTextArena = |names|::IdentifierTextArena;
+public data SyntaxSpan = |spans|::SyntaxSpan;
+public data SyntaxSourceSpan = |spans|::SyntaxSourceSpan;
+public const IDENT_KIND_MISSING: u8 = |names|::IDENT_KIND_MISSING;
+public const IDENT_KIND_OWNED: u8 = |names|::IDENT_KIND_OWNED;
+public const IDENT_KIND_SOURCE_BACKED: u8 = |names|::IDENT_KIND_SOURCE_BACKED;
+
+public machine ident_missing() -> Identifier {
+    |names|::ident_missing()
+}
+
+public machine ident_source_backed(generation: u32, span: SyntaxSourceSpan) -> Identifier {
+    |names|::ident_source_backed(generation, span)
+}
+
+public machine ident_join_path_with(source: @[u8], arena: @mutable IdentifierTextArena, members: @[Identifier], separator: @[u8]) -> Identifier {
+    |names|::ident_join_path_with(source, arena, members, separator)
+}

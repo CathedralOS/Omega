@@ -3,7 +3,7 @@
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {source_admission}/custody.omg;
 use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
-use {symbol_table}/source_selection.omg as sources;
+use {compiler_facade_build_inputs}/selection.omg as sources;
 use {compiler_build_manifest_planner}/manifest_planner.omg;
 
 public machine prepare_build_sources(
