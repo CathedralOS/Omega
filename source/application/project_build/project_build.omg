@@ -155,7 +155,7 @@ public data ChildWorkspace {
     nested: |requests|::Host;
     inputs: |build_sources|::Workspace;
     publication: |frontend|::ApplicationPublicationWorkspace;
-    artifact: [u8; 8388608];
+    artifact: [u8; |canonical|::CANONICAL_MAX_ARTIFACT_BYTES];
     execution: |activation|::InterpreterWorkspace;
     candidates: |children|::Workspace;
     manifest: |planner|::ParsedBuildManifest;

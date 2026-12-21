@@ -34,9 +34,10 @@ public data Declaration {
     used: u64;
     methods: [Method; |ids|::MAX_PROVIDER_IDENTITIES];
     count: u64;
-    parameters: [|commitment|::TextSpan; |canon|::CANONICAL_MAX_ARGS];
+    // Each parameter consumes at least one spelling byte in text.
+    parameters: [|commitment|::TextSpan; |ids|::MAX_PROVIDER_POOL_BYTES];
     arity: u64;
-    indices: [u32; |canon|::CANONICAL_MAX_ARGS];
+    indices: [u32; |ids|::MAX_PROVIDER_POOL_BYTES];
 }
 
 public machine reset(

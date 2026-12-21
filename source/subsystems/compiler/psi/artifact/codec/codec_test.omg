@@ -881,9 +881,16 @@ public machine test_scalar_inspection_refusals(
     crashes? Trap {
     mutable parameters: [|scalar|::ScalarValue; 4];
     mutable operations: [|scalar|::ScalarOperation; 4];
+    mutable arguments: [u64; 4];
     let empty_bytes: [u8; 1] = [0u8];
     require_ok(
-        match |si|::read(@empty_bytes[0u64..0u64], |cm|::default_load_limits(), @mutable parameters[..], @mutable operations[..]) {
+        match |si|::read_with_arguments(
+                @empty_bytes[0u64..0u64],
+                |cm|::default_load_limits(),
+                @mutable parameters[..],
+                @mutable operations[..],
+                @mutable arguments[..]
+            ) {
             |si|::Inspection::RecordRefusal { reason } ->
                 match reason {
                     |records|::InspectionRecords::InvalidEnvelope { reason as detail } -> detail in |records|::EnvelopeError::UnexpectedEnd,
@@ -921,7 +928,13 @@ public machine test_scalar_inspection_refusals(
         _ -> 0
     };
     require_ok(
-        match |si|::read(@bufs.buf_a[0..artifact_len], |cm|::default_load_limits(), @mutable parameters[..], @mutable operations[..]) {
+        match |si|::read_with_arguments(
+                @bufs.buf_a[0..artifact_len],
+                |cm|::default_load_limits(),
+                @mutable parameters[..],
+                @mutable operations[..],
+                @mutable arguments[..]
+            ) {
             |si|::Inspection::UnsupportedShape -> true,
             _ -> false
         }
@@ -934,7 +947,7 @@ public data PublishTestBufs {
     artifact: [u8; 16384];
     parameters: [|scalar|::ScalarValue; 16];
     operations: [|scalar|::ScalarOperation; 16];
-    arguments: [u64; 16];
+    arguments: [u64; 2048];
 }
 
 public data PublishTestFn = machine(bufs: @mutable PublishTestBufs) crashes? Trap;
@@ -1107,6 +1120,11 @@ public machine test_publish_selected_record(
 }
 
 public trait PublishTests {
+    machine argument_capacity(
+        bufs: @mutable PublishTestBufs
+    )
+        crashes? Trap;
+
     machine run(
         bufs: @mutable PublishTestBufs
     )
@@ -1495,7 +1513,9 @@ public machine test_system_build_semantic_writer_capacity(
     satisfies PublishTests::constructor_limits
     crashes? Trap {
     let limit: u64 = bufs.scratch.semantic_bytes.length;
-    require_ok(limit == |canon|::CANONICAL_MAX_SEMANTIC_BYTES && limit >= 1468673);
+    require_ok(limit == |canon|::CANONICAL_MAX_SEMANTIC_BYTES && limit == 134217728);
+    mutable optimization: |loading|::OptExecEncodeResult;
+    require_ok(|env|::envelope_encoded_len(limit, optimization.bytes.length, false, 0, true, bufs.scratch.pub_bytes.length) <= |canon|::CANONICAL_MAX_ARTIFACT_BYTES);
     // Tag, boundary ID, four list lengths and the two scalar IDs.
     let start: u64 = limit - 41;
     mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { role: |decl_wire|::ROLE_CLOSED_PUBLICATION, offset: start };
@@ -1815,11 +1835,12 @@ public machine test_scalar_leaf_program(
     let used: u64 = published.written;
     require_ok(published.ok && used <= 8192);
     check_opt_out(@bufs.artifact[0..used], true);
-    let inspected: |si|::Inspection = |si|::read(
+    let inspected: |si|::Inspection = |si|::read_with_arguments(
         @bufs.artifact[0..used],
         |cm|::default_load_limits(),
         @mutable bufs.parameters[..],
-        @mutable bufs.operations[..]
+        @mutable bufs.operations[..],
+        @mutable bufs.arguments[..]
     );
     mutable profile: [u8; 125];
     require_ok(
@@ -2312,24 +2333,25 @@ public machine test_unit_call_sites(
     }
 }
 
-// 128 calls with 16 arguments each consume every row. All calls read the
-// same value, so the number of definitions stays small.
+// Publish the final 2,048 argument rows and decode them into a compact caller buffer.
 public machine test_published_scalar_call_arguments(
     bufs: @mutable PublishTestBufs
 )
-    satisfies PublishTests::run
+    satisfies PublishTests::argument_capacity
     crashes? Trap {
     with_helper(bufs);
     repeated_calls(@mutable bufs.input, false);
+    require_ok(bufs.input.args.length == 1048576);
     mutable artifact: [u8; 65536];
     let result: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable artifact[..]);
     require_ok(result.ok && result.written > 0 && result.written <= artifact.length);
     mutable operations: [|scalar|::ScalarOperation; 129];
-    let inspected: |si|::Inspection = |si|::read(
+    let inspected: |si|::Inspection = |si|::read_with_arguments(
         @artifact[..result.written],
         |cm|::default_load_limits(),
         @mutable bufs.parameters[..],
-        @mutable operations[..]
+        @mutable operations[..],
+        @mutable bufs.arguments[..]
     );
     require_ok(
         match inspected {
@@ -2340,7 +2362,7 @@ public machine test_published_scalar_call_arguments(
         }
     );
     // The last range must fit the live prefix, even inside the backing array.
-    bufs.input.arg_count = 2047;
+    bufs.input.arg_count = bufs.input.args.length - 1;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable artifact[..]).ok);
     bufs.input.arg_count = bufs.input.args.length + 1;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable artifact[..]).ok);
@@ -2365,7 +2387,7 @@ public machine test_mutable_record_parameter_leaves_the_cleanup_with_the_owner(
 public machine test_published_mixed_call_arguments(
     bufs: @mutable PublishTestBufs
 )
-    satisfies PublishTests::run
+    satisfies PublishTests::argument_capacity
     crashes? Trap {
     with_helper(bufs);
     let name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "u32");
@@ -2435,7 +2457,7 @@ machine repeated_calls(
     input.op_count = 129;
     input.blocks.rows[0].op_count = 129;
     input.blocks.rows[1].first_op = 129;
-    input.arg_count = 2048;
+    input.arg_count = input.args.length;
     match mixed {
         true -> {
             // Simulate preceding record fields. The scalar and structural
@@ -2475,7 +2497,7 @@ machine repeated_calls(
                     },
                     false -> {}
                 };
-                input.args[index] = 1;
+                input.args[input.args.length - 2048 + index] = 1;
                 match mixed {
                     true -> {
                         input.struct_args[input.struct_args.length - 2048 + index] = |canon|::PublishedStructArg {
@@ -2494,7 +2516,7 @@ machine repeated_calls(
                             kind: |scalar|::UNIT_CALL,
                             result: input.machines[0].result,
                             callee: 2,
-                            argument_start: first,
+                            argument_start: input.args.length - 2048 + first,
                             argument_count: 16,
                             ..
                         };
@@ -3664,7 +3686,13 @@ public machine test_canonical_publish_roundtrip(
     let used: u64 = wide.written;
     let roundtrip: bool = match wide.ok && used <= 8192 {
         true ->
-            match |si|::read(@bufs.artifact[0..used], |cm|::default_load_limits(), @mutable bufs.parameters[..], @mutable bufs.operations[..]) {
+            match |si|::read_with_arguments(
+                    @bufs.artifact[0..used],
+                    |cm|::default_load_limits(),
+                    @mutable bufs.parameters[..],
+                    @mutable bufs.operations[..],
+                    @mutable bufs.arguments[..]
+                ) {
                 |si|::Inspection::Program { summary } ->
                     summary.count == 1 && summary.machines[0].body.entry_block == 4294967299u64 && match summary.blocks.rows[0].exit {
                         |scalar|::ScalarExit::ReturnUnit { edge } -> (edge == 8589934595u64),
@@ -5177,9 +5205,17 @@ machine contains_slice(
 // Reuse the same boundary declaration across a whole block of calls.
 // Each call has its own operation, result and structural payload.
 public machine test_boundary_dispatch_capacity(
-    bufs: @mutable PublishTestBufs
+    storage: @mutable DispatchTestBufs
 )
-    satisfies PublishTests::run
+    satisfies DispatchTests::run
+    crashes? Trap {
+    publish_dispatch_block(@mutable storage.publication, @mutable storage.artifact[..]);
+}
+
+machine publish_dispatch_block(
+    bufs: @mutable PublishTestBufs,
+    output: @mutable [u8]
+)
     crashes? Trap {
     unit_program(bufs);
     let n_svc_base: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pkg::SvcBase");
@@ -5263,11 +5299,12 @@ public machine test_boundary_dispatch_capacity(
         ..
     };
     mutable tables: |catalog|::ModuleCatalogTables;
-    check_boundary_dispatch_capacity(bufs, @mutable tables);
+    check_boundary_dispatch_capacity(bufs, output, @mutable tables);
 }
 
 machine check_boundary_dispatch_capacity(
     bufs: @mutable PublishTestBufs,
+    output: @mutable [u8],
     tables: @mutable |catalog|::ModuleCatalogTables
 )
     crashes? Trap {
@@ -5278,15 +5315,14 @@ machine check_boundary_dispatch_capacity(
     bufs.input.op_count = count;
     bufs.input.blocks.rows[0].op_count = count;
     // Include the behavior and formation rows as well as the operation bodies.
-    mutable bytes: [u8; |canon|::CANONICAL_MAX_SEMANTIC_BYTES + |canon|::CANONICAL_MAX_PUB_BYTES];
-    let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bytes[..]);
-    require_ok(published.ok && published.written > 0 && published.written <= bytes.length);
-    let envelope: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bytes[..published.written], |cm|::default_load_limits());
+    let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, output);
+    require_ok(published.ok && published.written > 0 && published.written <= output.length);
+    let envelope: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@output[..published.written], |cm|::default_load_limits());
     let start: u64 = envelope.slices.semantic_start;
     let size: u64 = envelope.slices.semantic_len;
     require_ok(envelope.status == |env|::ENV_OK && start <= published.written && size <= published.written - start);
     let decoded: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
-        @bytes[start..start + size],
+        @output[start..start + size],
         @mutable bufs.scratch.identity_slots[..],
         tables
     );
@@ -5294,10 +5330,10 @@ machine check_boundary_dispatch_capacity(
     require_ok(tables.machines[0].body.operation_count == count && !tables.machines[0].contract.has_published_writes);
 
     bufs.input.ops[0].constant = count;
-    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bytes[..]).ok);
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, output).ok);
     bufs.input.ops[0].constant = 0;
     bufs.input.struct_op_count = count + 1;
-    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bytes[..]).ok);
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, output).ok);
 
     machine fill(
         ops: @mutable [|scalar|::ScalarOperation],
@@ -11359,4 +11395,25 @@ public machine test_program_interfaces_unbounded_slices(
             }
         }
     }
+}
+
+// Only the full dispatch block needs an artifact as large as the semantic budget.
+public data DispatchTestBufs {
+    publication: PublishTestBufs;
+    artifact: [u8; |canon|::CANONICAL_MAX_ARTIFACT_BYTES];
+}
+
+public data DispatchTestFn = machine(storage: @mutable DispatchTestBufs) crashes? Trap;
+
+public machine with_dispatch_bufs<const Test: DispatchTestFn>()
+    crashes? Trap {
+    mutable storage: DispatchTestBufs;
+    Test(@mutable storage);
+}
+
+public trait DispatchTests {
+    machine run(
+        storage: @mutable DispatchTestBufs
+    )
+        crashes? Trap;
 }

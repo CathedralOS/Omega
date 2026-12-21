@@ -50,6 +50,7 @@ public data ModuleInspectionTestBufs {
     enc: |de|::DomainDigestEncoder;
     scalar_params: [|scalar|::ScalarValue; 8];
     scalar_ops: [|scalar|::ScalarOperation; 8];
+    scalar_arguments: [u64; 8];
 }
 
 public data ModuleInspectionTestFn = machine(bufs: @mutable ModuleInspectionTestBufs) crashes? Trap;
@@ -1072,7 +1073,13 @@ public machine test_integer_seal_must_match_the_site(
         let other: u64 = wrap_artifact(bufs, sem_len, false, true, true, ev);
         require_ok(other == valid && other <= bufs.artifact.length);
         require_ok(is_record_refusal(inspect_default(bufs, other), REFUSAL_INVALID_EVIDENCE));
-        match |si|::read(@bufs.artifact[..other], |cm|::default_load_limits(), @mutable bufs.scalar_params[..], @mutable bufs.scalar_ops[..]) {
+        match |si|::read_with_arguments(
+                @bufs.artifact[..other],
+                |cm|::default_load_limits(),
+                @mutable bufs.scalar_params[..],
+                @mutable bufs.scalar_ops[..],
+                @mutable bufs.scalar_arguments[..]
+            ) {
             |si|::Inspection::RecordRefusal { reason } -> require_ok(reason in |records|::InspectionRecords::InvalidEvidence),
             _ -> require_ok(false)
         };
@@ -1153,7 +1160,13 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
 
     // Scalar inspection must still refuse the same proof-sealed non-scalar artifact.
     require_ok(
-        match |si|::read(@bufs.artifact[0u64..art_len], |cm|::default_load_limits(), @mutable bufs.scalar_params[..], @mutable bufs.scalar_ops[..]) {
+        match |si|::read_with_arguments(
+                @bufs.artifact[0u64..art_len],
+                |cm|::default_load_limits(),
+                @mutable bufs.scalar_params[..],
+                @mutable bufs.scalar_ops[..],
+                @mutable bufs.scalar_arguments[..]
+            ) {
             |si|::Inspection::UnsupportedShape -> true,
             _ -> false
         }

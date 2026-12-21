@@ -38,6 +38,11 @@ public machine with_source_to_native_bufs<const Test: SourceToNativeTestFn>()
 }
 
 public trait SourceToNativeTests {
+    machine portable_batch(
+        buffers: @mutable SourceToNativeTestBuffers
+    )
+        crashes? Trap;
+
     machine run(
         buffers: @mutable SourceToNativeTestBuffers
     )
@@ -1068,8 +1073,9 @@ public machine test_checked_local_store_reaches_native_publication(
 public machine test_portable_batch_compares_the_complete_written_prefix(
     buffers: @mutable SourceToNativeTestBuffers
 )
-    satisfies SourceToNativeTests::run
+    satisfies SourceToNativeTests::portable_batch
     crashes? Trap {
+    require_ok(buffers.application_workspace.artifact.length > 134217728 && buffers.retained.bytes.length == buffers.application_workspace.artifact.length);
     let manifest: [u8; 32] = buffers.retained.manifest;
     let length: u64 = 65537;
     buffers.application_workspace.artifact[65536] = 91;

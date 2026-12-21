@@ -46,9 +46,14 @@ public data CanonicalPsiartTestBufs {
     second_bytes: [u8; 16384];
     decoded_params: [|scalar_body|::ScalarValue; 64];
     decoded_ops: [|scalar_body|::ScalarOperation; 64];
+    // Each decoded argument consumes at least one byte in out_bytes.
+    decoded_arguments: [u64; 16384];
 }
 
 public trait PublishCanonicalPsiartTests {
+    machine call_arguments()
+        crashes? Trap;
+
     machine run()
         crashes? Trap;
 
@@ -841,7 +846,8 @@ public machine test_layout_queries_require_checked_fixed_layouts()
         @bufs.out_bytes[0u64..written],
         |closed_module|::default_load_limits(),
         @mutable bufs.decoded_params[..],
-        @mutable bufs.decoded_ops[..]
+        @mutable bufs.decoded_ops[..],
+        @mutable bufs.decoded_arguments[..]
     );
     require_ok(checked.ok);
     require_ok(bufs.decoded_ops[0].kind == |scalar_body|::INTEGER_CONSTANT && bufs.decoded_ops[0].constant == 8);
@@ -1272,7 +1278,8 @@ public machine test_publish_canonical_psiart_v4_and_verify_closed_module()
         @bufs.out_bytes[0u64..first_pub.result.written],
         load_limits,
         @mutable bufs.decoded_params[..],
-        @mutable bufs.decoded_ops[..]
+        @mutable bufs.decoded_ops[..],
+        @mutable bufs.decoded_arguments[..]
     );
     require_ok(closed_check.ok && closed_check.machine_count == 1u64 && closed_check.entry_machine_id == 1u64);
     require_ok(closed_check.is_portable && closed_check.host_admitted && closed_check.contained_admitted);
@@ -1297,7 +1304,8 @@ public machine test_publish_canonical_psiart_v4_and_verify_closed_module()
         @bufs.out_bytes[0u64..first_pub.result.written],
         load_limits,
         @mutable bufs.decoded_params[..],
-        @mutable bufs.decoded_ops[..]
+        @mutable bufs.decoded_ops[..],
+        @mutable bufs.decoded_arguments[..]
     );
     bufs.out_bytes[24u64] = saved_byte;
     require_ok(!tampered_check.ok && tampered_check.machine_count == 0u64);
@@ -1318,7 +1326,8 @@ public machine test_publish_canonical_psiart_v4_and_verify_closed_module()
         @bufs.out_bytes[..sat.written],
         load_limits,
         @mutable bufs.decoded_params[..],
-        @mutable bufs.decoded_ops[..]
+        @mutable bufs.decoded_ops[..],
+        @mutable bufs.decoded_arguments[..]
     );
     require_ok(decoded.ok && bufs.decoded_ops[2].kind == |scalar_body|::SATURATING_INTEGER_ADD);
     program.insts[2].imm_u64 = 3;
@@ -2548,7 +2557,7 @@ public machine test_publish_impossible_crash_guard()
 }
 
 public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_calls()
-    satisfies PublishCanonicalPsiartTests::run
+    satisfies PublishCanonicalPsiartTests::call_arguments
     crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
@@ -2725,7 +2734,8 @@ public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_ca
                 @bufs.out_bytes[..length],
                 |closed_module|::default_load_limits(),
                 @mutable bufs.decoded_params[..],
-                @mutable bufs.decoded_ops[..]
+                @mutable bufs.decoded_ops[..],
+                @mutable bufs.decoded_arguments[..]
             );
             // Selecting the caller before its helper must also redirect the call.
             require_ok(bufs.workspace.input.ops[2].kind == |scalar_body|::SCALAR_CALL && bufs.workspace.input.ops[2].callee == 2);
@@ -2749,7 +2759,8 @@ public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_ca
         @bufs.out_bytes[0u64..res.written],
         load_limits,
         @mutable bufs.decoded_params[..],
-        @mutable bufs.decoded_ops[..]
+        @mutable bufs.decoded_ops[..],
+        @mutable bufs.decoded_arguments[..]
     );
     require_ok(verified.ok && verified.machine_count == 2u64 && verified.entry_machine_id == 2u64);
     // Verify decoded scalar operations include INTEGER_WIDEN, INTEGER_EQUAL (not BOOLEAN_EQUAL!),
@@ -2762,14 +2773,13 @@ public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_ca
     require_ok(bufs.decoded_ops[5].kind == |scalar_body|::BOOLEAN_EQUAL);
     require_ok(bufs.decoded_ops[6].kind == |scalar_body|::INTEGER_LESS_THAN);
     // Inspect the complete checked program and both crash masks.
-    mutable arguments: [u64; |canonical_publish|::CANONICAL_MAX_ARGS];
     match |scalar_inspection|::read_for_native_admission(
             @bufs.out_bytes[0u64..res.written],
             load_limits,
             "",
             @mutable bufs.decoded_params[..],
             @mutable bufs.decoded_ops[..],
-            @mutable arguments[..]
+            @mutable bufs.decoded_arguments[..]
         ) {
         |scalar_inspection|::Inspection::Program { summary } -> {
             require_ok(summary.count == 2u64);
@@ -2803,7 +2813,7 @@ public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_ca
             "",
             @mutable bufs.decoded_params[..],
             @mutable bufs.decoded_ops[..],
-            @mutable arguments[..]
+            @mutable bufs.decoded_arguments[..]
         ) {
         |scalar_inspection|::Inspection::Program { summary } -> {
             require_ok(summary.machines[0].body.crash_mask == |scalar_body|::CRASH_MASK_TRAP);
@@ -2862,7 +2872,7 @@ public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_ca
             "",
             @mutable bufs.decoded_params[..],
             @mutable bufs.decoded_ops[..],
-            @mutable arguments[..]
+            @mutable bufs.decoded_arguments[..]
         ) {
         |scalar_inspection|::Inspection::Program { summary } -> {
             require_ok(summary.machines[0].body.declared_must_crash && !summary.machines[1].body.declared_must_crash);
@@ -2895,7 +2905,7 @@ public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_ca
                     "",
                     @mutable bufs.decoded_params[..],
                     @mutable bufs.decoded_ops[..],
-                    @mutable arguments[..]
+                    @mutable bufs.decoded_arguments[..]
                 ) {
                 |scalar_inspection|::Inspection::Program { summary } -> {
                     require_ok(summary.count == 2 && summary.machines[0].body.requirements.count == 1);
@@ -3402,7 +3412,13 @@ public machine test_publish_multiblock_diamond_phi_canonical_psiart_v4()
     require_ok(res.entry_machine_id == 1u64 && res.machine_count == 1u64);
 
     let load_limits: |closed_module|::PsiLoadLimits = |closed_module|::default_load_limits();
-    match |scalar_inspection|::read(@bufs.out_bytes[0u64..res.written], load_limits, @mutable bufs.decoded_params[..], @mutable bufs.decoded_ops[..]) {
+    match |scalar_inspection|::read_with_arguments(
+            @bufs.out_bytes[0u64..res.written],
+            load_limits,
+            @mutable bufs.decoded_params[..],
+            @mutable bufs.decoded_ops[..],
+            @mutable bufs.decoded_arguments[..]
+        ) {
         |scalar_inspection|::Inspection::Program { summary } -> {
             require_ok(summary.count == 1u64);
             require_ok(summary.machines[0u64].body.block_count == 4u64);
@@ -3985,11 +4001,12 @@ public machine test_publish_trapping_shift_sites()
         require_ok(bufs.workspace.input.struct_op_count == 1);
         // Scalar inspection decodes the operation but rejects its crash site
         // before dispatch to drivers that can only execute scalar leaves.
-        let inspect: |scalar_inspection|::Inspection = |scalar_inspection|::read(
+        let inspect: |scalar_inspection|::Inspection = |scalar_inspection|::read_with_arguments(
             @bufs.out_bytes[..published.written],
             |closed_module|::default_load_limits(),
             @mutable bufs.decoded_params[..],
-            @mutable bufs.decoded_ops[..]
+            @mutable bufs.decoded_ops[..],
+            @mutable bufs.decoded_arguments[..]
         );
         require_ok(inspect in |scalar_inspection|::Inspection::UnsupportedShape);
         let decoded: |scalar_body|::ScalarOperation = bufs.decoded_ops[2];
@@ -9818,7 +9835,7 @@ public machine test_initialized_mutable_scalar_array_fixed_and_runtime_writes()
 }
 
 public machine test_publish_large_scalar_call_argument_budget()
-    satisfies PublishCanonicalPsiartTests::checked_operands
+    satisfies PublishCanonicalPsiartTests::call_arguments
     crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
@@ -9926,8 +9943,10 @@ public machine test_publish_large_scalar_call_argument_budget()
     );
     require_ok(published.ok && published.written > 0u64 && bufs.workspace.input.arg_count == 2100u64);
 
-    // Negative twin: pushing past CANONICAL_MAX_ARGS (4,096) with 340 more 6-arg calls (4,140 total) must fail closed.
+    // The final call must fit the live argument prefix even when the backing table has space.
     require_ok(append_six_arg_calls(@mutable program, caller_block, const_arg, 340u64));
+    require_ok(program.arg_count == 4140u32);
+    program.arg_count = 4139u32;
     let overflow: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
         @resolved,
         @typed,
@@ -11472,7 +11491,8 @@ public machine test_nested_record_slice_projected_field_read_and_write()
         @bufs.out_bytes[..ok_pub.written],
         |closed_module|::default_load_limits(),
         @mutable bufs.decoded_params[..],
-        @mutable bufs.decoded_ops[..]
+        @mutable bufs.decoded_ops[..],
+        @mutable bufs.decoded_arguments[..]
     );
     require_ok(verified.ok && verified.machine_count == 1u64);
 
