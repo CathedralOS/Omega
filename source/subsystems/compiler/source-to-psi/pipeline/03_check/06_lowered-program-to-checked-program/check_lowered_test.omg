@@ -10446,19 +10446,31 @@ public trait LoanRetirementTests {
 public machine test_policy_record_retires_temporary_loan()
     satisfies LoanRetirementTests::run
     crashes? Trap {
-    run_policy_record_loan_test(|lowered_types|::TY_KIND_POLICY_INTEGER, false);
+    run_record_loan_test(|lowered_types|::TY_KIND_POLICY_INTEGER, false);
 }
 
 public machine test_const_integer_record_retires_temporary_loan()
     satisfies LoanRetirementTests::run
     crashes? Trap {
-    run_policy_record_loan_test(|lowered_types|::TY_KIND_CONST_INTEGER, false);
+    run_record_loan_test(|lowered_types|::TY_KIND_CONST_INTEGER, false);
 }
 
 public machine test_policy_record_with_ref_keeps_loan()
     satisfies LoanRetirementTests::run
     crashes? Trap {
-    run_policy_record_loan_test(|lowered_types|::TY_KIND_POLICY_INTEGER, true);
+    run_record_loan_test(|lowered_types|::TY_KIND_POLICY_INTEGER, true);
+}
+
+public machine test_boolean_record_retires_temporary_loan()
+    satisfies LoanRetirementTests::run
+    crashes? Trap {
+    run_record_loan_test(|lowered_types|::TY_KIND_BOOL, false);
+}
+
+public machine test_boolean_record_with_reference_keeps_loan()
+    satisfies LoanRetirementTests::run
+    crashes? Trap {
+    run_record_loan_test(|lowered_types|::TY_KIND_BOOL, true);
 }
 
 public machine test_window_over_single_use_borrow_retires_both_loans()
@@ -10479,15 +10491,18 @@ public machine test_window_over_mismatched_borrow_refuses()
     run_window_over_borrow_test(false, true);
 }
 
-machine run_policy_record_loan_test(
+machine run_record_loan_test(
     field_kind: u8,
     include_ref_field: bool8
 )
     crashes? Trap {
     mutable program: |lpir|::LoweredProgram;
     |fixture_types|::seed(@mutable program.types);
-    let policy_u64: u32 = |fixture_types|::intern_type(@mutable program.types.pool, field_kind, |lowered_types|::TYPE_U64, 1u32, 0u32);
-    let arr_ty: u32 = |fixture_types|::intern_array(@mutable program.types.pool, policy_u64, |lowered_types|::FixedArrayLength::Literal { value: 4u64 });
+    let element: u32 = match field_kind == |lowered_types|::TY_KIND_BOOL {
+        true -> |fixture_types|::intern_boolean(@mutable program.types.pool, 8),
+        false -> |fixture_types|::intern_type(@mutable program.types.pool, field_kind, |lowered_types|::TYPE_U64, 1u32, 0u32)
+    };
+    let arr_ty: u32 = |fixture_types|::intern_array(@mutable program.types.pool, element, |lowered_types|::FixedArrayLength::Literal { value: 4u64 });
     let ref_u64: u32 = |fixture_types|::intern_type(
         @mutable program.types.pool,
         |lowered_types|::TY_KIND_REFERENCE,
