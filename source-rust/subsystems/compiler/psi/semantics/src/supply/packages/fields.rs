@@ -324,8 +324,10 @@ pub(super) fn enters_package(
             if let StructuralPathSegment::Field(identity) = segment
                 && let Some(owner) = owner_at(declared, position)
                 && let StructuralTypeShape::Record { fields, .. } = &owner.shape
-                && let Some(field) = fields.iter().find(|field| field.identity == *identity)
-                && field_needs_opening(module, type_index, owner.id, field)
+                && fields.iter().any(|field| {
+                    field.identity == *identity
+                        && field_needs_opening(module, type_index, owner.id, field)
+                })
             {
                 entered = true;
                 return false;
@@ -341,9 +343,10 @@ pub(super) fn enters_package(
     if let (Some(id), Some(declared)) = (operand.field, tip)
         && let Some(owner) = owner_at(declared, operand.path.len())
         && let StructuralTypeShape::Record { fields, .. } = &owner.shape
-        && let Some(field) = fields.iter().find(|field| field.id == id)
     {
-        return field_needs_opening(module, type_index, owner.id, field);
+        return fields.iter().any(|field| {
+            field.id == id && field_needs_opening(module, type_index, owner.id, field)
+        });
     }
     false
 }
@@ -379,8 +382,9 @@ fn canonical_enters_package(
             return false;
         };
         if let StructuralTypeShape::Record { fields, .. } = &row.shape
-            && let Some(field) = fields.iter().find(|field| field.id == field_id)
-            && field_needs_opening(module, type_index, row.id, field)
+            && fields.iter().any(|field| {
+                field.id == field_id && field_needs_opening(module, type_index, row.id, field)
+            })
         {
             return true;
         }

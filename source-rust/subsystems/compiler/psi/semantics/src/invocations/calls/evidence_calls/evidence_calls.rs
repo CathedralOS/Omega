@@ -201,11 +201,13 @@ pub(crate) fn validate_runtime_evidence_inputs_in(
                 }
                 return Err("runtime call omitted its declared evidence inputs");
             };
+            if invocations.next().is_some() {
+                return Err("runtime call has ambiguous or incomplete ordinary evidence inputs");
+            }
             if invocation.static_requirement_dispatch.is_some() {
                 continue;
             }
-            if invocations.next().is_some() || invocation.evidence_arguments.len() != expected.len()
-            {
+            if invocation.evidence_arguments.len() != expected.len() {
                 return Err("runtime call has ambiguous or incomplete ordinary evidence inputs");
             }
             retained.push((caller.id, operation.site));

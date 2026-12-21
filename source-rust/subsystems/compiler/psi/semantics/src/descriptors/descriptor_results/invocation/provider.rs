@@ -203,7 +203,10 @@ pub(crate) fn provider_invocation_with_write_effect_indexed(
     for (output_index, output) in declaration.reference_outputs.iter().enumerate() {
         let BoundaryReferenceDestination::Parameter(position) = output.destination;
         let parameter = usize::try_from(position).ok()?;
-        let formal = declaration.structural_parameters.get(parameter)?;
+        let formal = declaration
+            .structural_parameters
+            .get(parameter)
+            .filter(|formal| formal.position == position)?;
         let location =
             types.descriptor_location(formal.place, formal.structural_type, &output.path, None)?;
         if !slot_kind.contains_owned_slot_indexed(types, formal.structural_type, &location.path)? {
