@@ -523,6 +523,8 @@ public machine test_capability_field_errors_rewind_the_file()
     crashes? Trap {
     mutable file: |syntax|::ParsedText;
     refused(@mutable file, "capability A { ok: u8; entry old }", 23, 28);
+    refused(@mutable file, "capability A { ok: u8; entry /* gap */ old }", 23, 28);
+    refused(@mutable file, "capability A { ok: u8; entry", 23, 28);
     refused(@mutable file, "capability A { ok: u8; bad bool }", 27, 31);
     refused(@mutable file, "capability A { ok: u8; bad: ; }", 28, 29);
     refused(@mutable file, "capability A { ok: u8;", 22, 22);

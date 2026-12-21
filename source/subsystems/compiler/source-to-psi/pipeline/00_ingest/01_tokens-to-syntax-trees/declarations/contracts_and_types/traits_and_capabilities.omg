@@ -11,7 +11,6 @@ use {stage01_data_and_domain_declarations}/domain_and_import_rules.omg as rules;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use {stage01_statements_and_transitions}/sequence.omg as body;
 use {stage01_types_and_cast_entries}/arguments/arguments.omg as args;
-use {stage01_unary_prefixes_and_constants}/unary_prefixes_and_constants.omg as heads;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/names/machine_declarations.omg as declarations;
 use {syntax_trees_text}/syntax_trees.omg as trees;
@@ -482,27 +481,20 @@ machine parse_capability_member(
     stack: @mutable |refs|::Stack
 ) -> MemberResult
     crashes? Trap {
-    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
-    let word: @[u8] = |text|::spelling(source, span);
-    let code: u8 = |input|::cursor_code(stream, cursor);
-    let kind: u32 = match cursor.pos < cursor.end && cursor.end <= stream.kinds.length {
-        true -> |heads|::classify_capability_member_head(word, code, @stream.kinds[cursor.pos + 1..cursor.end]),
-        false -> |heads|::CAP_MEMBER_FIELD
-    };
-    transition {
-        kind == |heads|::CAP_MEMBER_STATE ->
-            parse_capability_state(source, stream, |input|::cursor_advance(stream, cursor), generation, parameters, clauses, tables, stack),
-        kind == |heads|::CAP_MEMBER_ERR_REMOVED_ENTRY ->
-            MemberResult::Refused {
-                error: |expected|::retired_capability_entry(span.start as u64, span.end as u64)
-            },
-        _ -> {
+    transition |input|::cursor_code(stream, cursor) == |tokens|::KEYWORD_BASE + |keywords|::KW_STATE {
+        true -> parse_capability_state(source, stream, |input|::cursor_advance(stream, cursor), generation, parameters, clauses, tables, stack),
+        false -> {
             transition |input|::take_identifier(stream, cursor, generation) {
                 |input|::IdentifierResult::Refused { refusal } -> MemberResult::Refused { error: |expected|::identifier(refusal) },
                 |input|::IdentifierResult::Taken { member, rest } -> {
-                    transition |input|::cursor_code(stream, rest) == PUNCT_COLON {
-                        false -> MemberResult::Refused { error: |expected|::token(stream, rest, PUNCT_COLON) },
-                        true -> parse_capability_field(source, stream, |input|::cursor_advance(stream, rest), generation, member, tables, stack)
+                    transition {
+                        |input|::cursor_code(stream, rest) == PUNCT_COLON ->
+                            parse_capability_field(source, stream, |input|::cursor_advance(stream, rest), generation, member, tables, stack),
+                        |input|::at_contextual(source, stream, cursor, "entry") ->
+                            MemberResult::Refused {
+                                error: |expected|::retired_capability_entry(member.source_span.span.start, member.source_span.span.end)
+                            },
+                        _ -> MemberResult::Refused { error: |expected|::token(stream, rest, PUNCT_COLON) }
                     }
                 }
             }

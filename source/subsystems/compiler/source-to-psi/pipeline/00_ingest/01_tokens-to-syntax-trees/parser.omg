@@ -134,7 +134,8 @@ public machine parse_into(
     }
 }
 
-machine finish(
+// Imports can follow their uses. Validate aliases before attaching qualifiers.
+machine finish_imports(
     source: @[u8],
     source_id: u32,
     generation: u32,
@@ -327,7 +328,8 @@ machine parse_input_items(
     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, keyword.pos);
     let spelling: @[u8] = |text|::spelling(source, span);
     transition {
-        cursor.pos == cursor.end -> finish(source, cursor.source_id, generation, roots, pending),
+        cursor.pos == cursor.end && roots.import_count == 0 -> ParseResult::Complete,
+        cursor.pos == cursor.end -> finish_imports(source, cursor.source_id, generation, roots, pending),
         duplicate_public -> ParseResult::Refused {
                 error: |expected|::duplicate_public(span.start as u64, span.end as u64)
             },

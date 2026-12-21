@@ -18,13 +18,15 @@ use syntax_trees::statement::TransitionExit;
 fn retired_capability_entry_names_the_boundary_provider_migration() {
     let source = r#"
         capability TestHost {
-            entry host_write(fd: i32, count: u64) -> i32 {
+            entry /* gap */ host_write(fd: i32, count: u64) -> i32 {
                 requires true;
                 boundary host;
             }
         }
     "#;
     let error = crate::tests::parse_error(source);
+    let span = error.source_span.span;
+    assert_eq!(&source[span.start..span.end], "entry");
     assert!(
         error
             .message
@@ -37,7 +39,7 @@ fn retired_capability_entry_names_the_boundary_provider_migration() {
 
     let current = r#"
         capability Current {
-            entry: bool;
+            entry /* gap */ : bool;
             state inspect() {
                 requires true;
             }

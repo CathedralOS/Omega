@@ -159,10 +159,6 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/contracts/signature_clauses_and_facts" })
     );
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/expressions/unary_prefixes_and_constants" })
-    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees" }));

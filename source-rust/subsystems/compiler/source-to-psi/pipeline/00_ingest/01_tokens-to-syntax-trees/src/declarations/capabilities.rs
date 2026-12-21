@@ -21,29 +21,23 @@ pub(crate) fn parse_capability_definition<'tokens, 'source>(
     let mut members = arena::HandleSpan::empty();
 
     while !input.at_punctuation(PunctuationKind::RightBrace) {
-        match input.current_word_spelling() {
-            Some("entry") => {
-                let (_, after_entry) = input.take_identifier()?;
-                if !after_entry.at_punctuation(PunctuationKind::Colon) {
-                    return Err(input.error_here(
-                        "`capability { entry ... }` was removed; declare a `boundary trait` and bind native targets with `Build::bind_native` in `build.omg`",
-                    ));
-                }
-            }
-            Some("state") if input.at_keyword(KeywordKind::State) => {
-                input = input.take_keyword(KeywordKind::State, "state")?;
-                let (state, rest) = parse_capability_state(syntax_trees, input)?;
-                let handle = syntax_trees
-                    .items
-                    .append_capability_member(CapabilityMember::State(state));
-                members.push_contiguous(handle);
-                input = rest;
-                continue;
-            }
-            _ => {}
+        if input.at_keyword(KeywordKind::State) {
+            let after_state = input.take_keyword(KeywordKind::State, "state")?;
+            let (state, rest) = parse_capability_state(syntax_trees, after_state)?;
+            let handle = syntax_trees
+                .items
+                .append_capability_member(CapabilityMember::State(state));
+            members.push_contiguous(handle);
+            input = rest;
+            continue;
         }
 
         let (field_name, rest) = input.take_identifier()?;
+        if !rest.at_punctuation(PunctuationKind::Colon) && input.at_contextual("entry") {
+            return Err(input.error_here(
+                "`capability { entry ... }` was removed; declare a `boundary trait` and bind native targets with `Build::bind_native` in `build.omg`",
+            ));
+        }
         let rest = rest.take_punctuation(PunctuationKind::Colon, ":")?;
         let (type_reference, rest) = parse_type_reference_handle(syntax_trees, rest)?;
         input = take_optional_semicolon(rest)?;
