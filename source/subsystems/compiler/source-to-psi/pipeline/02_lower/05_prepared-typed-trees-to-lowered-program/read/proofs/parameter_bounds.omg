@@ -1222,7 +1222,21 @@ machine collect(
                         id <= typed.call_targets.length && typed.call_targets[id - 1] == 0 && (expression.operator in |exprs|::BinaryOperator::LessOrEqual || expression.operator in |exprs|::BinaryOperator::GreaterOrEqual || expression.operator in |exprs|::BinaryOperator::Equal) && a <= typed.expr_types.length && |tside|::type_kind(@typed.pool, typed.expr_types[a - 1]) == |tside|::TY_KIND_MATHEMATICAL_INTEGER ->
                             match target {
                                 Target::Machine { machine_index, postcondition } ->
-                                    postcondition && retain_embedding(tables, resolved, typed, machine_index, generation, a - 1, b - 1, program),
+                                    match postcondition {
+                                        true -> retain_embedding(tables, resolved, typed, machine_index, generation, a - 1, b - 1, program),
+                                        false ->
+                                            expression.operator in |exprs|::BinaryOperator::LessOrEqual && binary_pair(tables, typed, id - 1).valid
+                                                && embedded_sum(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                target,
+                                                binary_pair(tables, typed, a - 1),
+                                                natural(prepared, b - 1),
+                                                program
+                                            )
+                                    },
                                 _ -> false
                             },
                         expression.operator in |exprs|::BinaryOperator::Or ->
@@ -4733,8 +4747,6 @@ machine compound(
             let endpoint: i128 = natural(prepared, test.right);
             let scale: i128 = natural(prepared, product.right);
             transition {
-                comparison == |ir|::OP_LE && |tside|::type_kind(@typed.pool, typed.expr_types[test.left]) == |tside|::TY_KIND_MATHEMATICAL_INTEGER ->
-                    embedded_sum(tables, resolved, typed, prepared, target, sum, endpoint, program),
                 !sum.valid || !product.valid || !(sum.operator in |exprs|::BinaryOperator::Add) || !(product.operator in |exprs|::BinaryOperator::Multiply) ->
                     false,
                 endpoint < 0 || endpoint > 18446744073709551615i128 || scale < 0 || scale > 18446744073709551615i128 || product.left >= typed.expr_types.length || sum.right >= typed.expr_types.length ->
