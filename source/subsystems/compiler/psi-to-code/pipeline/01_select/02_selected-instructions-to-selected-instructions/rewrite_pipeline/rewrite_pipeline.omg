@@ -4792,62 +4792,6 @@ machine fuse_trailing_and_branches_in_range(
     }
 }
 
-machine dce_functions_loop(
-    program: @mutable |selected_ir|::SelectedInstructionProgram,
-    func_cursor: u64,
-    func_limit: u64,
-    block_limit: u64,
-    uses: @mutable |operands|::LiveValues
-)
-    requires func_cursor <= func_limit && func_limit <= |selected_ir|::MAX_SELECTED_FUNCTIONS && block_limit <= |selected_ir|::MAX_SELECTED_BLOCKS
-    terminates by func_limit - func_cursor {
-    transition func_cursor < func_limit {
-        false -> {},
-        true -> {
-            let func_entry: |selected_ir|::SelectedFunctionEntry = program.functions[func_cursor];
-            let block_start: u64 = func_entry.blocks_start;
-            let block_len: u64 = func_entry.blocks_len;
-            transition block_start <= block_limit && block_len <= block_limit - block_start {
-                true -> {
-                    eliminate_in_range(program, block_start, block_start + block_len, uses);
-                    fuse_trailing_and_branches_in_range(program, block_start, block_start, block_start + block_len);
-                    dce_functions_loop(program, func_cursor + 1u64, func_limit, block_limit, uses)
-                },
-                false -> dce_functions_loop(program, func_cursor + 1u64, func_limit, block_limit, uses)
-            }
-        }
-    }
-}
-
-public machine eliminate_dead_pure_instructions(
-    program: @mutable |selected_ir|::SelectedInstructionProgram
-) -> u32 {
-    match program.admitted {
-        false -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_NOT_ADMITTED, 0u64),
-        true -> {
-            let block_limit: u64 = program.block_count;
-            transition block_limit <= |selected_ir|::MAX_SELECTED_BLOCKS {
-                false -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, block_limit),
-                true -> {
-                    mutable uses: |operands|::LiveValues;
-                    let func_count: u64 = program.function_count;
-                    let has_function_spans: bool8 = func_count > 0u64 && func_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS && program.functions[0u64].blocks_len > 0u64;
-                    transition has_function_spans && func_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS {
-                        true -> {
-                            dce_functions_loop(program, 0u64, func_count, block_limit, @mutable uses);
-                            |selected_ir|::REWRITE_OK
-                        },
-                        false -> {
-                            eliminate_in_range(program, 0u64, block_limit, @mutable uses);
-                            |selected_ir|::REWRITE_OK
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 machine find_block_slot_by_id(
     program: @|selected_ir|::SelectedInstructionProgram,
     block_start: u64,
@@ -5017,53 +4961,6 @@ machine prune_unreachable_blocks_in_range(
     }
 }
 
-machine prune_unreachable_blocks_all(
-    program: @mutable |selected_ir|::SelectedInstructionProgram,
-    block_limit: u64
-) -> bool8
-    requires block_limit <= |selected_ir|::MAX_SELECTED_BLOCKS {
-    let func_count: u64 = program.function_count;
-    let has_function_spans: bool8 = func_count > 0u64 && func_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS && program.functions[0u64].blocks_len > 0u64;
-    transition has_function_spans && func_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS {
-        true -> prune_funcs_loop(program, 0u64, func_count, block_limit),
-        false -> {
-            transition block_limit > 0u64 {
-                true -> {
-                    let first_block_id: u64 = program.blocks[0u64].block_id;
-                    prune_unreachable_blocks_in_range(program, 0u64, block_limit, first_block_id)
-                },
-                false -> func_count == 0
-            }
-        }
-    }
-
-    machine prune_funcs_loop(
-        target: @mutable |selected_ir|::SelectedInstructionProgram,
-        func_cursor: u64,
-        func_limit: u64,
-        limit: u64
-    ) -> bool8
-        requires func_cursor <= func_limit && func_limit <= |selected_ir|::MAX_SELECTED_FUNCTIONS && limit <= |selected_ir|::MAX_SELECTED_BLOCKS
-        terminates by func_limit - func_cursor {
-        transition func_cursor < func_limit {
-            false -> true,
-            true -> {
-                let func_entry: |selected_ir|::SelectedFunctionEntry = target.functions[func_cursor];
-                let block_start: u64 = func_entry.blocks_start;
-                let block_len: u64 = func_entry.blocks_len;
-                transition block_start <= limit && block_len <= limit - block_start {
-                    true ->
-                        match prune_unreachable_blocks_in_range(target, block_start, block_start + block_len, func_entry.entry_block_id) {
-                            true -> prune_funcs_loop(target, func_cursor + 1, func_limit, limit),
-                            false -> false
-                        },
-                    false -> false
-                }
-            }
-        }
-    }
-}
-
 machine resolve_jump_target_in_range(
     program: @|selected_ir|::SelectedInstructionProgram,
     block_start: u64,
@@ -5171,44 +5068,6 @@ machine thread_empty_jump_trampolines_in_range(
                         }
                 };
                 thread_loop(target, range_start, block_cursor + 1u64, range_end)
-            }
-        }
-    }
-}
-
-machine thread_empty_jump_trampolines_all(
-    program: @mutable |selected_ir|::SelectedInstructionProgram,
-    block_limit: u64
-)
-    requires block_limit <= |selected_ir|::MAX_SELECTED_BLOCKS {
-    let func_count: u64 = program.function_count;
-    let has_function_spans: bool8 = func_count > 0u64 && func_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS && program.functions[0u64].blocks_len > 0u64;
-    transition has_function_spans && func_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS {
-        true -> thread_funcs_loop(program, 0u64, func_count, block_limit),
-        false -> thread_empty_jump_trampolines_in_range(program, 0u64, block_limit)
-    }
-
-    machine thread_funcs_loop(
-        target: @mutable |selected_ir|::SelectedInstructionProgram,
-        func_cursor: u64,
-        func_limit: u64,
-        limit: u64
-    )
-        requires func_cursor <= func_limit && func_limit <= |selected_ir|::MAX_SELECTED_FUNCTIONS && limit <= |selected_ir|::MAX_SELECTED_BLOCKS
-        terminates by func_limit - func_cursor {
-        transition func_cursor < func_limit {
-            false -> {},
-            true -> {
-                let func_entry: |selected_ir|::SelectedFunctionEntry = target.functions[func_cursor];
-                let block_start: u64 = func_entry.blocks_start;
-                let block_len: u64 = func_entry.blocks_len;
-                transition block_start <= limit && block_len <= limit - block_start {
-                    true -> {
-                        thread_empty_jump_trampolines_in_range(target, block_start, block_start + block_len);
-                        thread_funcs_loop(target, func_cursor + 1u64, func_limit, limit)
-                    },
-                    false -> thread_funcs_loop(target, func_cursor + 1u64, func_limit, limit)
-                }
             }
         }
     }
@@ -5852,38 +5711,132 @@ machine if_convert_return_branches_in_range(
     }
 }
 
-machine if_convert_return_branches_all(
-    program: @mutable |selected_ir|::SelectedInstructionProgram,
-    block_limit: u64
-)
-    requires block_limit <= |selected_ir|::MAX_SELECTED_BLOCKS {
-    let func_count: u64 = program.function_count;
-    let has_function_spans: bool8 = func_count > 0u64 && func_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS && program.functions[0u64].blocks_len > 0u64;
-    transition has_function_spans && func_count <= |selected_ir|::MAX_SELECTED_FUNCTIONS {
-        true -> convert_funcs_loop(program, 0u64, func_count, block_limit),
-        false -> if_convert_return_branches_in_range(program, 0u64, block_limit)
+// Selection gives every function an entry and a disjoint, nonempty
+// range of blocks. Check ownership before rewriting any instructions.
+machine valid_function_ranges(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    blocks: u64
+) -> bool8
+    requires
+    blocks <= |selected_ir|::MAX_SELECTED_BLOCKS {
+    let count: u64 = program.function_count;
+    mutable owned: [bool8; |selected_ir|::MAX_SELECTED_BLOCKS];
+    transition count <= |selected_ir|::MAX_SELECTED_FUNCTIONS && count <= blocks {
+        false -> false,
+        true -> {
+            clear(@mutable owned[..blocks], 0);
+            check_functions(program, 0, count, @mutable owned[..blocks], blocks)
+        }
     }
 
-    machine convert_funcs_loop(
-        target: @mutable |selected_ir|::SelectedInstructionProgram,
-        func_cursor: u64,
-        func_limit: u64,
-        limit: u64
+    machine clear(
+        flags: @mutable [bool8],
+        i: u64
     )
-        requires func_cursor <= func_limit && func_limit <= |selected_ir|::MAX_SELECTED_FUNCTIONS && limit <= |selected_ir|::MAX_SELECTED_BLOCKS
-        terminates by func_limit - func_cursor {
-        transition func_cursor < func_limit {
+        requires i <= flags.length
+        terminates by flags.length - i {
+        transition i < flags.length {
             false -> {},
             true -> {
-                let func_entry: |selected_ir|::SelectedFunctionEntry = target.functions[func_cursor];
-                let block_start: u64 = func_entry.blocks_start;
-                let block_len: u64 = func_entry.blocks_len;
-                transition block_start <= limit && block_len <= limit - block_start {
-                    true -> {
-                        if_convert_return_branches_in_range(target, block_start, block_start + block_len);
-                        convert_funcs_loop(target, func_cursor + 1u64, func_limit, limit)
-                    },
-                    false -> convert_funcs_loop(target, func_cursor + 1u64, func_limit, limit)
+                flags[i] = false;
+                clear(flags, i + 1)
+            }
+        }
+    }
+
+    machine claim_range(
+        flags: @mutable [bool8],
+        i: u64,
+        end: u64
+    ) -> bool8
+        requires i <= end && end <= flags.length
+        terminates by end - i {
+        transition {
+            i == end -> true,
+            flags[i] -> false,
+            _ -> {
+                flags[i] = true;
+                claim_range(flags, i + 1, end)
+            }
+        }
+    }
+
+    machine check_functions(
+        src: @|selected_ir|::SelectedInstructionProgram,
+        index: u64,
+        limit: u64,
+        flags: @mutable [bool8],
+        remaining: u64
+    ) -> bool8
+        requires index <= limit && limit <= |selected_ir|::MAX_SELECTED_FUNCTIONS
+        requires flags.length <= |selected_ir|::MAX_SELECTED_BLOCKS
+        terminates by limit - index {
+        transition index < limit {
+            false -> remaining == 0,
+            true -> {
+                let row: |selected_ir|::SelectedFunctionEntry = src.functions[index];
+                let start: u64 = row.blocks_start;
+                let len: u64 = row.blocks_len;
+                transition {
+                    len == 0 || len > remaining || start > flags.length || len > flags.length - start -> false,
+                    find_block_slot_by_id(src, start, start + len, row.entry_block_id) >= start + len -> false,
+                    !claim_range(flags, start, start + len) -> false,
+                    _ -> check_functions(src, index + 1, limit, flags, remaining - len)
+                }
+            }
+        }
+    }
+}
+
+data FunctionPass [copy] {
+    case Cleanup;
+    case ReturnBranches;
+}
+
+// Global packing between the two passes makes space freed by dead
+// instructions available to return-branch conversion.
+machine rewrite_functions(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    index: u64,
+    limit: u64,
+    pass: FunctionPass
+) -> bool8
+    requires index <= limit && limit <= |selected_ir|::MAX_SELECTED_FUNCTIONS
+    terminates by limit - index {
+    transition index < limit {
+        false -> true,
+        true -> {
+            let row: |selected_ir|::SelectedFunctionEntry = program.functions[index];
+            let start: u64 = row.blocks_start;
+            let len: u64 = row.blocks_len;
+            transition start <= |selected_ir|::MAX_SELECTED_BLOCKS && len <= |selected_ir|::MAX_SELECTED_BLOCKS - start {
+                false -> false,
+                true -> {
+                    let end: u64 = start + len;
+                    let ok: bool8 = match pass {
+                        FunctionPass::Cleanup ->
+                            match prune_unreachable_blocks_in_range(program, start, end, row.entry_block_id) {
+                                false -> false,
+                                true -> {
+                                    mutable live: |operands|::LiveValues;
+                                    eliminate_in_range(program, start, end, @mutable live);
+                                    fuse_trailing_and_branches_in_range(program, start, start, end);
+                                    thread_empty_jump_trampolines_in_range(program, start, end);
+                                    true
+                                }
+                            },
+                        FunctionPass::ReturnBranches -> {
+                            match program.target_arch == |selected_ir|::SEL_ARCH_ALPHA {
+                                true -> {},
+                                false -> if_convert_return_branches_in_range(program, start, end)
+                            };
+                            prune_unreachable_blocks_in_range(program, start, end, row.entry_block_id)
+                        }
+                    };
+                    transition ok {
+                        false -> false,
+                        true -> rewrite_functions(program, index + 1, limit, pass)
+                    }
                 }
             }
         }
@@ -5953,6 +5906,7 @@ public machine rewrite_selected_instructions(
     let arch: u8 = program.target_arch;
     let alpha: bool8 = arch == |selected_ir|::SEL_ARCH_ALPHA;
     let blocks: u64 = program.block_count;
+    let functions: u64 = program.function_count;
     // Selection has already produced the program. Only incoming selected
     // lowering and pre-allocation rules can request optional rewrites here.
     let incoming: |selections|::OptimizationSelections = |selections|::opt_selections_for_phase(selections, |catalog|::OPT_PHASE_SELECTED_LOWERING);
@@ -5961,7 +5915,8 @@ public machine rewrite_selected_instructions(
         !program.admitted -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_NOT_ADMITTED, 0),
         !alpha && arch != |selected_ir|::SEL_ARCH_X86_64 && arch != |selected_ir|::SEL_ARCH_AARCH64 ->
             record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_UNSUPPORTED_TARGET, arch as u64),
-        blocks > |selected_ir|::MAX_SELECTED_BLOCKS -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, blocks),
+        blocks > |selected_ir|::MAX_SELECTED_BLOCKS || functions > |selected_ir|::MAX_SELECTED_FUNCTIONS || !valid_function_ranges(program, blocks) ->
+            record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, blocks),
         pack_instructions(program) != |selected_ir|::REWRITE_OK -> program.refusal_code,
         |selections|::opt_selections_is_empty(incoming) && |selections|::opt_selections_is_empty(pre_allocation) -> finish_rewrite(program),
         _ -> {
@@ -5975,34 +5930,14 @@ public machine rewrite_selected_instructions(
                 true -> |selected_ir|::REWRITE_OK,
                 false -> rewrite_blocks_loop(program, to_addr_arch(arch), 0, blocks, @mutable constants)
             };
-            transition status == |selected_ir|::REWRITE_OK {
-                false -> status,
-                true -> {
-                    let dce: u32 = match prune_unreachable_blocks_all(program, blocks) {
-                        true -> eliminate_dead_pure_instructions(program),
-                        false -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, blocks)
-                    };
-                    transition dce == |selected_ir|::REWRITE_OK {
-                        false -> dce,
-                        true -> {
-                            thread_empty_jump_trampolines_all(program, blocks);
-                            // Return the space freed by DCE to if-conversion.
-                            transition {
-                                pack_instructions(program) != |selected_ir|::REWRITE_OK -> program.refusal_code,
-                                _ -> {
-                                    match alpha {
-                                        true -> {},
-                                        false -> if_convert_return_branches_all(program, blocks)
-                                    };
-                                    match prune_unreachable_blocks_all(program, blocks) {
-                                        true -> finish_rewrite(program),
-                                        false -> record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, blocks)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            transition {
+                status != |selected_ir|::REWRITE_OK -> status,
+                !rewrite_functions(program, 0, functions, FunctionPass::Cleanup) ->
+                    record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, blocks),
+                pack_instructions(program) != |selected_ir|::REWRITE_OK -> program.refusal_code,
+                !rewrite_functions(program, 0, functions, FunctionPass::ReturnBranches) ->
+                    record_rewrite_refusal(program, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, blocks),
+                _ -> finish_rewrite(program)
             }
         }
     }
