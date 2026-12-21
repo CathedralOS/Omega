@@ -20,6 +20,14 @@ impl Expected {
             self.trace(profile, program, &wrong, bindings),
             Err("constant")
         );
+        for unsupported in [Kind::Bmi1AndnI64, Kind::Vpternlogd128 { imm8: 0 }] {
+            wrong.blocks[0].instructions[0].kind = unsupported;
+            assert_eq!(
+                self.trace(profile, program, &wrong, bindings),
+                Err("instruction")
+            );
+        }
+
         let mut wrong = selected.clone();
         let copies: Vec<_> = selected.blocks[0]
             .instructions
