@@ -1,0 +1,118 @@
+use {entry_planning_hosted}/hosted_entry.omg as plan;
+use {physical_recipes}/hosted_entry.omg as recipe;
+use {encoding_and_layout_entry_encoders}/entry_encoders.omg as enc;
+
+public data Trap {}
+
+public trait HostedEntryTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data TestFn = machine() crashes? Trap;
+
+public machine run_test<const Test: TestFn>()
+    crashes? Trap {
+    Test();
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap {
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_windows_loader_fixups()
+    satisfies HostedEntryTests::run
+    crashes? Trap {
+    let empty: [|plan|::ReceiverStorageSpec; 0] = [];
+    let data_pool: [u8; 0] = [];
+    mutable ops: [|recipe|::HostedEntryOperation; 4];
+    mutable out: [u8; 20];
+    mutable fixups: [|enc|::EntryFixup; 2];
+    mutable failures: [u64; 0];
+    let win: |plan|::HostedEntryPlanResult = |plan|::plan_hosted_entry(|plan|::TARGET_WINDOWS_X64, |plan|::MODE_LOADER_STACK, @empty[..], 0, @mutable ops[..]);
+    check(win.status == |plan|::STATUS_OK && win.op_count == 4 && win.import_count == 1);
+    let x: |enc|::HostedEntryEncodeResult = |enc|::encode_hosted_entry(
+        |enc|::ARCH_X86_64,
+        @ops[..],
+        @data_pool[..],
+        @mutable out[..],
+        @mutable fixups[..],
+        @mutable failures[..]
+    );
+    check(x.status == |enc|::HOSTED_ENCODE_OK && x.bytes_written == 16 && x.fixup_count == 2);
+    check(out[0] == 0x48 && out[1] == 0x83 && out[2] == 0xec && out[3] == 40 && out[4] == 0xe8);
+    check(out[9] == 0x31 && out[10] == 0xc9 && out[11] == 0xe8);
+    check(fixups[0].destination.kind == |recipe|::SYM_BODY && fixups[0].offset == 5);
+    check(fixups[1].destination.kind == |recipe|::SYM_IMPORT && fixups[1].destination.index == 0 && fixups[1].offset == 12);
+    let wrong: |enc|::HostedEntryEncodeResult = |enc|::encode_hosted_entry(
+        |enc|::ARCH_AARCH64,
+        @ops[..],
+        @data_pool[..],
+        @mutable out[..],
+        @mutable fixups[..],
+        @mutable failures[..]
+    );
+    check(wrong.status == |enc|::HOSTED_ENCODE_ERR_ARCH);
+    let arm: |plan|::HostedEntryPlanResult = |plan|::plan_hosted_entry(|plan|::TARGET_WINDOWS_ARM64, |plan|::MODE_LOADER_STACK, @empty[..], 0, @mutable ops[..]);
+    check(arm.status == |plan|::STATUS_OK && arm.op_count == 4);
+    let a: |enc|::HostedEntryEncodeResult = |enc|::encode_hosted_entry(
+        |enc|::ARCH_AARCH64,
+        @ops[..],
+        @data_pool[..],
+        @mutable out[..],
+        @mutable fixups[..],
+        @mutable failures[..]
+    );
+    check(a.status == |enc|::HOSTED_ENCODE_OK && a.bytes_written == 20 && a.fixup_count == 2);
+    check(out[0] == 0xfd && out[3] == 0xa9 && out[11] == 0x94 && out[15] == 0x52 && out[19] == 0x94);
+    check(fixups[0].destination.kind == |recipe|::SYM_BODY && fixups[0].offset == 8);
+    check(fixups[1].destination.kind == |recipe|::SYM_IMPORT && fixups[1].destination.index == 0 && fixups[1].offset == 16);
+}
+
+public machine test_receiver_initialization_spans()
+    satisfies HostedEntryTests::run
+    crashes? Trap {
+    let storage: [|plan|::ReceiverStorageSpec; 1] = [|plan|::ReceiverStorageSpec { contents_start: 2, contents_len: 2, observation_header_start: 1, observation_header_len: 1, runtime_position: 0 }];
+    let pool: [u8; 4] = [0, 0x21, 0x42, 0x43];
+    mutable ops: [|recipe|::HostedEntryOperation; 64];
+    mutable out: [u8; 512];
+    mutable fixups: [|enc|::EntryFixup; 32];
+    mutable failures: [u64; 8];
+    let job: |plan|::HostedEntryPlanResult = |plan|::plan_hosted_entry(|plan|::TARGET_LINUX_X64, |plan|::MODE_RECEIVER, @storage[..], 1, @mutable ops[..]);
+    check(job.status == |plan|::STATUS_OK);
+    match job.op_count <= ops.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let encoded: |enc|::HostedEntryEncodeResult = |enc|::encode_hosted_entry(
+                |enc|::ARCH_X86_64,
+                @ops[..job.op_count],
+                @pool[..],
+                @mutable out[..],
+                @mutable fixups[..],
+                @mutable failures[..]
+            );
+            check(encoded.status == |enc|::HOSTED_ENCODE_OK && encoded.fixup_count >= 6);
+            check(fixups[2].destination.kind == |recipe|::SYM_PRIVATE_RAM && fixups[2].destination.index == 0);
+            check(out[20] == 0x42 && out[27] == 0x43);
+            let short: |enc|::HostedEntryEncodeResult = |enc|::encode_hosted_entry(
+                |enc|::ARCH_X86_64,
+                @ops[..job.op_count],
+                @pool[..3],
+                @mutable out[..],
+                @mutable fixups[..],
+                @mutable failures[..]
+            );
+            check(short.status == |enc|::HOSTED_ENCODE_ERR_OP);
+        }
+    };
+}

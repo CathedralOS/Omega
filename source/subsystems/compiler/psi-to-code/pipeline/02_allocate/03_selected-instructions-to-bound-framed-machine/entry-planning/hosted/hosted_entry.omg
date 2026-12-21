@@ -1,3 +1,4 @@
+use {physical_recipes}/hosted_entry.omg as recipe;
 public const STATUS_OK: u64 = 0u64;
 public const STATUS_UNSUPPORTED_TARGET_OR_MODE: u64 = 1u64;
 public const STATUS_LINUX_ARGS_REQUIRED: u64 = 2u64;
@@ -29,90 +30,6 @@ public const MODE_LINUX_ARGUMENTS: u64 = 1u64;
 public const MODE_OWNED_STACK: u64 = 2u64;
 public const MODE_RECEIVER: u64 = 3u64;
 
-public const SYM_BODY: u64 = 0u64;
-public const SYM_SCRATCH: u64 = 1u64;
-public const SYM_STACK_TOP: u64 = 2u64;
-public const SYM_PRIVATE_RAM: u64 = 3u64;
-public const SYM_OBSERVATION_HEADER: u64 = 4u64;
-public const SYM_IMPORT: u64 = 5u64;
-
-public const OP_X86_REF: u64 = 0u64;
-public const OP_X86_STACK: u64 = 1u64;
-public const OP_X86_STACK_CONST: u64 = 2u64;
-public const OP_X86_WRITE_LEN: u64 = 3u64;
-public const OP_X86_COMPARE_LEN: u64 = 4u64;
-public const OP_X86_INIT: u64 = 5u64;
-public const OP_X86_FIXED: u64 = 6u64;
-public const OP_A64_ADDRESS: u64 = 7u64;
-public const OP_A64_INIT: u64 = 8u64;
-public const OP_A64_COUNT: u64 = 9u64;
-public const OP_A64_FIXED: u64 = 10u64;
-public const OP_CALL: u64 = 11u64;
-public const OP_FAILURE: u64 = 12u64;
-public const OP_FAILURE_LABEL: u64 = 13u64;
-
-public const X86_REF_STORE_RSP: u64 = 0u64;
-public const X86_REF_STORE_RAX: u64 = 1u64;
-public const X86_REF_LOAD_RSP: u64 = 2u64;
-public const X86_REF_LOAD_RCX: u64 = 3u64;
-public const X86_REF_ADDRESS: u64 = 4u64;
-
-public const COND_ZERO: u64 = 0u64;
-public const COND_ABOVE_OR_EQUAL: u64 = 1u64;
-public const COND_NOT_EQUAL: u64 = 2u64;
-
-public const X86_TPL_LINUX_ARG_VIEWS: u64 = 0u64;
-public const X86_TPL_ALIGN_STACK: u64 = 1u64;
-public const X86_TPL_OBSERVER_FRAME: u64 = 2u64;
-public const X86_TPL_OBSERVER_STACK: u64 = 3u64;
-public const X86_TPL_ENV_ARG: u64 = 4u64;
-public const X86_TPL_OPEN_FILE_ARGS: u64 = 5u64;
-public const X86_TPL_FIFTH_POINTER: u64 = 6u64;
-public const X86_TPL_TEST_EAX: u64 = 7u64;
-public const X86_TPL_CHECK_ENV_EXTENT: u64 = 8u64;
-public const X86_TPL_CHECK_FILE_HANDLE: u64 = 9u64;
-public const X86_TPL_WRITE_ARGS: u64 = 10u64;
-public const X86_TPL_RETURN_ZERO: u64 = 11u64;
-public const X86_TPL_RETURN: u64 = 12u64;
-public const X86_TPL_LINUX_EXIT_ZERO: u64 = 13u64;
-public const X86_TPL_LINUX_UNIT_EXIT_ZERO: u64 = 14u64;
-public const X86_TPL_LINUX_WRITE_CHECK: u64 = 15u64;
-public const X86_TPL_LINUX_WRITE_START: u64 = 16u64;
-public const X86_TPL_OBSERVER_SUCCESS: u64 = 17u64;
-public const X86_TPL_OBSERVER_FAILURE: u64 = 18u64;
-public const X86_TPL_WINDOWS_EXIT_STATUS_ZERO: u64 = 19u64;
-
-public const A64_TPL_SAVE_STACK_LINK: u64 = 0u64;
-public const A64_TPL_SWITCH_STACK: u64 = 1u64;
-public const A64_TPL_LOAD_FD: u64 = 2u64;
-public const A64_TPL_DARWIN_WRITE: u64 = 3u64;
-public const A64_TPL_LINUX_WRITE: u64 = 4u64;
-public const A64_TPL_CHECK_WRITE: u64 = 5u64;
-public const A64_TPL_DARWIN_FAILURE: u64 = 6u64;
-public const A64_TPL_LINUX_FAILURE: u64 = 7u64;
-public const A64_TPL_LINUX_EXIT_ZERO: u64 = 8u64;
-public const A64_TPL_DARWIN_COMPLETE: u64 = 9u64;
-public const A64_TPL_LINUX_COMPLETE: u64 = 10u64;
-public const A64_TPL_LINUX_ARG_VIEWS: u64 = 11u64;
-public const A64_TPL_SAVE_LOADER_FRAME: u64 = 12u64;
-public const A64_TPL_RESTORE_LOADER_FRAME: u64 = 13u64;
-public const A64_TPL_RETURN_ZERO: u64 = 14u64;
-public const A64_TPL_WIN_SAVE_LOADER_STACK: u64 = 15u64;
-public const A64_TPL_WIN_ENV_ARGS: u64 = 16u64;
-public const A64_TPL_WIN_CHECK_BOOL: u64 = 17u64;
-public const A64_TPL_WIN_CHECK_ENV_EXTENT: u64 = 18u64;
-public const A64_TPL_WIN_CHECK_FILE_HANDLE: u64 = 19u64;
-public const A64_TPL_WIN_OPEN_FILE_ARGS: u64 = 20u64;
-public const A64_TPL_WIN_STORE_HANDLE: u64 = 21u64;
-public const A64_TPL_WIN_RESTORE_OBS_STACK: u64 = 22u64;
-public const A64_TPL_WIN_LOAD_HANDLE: u64 = 23u64;
-public const A64_TPL_WIN_WRITE_ARGS: u64 = 24u64;
-public const A64_TPL_WIN_CHECK_WRITTEN: u64 = 25u64;
-public const A64_TPL_WIN_OBS_SUCCESS: u64 = 26u64;
-public const A64_TPL_WIN_OBS_FAILURE: u64 = 27u64;
-public const A64_TPL_WIN_RESTORE_AND_RETURN: u64 = 28u64;
-public const A64_TPL_WINDOWS_EXIT_STATUS_ZERO: u64 = 29u64;
-
 public const REG_X86_RAX: u64 = 0u64;
 public const REG_X86_RCX: u64 = 1u64;
 public const REG_X86_RDX: u64 = 2u64;
@@ -133,20 +50,11 @@ public const STATE_INSTRUCTION_POINTER: u16 = 4u16;
 public const WIN_OBS_OPEN_EXISTING: u32 = 3u32;
 
 public data ReceiverStorageSpec [copy] {
+    contents_start: u64;
     contents_len: u64;
+    observation_header_start: u64;
     observation_header_len: u64;
     runtime_position: u32;
-}
-
-public data HostedOpRow [copy] {
-    op_kind: u64;
-    sub_kind: u64;
-    reg_id: u64;
-    sym_kind: u64;
-    sym_index: u64;
-    addend: i64;
-    bytes_or_val: u32;
-    flag: bool8;
 }
 
 public data StateEffectsMask [copy] {
@@ -172,20 +80,6 @@ public data HostedEntryPlanResult [copy] {
     import_count: u64;
     call_overhead: u64;
     effects: StateEffectsMask;
-}
-
-public machine empty_op(
-) -> HostedOpRow {
-    HostedOpRow {
-        op_kind: 0u64,
-        sub_kind: 0u64,
-        reg_id: 0u64,
-        sym_kind: 0u64,
-        sym_index: 0u64,
-        addend: 0i64,
-        bytes_or_val: 0u32,
-        flag: false
-    }
 }
 
 public machine empty_effects(
@@ -234,9 +128,9 @@ public machine returns_to_loader(
 }
 
 machine push_op(
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64,
-    row: HostedOpRow
+    row: |recipe|::HostedEntryOperation
 ) -> EmitStepResult {
     match op_count < ops.length {
         false -> EmitStepResult { status: STATUS_CAPACITY_EXCEEDED, op_count: op_count },
@@ -248,158 +142,64 @@ machine push_op(
 }
 
 machine push_x86_ref(
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64,
-    ref_kind: u64,
+    ref_kind: u8,
     reg_id: u64,
-    sym_kind: u64,
-    sym_index: u64,
+    destination: |recipe|::EntrySymbol,
     addend: i64
 ) -> EmitStepResult {
-    push_op(
-        ops,
-        op_count,
-        HostedOpRow {
-            op_kind: OP_X86_REF,
-            sub_kind: ref_kind,
-            reg_id: reg_id,
-            sym_kind: sym_kind,
-            sym_index: sym_index,
-            addend: addend,
-            bytes_or_val: 0u32,
-            flag: false
-        }
-    )
+    push_op(ops, op_count, |recipe|::HostedEntryOperation::X86Reference { reference: ref_kind, reg: reg_id, destination: destination, addend: addend })
 }
 
 machine push_x86_fixed(
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64,
-    tpl: u64
+    tpl: u8
 ) -> EmitStepResult {
-    push_op(
-        ops,
-        op_count,
-        HostedOpRow {
-            op_kind: OP_X86_FIXED,
-            sub_kind: tpl,
-            reg_id: 0u64,
-            sym_kind: 0u64,
-            sym_index: 0u64,
-            addend: 0i64,
-            bytes_or_val: 0u32,
-            flag: false
-        }
-    )
+    push_op(ops, op_count, |recipe|::HostedEntryOperation::X86Fixed { template: tpl })
 }
 
 machine push_a64_fixed(
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64,
-    tpl: u64
+    tpl: u8
 ) -> EmitStepResult {
-    push_op(
-        ops,
-        op_count,
-        HostedOpRow {
-            op_kind: OP_A64_FIXED,
-            sub_kind: tpl,
-            reg_id: 0u64,
-            sym_kind: 0u64,
-            sym_index: 0u64,
-            addend: 0i64,
-            bytes_or_val: 0u32,
-            flag: false
-        }
-    )
+    push_op(ops, op_count, |recipe|::HostedEntryOperation::A64Fixed { template: tpl })
 }
 
 machine push_a64_addr(
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64,
     reg_id: u64,
-    sym_kind: u64,
-    sym_index: u64
+    destination: |recipe|::EntrySymbol
 ) -> EmitStepResult {
-    push_op(
-        ops,
-        op_count,
-        HostedOpRow {
-            op_kind: OP_A64_ADDRESS,
-            sub_kind: 0u64,
-            reg_id: reg_id,
-            sym_kind: sym_kind,
-            sym_index: sym_index,
-            addend: 0i64,
-            bytes_or_val: 0u32,
-            flag: false
-        }
-    )
+    push_op(ops, op_count, |recipe|::HostedEntryOperation::A64Address { reg: reg_id, destination: destination })
 }
 
 machine push_a64_count(
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64,
     reg_id: u64,
     value: u32
 ) -> EmitStepResult {
-    push_op(
-        ops,
-        op_count,
-        HostedOpRow {
-            op_kind: OP_A64_COUNT,
-            sub_kind: 0u64,
-            reg_id: reg_id,
-            sym_kind: 0u64,
-            sym_index: 0u64,
-            addend: 0i64,
-            bytes_or_val: value,
-            flag: false
-        }
-    )
+    push_op(ops, op_count, |recipe|::HostedEntryOperation::A64Count { reg: reg_id, value: value })
 }
 
 machine push_call(
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64,
-    sym_kind: u64,
-    sym_index: u64
+    destination: |recipe|::EntrySymbol
 ) -> EmitStepResult {
-    push_op(
-        ops,
-        op_count,
-        HostedOpRow {
-            op_kind: OP_CALL,
-            sub_kind: 0u64,
-            reg_id: 0u64,
-            sym_kind: sym_kind,
-            sym_index: sym_index,
-            addend: 0i64,
-            bytes_or_val: 0u32,
-            flag: false
-        }
-    )
+    push_op(ops, op_count, |recipe|::HostedEntryOperation::Call { destination: destination })
 }
 
 machine push_failure(
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64,
-    cond: u64
+    cond: u8
 ) -> EmitStepResult {
-    push_op(
-        ops,
-        op_count,
-        HostedOpRow {
-            op_kind: OP_FAILURE,
-            sub_kind: cond,
-            reg_id: 0u64,
-            sym_kind: 0u64,
-            sym_index: 0u64,
-            addend: 0i64,
-            bytes_or_val: 0u32,
-            flag: false
-        }
-    )
+    push_op(ops, op_count, |recipe|::HostedEntryOperation::Failure { condition: cond })
 }
 
 machine init_slots_step(
@@ -471,7 +271,7 @@ public machine compute_runtime_order(
 
 machine plan_loader(
     target: u64,
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult {
     // A foreign call can leave Windows worker threads running. Returning from
@@ -479,37 +279,23 @@ machine plan_loader(
     match target == TARGET_WINDOWS_X64 || target == TARGET_WINDOWS_ARM64 {
         true -> {
             let r0: EmitStepResult = match target == TARGET_WINDOWS_X64 {
-                true ->
-                    push_op(
-                        ops,
-                        op_count,
-                        HostedOpRow {
-                            op_kind: OP_X86_STACK,
-                            sub_kind: 0u64,
-                            reg_id: 0u64,
-                            sym_kind: 0u64,
-                            sym_index: 0u64,
-                            addend: 0i64,
-                            bytes_or_val: 40u32,
-                            flag: false
-                        }
-                    ),
-                false -> push_a64_fixed(ops, op_count, A64_TPL_SAVE_LOADER_FRAME)
+                true -> push_op(ops, op_count, |recipe|::HostedEntryOperation::X86Stack { bytes: 40u32, release: false }),
+                false -> push_a64_fixed(ops, op_count, |recipe|::A64_TMPL_SAVE_LOADER_FRAME)
             };
             match r0.status == STATUS_OK {
                 false -> r0,
                 true -> {
-                    let r1: EmitStepResult = push_call(ops, r0.op_count, SYM_BODY, 0u64);
+                    let r1: EmitStepResult = push_call(ops, r0.op_count, |recipe|::EntrySymbol { kind: |recipe|::SYM_BODY, index: 0u64 });
                     match r1.status == STATUS_OK {
                         false -> r1,
                         true -> {
                             let r2: EmitStepResult = match target == TARGET_WINDOWS_X64 {
-                                true -> push_x86_fixed(ops, r1.op_count, X86_TPL_WINDOWS_EXIT_STATUS_ZERO),
-                                false -> push_a64_fixed(ops, r1.op_count, A64_TPL_WINDOWS_EXIT_STATUS_ZERO)
+                                true -> push_x86_fixed(ops, r1.op_count, |recipe|::X86_TMPL_WINDOWS_EXIT_STATUS_ZERO),
+                                false -> push_a64_fixed(ops, r1.op_count, |recipe|::A64_TMPL_WINDOWS_EXIT_STATUS_ZERO)
                             };
                             match r2.status == STATUS_OK {
                                 false -> r2,
-                                true -> push_call(ops, r2.op_count, SYM_IMPORT, 0u64)
+                                true -> push_call(ops, r2.op_count, |recipe|::EntrySymbol { kind: |recipe|::SYM_IMPORT, index: 0u64 })
                             }
                         }
                     }
@@ -521,25 +307,25 @@ machine plan_loader(
                 true -> {
                     let ret: bool8 = returns_to_loader(target);
                     let r0: EmitStepResult = match ret {
-                        true -> push_a64_fixed(ops, op_count, A64_TPL_SAVE_LOADER_FRAME),
+                        true -> push_a64_fixed(ops, op_count, |recipe|::A64_TMPL_SAVE_LOADER_FRAME),
                         false -> EmitStepResult { status: STATUS_OK, op_count: op_count }
                     };
                     match r0.status == STATUS_OK {
                         false -> r0,
                         true -> {
-                            let r1: EmitStepResult = push_call(ops, r0.op_count, SYM_BODY, 0u64);
+                            let r1: EmitStepResult = push_call(ops, r0.op_count, |recipe|::EntrySymbol { kind: |recipe|::SYM_BODY, index: 0u64 });
                             match r1.status == STATUS_OK {
                                 false -> r1,
                                 true -> {
                                     match ret {
                                         true -> {
-                                            let r2: EmitStepResult = push_a64_fixed(ops, r1.op_count, A64_TPL_RESTORE_LOADER_FRAME);
+                                            let r2: EmitStepResult = push_a64_fixed(ops, r1.op_count, |recipe|::A64_TMPL_RESTORE_LOADER_FRAME);
                                             match r2.status == STATUS_OK {
                                                 false -> r2,
-                                                true -> push_a64_fixed(ops, r2.op_count, A64_TPL_RETURN_ZERO)
+                                                true -> push_a64_fixed(ops, r2.op_count, |recipe|::A64_TMPL_RETURN_ZERO)
                                             }
                                         },
-                                        false -> push_a64_fixed(ops, r1.op_count, A64_TPL_LINUX_EXIT_ZERO)
+                                        false -> push_a64_fixed(ops, r1.op_count, |recipe|::A64_TMPL_LINUX_EXIT_ZERO)
                                     }
                                 }
                             }
@@ -553,53 +339,25 @@ machine plan_loader(
                     };
                     let r0: EmitStepResult = match bytes != 0u32 {
                         false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
-                        true ->
-                            push_op(
-                                ops,
-                                op_count,
-                                HostedOpRow {
-                                    op_kind: OP_X86_STACK,
-                                    sub_kind: 0u64,
-                                    reg_id: 0u64,
-                                    sym_kind: 0u64,
-                                    sym_index: 0u64,
-                                    addend: 0i64,
-                                    bytes_or_val: bytes,
-                                    flag: false
-                                }
-                            )
+                        true -> push_op(ops, op_count, |recipe|::HostedEntryOperation::X86Stack { bytes: bytes, release: false })
                     };
                     match r0.status == STATUS_OK {
                         false -> r0,
                         true -> {
-                            let r1: EmitStepResult = push_call(ops, r0.op_count, SYM_BODY, 0u64);
+                            let r1: EmitStepResult = push_call(ops, r0.op_count, |recipe|::EntrySymbol { kind: |recipe|::SYM_BODY, index: 0u64 });
                             match r1.status == STATUS_OK {
                                 false -> r1,
                                 true -> {
                                     let r2: EmitStepResult = match bytes != 0u32 {
                                         false -> r1,
-                                        true ->
-                                            push_op(
-                                                ops,
-                                                r1.op_count,
-                                                HostedOpRow {
-                                                    op_kind: OP_X86_STACK,
-                                                    sub_kind: 0u64,
-                                                    reg_id: 0u64,
-                                                    sym_kind: 0u64,
-                                                    sym_index: 0u64,
-                                                    addend: 0i64,
-                                                    bytes_or_val: bytes,
-                                                    flag: true
-                                                }
-                                            )
+                                        true -> push_op(ops, r1.op_count, |recipe|::HostedEntryOperation::X86Stack { bytes: bytes, release: true })
                                     };
                                     match r2.status == STATUS_OK {
                                         false -> r2,
                                         true -> {
-                                            let exit_tpl: u64 = match target == TARGET_LINUX_X64 {
-                                                true -> X86_TPL_LINUX_UNIT_EXIT_ZERO,
-                                                false -> X86_TPL_RETURN_ZERO
+                                            let exit_tpl: u8 = match target == TARGET_LINUX_X64 {
+                                                true -> |recipe|::X86_TMPL_LINUX_UNIT_EXIT_ZERO,
+                                                false -> |recipe|::X86_TMPL_RETURN_ZERO
                                             };
                                             push_x86_fixed(ops, r2.op_count, exit_tpl)
                                         }
@@ -618,7 +376,7 @@ machine emit_init_rows_step(
     cursor: u64,
     end: u64,
     is_a64: bool8,
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult
     requires end <= storage.length
@@ -627,10 +385,6 @@ machine emit_init_rows_step(
     match cursor < end {
         false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
         true -> {
-            let kind: u64 = match is_a64 {
-                true -> OP_A64_INIT,
-                false -> OP_X86_INIT
-            };
             let len: u64 = storage[cursor].contents_len;
             match len <= MAX_U32_U64 {
                 false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
@@ -638,15 +392,19 @@ machine emit_init_rows_step(
                     let r: EmitStepResult = push_op(
                         ops,
                         op_count,
-                        HostedOpRow {
-                            op_kind: kind,
-                            sub_kind: 0u64,
-                            reg_id: 0u64,
-                            sym_kind: SYM_PRIVATE_RAM,
-                            sym_index: cursor,
-                            addend: 0i64,
-                            bytes_or_val: len as u32,
-                            flag: false
+                        match is_a64 {
+                            true ->
+                                |recipe|::HostedEntryOperation::A64Initialize {
+                                    destination: |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: cursor },
+                                    start: storage[cursor].contents_start,
+                                    length: len
+                                },
+                            false ->
+                                |recipe|::HostedEntryOperation::X86Initialize {
+                                    destination: |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: cursor },
+                                    start: storage[cursor].contents_start,
+                                    length: len
+                                }
                         }
                     );
                     match r.status == STATUS_OK {
@@ -663,7 +421,7 @@ machine emit_a64_order_step(
     slots: @[u64],
     cursor: u64,
     end: u64,
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult
     requires end <= slots.length
@@ -672,7 +430,7 @@ machine emit_a64_order_step(
     match cursor < end {
         false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
         true -> {
-            let r: EmitStepResult = push_a64_addr(ops, op_count, cursor, SYM_PRIVATE_RAM, slots[cursor]);
+            let r: EmitStepResult = push_a64_addr(ops, op_count, cursor, |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: slots[cursor] });
             match r.status == STATUS_OK {
                 false -> r,
                 true -> emit_a64_order_step(slots, cursor + 1u64, end, ops, r.op_count)
@@ -682,22 +440,21 @@ machine emit_a64_order_step(
 }
 
 machine emit_a64_obs_write(
-    sym_kind: u64,
-    sym_index: u64,
+    destination: |recipe|::EntrySymbol,
     length: u64,
     darwin: bool8,
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult {
     match length <= MAX_U32_U64 {
         false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
         true -> {
             let val: u32 = length as u32;
-            let r0: EmitStepResult = push_a64_fixed(ops, op_count, A64_TPL_LOAD_FD);
+            let r0: EmitStepResult = push_a64_fixed(ops, op_count, |recipe|::A64_TMPL_LOAD_FD);
             match r0.status == STATUS_OK {
                 false -> r0,
                 true -> {
-                    let r1: EmitStepResult = push_a64_addr(ops, r0.op_count, 1u64, sym_kind, sym_index);
+                    let r1: EmitStepResult = push_a64_addr(ops, r0.op_count, 1u64, destination);
                     match r1.status == STATUS_OK {
                         false -> r1,
                         true -> {
@@ -705,9 +462,9 @@ machine emit_a64_obs_write(
                             match r2.status == STATUS_OK {
                                 false -> r2,
                                 true -> {
-                                    let w_tpl: u64 = match darwin {
-                                        true -> A64_TPL_DARWIN_WRITE,
-                                        false -> A64_TPL_LINUX_WRITE
+                                    let w_tpl: u8 = match darwin {
+                                        true -> |recipe|::A64_TMPL_DARWIN_WRITE,
+                                        false -> |recipe|::A64_TMPL_LINUX_WRITE
                                     };
                                     let r3: EmitStepResult = push_a64_fixed(ops, r2.op_count, w_tpl);
                                     match r3.status == STATUS_OK {
@@ -717,13 +474,13 @@ machine emit_a64_obs_write(
                                             match r4.status == STATUS_OK {
                                                 false -> r4,
                                                 true -> {
-                                                    let r5: EmitStepResult = push_a64_fixed(ops, r4.op_count, A64_TPL_CHECK_WRITE);
+                                                    let r5: EmitStepResult = push_a64_fixed(ops, r4.op_count, |recipe|::A64_TMPL_CHECK_WRITE);
                                                     match r5.status == STATUS_OK {
                                                         false -> r5,
                                                         true -> {
-                                                            let f_tpl: u64 = match darwin {
-                                                                true -> A64_TPL_DARWIN_FAILURE,
-                                                                false -> A64_TPL_LINUX_FAILURE
+                                                            let f_tpl: u8 = match darwin {
+                                                                true -> |recipe|::A64_TMPL_DARWIN_FAILURE,
+                                                                false -> |recipe|::A64_TMPL_LINUX_FAILURE
                                                             };
                                                             push_a64_fixed(ops, r5.op_count, f_tpl)
                                                         }
@@ -747,7 +504,7 @@ machine emit_a64_obs_step(
     cursor: u64,
     end: u64,
     darwin: bool8,
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult
     requires end <= storage.length
@@ -763,25 +520,32 @@ machine emit_a64_obs_step(
                     let r0: EmitStepResult = push_op(
                         ops,
                         op_count,
-                        HostedOpRow {
-                            op_kind: OP_A64_INIT,
-                            sub_kind: 0u64,
-                            reg_id: 0u64,
-                            sym_kind: SYM_OBSERVATION_HEADER,
-                            sym_index: cursor,
-                            addend: 0i64,
-                            bytes_or_val: hdr_len as u32,
-                            flag: false
+                        |recipe|::HostedEntryOperation::A64Initialize {
+                            destination: |recipe|::EntrySymbol { kind: |recipe|::SYM_OBSERVATION_HEADER, index: cursor },
+                            start: storage[cursor].observation_header_start,
+                            length: hdr_len
                         }
                     );
                     match r0.status == STATUS_OK {
                         false -> r0,
                         true -> {
-                            let r1: EmitStepResult = emit_a64_obs_write(SYM_OBSERVATION_HEADER, cursor, hdr_len, darwin, ops, r0.op_count);
+                            let r1: EmitStepResult = emit_a64_obs_write(
+                                |recipe|::EntrySymbol { kind: |recipe|::SYM_OBSERVATION_HEADER, index: cursor },
+                                hdr_len,
+                                darwin,
+                                ops,
+                                r0.op_count
+                            );
                             match r1.status == STATUS_OK {
                                 false -> r1,
                                 true -> {
-                                    let r2: EmitStepResult = emit_a64_obs_write(SYM_PRIVATE_RAM, cursor, storage[cursor].contents_len, darwin, ops, r1.op_count);
+                                    let r2: EmitStepResult = emit_a64_obs_write(
+                                        |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: cursor },
+                                        storage[cursor].contents_len,
+                                        darwin,
+                                        ops,
+                                        r1.op_count
+                                    );
                                     match r2.status == STATUS_OK {
                                         false -> r2,
                                         true -> emit_a64_obs_step(storage, cursor + 1u64, end, darwin, ops, r2.op_count)
@@ -800,7 +564,7 @@ machine plan_aarch64(
     target: u64,
     storage: @[ReceiverStorageSpec],
     storage_count: u64,
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult
     requires storage_count <= storage.length {
@@ -808,19 +572,24 @@ machine plan_aarch64(
     match !darwin && target != TARGET_LINUX_ARM64 && storage_count > 0u64 {
         true -> EmitStepResult { status: STATUS_UNSUPPORTED_A64_RECEIVER, op_count: op_count },
         false -> {
-            let r0: EmitStepResult = push_a64_addr(ops, op_count, 9u64, SYM_SCRATCH, 0u64);
+            let r0: EmitStepResult = push_a64_addr(ops, op_count, 9u64, |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 });
             match r0.status == STATUS_OK {
                 false -> r0,
                 true -> {
-                    let r1: EmitStepResult = push_a64_fixed(ops, r0.op_count, A64_TPL_SAVE_STACK_LINK);
+                    let r1: EmitStepResult = push_a64_fixed(ops, r0.op_count, |recipe|::A64_TMPL_SAVE_STACK_LINK);
                     match r1.status == STATUS_OK {
                         false -> r1,
                         true -> {
-                            let r2: EmitStepResult = push_a64_addr(ops, r1.op_count, 10u64, SYM_STACK_TOP, 0u64);
+                            let r2: EmitStepResult = push_a64_addr(
+                                ops,
+                                r1.op_count,
+                                10u64,
+                                |recipe|::EntrySymbol { kind: |recipe|::SYM_STACK_TOP, index: 0u64 }
+                            );
                             match r2.status == STATUS_OK {
                                 false -> r2,
                                 true -> {
-                                    let r3: EmitStepResult = push_a64_fixed(ops, r2.op_count, A64_TPL_SWITCH_STACK);
+                                    let r3: EmitStepResult = push_a64_fixed(ops, r2.op_count, |recipe|::A64_TMPL_SWITCH_STACK);
                                     match r3.status == STATUS_OK {
                                         false -> r3,
                                         true -> {
@@ -837,7 +606,11 @@ machine plan_aarch64(
                                                             match r5.status == STATUS_OK {
                                                                 false -> r5,
                                                                 true -> {
-                                                                    let r6: EmitStepResult = push_call(ops, r5.op_count, SYM_BODY, 0u64);
+                                                                    let r6: EmitStepResult = push_call(
+                                                                        ops,
+                                                                        r5.op_count,
+                                                                        |recipe|::EntrySymbol { kind: |recipe|::SYM_BODY, index: 0u64 }
+                                                                    );
                                                                     match r6.status == STATUS_OK {
                                                                         false -> r6,
                                                                         true -> {
@@ -856,15 +629,14 @@ machine plan_aarch64(
                                                                                         ops,
                                                                                         r7.op_count,
                                                                                         9u64,
-                                                                                        SYM_SCRATCH,
-                                                                                        0u64
+                                                                                        |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 }
                                                                                     );
                                                                                     match r8.status == STATUS_OK {
                                                                                         false -> r8,
                                                                                         true -> {
-                                                                                            let c_tpl: u64 = match returns_to_loader(target) {
-                                                                                                true -> A64_TPL_DARWIN_COMPLETE,
-                                                                                                false -> A64_TPL_LINUX_COMPLETE
+                                                                                            let c_tpl: u8 = match returns_to_loader(target) {
+                                                                                                true -> |recipe|::A64_TMPL_DARWIN_COMPLETE,
+                                                                                                false -> |recipe|::A64_TMPL_LINUX_COMPLETE
                                                                                             };
                                                                                             push_a64_fixed(ops, r8.op_count, c_tpl)
                                                                                         }
@@ -908,7 +680,7 @@ machine emit_linux_x64_order_step(
     slots: @[u64],
     cursor: u64,
     end: u64,
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult
     requires end <= slots.length
@@ -917,7 +689,14 @@ machine emit_linux_x64_order_step(
     match cursor < end {
         false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
         true -> {
-            let r: EmitStepResult = push_x86_ref(ops, op_count, X86_REF_ADDRESS, linux_x64_arg_reg(cursor), SYM_PRIVATE_RAM, slots[cursor], 0i64);
+            let r: EmitStepResult = push_x86_ref(
+                ops,
+                op_count,
+                |recipe|::X86_REF_ADDRESS,
+                linux_x64_arg_reg(cursor),
+                |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: slots[cursor] },
+                0i64
+            );
             match r.status == STATUS_OK {
                 false -> r,
                 true -> emit_linux_x64_order_step(slots, cursor + 1u64, end, ops, r.op_count)
@@ -927,58 +706,35 @@ machine emit_linux_x64_order_step(
 }
 
 machine emit_linux_x64_obs_write(
-    sym_kind: u64,
-    sym_index: u64,
+    destination: |recipe|::EntrySymbol,
     length: u64,
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult {
     match length <= MAX_U32_U64 {
         false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
         true -> {
             let bytes: u32 = length as u32;
-            let r0: EmitStepResult = push_x86_fixed(ops, op_count, X86_TPL_LINUX_WRITE_START);
+            let r0: EmitStepResult = push_x86_fixed(ops, op_count, |recipe|::X86_TMPL_LINUX_WRITE_START);
             match r0.status == STATUS_OK {
                 false -> r0,
                 true -> {
-                    let r1: EmitStepResult = push_x86_ref(ops, r0.op_count, X86_REF_ADDRESS, REG_X86_RSI, sym_kind, sym_index, 0i64);
+                    let r1: EmitStepResult = push_x86_ref(ops, r0.op_count, |recipe|::X86_REF_ADDRESS, REG_X86_RSI, destination, 0i64);
                     match r1.status == STATUS_OK {
                         false -> r1,
                         true -> {
-                            let r2: EmitStepResult = push_op(
-                                ops,
-                                r1.op_count,
-                                HostedOpRow {
-                                    op_kind: OP_X86_WRITE_LEN,
-                                    sub_kind: 0u64,
-                                    reg_id: 0u64,
-                                    sym_kind: 0u64,
-                                    sym_index: 0u64,
-                                    addend: 0i64,
-                                    bytes_or_val: bytes,
-                                    flag: false
-                                }
-                            );
+                            let r2: EmitStepResult = push_op(ops, r1.op_count, |recipe|::HostedEntryOperation::X86WriteLength { bytes: bytes, windows: false });
                             match r2.status == STATUS_OK {
                                 false -> r2,
                                 true -> {
                                     let r3: EmitStepResult = push_op(
                                         ops,
                                         r2.op_count,
-                                        HostedOpRow {
-                                            op_kind: OP_X86_COMPARE_LEN,
-                                            sub_kind: 0u64,
-                                            reg_id: 0u64,
-                                            sym_kind: 0u64,
-                                            sym_index: 0u64,
-                                            addend: 0i64,
-                                            bytes_or_val: bytes,
-                                            flag: false
-                                        }
+                                        |recipe|::HostedEntryOperation::X86CompareLength { bytes: bytes, windows: false }
                                     );
                                     match r3.status == STATUS_OK {
                                         false -> r3,
-                                        true -> push_x86_fixed(ops, r3.op_count, X86_TPL_LINUX_WRITE_CHECK)
+                                        true -> push_x86_fixed(ops, r3.op_count, |recipe|::X86_TMPL_LINUX_WRITE_CHECK)
                                     }
                                 }
                             }
@@ -994,7 +750,7 @@ machine emit_linux_x64_obs_step(
     storage: @[ReceiverStorageSpec],
     cursor: u64,
     end: u64,
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult
     requires end <= storage.length
@@ -1010,25 +766,30 @@ machine emit_linux_x64_obs_step(
                     let r0: EmitStepResult = push_op(
                         ops,
                         op_count,
-                        HostedOpRow {
-                            op_kind: OP_X86_INIT,
-                            sub_kind: 0u64,
-                            reg_id: 0u64,
-                            sym_kind: SYM_OBSERVATION_HEADER,
-                            sym_index: cursor,
-                            addend: 0i64,
-                            bytes_or_val: hdr_len as u32,
-                            flag: false
+                        |recipe|::HostedEntryOperation::X86Initialize {
+                            destination: |recipe|::EntrySymbol { kind: |recipe|::SYM_OBSERVATION_HEADER, index: cursor },
+                            start: storage[cursor].observation_header_start,
+                            length: hdr_len
                         }
                     );
                     match r0.status == STATUS_OK {
                         false -> r0,
                         true -> {
-                            let r1: EmitStepResult = emit_linux_x64_obs_write(SYM_OBSERVATION_HEADER, cursor, hdr_len, ops, r0.op_count);
+                            let r1: EmitStepResult = emit_linux_x64_obs_write(
+                                |recipe|::EntrySymbol { kind: |recipe|::SYM_OBSERVATION_HEADER, index: cursor },
+                                hdr_len,
+                                ops,
+                                r0.op_count
+                            );
                             match r1.status == STATUS_OK {
                                 false -> r1,
                                 true -> {
-                                    let r2: EmitStepResult = emit_linux_x64_obs_write(SYM_PRIVATE_RAM, cursor, storage[cursor].contents_len, ops, r1.op_count);
+                                    let r2: EmitStepResult = emit_linux_x64_obs_write(
+                                        |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: cursor },
+                                        storage[cursor].contents_len,
+                                        ops,
+                                        r1.op_count
+                                    );
                                     match r2.status == STATUS_OK {
                                         false -> r2,
                                         true -> emit_linux_x64_obs_step(storage, cursor + 1u64, end, ops, r2.op_count)
@@ -1046,15 +807,29 @@ machine emit_linux_x64_obs_step(
 machine plan_linux(
     storage: @[ReceiverStorageSpec],
     storage_count: u64,
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult
     requires storage_count <= storage.length {
-    let r0: EmitStepResult = push_x86_ref(ops, op_count, X86_REF_STORE_RSP, 0u64, SYM_SCRATCH, 0u64, 0i64);
+    let r0: EmitStepResult = push_x86_ref(
+        ops,
+        op_count,
+        |recipe|::X86_REF_STORE_RSP,
+        0u64,
+        |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 },
+        0i64
+    );
     match r0.status == STATUS_OK {
         false -> r0,
         true -> {
-            let r1: EmitStepResult = push_x86_ref(ops, r0.op_count, X86_REF_ADDRESS, REG_X86_RSP, SYM_STACK_TOP, 0u64, 0i64);
+            let r1: EmitStepResult = push_x86_ref(
+                ops,
+                r0.op_count,
+                |recipe|::X86_REF_ADDRESS,
+                REG_X86_RSP,
+                |recipe|::EntrySymbol { kind: |recipe|::SYM_STACK_TOP, index: 0u64 },
+                0i64
+            );
             match r1.status == STATUS_OK {
                 false -> r1,
                 true -> {
@@ -1071,14 +846,18 @@ machine plan_linux(
                                     match r3.status == STATUS_OK {
                                         false -> r3,
                                         true -> {
-                                            let r4: EmitStepResult = push_call(ops, r3.op_count, SYM_BODY, 0u64);
+                                            let r4: EmitStepResult = push_call(
+                                                ops,
+                                                r3.op_count,
+                                                |recipe|::EntrySymbol { kind: |recipe|::SYM_BODY, index: 0u64 }
+                                            );
                                             match r4.status == STATUS_OK {
                                                 false -> r4,
                                                 true -> {
                                                     let r5: EmitStepResult = emit_linux_x64_obs_step(storage, 0u64, storage_count, ops, r4.op_count);
                                                     match r5.status == STATUS_OK {
                                                         false -> r5,
-                                                        true -> push_x86_fixed(ops, r5.op_count, X86_TPL_LINUX_EXIT_ZERO)
+                                                        true -> push_x86_fixed(ops, r5.op_count, |recipe|::X86_TMPL_LINUX_EXIT_ZERO)
                                                     }
                                                 }
                                             }
@@ -1095,25 +874,24 @@ machine plan_linux(
 }
 
 machine emit_win_a64_obs_write(
-    sym_kind: u64,
-    sym_index: u64,
+    destination: |recipe|::EntrySymbol,
     length: u64,
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult {
     match length <= MAX_U32_U64 {
         false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
         true -> {
             let val: u32 = length as u32;
-            let r0: EmitStepResult = push_a64_addr(ops, op_count, 9u64, SYM_SCRATCH, 0u64);
+            let r0: EmitStepResult = push_a64_addr(ops, op_count, 9u64, |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 });
             match r0.status == STATUS_OK {
                 false -> r0,
                 true -> {
-                    let r1: EmitStepResult = push_a64_fixed(ops, r0.op_count, A64_TPL_WIN_LOAD_HANDLE);
+                    let r1: EmitStepResult = push_a64_fixed(ops, r0.op_count, |recipe|::A64_TMPL_WINDOWS_LOAD_HANDLE);
                     match r1.status == STATUS_OK {
                         false -> r1,
                         true -> {
-                            let r2: EmitStepResult = push_a64_addr(ops, r1.op_count, 1u64, sym_kind, sym_index);
+                            let r2: EmitStepResult = push_a64_addr(ops, r1.op_count, 1u64, destination);
                             match r2.status == STATUS_OK {
                                 false -> r2,
                                 true -> {
@@ -1121,19 +899,23 @@ machine emit_win_a64_obs_write(
                                     match r3.status == STATUS_OK {
                                         false -> r3,
                                         true -> {
-                                            let r4: EmitStepResult = push_a64_fixed(ops, r3.op_count, A64_TPL_WIN_WRITE_ARGS);
+                                            let r4: EmitStepResult = push_a64_fixed(ops, r3.op_count, |recipe|::A64_TMPL_WINDOWS_WRITE_ARGUMENTS);
                                             match r4.status == STATUS_OK {
                                                 false -> r4,
                                                 true -> {
-                                                    let r5: EmitStepResult = push_call(ops, r4.op_count, SYM_IMPORT, 2u64);
+                                                    let r5: EmitStepResult = push_call(
+                                                        ops,
+                                                        r4.op_count,
+                                                        |recipe|::EntrySymbol { kind: |recipe|::SYM_IMPORT, index: 2u64 }
+                                                    );
                                                     match r5.status == STATUS_OK {
                                                         false -> r5,
                                                         true -> {
-                                                            let r6: EmitStepResult = push_a64_fixed(ops, r5.op_count, A64_TPL_WIN_CHECK_BOOL);
+                                                            let r6: EmitStepResult = push_a64_fixed(ops, r5.op_count, |recipe|::A64_TMPL_WINDOWS_CHECK_BOOL);
                                                             match r6.status == STATUS_OK {
                                                                 false -> r6,
                                                                 true -> {
-                                                                    let r7: EmitStepResult = push_failure(ops, r6.op_count, COND_ZERO);
+                                                                    let r7: EmitStepResult = push_failure(ops, r6.op_count, |recipe|::FAIL_ZERO);
                                                                     match r7.status == STATUS_OK {
                                                                         false -> r7,
                                                                         true -> {
@@ -1144,11 +926,11 @@ machine emit_win_a64_obs_write(
                                                                                     let r9: EmitStepResult = push_a64_fixed(
                                                                                         ops,
                                                                                         r8.op_count,
-                                                                                        A64_TPL_WIN_CHECK_WRITTEN
+                                                                                        |recipe|::A64_TMPL_WINDOWS_CHECK_WRITTEN
                                                                                     );
                                                                                     match r9.status == STATUS_OK {
                                                                                         false -> r9,
-                                                                                        true -> push_failure(ops, r9.op_count, COND_NOT_EQUAL)
+                                                                                        true -> push_failure(ops, r9.op_count, |recipe|::FAIL_NOT_EQUAL)
                                                                                     }
                                                                                 }
                                                                             }
@@ -1176,7 +958,7 @@ machine emit_win_a64_obs_step(
     storage: @[ReceiverStorageSpec],
     cursor: u64,
     end: u64,
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult
     requires end <= storage.length
@@ -1192,25 +974,30 @@ machine emit_win_a64_obs_step(
                     let r0: EmitStepResult = push_op(
                         ops,
                         op_count,
-                        HostedOpRow {
-                            op_kind: OP_A64_INIT,
-                            sub_kind: 0u64,
-                            reg_id: 0u64,
-                            sym_kind: SYM_OBSERVATION_HEADER,
-                            sym_index: cursor,
-                            addend: 0i64,
-                            bytes_or_val: hdr_len as u32,
-                            flag: false
+                        |recipe|::HostedEntryOperation::A64Initialize {
+                            destination: |recipe|::EntrySymbol { kind: |recipe|::SYM_OBSERVATION_HEADER, index: cursor },
+                            start: storage[cursor].observation_header_start,
+                            length: hdr_len
                         }
                     );
                     match r0.status == STATUS_OK {
                         false -> r0,
                         true -> {
-                            let r1: EmitStepResult = emit_win_a64_obs_write(SYM_OBSERVATION_HEADER, cursor, hdr_len, ops, r0.op_count);
+                            let r1: EmitStepResult = emit_win_a64_obs_write(
+                                |recipe|::EntrySymbol { kind: |recipe|::SYM_OBSERVATION_HEADER, index: cursor },
+                                hdr_len,
+                                ops,
+                                r0.op_count
+                            );
                             match r1.status == STATUS_OK {
                                 false -> r1,
                                 true -> {
-                                    let r2: EmitStepResult = emit_win_a64_obs_write(SYM_PRIVATE_RAM, cursor, storage[cursor].contents_len, ops, r1.op_count);
+                                    let r2: EmitStepResult = emit_win_a64_obs_write(
+                                        |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: cursor },
+                                        storage[cursor].contents_len,
+                                        ops,
+                                        r1.op_count
+                                    );
                                     match r2.status == STATUS_OK {
                                         false -> r2,
                                         true -> emit_win_a64_obs_step(storage, cursor + 1u64, end, ops, r2.op_count)
@@ -1227,25 +1014,25 @@ machine emit_win_a64_obs_step(
 
 machine emit_win_a64_close_one(
     import_index: u64,
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult {
-    let r0: EmitStepResult = push_a64_addr(ops, op_count, 9u64, SYM_SCRATCH, 0u64);
+    let r0: EmitStepResult = push_a64_addr(ops, op_count, 9u64, |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 });
     match r0.status == STATUS_OK {
         false -> r0,
         true -> {
-            let r1: EmitStepResult = push_a64_fixed(ops, r0.op_count, A64_TPL_WIN_LOAD_HANDLE);
+            let r1: EmitStepResult = push_a64_fixed(ops, r0.op_count, |recipe|::A64_TMPL_WINDOWS_LOAD_HANDLE);
             match r1.status == STATUS_OK {
                 false -> r1,
                 true -> {
-                    let r2: EmitStepResult = push_call(ops, r1.op_count, SYM_IMPORT, import_index);
+                    let r2: EmitStepResult = push_call(ops, r1.op_count, |recipe|::EntrySymbol { kind: |recipe|::SYM_IMPORT, index: import_index });
                     match r2.status == STATUS_OK {
                         false -> r2,
                         true -> {
-                            let r3: EmitStepResult = push_a64_fixed(ops, r2.op_count, A64_TPL_WIN_CHECK_BOOL);
+                            let r3: EmitStepResult = push_a64_fixed(ops, r2.op_count, |recipe|::A64_TMPL_WINDOWS_CHECK_BOOL);
                             match r3.status == STATUS_OK {
                                 false -> r3,
-                                true -> push_failure(ops, r3.op_count, COND_ZERO)
+                                true -> push_failure(ops, r3.op_count, |recipe|::FAIL_ZERO)
                             }
                         }
                     }
@@ -1258,55 +1045,63 @@ machine emit_win_a64_close_one(
 machine plan_windows_aarch64(
     storage: @[ReceiverStorageSpec],
     storage_count: u64,
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult
     requires storage_count <= storage.length {
-    let r0: EmitStepResult = push_a64_fixed(ops, op_count, A64_TPL_SAVE_LOADER_FRAME);
+    let r0: EmitStepResult = push_a64_fixed(ops, op_count, |recipe|::A64_TMPL_SAVE_LOADER_FRAME);
     match r0.status == STATUS_OK {
         false -> r0,
         true -> {
-            let r1: EmitStepResult = push_a64_addr(ops, r0.op_count, 9u64, SYM_SCRATCH, 0u64);
+            let r1: EmitStepResult = push_a64_addr(ops, r0.op_count, 9u64, |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 });
             match r1.status == STATUS_OK {
                 false -> r1,
                 true -> {
-                    let r2: EmitStepResult = push_a64_fixed(ops, r1.op_count, A64_TPL_WIN_SAVE_LOADER_STACK);
+                    let r2: EmitStepResult = push_a64_fixed(ops, r1.op_count, |recipe|::A64_TMPL_WINDOWS_SAVE_LOADER_STACK);
                     match r2.status == STATUS_OK {
                         false -> r2,
                         true -> {
-                            let r3: EmitStepResult = push_a64_fixed(ops, r2.op_count, A64_TPL_WIN_ENV_ARGS);
+                            let r3: EmitStepResult = push_a64_fixed(ops, r2.op_count, |recipe|::A64_TMPL_WINDOWS_ENVIRONMENT_ARGUMENTS);
                             match r3.status == STATUS_OK {
                                 false -> r3,
                                 true -> {
-                                    let r4: EmitStepResult = push_call(ops, r3.op_count, SYM_IMPORT, 0u64);
+                                    let r4: EmitStepResult = push_call(ops, r3.op_count, |recipe|::EntrySymbol { kind: |recipe|::SYM_IMPORT, index: 0u64 });
                                     match r4.status == STATUS_OK {
                                         false -> r4,
                                         true -> {
-                                            let r5: EmitStepResult = push_a64_fixed(ops, r4.op_count, A64_TPL_WIN_CHECK_BOOL);
+                                            let r5: EmitStepResult = push_a64_fixed(ops, r4.op_count, |recipe|::A64_TMPL_WINDOWS_CHECK_BOOL);
                                             match r5.status == STATUS_OK {
                                                 false -> r5,
                                                 true -> {
-                                                    let r6: EmitStepResult = push_failure(ops, r5.op_count, COND_ZERO);
+                                                    let r6: EmitStepResult = push_failure(ops, r5.op_count, |recipe|::FAIL_ZERO);
                                                     match r6.status == STATUS_OK {
                                                         false -> r6,
                                                         true -> {
-                                                            let r7: EmitStepResult = push_a64_fixed(ops, r6.op_count, A64_TPL_WIN_CHECK_ENV_EXTENT);
+                                                            let r7: EmitStepResult = push_a64_fixed(
+                                                                ops,
+                                                                r6.op_count,
+                                                                |recipe|::A64_TMPL_WINDOWS_CHECK_ENVIRONMENT_EXTENT
+                                                            );
                                                             match r7.status == STATUS_OK {
                                                                 false -> r7,
                                                                 true -> {
-                                                                    let r8: EmitStepResult = push_failure(ops, r7.op_count, COND_ABOVE_OR_EQUAL);
+                                                                    let r8: EmitStepResult = push_failure(ops, r7.op_count, |recipe|::FAIL_ABOVE_OR_EQUAL);
                                                                     match r8.status == STATUS_OK {
                                                                         false -> r8,
                                                                         true -> {
                                                                             let r9: EmitStepResult = push_a64_fixed(
                                                                                 ops,
                                                                                 r8.op_count,
-                                                                                A64_TPL_WIN_OPEN_FILE_ARGS
+                                                                                |recipe|::A64_TMPL_WINDOWS_OPEN_FILE_ARGUMENTS
                                                                             );
                                                                             match r9.status == STATUS_OK {
                                                                                 false -> r9,
                                                                                 true -> {
-                                                                                    let r10: EmitStepResult = push_call(ops, r9.op_count, SYM_IMPORT, 1u64);
+                                                                                    let r10: EmitStepResult = push_call(
+                                                                                        ops,
+                                                                                        r9.op_count,
+                                                                                        |recipe|::EntrySymbol { kind: |recipe|::SYM_IMPORT, index: 1u64 }
+                                                                                    );
                                                                                     match r10.status == STATUS_OK {
                                                                                         false -> r10,
                                                                                         true ->
@@ -1337,31 +1132,36 @@ machine plan_windows_aarch64(
 machine plan_windows_aarch64_body(
     storage: @[ReceiverStorageSpec],
     storage_count: u64,
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult
     requires storage_count <= storage.length {
-    let r0: EmitStepResult = push_a64_fixed(ops, op_count, A64_TPL_WIN_CHECK_FILE_HANDLE);
+    let r0: EmitStepResult = push_a64_fixed(ops, op_count, |recipe|::A64_TMPL_WINDOWS_CHECK_FILE_HANDLE);
     match r0.status == STATUS_OK {
         false -> r0,
         true -> {
-            let r1: EmitStepResult = push_failure(ops, r0.op_count, COND_ZERO);
+            let r1: EmitStepResult = push_failure(ops, r0.op_count, |recipe|::FAIL_ZERO);
             match r1.status == STATUS_OK {
                 false -> r1,
                 true -> {
-                    let r2: EmitStepResult = push_a64_addr(ops, r1.op_count, 9u64, SYM_SCRATCH, 0u64);
+                    let r2: EmitStepResult = push_a64_addr(ops, r1.op_count, 9u64, |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 });
                     match r2.status == STATUS_OK {
                         false -> r2,
                         true -> {
-                            let r3: EmitStepResult = push_a64_fixed(ops, r2.op_count, A64_TPL_WIN_STORE_HANDLE);
+                            let r3: EmitStepResult = push_a64_fixed(ops, r2.op_count, |recipe|::A64_TMPL_WINDOWS_STORE_HANDLE);
                             match r3.status == STATUS_OK {
                                 false -> r3,
                                 true -> {
-                                    let r4: EmitStepResult = push_a64_addr(ops, r3.op_count, 10u64, SYM_STACK_TOP, 0u64);
+                                    let r4: EmitStepResult = push_a64_addr(
+                                        ops,
+                                        r3.op_count,
+                                        10u64,
+                                        |recipe|::EntrySymbol { kind: |recipe|::SYM_STACK_TOP, index: 0u64 }
+                                    );
                                     match r4.status == STATUS_OK {
                                         false -> r4,
                                         true -> {
-                                            let r5: EmitStepResult = push_a64_fixed(ops, r4.op_count, A64_TPL_SWITCH_STACK);
+                                            let r5: EmitStepResult = push_a64_fixed(ops, r4.op_count, |recipe|::A64_TMPL_SWITCH_STACK);
                                             match r5.status == STATUS_OK {
                                                 false -> r5,
                                                 true -> {
@@ -1405,19 +1205,19 @@ machine plan_windows_aarch64_body(
 machine plan_windows_aarch64_tail(
     storage: @[ReceiverStorageSpec],
     storage_count: u64,
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult
     requires storage_count <= storage.length {
-    let r0: EmitStepResult = push_call(ops, op_count, SYM_BODY, 0u64);
+    let r0: EmitStepResult = push_call(ops, op_count, |recipe|::EntrySymbol { kind: |recipe|::SYM_BODY, index: 0u64 });
     match r0.status == STATUS_OK {
         false -> r0,
         true -> {
-            let r1: EmitStepResult = push_a64_addr(ops, r0.op_count, 9u64, SYM_SCRATCH, 0u64);
+            let r1: EmitStepResult = push_a64_addr(ops, r0.op_count, 9u64, |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 });
             match r1.status == STATUS_OK {
                 false -> r1,
                 true -> {
-                    let r2: EmitStepResult = push_a64_fixed(ops, r1.op_count, A64_TPL_WIN_RESTORE_OBS_STACK);
+                    let r2: EmitStepResult = push_a64_fixed(ops, r1.op_count, |recipe|::A64_TMPL_WINDOWS_RESTORE_OBSERVER_STACK);
                     match r2.status == STATUS_OK {
                         false -> r2,
                         true -> {
@@ -1433,35 +1233,36 @@ machine plan_windows_aarch64_tail(
                                             match r5.status == STATUS_OK {
                                                 false -> r5,
                                                 true -> {
-                                                    let r6: EmitStepResult = push_a64_fixed(ops, r5.op_count, A64_TPL_WIN_OBS_SUCCESS);
+                                                    let r6: EmitStepResult = push_a64_fixed(ops, r5.op_count, |recipe|::A64_TMPL_WINDOWS_OBSERVER_SUCCESS);
                                                     match r6.status == STATUS_OK {
                                                         false -> r6,
                                                         true -> {
-                                                            let r7: EmitStepResult = push_op(
-                                                                ops,
-                                                                r6.op_count,
-                                                                HostedOpRow {
-                                                                    op_kind: OP_FAILURE_LABEL,
-                                                                    sub_kind: 0u64,
-                                                                    reg_id: 0u64,
-                                                                    sym_kind: 0u64,
-                                                                    sym_index: 0u64,
-                                                                    addend: 0i64,
-                                                                    bytes_or_val: 0u32,
-                                                                    flag: false
-                                                                }
-                                                            );
+                                                            let r7: EmitStepResult = push_op(ops, r6.op_count, |recipe|::HostedEntryOperation::FailureLabel);
                                                             match r7.status == STATUS_OK {
                                                                 false -> r7,
                                                                 true -> {
-                                                                    let r8: EmitStepResult = push_a64_fixed(ops, r7.op_count, A64_TPL_WIN_OBS_FAILURE);
+                                                                    let r8: EmitStepResult = push_a64_fixed(
+                                                                        ops,
+                                                                        r7.op_count,
+                                                                        |recipe|::A64_TMPL_WINDOWS_OBSERVER_FAILURE
+                                                                    );
                                                                     match r8.status == STATUS_OK {
                                                                         false -> r8,
                                                                         true -> {
-                                                                            let r9: EmitStepResult = push_a64_addr(ops, r8.op_count, 9u64, SYM_SCRATCH, 0u64);
+                                                                            let r9: EmitStepResult = push_a64_addr(
+                                                                                ops,
+                                                                                r8.op_count,
+                                                                                9u64,
+                                                                                |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 }
+                                                                            );
                                                                             match r9.status == STATUS_OK {
                                                                                 false -> r9,
-                                                                                true -> push_a64_fixed(ops, r9.op_count, A64_TPL_WIN_RESTORE_AND_RETURN)
+                                                                                true ->
+                                                                                    push_a64_fixed(
+                                                                                        ops,
+                                                                                        r9.op_count,
+                                                                                        |recipe|::A64_TMPL_WINDOWS_RESTORE_AND_RETURN
+                                                                                    )
                                                                             }
                                                                         }
                                                                     }
@@ -1499,7 +1300,7 @@ machine emit_win_x64_order_step(
     slots: @[u64],
     cursor: u64,
     end: u64,
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult
     requires end <= slots.length
@@ -1508,12 +1309,19 @@ machine emit_win_x64_order_step(
     match cursor < end {
         false -> EmitStepResult { status: STATUS_OK, op_count: op_count },
         true -> {
-            let r0: EmitStepResult = push_x86_ref(ops, op_count, X86_REF_ADDRESS, win_x64_arg_reg(cursor), SYM_PRIVATE_RAM, slots[cursor], 0i64);
+            let r0: EmitStepResult = push_x86_ref(
+                ops,
+                op_count,
+                |recipe|::X86_REF_ADDRESS,
+                win_x64_arg_reg(cursor),
+                |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: slots[cursor] },
+                0i64
+            );
             match r0.status == STATUS_OK {
                 false -> r0,
                 true -> {
                     let r1: EmitStepResult = match cursor == 4u64 {
-                        true -> push_x86_fixed(ops, r0.op_count, X86_TPL_FIFTH_POINTER),
+                        true -> push_x86_fixed(ops, r0.op_count, |recipe|::X86_TMPL_FIFTH_POINTER),
                         false -> r0
                     };
                     match r1.status == STATUS_OK {
@@ -1527,74 +1335,62 @@ machine emit_win_x64_order_step(
 }
 
 machine emit_win_x64_obs_write(
-    sym_kind: u64,
-    sym_index: u64,
+    destination: |recipe|::EntrySymbol,
     length: u64,
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult {
     match length <= MAX_U32_U64 {
         false -> EmitStepResult { status: STATUS_OBSERVATION_EXCEEDS_U32, op_count: op_count },
         true -> {
             let bytes: u32 = length as u32;
-            let r0: EmitStepResult = push_x86_ref(ops, op_count, X86_REF_LOAD_RCX, 0u64, SYM_SCRATCH, 0u64, 8i64);
+            let r0: EmitStepResult = push_x86_ref(
+                ops,
+                op_count,
+                |recipe|::X86_REF_LOAD_RCX,
+                0u64,
+                |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 },
+                8i64
+            );
             match r0.status == STATUS_OK {
                 false -> r0,
                 true -> {
-                    let r1: EmitStepResult = push_x86_ref(ops, r0.op_count, X86_REF_ADDRESS, REG_X86_RDX, sym_kind, sym_index, 0i64);
+                    let r1: EmitStepResult = push_x86_ref(ops, r0.op_count, |recipe|::X86_REF_ADDRESS, REG_X86_RDX, destination, 0i64);
                     match r1.status == STATUS_OK {
                         false -> r1,
                         true -> {
-                            let r2: EmitStepResult = push_op(
-                                ops,
-                                r1.op_count,
-                                HostedOpRow {
-                                    op_kind: OP_X86_WRITE_LEN,
-                                    sub_kind: 0u64,
-                                    reg_id: 0u64,
-                                    sym_kind: 0u64,
-                                    sym_index: 0u64,
-                                    addend: 0i64,
-                                    bytes_or_val: bytes,
-                                    flag: true
-                                }
-                            );
+                            let r2: EmitStepResult = push_op(ops, r1.op_count, |recipe|::HostedEntryOperation::X86WriteLength { bytes: bytes, windows: true });
                             match r2.status == STATUS_OK {
                                 false -> r2,
                                 true -> {
-                                    let r3: EmitStepResult = push_x86_fixed(ops, r2.op_count, X86_TPL_WRITE_ARGS);
+                                    let r3: EmitStepResult = push_x86_fixed(ops, r2.op_count, |recipe|::X86_TMPL_WRITE_ARGUMENTS);
                                     match r3.status == STATUS_OK {
                                         false -> r3,
                                         true -> {
-                                            let r4: EmitStepResult = push_call(ops, r3.op_count, SYM_IMPORT, 2u64);
+                                            let r4: EmitStepResult = push_call(
+                                                ops,
+                                                r3.op_count,
+                                                |recipe|::EntrySymbol { kind: |recipe|::SYM_IMPORT, index: 2u64 }
+                                            );
                                             match r4.status == STATUS_OK {
                                                 false -> r4,
                                                 true -> {
-                                                    let r5: EmitStepResult = push_x86_fixed(ops, r4.op_count, X86_TPL_TEST_EAX);
+                                                    let r5: EmitStepResult = push_x86_fixed(ops, r4.op_count, |recipe|::X86_TMPL_TEST_EAX);
                                                     match r5.status == STATUS_OK {
                                                         false -> r5,
                                                         true -> {
-                                                            let r6: EmitStepResult = push_failure(ops, r5.op_count, COND_ZERO);
+                                                            let r6: EmitStepResult = push_failure(ops, r5.op_count, |recipe|::FAIL_ZERO);
                                                             match r6.status == STATUS_OK {
                                                                 false -> r6,
                                                                 true -> {
                                                                     let r7: EmitStepResult = push_op(
                                                                         ops,
                                                                         r6.op_count,
-                                                                        HostedOpRow {
-                                                                            op_kind: OP_X86_COMPARE_LEN,
-                                                                            sub_kind: 0u64,
-                                                                            reg_id: 0u64,
-                                                                            sym_kind: 0u64,
-                                                                            sym_index: 0u64,
-                                                                            addend: 0i64,
-                                                                            bytes_or_val: bytes,
-                                                                            flag: true
-                                                                        }
+                                                                        |recipe|::HostedEntryOperation::X86CompareLength { bytes: bytes, windows: true }
                                                                     );
                                                                     match r7.status == STATUS_OK {
                                                                         false -> r7,
-                                                                        true -> push_failure(ops, r7.op_count, COND_NOT_EQUAL)
+                                                                        true -> push_failure(ops, r7.op_count, |recipe|::FAIL_NOT_EQUAL)
                                                                     }
                                                                 }
                                                             }
@@ -1618,7 +1414,7 @@ machine emit_win_x64_obs_step(
     storage: @[ReceiverStorageSpec],
     cursor: u64,
     end: u64,
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult
     requires end <= storage.length
@@ -1634,25 +1430,30 @@ machine emit_win_x64_obs_step(
                     let r0: EmitStepResult = push_op(
                         ops,
                         op_count,
-                        HostedOpRow {
-                            op_kind: OP_X86_INIT,
-                            sub_kind: 0u64,
-                            reg_id: 0u64,
-                            sym_kind: SYM_OBSERVATION_HEADER,
-                            sym_index: cursor,
-                            addend: 0i64,
-                            bytes_or_val: hdr_len as u32,
-                            flag: false
+                        |recipe|::HostedEntryOperation::X86Initialize {
+                            destination: |recipe|::EntrySymbol { kind: |recipe|::SYM_OBSERVATION_HEADER, index: cursor },
+                            start: storage[cursor].observation_header_start,
+                            length: hdr_len
                         }
                     );
                     match r0.status == STATUS_OK {
                         false -> r0,
                         true -> {
-                            let r1: EmitStepResult = emit_win_x64_obs_write(SYM_OBSERVATION_HEADER, cursor, hdr_len, ops, r0.op_count);
+                            let r1: EmitStepResult = emit_win_x64_obs_write(
+                                |recipe|::EntrySymbol { kind: |recipe|::SYM_OBSERVATION_HEADER, index: cursor },
+                                hdr_len,
+                                ops,
+                                r0.op_count
+                            );
                             match r1.status == STATUS_OK {
                                 false -> r1,
                                 true -> {
-                                    let r2: EmitStepResult = emit_win_x64_obs_write(SYM_PRIVATE_RAM, cursor, storage[cursor].contents_len, ops, r1.op_count);
+                                    let r2: EmitStepResult = emit_win_x64_obs_write(
+                                        |recipe|::EntrySymbol { kind: |recipe|::SYM_PRIVATE_RAM, index: cursor },
+                                        storage[cursor].contents_len,
+                                        ops,
+                                        r1.op_count
+                                    );
                                     match r2.status == STATUS_OK {
                                         false -> r2,
                                         true -> emit_win_x64_obs_step(storage, cursor + 1u64, end, ops, r2.op_count)
@@ -1669,21 +1470,28 @@ machine emit_win_x64_obs_step(
 
 machine emit_win_x64_close_one(
     import_index: u64,
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult {
-    let r0: EmitStepResult = push_x86_ref(ops, op_count, X86_REF_LOAD_RCX, 0u64, SYM_SCRATCH, 0u64, 8i64);
+    let r0: EmitStepResult = push_x86_ref(
+        ops,
+        op_count,
+        |recipe|::X86_REF_LOAD_RCX,
+        0u64,
+        |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 },
+        8i64
+    );
     match r0.status == STATUS_OK {
         false -> r0,
         true -> {
-            let r1: EmitStepResult = push_call(ops, r0.op_count, SYM_IMPORT, import_index);
+            let r1: EmitStepResult = push_call(ops, r0.op_count, |recipe|::EntrySymbol { kind: |recipe|::SYM_IMPORT, index: import_index });
             match r1.status == STATUS_OK {
                 false -> r1,
                 true -> {
-                    let r2: EmitStepResult = push_x86_fixed(ops, r1.op_count, X86_TPL_TEST_EAX);
+                    let r2: EmitStepResult = push_x86_fixed(ops, r1.op_count, |recipe|::X86_TMPL_TEST_EAX);
                     match r2.status == STATUS_OK {
                         false -> r2,
-                        true -> push_failure(ops, r2.op_count, COND_ZERO)
+                        true -> push_failure(ops, r2.op_count, |recipe|::FAIL_ZERO)
                     }
                 }
             }
@@ -1692,67 +1500,65 @@ machine emit_win_x64_close_one(
 }
 
 machine push_x86_stack_const(
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64,
     offset: u64,
     value: u32
 ) -> EmitStepResult {
-    push_op(
-        ops,
-        op_count,
-        HostedOpRow {
-            op_kind: OP_X86_STACK_CONST,
-            sub_kind: offset,
-            reg_id: 0u64,
-            sym_kind: 0u64,
-            sym_index: 0u64,
-            addend: 0i64,
-            bytes_or_val: value,
-            flag: false
-        }
-    )
+    push_op(ops, op_count, |recipe|::HostedEntryOperation::X86StackConstant { offset: offset, value: value })
 }
 
 machine plan_windows_x64(
     storage: @[ReceiverStorageSpec],
     storage_count: u64,
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult
     requires storage_count <= storage.length {
-    let r0: EmitStepResult = push_x86_ref(ops, op_count, X86_REF_STORE_RSP, 0u64, SYM_SCRATCH, 0u64, 0i64);
+    let r0: EmitStepResult = push_x86_ref(
+        ops,
+        op_count,
+        |recipe|::X86_REF_STORE_RSP,
+        0u64,
+        |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 },
+        0i64
+    );
     match r0.status == STATUS_OK {
         false -> r0,
         true -> {
-            let r1: EmitStepResult = push_x86_fixed(ops, r0.op_count, X86_TPL_ALIGN_STACK);
+            let r1: EmitStepResult = push_x86_fixed(ops, r0.op_count, |recipe|::X86_TMPL_ALIGN_STACK);
             match r1.status == STATUS_OK {
                 false -> r1,
                 true -> {
-                    let r2: EmitStepResult = push_x86_fixed(ops, r1.op_count, X86_TPL_OBSERVER_FRAME);
+                    let r2: EmitStepResult = push_x86_fixed(ops, r1.op_count, |recipe|::X86_TMPL_OBSERVER_FRAME);
                     match r2.status == STATUS_OK {
                         false -> r2,
                         true -> {
-                            let r3: EmitStepResult = push_x86_fixed(ops, r2.op_count, X86_TPL_ENV_ARG);
+                            let r3: EmitStepResult = push_x86_fixed(ops, r2.op_count, |recipe|::X86_TMPL_ENVIRONMENT_ARGUMENT);
                             match r3.status == STATUS_OK {
                                 false -> r3,
                                 true -> {
-                                    let r4: EmitStepResult = push_call(ops, r3.op_count, SYM_IMPORT, 0u64);
+                                    let r4: EmitStepResult = push_call(ops, r3.op_count, |recipe|::EntrySymbol { kind: |recipe|::SYM_IMPORT, index: 0u64 });
                                     match r4.status == STATUS_OK {
                                         false -> r4,
                                         true -> {
-                                            let r5: EmitStepResult = push_x86_fixed(ops, r4.op_count, X86_TPL_TEST_EAX);
+                                            let r5: EmitStepResult = push_x86_fixed(ops, r4.op_count, |recipe|::X86_TMPL_TEST_EAX);
                                             match r5.status == STATUS_OK {
                                                 false -> r5,
                                                 true -> {
-                                                    let r6: EmitStepResult = push_failure(ops, r5.op_count, COND_ZERO);
+                                                    let r6: EmitStepResult = push_failure(ops, r5.op_count, |recipe|::FAIL_ZERO);
                                                     match r6.status == STATUS_OK {
                                                         false -> r6,
                                                         true -> {
-                                                            let r7: EmitStepResult = push_x86_fixed(ops, r6.op_count, X86_TPL_CHECK_ENV_EXTENT);
+                                                            let r7: EmitStepResult = push_x86_fixed(
+                                                                ops,
+                                                                r6.op_count,
+                                                                |recipe|::X86_TMPL_CHECK_ENVIRONMENT_EXTENT
+                                                            );
                                                             match r7.status == STATUS_OK {
                                                                 false -> r7,
                                                                 true -> {
-                                                                    let r8: EmitStepResult = push_failure(ops, r7.op_count, COND_ABOVE_OR_EQUAL);
+                                                                    let r8: EmitStepResult = push_failure(ops, r7.op_count, |recipe|::FAIL_ABOVE_OR_EQUAL);
                                                                     match r8.status == STATUS_OK {
                                                                         false -> r8,
                                                                         true -> plan_windows_x64_open(storage, storage_count, ops, r8.op_count)
@@ -1778,11 +1584,11 @@ machine plan_windows_x64(
 machine plan_windows_x64_open(
     storage: @[ReceiverStorageSpec],
     storage_count: u64,
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult
     requires storage_count <= storage.length {
-    let r0: EmitStepResult = push_x86_fixed(ops, op_count, X86_TPL_OPEN_FILE_ARGS);
+    let r0: EmitStepResult = push_x86_fixed(ops, op_count, |recipe|::X86_TMPL_OPEN_FILE_ARGUMENTS);
     match r0.status == STATUS_OK {
         false -> r0,
         true -> {
@@ -1798,25 +1604,24 @@ machine plan_windows_x64_open(
                             match r3.status == STATUS_OK {
                                 false -> r3,
                                 true -> {
-                                    let r4: EmitStepResult = push_call(ops, r3.op_count, SYM_IMPORT, 1u64);
+                                    let r4: EmitStepResult = push_call(ops, r3.op_count, |recipe|::EntrySymbol { kind: |recipe|::SYM_IMPORT, index: 1u64 });
                                     match r4.status == STATUS_OK {
                                         false -> r4,
                                         true -> {
-                                            let r5: EmitStepResult = push_x86_fixed(ops, r4.op_count, X86_TPL_CHECK_FILE_HANDLE);
+                                            let r5: EmitStepResult = push_x86_fixed(ops, r4.op_count, |recipe|::X86_TMPL_CHECK_FILE_HANDLE);
                                             match r5.status == STATUS_OK {
                                                 false -> r5,
                                                 true -> {
-                                                    let r6: EmitStepResult = push_failure(ops, r5.op_count, COND_ZERO);
+                                                    let r6: EmitStepResult = push_failure(ops, r5.op_count, |recipe|::FAIL_ZERO);
                                                     match r6.status == STATUS_OK {
                                                         false -> r6,
                                                         true -> {
                                                             let r7: EmitStepResult = push_x86_ref(
                                                                 ops,
                                                                 r6.op_count,
-                                                                X86_REF_STORE_RAX,
+                                                                |recipe|::X86_REF_STORE_RAX,
                                                                 0u64,
-                                                                SYM_SCRATCH,
-                                                                0u64,
+                                                                |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 },
                                                                 8i64
                                                             );
                                                             match r7.status == STATUS_OK {
@@ -1842,28 +1647,22 @@ machine plan_windows_x64_open(
 machine plan_windows_x64_body(
     storage: @[ReceiverStorageSpec],
     storage_count: u64,
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult
     requires storage_count <= storage.length {
-    let r0: EmitStepResult = push_x86_ref(ops, op_count, X86_REF_ADDRESS, REG_X86_RSP, SYM_STACK_TOP, 0u64, 0i64);
+    let r0: EmitStepResult = push_x86_ref(
+        ops,
+        op_count,
+        |recipe|::X86_REF_ADDRESS,
+        REG_X86_RSP,
+        |recipe|::EntrySymbol { kind: |recipe|::SYM_STACK_TOP, index: 0u64 },
+        0i64
+    );
     match r0.status == STATUS_OK {
         false -> r0,
         true -> {
-            let r1: EmitStepResult = push_op(
-                ops,
-                r0.op_count,
-                HostedOpRow {
-                    op_kind: OP_X86_STACK,
-                    sub_kind: 0u64,
-                    reg_id: 0u64,
-                    sym_kind: 0u64,
-                    sym_index: 0u64,
-                    addend: 0i64,
-                    bytes_or_val: 64u32,
-                    flag: false
-                }
-            );
+            let r1: EmitStepResult = push_op(ops, r0.op_count, |recipe|::HostedEntryOperation::X86Stack { bytes: 64u32, release: false });
             match r1.status == STATUS_OK {
                 false -> r1,
                 true -> {
@@ -1894,19 +1693,26 @@ machine plan_windows_x64_body(
 machine plan_windows_x64_tail(
     storage: @[ReceiverStorageSpec],
     storage_count: u64,
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult
     requires storage_count <= storage.length {
-    let r0: EmitStepResult = push_call(ops, op_count, SYM_BODY, 0u64);
+    let r0: EmitStepResult = push_call(ops, op_count, |recipe|::EntrySymbol { kind: |recipe|::SYM_BODY, index: 0u64 });
     match r0.status == STATUS_OK {
         false -> r0,
         true -> {
-            let r1: EmitStepResult = push_x86_ref(ops, r0.op_count, X86_REF_LOAD_RSP, 0u64, SYM_SCRATCH, 0u64, 0i64);
+            let r1: EmitStepResult = push_x86_ref(
+                ops,
+                r0.op_count,
+                |recipe|::X86_REF_LOAD_RSP,
+                0u64,
+                |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 },
+                0i64
+            );
             match r1.status == STATUS_OK {
                 false -> r1,
                 true -> {
-                    let r2: EmitStepResult = push_x86_fixed(ops, r1.op_count, X86_TPL_OBSERVER_STACK);
+                    let r2: EmitStepResult = push_x86_fixed(ops, r1.op_count, |recipe|::X86_TMPL_OBSERVER_STACK);
                     match r2.status == STATUS_OK {
                         false -> r2,
                         true -> {
@@ -1922,43 +1728,33 @@ machine plan_windows_x64_tail(
                                             match r5.status == STATUS_OK {
                                                 false -> r5,
                                                 true -> {
-                                                    let r6: EmitStepResult = push_x86_fixed(ops, r5.op_count, X86_TPL_OBSERVER_SUCCESS);
+                                                    let r6: EmitStepResult = push_x86_fixed(ops, r5.op_count, |recipe|::X86_TMPL_OBSERVER_SUCCESS);
                                                     match r6.status == STATUS_OK {
                                                         false -> r6,
                                                         true -> {
-                                                            let r7: EmitStepResult = push_op(
-                                                                ops,
-                                                                r6.op_count,
-                                                                HostedOpRow {
-                                                                    op_kind: OP_FAILURE_LABEL,
-                                                                    sub_kind: 0u64,
-                                                                    reg_id: 0u64,
-                                                                    sym_kind: 0u64,
-                                                                    sym_index: 0u64,
-                                                                    addend: 0i64,
-                                                                    bytes_or_val: 0u32,
-                                                                    flag: false
-                                                                }
-                                                            );
+                                                            let r7: EmitStepResult = push_op(ops, r6.op_count, |recipe|::HostedEntryOperation::FailureLabel);
                                                             match r7.status == STATUS_OK {
                                                                 false -> r7,
                                                                 true -> {
-                                                                    let r8: EmitStepResult = push_x86_fixed(ops, r7.op_count, X86_TPL_OBSERVER_FAILURE);
+                                                                    let r8: EmitStepResult = push_x86_fixed(
+                                                                        ops,
+                                                                        r7.op_count,
+                                                                        |recipe|::X86_TMPL_OBSERVER_FAILURE
+                                                                    );
                                                                     match r8.status == STATUS_OK {
                                                                         false -> r8,
                                                                         true -> {
                                                                             let r9: EmitStepResult = push_x86_ref(
                                                                                 ops,
                                                                                 r8.op_count,
-                                                                                X86_REF_LOAD_RSP,
+                                                                                |recipe|::X86_REF_LOAD_RSP,
                                                                                 0u64,
-                                                                                SYM_SCRATCH,
-                                                                                0u64,
+                                                                                |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 },
                                                                                 0i64
                                                                             );
                                                                             match r9.status == STATUS_OK {
                                                                                 false -> r9,
-                                                                                true -> push_x86_fixed(ops, r9.op_count, X86_TPL_RETURN)
+                                                                                true -> push_x86_fixed(ops, r9.op_count, |recipe|::X86_TMPL_RETURN)
                                                                             }
                                                                         }
                                                                     }
@@ -1981,7 +1777,7 @@ machine plan_windows_x64_tail(
 }
 
 machine x86_template_effect(
-    tpl: u64
+    tpl: u8
 ) -> StateEffectsMask {
     let b_rax: u64 = reg_bit(REG_X86_RAX);
     let b_rcx: u64 = reg_bit(REG_X86_RCX);
@@ -1994,125 +1790,138 @@ machine x86_template_effect(
     let b_r10: u64 = reg_bit(REG_X86_R10);
     let b_r11: u64 = reg_bit(REG_X86_R11);
     let sp_fl: u16 = STATE_STACK_POINTER | STATE_FLAGS;
-    match tpl {
-        0u64 ->
+    transition {
+        tpl == |recipe|::X86_TMPL_LINUX_ARGUMENT_VIEWS ->
             StateEffectsMask {
                 reads_mask: b_rsp | b_rax | b_rdi | b_rsi | b_rdx | b_r10 | b_r8 | b_r9 | b_rcx,
                 writes_mask: b_rsp | b_rax | b_rdi | b_rsi | b_rdx | b_r10 | b_r8 | b_r9 | b_rcx | b_r11,
                 used_state: sp_fl,
                 clobbered_state: sp_fl
             },
-        1u64 -> StateEffectsMask {
+        tpl == |recipe|::X86_TMPL_ALIGN_STACK ->
+            StateEffectsMask {
                 reads_mask: b_rsp,
                 writes_mask: b_rsp,
                 used_state: STATE_STACK_POINTER,
                 clobbered_state: sp_fl
             },
-        2u64 -> StateEffectsMask {
+        tpl == |recipe|::X86_TMPL_OBSERVER_FRAME ->
+            StateEffectsMask {
                 reads_mask: b_rsp,
                 writes_mask: b_rsp,
                 used_state: STATE_STACK_POINTER,
                 clobbered_state: sp_fl
             },
-        3u64 -> StateEffectsMask {
+        tpl == |recipe|::X86_TMPL_OBSERVER_STACK ->
+            StateEffectsMask {
                 reads_mask: b_rsp,
                 writes_mask: b_rsp,
                 used_state: STATE_STACK_POINTER,
                 clobbered_state: sp_fl
             },
-        4u64 -> StateEffectsMask {
+        tpl == |recipe|::X86_TMPL_ENVIRONMENT_ARGUMENT ->
+            StateEffectsMask {
                 reads_mask: b_rsp,
                 writes_mask: b_rcx | b_rdx | b_r8,
                 used_state: STATE_STACK_POINTER,
                 clobbered_state: 0u16
             },
-        5u64 ->
+        tpl == |recipe|::X86_TMPL_OPEN_FILE_ARGUMENTS ->
             StateEffectsMask {
                 reads_mask: b_rsp | b_r8 | b_r9,
                 writes_mask: b_rcx | b_rdx | b_r8 | b_r9,
                 used_state: STATE_STACK_POINTER,
                 clobbered_state: STATE_FLAGS
             },
-        6u64 -> StateEffectsMask {
+        tpl == |recipe|::X86_TMPL_FIFTH_POINTER ->
+            StateEffectsMask {
                 reads_mask: b_rsp | b_rax,
                 writes_mask: 0u64,
                 used_state: STATE_STACK_POINTER,
                 clobbered_state: 0u16
             },
-        7u64 -> StateEffectsMask {
+        tpl == |recipe|::X86_TMPL_TEST_EAX -> StateEffectsMask {
                 reads_mask: b_rax,
                 writes_mask: 0u64,
                 used_state: 0u16,
                 clobbered_state: STATE_FLAGS
             },
-        8u64 -> StateEffectsMask {
+        tpl == |recipe|::X86_TMPL_CHECK_ENVIRONMENT_EXTENT ->
+            StateEffectsMask {
                 reads_mask: b_rax,
                 writes_mask: 0u64,
                 used_state: 0u16,
                 clobbered_state: STATE_FLAGS
             },
-        9u64 -> StateEffectsMask {
+        tpl == |recipe|::X86_TMPL_CHECK_FILE_HANDLE -> StateEffectsMask {
                 reads_mask: b_rax,
                 writes_mask: 0u64,
                 used_state: 0u16,
                 clobbered_state: STATE_FLAGS
             },
-        10u64 -> StateEffectsMask {
+        tpl == |recipe|::X86_TMPL_WRITE_ARGUMENTS ->
+            StateEffectsMask {
                 reads_mask: b_rsp,
                 writes_mask: b_r9,
                 used_state: STATE_STACK_POINTER,
                 clobbered_state: 0u16
             },
-        11u64 -> StateEffectsMask {
+        tpl == |recipe|::X86_TMPL_RETURN_ZERO ->
+            StateEffectsMask {
                 reads_mask: b_rax | b_rsp,
                 writes_mask: b_rax | b_rsp,
                 used_state: STATE_STACK_POINTER,
                 clobbered_state: sp_fl
             },
-        12u64 -> StateEffectsMask {
+        tpl == |recipe|::X86_TMPL_RETURN ->
+            StateEffectsMask {
                 reads_mask: b_rsp,
                 writes_mask: b_rsp,
                 used_state: STATE_STACK_POINTER,
                 clobbered_state: STATE_STACK_POINTER
             },
-        13u64 -> StateEffectsMask {
+        tpl == |recipe|::X86_TMPL_LINUX_EXIT_ZERO ->
+            StateEffectsMask {
                 reads_mask: b_rdi | b_rax,
                 writes_mask: b_rdi | b_rax | b_rcx | b_r11,
                 used_state: 0u16,
                 clobbered_state: STATE_FLAGS
             },
-        14u64 -> StateEffectsMask {
+        tpl == |recipe|::X86_TMPL_LINUX_UNIT_EXIT_ZERO ->
+            StateEffectsMask {
                 reads_mask: b_rdi | b_rax,
                 writes_mask: b_rdi | b_rax | b_rcx | b_r11,
                 used_state: 0u16,
                 clobbered_state: STATE_FLAGS
             },
-        15u64 ->
+        tpl == |recipe|::X86_TMPL_LINUX_WRITE_CHECK ->
             StateEffectsMask {
                 reads_mask: b_rdi | b_rax,
                 writes_mask: b_rdi | b_rax | b_rcx | b_r11,
                 used_state: STATE_FLAGS,
                 clobbered_state: STATE_FLAGS
             },
-        16u64 -> StateEffectsMask {
+        tpl == |recipe|::X86_TMPL_LINUX_WRITE_START ->
+            StateEffectsMask {
                 reads_mask: 0u64,
                 writes_mask: b_rax | b_rdi,
                 used_state: 0u16,
                 clobbered_state: 0u16
             },
-        17u64 -> StateEffectsMask {
+        tpl == |recipe|::X86_TMPL_OBSERVER_SUCCESS -> StateEffectsMask {
                 reads_mask: b_rax,
                 writes_mask: b_rax,
                 used_state: 0u16,
                 clobbered_state: STATE_FLAGS
             },
-        18u64 -> StateEffectsMask {
+        tpl == |recipe|::X86_TMPL_OBSERVER_FAILURE -> StateEffectsMask {
                 reads_mask: 0u64,
                 writes_mask: b_rax,
                 used_state: 0u16,
                 clobbered_state: 0u16
             },
-        19u64 -> StateEffectsMask {
+        tpl == |recipe|::X86_TMPL_WINDOWS_EXIT_STATUS_ZERO ->
+            StateEffectsMask {
                 reads_mask: 0u64,
                 writes_mask: b_rcx,
                 used_state: 0u16,
@@ -2123,200 +1932,214 @@ machine x86_template_effect(
 }
 
 machine a64_template_effect(
-    tpl: u64
+    tpl: u8
 ) -> StateEffectsMask {
     let sp_fl: u16 = STATE_STACK_POINTER | STATE_FLAGS;
-    match tpl {
-        0u64 ->
+    transition {
+        tpl == |recipe|::A64_TMPL_SAVE_STACK_LINK ->
             StateEffectsMask {
                 reads_mask: reg_bit(9u64) | reg_bit(10u64) | reg_bit(30u64),
                 writes_mask: reg_bit(10u64),
                 used_state: STATE_STACK_POINTER,
                 clobbered_state: 0u16
             },
-        1u64 -> StateEffectsMask {
+        tpl == |recipe|::A64_TMPL_SWITCH_STACK ->
+            StateEffectsMask {
                 reads_mask: reg_bit(10u64),
                 writes_mask: 0u64,
                 used_state: 0u16,
                 clobbered_state: STATE_STACK_POINTER
             },
-        2u64 -> StateEffectsMask {
+        tpl == |recipe|::A64_TMPL_LOAD_FD -> StateEffectsMask {
                 reads_mask: 0u64,
                 writes_mask: reg_bit(0u64),
                 used_state: 0u16,
                 clobbered_state: 0u16
             },
-        3u64 ->
+        tpl == |recipe|::A64_TMPL_DARWIN_WRITE ->
             StateEffectsMask {
                 reads_mask: reg_bit(0u64) | reg_bit(1u64) | reg_bit(2u64) | reg_bit(16u64),
                 writes_mask: reg_bit(0u64) | reg_bit(16u64),
                 used_state: STATE_FLAGS,
                 clobbered_state: STATE_FLAGS
             },
-        4u64 ->
+        tpl == |recipe|::A64_TMPL_LINUX_WRITE ->
             StateEffectsMask {
                 reads_mask: reg_bit(0u64) | reg_bit(1u64) | reg_bit(2u64) | reg_bit(8u64),
                 writes_mask: reg_bit(0u64) | reg_bit(8u64),
                 used_state: 0u16,
                 clobbered_state: 0u16
             },
-        5u64 -> StateEffectsMask {
+        tpl == |recipe|::A64_TMPL_CHECK_WRITE ->
+            StateEffectsMask {
                 reads_mask: reg_bit(0u64) | reg_bit(9u64),
                 writes_mask: 0u64,
                 used_state: STATE_FLAGS,
                 clobbered_state: STATE_FLAGS
             },
-        6u64 ->
+        tpl == |recipe|::A64_TMPL_DARWIN_FAILURE ->
             StateEffectsMask {
                 reads_mask: reg_bit(0u64) | reg_bit(16u64),
                 writes_mask: reg_bit(0u64) | reg_bit(16u64),
                 used_state: 0u16,
                 clobbered_state: STATE_FLAGS
             },
-        7u64 ->
+        tpl == |recipe|::A64_TMPL_LINUX_FAILURE ->
             StateEffectsMask {
                 reads_mask: reg_bit(0u64) | reg_bit(8u64),
                 writes_mask: reg_bit(0u64) | reg_bit(8u64),
                 used_state: 0u16,
                 clobbered_state: 0u16
             },
-        8u64 ->
+        tpl == |recipe|::A64_TMPL_LINUX_EXIT_ZERO ->
             StateEffectsMask {
                 reads_mask: reg_bit(0u64) | reg_bit(8u64),
                 writes_mask: reg_bit(0u64) | reg_bit(8u64),
                 used_state: 0u16,
                 clobbered_state: 0u16
             },
-        9u64 ->
+        tpl == |recipe|::A64_TMPL_DARWIN_COMPLETE ->
             StateEffectsMask {
                 reads_mask: reg_bit(9u64) | reg_bit(10u64) | reg_bit(30u64),
                 writes_mask: reg_bit(0u64) | reg_bit(10u64) | reg_bit(30u64),
                 used_state: 0u16,
                 clobbered_state: STATE_STACK_POINTER
             },
-        10u64 ->
+        tpl == |recipe|::A64_TMPL_LINUX_COMPLETE ->
             StateEffectsMask {
                 reads_mask: reg_bit(9u64) | reg_bit(10u64) | reg_bit(30u64) | reg_bit(0u64) | reg_bit(8u64),
                 writes_mask: reg_bit(0u64) | reg_bit(10u64) | reg_bit(30u64) | reg_bit(8u64),
                 used_state: 0u16,
                 clobbered_state: STATE_STACK_POINTER
             },
-        11u64 -> StateEffectsMask {
+        tpl == |recipe|::A64_TMPL_LINUX_ARGUMENT_VIEWS ->
+            StateEffectsMask {
                 reads_mask: 511u64,
                 writes_mask: 511u64,
                 used_state: sp_fl,
                 clobbered_state: sp_fl
             },
-        12u64 ->
+        tpl == |recipe|::A64_TMPL_SAVE_LOADER_FRAME ->
             StateEffectsMask {
                 reads_mask: reg_bit(29u64) | reg_bit(30u64),
                 writes_mask: reg_bit(29u64),
                 used_state: STATE_STACK_POINTER,
                 clobbered_state: STATE_STACK_POINTER
             },
-        13u64 ->
+        tpl == |recipe|::A64_TMPL_RESTORE_LOADER_FRAME ->
             StateEffectsMask {
                 reads_mask: 0u64,
                 writes_mask: reg_bit(29u64) | reg_bit(30u64),
                 used_state: STATE_STACK_POINTER,
                 clobbered_state: STATE_STACK_POINTER
             },
-        14u64 -> StateEffectsMask {
+        tpl == |recipe|::A64_TMPL_RETURN_ZERO ->
+            StateEffectsMask {
                 reads_mask: reg_bit(30u64),
                 writes_mask: reg_bit(0u64),
                 used_state: 0u16,
                 clobbered_state: 0u16
             },
-        15u64 ->
+        tpl == |recipe|::A64_TMPL_WINDOWS_SAVE_LOADER_STACK ->
             StateEffectsMask {
                 reads_mask: reg_bit(9u64) | reg_bit(10u64),
                 writes_mask: reg_bit(10u64),
                 used_state: STATE_STACK_POINTER,
                 clobbered_state: STATE_STACK_POINTER
             },
-        16u64 ->
+        tpl == |recipe|::A64_TMPL_WINDOWS_ENVIRONMENT_ARGUMENTS ->
             StateEffectsMask {
                 reads_mask: reg_bit(10u64),
                 writes_mask: reg_bit(0u64) | reg_bit(1u64) | reg_bit(2u64) | reg_bit(10u64),
                 used_state: STATE_STACK_POINTER,
                 clobbered_state: 0u16
             },
-        17u64 -> StateEffectsMask {
+        tpl == |recipe|::A64_TMPL_WINDOWS_CHECK_BOOL ->
+            StateEffectsMask {
                 reads_mask: reg_bit(0u64),
                 writes_mask: 0u64,
                 used_state: 0u16,
                 clobbered_state: STATE_FLAGS
             },
-        18u64 -> StateEffectsMask {
+        tpl == |recipe|::A64_TMPL_WINDOWS_CHECK_ENVIRONMENT_EXTENT ->
+            StateEffectsMask {
                 reads_mask: reg_bit(0u64),
                 writes_mask: 0u64,
                 used_state: 0u16,
                 clobbered_state: STATE_FLAGS
             },
-        19u64 -> StateEffectsMask {
+        tpl == |recipe|::A64_TMPL_WINDOWS_CHECK_FILE_HANDLE ->
+            StateEffectsMask {
                 reads_mask: reg_bit(0u64),
                 writes_mask: 0u64,
                 used_state: 0u16,
                 clobbered_state: STATE_FLAGS
             },
-        20u64 -> StateEffectsMask {
+        tpl == |recipe|::A64_TMPL_WINDOWS_OPEN_FILE_ARGUMENTS ->
+            StateEffectsMask {
                 reads_mask: 0u64,
                 writes_mask: 127u64,
                 used_state: STATE_STACK_POINTER,
                 clobbered_state: 0u16
             },
-        21u64 -> StateEffectsMask {
+        tpl == |recipe|::A64_TMPL_WINDOWS_STORE_HANDLE ->
+            StateEffectsMask {
                 reads_mask: reg_bit(0u64) | reg_bit(9u64),
                 writes_mask: 0u64,
                 used_state: 0u16,
                 clobbered_state: 0u16
             },
-        22u64 ->
+        tpl == |recipe|::A64_TMPL_WINDOWS_RESTORE_OBSERVER_STACK ->
             StateEffectsMask {
                 reads_mask: reg_bit(9u64) | reg_bit(10u64),
                 writes_mask: reg_bit(10u64),
                 used_state: 0u16,
                 clobbered_state: STATE_STACK_POINTER
             },
-        23u64 -> StateEffectsMask {
+        tpl == |recipe|::A64_TMPL_WINDOWS_LOAD_HANDLE ->
+            StateEffectsMask {
                 reads_mask: reg_bit(9u64),
                 writes_mask: reg_bit(0u64),
                 used_state: 0u16,
                 clobbered_state: 0u16
             },
-        24u64 -> StateEffectsMask {
+        tpl == |recipe|::A64_TMPL_WINDOWS_WRITE_ARGUMENTS ->
+            StateEffectsMask {
                 reads_mask: 0u64,
                 writes_mask: reg_bit(3u64) | reg_bit(4u64),
                 used_state: STATE_STACK_POINTER,
                 clobbered_state: 0u16
             },
-        25u64 ->
+        tpl == |recipe|::A64_TMPL_WINDOWS_CHECK_WRITTEN ->
             StateEffectsMask {
                 reads_mask: reg_bit(9u64) | reg_bit(10u64),
                 writes_mask: reg_bit(9u64),
                 used_state: STATE_STACK_POINTER,
                 clobbered_state: STATE_FLAGS
             },
-        26u64 -> StateEffectsMask {
+        tpl == |recipe|::A64_TMPL_WINDOWS_OBSERVER_SUCCESS ->
+            StateEffectsMask {
                 reads_mask: 0u64,
                 writes_mask: reg_bit(0u64),
                 used_state: 0u16,
                 clobbered_state: 0u16
             },
-        27u64 -> StateEffectsMask {
+        tpl == |recipe|::A64_TMPL_WINDOWS_OBSERVER_FAILURE ->
+            StateEffectsMask {
                 reads_mask: 0u64,
                 writes_mask: reg_bit(0u64),
                 used_state: 0u16,
                 clobbered_state: 0u16
             },
-        28u64 ->
+        tpl == |recipe|::A64_TMPL_WINDOWS_RESTORE_AND_RETURN ->
             StateEffectsMask {
                 reads_mask: reg_bit(9u64) | reg_bit(10u64) | reg_bit(30u64),
                 writes_mask: reg_bit(10u64) | reg_bit(29u64) | reg_bit(30u64),
                 used_state: STATE_STACK_POINTER,
                 clobbered_state: STATE_STACK_POINTER
             },
-        29u64 -> StateEffectsMask {
+        tpl == |recipe|::A64_TMPL_WINDOWS_EXIT_STATUS_ZERO ->
+            StateEffectsMask {
                 reads_mask: 0u64,
                 writes_mask: reg_bit(0u64),
                 used_state: 0u16,
@@ -2340,37 +2163,41 @@ public machine merge_effects(
 
 machine op_effect(
     arch: u64,
-    row: HostedOpRow
+    row: |recipe|::HostedEntryOperation
 ) -> StateEffectsMask {
-    match row.op_kind {
-        0u64 -> {
-            match row.sub_kind {
-                0u64 -> StateEffectsMask {
+    match row {
+        |recipe|::HostedEntryOperation::X86Reference { reference, reg, destination, addend } -> {
+            transition {
+                reference == |recipe|::X86_REF_STORE_RSP ->
+                    StateEffectsMask {
                         reads_mask: reg_bit(REG_X86_RSP),
                         writes_mask: 0u64,
                         used_state: STATE_STACK_POINTER,
                         clobbered_state: 0u16
                     },
-                1u64 -> StateEffectsMask {
+                reference == |recipe|::X86_REF_STORE_RAX ->
+                    StateEffectsMask {
                         reads_mask: reg_bit(REG_X86_RAX),
                         writes_mask: 0u64,
                         used_state: 0u16,
                         clobbered_state: 0u16
                     },
-                2u64 -> StateEffectsMask {
+                reference == |recipe|::X86_REF_LOAD_RSP ->
+                    StateEffectsMask {
                         reads_mask: 0u64,
                         writes_mask: reg_bit(REG_X86_RSP),
                         used_state: 0u16,
                         clobbered_state: STATE_STACK_POINTER
                     },
-                3u64 -> StateEffectsMask {
+                reference == |recipe|::X86_REF_LOAD_RCX ->
+                    StateEffectsMask {
                         reads_mask: 0u64,
                         writes_mask: reg_bit(REG_X86_RCX),
                         used_state: 0u16,
                         clobbered_state: 0u16
                     },
                 _ -> {
-                    match row.reg_id == REG_X86_RSP {
+                    match reg == REG_X86_RSP {
                         true -> StateEffectsMask {
                                 reads_mask: 0u64,
                                 writes_mask: reg_bit(REG_X86_RSP),
@@ -2379,7 +2206,7 @@ machine op_effect(
                             },
                         false -> StateEffectsMask {
                                 reads_mask: 0u64,
-                                writes_mask: reg_bit(row.reg_id),
+                                writes_mask: reg_bit(reg),
                                 used_state: 0u16,
                                 clobbered_state: 0u16
                             }
@@ -2387,21 +2214,22 @@ machine op_effect(
                 }
             }
         },
-        1u64 ->
+        |recipe|::HostedEntryOperation::X86Stack { bytes, release } ->
             StateEffectsMask {
                 reads_mask: reg_bit(REG_X86_RSP),
                 writes_mask: reg_bit(REG_X86_RSP),
                 used_state: STATE_STACK_POINTER,
                 clobbered_state: STATE_STACK_POINTER | STATE_FLAGS
             },
-        2u64 -> StateEffectsMask {
+        |recipe|::HostedEntryOperation::X86StackConstant { offset, value } ->
+            StateEffectsMask {
                 reads_mask: reg_bit(REG_X86_RSP),
                 writes_mask: 0u64,
                 used_state: STATE_STACK_POINTER,
                 clobbered_state: 0u16
             },
-        3u64 -> {
-            let reg: u64 = match row.flag {
+        |recipe|::HostedEntryOperation::X86WriteLength { bytes, windows } -> {
+            let reg: u64 = match windows {
                 true -> REG_X86_R8,
                 false -> REG_X86_RDX
             };
@@ -2412,8 +2240,8 @@ machine op_effect(
                 clobbered_state: 0u16
             }
         },
-        4u64 -> {
-            match row.flag {
+        |recipe|::HostedEntryOperation::X86CompareLength { bytes, windows } -> {
+            match windows {
                 true -> StateEffectsMask {
                         reads_mask: reg_bit(REG_X86_RSP),
                         writes_mask: 0u64,
@@ -2429,28 +2257,30 @@ machine op_effect(
                     }
             }
         },
-        6u64 -> x86_template_effect(row.sub_kind),
-        7u64 -> StateEffectsMask {
-                reads_mask: reg_bit(row.reg_id),
-                writes_mask: reg_bit(row.reg_id),
+        |recipe|::HostedEntryOperation::X86Fixed { template } -> x86_template_effect(template),
+        |recipe|::HostedEntryOperation::A64Address { reg, destination } ->
+            StateEffectsMask {
+                reads_mask: reg_bit(reg),
+                writes_mask: reg_bit(reg),
                 used_state: 0u16,
                 clobbered_state: 0u16
             },
-        8u64 ->
+        |recipe|::HostedEntryOperation::A64Initialize { destination, start, length } ->
             StateEffectsMask {
                 reads_mask: reg_bit(9u64) | reg_bit(10u64),
                 writes_mask: reg_bit(9u64) | reg_bit(10u64),
                 used_state: 0u16,
                 clobbered_state: 0u16
             },
-        9u64 -> StateEffectsMask {
-                reads_mask: reg_bit(row.reg_id),
-                writes_mask: reg_bit(row.reg_id),
+        |recipe|::HostedEntryOperation::A64Count { reg, value } ->
+            StateEffectsMask {
+                reads_mask: reg_bit(reg),
+                writes_mask: reg_bit(reg),
                 used_state: 0u16,
                 clobbered_state: 0u16
             },
-        10u64 -> a64_template_effect(row.sub_kind),
-        11u64 -> {
+        |recipe|::HostedEntryOperation::A64Fixed { template } -> a64_template_effect(template),
+        |recipe|::HostedEntryOperation::Call { destination } -> {
             match arch == ARCH_X86_64 {
                 true ->
                     StateEffectsMask {
@@ -2472,19 +2302,37 @@ machine op_effect(
                 }
             }
         },
-        12u64 -> StateEffectsMask {
+        |recipe|::HostedEntryOperation::Failure { condition } ->
+            StateEffectsMask {
                 reads_mask: 0u64,
                 writes_mask: 0u64,
                 used_state: STATE_FLAGS,
                 clobbered_state: 0u16
             },
-        _ -> empty_effects()
+        |recipe|::HostedEntryOperation::X86Initialize { destination, start, length } -> empty_effects(),
+        |recipe|::HostedEntryOperation::FailureLabel -> empty_effects(),
+        |recipe|::HostedEntryOperation::MapLinuxStack { mapping_bytes } -> {
+            let x86: bool8 = arch == ARCH_X86_64;
+            StateEffectsMask {
+                reads_mask: match x86 {
+                    true -> reg_bit(REG_X86_RSP) | reg_bit(REG_X86_RDI) | reg_bit(REG_X86_RSI),
+                    false -> reg_bit(0) | reg_bit(1)
+                },
+                writes_mask: match x86 {
+                    true ->
+                        reg_bit(REG_X86_RSP) | reg_bit(REG_X86_RAX) | reg_bit(REG_X86_RCX) | reg_bit(REG_X86_RDX) | reg_bit(REG_X86_RDI) | reg_bit(REG_X86_RSI) | reg_bit(REG_X86_R8) | reg_bit(REG_X86_R9) | reg_bit(REG_X86_R10) | reg_bit(REG_X86_R11),
+                    false -> 0x33fu64
+                },
+                used_state: STATE_STACK_POINTER,
+                clobbered_state: STATE_STACK_POINTER | STATE_FLAGS
+            }
+        }
     }
 }
 
 machine accumulate_effects_step(
     arch: u64,
-    ops: @[HostedOpRow],
+    ops: @[|recipe|::HostedEntryOperation],
     cursor: u64,
     end: u64,
     acc: StateEffectsMask
@@ -2503,7 +2351,7 @@ machine accumulate_effects_step(
 
 public machine compute_operation_effects(
     arch: u64,
-    ops: @[HostedOpRow],
+    ops: @[|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> StateEffectsMask
     requires op_count <= ops.length {
@@ -2512,49 +2360,56 @@ public machine compute_operation_effects(
 
 machine plan_owned_stack_x64(
     target: u64,
-    ops: @mutable [HostedOpRow],
+    ops: @mutable [|recipe|::HostedEntryOperation],
     op_count: u64
 ) -> EmitStepResult {
-    let r0: EmitStepResult = push_x86_ref(ops, op_count, X86_REF_STORE_RSP, 0u64, SYM_SCRATCH, 0u64, 0i64);
+    let r0: EmitStepResult = push_x86_ref(
+        ops,
+        op_count,
+        |recipe|::X86_REF_STORE_RSP,
+        0u64,
+        |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 },
+        0i64
+    );
     match r0.status == STATUS_OK {
         false -> r0,
         true -> {
-            let r1: EmitStepResult = push_x86_ref(ops, r0.op_count, X86_REF_ADDRESS, REG_X86_RSP, SYM_STACK_TOP, 0u64, 0i64);
+            let r1: EmitStepResult = push_x86_ref(
+                ops,
+                r0.op_count,
+                |recipe|::X86_REF_ADDRESS,
+                REG_X86_RSP,
+                |recipe|::EntrySymbol { kind: |recipe|::SYM_STACK_TOP, index: 0u64 },
+                0i64
+            );
             match r1.status == STATUS_OK {
                 false -> r1,
                 true -> {
                     let r2: EmitStepResult = match target == TARGET_WINDOWS_X64 {
                         false -> r1,
-                        true ->
-                            push_op(
-                                ops,
-                                r1.op_count,
-                                HostedOpRow {
-                                    op_kind: OP_X86_STACK,
-                                    sub_kind: 0u64,
-                                    reg_id: 0u64,
-                                    sym_kind: 0u64,
-                                    sym_index: 0u64,
-                                    addend: 0i64,
-                                    bytes_or_val: 32u32,
-                                    flag: false
-                                }
-                            )
+                        true -> push_op(ops, r1.op_count, |recipe|::HostedEntryOperation::X86Stack { bytes: 32u32, release: false })
                     };
                     match r2.status == STATUS_OK {
                         false -> r2,
                         true -> {
-                            let r3: EmitStepResult = push_call(ops, r2.op_count, SYM_BODY, 0u64);
+                            let r3: EmitStepResult = push_call(ops, r2.op_count, |recipe|::EntrySymbol { kind: |recipe|::SYM_BODY, index: 0u64 });
                             match r3.status == STATUS_OK {
                                 false -> r3,
                                 true -> {
-                                    let r4: EmitStepResult = push_x86_ref(ops, r3.op_count, X86_REF_LOAD_RSP, 0u64, SYM_SCRATCH, 0u64, 0i64);
+                                    let r4: EmitStepResult = push_x86_ref(
+                                        ops,
+                                        r3.op_count,
+                                        |recipe|::X86_REF_LOAD_RSP,
+                                        0u64,
+                                        |recipe|::EntrySymbol { kind: |recipe|::SYM_SCRATCH, index: 0u64 },
+                                        0i64
+                                    );
                                     match r4.status == STATUS_OK {
                                         false -> r4,
                                         true -> {
-                                            let exit_tpl: u64 = match target == TARGET_LINUX_X64 {
-                                                true -> X86_TPL_LINUX_UNIT_EXIT_ZERO,
-                                                false -> X86_TPL_RETURN_ZERO
+                                            let exit_tpl: u8 = match target == TARGET_LINUX_X64 {
+                                                true -> |recipe|::X86_TMPL_LINUX_UNIT_EXIT_ZERO,
+                                                false -> |recipe|::X86_TMPL_RETURN_ZERO
                                             };
                                             push_x86_fixed(ops, r4.op_count, exit_tpl)
                                         }
@@ -2586,7 +2441,7 @@ public machine plan_hosted_entry(
     mode: u64,
     storage: @[ReceiverStorageSpec],
     storage_count: u64,
-    ops_out: @mutable [HostedOpRow]
+    ops_out: @mutable [|recipe|::HostedEntryOperation]
 ) -> HostedEntryPlanResult
     requires storage_count <= storage.length {
     // Reject unknown mode tags before dispatching so callers cannot fall
@@ -2645,7 +2500,7 @@ public machine plan_hosted_entry(
                 1u64 -> {
                     match target == TARGET_LINUX_X64 {
                         true -> {
-                            let r0: EmitStepResult = push_x86_fixed(ops_out, 0u64, X86_TPL_LINUX_ARG_VIEWS);
+                            let r0: EmitStepResult = push_x86_fixed(ops_out, 0u64, |recipe|::X86_TMPL_LINUX_ARGUMENT_VIEWS);
                             match r0.status == STATUS_OK {
                                 false -> r0,
                                 true -> plan_loader(target, ops_out, r0.op_count)
@@ -2654,7 +2509,7 @@ public machine plan_hosted_entry(
                         false -> {
                             match target == TARGET_LINUX_ARM64 {
                                 true -> {
-                                    let r0: EmitStepResult = push_a64_fixed(ops_out, 0u64, A64_TPL_LINUX_ARG_VIEWS);
+                                    let r0: EmitStepResult = push_a64_fixed(ops_out, 0u64, |recipe|::A64_TMPL_LINUX_ARGUMENT_VIEWS);
                                     match r0.status == STATUS_OK {
                                         false -> r0,
                                         true -> plan_loader(target, ops_out, r0.op_count)

@@ -1,0 +1,27 @@
+use {omega}/build/dependency.omg;
+use hosted_entry_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "hosted_entry_tests" };
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../source/subsystems/compiler/psi-to-code/representations/bound-framed-machine/physical-recipes"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning/hosted"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/encoding/entry_encoders"
+        })
+    );
+    _ = builder.tests.group::<|test|::HostedEntryTests::run, |test|::run_test>();
+}
