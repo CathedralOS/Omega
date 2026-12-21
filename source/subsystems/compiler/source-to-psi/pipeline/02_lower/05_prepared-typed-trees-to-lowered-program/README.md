@@ -2,6 +2,8 @@
 
 ## Stage 05 entry and result
 
+[Freezing type facts](lower/freeze_types.omg) copies the active symbol and type rows into the lowered program at the end of lowering. The checker receives the same dense IDs as the instruction stream. Array expressions lose their page handles and remain deferred, so they cannot prove concrete bounds.
+
 Start at `lower_with_entry` in the [batch driver](../../../driver/source_batch/lower_source_batch.omg).
 It pairs each parsed file with its resolved, typed and prepared pages.
 The driver loads each page for the record pass and again for the machine

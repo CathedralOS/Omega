@@ -104,7 +104,7 @@ public machine test_integer_predicates_require_the_installed_target_and_the_writ
         check(call <= workspace.prepared.calls.length && workspace.prepared.calls[call - 1].target in |prepared|::CallTarget::Missing);
         |lower_batch|::lower_prepared_file(source, @workspace.parsed, @workspace.resolved, @workspace.typed, @workspace.prepared, @mutable workspace.lowered);
         check(|ir|::is_ok(@workspace.lowered));
-        |checker|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
+        |checker|::check_lowered_program(@workspace.lowered, @mutable workspace.verdict);
         match fixed {
             true -> check(|checker|::is_admitted(@workspace.verdict)),
             false -> check(workspace.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_PRECONDITION)
@@ -463,7 +463,7 @@ machine identity_case(
     };
     |lower_batch|::lower_prepared_file(source, @workspace.parsed, @workspace.resolved, @workspace.typed, @workspace.prepared, @mutable workspace.lowered);
     check(|ir|::is_ok(@workspace.lowered) && workspace.lowered.comparison_count == count && workspace.lowered.residual_requires[0] == residual);
-    |checker|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
+    |checker|::check_lowered_program(@workspace.lowered, @mutable workspace.verdict);
     transition admit {
         true -> check(|checker|::is_admitted(@workspace.verdict)),
         false -> check(workspace.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_PRECONDITION)

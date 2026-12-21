@@ -1,0 +1,253 @@
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_types.omg as frozen;
+
+public machine freeze(
+    input: @|tside|::TypedSyntaxSideTable,
+    output: @mutable |frozen|::LoweredTypes,
+    symbols: u64
+) -> bool {
+    transition {
+        output.symbol_count > |frozen|::MAX_SYMBOLS || symbols > |frozen|::MAX_SYMBOLS || symbols > |tside|::MAX_TYPED_SYMBOLS || input.pool.count as u64 > |tside|::MAX_TYPES || input.pool.length_count as u64 > |tside|::MAX_TYPES || input.pool.args_count as u64 > |tside|::MAX_TYPE_ARGS || input.boundary_count > |tside|::MAX_TYPES || input.field_application_count > |tside|::MAX_TYPES || input.selection_count > |tside|::MAX_BUILD_SELECTIONS || input.pool.count as u64 > |frozen|::MAX_TYPES || input.pool.length_count as u64 > |frozen|::MAX_TYPES || input.pool.args_count as u64 > |frozen|::MAX_TYPE_ARGS || input.boundary_count > |frozen|::MAX_TYPES || input.field_application_count > |frozen|::MAX_TYPES || input.selection_count > |frozen|::MAX_BUILD_SELECTIONS ->
+            false,
+        _ -> {
+            output.pool.count = input.pool.count;
+            output.pool.length_count = input.pool.length_count;
+            output.pool.args_count = input.pool.args_count;
+            output.boundary_count = input.boundary_count;
+            output.field_application_count = input.field_application_count;
+            output.selection_count = input.selection_count;
+            match symbols < output.symbol_count {
+                true -> clear_tail(output, symbols, output.symbol_count),
+                false -> {}
+            };
+            output.symbol_count = symbols;
+            symbols_into(input, output, 0, symbols);
+            types_into(input, output, 0, input.pool.count as u64);
+            arguments_into(input, output, 0, input.pool.args_count as u64);
+            lengths_into(input, output, 0, input.pool.length_count as u64);
+            fields_into(input, output, 0, input.field_application_count);
+            boundaries_into(input, output, 0, input.boundary_count);
+            selections_into(input, output, 0, input.selection_count);
+            true
+        }
+    }
+}
+
+machine symbols_into(
+    input: @|tside|::TypedSyntaxSideTable,
+    output: @mutable |frozen|::LoweredTypes,
+    index: u64,
+    count: u64
+)
+    requires index <= count
+    requires count <= |frozen|::MAX_SYMBOLS && count <= |tside|::MAX_TYPED_SYMBOLS
+    terminates by count - index {
+    transition index < count {
+        false -> {},
+        true -> {
+            output.data_parameters[index] = |frozen|::DataParameters {
+                arguments: input.data_parameters[index].arguments,
+                lifetimes: input.data_parameters[index].lifetimes
+            };
+            output.waiting[index] = |frozen|::WaitingContract {
+                suspend_modality: input.waiting[index].suspend_modality,
+                block_modality: input.waiting[index].block_modality
+            };
+            output.callable_contracts[index] = |frozen|::CallableContract {
+                may_diverge: input.callable_contracts[index].may_diverge,
+                signature: input.callable_contracts[index].signature,
+                service_reach_is_explicit: input.callable_contracts[index].service_reach_is_explicit,
+                plain_closed: input.callable_contracts[index].plain_closed
+            };
+            output.sym_types[index] = input.sym_types[index];
+            output.binding_domains[index] = input.binding_domains[index];
+            output.byte_field_domains[index] = input.byte_field_domains[index];
+            output.boundary_owner[index] = input.boundary_owner[index];
+            output.boundary_crashes[index] = input.boundary_crashes[index];
+            output.variant_owner[index] = input.variant_owner[index];
+            output.variant_arity[index] = input.variant_arity[index];
+            output.domain_predicates[index] = |frozen|::DomainPredicate { byte_mask: input.domain_predicates[index].byte_mask };
+            symbols_into(input, output, index + 1, count)
+        }
+    }
+}
+
+machine types_into(
+    input: @|tside|::TypedSyntaxSideTable,
+    output: @mutable |frozen|::LoweredTypes,
+    index: u64,
+    count: u64
+)
+    requires index <= count
+    requires count <= |frozen|::MAX_TYPES && count <= |tside|::MAX_TYPES
+    terminates by count - index {
+    transition index < count {
+        false -> {},
+        true -> {
+            output.pool.kind[index] = input.pool.kind[index];
+            output.pool.data_a[index] = input.pool.data_a[index];
+            output.pool.data_b[index] = input.pool.data_b[index];
+            output.pool.data_c[index] = input.pool.data_c[index];
+            let subject: u32 = (index + 1) as u32;
+            output.pool.standalone[index] = geometry(|tside|::primitive_geometry(@input.pool, subject, false));
+            output.pool.fields[index] = geometry(|tside|::primitive_geometry(@input.pool, subject, true));
+            types_into(input, output, index + 1, count)
+        }
+    }
+}
+
+machine arguments_into(
+    input: @|tside|::TypedSyntaxSideTable,
+    output: @mutable |frozen|::LoweredTypes,
+    index: u64,
+    count: u64
+)
+    requires index <= count
+    requires count <= |frozen|::MAX_TYPE_ARGS && count <= |tside|::MAX_TYPE_ARGS
+    terminates by count - index {
+    transition index < count {
+        false -> {},
+        true -> {
+            output.pool.args[index] = input.pool.args[index];
+            arguments_into(input, output, index + 1, count)
+        }
+    }
+}
+
+machine lengths_into(
+    input: @|tside|::TypedSyntaxSideTable,
+    output: @mutable |frozen|::LoweredTypes,
+    index: u64,
+    count: u64
+)
+    requires index <= count
+    requires count <= |frozen|::MAX_TYPES && count <= |tside|::MAX_TYPES
+    terminates by count - index {
+    transition index < count {
+        false -> {},
+        true -> {
+            output.pool.lengths[index] = match input.pool.lengths[index] {
+                |tside|::FixedArrayLength::Literal { value } -> |frozen|::FixedArrayLength::Literal { value: value },
+                |tside|::FixedArrayLength::Expression { .. } -> |frozen|::FixedArrayLength::Deferred,
+                |tside|::FixedArrayLength::ConstParameter { symbol } -> |frozen|::FixedArrayLength::ConstParameter { symbol: symbol },
+                |tside|::FixedArrayLength::Missing -> |frozen|::FixedArrayLength::Missing
+            };
+            lengths_into(input, output, index + 1, count)
+        }
+    }
+}
+
+machine fields_into(
+    input: @|tside|::TypedSyntaxSideTable,
+    output: @mutable |frozen|::LoweredTypes,
+    index: u64,
+    count: u64
+)
+    requires index <= count
+    requires count <= |frozen|::MAX_TYPES && count <= |tside|::MAX_TYPES
+    terminates by count - index {
+    transition index < count {
+        false -> {},
+        true -> {
+            output.field_applications[index] = |frozen|::FieldApplication {
+                receiver: input.field_applications[index].receiver,
+                symbol: input.field_applications[index].symbol,
+                type_id: input.field_applications[index].type_id
+            };
+            fields_into(input, output, index + 1, count)
+        }
+    }
+}
+
+machine boundaries_into(
+    input: @|tside|::TypedSyntaxSideTable,
+    output: @mutable |frozen|::LoweredTypes,
+    index: u64,
+    count: u64
+)
+    requires index <= count
+    requires count <= |frozen|::MAX_TYPES && count <= |tside|::MAX_TYPES
+    terminates by count - index {
+    transition index < count {
+        false -> {},
+        true -> {
+            output.boundary_applications[index] = |frozen|::BoundaryApplication {
+                description_protocol: input.boundary_applications[index].description_protocol,
+                description_declaration: input.boundary_applications[index].description_declaration,
+                member_arguments: input.boundary_applications[index].member_arguments,
+                symbol: input.boundary_applications[index].symbol,
+                receiver: input.boundary_applications[index].receiver,
+                signature: input.boundary_applications[index].signature
+            };
+            boundaries_into(input, output, index + 1, count)
+        }
+    }
+}
+
+machine selections_into(
+    input: @|tside|::TypedSyntaxSideTable,
+    output: @mutable |frozen|::LoweredTypes,
+    index: u64,
+    count: u64
+)
+    requires index <= count
+    requires count <= |frozen|::MAX_BUILD_SELECTIONS && count <= |tside|::MAX_BUILD_SELECTIONS
+    terminates by count - index {
+    transition index < count {
+        false -> {},
+        true -> {
+            let selection: |tside|::BuildSelection = input.selections[index];
+            let receiver: |frozen|::SelectionReceiver = match selection.receiver {
+                |tside|::SelectionReceiver::Helper { symbol } -> |frozen|::SelectionReceiver::Helper { symbol: symbol },
+                |tside|::SelectionReceiver::Tests { shared } -> |frozen|::SelectionReceiver::Tests { shared: shared },
+                |tside|::SelectionReceiver::Description { declaration } -> |frozen|::SelectionReceiver::Description { declaration: declaration }
+            };
+            output.selections[index] = |frozen|::BuildSelection {
+                receiver: receiver,
+                protocol: selection.protocol,
+                prepare: selection.prepare,
+                commit: selection.commit,
+                target: selection.target,
+                test_operands_valid: |tside|::valid_test_group(input, selection),
+                description_operands_valid: |tside|::valid_description(input, selection)
+            };
+            selections_into(input, output, index + 1, count)
+        }
+    }
+}
+
+machine clear_tail(
+    output: @mutable |frozen|::LoweredTypes,
+    index: u64,
+    count: u64
+)
+    requires index <= count
+    requires count <= |frozen|::MAX_SYMBOLS
+    terminates by count - index {
+    transition index < count {
+        false -> {},
+        true -> {
+            output.data_parameters[index] = |frozen|::DataParameters { .. };
+            output.waiting[index] = |frozen|::WaitingContract { .. };
+            output.callable_contracts[index] = |frozen|::CallableContract { .. };
+            output.sym_types[index] = 0;
+            output.binding_domains[index] = 0;
+            output.byte_field_domains[index] = 0;
+            output.boundary_owner[index] = 0;
+            output.boundary_crashes[index] = 0;
+            output.variant_owner[index] = 0;
+            output.variant_arity[index] = 0;
+            output.domain_predicates[index] = |frozen|::DomainPredicate { .. };
+            clear_tail(output, index + 1, count)
+        }
+    }
+}
+
+machine geometry(
+    layout: |tside|::PrimitiveGeometry
+) -> |frozen|::PrimitiveGeometry {
+    match layout {
+        |tside|::PrimitiveGeometry::Unknown -> |frozen|::PrimitiveGeometry::Unknown,
+        |tside|::PrimitiveGeometry::Known { size, align } -> |frozen|::PrimitiveGeometry::Known { size: size, align: align }
+    }
+}

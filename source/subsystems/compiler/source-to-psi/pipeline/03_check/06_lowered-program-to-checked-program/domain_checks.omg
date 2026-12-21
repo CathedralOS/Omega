@@ -1,6 +1,6 @@
 use proofs/bounds/branch_bounds.omg;
 use proofs/bounds/integer_bounds.omg;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {stage06_proof_counterexample}/known_bits.omg as s6_kb;
@@ -38,7 +38,7 @@ machine establishes_domain(
 // mathematical endpoints fit before a user can rely on the same bounds.
 machine check_integer_cast(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     inst: |lpir|::LoweredInst,
     machine_idx: u32,
     block_idx: u32,
@@ -55,14 +55,14 @@ machine check_integer_cast(
         false -> {},
         true -> {
             let slot: u64 = id - 1;
-            let original: u32 = |scalar_facts|::unwrap_integer_carrier(@typed.pool, program.insts[slot].type_id);
-            let target_carrier: u32 = |scalar_facts|::unwrap_integer_carrier(@typed.pool, target_type);
-            let from_width: u32 = |tside|::type_data_b(@typed.pool, original);
-            let to_width: u32 = |tside|::type_data_b(@typed.pool, target_carrier);
-            let signed: bool = |scalar_facts|::int_type_is_signed(typed, original);
-            let target_signed: bool = |scalar_facts|::int_type_is_signed(typed, target_carrier);
+            let original: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, program.insts[slot].type_id);
+            let target_carrier: u32 = |scalar_facts|::unwrap_integer_carrier(@facts.pool, target_type);
+            let from_width: u32 = |lowered_types|::type_data_b(@facts.pool, original);
+            let to_width: u32 = |lowered_types|::type_data_b(@facts.pool, target_carrier);
+            let signed: bool = |scalar_facts|::int_type_is_signed(facts, original);
+            let target_signed: bool = |scalar_facts|::int_type_is_signed(facts, target_carrier);
             transition {
-                |tside|::type_kind(@typed.pool, original) != |tside|::TY_KIND_INT || |tside|::type_kind(@typed.pool, target_carrier) != |tside|::TY_KIND_INT || from_width == 0 || from_width > 64 || to_width == 0 || to_width > 64 -> {},
+                |lowered_types|::type_kind(@facts.pool, original) != |lowered_types|::TY_KIND_INT || |lowered_types|::type_kind(@facts.pool, target_carrier) != |lowered_types|::TY_KIND_INT || from_width == 0 || from_width > 64 || to_width == 0 || to_width > 64 -> {},
                 original == target_carrier || (from_width < to_width && (!signed || target_signed)) -> {
                     let bits: |s6_kb|::KnownBits = |scalar_facts|::get_value_kb(workspace, source, from_width);
                     let operand: |s6_kb|::KnownBits = match bits.width == from_width {
@@ -79,7 +79,7 @@ machine check_integer_cast(
                     |cverdict|::set_value_range(verdict, value, range);
                 },
                 _ -> {
-                    let input: |cverdict|::Interval = |branch_bounds|::operand(program, typed, verdict, source).range;
+                    let input: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, source).range;
                     let target: |cverdict|::Interval = |branch_bounds|::carrier(to_width, target_signed);
                     transition |integer_bounds|::within(input, target.minimum, target.maximum) {
                         true -> {

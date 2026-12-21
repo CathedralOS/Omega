@@ -482,13 +482,6 @@ public machine test_wired_laws_entrypoints()
 public machine test_internal_helper_law_exclusion_and_public_law_citation()
     satisfies LawsTests::run
     crashes? Trap {
-    // Mirrors `#24590` `structural_laws.rs`.
-    assert_true(|entrypoints|::is_internal_helper_law_name("mod fuel bound"));
-    assert_true(|entrypoints|::is_internal_helper_law_name("mod#premise_0"));
-    assert_true(|entrypoints|::is_internal_helper_law_name("mod#descent_1"));
-    assert_true(!|entrypoints|::is_internal_helper_law_name("mod_step"));
-    assert_true(!|entrypoints|::is_internal_helper_law_name("gcd_step"));
-
     // Public same-carrier law may be lowered on demand; private unlowered law stays refused.
     assert_true(|entrypoints|::direct_law_citation_target_allowed(false, true, true, true, false));
     assert_true(!|entrypoints|::direct_law_citation_target_allowed(false, true, true, false, false));
@@ -496,14 +489,14 @@ public machine test_internal_helper_law_exclusion_and_public_law_citation()
     assert_true(!|entrypoints|::direct_law_citation_target_allowed(false, true, false, true, true));
     assert_true(!|entrypoints|::direct_law_citation_target_allowed(false, false, true, true, true));
 
-    // Direct call requires exact formal/operand arity and non-helper law name.
-    assert_true(|entrypoints|::law_entry_citable_in_direct_call(true, 2u64, 2u64, "mod_step"));
-    assert_true(!|entrypoints|::law_entry_citable_in_direct_call(true, 3u64, 2u64, "mod_step"));
-    assert_true(!|entrypoints|::law_entry_citable_in_direct_call(true, 2u64, 2u64, "mod#descent_0"));
-    assert_true(!|entrypoints|::law_entry_citable_in_direct_call(true, 3u64, 3u64, "mod fuel bound"));
+    // Direct call requires exact formal/operand arity and non-helper law.
+    assert_true(|entrypoints|::law_entry_citable_in_direct_call(true, 2u64, 2u64, false));
+    assert_true(!|entrypoints|::law_entry_citable_in_direct_call(true, 3u64, 2u64, false));
+    assert_true(!|entrypoints|::law_entry_citable_in_direct_call(true, 2u64, 2u64, true));
+    assert_true(!|entrypoints|::law_entry_citable_in_direct_call(true, 3u64, 3u64, true));
 
     // Existing law statement lookup excludes internal helper laws even on clause 0.
-    assert_true(|entrypoints|::law_entry_matches_existing_statement(true, 0u64, "mod_step"));
-    assert_true(!|entrypoints|::law_entry_matches_existing_statement(true, 1u64, "mod_step"));
-    assert_true(!|entrypoints|::law_entry_matches_existing_statement(true, 0u64, "mod#premise_0"));
+    assert_true(|entrypoints|::law_entry_matches_existing_statement(true, 0u64, false));
+    assert_true(!|entrypoints|::law_entry_matches_existing_statement(true, 1u64, false));
+    assert_true(!|entrypoints|::law_entry_matches_existing_statement(true, 0u64, true));
 }

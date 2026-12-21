@@ -653,7 +653,7 @@ public machine test_publication_uses_declaring_file_across_alias_changes()
         check(program.insts[1].op == |ir|::OP_CALL && program.insts[1].arg_a == program.machines[2].spec_id);
 
         mutable verdict: |checked|::CheckedProgramVerdict;
-        |stage06|::check_lowered_program(@program, @typed, @mutable verdict);
+        |stage06|::check_lowered_program(@program, @mutable verdict);
         check(|stage06|::is_admitted(@verdict));
         let custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
         mutable publication: |stage07|::CanonicalPsiPublishWorkspace;

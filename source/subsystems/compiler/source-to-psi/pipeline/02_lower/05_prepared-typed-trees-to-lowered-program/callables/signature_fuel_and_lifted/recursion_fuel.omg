@@ -75,6 +75,7 @@ public data FuelPlanInput [copy] {
 }
 
 public data FuelPlanResult [copy] {
+    bound_is_internal_helper: bool;
     status: u64;
     over_fuel_arity: u64;
     bound_total_formals: u64;
@@ -196,6 +197,7 @@ public machine plan_by_fuel_with_cases(
             FuelPlanResult {
                 status: fuel_err_bad_measure(),
                 over_fuel_arity: 0u64,
+                bound_is_internal_helper: true,
                 bound_total_formals: 0u64,
                 equation_formal_index: 0u64,
                 zero_case: 0u64,
@@ -209,6 +211,7 @@ public machine plan_by_fuel_with_cases(
                     FuelPlanResult {
                         status: check.status,
                         over_fuel_arity: 0u64,
+                        bound_is_internal_helper: true,
                         bound_total_formals: 0u64,
                         equation_formal_index: 0u64,
                         zero_case: 0u64,
@@ -221,6 +224,7 @@ public machine plan_by_fuel_with_cases(
                             FuelPlanResult {
                                 status: fuel_err_no_natural_order(),
                                 over_fuel_arity: 0u64,
+                                bound_is_internal_helper: true,
                                 bound_total_formals: 0u64,
                                 equation_formal_index: 0u64,
                                 zero_case: 0u64,
@@ -233,6 +237,7 @@ public machine plan_by_fuel_with_cases(
                                     FuelPlanResult {
                                         status: fuel_err_no_inhabitant(),
                                         over_fuel_arity: 0u64,
+                                        bound_is_internal_helper: true,
                                         bound_total_formals: 0u64,
                                         equation_formal_index: 0u64,
                                         zero_case: 0u64,
@@ -244,6 +249,7 @@ public machine plan_by_fuel_with_cases(
                                     FuelPlanResult {
                                         status: fuel_ok(),
                                         over_fuel_arity: all + 1u64,
+                                        bound_is_internal_helper: true,
                                         bound_total_formals: all + 1u64,
                                         equation_formal_index: callable_count + measure_slot,
                                         zero_case: check.zero_case,

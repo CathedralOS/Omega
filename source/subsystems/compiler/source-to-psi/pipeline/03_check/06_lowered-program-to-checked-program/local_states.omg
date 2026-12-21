@@ -1,7 +1,7 @@
 use proofs/bounds/branch_bounds.omg;
 use proofs/bounds/integer_bounds.omg;
 use field_restoration.omg;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {stage06_storage_reaching}/lattice_and_solver.omg as s6_reach;
@@ -12,7 +12,7 @@ use block_arguments.omg;
 
 machine init_local_states(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     local_start: u64,
     offset: u64,
     count: u64,
@@ -25,7 +25,7 @@ machine init_local_states(
     transition offset < count {
         true -> {
             let slot: u64 = local_start + offset;
-            let width: u32 = |scalar_facts|::int_type_bit_width(typed, program.locals[slot].type_id);
+            let width: u32 = |scalar_facts|::int_type_bit_width(facts, program.locals[slot].type_id);
             let effective_width: u32 = match width == 0u32 {
                 true -> 64u32,
                 false -> width
@@ -36,23 +36,23 @@ machine init_local_states(
                 |lpir|::EntryRange::Unrestricted -> {},
                 |lpir|::EntryRange::Bounded { minimum, maximum } -> {
                     let ty: u32 = program.locals[slot].type_id;
-                    let carrier: |cverdict|::Interval = |branch_bounds|::carrier(width, |scalar_facts|::int_type_is_signed(typed, ty));
+                    let carrier: |cverdict|::Interval = |branch_bounds|::carrier(width, |scalar_facts|::int_type_is_signed(facts, ty));
                     let range: |cverdict|::Interval = |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum };
-                    let inner_kind: u8 = |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, ty));
-                    let is_collection: bool = inner_kind == |tside|::TY_KIND_SLICE || inner_kind == |tside|::TY_KIND_ARRAY;
-                    let is_bool: bool = |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_BOOL;
+                    let inner_kind: u8 = |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, ty));
+                    let is_collection: bool = inner_kind == |lowered_types|::TY_KIND_SLICE || inner_kind == |lowered_types|::TY_KIND_ARRAY;
+                    let is_bool: bool = |lowered_types|::type_kind(@facts.pool, ty) == |lowered_types|::TY_KIND_BOOL;
                     let float_carrier: |cverdict|::Interval = |scalar_facts|::float_carrier_interval(ty);
-                    let ref_access: u32 = |tside|::type_data_b(@typed.pool, ty);
-                    let ref_inner: u32 = |tside|::reference_carrier(@typed.pool, ty);
-                    let ref_width: u32 = |scalar_facts|::int_type_bit_width(typed, ref_inner);
-                    let ref_int_carrier: |cverdict|::Interval = |branch_bounds|::carrier(ref_width, |scalar_facts|::int_type_is_signed(typed, ref_inner));
-                    let is_scalar_ref_ok: bool = |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_REFERENCE && (ref_access == |tside|::REF_ACCESS_SHARED
-                        || ref_access == |tside|::REF_ACCESS_MUTABLE) && ((|tside|::type_kind(@typed.pool, ref_inner) == |tside|::TY_KIND_INT
-                        && ref_int_carrier.known && |integer_bounds|::within(range, ref_int_carrier.minimum, ref_int_carrier.maximum)) || (|tside|::type_kind(
-                        @typed.pool,
+                    let ref_access: u32 = |lowered_types|::type_data_b(@facts.pool, ty);
+                    let ref_inner: u32 = |lowered_types|::reference_carrier(@facts.pool, ty);
+                    let ref_width: u32 = |scalar_facts|::int_type_bit_width(facts, ref_inner);
+                    let ref_int_carrier: |cverdict|::Interval = |branch_bounds|::carrier(ref_width, |scalar_facts|::int_type_is_signed(facts, ref_inner));
+                    let is_scalar_ref_ok: bool = |lowered_types|::type_kind(@facts.pool, ty) == |lowered_types|::TY_KIND_REFERENCE && (ref_access == |lowered_types|::REF_ACCESS_SHARED
+                        || ref_access == |lowered_types|::REF_ACCESS_MUTABLE) && ((|lowered_types|::type_kind(@facts.pool, ref_inner) == |lowered_types|::TY_KIND_INT
+                        && ref_int_carrier.known && |integer_bounds|::within(range, ref_int_carrier.minimum, ref_int_carrier.maximum)) || (|lowered_types|::type_kind(
+                        @facts.pool,
                         ref_inner
-                    ) == |tside|::TY_KIND_BOOL && |integer_bounds|::within(range, 0i128, 1i128)));
-                    let valid_entry_range: bool = program.locals[slot].is_param && ((|tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_INT
+                    ) == |lowered_types|::TY_KIND_BOOL && |integer_bounds|::within(range, 0i128, 1i128)));
+                    let valid_entry_range: bool = program.locals[slot].is_param && ((|lowered_types|::type_kind(@facts.pool, ty) == |lowered_types|::TY_KIND_INT
                         && carrier.known && |integer_bounds|::within(range, carrier.minimum, carrier.maximum)) || (is_bool && |integer_bounds|::within(
                         range,
                         0i128,
@@ -69,17 +69,17 @@ machine init_local_states(
             };
             let param_sym: u32 = program.locals[slot].sym_id;
             let param_slot: u64 = (param_sym as u64) -| 1u64;
-            match |cverdict|::is_ok(verdict) && program.locals[slot].is_param && param_sym > 0u32 && param_slot < typed.binding_domains.length {
+            match |cverdict|::is_ok(verdict) && program.locals[slot].is_param && param_sym > 0u32 && param_slot < facts.binding_domains.length {
                 true -> {
-                    let dom_sym: u32 = typed.binding_domains[param_slot];
+                    let dom_sym: u32 = facts.binding_domains[param_slot];
                     match dom_sym > 0u32 {
                         true -> {
                             let dom: |lpir|::DomainBounds = |lpir|::domain_bounds(program, dom_sym as u64);
                             let ty: u32 = program.locals[slot].type_id;
-                            let is_bool_dom: bool = ty == |tside|::TYPE_BOOL;
+                            let is_bool_dom: bool = ty == |lowered_types|::TYPE_BOOL;
                             let carrier: |cverdict|::Interval = match is_bool_dom {
                                 true -> |cverdict|::Interval { known: true, minimum: 0i128, maximum: 1i128 },
-                                false -> |branch_bounds|::carrier(width, |scalar_facts|::int_type_is_signed(typed, ty))
+                                false -> |branch_bounds|::carrier(width, |scalar_facts|::int_type_is_signed(facts, ty))
                             };
                             match dom.carrier == ty && carrier.known {
                                 true ->
@@ -126,7 +126,7 @@ machine init_local_states(
                 false -> {}
             };
             let multiple: u64 = program.locals[slot].entry_multiple;
-            match multiple != 0 && (!program.locals[slot].is_param || !|field_restoration|::unsigned_carrier(@typed.pool, program.locals[slot].type_id)
+            match multiple != 0 && (!program.locals[slot].is_param || !|field_restoration|::unsigned_carrier(@facts.pool, program.locals[slot].type_id)
                     || multiple < 2 || (multiple & (multiple -| 1)) != 0 || multiple > |s6_kb|::all_bits_u64(width)) {
                 true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, 0, 0, program.locals[slot].sym_id),
                 false -> {}
@@ -134,7 +134,7 @@ machine init_local_states(
             states.kb_mask[slot] = multiple -| 1;
             states.kb_value[slot] = 0u64;
             states.kb_width[slot] = effective_width;
-            init_local_states(program, typed, local_start, offset + 1u64, count, states, machine_idx, verdict)
+            init_local_states(program, facts, local_start, offset + 1u64, count, states, machine_idx, verdict)
         },
         false -> {}
     }
@@ -142,7 +142,7 @@ machine init_local_states(
 
 machine tighten_param_ranges_from_comparisons(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     machine_idx: u32,
     states: @mutable |check_workspace|::LocalStateTable
 ) {
@@ -151,20 +151,20 @@ machine tighten_param_ranges_from_comparisons(
         false -> {
             let owner: u64 = (machine_idx - 1u32) as u64;
             transition |lpir|::comparison_index_ready(program) {
-                true -> walk_chain(program, typed, states, |lpir|::first_comparison_for_owner(program, owner), |lpir|::MAX_PARAMETER_COMPARISONS),
-                false -> walk_linear(program, typed, owner, states, program.comparison_count)
+                true -> walk_chain(program, facts, states, |lpir|::first_comparison_for_owner(program, owner), |lpir|::MAX_PARAMETER_COMPARISONS),
+                false -> walk_linear(program, facts, owner, states, program.comparison_count)
             }
         }
     }
 
     machine apply_pair(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         pair: |lpir|::ParameterComparison,
         states: @mutable |check_workspace|::LocalStateTable
     ) {
-        let width: u32 = |scalar_facts|::int_type_bit_width(typed, pair.carrier);
-        let signed: bool = |scalar_facts|::int_type_is_signed(typed, pair.carrier);
+        let width: u32 = |scalar_facts|::int_type_bit_width(facts, pair.carrier);
+        let signed: bool = |scalar_facts|::int_type_is_signed(facts, pair.carrier);
         let carrier: |cverdict|::Interval = |branch_bounds|::carrier(width, signed);
         let left_slot: u64 = pair.left as u64;
         let right_slot: u64 = pair.right as u64;
@@ -248,7 +248,7 @@ machine tighten_param_ranges_from_comparisons(
 
     machine walk_chain(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         states: @mutable |check_workspace|::LocalStateTable,
         slot_one_based: u64,
         fuel: u64
@@ -257,15 +257,15 @@ machine tighten_param_ranges_from_comparisons(
         transition slot_one_based == 0u64 || fuel == 0u64 || slot_one_based > program.comparisons.length {
             true -> {},
             false -> {
-                apply_pair(program, typed, program.comparisons[slot_one_based - 1u64], states);
-                walk_chain(program, typed, states, |lpir|::next_comparison_for_owner(program, slot_one_based), fuel - 1u64)
+                apply_pair(program, facts, program.comparisons[slot_one_based - 1u64], states);
+                walk_chain(program, facts, states, |lpir|::next_comparison_for_owner(program, slot_one_based), fuel - 1u64)
             }
         }
     }
 
     machine walk_linear(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         owner: u64,
         states: @mutable |check_workspace|::LocalStateTable,
         remaining: u64
@@ -277,10 +277,10 @@ machine tighten_param_ranges_from_comparisons(
             false -> {
                 let pair: |lpir|::ParameterComparison = program.comparisons[remaining - 1u64];
                 match pair.owner == owner {
-                    true -> apply_pair(program, typed, pair, states),
+                    true -> apply_pair(program, facts, pair, states),
                     false -> {}
                 };
-                walk_linear(program, typed, owner, states, remaining - 1u64)
+                walk_linear(program, facts, owner, states, remaining - 1u64)
             }
         }
     }

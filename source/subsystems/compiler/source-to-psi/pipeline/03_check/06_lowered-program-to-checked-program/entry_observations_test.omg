@@ -1,7 +1,8 @@
+use fixture_types.omg;
 use field_bounds.omg;
 use check_workspace.omg;
 use check_lowered.omg as checker;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checks;
 
@@ -36,12 +37,11 @@ machine exercise(
     writes: bool
 )
     crashes? Trap {
-    mutable typed: |types|::TypedSyntaxSideTable;
-    |types|::init_typed_side_table(@mutable typed);
-    let word: u32 = |types|::TYPE_U64;
-    let array: u32 = |types|::intern_array(@mutable typed.pool, word, |types|::FixedArrayLength::Literal { value: 2 });
-    let reference: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, word, |types|::REF_ACCESS_MUTABLE, 0);
     mutable program: |ir|::LoweredProgram;
+    |fixture_types|::seed(@mutable program.types);
+    let word: u32 = |types|::TYPE_U64;
+    let array: u32 = |fixture_types|::intern_array(@mutable program.types.pool, word, |types|::FixedArrayLength::Literal { value: 2 });
+    let reference: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, word, |types|::REF_ACCESS_MUTABLE, 0);
     |ir|::init_lowered_program(@mutable program);
     let parameter: u32 = |ir|::append_local(@mutable program, 4, reference, true, true);
     let observer: u32 = |ir|::append_block(@mutable program);
@@ -119,22 +119,22 @@ machine exercise(
     };
     program.machine_count = 3;
     mutable verdict: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    |checker|::check_lowered_program(@program, @mutable verdict);
     match writes {
         true -> expect(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION && verdict.refusal.inst_index == final_call),
         false -> {
             expect(|checker|::is_admitted(@verdict));
             expect(call == 11 && store == 6 && index == 7);
             program.insts[6].imm_u64 = 1;
-            |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+            |checker|::check_lowered_program(@program, @mutable verdict);
             expect(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
             program.insts[6].imm_u64 = 0;
             program.insts[10].arg_a = 99;
-            |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+            |checker|::check_lowered_program(@program, @mutable verdict);
             expect(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INVALID_CALL_TARGET);
             program.insts[10].arg_a = 1;
             program.insts[5] = |ir|::LoweredInst { op: |ir|::OP_CONST_UINT, type_id: word, .. };
-            |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+            |checker|::check_lowered_program(@program, @mutable verdict);
             expect(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
         }
     };
@@ -143,11 +143,10 @@ machine exercise(
 public machine test_branch_lower_bound_preserves_unchanged_parameter_upper_bound()
     satisfies EntryObservationTests::run
     crashes? Trap {
-    mutable typed: |types|::TypedSyntaxSideTable;
-    |types|::init_typed_side_table(@mutable typed);
-    let record_type: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, 10, 0, 0);
-    let reference: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, record_type, |types|::REF_ACCESS_MUTABLE, 0);
     mutable program: |ir|::LoweredProgram;
+    |fixture_types|::seed(@mutable program.types);
+    let record_type: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 10, 0, 0);
+    let reference: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, record_type, |types|::REF_ACCESS_MUTABLE, 0);
     |ir|::init_lowered_program(@mutable program);
     let parameter: u32 = |ir|::append_local(@mutable program, 2, reference, true, true);
     let entry: u32 = |ir|::append_block(@mutable program);
@@ -180,10 +179,10 @@ public machine test_branch_lower_bound_preserves_unchanged_parameter_upper_bound
     workspace.branches[0].left.range = |checks|::Interval { known: true, minimum: -2147483648, maximum: 2147483647 };
     workspace.branches[0].right.range = |checks|::Interval { known: true, minimum: 0, maximum: 0 };
     mutable verdict: |checks|::CheckedProgramVerdict;
-    expect(|field_bounds|::param_field_bound_holds(@program, @typed, selected, 1, call, @workspace, @verdict, argument, required));
+    expect(|field_bounds|::param_field_bound_holds(@program, @program.types, selected, 1, call, @workspace, @verdict, argument, required));
     program.param_field_bounds[0].endpoint = 26;
-    expect(!|field_bounds|::param_field_bound_holds(@program, @typed, selected, 1, call, @workspace, @verdict, argument, required));
+    expect(!|field_bounds|::param_field_bound_holds(@program, @program.types, selected, 1, call, @workspace, @verdict, argument, required));
     program.param_field_bounds[0].endpoint = 25;
     workspace.history.latest = |ir|::append_inst(@mutable program, selected, |ir|::OP_FIELD_WRITE, |types|::TYPE_I32, receiver, zero, 0);
-    expect(!|field_bounds|::param_field_bound_holds(@program, @typed, selected, 1, call, @workspace, @verdict, argument, required));
+    expect(!|field_bounds|::param_field_bound_holds(@program, @program.types, selected, 1, call, @workspace, @verdict, argument, required));
 }

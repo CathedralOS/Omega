@@ -741,7 +741,13 @@ public machine lower_policy(
     |typing|::load_binding(entry, resolved);
     |typing|::load_page(provider, typed);
     |prepare|::load_page(@facts[0], @mutable body.facts);
-    result in ModuleResult::Complete
+    transition result in ModuleResult::Complete {
+        false -> false,
+        true -> {
+            |stage05|::finish_lowered_program(resolved, typed, @mutable body.program);
+            |lpir|::is_ok(@body.program)
+        }
+    }
 }
 
 // Specialization IDs refer to the shared prepared table. Machine IDs
@@ -1310,7 +1316,7 @@ public machine publish_imported_batch(
     );
     transition lowered {
         ImportedBatchResult::Complete { import_count } -> {
-            |stage06|::check_lowered_program(program, typed, checked);
+            |stage06|::check_lowered_program(program, checked);
             transition |stage06|::is_admitted(checked) {
                 false -> PublishedBatchResult::CheckFailed,
                 true -> {

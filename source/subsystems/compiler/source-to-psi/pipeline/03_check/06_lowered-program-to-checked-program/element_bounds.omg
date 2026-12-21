@@ -1,5 +1,5 @@
 use proofs/bounds/value_origins.omg;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use scalar_facts.omg;
@@ -183,7 +183,7 @@ machine establishes_domain_element_bounds(
 // when the indexed array carries a complete domain qualification.
 machine apply_domain_element_bounds(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     block_idx: u32,
     inst_id: u32,
     arr_val: u32,
@@ -205,7 +205,7 @@ machine apply_domain_element_bounds(
                 false -> seed,
                 true -> {
                     let elem_idx: u64 = min_val as u64;
-                    let dom_sym: u32 = domain_of_array_val(program, typed, block_idx, inst_id, arr_val, 8u64);
+                    let dom_sym: u32 = domain_of_array_val(program, facts, block_idx, inst_id, arr_val, 8u64);
                     let bounds: |lpir|::DomainBounds = |lpir|::domain_bounds(program, dom_sym as u64);
                     transition bounds.complete {
                         false -> seed,
@@ -218,7 +218,7 @@ machine apply_domain_element_bounds(
 
     machine domain_of_array_val(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         block_idx: u32,
         before_inst: u32,
         val_id: u32,
@@ -232,12 +232,12 @@ machine apply_domain_element_bounds(
                 let row: |lpir|::LoweredInst = program.insts[slot];
                 match {
                     row.op == |lpir|::OP_CAST && row.arg_b != 0u32 -> row.arg_b,
-                    row.op == |lpir|::OP_CAST || row.op == |lpir|::OP_BORROW -> domain_of_array_val(program, typed, block_idx, val_id, row.arg_a, fuel - 1u64),
+                    row.op == |lpir|::OP_CAST || row.op == |lpir|::OP_BORROW -> domain_of_array_val(program, facts, block_idx, val_id, row.arg_a, fuel - 1u64),
                     row.op == |lpir|::OP_LOAD_LOCAL && row.arg_a > 0u32 && ((row.arg_a - 1u32) as u64) < program.locals.length -> {
                         let sym: u32 = program.locals[(row.arg_a - 1u32) as u64].sym_id;
                         let sym_slot: u64 = (sym as u64) -| 1u64;
-                        let bound_dom: u32 = match sym > 0u32 && sym_slot < typed.binding_domains.length {
-                            true -> typed.binding_domains[sym_slot],
+                        let bound_dom: u32 = match sym > 0u32 && sym_slot < facts.binding_domains.length {
+                            true -> facts.binding_domains[sym_slot],
                             false -> 0u32
                         };
                         match bound_dom != 0u32 {
@@ -245,7 +245,7 @@ machine apply_domain_element_bounds(
                             false -> {
                                 let stored: u32 = |value_origins|::reaching_local_store_value(program, block_idx, before_inst, row.arg_a);
                                 match stored != |lpir|::VALUE_NONE && stored < val_id {
-                                    true -> domain_of_array_val(program, typed, block_idx, val_id, stored, fuel - 1u64),
+                                    true -> domain_of_array_val(program, facts, block_idx, val_id, stored, fuel - 1u64),
                                     false -> 0u32
                                 }
                             }

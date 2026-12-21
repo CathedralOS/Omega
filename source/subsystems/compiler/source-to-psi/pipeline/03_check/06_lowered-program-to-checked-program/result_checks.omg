@@ -2,7 +2,7 @@ use proofs/bounds/branch_bounds.omg;
 use result_lifetimes.omg;
 use proofs/bounds/integer_bounds.omg;
 use proofs/bounds/value_origins.omg;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use check_workspace.omg;
@@ -370,7 +370,7 @@ machine stable_or_param_local(
 
 machine proves_result_lower_bound(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     states: @|check_workspace|::LocalStateTable,
     owner_slot: u64,
     value_id: u32,
@@ -403,10 +403,8 @@ machine proves_result_lower_bound(
                                 false -> false,
                                 true -> {
                                     let row: |lpir|::LoweredInst = program.insts[(unwrapped - 1u32) as u64];
-                                    let unsigned_ty: bool = |tside|::type_kind(@typed.pool, row.type_id) == |tside|::TY_KIND_INT && |tside|::type_data_a(
-                                        @typed.pool,
-                                        row.type_id
-                                    ) == 0u32;
+                                    let unsigned_ty: bool = |lowered_types|::type_kind(@facts.pool, row.type_id) == |lowered_types|::TY_KIND_INT
+                                        && |lowered_types|::type_data_a(@facts.pool, row.type_id) == 0u32;
                                     row.op == |lpir|::OP_ADD && unsigned_ty && (stable_or_param_local(program, row.arg_a) == param_local || stable_or_param_local(
                                         program,
                                         row.arg_b
@@ -458,7 +456,7 @@ machine proves_result_lower_bound(
 
 machine proves_result(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     states: @|check_workspace|::LocalStateTable,
     machine_id: u32,
     value_id: u32,
@@ -480,9 +478,9 @@ machine proves_result(
                             // intervals. Only integer operands can supply a
                             // fallback from the carrier width.
                             let val_ty: u32 = program.insts[value - 1].type_id;
-                            let range: |cverdict|::Interval = match val_ty == |tside|::TYPE_BOOL || |scalar_facts|::is_float_type(val_ty) {
+                            let range: |cverdict|::Interval = match val_ty == |lowered_types|::TYPE_BOOL || |scalar_facts|::is_float_type(val_ty) {
                                 true -> verdict.ranges[value - 1],
-                                false -> |branch_bounds|::operand(program, typed, verdict, value_id).range
+                                false -> |branch_bounds|::operand(program, facts, verdict, value_id).range
                             };
                             |integer_bounds|::within(range, minimum, maximum)
                         }
@@ -513,7 +511,7 @@ machine proves_result(
                     }
                 }
             };
-            range_ok && upper_param_ok && proves_result_lower_bound(program, typed, states, owner - 1u64, value_id, verdict)
+            range_ok && upper_param_ok && proves_result_lower_bound(program, facts, states, owner - 1u64, value_id, verdict)
         }
     }
 }
@@ -523,7 +521,7 @@ machine proves_result(
 // the machine's `requires` `program.comparisons`.
 machine proves_ensures_comparisons(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     machine_idx: u32
 ) -> bool {
     let owner: u64 = (machine_idx as u64) -| 1u64;
@@ -533,12 +531,12 @@ machine proves_ensures_comparisons(
     };
     transition machine_idx == 0u32 || owner >= program.machines.length || owner >= (program.machine_count as u64) {
         true -> false,
-        false -> check_all(program, typed, owner, 0u64, limit)
+        false -> check_all(program, facts, owner, 0u64, limit)
     }
 
     machine check_all(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         owner: u64,
         index: u64,
         limit: u64
@@ -550,10 +548,10 @@ machine proves_ensures_comparisons(
             false -> {
                 let goal: |lpir|::ParameterComparison = program.ensures_comparisons[index];
                 match goal.owner == owner {
-                    false -> check_all(program, typed, owner, index + 1u64, limit),
+                    false -> check_all(program, facts, owner, index + 1u64, limit),
                     true ->
-                        match proves_one_comparison(program, typed, owner, goal) {
-                            true -> check_all(program, typed, owner, index + 1u64, limit),
+                        match proves_one_comparison(program, facts, owner, goal) {
+                            true -> check_all(program, facts, owner, index + 1u64, limit),
                             false -> false
                         }
                 }
@@ -563,7 +561,7 @@ machine proves_ensures_comparisons(
 
     machine proves_one_comparison(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         owner: u64,
         goal: |lpir|::ParameterComparison
     ) -> bool

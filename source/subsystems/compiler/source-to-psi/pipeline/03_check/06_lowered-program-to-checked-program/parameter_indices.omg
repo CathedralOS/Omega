@@ -1,6 +1,6 @@
 use proofs/bounds/projection_bounds.omg;
 use proofs/bounds/value_origins.omg;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use check_workspace.omg;
@@ -52,7 +52,7 @@ machine param_index_bound_holds(
                 false -> false,
                 true -> {
                     let array: |lpir|::LoweredInst = program.insts[arr_slot];
-                    let source: u32 = match array.op == |lpir|::OP_BORROW && array.arg_b == |tside|::REF_ACCESS_SHARED {
+                    let source: u32 = match array.op == |lpir|::OP_BORROW && array.arg_b == |lowered_types|::REF_ACCESS_SHARED {
                         true -> array.arg_a,
                         false -> arr_val
                     };

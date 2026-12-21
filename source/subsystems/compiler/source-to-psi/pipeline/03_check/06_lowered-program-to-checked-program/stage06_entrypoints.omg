@@ -44,7 +44,7 @@ use {stage06_storage_reaching}/reaching.omg as s6_reach_entry;
 use {stage06_verdict}/verdict.omg as s6_verdict;
 use {stage06_verdict_checks}/verdict_checks.omg as s6_vc_entry;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_types.omg;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use bitmask_set.omg as s6_bitmask;
 use call_progress.omg as s6_call_progress;
@@ -373,11 +373,11 @@ public machine stage06_bitmask_is_empty(
 
 public machine stage06_call_progress_permits_requirement(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     caller: u32,
     application: u32
 ) -> bool {
-    |s6_call_progress|::permits_requirement(program, typed, caller, application)
+    |s6_call_progress|::permits_requirement(program, facts, caller, application)
 }
 
 public machine stage06_call_progress_tarjan_scc_csr(
@@ -455,16 +455,16 @@ public machine stage06_deadlock_check_csr(
 
 public machine stage06_entry_guards_payload_equal(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     verdict: @|cverdict|::CheckedProgramVerdict,
     first: u32,
     second: u32
 ) -> bool {
-    |s6_entry_guards|::payload_equal(program, typed, verdict, first, second)
+    |s6_entry_guards|::payload_equal(program, facts, verdict, first, second)
 }
 
 public machine stage06_field_restoration_unsigned_carrier(
-    pool: @|tside|::TypePool,
+    pool: @|lowered_types|::TypePool,
     carrier: u32
 ) -> bool {
     |s6_field_rest|::unsigned_carrier(pool, carrier)
@@ -481,14 +481,14 @@ public machine stage06_result_fields_embedded_argument(
 
 public machine stage06_waiting_guarantees_seed(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     slot: u64,
     count: u64,
     waits: @mutable |s6_waiting|::Waiting,
     needed: bool
 ) -> bool
     requires slot <= count && count <= |lpir|::MAX_LOWERED_MACHINES {
-    |s6_waiting|::seed(program, typed, slot, count, waits, needed)
+    |s6_waiting|::seed(program, facts, slot, count, waits, needed)
 }
 
 // ---------------------------------------------------------------------------

@@ -229,15 +229,15 @@ public machine test_case_membership_checks_the_tag_without_constructing_payload(
     let second: |lpir|::LoweredInst = workspace.lowered.insts[5];
     require_ok(first.op == |lpir|::OP_CASE_TEST && second.op == |lpir|::OP_CASE_TEST && first.imm_u64 != second.imm_u64);
     workspace.lowered.insts[2].imm_u64 = second.imm_u64;
-    |stage06_check|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
+    |stage06_check|::check_lowered_program(@workspace.lowered, @mutable workspace.verdict);
     require_ok(!workspace.verdict.admitted);
     workspace.lowered.insts[2] = first;
     workspace.lowered.insts[2].arg_a = 0;
-    |stage06_check|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
+    |stage06_check|::check_lowered_program(@workspace.lowered, @mutable workspace.verdict);
     require_ok(!workspace.verdict.admitted);
     workspace.lowered.insts[2] = first;
     workspace.lowered.insts[2].type_id = |envelope|::STAGE03_TYPE_U64;
-    |stage06_check|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
+    |stage06_check|::check_lowered_program(@workspace.lowered, @mutable workspace.verdict);
     require_ok(!workspace.verdict.admitted);
 }
 
@@ -1661,7 +1661,7 @@ public machine test_alignment_observes_the_selected_location()
     require_ok(|envelope|::publish_checked_application("main", 1, @workspace, @mutable publication, @mutable bytes[..]).ok);
     require_ok(publication.publication.input.structural_param_count == 1);
     workspace.lowered.insts[2].arg_a = 0;
-    |stage06_check|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
+    |stage06_check|::check_lowered_program(@workspace.lowered, @mutable workspace.verdict);
     require_ok(!workspace.verdict.admitted);
 
     let dereferenced: @[u8] = "machine alignment(word: @u16) -> u64 { align_of($word) } machine main() crashes? Trap { let word: u16 = 17u16; transition alignment(@word) >= 2u64 { true -> {}, false -> { crash Trap; } } }";
@@ -2543,11 +2543,11 @@ public machine test_check_case_tag_and_payload_order()
 
     // The same owner does not make another case's payload valid.
     workspace.lowered.insts[2].imm_u64 = empty.imm_u64;
-    |stage06_check|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
+    |stage06_check|::check_lowered_program(@workspace.lowered, @mutable workspace.verdict);
     require_ok(!workspace.verdict.admitted);
     workspace.lowered.insts[2].imm_u64 = pair.imm_u64;
     workspace.lowered.args[0] = 1;
-    |stage06_check|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
+    |stage06_check|::check_lowered_program(@workspace.lowered, @mutable workspace.verdict);
     require_ok(!workspace.verdict.admitted);
 }
 

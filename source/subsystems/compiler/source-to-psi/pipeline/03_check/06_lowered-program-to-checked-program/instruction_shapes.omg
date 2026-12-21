@@ -1,7 +1,7 @@
 use proofs/bounds/collection_bounds.omg;
 use field_restoration.omg;
 use proofs/bounds/value_origins.omg;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_types.omg;
 use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -11,32 +11,32 @@ use check_workspace.omg;
 use crash_contracts.omg;
 
 machine resolve_indirect_signature(
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     callee_ty: u32
 ) -> u32 {
-    let kind: u8 = |tside|::type_kind(@typed.pool, callee_ty);
+    let kind: u8 = |lowered_types|::type_kind(@facts.pool, callee_ty);
     transition {
-        kind == |tside|::TY_KIND_MACHINE -> callee_ty,
-        kind == |tside|::TY_KIND_DATA -> {
-            let sym: u64 = |tside|::type_data_a(@typed.pool, callee_ty) as u64;
-            transition sym > 0u64 && sym <= typed.sym_types.length {
+        kind == |lowered_types|::TY_KIND_MACHINE -> callee_ty,
+        kind == |lowered_types|::TY_KIND_DATA -> {
+            let sym: u64 = |lowered_types|::type_data_a(@facts.pool, callee_ty) as u64;
+            transition sym > 0u64 && sym <= facts.sym_types.length {
                 true -> {
-                    let aliased: u32 = typed.sym_types[sym - 1u64];
-                    match |tside|::type_kind(@typed.pool, aliased) == |tside|::TY_KIND_MACHINE {
+                    let aliased: u32 = facts.sym_types[sym - 1u64];
+                    match |lowered_types|::type_kind(@facts.pool, aliased) == |lowered_types|::TY_KIND_MACHINE {
                         true -> aliased,
-                        false -> |tside|::TYPE_NONE
+                        false -> |lowered_types|::TYPE_NONE
                     }
                 },
-                false -> |tside|::TYPE_NONE
+                false -> |lowered_types|::TYPE_NONE
             }
         },
-        _ -> |tside|::TYPE_NONE
+        _ -> |lowered_types|::TYPE_NONE
     }
 }
 
 machine indirect_args_match(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     param_start: u64,
     arg_start: u64,
     offset: u64,
@@ -49,7 +49,7 @@ machine indirect_args_match(
         false -> {
             let p_idx: u64 = param_start +| offset;
             let a_idx: u64 = arg_start +| offset;
-            transition p_idx < (typed.pool.args_count as u64) && p_idx < typed.pool.args.length && a_idx < (program.arg_count as u64) && a_idx < program.args.length {
+            transition p_idx < (facts.pool.args_count as u64) && p_idx < facts.pool.args.length && a_idx < (program.arg_count as u64) && a_idx < program.args.length {
                 false -> false,
                 true -> {
                     let actual_id: u64 = program.args[a_idx] as u64;
@@ -57,11 +57,11 @@ machine indirect_args_match(
                     transition actual_id > 0u64 && actual_slot < |lpir|::MAX_LOWERED_INSTS {
                         false -> false,
                         true -> {
-                            let formal_ty: u32 = typed.pool.args[p_idx];
+                            let formal_ty: u32 = facts.pool.args[p_idx];
                             let actual_ty: u32 = program.insts[actual_slot].type_id;
-                            transition |tside|::types_compatible(@typed.pool, formal_ty, actual_ty) {
+                            transition |lowered_types|::types_compatible(@facts.pool, formal_ty, actual_ty) {
                                 false -> false,
-                                true -> indirect_args_match(program, typed, param_start, arg_start, offset + 1u64, count)
+                                true -> indirect_args_match(program, facts, param_start, arg_start, offset + 1u64, count)
                             }
                         }
                     }
@@ -77,12 +77,13 @@ machine valid_atomic_op_shape(
     let op_kind: u32 = inst.arg_a;
     let count: u64 = inst.imm_u64;
     match {
-        op_kind == |lpir|::ATOMIC_OP_LOAD -> (count == 1u64 || count == 2u64) && inst.type_id != |tside|::TYPE_NONE && inst.type_id != |tside|::TYPE_UNIT,
-        op_kind == |lpir|::ATOMIC_OP_STORE -> (count == 2u64 || count == 3u64) && inst.type_id == |tside|::TYPE_UNIT,
+        op_kind == |lpir|::ATOMIC_OP_LOAD ->
+            (count == 1u64 || count == 2u64) && inst.type_id != |lowered_types|::TYPE_NONE && inst.type_id != |lowered_types|::TYPE_UNIT,
+        op_kind == |lpir|::ATOMIC_OP_STORE -> (count == 2u64 || count == 3u64) && inst.type_id == |lowered_types|::TYPE_UNIT,
         op_kind == |lpir|::ATOMIC_OP_SWAP || (op_kind >= |lpir|::ATOMIC_OP_FETCH_ADD && op_kind <= |lpir|::ATOMIC_OP_FETCH_XOR) ->
-            (count == 2u64 || count == 3u64) && inst.type_id != |tside|::TYPE_NONE && inst.type_id != |tside|::TYPE_UNIT,
+            (count == 2u64 || count == 3u64) && inst.type_id != |lowered_types|::TYPE_NONE && inst.type_id != |lowered_types|::TYPE_UNIT,
         op_kind == |lpir|::ATOMIC_OP_COMPARE_EXCHANGE || op_kind == |lpir|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE ->
-            count >= 3u64 && count <= 5u64 && inst.type_id != |tside|::TYPE_NONE && inst.type_id != |tside|::TYPE_UNIT,
+            count >= 3u64 && count <= 5u64 && inst.type_id != |lowered_types|::TYPE_NONE && inst.type_id != |lowered_types|::TYPE_UNIT,
         _ -> false
     }
 }
@@ -91,9 +92,9 @@ machine reference_access(
     raw_access: u32
 ) -> u64 {
     match raw_access {
-        |tside|::REF_ACCESS_SHARED -> |s6_loans|::REF_SHARED,
-        |tside|::REF_ACCESS_MUTABLE -> |s6_loans|::REF_MUTABLE,
-        |tside|::REF_ACCESS_WRITE_ONLY -> |s6_loans|::REF_WRITE_ONLY,
+        |lowered_types|::REF_ACCESS_SHARED -> |s6_loans|::REF_SHARED,
+        |lowered_types|::REF_ACCESS_MUTABLE -> |s6_loans|::REF_MUTABLE,
+        |lowered_types|::REF_ACCESS_WRITE_ONLY -> |s6_loans|::REF_WRITE_ONLY,
         _ -> |s6_loans|::REF_NONE
     }
 }
@@ -102,7 +103,7 @@ machine reference_access(
 // another argument's loan. Do not infer this from the slice type alone.
 machine literal_argument(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     block_idx: u32,
     id: u32,
     arg: |lpir|::LoweredInst,
@@ -111,8 +112,8 @@ machine literal_argument(
     let local: u64 = (arg.arg_a as u64) -| 1;
     let block: u64 = (block_idx as u64) -| 1;
     transition {
-        formal != arg.type_id || |tside|::type_kind(@typed.pool, formal) != |tside|::TY_KIND_REFERENCE -> false,
-        arg.op == |lpir|::OP_CONST_BYTES -> valid_literal(program, typed, arg),
+        formal != arg.type_id || |lowered_types|::type_kind(@facts.pool, formal) != |lowered_types|::TY_KIND_REFERENCE -> false,
+        arg.op == |lpir|::OP_CONST_BYTES -> valid_literal(program, facts, arg),
         arg.op != |lpir|::OP_LOAD_LOCAL || arg.arg_a == 0 || local >= program.locals.length || arg.arg_a > program.local_count -> false,
         program.locals[local].is_param || program.locals[local].is_mutable || program.locals[local].type_id != formal -> false,
         block_idx == 0 || block >= program.blocks.length -> false,
@@ -125,7 +126,7 @@ machine literal_argument(
                 (id as u64) > end || source == 0 || source >= id || slot < start || slot >= program.insts.length -> false,
                 _ -> {
                     let init: |lpir|::LoweredInst = program.insts[slot];
-                    init.op == |lpir|::OP_CONST_BYTES && init.type_id == formal && valid_literal(program, typed, init)
+                    init.op == |lpir|::OP_CONST_BYTES && init.type_id == formal && valid_literal(program, facts, init)
                 }
             }
         }
@@ -138,17 +139,17 @@ machine valid_record_projection(
     block_id: u32,
     inst_id: u32,
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     inst: |lpir|::LoweredInst
 ) -> bool {
     let receiver: u64 = inst.arg_a as u64;
     transition {
         receiver == 0 || receiver >(program.inst_count as u64) || receiver > program.insts.length -> false,
         _ -> {
-            let ty: u32 = |tside|::reference_carrier(@typed.pool, program.insts[receiver - 1].type_id);
-            let kind: u8 = |tside|::type_kind(@typed.pool, ty);
-            let owner: u32 = |tside|::type_data_a(@typed.pool, ty);
-            transition kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE {
+            let ty: u32 = |lowered_types|::reference_carrier(@facts.pool, program.insts[receiver - 1].type_id);
+            let kind: u8 = |lowered_types|::type_kind(@facts.pool, ty);
+            let owner: u32 = |lowered_types|::type_data_a(@facts.pool, ty);
+            transition kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE {
                 false -> true,
                 true -> {
                     let variant: u64 = match {
@@ -160,7 +161,7 @@ machine valid_record_projection(
                     let payload: bool = variant != 0;
                     let schema: |lpir|::SourceRecord = match {
                         !payload -> |lpir|::record_for(program, owner),
-                        variant <= |tside|::MAX_TYPED_SYMBOLS && |tside|::case_matches_subject(typed, variant as u32, ty) ->
+                        variant <= |lowered_types|::MAX_SYMBOLS && |lowered_types|::case_matches_subject(facts, variant as u32, ty) ->
                             |lpir|::payload_for(program, owner, variant as u32),
                         _ -> |lpir|::SourceRecord::Absent
                     };
@@ -179,28 +180,32 @@ machine valid_record_projection(
                                     let field: |lpir|::SourceField = program.fields[slot];
                                     let id: u64 = field.symbol as u64;
                                     transition {
-                                        id == 0 || id > typed.sym_types.length || field.erased || field.type_id == |tside|::TYPE_NONE -> false,
-                                        typed.sym_types[id - 1] != field.type_id -> false,
+                                        id == 0 || id > facts.sym_types.length || field.erased || field.type_id == |lowered_types|::TYPE_NONE -> false,
+                                        facts.sym_types[id - 1] != field.type_id -> false,
                                         _ -> {
-                                            let expected: u32 = |tside|::applied_field_type(typed, ty, field.symbol);
+                                            let expected: u32 = |lowered_types|::applied_field_type(facts, ty, field.symbol);
                                             // Stage 05 uses the unwrapped integer carrier for SSA reads and
                                             // writes of policy-integer fields (see lower_syntax.omg:runtime_carrier).
-                                            let carrier_expected: u32 = match |tside|::type_kind(@typed.pool, expected) == |tside|::TY_KIND_POLICY_INTEGER {
-                                                true -> |tside|::type_data_a(@typed.pool, expected),
+                                            let carrier_expected: u32 = match |lowered_types|::type_kind(@facts.pool, expected) == |lowered_types|::TY_KIND_POLICY_INTEGER {
+                                                true -> |lowered_types|::type_data_a(@facts.pool, expected),
                                                 false -> expected
                                             };
                                             let recv_ty: u32 = program.insts[receiver - 1].type_id;
-                                            let borrowed_read: bool = inst.op == |lpir|::OP_FIELD_READ && |tside|::type_kind(@typed.pool, recv_ty) == |tside|::TY_KIND_REFERENCE
-                                                && |tside|::type_kind(@typed.pool, inst.type_id) == |tside|::TY_KIND_REFERENCE && (|tside|::type_data_b(
-                                                @typed.pool,
-                                                inst.type_id
-                                            ) == |tside|::REF_ACCESS_SHARED || |tside|::type_data_b(@typed.pool, inst.type_id) == |tside|::type_data_b(
-                                                @typed.pool,
-                                                recv_ty
-                                            )) && (|tside|::types_compatible(@typed.pool, expected, |tside|::type_data_a(@typed.pool, inst.type_id))
-                                                || |tside|::types_compatible(@typed.pool, carrier_expected, |tside|::type_data_a(@typed.pool, inst.type_id)));
-                                            |tside|::types_compatible(@typed.pool, expected, inst.type_id) || |tside|::types_compatible(
-                                                @typed.pool,
+                                            let borrowed_read: bool = inst.op == |lpir|::OP_FIELD_READ && |lowered_types|::type_kind(@facts.pool, recv_ty) == |lowered_types|::TY_KIND_REFERENCE
+                                                && |lowered_types|::type_kind(@facts.pool, inst.type_id) == |lowered_types|::TY_KIND_REFERENCE
+                                                && (|lowered_types|::type_data_b(@facts.pool, inst.type_id) == |lowered_types|::REF_ACCESS_SHARED
+                                                || |lowered_types|::type_data_b(@facts.pool, inst.type_id) == |lowered_types|::type_data_b(@facts.pool, recv_ty))
+                                                && (|lowered_types|::types_compatible(
+                                                @facts.pool,
+                                                expected,
+                                                |lowered_types|::type_data_a(@facts.pool, inst.type_id)
+                                            ) || |lowered_types|::types_compatible(
+                                                @facts.pool,
+                                                carrier_expected,
+                                                |lowered_types|::type_data_a(@facts.pool, inst.type_id)
+                                            ));
+                                            |lowered_types|::types_compatible(@facts.pool, expected, inst.type_id) || |lowered_types|::types_compatible(
+                                                @facts.pool,
                                                 carrier_expected,
                                                 inst.type_id
                                             ) || borrowed_read
@@ -218,38 +223,44 @@ machine valid_record_projection(
 
 machine valid_case_test(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     inst: |lpir|::LoweredInst
 ) -> bool {
     let subject: u64 = inst.arg_a as u64;
     transition {
-        inst.type_id != |tside|::TYPE_BOOL || inst.arg_b != 0 || inst.imm_u64 == 0 || inst.imm_u64 > |tside|::MAX_TYPED_SYMBOLS -> false,
+        inst.type_id != |lowered_types|::TYPE_BOOL || inst.arg_b != 0 || inst.imm_u64 == 0 || inst.imm_u64 > |lowered_types|::MAX_SYMBOLS -> false,
         subject == 0 || subject >(program.inst_count as u64) || subject > program.insts.length -> false,
-        _ -> |tside|::case_matches_subject(typed, inst.imm_u64 as u32, |tside|::reference_carrier(@typed.pool, program.insts[subject - 1].type_id))
+        _ ->
+            |lowered_types|::case_matches_subject(
+                facts,
+                inst.imm_u64 as u32,
+                |lowered_types|::reference_carrier(@facts.pool, program.insts[subject - 1].type_id)
+            )
     }
 }
 
 machine valid_window_view(
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     base: u32,
     result: u32
 ) -> bool {
-    let access: u32 = |tside|::type_data_b(@typed.pool, result);
-    transition |tside|::type_kind(@typed.pool, result) == |tside|::TY_KIND_REFERENCE {
+    let access: u32 = |lowered_types|::type_data_b(@facts.pool, result);
+    transition |lowered_types|::type_kind(@facts.pool, result) == |lowered_types|::TY_KIND_REFERENCE {
         false -> false,
         true -> {
             transition access {
-                |tside|::REF_ACCESS_SHARED -> |collection_bounds|::valid_view(typed, base, result),
-                |tside|::REF_ACCESS_MUTABLE -> {
-                    let base_ok: bool = |tside|::type_kind(@typed.pool, base) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, base) == |tside|::REF_ACCESS_MUTABLE;
-                    let source: u32 = |tside|::reference_carrier(@typed.pool, base);
-                    let kind: u8 = |tside|::type_kind(@typed.pool, source);
-                    let element: u32 = |tside|::type_data_a(@typed.pool, source);
-                    let view: u32 = |tside|::type_data_a(@typed.pool, result);
-                    base_ok && (kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY) && element != |tside|::TYPE_NONE && |tside|::type_kind(
-                        @typed.pool,
-                        view
-                    ) == |tside|::TY_KIND_SLICE && |tside|::type_data_a(@typed.pool, view) == element
+                |lowered_types|::REF_ACCESS_SHARED -> |collection_bounds|::valid_view(facts, base, result),
+                |lowered_types|::REF_ACCESS_MUTABLE -> {
+                    let base_ok: bool = |lowered_types|::type_kind(@facts.pool, base) != |lowered_types|::TY_KIND_REFERENCE || |lowered_types|::type_data_b(
+                        @facts.pool,
+                        base
+                    ) == |lowered_types|::REF_ACCESS_MUTABLE;
+                    let source: u32 = |lowered_types|::reference_carrier(@facts.pool, base);
+                    let kind: u8 = |lowered_types|::type_kind(@facts.pool, source);
+                    let element: u32 = |lowered_types|::type_data_a(@facts.pool, source);
+                    let view: u32 = |lowered_types|::type_data_a(@facts.pool, result);
+                    base_ok && (kind == |lowered_types|::TY_KIND_SLICE || kind == |lowered_types|::TY_KIND_ARRAY) && element != |lowered_types|::TYPE_NONE
+                        && |lowered_types|::type_kind(@facts.pool, view) == |lowered_types|::TY_KIND_SLICE && |lowered_types|::type_data_a(@facts.pool, view) == element
                 },
                 _ -> false
             }
@@ -259,21 +270,21 @@ machine valid_window_view(
 
 machine can_zero_element_type(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     ty: u32,
     depth: u32
 ) -> bool
     terminates by depth {
-    let kind: u8 = |tside|::type_kind(@typed.pool, ty);
+    let kind: u8 = |lowered_types|::type_kind(@facts.pool, ty);
     transition {
         depth == 0u32 -> false,
-        kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_POLICY_INTEGER || |tside|::is_numeric_type(@typed.pool, ty) ->
+        kind == |lowered_types|::TY_KIND_INT || kind == |lowered_types|::TY_KIND_BOOL || kind == |lowered_types|::TY_KIND_POLICY_INTEGER || |lowered_types|::is_numeric_type(@facts.pool, ty) ->
             true,
-        kind == |tside|::TY_KIND_DATA -> |lpir|::can_zero_record(program, |tside|::type_data_a(@typed.pool, ty)),
-        kind == |tside|::TY_KIND_GENERIC_INSTANCE -> |lpir|::can_zero_application(program, |tside|::type_data_a(@typed.pool, ty), ty),
-        kind == |tside|::TY_KIND_ARRAY -> {
-            transition |tside|::array_length(@typed.pool, ty) in |tside|::FixedArrayLength::Literal {
-                true -> can_zero_element_type(program, typed, |tside|::type_data_a(@typed.pool, ty), depth - 1u32),
+        kind == |lowered_types|::TY_KIND_DATA -> |lpir|::can_zero_record(program, |lowered_types|::type_data_a(@facts.pool, ty)),
+        kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE -> |lpir|::can_zero_application(program, |lowered_types|::type_data_a(@facts.pool, ty), ty),
+        kind == |lowered_types|::TY_KIND_ARRAY -> {
+            transition |lowered_types|::array_length(@facts.pool, ty) in |lowered_types|::FixedArrayLength::Literal {
+                true -> can_zero_element_type(program, facts, |lowered_types|::type_data_a(@facts.pool, ty), depth - 1u32),
                 false -> false
             }
         },
@@ -283,7 +294,7 @@ machine can_zero_element_type(
 
 machine valid_case_init(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     inst: |lpir|::LoweredInst
 ) -> bool {
     let variant: u64 = inst.imm_u64;
@@ -291,17 +302,17 @@ machine valid_case_init(
     let count: u64 = inst.arg_b as u64;
     let limit: u64 = program.arg_count as u64;
     transition {
-        variant == 0 || variant > |tside|::MAX_TYPED_SYMBOLS -> false,
+        variant == 0 || variant > |lowered_types|::MAX_SYMBOLS -> false,
         limit > |lpir|::MAX_LOWERED_ARGS || base > |lpir|::MAX_LOWERED_ARGS || count > |lpir|::MAX_LOWERED_ARGS - base || base + count > limit -> false,
-        !|tside|::is_variant(typed, variant as u32) || inst.arg_b != typed.variant_arity[variant - 1] -> false,
-        !|tside|::case_matches_subject(typed, variant as u32, inst.type_id) -> false,
-        inst.type_id != typed.sym_types[variant - 1] && !|tside|::valid_data_application(typed, inst.type_id) -> false,
+        !|lowered_types|::is_variant(facts, variant as u32) || inst.arg_b != facts.variant_arity[variant - 1] -> false,
+        !|lowered_types|::case_matches_subject(facts, variant as u32, inst.type_id) -> false,
+        inst.type_id != facts.sym_types[variant - 1] && !|lowered_types|::valid_data_application(facts, inst.type_id) -> false,
         _ ->
-            match |lpir|::payload_for(program, typed.variant_owner[variant - 1], variant as u32) {
+            match |lpir|::payload_for(program, facts.variant_owner[variant - 1], variant as u32) {
                 |lpir|::SourceRecord::Fields { first, count as arity } ->
                     arity == inst.arg_b && arguments_match(
                         program,
-                        typed,
+                        facts,
                         base,
                         ArgumentTypes::Payload { receiver: inst.type_id, first: first as u64 },
                         count,
@@ -316,21 +327,21 @@ machine valid_case_init(
 // A u64 of the right type alone cannot stand in for this request's activation.
 machine valid_selection(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     inst: |lpir|::LoweredInst
 ) -> bool {
     let id: u64 = slot(inst.selection);
     let app: u64 = slot(inst.arg_a);
     let first: u64 = inst.arg_b as u64;
     transition {
-        app >= typed.boundary_count || app >= typed.boundary_applications.length -> false,
-        inst.selection == 0 -> typed.boundary_applications[app].description_protocol == 0,
-        id >= typed.selection_count || id >= typed.selections.length -> false,
-        typed.boundary_applications[app].description_protocol != 0 ->
-            inst.imm_u64 == 0 && inst.arg_a == typed.selections[id].commit && |tside|::valid_description(typed, typed.selections[id]),
+        app >= facts.boundary_count || app >= facts.boundary_applications.length -> false,
+        inst.selection == 0 -> facts.boundary_applications[app].description_protocol == 0,
+        id >= facts.selection_count || id >= facts.selections.length -> false,
+        facts.boundary_applications[app].description_protocol != 0 ->
+            inst.imm_u64 == 0 && inst.arg_a == facts.selections[id].commit && |lowered_types|::valid_description(facts, facts.selections[id]),
         inst.imm_u64 == 0 || first >= program.args.length || first >= (program.arg_count as u64) -> false,
         _ -> {
-            let row: |tside|::BuildSelection = typed.selections[id];
+            let row: |lowered_types|::BuildSelection = facts.selections[id];
             let source: u64 = slot(program.args[first]);
             transition source < program.insts.length && source < (program.inst_count as u64) {
                 false -> false,
@@ -339,13 +350,13 @@ machine valid_selection(
                     transition {
                         inst.arg_a == row.prepare ->
                             match row.receiver {
-                                |tside|::SelectionReceiver::Description { .. } -> false,
-                                |tside|::SelectionReceiver::Helper { symbol } -> helper(program, input, symbol),
-                                |tside|::SelectionReceiver::Tests { shared } -> {
+                                |lowered_types|::SelectionReceiver::Description { .. } -> false,
+                                |lowered_types|::SelectionReceiver::Helper { symbol } -> helper(program, input, symbol),
+                                |lowered_types|::SelectionReceiver::Tests { shared } -> {
                                     let field: u64 = slot(input.arg_a);
-                                    |tside|::valid_test_group(typed, row) && input.op == |lpir|::OP_BORROW && input.type_id == shared && input.arg_b == |tside|::REF_ACCESS_SHARED
+                                    row.test_operands_valid && row.target == 0 && input.op == |lpir|::OP_BORROW && input.type_id == shared && input.arg_b == |lowered_types|::REF_ACCESS_SHARED
                                         && field < source && field < program.insts.length && program.insts[field].op == |lpir|::OP_FIELD_READ
-                                        && program.insts[field].type_id == |tside|::type_data_a(@typed.pool, shared)
+                                        && program.insts[field].type_id == |lowered_types|::type_data_a(@facts.pool, shared)
                                 }
                             },
                         inst.arg_a == row.commit -> {
@@ -395,20 +406,20 @@ machine valid_selection(
 
 machine valid_boundary_call(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     inst: |lpir|::LoweredInst,
     signature: u32
 ) -> bool {
     let base: u64 = inst.arg_b as u64;
-    let first: u64 = |tside|::type_data_a(@typed.pool, signature) as u64;
-    let count: u64 = |tside|::type_data_b(@typed.pool, signature) as u64;
+    let first: u64 = |lowered_types|::type_data_a(@facts.pool, signature) as u64;
+    let count: u64 = |lowered_types|::type_data_b(@facts.pool, signature) as u64;
     let end: u64 = first + count;
     let limit: u64 = program.arg_count as u64;
     transition {
-        signature == |tside|::TYPE_NONE || inst.type_id != |tside|::type_data_c(@typed.pool, signature) || count != inst.imm_u64 -> false,
+        signature == |lowered_types|::TYPE_NONE || inst.type_id != |lowered_types|::type_data_c(@facts.pool, signature) || count != inst.imm_u64 -> false,
         limit > program.args.length || base > limit || count > limit - base -> false,
-        first > end || end > typed.pool.args.length || end >(typed.pool.args_count as u64) -> false,
-        _ -> arguments_match(program, typed, base, ArgumentTypes::Call { first: first }, count, 0)
+        first > end || end > facts.pool.args.length || end >(facts.pool.args_count as u64) -> false,
+        _ -> arguments_match(program, facts, base, ArgumentTypes::Call { first: first }, count, 0)
     }
 }
 
@@ -421,7 +432,7 @@ data ArgumentTypes [copy] {
 
 machine arguments_match(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     base: u64,
     expected: ArgumentTypes,
     count: u64,
@@ -447,7 +458,7 @@ machine arguments_match(
                     let accepted: bool = match expected {
                         ArgumentTypes::Call { first } -> {
                             let at: u64 = first +| offset;
-                            at < typed.pool.args.length && |tside|::accepts_call_argument(@typed.pool, typed.pool.args[at], actual)
+                            at < facts.pool.args.length && |lowered_types|::accepts_call_argument(@facts.pool, facts.pool.args[at], actual)
                         },
                         ArgumentTypes::Payload { receiver, first } -> {
                             let at: u64 = first +| offset;
@@ -456,18 +467,19 @@ machine arguments_match(
                                 true -> {
                                     let field: |lpir|::SourceField = program.fields[at];
                                     let field_id: u64 = field.symbol as u64;
-                                    let declared: u32 = |tside|::applied_field_type(typed, receiver, field.symbol);
+                                    let declared: u32 = |lowered_types|::applied_field_type(facts, receiver, field.symbol);
                                     // Stage 05 emits the integer carrier after the source policy is checked.
                                     // Keep explicit qualifications distinct and require an exact carrier match.
-                                    let carrier: u32 = |tside|::runtime_carrier(typed, declared);
-                                    field_id > 0 && field_id <= typed.sym_types.length && field.type_id != |tside|::TYPE_NONE && typed.sym_types[field_id - 1] == field.type_id
-                                        && carrier != |tside|::TYPE_NONE && (|tside|::types_compatible(@typed.pool, declared, actual) || actual == carrier)
+                                    let carrier: u32 = |lowered_types|::runtime_carrier(facts, declared);
+                                    field_id > 0 && field_id <= facts.sym_types.length && field.type_id != |lowered_types|::TYPE_NONE && facts.sym_types[field_id - 1] == field.type_id
+                                        && carrier != |lowered_types|::TYPE_NONE && (|lowered_types|::types_compatible(@facts.pool, declared, actual)
+                                        || actual == carrier)
                                 }
                             }
                         }
                     };
                     transition accepted {
-                        true -> arguments_match(program, typed, base, expected, count, offset + 1),
+                        true -> arguments_match(program, facts, base, expected, count, offset + 1),
                         false -> false
                     }
                 }
@@ -477,20 +489,20 @@ machine arguments_match(
 }
 
 machine reference_allows_write(
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     type_id: u32
 ) -> bool {
-    |s6_loans|::access_is_exclusive(reference_access(|tside|::type_data_b(@typed.pool, type_id)))
+    |s6_loans|::access_is_exclusive(reference_access(|lowered_types|::type_data_b(@facts.pool, type_id)))
 }
 
 machine valid_literal(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     inst: |lpir|::LoweredInst
 ) -> bool {
     let end: u64 = (inst.arg_a as u64) + (inst.arg_b as u64);
-    inst.imm_u64 == 0 && end <= program.literal_count && program.literal_count <= program.literal_bytes.length && |tside|::accepts_byte_literal(
-        @typed.pool,
+    inst.imm_u64 == 0 && end <= program.literal_count && program.literal_count <= program.literal_bytes.length && |lowered_types|::accepts_byte_literal(
+        @facts.pool,
         inst.type_id,
         inst.arg_b as u64
     )
@@ -519,7 +531,7 @@ machine unwrap_literal_source(
                 let row: |lpir|::LoweredInst = program.insts[current - 1u64];
                 transition {
                     row.op == |lpir|::OP_CONST_BYTES || row.op == |lpir|::OP_ARRAY_INIT -> current,
-                    row.op == |lpir|::OP_BORROW && row.arg_b == |tside|::REF_ACCESS_SHARED && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
+                    row.op == |lpir|::OP_BORROW && row.arg_b == |lowered_types|::REF_ACCESS_SHARED && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
                         step(program, row.arg_a as u64, current - 1u64, remaining - 1u32),
                     row.op == |lpir|::OP_COLLECTION_WINDOW && row.arg_b == 0u32 && row.imm_u64 == 0u64 && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
                         step(program, row.arg_a as u64, current - 1u64, remaining - 1u32),
@@ -536,36 +548,36 @@ machine unwrap_literal_source(
 // predicates (`NoNul`, `AsciiOnly`) and dropping `ValidUtf8` / `NonEmpty`.
 machine byte_field_qualification(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     block_idx: u32,
     inst: |lpir|::LoweredInst,
     slot: u64
 ) -> bool {
     let source: u64 = inst.arg_a as u64;
     let domain: u64 = inst.imm_u64;
-    let carrier: u32 = |tside|::reference_carrier(@typed.pool, inst.type_id);
-    let carrier_kind: u8 = |tside|::type_kind(@typed.pool, carrier);
+    let carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, inst.type_id);
+    let carrier_kind: u8 = |lowered_types|::type_kind(@facts.pool, carrier);
     transition {
         source == 0u64 || source > slot || slot >= program.insts.length || inst.arg_b != 0u32 -> false,
-        domain == 0u64 || domain > typed.domain_predicates.length || domain > typed.sym_types.length -> false,
-        |tside|::type_kind(@typed.pool, inst.type_id) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, inst.type_id) != |tside|::REF_ACCESS_SHARED ->
+        domain == 0u64 || domain > facts.domain_predicates.length || domain > facts.sym_types.length -> false,
+        |lowered_types|::type_kind(@facts.pool, inst.type_id) != |lowered_types|::TY_KIND_REFERENCE || |lowered_types|::type_data_b(@facts.pool, inst.type_id) != |lowered_types|::REF_ACCESS_SHARED ->
             false,
-        (carrier_kind != |tside|::TY_KIND_SLICE && carrier_kind != |tside|::TY_KIND_ARRAY) || |tside|::type_data_a(@typed.pool, carrier) != |tside|::TYPE_U8 ->
+        (carrier_kind != |lowered_types|::TY_KIND_SLICE && carrier_kind != |lowered_types|::TY_KIND_ARRAY) || |lowered_types|::type_data_a(@facts.pool, carrier) != |lowered_types|::TYPE_U8 ->
             false,
-        program.insts[source - 1u64].type_id != inst.type_id || typed.sym_types[domain - 1u64] != carrier -> false,
+        program.insts[source - 1u64].type_id != inst.type_id || facts.sym_types[domain - 1u64] != carrier -> false,
         _ -> {
-            let mask: u8 = typed.domain_predicates[domain - 1u64].byte_mask;
+            let mask: u8 = facts.domain_predicates[domain - 1u64].byte_mask;
             let required: |predicates|::OptBytePredicateSet = |predicates|::bp_set_from_bits(mask);
             transition mask == 0u8 || !required.some {
                 true -> false,
-                false -> trace_field(program, typed, block_idx, source, slot + 1u64, false, required.set, 16u32)
+                false -> trace_field(program, facts, block_idx, source, slot + 1u64, false, required.set, 16u32)
             }
         }
     }
 
     machine field_implies(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         field_inst: |lpir|::LoweredInst,
         max_inst: u64,
         windowed: bool,
@@ -577,13 +589,13 @@ machine byte_field_qualification(
             false -> {
                 let recv: |lpir|::LoweredInst = program.insts[recv_id - 1u64];
                 let recv_ty: u32 = recv.type_id;
-                let recv_is_shared: bool = (recv.op == |lpir|::OP_PARAM || recv.op == |lpir|::OP_LOAD_LOCAL) && |tside|::type_kind(@typed.pool, recv_ty) == |tside|::TY_KIND_REFERENCE
-                    && |tside|::type_data_b(@typed.pool, recv_ty) == |tside|::REF_ACCESS_SHARED;
-                let record_ty: u32 = |tside|::type_data_a(@typed.pool, recv_ty);
-                let record_kind: u8 = |tside|::type_kind(@typed.pool, record_ty);
-                let owner: u64 = |tside|::type_data_a(@typed.pool, record_ty) as u64;
-                transition !recv_is_shared || (record_kind != |tside|::TY_KIND_DATA && record_kind != |tside|::TY_KIND_GENERIC_INSTANCE) || owner == 0u64
-                        || owner > program.records.length {
+                let recv_is_shared: bool = (recv.op == |lpir|::OP_PARAM || recv.op == |lpir|::OP_LOAD_LOCAL) && |lowered_types|::type_kind(@facts.pool, recv_ty) == |lowered_types|::TY_KIND_REFERENCE
+                    && |lowered_types|::type_data_b(@facts.pool, recv_ty) == |lowered_types|::REF_ACCESS_SHARED;
+                let record_ty: u32 = |lowered_types|::type_data_a(@facts.pool, recv_ty);
+                let record_kind: u8 = |lowered_types|::type_kind(@facts.pool, record_ty);
+                let owner: u64 = |lowered_types|::type_data_a(@facts.pool, record_ty) as u64;
+                transition !recv_is_shared || (record_kind != |lowered_types|::TY_KIND_DATA && record_kind != |lowered_types|::TY_KIND_GENERIC_INSTANCE)
+                        || owner == 0u64 || owner > program.records.length {
                     true -> false,
                     false ->
                         match program.records[owner - 1u64] {
@@ -594,14 +606,14 @@ machine byte_field_qualification(
                                     true -> false,
                                     false -> {
                                         let field_sym: u64 = program.fields[field_idx].symbol as u64;
-                                        transition field_sym == 0u64 || field_sym > typed.byte_field_domains.length {
+                                        transition field_sym == 0u64 || field_sym > facts.byte_field_domains.length {
                                             true -> false,
                                             false -> {
-                                                let src_dom: u64 = typed.byte_field_domains[field_sym - 1u64] as u64;
-                                                transition src_dom == 0u64 || src_dom > typed.domain_predicates.length {
+                                                let src_dom: u64 = facts.byte_field_domains[field_sym - 1u64] as u64;
+                                                transition src_dom == 0u64 || src_dom > facts.domain_predicates.length {
                                                     true -> false,
                                                     false -> {
-                                                        let src_mask: u8 = typed.domain_predicates[src_dom - 1u64].byte_mask;
+                                                        let src_mask: u8 = facts.domain_predicates[src_dom - 1u64].byte_mask;
                                                         let established: |predicates|::OptBytePredicateSet = |predicates|::bp_set_from_bits(src_mask);
                                                         transition src_mask == 0u8 || !established.some {
                                                             true -> false,
@@ -629,7 +641,7 @@ machine byte_field_qualification(
 
     machine trace_field(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         block_idx: u32,
         current: u64,
         max_inst: u64,
@@ -643,23 +655,26 @@ machine byte_field_qualification(
             false -> {
                 let row: |lpir|::LoweredInst = program.insts[current - 1u64];
                 transition {
-                    row.op == |lpir|::OP_FIELD_READ -> field_implies(program, typed, row, current, windowed, required),
+                    row.op == |lpir|::OP_FIELD_READ -> field_implies(program, facts, row, current, windowed, required),
                     row.op == |lpir|::OP_COLLECTION_WINDOW && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
-                        trace_field(program, typed, block_idx, row.arg_a as u64, current, true, required, remaining - 1u32),
-                    row.op == |lpir|::OP_BORROW && row.arg_b == |tside|::REF_ACCESS_SHARED && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
-                        trace_field(program, typed, block_idx, row.arg_a as u64, current, windowed, required, remaining - 1u32),
+                        trace_field(program, facts, block_idx, row.arg_a as u64, current, true, required, remaining - 1u32),
+                    row.op == |lpir|::OP_BORROW && row.arg_b == |lowered_types|::REF_ACCESS_SHARED && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
+                        trace_field(program, facts, block_idx, row.arg_a as u64, current, windowed, required, remaining - 1u32),
                     row.op == |lpir|::OP_CAST && row.arg_b == 0u32 && row.imm_u64 == 0u64 && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current -> {
-                        let inner: u32 = |tside|::reference_carrier(@typed.pool, row.type_id);
-                        let inner_kind: u8 = |tside|::type_kind(@typed.pool, inner);
-                        match (inner_kind == |tside|::TY_KIND_SLICE || inner_kind == |tside|::TY_KIND_ARRAY) && |tside|::type_data_a(@typed.pool, inner) == |tside|::TYPE_U8 {
-                            true -> trace_field(program, typed, block_idx, row.arg_a as u64, current, windowed, required, remaining - 1u32),
+                        let inner: u32 = |lowered_types|::reference_carrier(@facts.pool, row.type_id);
+                        let inner_kind: u8 = |lowered_types|::type_kind(@facts.pool, inner);
+                        match (inner_kind == |lowered_types|::TY_KIND_SLICE || inner_kind == |lowered_types|::TY_KIND_ARRAY) && |lowered_types|::type_data_a(
+                                @facts.pool,
+                                inner
+                            ) == |lowered_types|::TYPE_U8 {
+                            true -> trace_field(program, facts, block_idx, row.arg_a as u64, current, windowed, required, remaining - 1u32),
                             false -> false
                         }
                     },
                     row.op == |lpir|::OP_LOAD_LOCAL -> {
                         let init: u64 = |value_origins|::resolve_immutable_local_init(program, block_idx, current as u32) as u64;
                         match init > 0u64 && init < current {
-                            true -> trace_field(program, typed, block_idx, init, current, windowed, required, remaining - 1u32),
+                            true -> trace_field(program, facts, block_idx, init, current, windowed, required, remaining - 1u32),
                             false -> false
                         }
                     },
@@ -674,7 +689,7 @@ machine byte_field_qualification(
 // spelling of its source token. Only a known sealed observation is evidence.
 machine literal_qualification(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     inst: |lpir|::LoweredInst,
     slot: u64
 ) -> bool {
@@ -682,37 +697,37 @@ machine literal_qualification(
     let domain: u64 = inst.imm_u64;
     transition {
         source == 0 || source > slot || source > program.insts.length || inst.arg_b != 0 -> false,
-        domain == 0 || domain > typed.domain_predicates.length || domain > typed.sym_types.length -> false,
+        domain == 0 || domain > facts.domain_predicates.length || domain > facts.sym_types.length -> false,
         program.insts[source - 1].type_id != inst.type_id -> false,
-        typed.sym_types[domain - 1] != |tside|::reference_carrier(@typed.pool, inst.type_id) -> false,
+        facts.sym_types[domain - 1] != |lowered_types|::reference_carrier(@facts.pool, inst.type_id) -> false,
         _ -> {
             let unwrapped: u64 = unwrap_literal_source(program, source, slot);
             transition unwrapped == 0 || unwrapped > slot || unwrapped > program.insts.length {
                 true -> false,
                 false -> {
                     let literal: |lpir|::LoweredInst = program.insts[unwrapped - 1];
-                    let literal_carrier: u32 = |tside|::reference_carrier(@typed.pool, literal.type_id);
-                    let literal_kind: u8 = |tside|::type_kind(@typed.pool, literal_carrier);
+                    let literal_carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, literal.type_id);
+                    let literal_kind: u8 = |lowered_types|::type_kind(@facts.pool, literal_carrier);
                     let type_ok: bool = match unwrapped == source {
                         true -> literal.type_id == inst.type_id,
                         false ->
-                            (literal_kind == |tside|::TY_KIND_SLICE || literal_kind == |tside|::TY_KIND_ARRAY) && |tside|::type_data_a(
-                                @typed.pool,
+                            (literal_kind == |lowered_types|::TY_KIND_SLICE || literal_kind == |lowered_types|::TY_KIND_ARRAY) && |lowered_types|::type_data_a(
+                                @facts.pool,
                                 literal_carrier
-                            ) == |tside|::TYPE_U8
+                            ) == |lowered_types|::TYPE_U8
                     };
                     let start: u64 = literal.arg_a as u64;
                     let end: u64 = start + (literal.arg_b as u64);
-                    let mask: u8 = typed.domain_predicates[domain - 1].byte_mask;
+                    let mask: u8 = facts.domain_predicates[domain - 1].byte_mask;
                     let required: |predicates|::OptBytePredicateSet = |predicates|::bp_set_from_bits(mask);
                     transition {
                         !type_ok || mask == 0 || !required.some -> false,
                         literal.op == |lpir|::OP_CONST_BYTES ->
-                            valid_literal(program, typed, literal) && start <= end && end <= program.literal_bytes.length && |predicates|::bp_set_holds_for(
+                            valid_literal(program, facts, literal) && start <= end && end <= program.literal_bytes.length && |predicates|::bp_set_holds_for(
                                 required.set,
                                 @program.literal_bytes[start..end]
                             ),
-                        literal.op == |lpir|::OP_ARRAY_INIT && literal_kind == |tside|::TY_KIND_ARRAY && |tside|::type_data_a(@typed.pool, literal_carrier) == |tside|::TYPE_U8 ->
+                        literal.op == |lpir|::OP_ARRAY_INIT && literal_kind == |lowered_types|::TY_KIND_ARRAY && |lowered_types|::type_data_a(@facts.pool, literal_carrier) == |lowered_types|::TYPE_U8 ->
                             qualify_const_byte_array(program, unwrapped, literal, required.set),
                         _ -> false
                     }
@@ -739,7 +754,8 @@ machine literal_qualification(
                     true -> false,
                     false -> {
                         let elem: |lpir|::LoweredInst = program.insts[elem_id - 1u64];
-                        transition (elem.op == |lpir|::OP_CONST_UINT || elem.op == |lpir|::OP_CONST_INT) && elem.type_id == |tside|::TYPE_U8 && elem.imm_u64 <= 255u64 {
+                        transition (elem.op == |lpir|::OP_CONST_UINT || elem.op == |lpir|::OP_CONST_INT) && elem.type_id == |lowered_types|::TYPE_U8
+                                && elem.imm_u64 <= 255u64 {
                             true -> {
                                 buffer[offset] = elem.imm_u64 as u8;
                                 collect_const_bytes(program, max_inst, args_start, count, offset + 1u64, buffer)
@@ -778,25 +794,25 @@ machine literal_qualification(
 // holds for the concrete generic data application `data_ty`.
 machine case_type_equations_satisfied(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     data_ty: u32,
     case_symbol: u32
 ) -> bool {
     let count: u64 = program.case_type_equation_count;
     transition {
         count == 0u64 || count > program.case_type_equations.length || case_symbol == 0u32 -> true,
-        |tside|::type_kind(@typed.pool, data_ty) != |tside|::TY_KIND_GENERIC_INSTANCE -> true,
+        |lowered_types|::type_kind(@facts.pool, data_ty) != |lowered_types|::TY_KIND_GENERIC_INSTANCE -> true,
         _ -> {
-            let owner: u32 = |tside|::type_data_a(@typed.pool, data_ty);
-            let arg_start: u64 = |tside|::type_data_b(@typed.pool, data_ty) as u64;
-            let arg_count: u64 = |tside|::type_data_c(@typed.pool, data_ty) as u64;
-            scan_eqs(program, typed, owner, case_symbol, arg_start, arg_count, 0u64, count)
+            let owner: u32 = |lowered_types|::type_data_a(@facts.pool, data_ty);
+            let arg_start: u64 = |lowered_types|::type_data_b(@facts.pool, data_ty) as u64;
+            let arg_count: u64 = |lowered_types|::type_data_c(@facts.pool, data_ty) as u64;
+            scan_eqs(program, facts, owner, case_symbol, arg_start, arg_count, 0u64, count)
         }
     }
 
     machine scan_eqs(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         owner: u32,
         case_symbol: u32,
         arg_start: u64,
@@ -815,13 +831,13 @@ machine case_type_equations_satisfied(
                     true -> {
                         let pos: u64 = eq.param_position as u64;
                         let arg_idx: u64 = arg_start +| pos;
-                        pos < arg_count && arg_start <= typed.pool.args.length && pos < typed.pool.args.length - arg_start && arg_idx < typed.pool.args.length
-                            && |tside|::types_compatible(@typed.pool, eq.required_type, typed.pool.args[arg_idx])
+                        pos < arg_count && arg_start <= facts.pool.args.length && pos < facts.pool.args.length - arg_start && arg_idx < facts.pool.args.length
+                            && |lowered_types|::types_compatible(@facts.pool, eq.required_type, facts.pool.args[arg_idx])
                     }
                 };
                 transition ok {
                     false -> false,
-                    true -> scan_eqs(program, typed, owner, case_symbol, arg_start, arg_count, index + 1u64, limit)
+                    true -> scan_eqs(program, facts, owner, case_symbol, arg_start, arg_count, index + 1u64, limit)
                 }
             }
         }
@@ -832,20 +848,20 @@ machine case_type_equations_satisfied(
 // sibling case of the same data declaration fails its type equations.
 machine only_feasible_case(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     data_ty: u32,
     case_symbol: u32
 ) -> bool {
     transition {
-        program.case_type_equation_count == 0u64 || |tside|::type_kind(@typed.pool, data_ty) != |tside|::TY_KIND_GENERIC_INSTANCE -> false,
-        !case_type_equations_satisfied(program, typed, data_ty, case_symbol) -> false,
+        program.case_type_equation_count == 0u64 || |lowered_types|::type_kind(@facts.pool, data_ty) != |lowered_types|::TY_KIND_GENERIC_INSTANCE -> false,
+        !case_type_equations_satisfied(program, facts, data_ty, case_symbol) -> false,
         _ -> {
-            let owner: u32 = |tside|::type_data_a(@typed.pool, data_ty);
+            let owner: u32 = |lowered_types|::type_data_a(@facts.pool, data_ty);
             match |lpir|::record_for(program, owner) {
                 |lpir|::SourceRecord::Cases { first, count } ->
                     count > 1u32 && (first as u64) <= program.cases.length && (count as u64) <= program.cases.length - (first as u64) && all_siblings_infeasible(
                         program,
-                        typed,
+                        facts,
                         data_ty,
                         case_symbol,
                         first as u64,
@@ -859,7 +875,7 @@ machine only_feasible_case(
 
     machine all_siblings_infeasible(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         data_ty: u32,
         case_symbol: u32,
         base: u64,
@@ -872,9 +888,9 @@ machine only_feasible_case(
             true -> true,
             false -> {
                 let sibling: u32 = program.cases[base + offset].symbol;
-                transition sibling == case_symbol || !case_type_equations_satisfied(program, typed, data_ty, sibling) {
+                transition sibling == case_symbol || !case_type_equations_satisfied(program, facts, data_ty, sibling) {
                     false -> false,
-                    true -> all_siblings_infeasible(program, typed, data_ty, case_symbol, base, offset + 1u64, count)
+                    true -> all_siblings_infeasible(program, facts, data_ty, case_symbol, base, offset + 1u64, count)
                 }
             }
         }
@@ -882,12 +898,12 @@ machine only_feasible_case(
 }
 
 machine closed_symbol(
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     binding: u64
 ) -> bool {
     transition {
-        binding == 0 || binding > typed.callable_contracts.length -> false,
-        _ -> typed.callable_contracts[binding - 1].plain_closed
+        binding == 0 || binding > facts.callable_contracts.length -> false,
+        _ -> facts.callable_contracts[binding - 1].plain_closed
     }
 }
 
@@ -895,7 +911,7 @@ machine closed_symbol(
 // this value. A closed signature has no crash routes.
 machine check_callable_binding(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     local: |lpir|::LoweredLocal,
     value: |lpir|::LoweredInst,
     machine_id: u32,
@@ -905,11 +921,11 @@ machine check_callable_binding(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) {
     let binding: u64 = local.sym_id as u64;
-    let alias: u64 = match |tside|::type_kind(@typed.pool, local.type_id) == |tside|::TY_KIND_DATA {
-        true -> |tside|::type_data_a(@typed.pool, local.type_id) as u64,
+    let alias: u64 = match |lowered_types|::type_kind(@facts.pool, local.type_id) == |lowered_types|::TY_KIND_DATA {
+        true -> |lowered_types|::type_data_a(@facts.pool, local.type_id) as u64,
         false -> 0
     };
-    match closed_symbol(typed, binding) || closed_symbol(typed, alias) {
+    match closed_symbol(facts, binding) || closed_symbol(facts, alias) {
         true -> {
             let target: u32 = |lpir|::find_machine_by_spec(program, value.arg_a);
             let effects: |check_workspace|::CrashContract = |crash_contracts|::contract_for(workspace, target);
@@ -933,29 +949,29 @@ machine check_callable_binding(
 // call argument or propagating the target's normal return facts.
 machine valid_machine_value(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     inst: |lpir|::LoweredInst
 ) -> bool {
     let id: u64 = |lpir|::find_machine_by_spec(program, inst.arg_a) as u64;
     let symbol: u64 = inst.arg_b as u64;
     let signature: u32 = inst.type_id;
     transition {
-        id == 0 || id > program.machines.length || symbol == 0 || symbol > typed.sym_types.length || inst.imm_u64 != 0 -> false,
-        typed.sym_types[symbol - 1] != signature || |tside|::type_kind(@typed.pool, signature) != |tside|::TY_KIND_MACHINE -> false,
+        id == 0 || id > program.machines.length || symbol == 0 || symbol > facts.sym_types.length || inst.imm_u64 != 0 -> false,
+        facts.sym_types[symbol - 1] != signature || |lowered_types|::type_kind(@facts.pool, signature) != |lowered_types|::TY_KIND_MACHINE -> false,
         _ -> {
             let target: |lpir|::LoweredMachine = program.machines[id - 1];
             let start: u64 = target.param_start as u64;
-            let first: u64 = |tside|::type_data_a(@typed.pool, signature) as u64;
+            let first: u64 = |lowered_types|::type_data_a(@facts.pool, signature) as u64;
             let count: u64 = target.param_count as u64;
-            let used: u64 = typed.pool.args_count as u64;
+            let used: u64 = facts.pool.args_count as u64;
             let locals: u64 = program.local_count as u64;
             transition {
-                target.sym_id != inst.arg_b || target.return_type != |tside|::type_data_c(@typed.pool, signature) -> false,
-                target.param_start != target.local_start || target.param_count != |tside|::type_data_b(@typed.pool, signature) || count >(target.local_count as u64) ->
+                target.sym_id != inst.arg_b || target.return_type != |lowered_types|::type_data_c(@facts.pool, signature) -> false,
+                target.param_start != target.local_start || target.param_count != |lowered_types|::type_data_b(@facts.pool, signature) || count >(target.local_count as u64) ->
                     false,
-                used > typed.pool.args.length || first > used || count > used - first -> false,
+                used > facts.pool.args.length || first > used || count > used - first -> false,
                 locals > program.locals.length || start > locals || count > locals - start -> false,
-                _ -> parameters(@program.locals[..], @typed.pool.args[..], start, first, count)
+                _ -> parameters(@program.locals[..], @facts.pool.args[..], start, first, count)
             }
         }
     }
@@ -971,7 +987,7 @@ machine valid_machine_value(
         transition {
             remaining == 0 -> true,
             slot >= slots.length || arg >= types.length -> false,
-            !slots[slot].is_param || types[arg] == |tside|::TYPE_NONE || slots[slot].type_id != types[arg] -> false,
+            !slots[slot].is_param || types[arg] == |lowered_types|::TYPE_NONE || slots[slot].type_id != types[arg] -> false,
             _ -> parameters(slots, types, slot + 1, arg + 1, remaining - 1)
         }
     }
@@ -982,7 +998,7 @@ machine valid_machine_value(
 // particular arguments happen to satisfy a stronger precondition.
 machine valid_stored_contract(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     workspace: @|check_workspace|::MachineCheckWorkspace,
     id: u64,
     operand: u64
@@ -998,16 +1014,16 @@ machine valid_stored_contract(
                 program.comparison_count != 0 && (!|lpir|::comparison_index_ready(program) || |lpir|::first_comparison_for_owner(program, id - 1) != 0) -> false,
                 effects.trap.may_crash || effects.abort.may_crash || effects.guaranteed -> false,
                 // Private declarations may discharge optional termination in their bodies.
-                program.progress[id - 1].may_diverge || !nonwaiting(typed, row.sym_id as u64) -> false,
-                row.return_type != |tside|::TYPE_UNIT && !scalar(typed, row.return_type) -> false,
-                closed_binding(program, typed, local) ->
+                program.progress[id - 1].may_diverge || !nonwaiting(facts, row.sym_id as u64) -> false,
+                row.return_type != |lowered_types|::TYPE_UNIT && !scalar(facts, row.return_type) -> false,
+                closed_binding(program, facts, local) ->
                     program.guarantees[id - 1] in |lpir|::ScalarGuarantee::Absent && unrestricted(
                         program,
-                        typed,
+                        facts,
                         row.param_start as u64,
                         row.param_count as u64
                     ),
-                _ -> exact_bound(program, typed, local, id - 1)
+                _ -> exact_bound(program, facts, local, id - 1)
             }
         }
     }
@@ -1016,7 +1032,7 @@ machine valid_stored_contract(
     // stronger requirement or a weaker promise. Accept only equal ranges.
     machine exact_bound(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         local: u64,
         owner: u64
     ) -> bool {
@@ -1027,10 +1043,10 @@ machine valid_stored_contract(
                 let position: u64 = target.param_start as u64;
                 transition {
                     target.param_count != 1 || position >= program.locals.length || position >= (program.local_count as u64) -> false,
-                    !program.locals[position].is_param || !scalar(typed, program.locals[position].type_id) || program.locals[position].entry_multiple != 0 ->
+                    !program.locals[position].is_param || !scalar(facts, program.locals[position].type_id) || program.locals[position].entry_multiple != 0 ->
                         false,
                     _ ->
-                        match bound_for_local(program, typed, program.locals[local - 1]) {
+                        match bound_for_local(program, facts, program.locals[local - 1]) {
                             |lpir|::CallableBound::Input { maximum } ->
                                 program.guarantees[owner] in |lpir|::ScalarGuarantee::Precondition && exact(program.locals[position].entry_range, maximum)
                                     && no_extra_guards(program, owner + 1, program.guard_count),
@@ -1070,19 +1086,19 @@ machine valid_stored_contract(
 
     machine bound_for_local(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         local: |lpir|::LoweredLocal
     ) -> |lpir|::CallableBound {
         let binding: u64 = (local.sym_id as u64) -| 1;
         transition {
-            local.sym_id == 0 || binding >= typed.callable_contracts.length || binding >= typed.sym_types.length -> |lpir|::CallableBound::Absent,
-            typed.sym_types[binding] != local.type_id || !typed.callable_contracts[binding].service_reach_is_explicit -> |lpir|::CallableBound::Absent,
+            local.sym_id == 0 || binding >= facts.callable_contracts.length || binding >= facts.sym_types.length -> |lpir|::CallableBound::Absent,
+            facts.sym_types[binding] != local.type_id || !facts.callable_contracts[binding].service_reach_is_explicit -> |lpir|::CallableBound::Absent,
             _ -> {
-                let scope: u64 = typed.callable_contracts[binding].signature as u64;
+                let scope: u64 = facts.callable_contracts[binding].signature as u64;
                 let slot: u64 = scope -| 1;
                 transition {
-                    scope == 0 || slot >= program.callable_bounds.length || slot >= typed.sym_types.length -> |lpir|::CallableBound::Absent,
-                    typed.sym_types[slot] != local.type_id -> |lpir|::CallableBound::Absent,
+                    scope == 0 || slot >= program.callable_bounds.length || slot >= facts.sym_types.length -> |lpir|::CallableBound::Absent,
+                    facts.sym_types[slot] != local.type_id -> |lpir|::CallableBound::Absent,
                     _ -> program.callable_bounds[slot]
                 }
             }
@@ -1101,36 +1117,36 @@ machine valid_stored_contract(
 
     machine closed_binding(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         local: u64
     ) -> bool {
         transition {
             local == 0 || local > program.locals.length -> false,
-            _ -> closed_symbol(typed, program.locals[local - 1].sym_id as u64)
+            _ -> closed_symbol(facts, program.locals[local - 1].sym_id as u64)
         }
     }
 
     machine nonwaiting(
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         symbol: u64
     ) -> bool {
         transition {
-            symbol == 0 || symbol > typed.waiting.length -> false,
+            symbol == 0 || symbol > facts.waiting.length -> false,
             _ ->
-                typed.waiting[symbol - 1].suspend_modality == |semantics|::MODALITY_NEVER && typed.waiting[symbol - 1].block_modality == |semantics|::MODALITY_NEVER
+                facts.waiting[symbol - 1].suspend_modality == |semantics|::MODALITY_NEVER && facts.waiting[symbol - 1].block_modality == |semantics|::MODALITY_NEVER
         }
     }
 
     machine scalar(
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         ty: u32
     ) -> bool {
-        ty == |tside|::TYPE_BOOL || |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_INT
+        ty == |lowered_types|::TYPE_BOOL || |lowered_types|::type_kind(@facts.pool, ty) == |lowered_types|::TY_KIND_INT
     }
 
     machine unrestricted(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         first: u64,
         remaining: u64
     ) -> bool
@@ -1138,9 +1154,9 @@ machine valid_stored_contract(
         transition {
             remaining == 0 -> true,
             first >= program.locals.length || first >= (program.local_count as u64) -> false,
-            program.locals[first].entry_multiple != 0 || !(program.locals[first].entry_range in |lpir|::EntryRange::Unrestricted) || !scalar(typed, program.locals[first].type_id) ->
+            program.locals[first].entry_multiple != 0 || !(program.locals[first].entry_range in |lpir|::EntryRange::Unrestricted) || !scalar(facts, program.locals[first].type_id) ->
                 false,
-            _ -> unrestricted(program, typed, first + 1, remaining - 1)
+            _ -> unrestricted(program, facts, first + 1, remaining - 1)
         }
     }
 }

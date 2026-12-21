@@ -2,7 +2,7 @@ use proofs/bounds/branch_bounds.omg;
 use call_progress.omg;
 use proofs/bounds/integer_bounds.omg;
 use proofs/bounds/value_origins.omg;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {stage06_proof_counterexample}/known_bits.omg as s6_kb;
@@ -14,15 +14,15 @@ const F64_INF_KEY: i128 = 9218868437227405312i128;
 machine is_float_type(
     type_id: u32
 ) -> bool {
-    type_id == |tside|::TYPE_F32 || type_id == |tside|::TYPE_F64
+    type_id == |lowered_types|::TYPE_F32 || type_id == |lowered_types|::TYPE_F64
 }
 
 machine float_carrier_interval(
     type_id: u32
 ) -> |cverdict|::Interval {
     transition {
-        type_id == |tside|::TYPE_F32 -> |cverdict|::Interval { known: true, minimum: -F32_INF_KEY, maximum: F32_INF_KEY },
-        type_id == |tside|::TYPE_F64 -> |cverdict|::Interval { known: true, minimum: -F64_INF_KEY, maximum: F64_INF_KEY },
+        type_id == |lowered_types|::TYPE_F32 -> |cverdict|::Interval { known: true, minimum: -F32_INF_KEY, maximum: F32_INF_KEY },
+        type_id == |lowered_types|::TYPE_F64 -> |cverdict|::Interval { known: true, minimum: -F64_INF_KEY, maximum: F64_INF_KEY },
         _ -> |cverdict|::Interval { .. }
     }
 }
@@ -57,26 +57,26 @@ machine float_const_order_interval(
 }
 
 machine unwrap_integer_carrier(
-    pool: @|tside|::TypePool,
+    pool: @|lowered_types|::TypePool,
     type_id: u32
 ) -> u32 {
-    let kind: u8 = |tside|::type_kind(pool, type_id);
-    match kind == |tside|::TY_KIND_POLICY_INTEGER || kind == |tside|::TY_KIND_CONST_INTEGER {
-        true -> |tside|::type_data_a(pool, type_id),
+    let kind: u8 = |lowered_types|::type_kind(pool, type_id);
+    match kind == |lowered_types|::TY_KIND_POLICY_INTEGER || kind == |lowered_types|::TY_KIND_CONST_INTEGER {
+        true -> |lowered_types|::type_data_a(pool, type_id),
         false -> type_id
     }
 }
 
 machine int_type_bit_width(
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     type_id: u32
 ) -> u32 {
-    let carrier_ty: u32 = unwrap_integer_carrier(@typed.pool, type_id);
-    let type_kind: u8 = |tside|::type_kind(@typed.pool, carrier_ty);
+    let carrier_ty: u32 = unwrap_integer_carrier(@facts.pool, type_id);
+    let type_kind: u8 = |lowered_types|::type_kind(@facts.pool, carrier_ty);
     match {
-        carrier_ty == |tside|::TYPE_NONE || type_kind == |tside|::TY_KIND_UNTYPED_INT -> 64u32,
-        type_kind == |tside|::TY_KIND_INT -> {
-            let bits: u32 = |tside|::type_data_b(@typed.pool, carrier_ty);
+        carrier_ty == |lowered_types|::TYPE_NONE || type_kind == |lowered_types|::TY_KIND_UNTYPED_INT -> 64u32,
+        type_kind == |lowered_types|::TY_KIND_INT -> {
+            let bits: u32 = |lowered_types|::type_data_b(@facts.pool, carrier_ty);
             match bits == 0u32 {
                 true -> 64u32,
                 false -> bits
@@ -87,11 +87,11 @@ machine int_type_bit_width(
 }
 
 machine int_type_is_signed(
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     type_id: u32
 ) -> bool {
-    let carrier_ty: u32 = unwrap_integer_carrier(@typed.pool, type_id);
-    |tside|::type_kind(@typed.pool, carrier_ty) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, carrier_ty) == 1u32
+    let carrier_ty: u32 = unwrap_integer_carrier(@facts.pool, type_id);
+    |lowered_types|::type_kind(@facts.pool, carrier_ty) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(@facts.pool, carrier_ty) == 1u32
 }
 
 machine get_value_kb(
@@ -401,7 +401,7 @@ machine exact_left_fits(
 // Subtraction asks about the minuend first, opposite to a lower bound.
 machine difference_order(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     machine_id: u32,
     carrier: u32,
     left: u32,
@@ -417,7 +417,7 @@ machine difference_order(
         !prior.less || program.comparison_count == 0 || program.comparison_count > program.comparisons.length -> prior,
         machine_slot == 0 || machine_slot > program.machine_count as u64 || machine_slot > program.machines.length -> prior,
         a == 0 || b == 0 || a > program.locals.length || b > program.locals.length -> prior,
-        (left_is_length || right_is_length) && carrier != |tside|::TYPE_U64 -> prior,
+        (left_is_length || right_is_length) && carrier != |lowered_types|::TYPE_U64 -> prior,
         _ -> {
             let target: |lpir|::LoweredMachine = program.machines[machine_slot - 1];
             let start: u64 = target.param_start as u64;
@@ -425,15 +425,15 @@ machine difference_order(
             let a_ok: bool = match left_is_length {
                 false -> program.locals[a - 1].type_id == carrier,
                 true -> {
-                    let k: u8 = |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, program.locals[a - 1].type_id));
-                    k == |tside|::TY_KIND_SLICE || k == |tside|::TY_KIND_ARRAY
+                    let k: u8 = |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, program.locals[a - 1].type_id));
+                    k == |lowered_types|::TY_KIND_SLICE || k == |lowered_types|::TY_KIND_ARRAY
                 }
             };
             let b_ok: bool = match right_is_length {
                 false -> program.locals[b - 1].type_id == carrier,
                 true -> {
-                    let k: u8 = |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, program.locals[b - 1].type_id));
-                    k == |tside|::TY_KIND_SLICE || k == |tside|::TY_KIND_ARRAY
+                    let k: u8 = |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, program.locals[b - 1].type_id));
+                    k == |lowered_types|::TY_KIND_SLICE || k == |lowered_types|::TY_KIND_ARRAY
                 }
             };
             transition {

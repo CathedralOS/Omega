@@ -814,7 +814,7 @@ machine check_call(
     check(identities <= lowered.comparisons.length);
     check_equalities(@lowered, identities);
     mutable verdict: |cverdict|::CheckedProgramVerdict;
-    |stage06_check|::check_lowered_program(@lowered, @typed, @mutable verdict);
+    |stage06_check|::check_lowered_program(@lowered, @mutable verdict);
     match accepted {
         true -> check(|stage06_check|::is_admitted(@verdict)),
         false -> check(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION)

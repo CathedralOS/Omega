@@ -2,7 +2,6 @@
 // machine_checks.omg drives the checks and verdict_checks.omg combines
 // their refusals before admission.
 
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use machine_checks.omg;
@@ -15,7 +14,6 @@ public machine is_admitted(
 
 public machine check_lowered_program(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) {
     |cverdict|::init_checked_verdict(verdict);
@@ -26,6 +24,6 @@ public machine check_lowered_program(
         !|lpir|::is_ok(program) -> {},
         machine_count > |lpir|::MAX_LOWERED_MACHINES || program.crash_route_count > |lpir|::MAX_CRASH_ROUTES ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
-        _ -> |machine_checks|::check_machines(program, typed, machine_count, verdict)
+        _ -> |machine_checks|::check_machines(program, @program.types, machine_count, verdict)
     }
 }

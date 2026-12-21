@@ -1,7 +1,7 @@
 // A comparison constrains each of its operands on the chosen edge.
 // Derive the constraint from the checked SSA operands. Repeated reads can
 // reuse it only while the local denotes that same value.
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checks;
 use {stage06_proof_counterexample}/known_bits.omg as bits;
@@ -61,17 +61,17 @@ public machine carrier(
 }
 
 machine unwrap_integer_carrier(
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     raw_ty: u32
 ) -> u32 {
-    let raw_kind: u8 = |types|::type_kind(@typed.pool, raw_ty);
+    let raw_kind: u8 = |types|::type_kind(@facts.pool, raw_ty);
     let ty: u32 = match raw_kind == |types|::TY_KIND_POLICY_INTEGER || raw_kind == |types|::TY_KIND_CONST_INTEGER {
-        true -> |types|::type_data_a(@typed.pool, raw_ty),
+        true -> |types|::type_data_a(@facts.pool, raw_ty),
         false -> raw_ty
     };
-    let kind: u32 = |types|::type_data_a(@typed.pool, ty);
-    let width: u32 = |types|::type_data_b(@typed.pool, ty);
-    match |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_INT && kind <= 1u32 && width > 0u32 && width <= 64u32 {
+    let kind: u32 = |types|::type_data_a(@facts.pool, ty);
+    let width: u32 = |types|::type_data_b(@facts.pool, ty);
+    match |types|::type_kind(@facts.pool, ty) == |types|::TY_KIND_INT && kind <= 1u32 && width > 0u32 && width <= 64u32 {
         true -> ty,
         false -> |types|::TYPE_NONE
     }
@@ -96,7 +96,7 @@ machine exact_singleton(
 
 machine affine_term(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     id: u32,
     follow_local_init: bool,
@@ -116,7 +116,7 @@ machine affine_term(
             let inst: |ir|::LoweredInst = program.insts[slot];
             transition {
                 inst.op == |ir|::OP_COLLECTION_LENGTH -> {
-                    let col: u32 = stable_collection_local(program, typed, inst.arg_a);
+                    let col: u32 = stable_collection_local(program, facts, inst.arg_a);
                     match col != 0u32 {
                         true -> AffineTerm { local: col, delta: acc_delta },
                         false -> fallback
@@ -146,20 +146,20 @@ machine affine_term(
                                         true -> AffineTerm { local: direct, delta: acc_delta },
                                         false -> fallback
                                     },
-                                true -> affine_term(program, typed, verdict, init, true, acc_delta, next_fb_local, next_fb_delta, depth - 1u64)
+                                true -> affine_term(program, facts, verdict, init, true, acc_delta, next_fb_local, next_fb_delta, depth - 1u64)
                             }
                         }
                     }
                 },
                 (inst.op == |ir|::OP_ADD || inst.op == |ir|::OP_SUB) && slot < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[slot] -> {
-                    let inst_ty: u32 = unwrap_integer_carrier(typed, inst.type_id);
+                    let inst_ty: u32 = unwrap_integer_carrier(facts, inst.type_id);
                     let a_idx: u64 = inst.arg_a as u64;
                     let b_idx: u64 = inst.arg_b as u64;
                     transition inst_ty != |types|::TYPE_NONE && a_idx > 0u64 && a_idx <= (program.inst_count as u64) && a_idx <= program.insts.length
                             && b_idx > 0u64 && b_idx <= (program.inst_count as u64) && b_idx <= program.insts.length && unwrap_integer_carrier(
-                            typed,
+                            facts,
                             program.insts[a_idx - 1u64].type_id
-                        ) == inst_ty && unwrap_integer_carrier(typed, program.insts[b_idx - 1u64].type_id) == inst_ty {
+                        ) == inst_ty && unwrap_integer_carrier(facts, program.insts[b_idx - 1u64].type_id) == inst_ty {
                         false -> fallback,
                         true -> {
                             let b_const: SingletonConst = exact_singleton(verdict, inst.arg_b);
@@ -171,14 +171,14 @@ machine affine_term(
                                         false -> acc_delta - b_const.value
                                     };
                                     transition next_delta >= -DELTA_LIMIT && next_delta <= DELTA_LIMIT {
-                                        true -> affine_term(program, typed, verdict, inst.arg_a, true, next_delta, fallback_local, fallback_delta, depth - 1u64),
+                                        true -> affine_term(program, facts, verdict, inst.arg_a, true, next_delta, fallback_local, fallback_delta, depth - 1u64),
                                         false -> fallback
                                     }
                                 },
                                 inst.op == |ir|::OP_ADD && a_const.known && a_const.value >= -DELTA_LIMIT && a_const.value <= DELTA_LIMIT -> {
                                     let next_delta: i128 = acc_delta + a_const.value;
                                     transition next_delta >= -DELTA_LIMIT && next_delta <= DELTA_LIMIT {
-                                        true -> affine_term(program, typed, verdict, inst.arg_b, true, next_delta, fallback_local, fallback_delta, depth - 1u64),
+                                        true -> affine_term(program, facts, verdict, inst.arg_b, true, next_delta, fallback_local, fallback_delta, depth - 1u64),
                                         false -> fallback
                                     }
                                 },
@@ -197,25 +197,25 @@ machine affine_term(
 // when a checked value has no narrower fact yet.
 public machine operand(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     id: u32
 ) -> Operand {
-    operand_with_mode(program, typed, verdict, id, false)
+    operand_with_mode(program, facts, verdict, id, false)
 }
 
 public machine affine_operand(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     id: u32
 ) -> Operand {
-    operand_with_mode(program, typed, verdict, id, true)
+    operand_with_mode(program, facts, verdict, id, true)
 }
 
 machine operand_with_mode(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     id: u32,
     follow_local_init: bool
@@ -227,13 +227,13 @@ machine operand_with_mode(
             let slot: u64 = index - 1;
             let inst: |ir|::LoweredInst = program.insts[slot];
             let raw_ty: u32 = inst.type_id;
-            let raw_kind: u8 = |types|::type_kind(@typed.pool, raw_ty);
+            let raw_kind: u8 = |types|::type_kind(@facts.pool, raw_ty);
             let ty: u32 = match raw_kind == |types|::TY_KIND_POLICY_INTEGER || raw_kind == |types|::TY_KIND_CONST_INTEGER {
-                true -> |types|::type_data_a(@typed.pool, raw_ty),
+                true -> |types|::type_data_a(@facts.pool, raw_ty),
                 false -> raw_ty
             };
-            let width: u32 = |types|::type_data_b(@typed.pool, ty);
-            let kind: u32 = |types|::type_data_a(@typed.pool, ty);
+            let width: u32 = |types|::type_data_b(@facts.pool, ty);
+            let kind: u32 = |types|::type_data_a(@facts.pool, ty);
             let full: |checks|::Interval = carrier(width, kind == 1);
             let known: |checks|::Interval = verdict.ranges[slot];
             let fkind: u8 = match {
@@ -256,13 +256,13 @@ machine operand_with_mode(
                         float_kind: fkind
                     }
                 },
-                |types|::type_kind(@typed.pool, ty) != |types|::TY_KIND_INT || kind > 1 || !full.known -> Operand { .. },
+                |types|::type_kind(@facts.pool, ty) != |types|::TY_KIND_INT || kind > 1 || !full.known -> Operand { .. },
                 _ -> {
                     // An immutable collection local (or a `@mutable [T]` slice parameter,
                     // whose binding and length are immutable) has one numeric observation:
                     // its length. Exact-proved `OP_ADD`/`OP_SUB` with a constant preserves
                     // that identity plus an affine offset.
-                    let affine: AffineTerm = affine_term(program, typed, verdict, id, follow_local_init, 0i128, 0u32, 0i128, 4u64);
+                    let affine: AffineTerm = affine_term(program, facts, verdict, id, follow_local_init, 0i128, 0u32, 0i128, 4u64);
                     transition {
                         known.known && known.minimum >= full.minimum && known.minimum <= known.maximum && known.maximum <= full.maximum ->
                             Operand { local: affine.local, delta: affine.delta, range: known, .. },
@@ -289,7 +289,7 @@ public machine stable_local(
 
 public machine stable_collection_local(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     id: u32
 ) -> u32 {
     let local: u32 = loaded_local(program, id);
@@ -300,7 +300,7 @@ public machine stable_collection_local(
             let row: |ir|::LoweredLocal = program.locals[slot - 1];
             match {
                 !row.is_mutable -> canonical_immutable_local(program, local, 4u64),
-                row.is_param && |types|::type_kind(@typed.pool, row.type_id) == |types|::TY_KIND_REFERENCE && (|types|::type_kind(@typed.pool, |types|::type_data_a(@typed.pool, row.type_id)) == |types|::TY_KIND_SLICE || |types|::type_kind(@typed.pool, |types|::type_data_a(@typed.pool, row.type_id)) == |types|::TY_KIND_ARRAY) ->
+                row.is_param && |types|::type_kind(@facts.pool, row.type_id) == |types|::TY_KIND_REFERENCE && (|types|::type_kind(@facts.pool, |types|::type_data_a(@facts.pool, row.type_id)) == |types|::TY_KIND_SLICE || |types|::type_kind(@facts.pool, |types|::type_data_a(@facts.pool, row.type_id)) == |types|::TY_KIND_ARRAY) ->
                     local,
                 _ -> 0u32
             }
@@ -445,7 +445,7 @@ public machine loaded_local(
 
 public machine read(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     block: |ir|::LoweredBlock,
     first: u64
@@ -454,7 +454,7 @@ public machine read(
     let no: u64 = block.term_target_false as u64;
     transition block.terminator_kind == |ir|::TERM_BRANCH && yes != no && yes > first && no > first {
         false -> Branch { .. },
-        true -> comparison(program, typed, verdict, block.term_val_a as u64, yes - first, no - first)
+        true -> comparison(program, facts, verdict, block.term_val_a as u64, yes - first, no - first)
     }
 }
 
@@ -467,7 +467,7 @@ data BooleanOperand [copy] {
 
 machine against_literal(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     candidate: u32,
     other: u32,
     unequal: bool
@@ -478,7 +478,7 @@ machine against_literal(
         false -> BooleanOperand { .. },
         true -> {
             let literal: |ir|::LoweredInst = program.insts[id - 1];
-            transition literal.op == |ir|::OP_CONST_BOOL && literal.imm_u64 <= 1 && |types|::is_boolean_type(@typed.pool, literal.type_id) && literal.type_id == program.insts[peer - 1].type_id {
+            transition literal.op == |ir|::OP_CONST_BOOL && literal.imm_u64 <= 1 && |types|::is_boolean_type(@facts.pool, literal.type_id) && literal.type_id == program.insts[peer - 1].type_id {
                 true -> BooleanOperand {
                         value: other as u64,
                         inverted: (literal.imm_u64 == 0) != unequal
@@ -502,7 +502,7 @@ machine measured_collection(
 
 machine comparison(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     condition: u64,
     yes: u64,
@@ -517,20 +517,20 @@ machine comparison(
             let inner: BooleanOperand = match {
                 op == |ir|::OP_LOG_NOT -> BooleanOperand { value: test.arg_a as u64, inverted: true },
                 op == |ir|::OP_EQ || op == |ir|::OP_NE -> {
-                    let right: BooleanOperand = against_literal(program, typed, test.arg_b, test.arg_a, op == |ir|::OP_NE);
+                    let right: BooleanOperand = against_literal(program, facts, test.arg_b, test.arg_a, op == |ir|::OP_NE);
                     match right.value != 0 {
                         true -> right,
-                        false -> against_literal(program, typed, test.arg_a, test.arg_b, op == |ir|::OP_NE)
+                        false -> against_literal(program, facts, test.arg_a, test.arg_b, op == |ir|::OP_NE)
                     }
                 },
                 _ -> BooleanOperand { .. }
             };
             transition {
-                !|types|::is_boolean_type(@typed.pool, test.type_id) -> Branch { .. },
+                !|types|::is_boolean_type(@facts.pool, test.type_id) -> Branch { .. },
                 inner.value > 0 && inner.value < condition -> {
                     transition inner.inverted {
-                        true -> comparison(program, typed, verdict, inner.value, no, yes),
-                        false -> comparison(program, typed, verdict, inner.value, yes, no)
+                        true -> comparison(program, facts, verdict, inner.value, no, yes),
+                        false -> comparison(program, facts, verdict, inner.value, yes, no)
                     }
                 },
                 op == |ir|::OP_LOG_AND -> Branch {
@@ -550,9 +550,9 @@ machine comparison(
                         ..
                     },
                 op == |ir|::OP_EQ || op == |ir|::OP_NE || op == |ir|::OP_LT || op == |ir|::OP_LE || op == |ir|::OP_GT || op == |ir|::OP_GE -> {
-                    let left_op: Operand = operand(program, typed, verdict, test.arg_a);
-                    let right_op: Operand = operand(program, typed, verdict, test.arg_b);
-                    let alt: AltOperands = difference_alt(program, typed, verdict, test.arg_a, test.arg_b, left_op, right_op);
+                    let left_op: Operand = operand(program, facts, verdict, test.arg_a);
+                    let right_op: Operand = operand(program, facts, verdict, test.arg_b);
+                    let alt: AltOperands = difference_alt(program, facts, verdict, test.arg_a, test.arg_b, left_op, right_op);
                     Branch {
                         positive: yes,
                         negative: no,
@@ -583,7 +583,7 @@ data AltOperands [copy] {
 
 machine unwrap_exact_sub(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     id: u32,
     depth: u64
@@ -597,14 +597,14 @@ machine unwrap_exact_sub(
             let inst: |ir|::LoweredInst = program.insts[slot];
             transition {
                 inst.op == |ir|::OP_SUB && (inst.imm_u64 == 0u64 || inst.imm_u64 == 3u64) && slot < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[slot] -> {
-                    let inst_ty: u32 = unwrap_integer_carrier(typed, inst.type_id);
+                    let inst_ty: u32 = unwrap_integer_carrier(facts, inst.type_id);
                     let a_idx: u64 = inst.arg_a as u64;
                     let b_idx: u64 = inst.arg_b as u64;
                     match inst_ty != |types|::TYPE_NONE && a_idx > 0u64 && a_idx <= (program.inst_count as u64) && a_idx <= program.insts.length
                             && b_idx > 0u64 && b_idx <= (program.inst_count as u64) && b_idx <= program.insts.length && unwrap_integer_carrier(
-                            typed,
+                            facts,
                             program.insts[a_idx - 1u64].type_id
-                        ) == inst_ty && unwrap_integer_carrier(typed, program.insts[b_idx - 1u64].type_id) == inst_ty {
+                        ) == inst_ty && unwrap_integer_carrier(facts, program.insts[b_idx - 1u64].type_id) == inst_ty {
                         true -> index,
                         false -> 0u64
                     }
@@ -612,7 +612,7 @@ machine unwrap_exact_sub(
                 inst.op == |ir|::OP_LOAD_LOCAL -> {
                     let init: u32 = unique_immutable_init(program, id);
                     match init != 0u32 && init != id {
-                        true -> unwrap_exact_sub(program, typed, verdict, init, depth - 1u64),
+                        true -> unwrap_exact_sub(program, facts, verdict, init, depth - 1u64),
                         false -> 0u64
                     }
                 },
@@ -624,19 +624,19 @@ machine unwrap_exact_sub(
 
 machine build_diff_alt(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     sub_id: u32,
     const_val: i128,
     sub_on_left: bool
 ) -> AltOperands {
-    let sub_index: u64 = unwrap_exact_sub(program, typed, verdict, sub_id, 4u64);
+    let sub_index: u64 = unwrap_exact_sub(program, facts, verdict, sub_id, 4u64);
     transition sub_index == 0u64 || sub_index > program.insts.length || const_val < -DELTA_LIMIT || const_val > DELTA_LIMIT {
         true -> AltOperands { .. },
         false -> {
             let sub: |ir|::LoweredInst = program.insts[sub_index - 1u64];
-            let a_op: Operand = affine_operand(program, typed, verdict, sub.arg_a);
-            let b_op: Operand = affine_operand(program, typed, verdict, sub.arg_b);
+            let a_op: Operand = affine_operand(program, facts, verdict, sub.arg_a);
+            let b_op: Operand = affine_operand(program, facts, verdict, sub.arg_b);
             transition a_op.float_kind != FLOAT_NONE || b_op.float_kind != FLOAT_NONE || !a_op.range.known || !b_op.range.known || b_op.local == 0u32
                     || (a_op.local == 0u32 && !singleton(a_op)) || a_op.local == b_op.local || b_op.delta < -DELTA_LIMIT || b_op.delta > DELTA_LIMIT
                     || b_op.range.minimum < -DELTA_LIMIT || b_op.range.minimum > DELTA_LIMIT || b_op.range.maximum < -DELTA_LIMIT || b_op.range.maximum > DELTA_LIMIT {
@@ -670,7 +670,7 @@ machine build_diff_alt(
 
 machine difference_alt(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     left_id: u32,
     right_id: u32,
@@ -678,8 +678,8 @@ machine difference_alt(
     right_op: Operand
 ) -> AltOperands {
     transition {
-        singleton(right_op) && right_op.float_kind == FLOAT_NONE -> build_diff_alt(program, typed, verdict, left_id, right_op.range.minimum, true),
-        singleton(left_op) && left_op.float_kind == FLOAT_NONE -> build_diff_alt(program, typed, verdict, right_id, left_op.range.minimum, false),
+        singleton(right_op) && right_op.float_kind == FLOAT_NONE -> build_diff_alt(program, facts, verdict, left_id, right_op.range.minimum, true),
+        singleton(left_op) && left_op.float_kind == FLOAT_NONE -> build_diff_alt(program, facts, verdict, right_id, left_op.range.minimum, false),
         _ -> AltOperands { .. }
     }
 }
@@ -768,7 +768,7 @@ public machine has_block(
 // says nothing about changes since the enclosing local was loaded.
 machine stable_subject(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     subject: u64,
     unmodified: bool,
     projected: bool,
@@ -780,12 +780,12 @@ machine stable_subject(
         _ -> {
             let base: |ir|::LoweredInst = program.insts[subject - 1];
             let source: u64 = base.arg_a as u64;
-            let kind: u8 = |types|::type_kind(@typed.pool, base.type_id);
+            let kind: u8 = |types|::type_kind(@facts.pool, base.type_id);
             transition {
-                kind == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@typed.pool, base.type_id) != |types|::REF_ACCESS_SHARED ->
-                    (projected || scalar_copy) && unmodified && |types|::type_data_b(@typed.pool, base.type_id) == |types|::REF_ACCESS_MUTABLE
+                kind == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, base.type_id) != |types|::REF_ACCESS_SHARED ->
+                    (projected || scalar_copy) && unmodified && |types|::type_data_b(@facts.pool, base.type_id) == |types|::REF_ACCESS_MUTABLE
                         && source > 0 && source <= program.locals.length && program.locals[source - 1].is_param && loaded_local(program, subject as u32) == base.arg_a,
-                base.op == |ir|::OP_FIELD_READ && base.imm_u64 == 0 && source < subject -> stable_subject(program, typed, source, unmodified, true, scalar_copy),
+                base.op == |ir|::OP_FIELD_READ && base.imm_u64 == 0 && source < subject -> stable_subject(program, facts, source, unmodified, true, scalar_copy),
                 base.op != |ir|::OP_LOAD_LOCAL && base.op != |ir|::OP_PARAM -> false,
                 source == 0 || source > program.locals.length -> false,
                 !program.locals[source - 1].is_mutable -> true,
@@ -801,7 +801,7 @@ machine stable_subject(
 // mutable local needs an unchanged history from its load to this read.
 public machine payload_case(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     branches: @[Branch],
     positive: @BlockSet,
     negative: @BlockSet,
@@ -810,19 +810,19 @@ public machine payload_case(
 ) -> u32 {
     let subject: u64 = read.arg_a as u64;
     transition {
-        read.imm_u64 == 0 || read.imm_u64 > |types|::MAX_TYPED_SYMBOLS || subject == 0 || subject > program.insts.length -> 0,
+        read.imm_u64 == 0 || read.imm_u64 > |types|::MAX_SYMBOLS || subject == 0 || subject > program.insts.length -> 0,
         _ -> {
             let base: |ir|::LoweredInst = program.insts[subject - 1];
-            let ty: u32 = |types|::reference_carrier(@typed.pool, base.type_id);
+            let ty: u32 = |types|::reference_carrier(@facts.pool, base.type_id);
             transition {
                 // A scalar copy ends its observation at the read. The exact
                 // tested parameter must still be unchanged at this point.
-                !stable_subject(program, typed, subject, unmodified, false, read.type_id == |types|::TYPE_BOOL || (read.type_id >= |types|::TYPE_U8 && read.type_id <= |types|::TYPE_I64)) ->
+                !stable_subject(program, facts, subject, unmodified, false, read.type_id == |types|::TYPE_BOOL || (read.type_id >= |types|::TYPE_U8 && read.type_id <= |types|::TYPE_I64)) ->
                     0,
                 tested(branches, negative, read.arg_a, read.imm_u64, negative.limit) -> 0,
                 tested(branches, positive, read.arg_a, read.imm_u64, positive.limit) -> read.imm_u64 as u32,
                 _ -> {
-                    let owner: u32 = |types|::type_data_a(@typed.pool, ty);
+                    let owner: u32 = |types|::type_data_a(@facts.pool, ty);
                     match |ir|::record_for(program, owner) {
                         |ir|::SourceRecord::Cases { first, count } -> {
                             let start: u64 = first as u64;
@@ -1061,7 +1061,7 @@ data AddendMatch [copy] {
 
 public machine branch_difference_bound(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     carrier: u32,
     branches: @[Branch],
@@ -1073,10 +1073,10 @@ public machine branch_difference_bound(
     want_upper_local: u32,
     want_upper_length: bool
 ) -> DifferenceBound {
-    let carrier_ty: u32 = unwrap_integer_carrier(typed, carrier);
-    let unsigned_carrier: bool = carrier_ty != |types|::TYPE_NONE && |types|::type_data_a(@typed.pool, carrier_ty) == 0u32;
-    let a_op: Operand = affine_operand(program, typed, verdict, a_val);
-    let b_op: Operand = affine_operand(program, typed, verdict, b_val);
+    let carrier_ty: u32 = unwrap_integer_carrier(facts, carrier);
+    let unsigned_carrier: bool = carrier_ty != |types|::TYPE_NONE && |types|::type_data_a(@facts.pool, carrier_ty) == 0u32;
+    let a_op: Operand = affine_operand(program, facts, verdict, a_val);
+    let b_op: Operand = affine_operand(program, facts, verdict, b_val);
     let limit: u64 = match positive.limit > negative.limit {
         true -> positive.limit,
         false -> negative.limit
@@ -1085,7 +1085,7 @@ public machine branch_difference_bound(
             || (a_op.local == 0u32 && !singleton(a_op)) || (b_op.local == 0u32 && !singleton(b_op)) {
         true -> DifferenceBound { .. },
         false ->
-            scan_diff(program, typed, verdict, carrier_ty, branches, positive, negative, a_op, b_op, want_strict, want_upper_local, want_upper_length, limit)
+            scan_diff(program, facts, verdict, carrier_ty, branches, positive, negative, a_op, b_op, want_strict, want_upper_local, want_upper_length, limit)
     }
 
     machine is_length_expr(
@@ -1115,7 +1115,7 @@ public machine branch_difference_bound(
 
     machine match_sub_edge(
         program: @|ir|::LoweredProgram,
-        typed: @|types|::TypedSyntaxSideTable,
+        facts: @|types|::LoweredTypes,
         verdict: @|checks|::CheckedProgramVerdict,
         carrier_ty: u32,
         sub_id: u32,
@@ -1127,17 +1127,17 @@ public machine branch_difference_bound(
         want_upper_local: u32,
         want_upper_length: bool
     ) -> DifferenceBound {
-        let sub_idx: u64 = unwrap_exact_sub(program, typed, verdict, sub_id, 4u64);
+        let sub_idx: u64 = unwrap_exact_sub(program, facts, verdict, sub_id, 4u64);
         transition sub_idx == 0u64 || sub_idx > program.insts.length {
             true -> DifferenceBound { .. },
             false -> {
                 let sub: |ir|::LoweredInst = program.insts[sub_idx - 1u64];
-                transition unwrap_integer_carrier(typed, sub.type_id) != carrier_ty {
+                transition unwrap_integer_carrier(facts, sub.type_id) != carrier_ty {
                     true -> DifferenceBound { .. },
                     false -> {
-                        let u_op: Operand = affine_operand(program, typed, verdict, sub.arg_a);
-                        let x_op: Operand = affine_operand(program, typed, verdict, sub.arg_b);
-                        let y_op: Operand = affine_operand(program, typed, verdict, cmp_id);
+                        let u_op: Operand = affine_operand(program, facts, verdict, sub.arg_a);
+                        let x_op: Operand = affine_operand(program, facts, verdict, sub.arg_b);
+                        let y_op: Operand = affine_operand(program, facts, verdict, cmp_id);
                         let u_is_len: bool = is_length_expr(program, sub.arg_a);
                         transition {
                             u_op.float_kind != FLOAT_NONE || x_op.float_kind != FLOAT_NONE || y_op.float_kind != FLOAT_NONE -> DifferenceBound { .. },
@@ -1176,7 +1176,7 @@ public machine branch_difference_bound(
 
     machine scan_diff(
         program: @|ir|::LoweredProgram,
-        typed: @|types|::TypedSyntaxSideTable,
+        facts: @|types|::LoweredTypes,
         verdict: @|checks|::CheckedProgramVerdict,
         carrier_ty: u32,
         branches: @[Branch],
@@ -1200,7 +1200,7 @@ public machine branch_difference_bound(
                     false ->
                         scan_diff(
                             program,
-                            typed,
+                            facts,
                             verdict,
                             carrier_ty,
                             branches,
@@ -1225,7 +1225,7 @@ public machine branch_difference_bound(
                             left_le_right || eq_edge ->
                                 match_sub_edge(
                                     program,
-                                    typed,
+                                    facts,
                                     verdict,
                                     carrier_ty,
                                     edge.right_value,
@@ -1240,7 +1240,7 @@ public machine branch_difference_bound(
                             left_lt_right ->
                                 match_sub_edge(
                                     program,
-                                    typed,
+                                    facts,
                                     verdict,
                                     carrier_ty,
                                     edge.right_value,
@@ -1255,7 +1255,7 @@ public machine branch_difference_bound(
                             right_le_left ->
                                 match_sub_edge(
                                     program,
-                                    typed,
+                                    facts,
                                     verdict,
                                     carrier_ty,
                                     edge.left_value,
@@ -1270,7 +1270,7 @@ public machine branch_difference_bound(
                             right_lt_left ->
                                 match_sub_edge(
                                     program,
-                                    typed,
+                                    facts,
                                     verdict,
                                     carrier_ty,
                                     edge.left_value,
@@ -1289,7 +1289,7 @@ public machine branch_difference_bound(
                             false ->
                                 match_sub_edge(
                                     program,
-                                    typed,
+                                    facts,
                                     verdict,
                                     carrier_ty,
                                     edge.left_value,
@@ -1307,7 +1307,7 @@ public machine branch_difference_bound(
                             false ->
                                 scan_diff(
                                     program,
-                                    typed,
+                                    facts,
                                     verdict,
                                     carrier_ty,
                                     branches,

@@ -1054,7 +1054,7 @@ public machine check_policy(
             false
         },
         false -> {
-            |checker|::check_lowered_program(@body.lowered.program, types, @mutable body.verdict);
+            |checker|::check_lowered_program(@body.lowered.program, @mutable body.verdict);
             transition |checker|::is_admitted(@body.verdict) && body.verdict.checked_machine_count == body.lowered.program.machine_count {
                 true -> {
                     body.entry_id = entry;

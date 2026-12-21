@@ -1,4 +1,4 @@
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {stage06_proof_counterexample}/known_bits.omg as s6_kb;
@@ -51,7 +51,7 @@ machine jump_facts(
 // incoming value whose type is compatible with the block parameter's type.
 machine check_block_param_types(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     workspace: @|check_workspace|::MachineCheckWorkspace,
     first: u32,
     expected_ty: u32,
@@ -79,8 +79,8 @@ machine check_block_param_types(
                             match pred_blk.terminator_kind == |lpir|::TERM_JUMP && incoming_id != 0u32 && incoming_slot < program.insts.length {
                                 true -> {
                                     let incoming_ty: u32 = program.insts[incoming_slot].type_id;
-                                    match expected_ty != |tside|::TYPE_NONE && incoming_ty != |tside|::TYPE_NONE && !|tside|::types_compatible(
-                                            @typed.pool,
+                                    match expected_ty != |lowered_types|::TYPE_NONE && incoming_ty != |lowered_types|::TYPE_NONE && !|lowered_types|::types_compatible(
+                                            @facts.pool,
                                             expected_ty,
                                             incoming_ty
                                         ) {
@@ -104,7 +104,7 @@ machine check_block_param_types(
                 },
                 false -> {}
             };
-            check_block_param_types(program, typed, workspace, first, expected_ty, edge + 1u64, end, machine_idx, block_idx, inst_id, verdict)
+            check_block_param_types(program, facts, workspace, first, expected_ty, edge + 1u64, end, machine_idx, block_idx, inst_id, verdict)
         }
     }
 }

@@ -1057,7 +1057,7 @@ machine run_stages_05_to_07(
     transition res05 in |lower|::ModuleResult::Complete {
         false -> failed_result(MULTI_FILE_ERR_CHECK),
         true -> {
-            |checking|::check_lowered_program(lowered, typed, checked);
+            |checking|::check_lowered_program(lowered, checked);
             transition |checking|::is_admitted(checked) {
                 false -> failed_result(MULTI_FILE_ERR_CHECK),
                 true -> {

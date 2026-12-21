@@ -1,0 +1,129 @@
+// Small synthetic programs use dense IDs in the same order as Stage 05.
+// Build only the rows required by a checker test.
+use {lowered_program_names}/lowered_types.omg as facts;
+
+public machine seed(
+    output: @mutable |facts|::LoweredTypes
+) {
+    output.pool.count = 0;
+    output.pool.args_count = 0;
+    output.pool.length_count = 0;
+
+    // Seed canonical builtin types in exact 1..18 order matching TYPE_* constants.
+    _ = intern_type(@mutable output.pool, |facts|::TY_KIND_UNIT, 0u32, 0u32, 0u32);
+    _ = intern_type(@mutable output.pool, |facts|::TY_KIND_BOOL, 0u32, 0u32, 0u32);
+    _ = intern_type(@mutable output.pool, |facts|::TY_KIND_NEVER, 0u32, 0u32, 0u32);
+    _ = intern_type(@mutable output.pool, |facts|::TY_KIND_STR, 0u32, 0u32, 0u32);
+    _ = intern_type(@mutable output.pool, |facts|::TY_KIND_INT, 0u32, 8u32, 0u32);
+    _ = intern_type(@mutable output.pool, |facts|::TY_KIND_INT, 0u32, 16u32, 0u32);
+    _ = intern_type(@mutable output.pool, |facts|::TY_KIND_INT, 0u32, 32u32, 0u32);
+    _ = intern_type(@mutable output.pool, |facts|::TY_KIND_INT, 0u32, 64u32, 0u32);
+    _ = intern_type(@mutable output.pool, |facts|::TY_KIND_INT, 1u32, 8u32, 0u32);
+    _ = intern_type(@mutable output.pool, |facts|::TY_KIND_INT, 1u32, 16u32, 0u32);
+    _ = intern_type(@mutable output.pool, |facts|::TY_KIND_INT, 1u32, 32u32, 0u32);
+    _ = intern_type(@mutable output.pool, |facts|::TY_KIND_INT, 1u32, 64u32, 0u32);
+    _ = intern_type(@mutable output.pool, |facts|::TY_KIND_INT, 0u32, 0u32, 0u32);
+    _ = intern_type(@mutable output.pool, |facts|::TY_KIND_INT, 1u32, 0u32, 0u32);
+    _ = intern_type(@mutable output.pool, |facts|::TY_KIND_FLOAT, 32u32, 0u32, 0u32);
+    _ = intern_type(@mutable output.pool, |facts|::TY_KIND_FLOAT, 64u32, 0u32, 0u32);
+    _ = intern_type(@mutable output.pool, |facts|::TY_KIND_UNTYPED_INT, 0u32, 0u32, 0u32);
+    _ = intern_type(@mutable output.pool, |facts|::TY_KIND_UNTYPED_FLOAT, 0u32, 0u32, 0u32);
+}
+
+public machine intern_type(
+    pool: @mutable |facts|::TypePool,
+    kind: u8,
+    first: u32,
+    second: u32,
+    third: u32
+) -> u32 {
+    let index: u64 = pool.count as u64;
+    transition index < pool.kind.length {
+        false -> 0u32,
+        true -> {
+            let found: u32 = locate(pool, kind, first, second, third, 0, index);
+            transition found != 0 {
+                true -> found,
+                false -> {
+                    pool.kind[index] = kind;
+                    let layout: |facts|::PrimitiveGeometry = match kind == |facts|::TY_KIND_INT && (second == 8 || second == 16 || second == 32 || second == 64) {
+                        true -> |facts|::PrimitiveGeometry::Known { size: (second as u64) >> 3, align: (second as u64) >> 3 },
+                        false -> |facts|::PrimitiveGeometry::Unknown
+                    };
+                    pool.standalone[index] = layout;
+                    pool.fields[index] = layout;
+                    pool.data_a[index] = first;
+                    pool.data_b[index] = second;
+                    pool.data_c[index] = third;
+                    pool.count = (index + 1) as u32;
+                    pool.count
+                }
+            }
+        }
+    }
+
+    machine locate(
+        pool: @|facts|::TypePool,
+        kind: u8,
+        first: u32,
+        second: u32,
+        third: u32,
+        index: u64,
+        count: u64
+    ) -> u32
+        requires index <= count
+        terminates by count - index {
+        transition {
+            index >= count || index >= pool.kind.length -> 0u32,
+            pool.kind[index] == kind && pool.data_a[index] == first && pool.data_b[index] == second && pool.data_c[index] == third -> (index + 1) as u32,
+            _ -> locate(pool, kind, first, second, third, index + 1, count)
+        }
+    }
+}
+
+public machine intern_boolean(
+    pool: @mutable |facts|::TypePool,
+    width: u64
+) -> u32 {
+    intern_type(pool, |facts|::TY_KIND_BOOL, 0, (width & 4294967295u64) as u32, (width >> 32u64) as u32)
+}
+
+public machine intern_array(
+    pool: @mutable |facts|::TypePool,
+    element: u32,
+    length: |facts|::FixedArrayLength
+) -> u32 {
+    let index: u64 = pool.length_count as u64;
+    transition index < pool.lengths.length {
+        false -> 0u32,
+        true -> {
+            pool.lengths[index] = length;
+            pool.length_count = (index + 1) as u32;
+            intern_type(pool, |facts|::TY_KIND_ARRAY, element, (index + 1) as u32, 0)
+        }
+    }
+}
+
+public machine append_type_arg(
+    pool: @mutable |facts|::TypePool,
+    argument: u32
+) -> bool {
+    let index: u64 = pool.args_count as u64;
+    transition index < pool.args.length {
+        false -> false,
+        true -> {
+            pool.args[index] = argument;
+            pool.args_count = (index + 1) as u32;
+            true
+        }
+    }
+}
+
+public machine boundary(
+    output: @mutable |facts|::LoweredTypes,
+    symbol: u32,
+    signature: u32
+) {
+    output.boundary_count = 1;
+    output.boundary_applications[0] = |facts|::BoundaryApplication { symbol: symbol, signature: signature, .. };
+}

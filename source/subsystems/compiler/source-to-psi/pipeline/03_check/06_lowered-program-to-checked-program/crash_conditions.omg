@@ -3,7 +3,7 @@ use proofs/bounds/value_origins.omg;
 // At a call, substitute each formal position with its actual SSA value.
 use proofs/bounds/branch_bounds.omg as bounds;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_types.omg as types;
 use {checked_program}/checked_program_verdict.omg as checks;
 
 // Only a closed, straight-line forwarding specialization has exactly its
@@ -105,7 +105,7 @@ machine formal(
 
 machine shared(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     local: u32
 ) -> bool {
     let position: u64 = local as u64;
@@ -113,7 +113,7 @@ machine shared(
         false -> false,
         true -> {
             let carrier: u32 = program.locals[position - 1].type_id;
-            |types|::type_kind(@typed.pool, carrier) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@typed.pool, carrier) == |types|::REF_ACCESS_SHARED
+            |types|::type_kind(@facts.pool, carrier) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@facts.pool, carrier) == |types|::REF_ACCESS_SHARED
         }
     }
 }
@@ -129,7 +129,7 @@ machine word(
 
 machine matches_edge(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     owner: u32,
     condition: |ir|::CrashCondition,
     left: u32,
@@ -144,7 +144,7 @@ machine matches_edge(
             let read: |ir|::LoweredInst = instruction(program, left);
             let root: u32 = formal(program, owner, collection);
             let selector: u32 = formal(program, owner, index);
-            read.op == |ir|::OP_INDEX_READ && shared(program, typed, root) && selector != 0 && |bounds|::stable_local(program, read.arg_a) == root
+            read.op == |ir|::OP_INDEX_READ && shared(program, facts, root) && selector != 0 && |bounds|::stable_local(program, read.arg_a) == root
                 && |bounds|::stable_local(program, read.arg_b) == selector && word(program, right, literal)
         },
         _ -> false
@@ -153,7 +153,7 @@ machine matches_edge(
 
 public machine covers_site(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     owner: u32,
     cause: u32,
     branches: @[|bounds|::Branch],
@@ -161,13 +161,13 @@ public machine covers_site(
     remaining: u64
 ) -> bool {
     match owner > 0u32 && remaining == program.crash_route_count && |ir|::crash_route_index_ready(program, false) {
-        true -> scan_indexed(program, typed, owner, cause, branches, positive, |ir|::first_crash_route_for_machine(program, owner), program.crash_route_count),
-        false -> scan_linear(program, typed, owner, cause, branches, positive, remaining)
+        true -> scan_indexed(program, facts, owner, cause, branches, positive, |ir|::first_crash_route_for_machine(program, owner), program.crash_route_count),
+        false -> scan_linear(program, facts, owner, cause, branches, positive, remaining)
     }
 
     machine scan_indexed(
         program: @|ir|::LoweredProgram,
-        typed: @|types|::TypedSyntaxSideTable,
+        facts: @|types|::LoweredTypes,
         owner: u32,
         cause: u32,
         branches: @[|bounds|::Branch],
@@ -182,7 +182,7 @@ public machine covers_site(
                 let route: |ir|::LoweredCrashRoute = program.crash_routes[slot_one_based - 1u64];
                 transition route.machine_id == owner && route.cause == cause && !route.unconditional && dominates(
                         program,
-                        typed,
+                        facts,
                         owner,
                         program.crash_conditions[slot_one_based - 1u64],
                         branches,
@@ -193,7 +193,7 @@ public machine covers_site(
                     false ->
                         scan_indexed(
                             program,
-                            typed,
+                            facts,
                             owner,
                             cause,
                             branches,
@@ -208,7 +208,7 @@ public machine covers_site(
 
     machine scan_linear(
         program: @|ir|::LoweredProgram,
-        typed: @|types|::TypedSyntaxSideTable,
+        facts: @|types|::LoweredTypes,
         owner: u32,
         cause: u32,
         branches: @[|bounds|::Branch],
@@ -222,7 +222,7 @@ public machine covers_site(
                 let route: |ir|::LoweredCrashRoute = program.crash_routes[remaining - 1];
                 transition route.machine_id == owner && route.cause == cause && !route.unconditional && dominates(
                         program,
-                        typed,
+                        facts,
                         owner,
                         program.crash_conditions[remaining - 1],
                         branches,
@@ -230,7 +230,7 @@ public machine covers_site(
                         positive.limit
                     ) {
                     true -> true,
-                    false -> scan_linear(program, typed, owner, cause, branches, positive, remaining - 1)
+                    false -> scan_linear(program, facts, owner, cause, branches, positive, remaining - 1)
                 }
             }
         }
@@ -238,7 +238,7 @@ public machine covers_site(
 
     machine dominates(
         program: @|ir|::LoweredProgram,
-        typed: @|types|::TypedSyntaxSideTable,
+        facts: @|types|::LoweredTypes,
         owner: u32,
         condition: |ir|::CrashCondition,
         branches: @[|bounds|::Branch],
@@ -252,14 +252,14 @@ public machine covers_site(
                 let edge: |bounds|::Branch = branches[remaining - 1];
                 transition edge.op == |ir|::OP_EQ && |bounds|::has_block(positive, remaining - 1) && matches_edge(
                         program,
-                        typed,
+                        facts,
                         owner,
                         condition,
                         edge.left_value,
                         edge.right_value
                     ) {
                     true -> true,
-                    false -> dominates(program, typed, owner, condition, branches, positive, remaining - 1)
+                    false -> dominates(program, facts, owner, condition, branches, positive, remaining - 1)
                 }
             }
         }
@@ -428,7 +428,7 @@ machine forwards_element(
 
 public machine covered_call(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     owner: u32,
     callee: u32,
@@ -442,7 +442,7 @@ public machine covered_call(
         call.op != |ir|::OP_BOUNDARY_CALL && callee > 0u32 && remaining == program.crash_route_count && !found && |ir|::crash_route_index_ready(program, false) ->
             scan_indexed(
                 program,
-                typed,
+                facts,
                 verdict,
                 owner,
                 callee,
@@ -456,7 +456,7 @@ public machine covered_call(
         call.op == |ir|::OP_BOUNDARY_CALL && callee > 0u32 && remaining == program.boundary_crash_count && !found && |ir|::boundary_crash_index_ready(program) ->
             scan_boundary_indexed(
                 program,
-                typed,
+                facts,
                 verdict,
                 owner,
                 callee,
@@ -467,12 +467,12 @@ public machine covered_call(
                 program.boundary_crash_count,
                 false
             ),
-        _ -> scan_linear(program, typed, verdict, owner, callee, call, cause, block, remaining, found)
+        _ -> scan_linear(program, facts, verdict, owner, callee, call, cause, block, remaining, found)
     }
 
     machine scan_boundary_indexed(
         program: @|ir|::LoweredProgram,
-        typed: @|types|::TypedSyntaxSideTable,
+        facts: @|types|::LoweredTypes,
         verdict: @|checks|::CheckedProgramVerdict,
         owner: u32,
         callee: u32,
@@ -489,12 +489,12 @@ public machine covered_call(
             false -> {
                 let row: |ir|::BoundaryCrash = program.boundary_crashes[slot_one_based - 1u64];
                 let applies: bool = row.member == callee && row.cause == cause;
-                transition applies && !discharged(program, typed, verdict, owner, call, cause, block, row.condition) {
+                transition applies && !discharged(program, facts, verdict, owner, call, cause, block, row.condition) {
                     true -> false,
                     false ->
                         scan_boundary_indexed(
                             program,
-                            typed,
+                            facts,
                             verdict,
                             owner,
                             callee,
@@ -512,7 +512,7 @@ public machine covered_call(
 
     machine scan_indexed(
         program: @|ir|::LoweredProgram,
-        typed: @|types|::TypedSyntaxSideTable,
+        facts: @|types|::LoweredTypes,
         verdict: @|checks|::CheckedProgramVerdict,
         owner: u32,
         callee: u32,
@@ -531,7 +531,7 @@ public machine covered_call(
                 let applies: bool = route.machine_id == callee && route.cause == cause;
                 transition applies && (route.unconditional || !discharged(
                         program,
-                        typed,
+                        facts,
                         verdict,
                         owner,
                         call,
@@ -543,7 +543,7 @@ public machine covered_call(
                     false ->
                         scan_indexed(
                             program,
-                            typed,
+                            facts,
                             verdict,
                             owner,
                             callee,
@@ -561,7 +561,7 @@ public machine covered_call(
 
     machine scan_linear(
         program: @|ir|::LoweredProgram,
-        typed: @|types|::TypedSyntaxSideTable,
+        facts: @|types|::LoweredTypes,
         verdict: @|checks|::CheckedProgramVerdict,
         owner: u32,
         callee: u32,
@@ -587,7 +587,7 @@ public machine covered_call(
                 };
                 transition applies && ((!boundary && program.crash_routes[remaining - 1].unconditional) || !discharged(
                         program,
-                        typed,
+                        facts,
                         verdict,
                         owner,
                         call,
@@ -596,7 +596,7 @@ public machine covered_call(
                         condition
                     )) {
                     true -> false,
-                    false -> scan_linear(program, typed, verdict, owner, callee, call, cause, block, remaining - 1, seen || applies)
+                    false -> scan_linear(program, facts, verdict, owner, callee, call, cause, block, remaining - 1, seen || applies)
                 }
             }
         }
@@ -604,7 +604,7 @@ public machine covered_call(
 
     machine discharged(
         program: @|ir|::LoweredProgram,
-        typed: @|types|::TypedSyntaxSideTable,
+        facts: @|types|::LoweredTypes,
         verdict: @|checks|::CheckedProgramVerdict,
         owner: u32,
         call: |ir|::LoweredInst,
@@ -627,7 +627,7 @@ public machine covered_call(
             |ir|::CrashCondition::Element { collection, index, literal } -> {
                 let root: u32 = |bounds|::stable_local(program, argument(program, call, collection));
                 let selector: u32 = |bounds|::stable_local(program, argument(program, call, index));
-                owner != 0 && selector != 0 && shared(program, typed, root) && (excludes_element(
+                owner != 0 && selector != 0 && shared(program, facts, root) && (excludes_element(
                     program,
                     owner,
                     root,
