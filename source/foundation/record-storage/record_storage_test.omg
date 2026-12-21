@@ -317,6 +317,33 @@ public machine test_renumbering_generations_and_shared_budget(
     require_true(seq1.status.code == |lim|::REC_OK && seq1.value == 4);
     require_true(|rd|::rr_commit_budget(@bufs.reader, @frame[..], @mutable shared_budget).code == |lim|::REC_OK);
     require_true(shared_budget.allocation == 16u64 && shared_budget.elements == 6u64);
+    // Committing another frame that spent against a stale higher snapshot debits monotonically instead of inflating budget.
+    let frame_small: [u8; 1] = [1u8];
+    let stale_snapshot: |lim|::RecordLimits = |lim|::RecordLimits {
+        bytes: 64u64,
+        allocation: 32u64,
+        elements: 10u64,
+        depth: 8u64
+    };
+    require_true(|rd|::rr_init(@mutable bufs.reader, frame_small.length, stale_snapshot).code == |lim|::REC_OK);
+    require_true(|rd|::rr_sequence(@mutable bufs.reader, @frame_small[..], 4u64).status.code == |lim|::REC_OK);
+    require_true(|rd|::rr_commit_budget(@bufs.reader, @frame_small[..], @mutable shared_budget).code == |lim|::REC_OK);
+    require_true(shared_budget.allocation == 12u64 && shared_budget.elements == 5u64);
+    // Exceeding remaining shared allocation or elements, or corrupt reader remaining > limits, fails closed atomically.
+    require_true(|rd|::rr_init(@mutable bufs.reader, frame.length, stale_snapshot).code == |lim|::REC_OK);
+    require_true(|rd|::rr_sequence(@mutable bufs.reader, @frame[..], 4u64).status.code == |lim|::REC_OK);
+    require_true(|rd|::rr_commit_budget(@bufs.reader, @frame[..], @mutable shared_budget).code == |lim|::REC_ERR_ALLOC_LIMIT);
+    require_true(shared_budget.allocation == 12u64 && shared_budget.elements == 5u64);
+    let frame_six: [u8; 1] = [6u8];
+    require_true(|rd|::rr_init(@mutable bufs.reader, frame_six.length, stale_snapshot).code == |lim|::REC_OK);
+    require_true(|rd|::rr_sequence(@mutable bufs.reader, @frame_six[..], 1u64).status.code == |lim|::REC_OK);
+    require_true(|rd|::rr_commit_budget(@bufs.reader, @frame_six[..], @mutable shared_budget).code == |lim|::REC_ERR_ELEM_LIMIT);
+    require_true(shared_budget.allocation == 12u64 && shared_budget.elements == 5u64);
+    require_true(|rd|::rr_init(@mutable bufs.reader, 0u64, shared_budget).code == |lim|::REC_OK);
+    bufs.reader.remaining_allocation = 13u64;
+    let empty_frame: [u8; 0] = [];
+    require_true(|rd|::rr_commit_budget(@bufs.reader, @empty_frame[..], @mutable shared_budget).code == |lim|::REC_ERR_ALLOC_LIMIT);
+    require_true(shared_budget.allocation == 12u64 && shared_budget.elements == 5u64);
 }
 
 public machine test_values_codecs_and_canonical_order(
@@ -454,6 +481,24 @@ public machine test_values_codecs_and_canonical_order(
     // Already-sorted pass is a no-op preserving exact order.
     require_true(|val|::sort_keyed_entries_in_place(@blob[..], @mutable keyed[..], 3u64));
     require_true(keyed[0u64].payload_id == 20u64 && keyed[1u64].payload_id == 30u64 && keyed[2u64].payload_id == 10u64);
+    // Equal-key entries with inverted payload_id must NOT take the already-sorted fast path;
+    // fast path and heapsort must enforce the same `(key_span, payload_id)` total order.
+    mutable tied_keyed: [|val|::KeyedEntry; 3] = [
+        |val|::KeyedEntry {
+            payload_id: 30u64,
+            key_span: |val|::KeyByteSpan { start: 3u64, end: 6u64 }
+        },
+        |val|::KeyedEntry {
+            payload_id: 10u64,
+            key_span: |val|::KeyByteSpan { start: 3u64, end: 6u64 }
+        },
+        |val|::KeyedEntry {
+            payload_id: 20u64,
+            key_span: |val|::KeyByteSpan { start: 6u64, end: 9u64 }
+        }
+    ];
+    require_true(|val|::sort_keyed_entries_in_place(@blob[..], @mutable tied_keyed[..], 3u64));
+    require_true(tied_keyed[0u64].payload_id == 10u64 && tied_keyed[1u64].payload_id == 30u64 && tied_keyed[2u64].payload_id == 20u64);
 
     // Bulk u32, u64, and bool slice codecs round-trip and report exact invalid bool byte position.
     let u32_src: [u32; 3] = [10u32, 0x1234_5678u32, 4294967295u32];
