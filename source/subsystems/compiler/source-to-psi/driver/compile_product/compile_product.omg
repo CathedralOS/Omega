@@ -1,84 +1,72 @@
-// 1:1 Omega port of Product compilation driver control policies from
-// `source-rust/subsystems/compiler/source-to-psi/driver/compile_product/compile_product.rs`.
-
-public const MAX_REVIEW_SUPPLIES: u64 = 16u64;
-public const MAX_SELECTED_SYMBOLS: u64 = 32u64;
+use {provider_choice_inputs}/provider_choice_inputs.omg as choices;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 
 public const DEPENDENCY_USE_ACTION_SKIP: u64 = 0u64;
 public const DEPENDENCY_USE_ACTION_CHECK_DEFAULT: u64 = 1u64;
 public const DEPENDENCY_USE_ACTION_CHECK_DEPLOYMENTS: u64 = 2u64;
 
-public const PROVIDER_WORK_COMPLETE: u64 = 0u64;
-public const PROVIDER_WORK_JUDGE_PROVIDERS: u64 = 1u64;
-public const PROVIDER_WORK_PREPARE_LAYOUTS: u64 = 2u64;
-public const PROVIDER_WORK_MISPREDICTED: u64 = 3u64;
-
-public const LOWERED_LOOP_COMPLETE_LOWERING: u64 = 0u64;
-public const LOWERED_LOOP_APPEND_SUPPLIES_AND_RELOWER: u64 = 1u64;
-public const LOWERED_LOOP_REPREPARE_CHOSEN_LAYOUTS: u64 = 2u64;
-public const LOWERED_LOOP_ROLLBACK_UNPREDICTED: u64 = 3u64;
-public const LOWERED_LOOP_REFUSE_MISSING_UNPREPARED: u64 = 4u64;
-public const LOWERED_LOOP_PROPAGATE_ERROR: u64 = 5u64;
-
-public const CONFIRM_LOOP_ACCEPT_JUDGED: u64 = 0u64;
-public const CONFIRM_LOOP_REJUDGE_PROVIDERS: u64 = 1u64;
-public const CONFIRM_LOOP_REFUSE_UNEXPECTED_LAYOUTS: u64 = 2u64;
-
-public data FrontendDropPolicyInput [copy] {
-    check_only: bool;
-    optimizations_empty: bool;
-    used_mutable_stubs: bool;
-    native_export_machine_count: u64;
-    callback_binding_count: u64;
-    has_roster: bool;
-    roster_exported_data_count: u64;
-    roster_entry_count: u64;
-    roster_exported_machine_count: u64;
-    reach_edge_count: u64;
-    explicit_provider_count: u64;
-    native_supply_count: u64;
-    deferred_service_count: u64;
-    has_deferred_reach_edge: bool;
-    module_has_no_entry_contracts: bool;
-    has_unsafe_atom_reach: bool;
+// Completed supplies carry spans into the Product's resolved boundary list.
+// Review filters those records in place. It never re-resolves declarations.
+public data CompletedNativeSupply [copy] {
+    supply: |choices|::NativeBuildSupply;
+    boundary_start: u64;
+    boundary_count: u64;
 }
 
-public data ReviewNativeSupply [copy] {
-    supply_id: u64;
-    target_id: u64;
-    supplier_package_id: u64;
-    slot_id: u64;
-    requirement_id: u64;
+public machine retain_package_review_bindings(
+    supplies: @mutable [CompletedNativeSupply],
+    package: |provenance|::PackageKeyIdentity,
+    target: u8
+) -> u64
+    reaches none
+    ensures result <= supplies.length {
+    retain(supplies, package, target, 0, 0)
+
+    machine retain(
+        rows: @mutable [CompletedNativeSupply],
+        package: |provenance|::PackageKeyIdentity,
+        target: u8,
+        index: u64,
+        written: u64
+    ) -> u64
+        reaches none
+        requires written <= index, index <= rows.length
+        ensures result <= rows.length
+        terminates by rows.length - index {
+        transition index < rows.length {
+            false -> written,
+            true -> {
+                let row: CompletedNativeSupply = rows[index];
+                let keep: bool = row.supply.selection.target == target && (row.boundary_count != 0 || |provenance|::package_key_eq(
+                    row.supply.selection.supplier_package,
+                    package
+                ));
+                transition keep {
+                    false -> retain(rows, package, target, index + 1, written),
+                    true -> {
+                        rows[written] = row;
+                        retain(rows, package, target, index + 1, written + 1)
+                    }
+                }
+            }
+        }
+    }
 }
 
-public data BoundaryRequirementRow [copy] {
-    slot_id: u64;
-    requirement_id: u64;
-}
-
-public data RetainedNativeSupplies [copy] {
-    supply_ids: [u64; 16];
-    supply_count: u64;
-    used_same_package_fast_path: bool;
-}
-
-public data SelectedSymbolList [copy] {
-    symbols: [u64; 32];
-    symbol_count: u64;
-}
-
-public const COLLECTION_OK: u8 = 0u8;
-public const COLLECTION_CAPACITY_EXCEEDED: u8 = 1u8;
-
-public data RetainedNativeSuppliesOutcome [copy] {
-    status: u8;
-    supply_count: u64;
-    used_same_package_fast_path: bool;
-}
-
-public data SelectedSymbolOutcome [copy] {
-    status: u8;
-    symbol_count: u64;
+public machine decide_admit_dependency_uses_action(
+    reach_edge_count: u64,
+    has_unsafe_atom_reach: bool,
+    deployment_count: u64
+) -> u64
+    reaches none {
+    match reach_edge_count == 0u64 && !has_unsafe_atom_reach {
+        true -> DEPENDENCY_USE_ACTION_SKIP,
+        false ->
+            match deployment_count == 0u64 {
+                true -> DEPENDENCY_USE_ACTION_CHECK_DEFAULT,
+                false -> DEPENDENCY_USE_ACTION_CHECK_DEPLOYMENTS
+            }
+    }
 }
 
 // Spans are half-open. Each edge names its existing service identities
@@ -115,378 +103,6 @@ public data DeferredResolutionOutcome [copy] {
     identity_count: u64;
     failing_edge_index: u64;
     failing_path_id: u64;
-}
-
-public machine can_drop_frontend_before_check(
-    policy: FrontendDropPolicyInput
-) -> bool
-    reaches none {
-    let cheap_guards_ok: bool = policy.check_only && policy.optimizations_empty && !policy.used_mutable_stubs && policy.native_export_machine_count == 0u64
-        && policy.callback_binding_count == 0u64 && policy.has_roster && policy.roster_exported_data_count == 0u64;
-    match cheap_guards_ok {
-        false -> false,
-        true -> {
-            let reach_demand_absent: bool = policy.reach_edge_count == 0u64 || (policy.roster_entry_count == 0u64 && policy.roster_exported_machine_count == 0u64
-                && policy.explicit_provider_count == 0u64 && policy.native_supply_count == 0u64 && policy.deferred_service_count == 0u64 && !policy.has_deferred_reach_edge
-                && policy.module_has_no_entry_contracts);
-            reach_demand_absent && !policy.has_unsafe_atom_reach
-        }
-    }
-}
-
-public machine decide_admit_dependency_uses_action(
-    reach_edge_count: u64,
-    has_unsafe_atom_reach: bool,
-    deployment_count: u64
-) -> u64
-    reaches none {
-    match reach_edge_count == 0u64 && !has_unsafe_atom_reach {
-        true -> DEPENDENCY_USE_ACTION_SKIP,
-        false ->
-            match deployment_count == 0u64 {
-                true -> DEPENDENCY_USE_ACTION_CHECK_DEFAULT,
-                false -> DEPENDENCY_USE_ACTION_CHECK_DEPLOYMENTS
-            }
-    }
-}
-
-public machine decide_lowered_provider_step(
-    lowering_failed: bool,
-    work_failed: bool,
-    predicted: bool,
-    work_kind: u64,
-    has_unprepared_fallback: bool
-) -> u64
-    reaches none {
-    match lowering_failed {
-        true ->
-            match predicted {
-                true ->
-                    match has_unprepared_fallback {
-                        true -> LOWERED_LOOP_ROLLBACK_UNPREDICTED,
-                        false -> LOWERED_LOOP_REFUSE_MISSING_UNPREPARED
-                    },
-                false -> LOWERED_LOOP_PROPAGATE_ERROR
-            },
-        false ->
-            match work_failed {
-                true ->
-                    match predicted {
-                        true ->
-                            match has_unprepared_fallback {
-                                true -> LOWERED_LOOP_ROLLBACK_UNPREDICTED,
-                                false -> LOWERED_LOOP_REFUSE_MISSING_UNPREPARED
-                            },
-                        false -> LOWERED_LOOP_PROPAGATE_ERROR
-                    },
-                false ->
-                    match work_kind == PROVIDER_WORK_COMPLETE {
-                        true -> LOWERED_LOOP_COMPLETE_LOWERING,
-                        false ->
-                            match work_kind == PROVIDER_WORK_JUDGE_PROVIDERS {
-                                true -> LOWERED_LOOP_APPEND_SUPPLIES_AND_RELOWER,
-                                false ->
-                                    match work_kind == PROVIDER_WORK_PREPARE_LAYOUTS {
-                                        true ->
-                                            match has_unprepared_fallback {
-                                                true -> LOWERED_LOOP_REPREPARE_CHOSEN_LAYOUTS,
-                                                false -> LOWERED_LOOP_REFUSE_MISSING_UNPREPARED
-                                            },
-                                        false ->
-                                            match has_unprepared_fallback {
-                                                true -> LOWERED_LOOP_ROLLBACK_UNPREDICTED,
-                                                false -> LOWERED_LOOP_REFUSE_MISSING_UNPREPARED
-                                            }
-                                    }
-                            }
-                    }
-            }
-    }
-}
-
-public machine decide_confirmed_provider_step(
-    confirm_work_kind: u64
-) -> u64
-    reaches none {
-    match confirm_work_kind == PROVIDER_WORK_COMPLETE {
-        true -> CONFIRM_LOOP_ACCEPT_JUDGED,
-        false ->
-            match confirm_work_kind == PROVIDER_WORK_JUDGE_PROVIDERS {
-                true -> CONFIRM_LOOP_REJUDGE_PROVIDERS,
-                false -> CONFIRM_LOOP_REFUSE_UNEXPECTED_LAYOUTS
-            }
-    }
-}
-
-public machine retain_package_review_bindings_into(
-    supplies: @[ReviewNativeSupply],
-    declared_requirements: @[BoundaryRequirementRow],
-    review_package_id: u64,
-    target_id: u64,
-    out_supply_ids: @mutable [u64]
-) -> RetainedNativeSuppliesOutcome
-    reaches none {
-    let same_package_fast_path: bool = all_target_supplies_owned_by_package(supplies, review_package_id, target_id, 0u64);
-    collect_target_supplies(supplies, declared_requirements, review_package_id, target_id, same_package_fast_path, 0u64, out_supply_ids, 0u64)
-
-    machine all_target_supplies_owned_by_package(
-        entries: @[ReviewNativeSupply],
-        package_id: u64,
-        selected_target_id: u64,
-        entry_index: u64
-    ) -> bool
-        reaches none
-        requires entry_index <= entries.length
-        terminates by entries.length - entry_index {
-        match entry_index < entries.length {
-            false -> true,
-            true -> {
-                let supply: ReviewNativeSupply = entries[entry_index];
-                let mismatch: bool = supply.target_id == selected_target_id && supply.supplier_package_id != package_id;
-                match mismatch {
-                    true -> false,
-                    false -> all_target_supplies_owned_by_package(entries, package_id, selected_target_id, entry_index + 1u64)
-                }
-            }
-        }
-    }
-
-    machine matches_declared_requirement(
-        requirements: @[BoundaryRequirementRow],
-        slot_id: u64,
-        requirement_id: u64,
-        requirement_index: u64
-    ) -> bool
-        reaches none
-        requires requirement_index <= requirements.length
-        terminates by requirements.length - requirement_index {
-        match requirement_index < requirements.length {
-            false -> false,
-            true -> {
-                let row: BoundaryRequirementRow = requirements[requirement_index];
-                match row.slot_id == slot_id && row.requirement_id == requirement_id {
-                    true -> true,
-                    false -> matches_declared_requirement(requirements, slot_id, requirement_id, requirement_index + 1u64)
-                }
-            }
-        }
-    }
-
-    machine collect_target_supplies(
-        entries: @[ReviewNativeSupply],
-        requirements: @[BoundaryRequirementRow],
-        package_id: u64,
-        selected_target_id: u64,
-        fast_path: bool,
-        entry_index: u64,
-        out_supply_ids: @mutable [u64],
-        supply_count: u64
-    ) -> RetainedNativeSuppliesOutcome
-        reaches none
-        requires entry_index <= entries.length
-        requires supply_count <= out_supply_ids.length
-        terminates by entries.length - entry_index {
-        match entry_index < entries.length {
-            false -> RetainedNativeSuppliesOutcome {
-                    status: COLLECTION_OK,
-                    supply_count: supply_count,
-                    used_same_package_fast_path: fast_path
-                },
-            true -> {
-                let supply: ReviewNativeSupply = entries[entry_index];
-                let should_keep: bool = match supply.target_id == selected_target_id {
-                    false -> false,
-                    true ->
-                        match fast_path || supply.supplier_package_id == package_id {
-                            true -> true,
-                            false -> matches_declared_requirement(requirements, supply.slot_id, supply.requirement_id, 0u64)
-                        }
-                };
-                match should_keep {
-                    false ->
-                        collect_target_supplies(
-                            entries,
-                            requirements,
-                            package_id,
-                            selected_target_id,
-                            fast_path,
-                            entry_index + 1u64,
-                            out_supply_ids,
-                            supply_count
-                        ),
-                    true ->
-                        match supply_count >= out_supply_ids.length {
-                            true ->
-                                RetainedNativeSuppliesOutcome {
-                                    status: COLLECTION_CAPACITY_EXCEEDED,
-                                    supply_count: supply_count,
-                                    used_same_package_fast_path: fast_path
-                                },
-                            false -> {
-                                out_supply_ids[supply_count] = supply.supply_id;
-                                collect_target_supplies(
-                                    entries,
-                                    requirements,
-                                    package_id,
-                                    selected_target_id,
-                                    fast_path,
-                                    entry_index + 1u64,
-                                    out_supply_ids,
-                                    supply_count + 1u64
-                                )
-                            }
-                        }
-                }
-            }
-        }
-    }
-}
-
-public machine retain_package_review_bindings(
-    supplies: @[ReviewNativeSupply],
-    declared_requirements: @[BoundaryRequirementRow],
-    review_package_id: u64,
-    target_id: u64,
-    output: @mutable RetainedNativeSupplies
-)
-    reaches none {
-    let outcome: RetainedNativeSuppliesOutcome = retain_package_review_bindings_into(
-        supplies,
-        declared_requirements,
-        review_package_id,
-        target_id,
-        @mutable output.supply_ids[..]
-    );
-    output.supply_count = outcome.supply_count;
-    output.used_same_package_fast_path = outcome.used_same_package_fast_path;
-}
-
-public machine collect_demanded_selection_into(
-    roster_selected: @[u64],
-    exported_machines: @[u64],
-    has_inspection_root: bool,
-    inspection_root: u64,
-    out_symbols: @mutable [u64]
-) -> SelectedSymbolOutcome
-    reaches none {
-    let after_initial: SelectedSymbolOutcome = copy_initial_selected(roster_selected, 0u64, out_symbols, 0u64);
-    match after_initial.status != COLLECTION_OK || after_initial.symbol_count > out_symbols.length {
-        true -> after_initial,
-        false -> {
-            let after_exports: SelectedSymbolOutcome = append_unique_symbols(exported_machines, 0u64, out_symbols, after_initial.symbol_count);
-            match after_exports.status != COLLECTION_OK || after_exports.symbol_count > out_symbols.length {
-                true -> after_exports,
-                false ->
-                    match has_inspection_root && !contains_symbol_in_slice(@out_symbols[..], after_exports.symbol_count, inspection_root, 0u64) {
-                        false -> after_exports,
-                        true ->
-                            match after_exports.symbol_count >= out_symbols.length {
-                                true -> SelectedSymbolOutcome {
-                                        status: COLLECTION_CAPACITY_EXCEEDED,
-                                        symbol_count: after_exports.symbol_count
-                                    },
-                                false -> {
-                                    out_symbols[after_exports.symbol_count] = inspection_root;
-                                    SelectedSymbolOutcome {
-                                        status: COLLECTION_OK,
-                                        symbol_count: after_exports.symbol_count + 1u64
-                                    }
-                                }
-                            }
-                    }
-            }
-        }
-    }
-
-    machine contains_symbol_in_slice(
-        symbols: @[u64],
-        count: u64,
-        target_symbol: u64,
-        symbol_index: u64
-    ) -> bool
-        reaches none
-        requires count <= symbols.length
-        requires symbol_index <= count
-        terminates by count - symbol_index {
-        match symbol_index < count {
-            false -> false,
-            true ->
-                match symbols[symbol_index] == target_symbol {
-                    true -> true,
-                    false -> contains_symbol_in_slice(symbols, count, target_symbol, symbol_index + 1u64)
-                }
-        }
-    }
-
-    machine copy_initial_selected(
-        entries: @[u64],
-        entry_index: u64,
-        out_symbols: @mutable [u64],
-        count: u64
-    ) -> SelectedSymbolOutcome
-        reaches none
-        requires entry_index <= entries.length
-        requires count <= out_symbols.length
-        terminates by entries.length - entry_index {
-        match entry_index < entries.length {
-            false -> SelectedSymbolOutcome { status: COLLECTION_OK, symbol_count: count },
-            true ->
-                match count >= out_symbols.length {
-                    true -> SelectedSymbolOutcome { status: COLLECTION_CAPACITY_EXCEEDED, symbol_count: count },
-                    false -> {
-                        out_symbols[count] = entries[entry_index];
-                        copy_initial_selected(entries, entry_index + 1u64, out_symbols, count + 1u64)
-                    }
-                }
-        }
-    }
-
-    machine append_unique_symbols(
-        entries: @[u64],
-        entry_index: u64,
-        out_symbols: @mutable [u64],
-        count: u64
-    ) -> SelectedSymbolOutcome
-        reaches none
-        requires entry_index <= entries.length
-        requires count <= out_symbols.length
-        terminates by entries.length - entry_index {
-        match entry_index < entries.length {
-            false -> SelectedSymbolOutcome { status: COLLECTION_OK, symbol_count: count },
-            true -> {
-                let candidate: u64 = entries[entry_index];
-                match contains_symbol_in_slice(@out_symbols[..], count, candidate, 0u64) {
-                    true -> append_unique_symbols(entries, entry_index + 1u64, out_symbols, count),
-                    false ->
-                        match count >= out_symbols.length {
-                            true -> SelectedSymbolOutcome { status: COLLECTION_CAPACITY_EXCEEDED, symbol_count: count },
-                            false -> {
-                                out_symbols[count] = candidate;
-                                append_unique_symbols(entries, entry_index + 1u64, out_symbols, count + 1u64)
-                            }
-                        }
-                }
-            }
-        }
-    }
-}
-
-public machine collect_demanded_selection(
-    roster_selected: @[u64],
-    exported_machines: @[u64],
-    has_inspection_root: bool,
-    inspection_root: u64,
-    output: @mutable SelectedSymbolList
-)
-    reaches none {
-    let outcome: SelectedSymbolOutcome = collect_demanded_selection_into(
-        roster_selected,
-        exported_machines,
-        has_inspection_root,
-        inspection_root,
-        @mutable output.symbols[..]
-    );
-    output.symbol_count = outcome.symbol_count;
 }
 
 // A nonzero path handle names its resolution at path_id - 1. Both existing
