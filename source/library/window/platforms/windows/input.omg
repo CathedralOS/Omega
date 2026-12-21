@@ -68,6 +68,25 @@ machine signed_word(
     |floats|::F64::from_i32(|numeric|::narrow_u32_to_i16_wrapping(bits) as i32)
 }
 
+// The wheel message packs signed screen coordinates. Use those coordinates
+// even if the pointer has moved since the message was queued.
+machine scroll_position(
+    handle: u64,
+    packed: u32
+) -> |input|::ScrollPosition {
+    mutable point: [i32; 2] = [
+        |numeric|::narrow_u32_to_i16_wrapping(packed) as i32,
+        |numeric|::narrow_u32_to_i16_wrapping(packed >> 16) as i32
+    ];
+    transition |native|::UserInput::screen_to_client(handle, @mutable point) != 0 {
+        true -> |input|::ScrollPosition::Client {
+                x: |floats|::F64::from_i32(point[0]),
+                y: |floats|::F64::from_i32(point[1])
+            },
+        false -> |input|::ScrollPosition::Unavailable
+    }
+}
+
 public machine decode(
     window: @mutable |api|::Window,
     event: @mutable |api|::Event,
@@ -107,6 +126,7 @@ public machine decode(
             event.kind = |input|::SCROLL;
             event.input.modifiers = pointer_modifiers(key);
             event.input.unit = |input|::STEPS;
+            event.input.scroll_position = scroll_position(window.handle, packed);
             event.input.horizontal = match kind == 526 {
                 true -> delta,
                 false -> 0.0

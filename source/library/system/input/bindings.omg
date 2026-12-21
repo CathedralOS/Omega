@@ -13,6 +13,13 @@ machine configure(
             import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetFocus" }
         }
     );
+    Build::bind_native::<|win|::UserInput::screen_to_client>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "ScreenToClient" }
+        }
+    );
     Build::bind_native::<|win|::UserInput::key_state>(
         builder,
         windows_x86_64,
@@ -66,6 +73,13 @@ machine configure(
         windows_arm64,
         |native|::ForeignBinding::DllImport {
             import: |native|::DllImport::PeByName { library: "user32.dll", export: "GetFocus" }
+        }
+    );
+    Build::bind_native::<|win|::UserInput::screen_to_client>(
+        builder,
+        windows_arm64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::PeByName { library: "user32.dll", export: "ScreenToClient" }
         }
     );
     Build::bind_native::<|win|::UserInput::key_state>(

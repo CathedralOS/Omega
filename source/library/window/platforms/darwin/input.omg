@@ -117,7 +117,12 @@ public machine decode(
         value(record, window.selectors.owner) != window.handle -> false,
         kind == 10 || kind == 11 || kind == 12 -> key_event(window, event, kind, record),
         kind == 22 -> {
+            let point: |native|::Point = |native|::AppKitInput::point(record, window.selectors.position);
             event.kind = |input|::SCROLL;
+            event.input.scroll_position = |input|::ScrollPosition::Client {
+                x: point.horizontal,
+                y: |floats|::F64::from_u32(window.height) - point.vertical
+            };
             event.input.horizontal = 0.0 - |native|::AppKitInput::delta(record, window.selectors.delta_x);
             event.input.vertical = |native|::AppKitInput::delta(record, window.selectors.delta_y);
             event.input.unit = match (value(record, window.selectors.precise) & 255) != 0 {

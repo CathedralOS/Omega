@@ -48,7 +48,10 @@ machine emit(
     packet.words[0] = kind;
     packet.words[3] = window.display;
     packet.words[4] = window.handle;
-    packet.words[8] = 0x000000110000000C;
+    packet.words[8] = match code == 4 {
+        true -> 0x00000011FFFFFFF4,
+        false -> 0x000000110000000C
+    };
     packet.words[10] = (code as u64) << 32;
     packet.words[11] = 1;
     _ = Test::send(window.display, window.handle, 0, 0, @packet);
@@ -102,7 +105,16 @@ machine checked(
         event.kind == |input|::TEXT && event.input.scalar != 0 -> 2,
         event.kind == |input|::MOTION && event.input.horizontal == 12.0 && event.input.vertical == 17.0 -> 4,
         event.kind == |input|::BUTTON && event.input.button == 1 && event.input.pressed -> 8,
-        event.kind == |input|::SCROLL && event.input.vertical == 1.0 -> 16,
+        event.kind == |input|::SCROLL && event.input.vertical == 1.0 -> {
+            transition event.input.scroll_position {
+                |input|::ScrollPosition::Client { x, y } ->
+                    match x == -12.0 && y == 17.0 {
+                        true -> 16,
+                        false -> 0
+                    },
+                |input|::ScrollPosition::Unavailable -> 0
+            }
+        },
         _ -> 0
     }
 }
