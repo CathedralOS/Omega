@@ -232,6 +232,18 @@ pub(super) fn execute(
     })
 }
 
+fn uses_virtual_filesystem(profile: TargetProfile) -> bool {
+    matches!(
+        profile.platform_family(),
+        target::TargetPlatformFamily::Linux | target::TargetPlatformFamily::Macos
+    ) || super::wasm::supports_private_filesystem(profile)
+}
+
+pub(super) fn supports_private_filesystem(profile: TargetProfile) -> bool {
+    uses_virtual_filesystem(profile)
+        || (cfg!(windows) && TargetProfile::host_if_supported() == Some(profile))
+}
+
 fn prepare_filesystem(
     profile: TargetProfile,
     inputs: &TestInvocationInputs,
@@ -248,16 +260,7 @@ fn prepare_filesystem(
     }
     // Unix and Wasm targets use the in-memory virtual private filesystem; Windows hosts
     // back the private root with a seeded temporary directory mapped at `/`.
-    if matches!(
-        profile,
-        TargetProfile::LinuxX64
-            | TargetProfile::LinuxArm64
-            | TargetProfile::MacosArm64
-            | TargetProfile::MacosX64
-            | TargetProfile::Wasm32Wasi
-            | TargetProfile::Wasm64Wasi
-            | TargetProfile::Wasm32WasiP2
-    ) {
+    if uses_virtual_filesystem(profile) {
         return Ok((
             TerminalFilesystemDelegation::Private {
                 initial_files: inputs.files.iter().cloned().collect(),
@@ -272,11 +275,7 @@ fn prepare_filesystem(
         ));
     }
     #[cfg(windows)]
-    if matches!(
-        profile,
-        TargetProfile::WindowsX64 | TargetProfile::WindowsArm64
-    ) && TargetProfile::host_if_supported() == Some(profile)
-    {
+    if supports_private_filesystem(profile) {
         return prepare_windows_private_filesystem(inputs);
     }
     Err(EngineError::Unavailable(

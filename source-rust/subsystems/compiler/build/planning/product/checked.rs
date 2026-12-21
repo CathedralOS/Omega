@@ -269,11 +269,11 @@ impl ProductStage<'_> {
                                 let selected = requested.contains(&target);
                                 let result = publication
                                     .and_then(|publication| {
-                                        self.published_side_table_program(
+                                        self.program_for_deployment(
                                             target,
-                                            publication.compiled,
-                                            publication.subject,
+                                            publication,
                                             Vec::new(),
+                                            None,
                                         )
                                     })
                                     .and_then(|program| {

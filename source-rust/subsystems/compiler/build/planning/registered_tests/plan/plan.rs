@@ -19,33 +19,14 @@ use super::{
     Artifact, CompileRequest, Diagnostic, InstallationEnvironmentAssumption, ProductStage, Program,
     StageTimingStats, TargetProfile, TestExecution, run_test,
 };
+use crate::planning::product::{authored_target_entry, target_entry};
 use source_compiler::registered_tests::{
     TestEnginePolicy, TestEngineSelection, TestExpectations, TestInvocationInputs,
-};
-use source_declarations::declaration_selection::{
-    DescribedProductEntry, ProductEntryBinding, RootBindingSelection,
 };
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod bindings;
-
-pub(super) fn side_table_test_product_ready(
-    compiled: &source_compiler::compile_product::SideTableCompiledProduct,
-    target: TargetProfile,
-) -> bool {
-    let module = compiled.psi.view().module();
-    let target_name = target.target_name();
-    let external_providers_ready = module.interfaces.external_providers.iter().all(|row| {
-        matches!(
-            row.sealed_intrinsic,
-            Some(terminal_psi::TerminalSealedNativeIntrinsic::Wasm(_))
-        )
-    });
-    module.entry.is_some()
-        && module.program_entry_contract(target_name).is_ok()
-        && external_providers_ready
-}
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct PlannedTestAdapter {
@@ -62,7 +43,7 @@ pub(super) struct PlannedTestRoot {
     pub(super) inputs: TestInvocationInputs,
     pub(super) expected: TestExpectations,
     pub(super) engines: TestEngineSelection,
-    pub(super) providers: Vec<source_declarations::declaration_selection::ExecutedProductSelection>,
+    pub(super) policy: Arc<[source_declarations::declaration_selection::ExecutedProductSelection]>,
 }
 
 fn authorize_artifact(
@@ -90,42 +71,17 @@ fn compile_test_program<'a>(
     use source_compiler::registered_tests::TestBinding;
     let root = roots[0];
     let mut source = stage.source();
-    // A test is a separate root. Keep dependency defaults and non-provider
-    // policy, but use only the overrides issued for this registration.
-    let test_selections: Vec<_> = source
-        .product
-        .policy
-        .executed
-        .iter()
-        .filter(|selection| selection.request.operation != super::BuildOperation::ProviderSelection)
-        .chain(&root.providers)
-        .cloned()
-        .collect();
-    source.product.policy.executed = &test_selections;
+    source.product.policy.executed = &root.policy;
     let target_name = target.target_name();
     let target_slice = [target_name];
-    let contract = target.program_entry_slot().source_contract();
-    let slot = format!("{}::{}", contract.owner, contract.slot_name);
     let bindings = roots
         .iter()
         .map(|root| TestBinding {
-            test: ProductEntryBinding {
-                source_span: source_text::SourceSpan::new(
-                    root.declaration.source().source_id,
-                    root.declaration.span(),
-                ),
-                implementation: RootBindingSelection::Described(DescribedProductEntry {
-                    declaration: root.declaration.clone(),
-                    machine_name: root.name.clone(),
-                    slot: slot.clone(),
-                }),
-                slot: slot.clone(),
-            },
-            adapter: root.adapter.as_ref().map(|adapter| ProductEntryBinding {
-                source_span: adapter.source_span,
-                slot: slot.clone(),
-                implementation: RootBindingSelection::AuthoredPath(adapter.path.clone()),
-            }),
+            test: target_entry(target, &root.declaration, &root.name),
+            adapter: root
+                .adapter
+                .as_ref()
+                .map(|adapter| authored_target_entry(target, adapter.source_span, &adapter.path)),
         })
         .collect::<Vec<_>>();
     source.product.calling_targets = &target_slice;
@@ -136,12 +92,6 @@ fn compile_test_program<'a>(
         &bindings,
         &mut Default::default(),
     )?;
-    if !side_table_test_product_ready(&compiled, target) {
-        return Err(vec![
-            Diagnostic::error("test product has no settled target entry or provider contract")
-                .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
-        ]);
-    }
     compiled.admit_dependency_uses(&source, &target_slice)?;
     let entries = std::mem::take(&mut compiled.test_entries);
     if entries.len() != roots.len()
@@ -159,24 +109,18 @@ fn compile_test_program<'a>(
                 .map_err(|reason| vec![Diagnostic::error(reason)])?;
         }
     }
-    let mut native = stage.native_target(target, assumptions.to_vec())?;
-    native.isolated_execution_grant = Some(
-        provider_admission::IsolatedExecutionGrant::captured_process(
-            target,
-            super::standard_input(&root.inputs, target).is_some(),
-            root.inputs.private_filesystem,
-        ),
+    let grant = provider_admission::IsolatedExecutionGrant::captured_process(
+        target,
+        super::standard_input(&root.inputs, target).is_some(),
+        root.inputs.private_filesystem,
     );
-    Ok((
-        Program::SideTableCheckedSource {
-            compiled: Arc::new(compiled),
-            subject: source.product.subject,
-            suppliers: stage,
-            runtime_consent: stage.runtime_consent(target)?,
-            target: native,
-        },
-        entries,
-    ))
+    let deployment = source_compiler::CheckedDeployment {
+        compiled: Arc::new(compiled),
+        subject: source.product.subject,
+    };
+    let program =
+        stage.program_for_deployment(target, deployment, assumptions.to_vec(), Some(grant))?;
+    Ok((program, entries))
 }
 
 // Keep the product grouping through execution. The roster index only controls
@@ -203,7 +147,7 @@ pub(super) struct PreparedProduct {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct CohortKey {
-    providers: Vec<source_declarations::declaration_selection::ExecutedProductSelection>,
+    policy: Arc<[source_declarations::declaration_selection::ExecutedProductSelection]>,
     target: TargetProfile,
     tags: Vec<String>,
     adapted: bool,
@@ -227,7 +171,7 @@ impl CohortKey {
             && self.compile_native == compile_native
             && self.run_psi == run_psi
             && self.finite_input == super::standard_input(&root.inputs, target).is_some()
-            && self.providers == root.providers
+            && self.policy == root.policy
             && self.adapted == root.adapter.is_some()
     }
 }
@@ -292,24 +236,13 @@ impl PlannedTest {
         target: TargetProfile,
         request: TestExecution,
     ) -> (Engines, bool, bool) {
-        let linux = matches!(target, TargetProfile::LinuxX64 | TargetProfile::LinuxArm64);
-        let darwin = matches!(target, TargetProfile::MacosArm64 | TargetProfile::MacosX64);
-        let wasm_private_fs = matches!(
-            target,
-            TargetProfile::Wasm32Wasi | TargetProfile::Wasm64Wasi | TargetProfile::Wasm32WasiP2
-        );
-        let windows_host_private_psi = cfg!(windows)
-            && matches!(
-                target,
-                TargetProfile::WindowsX64 | TargetProfile::WindowsArm64
-            )
-            && TargetProfile::host_if_supported() == Some(target);
-        let psi_private_filesystem = linux || darwin || windows_host_private_psi || wasm_private_fs;
-        let psi_missing_adapter = (root.inputs.private_filesystem && !psi_private_filesystem)
-            .then_some("the target has no private filesystem adapter");
-        let native_missing_adapter = (root.inputs.private_filesystem
-            && !(linux || wasm_private_fs))
-            .then_some("the target has no private filesystem adapter");
+        let missing_adapter = |available: bool| {
+            (root.inputs.private_filesystem && !available)
+                .then_some("the target has no private filesystem adapter")
+        };
+        let psi_missing_adapter = missing_adapter(super::psi::supports_private_filesystem(target));
+        let native_missing_adapter =
+            missing_adapter(super::native::supports_private_filesystem(target));
         let psi = Destination {
             policy: root.engines.psi,
             unavailable: psi_missing_adapter,
@@ -343,7 +276,7 @@ impl PlannedTest {
     ) -> CohortKey {
         let (_, compile_native, run_psi) = Self::engines_for(root, target, request);
         CohortKey {
-            providers: root.providers.clone(),
+            policy: Arc::clone(&root.policy),
             target,
             tags: root.tags.clone(),
             adapted: root.adapter.is_some(),
@@ -703,7 +636,7 @@ mod tests {
             inputs: Default::default(),
             expected: Default::default(),
             engines: Default::default(),
-            providers: vec![],
+            policy: Default::default(),
         };
         let target = TargetProfile::LinuxX64;
         let request = TestExecution::Interpret;

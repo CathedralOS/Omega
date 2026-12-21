@@ -93,17 +93,14 @@ impl ProductSourceSelection<'_> {
         default_build: bool,
     ) -> Result<(), Vec<Diagnostic>> {
         use source_provenance::DependencyScope::Product;
-        let implicit_main = default_build
-            && storage
-                .entry
-                .as_ref()
-                .is_some_and(|named| named.syntax.free_machines("main").next().is_some());
+        // Default Build and test roots select a target after assembly.
+        // Admit the candidate contracts before resolving any entry.
         crate::source::source_imports::seed_entry_contracts(
             storage,
             imports,
             packages,
             self.entries.bindings,
-            implicit_main || self.entries.has_registered_tests,
+            default_build || self.entries.has_registered_tests,
             self.entries.is_shared_library,
         )?;
         if let Some(named) = &storage.entry

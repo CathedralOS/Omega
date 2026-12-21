@@ -622,18 +622,6 @@ fn discover_registered_test_roots(
 
     validate_test_selection(selection, &group_names, &group_configs)?;
 
-    // Disabling execution still leaves a catalog for CLI validation. Stop
-    // before preparing Product source or discovering any executable roots.
-    if disabled {
-        return Ok(Some((
-            Vec::new(),
-            vec![format!(
-                "registered tests disabled by Build (target `{}`)",
-                profile.target_name()
-            )],
-        )));
-    }
-
     let stage_source = stage.source();
     let mut timings = source_compiler::CompileTimings::default();
     let indexed =
@@ -653,6 +641,12 @@ fn discover_registered_test_roots(
     };
     let mut roots = Vec::new();
     let mut notes = Vec::new();
+    if disabled {
+        notes.push(format!(
+            "registered tests disabled by Build (target `{}`)",
+            profile.target_name()
+        ));
+    }
     let mut unrunnable_diagnostics: Vec<(String, usize, usize, Diagnostic)> = Vec::new();
     let subject = stage_source.product.subject;
     let mut registered = std::collections::HashSet::new();
@@ -756,6 +750,9 @@ fn discover_registered_test_roots(
             }
         }
 
+        if disabled {
+            continue;
+        }
         if parsed.config.disabled {
             notes.push(format!(
                 "test group `{}` (target `{}`): disabled",
@@ -767,6 +764,7 @@ fn discover_registered_test_roots(
         if !selection_includes_group(selection, &parsed.group_name, &parsed.config.tags) {
             continue;
         }
+        let policy = stage.test_group_selections(parsed.config);
         let mut group_roots = Vec::new();
         let mut group_unrunnable: Vec<(String, usize, usize, Diagnostic)> = Vec::new();
         for &handle in syntax.root_item_handles() {
@@ -868,7 +866,7 @@ fn discover_registered_test_roots(
                 inputs: parsed.config.inputs.clone(),
                 expected: parsed.config.expected.clone(),
                 engines: engines_for_profile(&parsed.config.engines, profile),
-                providers: parsed.config.providers.clone(),
+                policy: std::sync::Arc::clone(&policy),
             });
         }
         group_roots.sort_by(|left, right| {
