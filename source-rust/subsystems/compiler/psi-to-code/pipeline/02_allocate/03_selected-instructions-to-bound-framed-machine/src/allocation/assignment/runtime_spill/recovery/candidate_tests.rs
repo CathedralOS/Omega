@@ -264,6 +264,30 @@ fn pressure_batch_defers_shared_and_interfering_regions_but_keeps_disjoint_ones(
 }
 
 #[test]
+fn pending_pressure_matches_full_scan_for_unindexed_victims_and_tied_peers() {
+    use super::BatchFunctionIndex;
+    // The victim 7 shares a home with 8. Only 8 interferes with the pending
+    // component 3/4. Register 5 also interferes with the original failure.
+    let ranges = split_ranges(
+        &[(3, 4)],
+        &[(7, 8)],
+        &[(0, 7), (0, 5), (4, 8), (5, 7), (6, 9)],
+    );
+    let focus = [0, 3, 5, 6].map(VirtualRegisterId);
+    let index =
+        BatchFunctionIndex::with_function_depths_and_focus(&ranges, None, None, Some(&focus));
+    let indexed = FailedDomain::in_function_indexed(0, &ranges, &index, focus[0]);
+    let reference = FailedDomain::in_function(0, &ranges, focus[0]);
+    for victim in [7, 8, 9] {
+        let mut actual = vec![pressure(0, 6), pressure(0, 3), pressure(0, 5)];
+        let mut expected = actual.clone();
+        reference.retain_unrelieved(VirtualRegisterId(victim), &mut expected);
+        indexed.retain_unrelieved(VirtualRegisterId(victim), &mut actual);
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
 fn rewriting_unplaced_component_retains_interfering_pressure_in_order() {
     use super::BatchFunctionIndex;
     let ranges = split_ranges(&[(0, 1), (7, 8)], &[], &[(1, 7)]);

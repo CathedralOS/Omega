@@ -85,7 +85,7 @@ pub fn materialize_selected_fixed_occurrences(
     {
         return Err(FixedOccurrencesError::SourceMismatch);
     }
-    let keys = environment.selected_keys();
+    let keys = environment.selected_keys_ref();
     let row = environment
         .constraint(keys.copy_i64)
         .ok_or(FixedOccurrencesError::ConstraintMismatch)?;

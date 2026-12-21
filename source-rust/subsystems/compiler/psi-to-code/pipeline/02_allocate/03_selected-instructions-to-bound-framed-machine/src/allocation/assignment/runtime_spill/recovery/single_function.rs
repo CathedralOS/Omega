@@ -612,7 +612,7 @@ fn recover_single_function_pass(
         let roster: &mut FunctionRoster = rosters[pressured].get_or_insert_with(|| {
             let can_prefilter = selected.plan().target == environment.target()
                 && environment
-                    .constraint(environment.selected_keys().copy_i64)
+                    .constraint(environment.selected_keys_ref().copy_i64)
                     .is_some();
             FunctionRoster::with_function(
                 pressured,

@@ -172,27 +172,29 @@ fn clobbers_intersect_class(clobbers: &[RegisterUnitId], class_units: &UnitBitSe
     clobbers.iter().any(|&unit| class_units.contains(unit))
 }
 
-fn is_live_across_call(
-    range: &selected_instructions::VirtualLiveRange,
-    block_id: SelectedBlockId,
-    after_point: LiveRangePoint,
-    inst: &SelectedInstruction,
-    reg: VirtualRegisterId,
-) -> bool {
-    let defines_reg = inst.operands.iter().any(|op| {
-        op.virtual_register == reg
-            && matches!(
-                op.access,
-                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-            )
-    });
-    if defines_reg {
-        return false;
-    }
-    range
-        .fragments
-        .iter()
-        .any(|f| f.block == block_id && f.start <= after_point && after_point < f.end)
+// Block domains and disjoint live fragments follow program point order.
+// Visit only calls inside the half-open fragments, preserving instruction order.
+fn crossed_calls<'sites>(
+    sites: &'sites [CallSiteInfo<'sites>],
+    range: &'sites selected_instructions::VirtualLiveRange,
+    register: VirtualRegisterId,
+) -> impl Iterator<Item = &'sites CallSiteInfo<'sites>> {
+    range.fragments.iter().flat_map(move |fragment| {
+        let start = sites.partition_point(|site| site.after_point < fragment.start);
+        sites[start..]
+            .iter()
+            .take_while(move |site| site.after_point < fragment.end)
+            .filter(move |site| {
+                site.block_id == fragment.block
+                    && !site.inst.operands.iter().any(|operand| {
+                        operand.virtual_register == register
+                            && matches!(
+                                operand.access,
+                                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                            )
+                    })
+            })
+    })
 }
 
 fn build_block_call_intervals(
@@ -549,15 +551,15 @@ fn word_capacity(
     let model = environment.physical().model();
     let reserved = environment.reservations().reserved_units();
     let word = environment
-        .constraint(environment.selected_keys().materialize_i64)?
+        .constraint(environment.selected_keys_ref().materialize_i64)?
         .operands
         .first()?
         .class;
-    let class = model.classes.iter().find(|class| class.id == word)?;
+    let class = model.class(word)?;
     let capacity = class
         .views
         .iter()
-        .filter_map(|id| model.views.iter().find(|view| view.id == *id))
+        .filter_map(|id| model.view(*id))
         .filter(|view| {
             view.allocatable
                 && view
@@ -663,39 +665,7 @@ pub(crate) fn try_split_cold_call_register(
         }
     }
 
-    // Precompute allocatable units per register class in a dense Vec indexed by class ID.
-    let model = environment.physical().model();
-    let reserved = environment.reservations().reserved_units();
-    let max_class_id = model
-        .classes
-        .iter()
-        .map(|c| usize::from(c.id.0))
-        .max()
-        .unwrap_or(0);
     let (word_class, capacity) = word_capacity(environment)?;
-    let mut class_units: Vec<Option<UnitBitSet>> = vec![None; max_class_id + 1];
-    for class in &model.classes {
-        let mut units = UnitBitSet::default();
-        for &view_id in &class.views {
-            if let Some(view) = model
-                .views
-                .get(usize::from(view_id.0))
-                .filter(|view| view.id == view_id)
-                .or_else(|| model.views.iter().find(|view| view.id == view_id))
-                && view.allocatable
-                && view
-                    .units
-                    .iter()
-                    .chain(&view.write_units)
-                    .all(|u| reserved.binary_search(u).is_err())
-            {
-                units.extend_slice(&view.units);
-                units.extend_slice(&view.write_units);
-            }
-        }
-        class_units[usize::from(class.id.0)] = Some(units);
-    }
-
     let pressure = peak_pressure(func, ranges, &cold_blocks, word_class)
         .into_iter()
         .map(|peak| peak > capacity)
@@ -703,6 +673,10 @@ pub(crate) fn try_split_cold_call_register(
     if !pressure.iter().any(|&over| over) && !call_sites.iter().any(|site| site.is_cold) {
         return None;
     }
+
+    let model = environment.physical().model();
+    let reserved = environment.reservations().reserved_units();
+    let mut class_units: Vec<Option<UnitBitSet>> = vec![None; model.classes.len()];
 
     // Index ranges by virtual register ID for O(1) lookup.
     let max_reg_id = func
@@ -729,12 +703,26 @@ pub(crate) fn try_split_cold_call_register(
         {
             continue;
         }
-        let Some(units) = class_units
-            .get(usize::from(vreg.class.0))
-            .and_then(Option::as_ref)
-        else {
+        let Some(class) = model.class(vreg.class) else {
             continue;
         };
+        let units = class_units[usize::from(vreg.class.0)].get_or_insert_with(|| {
+            let mut units = UnitBitSet::default();
+            for &view_id in &class.views {
+                if let Some(view) = model.view(view_id)
+                    && view.allocatable
+                    && view
+                        .units
+                        .iter()
+                        .chain(&view.write_units)
+                        .all(|unit| reserved.binary_search(unit).is_err())
+                {
+                    units.extend_slice(&view.units);
+                    units.extend_slice(&view.write_units);
+                }
+            }
+            units
+        });
         let Some(width) = spill_width_for_register(vreg) else {
             continue;
         };
@@ -757,11 +745,8 @@ pub(crate) fn try_split_cold_call_register(
                 return false;
             }
             let r = &ranges.virtual_registers[r_idx as usize];
-            call_sites.iter().any(|site| {
-                !site.is_cold
-                    && clobbers_intersect_class(site.clobbers, units)
-                    && is_live_across_call(r, site.block_id, site.after_point, site.inst, member)
-            })
+            crossed_calls(&call_sites, r, member)
+                .any(|site| !site.is_cold && clobbers_intersect_class(site.clobbers, units))
         });
         if crosses_non_cold {
             continue;
@@ -781,17 +766,8 @@ pub(crate) fn try_split_cold_call_register(
         let mut current_block_idx: Option<usize> = None;
         block_call_indices.clear();
         let mut valid = true;
-        for site in &call_sites {
-            if site.is_cold
-                && clobbers_intersect_class(site.clobbers, units)
-                && is_live_across_call(
-                    cand_range,
-                    site.block_id,
-                    site.after_point,
-                    site.inst,
-                    candidate,
-                )
-            {
+        for site in crossed_calls(&call_sites, cand_range, candidate) {
+            if site.is_cold && clobbers_intersect_class(site.clobbers, units) {
                 if let Some(prev_block) = current_block_idx
                     && prev_block != site.block_idx
                 {
