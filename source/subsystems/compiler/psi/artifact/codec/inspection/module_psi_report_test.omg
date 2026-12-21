@@ -542,6 +542,7 @@ data ReportFixture [copy] {
     case Boundary;
     case ContentAndCalls;
     case MachineBodies;
+    case SyncRetry;
 }
 
 machine put_report_declarations(
@@ -702,6 +703,12 @@ machine build_report_semantic(
     match fixture {
         ReportFixture::MachineBodies -> {
             put_machine_bodies_m1(@mutable writer, target);
+            put_minimal_machine_contract(@mutable writer, target, 100u64, true, false);
+            put_machine_bodies_m2(@mutable writer, target);
+            put_minimal_machine_contract(@mutable writer, target, 200u64, false, false);
+        },
+        ReportFixture::SyncRetry -> {
+            put_sync_retry_m1(@mutable writer, target);
             put_minimal_machine_contract(@mutable writer, target, 100u64, true, false);
             put_machine_bodies_m2(@mutable writer, target);
             put_minimal_machine_contract(@mutable writer, target, 200u64, false, false);
@@ -2703,4 +2710,136 @@ public machine test_local_descriptor_and_boundary_calls(
         put_u32(writer, out, 0);
         put_bool(writer, out, false);
     }
+}
+
+machine put_sync_retry_m1(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8]
+)
+    crashes? Trap {
+    // Fields 1..3: id=1, assembly_target=Any, attachment=None
+    put_id(writer, target, 1u64);
+    put_u8(writer, target, 0u8);
+    put_bool(writer, target, false);
+
+    // Field 4: ranked_scc = SynchronizationRetry (tag 4), 1 component, 1 block, 2 edges.
+    put_u8(writer, target, 4u8);
+    put_u32(writer, target, 1u32); // component_count
+    put_u32(writer, target, 1u32); // block_count
+    put_id(writer, target, 1u64); // block=1
+    put_u32(writer, target, 2u32); // edge_count
+    // Edge 1: ParkedWait (2)
+    put_id(writer, target, 1u64);
+    put_id(writer, target, 1u64);
+    put_id(writer, target, 1u64);
+    put_u8(writer, target, 2u8);
+    // Edge 2: CompareExchangeContention (3) — kind byte at body_start + 80
+    put_id(writer, target, 2u64);
+    put_id(writer, target, 1u64);
+    put_id(writer, target, 1u64);
+    put_u8(writer, target, 3u8);
+
+    // Fields 5..10: empty lists; Field 11: entry = block:1
+    put_zero_u32_list(writer, target, 6u64);
+    put_id(writer, target, 1u64);
+
+    // Field 12: 1 block, 0 ops, ReturnUnit terminator
+    put_u32(writer, target, 1u32);
+    put_id(writer, target, 1u64);
+    put_zero_u32_list(writer, target, 5u64);
+    put_u8(writer, target, 13u8); // ReturnUnit
+    put_id(writer, target, 1u64);
+    put_u32(writer, target, 0u32);
+    put_bool(writer, target, false);
+}
+
+public machine test_module_report_sync_retry_skips_control_cycle_and_fails_closed(
+    bufs: @mutable ModuleReportTestBufs
+)
+    satisfies ModuleReportTests::run
+    crashes? Trap {
+    let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], ReportFixture::SyncRetry);
+    let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
+
+    match |mi|::read(
+            @bufs.artifact[0u64..art_len],
+            |cm|::default_load_limits(),
+            @mutable bufs.identities[..],
+            @mutable bufs.declaration_scratch[..],
+            @mutable bufs.metadata,
+            @mutable bufs.tables
+        ) {
+        |mi|::ModuleInspection::Module { summary } -> {
+            let s_start: u64 = summary.sections.semantic_start;
+            let s_len: u64 = summary.sections.semantic_len;
+            match s_start <= art_len && s_len <= art_len - s_start {
+                true -> {
+                    let s_end: u64 = s_start + s_len;
+                    let res: |report|::ReportWriteResult = |report|::format_module_summary(
+                        @bufs.artifact[s_start..s_end],
+                        @bufs.identities[..],
+                        @summary,
+                        @bufs.tables,
+                        @mutable bufs.report[..]
+                    );
+                    let written: u64 = res.written;
+                    match res.ok && written > 64u64 && written <= 8192u64 {
+                        true -> {
+                            // Positive twin: tag-4 SynchronizationRetry skips cleanly and emits no control_cycle line.
+                            let actual: @[u8] = @bufs.report[0u64..written];
+                            mutable pos: u64 = 0u64;
+                            expect_segment(actual, @mutable pos, "psi selected_machine=None entry=Some(Machine(MachineId(1)))\n");
+                            expect_segment(actual, @mutable pos, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
+                            expect_segment(
+                                actual,
+                                @mutable pos,
+                                "type id=type:2 identity=Address shape=primitive_scalar(Integer(IntegerType { kind: Address(64), sign: Unsigned })) copyable=true\n"
+                            );
+                            expect_segment(
+                                actual,
+                                @mutable pos,
+                                "type id=type:3 identity=Borrow shape=reference(referent=type:7,access=SharedBorrow) copyable=true\n"
+                            );
+                            expect_segment(actual, @mutable pos, "domain id=domain:1 identity=Borrow carrier=type:1 content_projection=None\n");
+                            expect_segment(actual, @mutable pos, "domain id=domain:2 identity=ServiceA carrier=type:1 content_projection=None\n");
+                            expect_segment(actual, @mutable pos, "service id=service:1 identity=Borrow parents=[]\n");
+                            expect_segment(actual, @mutable pos, "service id=service:3 identity=ServiceA parents=[service:1]\n");
+                            expect_segment(actual, @mutable pos, "machine id=machine:1 attachment=none result=unit services=[]\n");
+                            expect_segment(actual, @mutable pos, "signature machine=machine:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+                        },
+                        false -> {
+                            crash Trap;
+                        }
+                    };
+
+                    // Negative twin: invalid synchronization retry edge kind (4) fails closed.
+                    let m1_start: u64 = bufs.tables.machines[0u64].body.start;
+                    let m1_end: u64 = bufs.tables.machines[0u64].body.blocks_end;
+                    match m1_start <= m1_end && m1_end <= s_len && 81u64 <= m1_end - m1_start && s_start + m1_start + 80u64 < 8192u64 {
+                        true -> {
+                            let kind_idx: u64 = s_start + m1_start + 80u64;
+                            require_ok(bufs.artifact[kind_idx] == 3u8);
+                            bufs.artifact[kind_idx] = 4u8;
+                            let bad: |report|::ReportWriteResult = |report|::format_module_summary(
+                                @bufs.artifact[s_start..s_end],
+                                @bufs.identities[..],
+                                @summary,
+                                @bufs.tables,
+                                @mutable bufs.report[..]
+                            );
+                            require_ok(!bad.ok && bad.written == 0u64);
+                            bufs.artifact[kind_idx] = 3u8;
+                        },
+                        false -> {
+                            crash Trap;
+                        }
+                    };
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
+        },
+        _ -> require_ok(false)
+    };
 }

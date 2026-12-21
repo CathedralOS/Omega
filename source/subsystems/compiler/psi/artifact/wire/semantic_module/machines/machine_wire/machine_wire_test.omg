@@ -175,3 +175,102 @@ public machine test_ranked_scc_component_tuple_and_edge_roundtrip_and_refusals()
     let short_edge: |mw|::WireCursor = |mw|::encode_ranked_edge(@mutable tiny[..], 0u64, e_strict, @edge_ranks[..]);
     assert_true(short_edge.code == |mw|::ERR_BUFFER_TOO_SMALL && short_edge.offset == 0u64 && tiny[0u64] == 0x77u8);
 }
+
+public machine test_sync_retry_scc_roundtrip_and_refusals()
+    satisfies MachineWireTests::run
+    crashes? Trap {
+    mutable buf: [u8; 160];
+
+    // Positive: encode tag-4 header, 1 component, 2 blocks, and 3 edges covering all retry kinds.
+    let c0: |mw|::WireCursor = |mw|::encode_sync_retry_scc_header(@mutable buf[..], 0u64, 1u32);
+    assert_true(c0.code == |mw|::OK && c0.offset == 5u64 && buf[0u64] == |mw|::TAG_RANKED_SCC_SYNCHRONIZATION_RETRY);
+    let c1: |mw|::WireCursor = |mw|::encode_sync_retry_block_count(@mutable buf[..], c0.offset, 2u32);
+    assert_true(c1.code == |mw|::OK);
+    let c2: |mw|::WireCursor = |mw|::write_u64_le(@mutable buf[..], c1.offset, 10u64);
+    assert_true(c2.code == |mw|::OK);
+    let c3: |mw|::WireCursor = |mw|::write_u64_le(@mutable buf[..], c2.offset, 11u64);
+    assert_true(c3.code == |mw|::OK);
+    let c4: |mw|::WireCursor = |mw|::encode_sync_retry_edge_count(@mutable buf[..], c3.offset, 3u32);
+    assert_true(c4.code == |mw|::OK);
+    let e0: |mw|::SyncRetryEdgeRecord = |mw|::SyncRetryEdgeRecord {
+        edge_id: 20u64,
+        source_block: 10u64,
+        target_block: 11u64,
+        kind: |mw|::TAG_SYNC_RETRY_CONTROL_FLOW
+    };
+    let e1: |mw|::SyncRetryEdgeRecord = |mw|::SyncRetryEdgeRecord {
+        edge_id: 21u64,
+        source_block: 11u64,
+        target_block: 10u64,
+        kind: |mw|::TAG_SYNC_RETRY_PARKED_WAIT
+    };
+    let e2: |mw|::SyncRetryEdgeRecord = |mw|::SyncRetryEdgeRecord {
+        edge_id: 22u64,
+        source_block: 11u64,
+        target_block: 10u64,
+        kind: |mw|::TAG_SYNC_RETRY_COMPARE_EXCHANGE_CONTENTION
+    };
+    let c5: |mw|::WireCursor = |mw|::encode_sync_retry_edge(@mutable buf[..], c4.offset, e0);
+    assert_true(c5.code == |mw|::OK);
+    let c6: |mw|::WireCursor = |mw|::encode_sync_retry_edge(@mutable buf[..], c5.offset, e1);
+    assert_true(c6.code == |mw|::OK);
+    let c7: |mw|::WireCursor = |mw|::encode_sync_retry_edge(@mutable buf[..], c6.offset, e2);
+    assert_true(c7.code == |mw|::OK && c7.offset == 104u64);
+
+    // Decode everything back and verify exact round-trip.
+    let d0: |mw|::ReadU32 = |mw|::decode_sync_retry_scc_header(@buf[0u64..c7.offset], 0u64);
+    assert_true(d0.code == |mw|::OK && d0.value == 1u32 && d0.offset == 5u64);
+    let d1: |mw|::ReadU32 = |mw|::decode_sync_retry_block_count(@buf[0u64..c7.offset], d0.offset);
+    assert_true(d1.code == |mw|::OK && d1.value == 2u32);
+    let db0: |mw|::ReadU64 = |mw|::read_u64_le(@buf[0u64..c7.offset], d1.offset);
+    let db1: |mw|::ReadU64 = |mw|::read_u64_le(@buf[0u64..c7.offset], db0.offset);
+    assert_true(db0.code == |mw|::OK && db0.value == 10u64 && db1.code == |mw|::OK && db1.value == 11u64);
+    let d2: |mw|::ReadU32 = |mw|::decode_sync_retry_edge_count(@buf[0u64..c7.offset], db1.offset);
+    assert_true(d2.code == |mw|::OK && d2.value == 3u32);
+    let de0: |mw|::DecodeSyncRetryEdge = |mw|::decode_sync_retry_edge(@buf[0u64..c7.offset], d2.offset);
+    let de1: |mw|::DecodeSyncRetryEdge = |mw|::decode_sync_retry_edge(@buf[0u64..c7.offset], de0.offset);
+    let de2: |mw|::DecodeSyncRetryEdge = |mw|::decode_sync_retry_edge(@buf[0u64..c7.offset], de1.offset);
+    assert_true(de0.code == |mw|::OK && de0.value.edge_id == 20u64 && de0.value.kind == |mw|::TAG_SYNC_RETRY_CONTROL_FLOW);
+    assert_true(de1.code == |mw|::OK && de1.value.edge_id == 21u64 && de1.value.kind == |mw|::TAG_SYNC_RETRY_PARKED_WAIT);
+    assert_true(de2.code == |mw|::OK && de2.value.edge_id == 22u64 && de2.value.kind == |mw|::TAG_SYNC_RETRY_COMPARE_EXCHANGE_CONTENTION && de2.offset == c7.offset);
+
+    // Negative twins: empty component/block/edge counts, wrong tag, zero IDs, bad retry kind, short buffer.
+    assert_true(|mw|::encode_sync_retry_scc_header(@mutable buf[..], 0u64, 0u32).code == |mw|::ERR_EMPTY_RANKED_COMPONENTS);
+    assert_true(|mw|::encode_sync_retry_block_count(@mutable buf[..], 0u64, 0u32).code == |mw|::ERR_EMPTY_SYNC_RETRY_CYCLE);
+    assert_true(|mw|::encode_sync_retry_edge_count(@mutable buf[..], 0u64, 0u32).code == |mw|::ERR_EMPTY_SYNC_RETRY_CYCLE);
+    let zero_edge: |mw|::SyncRetryEdgeRecord = |mw|::SyncRetryEdgeRecord {
+        edge_id: 0u64,
+        source_block: 10u64,
+        target_block: 11u64,
+        kind: |mw|::TAG_SYNC_RETRY_PARKED_WAIT
+    };
+    assert_true(|mw|::encode_sync_retry_edge(@mutable buf[..], 0u64, zero_edge).code == |mw|::ERR_ZERO_IDENTITY);
+    let bad_kind_low: |mw|::SyncRetryEdgeRecord = |mw|::SyncRetryEdgeRecord {
+        edge_id: 23u64,
+        source_block: 10u64,
+        target_block: 11u64,
+        kind: 0u8
+    };
+    let bad_kind_high: |mw|::SyncRetryEdgeRecord = |mw|::SyncRetryEdgeRecord {
+        edge_id: 23u64,
+        source_block: 10u64,
+        target_block: 11u64,
+        kind: 4u8
+    };
+    assert_true(|mw|::encode_sync_retry_edge(@mutable buf[..], 0u64, bad_kind_low).code == |mw|::ERR_INVALID_TAG);
+    assert_true(|mw|::encode_sync_retry_edge(@mutable buf[..], 0u64, bad_kind_high).code == |mw|::ERR_INVALID_TAG);
+
+    // Decode-side negative twins on mutated wire bytes.
+    buf[0u64] = 3u8;
+    assert_true(|mw|::decode_sync_retry_scc_header(@buf[0u64..c7.offset], 0u64).code == |mw|::ERR_INVALID_TAG);
+    buf[0u64] = |mw|::TAG_RANKED_SCC_SYNCHRONIZATION_RETRY;
+    buf[c7.offset - 1u64] = 4u8;
+    assert_true(|mw|::decode_sync_retry_edge(@buf[0u64..c7.offset], de1.offset).code == |mw|::ERR_INVALID_TAG);
+    buf[c7.offset - 1u64] = |mw|::TAG_SYNC_RETRY_COMPARE_EXCHANGE_CONTENTION;
+    assert_true(|mw|::decode_sync_retry_edge(@buf[0u64..c7.offset - 1u64], de1.offset).code == |mw|::ERR_UNEXPECTED_END);
+
+    mutable tiny: [u8; 24];
+    tiny[0u64] = 0x55u8;
+    let short_sync: |mw|::WireCursor = |mw|::encode_sync_retry_edge(@mutable tiny[..], 0u64, e0);
+    assert_true(short_sync.code == |mw|::ERR_BUFFER_TOO_SMALL && short_sync.offset == 0u64 && tiny[0u64] == 0x55u8);
+}

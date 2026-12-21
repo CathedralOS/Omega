@@ -5299,6 +5299,15 @@ machine write_control_cycles(
                 true -> write_control_cycles_loop(cursor, out, machine_id, reader, bytes, comp_count.value)
             };
         },
+        tag.value == 4u8 -> {
+            let sync_status: u8 = |machine_body|::decode_sync_retry_scc(reader, bytes);
+            match sync_status == |codec|::CODEC_OK {
+                true -> {},
+                false -> {
+                    cursor.ok = false;
+                }
+            };
+        },
         _ -> {
             cursor.ok = false;
         }

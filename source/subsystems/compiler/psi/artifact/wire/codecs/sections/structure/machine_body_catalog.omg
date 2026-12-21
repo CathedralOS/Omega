@@ -560,7 +560,88 @@ machine decode_ranked_scc(
                 _ -> decode_ranked_components(reader, bytes, component_count.value)
             }
         },
+        tag_result.value == 4u8 -> decode_sync_retry_scc(reader, bytes),
         _ -> |codec|::CODEC_ERR_INVALID_TAG
+    }
+}
+
+public machine decode_sync_retry_scc(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let component_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
+    transition {
+        component_count.status != |codec|::CODEC_OK -> component_count.status,
+        component_count.value == 0u64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        _ -> decode_sync_retry_components(reader, bytes, component_count.value)
+    }
+}
+
+machine decode_sync_retry_components(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_components: u64
+) -> u8
+    terminates by remaining_components {
+    match remaining_components == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let component_status: u8 = decode_single_sync_retry_component(reader, bytes);
+            match component_status != |codec|::CODEC_OK {
+                true -> component_status,
+                false -> decode_sync_retry_components(reader, bytes, remaining_components - 1u64)
+            }
+        }
+    }
+}
+
+machine decode_single_sync_retry_component(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let blocks: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
+    transition {
+        blocks.status != |codec|::CODEC_OK -> blocks.status,
+        blocks.value == 0u64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        _ -> {
+            let blocks_status: u8 = skip_fixed_ids(reader, bytes, blocks.value);
+            transition blocks_status != |codec|::CODEC_OK {
+                true -> blocks_status,
+                false -> {
+                    let edges: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 25u64);
+                    transition {
+                        edges.status != |codec|::CODEC_OK -> edges.status,
+                        edges.value == 0u64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                        _ -> decode_sync_retry_edges(reader, bytes, edges.value)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine decode_sync_retry_edges(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    remaining_edges: u64
+) -> u8
+    terminates by remaining_edges {
+    transition remaining_edges == 0u64 {
+        true -> |codec|::CODEC_OK,
+        false -> {
+            let ids_status: u8 = skip_fixed_ids(reader, bytes, 3u64);
+            transition ids_status != |codec|::CODEC_OK {
+                true -> ids_status,
+                false -> {
+                    let kind: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                    transition {
+                        kind.status != |codec|::CODEC_OK -> kind.status,
+                        kind.value < 1u8 || kind.value > 3u8 -> |codec|::CODEC_ERR_INVALID_TAG,
+                        _ -> decode_sync_retry_edges(reader, bytes, remaining_edges - 1u64)
+                    }
+                }
+            }
+        }
     }
 }
 
