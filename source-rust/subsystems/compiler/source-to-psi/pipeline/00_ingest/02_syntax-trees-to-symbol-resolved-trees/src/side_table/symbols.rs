@@ -168,7 +168,7 @@ struct NameBucket {
 
 /// Flat contiguous byte pool assigning deterministic 1-based `u32` name IDs
 /// with an open-addressed lookup table and zero `HashMap`/`BTreeMap` usage.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct NamePool {
     bytes: Vec<u8>,
     spans: Vec<(u32, u32)>,
@@ -318,6 +318,7 @@ struct ParentNameBucket {
 const DENSE_SOURCE_MODULE_LIMIT: usize = 4096;
 
 /// Flat dense resolver state paired with a target [`ResolvedSideTable`].
+#[derive(Clone)]
 pub(crate) struct SideTableSymbolIndex {
     pub(crate) names: NamePool,
     empty_name_id: u32,
@@ -927,10 +928,26 @@ impl SideTableSymbolIndex {
     }
 
     #[inline]
+    pub(super) fn reserve_body_ids(&mut self) {
+        // Body scratch was discarded, but its IDs still occur in the frozen
+        // bindings. Keep these slots nameless and out of the lookup buckets.
+        debug_assert!(!self.transient_active);
+        if self.next_transient_symbol_index > self.records.len() {
+            self.records
+                .resize(self.next_transient_symbol_index, self.records[0]);
+            self.parent_name_prev
+                .resize(self.next_transient_symbol_index, 0);
+        }
+    }
+
     pub(crate) fn publish_intrinsics(
         &self,
         resolved: &mut symbol_resolved_trees::side_table::ResolvedSideTable,
     ) {
+        self.publish_intrinsics_from(resolved, 0);
+    }
+
+    pub(super) fn publish_intrinsics_from(&self, resolved: &mut ResolvedSideTable, first: usize) {
         use symbol_resolved_trees::side_table::IntrinsicDeclaration as Intrinsic;
         // Module symbols are allocated before declarations. Limit the
         // lookup table to that prefix and preserve the first owner match.
@@ -942,7 +959,7 @@ impl SideTableSymbolIndex {
             }
             modules[slot].get_or_insert(file);
         }
-        for (index, record) in self.records.iter().enumerate() {
+        for (index, record) in self.records.iter().enumerate().skip(first) {
             let symbol = SymbolId::from_zero_based(index);
             let Some(name) = self.names.spelling(record.name_id) else {
                 continue;

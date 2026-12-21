@@ -24,6 +24,8 @@
 // `source/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/resolve_syntax.omg`.
 
 mod bodies;
+mod build_prelude;
+pub use build_prelude::BuildPreludeSymbols;
 mod declarations;
 mod symbols;
 

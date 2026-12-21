@@ -48,4 +48,4 @@ pub use side_table::{
     resolve_to_side_table_with_imported_interfaces_and_deferred_bodies,
 };
 
-pub use side_table::index_product_declarations;
+pub use side_table::{BuildPreludeSymbols, index_product_declarations};

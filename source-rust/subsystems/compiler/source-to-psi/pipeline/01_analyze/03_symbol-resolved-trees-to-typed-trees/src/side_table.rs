@@ -68,6 +68,7 @@ use typed_trees::side_table::{
 pub const LATE_CODE_LAYOUT_REASON: &str = "late native code-layout metadata is unavailable to same-product semantic constant, type, layout, or optimization evaluation";
 
 mod bodies;
+mod build_prelude;
 mod calls;
 mod conformance_checks;
 mod const_eval;

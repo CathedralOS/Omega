@@ -20,6 +20,8 @@ use prepared_source::ConstantRead;
 use semantic_vocabulary::PackageKeyIdentity;
 pub(super) mod imports;
 mod prelude;
+mod session;
+pub(super) use session::BuildPrelude;
 use source_text::{SourceId, Span};
 use std::sync::Arc;
 
@@ -94,6 +96,7 @@ impl BuildProviders {
 
 /// Typed Build interval with its resolved interpreter provider declarations.
 pub struct SideTableBuildInterval {
+    appended: Option<prepared_source::side_table::PreparedSideTable>,
     providers: BuildProviders,
     pub(crate) program: symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
     pub(crate) files: Arc<crate::source_inputs::SourceMap>,
@@ -357,7 +360,7 @@ impl SideTableBuildInterval {
     }
 
     fn judge_entry(
-        self,
+        mut self,
         entry: BuildEntry<'_>,
         publication: terminal_codec::TerminalPublication,
         prepared: Option<prepared_source::side_table::PreparedSideTable>,
@@ -411,7 +414,7 @@ impl SideTableBuildInterval {
             })?;
         let rejoinable_constants = self.rejoinable_const_declarations();
 
-        let prepared = match prepared {
+        let prepared = match prepared.or_else(|| self.appended.take()) {
             Some(prepared) => prepared,
             None => self.prepare_bodies(timings)?,
         };
@@ -419,6 +422,7 @@ impl SideTableBuildInterval {
             providers,
             program,
             files,
+            appended: _,
             build_sources: _,
             entry: _,
             build_file_aliases,
@@ -1834,21 +1838,11 @@ impl BuildStageSource {
         providers: &crate::InterpretedProviderSelections,
         timings: &mut CompileTimings,
     ) -> Result<SideTableBuildInterval, Vec<Diagnostic>> {
+        let build_file_aliases = self.file_aliases();
         let deferred = imports::DeferredBuildImports::new(self.pending_imports)?;
         let entry = self.entry;
         let build_sources = self.build_sources;
         let imports = self.parsed.imports.clone();
-        let build_file_aliases = self
-            .parsed
-            .imports
-            .iter()
-            .filter_map(|binding| {
-                let (alias, target) = binding
-                    .file_import_alias()
-                    .or_else(|| binding.product_file_import_alias())?;
-                Some((binding.reference_source(), alias.to_owned(), target))
-            })
-            .collect();
         let (program, files) = resolve_and_type_stage_via_side_tables(
             self.parsed,
             entry,
@@ -1858,6 +1852,7 @@ impl BuildStageSource {
         )?;
         let providers = BuildProviders::resolve(&program, &files, providers)?;
         Ok(SideTableBuildInterval {
+            appended: None,
             providers,
             program,
             files,

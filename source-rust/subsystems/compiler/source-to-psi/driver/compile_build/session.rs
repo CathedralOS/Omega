@@ -1,0 +1,313 @@
+//! The project walk owns the installed frontend. Only the toolchain enters
+//! its prefix. Every activation retains its own admission map and proceeds
+//! through lowering, judgment, publication, grants and evaluation.
+use super::*;
+use crate::source_symbols::SourceScopedTopLevelBinding;
+use artifacts::compile_timings::{BoundaryCounts, source};
+use source_admission::{SourceFile, SourceOrigin};
+use symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram;
+use syntax_trees::item::Item;
+use syntax_trees_to_symbol_resolved_trees::BuildPreludeSymbols;
+
+pub(crate) struct BuildPrelude {
+    files: Vec<SourceFile>,
+    imports: Vec<SourceScopedTopLevelBinding>,
+    symbols: BuildPreludeSymbols,
+    program: TypedSyntaxProgram,
+    prepared: prepared_source::side_table::PreparedSideTable,
+}
+
+// Count new slots at the stage that creates them. Lowering still sees the
+// full program, including all previously prepared bodies.
+fn symbols(table: &symbol_resolved_trees::side_table::ResolvedSideTable) -> u64 {
+    crate::ResolvedStageCounts::from_side_table(table).symbol_count
+}
+
+fn nodes(program: &TypedSyntaxProgram) -> u64 {
+    crate::TypedStageCounts::from_side_table(&program.typed).total_node_count
+}
+
+fn type_counts(program: &TypedSyntaxProgram, base: Option<&TypedSyntaxProgram>) -> BoundaryCounts {
+    BoundaryCounts::new(
+        symbols(&program.resolved) - base.map_or(0, |prefix| symbols(&prefix.resolved)),
+        "symbols",
+        nodes(program) - base.map_or(0, nodes),
+        "typed_nodes",
+    )
+}
+
+impl BuildPrelude {
+    fn compile(
+        parsed: &ParsedStageSources,
+        imports: Vec<SourceScopedTopLevelBinding>,
+        timings: &mut CompileTimings,
+    ) -> Option<Self> {
+        let mut capture = (*parsed.files).clone();
+        capture.retain_selected_sources(|file| file.origin == SourceOrigin::Toolchain);
+        let mut syntax = parsed.syntax.clone();
+        syntax
+            .deferred
+            .retain(|unit| capture.source_is_selected(unit.id));
+        syntax.set_primary_source(syntax.deferred.first()?.id);
+        let files = syntax
+            .deferred
+            .iter()
+            .map(|unit| capture.get(unit.id).cloned())
+            .collect::<Option<Vec<_>>>()?;
+        syntax.materialize_all_deferred(timings).ok()?;
+        syntax.share_pages();
+        let ast = Arc::unwrap_or_clone(syntax.trees);
+        let (index, resolved) = timings.record_scope_counted(
+            source::RESOLVE,
+            |_| BuildPreludeSymbols::resolve(ast, &capture, &imports),
+            |result| {
+                result
+                    .as_ref()
+                    .map_or_else(BoundaryCounts::none, |(_, program)| {
+                        BoundaryCounts::new(
+                            program.ast.syntax_node_count() as u64,
+                            "syntax_nodes",
+                            symbols(&program.side_table),
+                            "symbols",
+                        )
+                    })
+            },
+        )?;
+        let program = timings.record_scope_counted(
+            source::TYPE,
+            |_| TypedSyntaxProgram::from_resolved_program(resolved),
+            |program| type_counts(program, None),
+        );
+        require_typed(&program).ok()?;
+        let prepared = timings.record_scope_counted(
+            source::PREPARE,
+            |_| {
+                typed_trees_to_prepared_typed_trees::prepare_syntax_side_table(
+                    &program.ast,
+                    &program.dense_index,
+                    &program.resolved,
+                    &program.typed,
+                )
+            },
+            |prepared| {
+                BoundaryCounts::new(
+                    nodes(&program),
+                    "typed_nodes",
+                    prepared.specs.len() as u64,
+                    "prepared_bodies",
+                )
+            },
+        );
+        prepared.is_ok().then_some(Self {
+            files,
+            imports,
+            symbols: index,
+            program,
+            prepared,
+        })
+    }
+}
+
+impl BuildStageSource {
+    pub fn prepare_in_project(
+        self,
+        frontends: &crate::SourceFrontends,
+        providers: &crate::InterpretedProviderSelections,
+        timings: &mut CompileTimings,
+    ) -> Result<SideTableBuildInterval, Vec<Diagnostic>> {
+        // A failed speculative append always returns to the original compiler
+        // with the pristine capture, including its diagnostic ordering.
+        if providers.is_empty()
+            && self.pending_imports.is_empty()
+            && let Some(interval) = self.append_in_project(frontends, providers, timings)
+        {
+            return Ok(interval);
+        }
+        self.prepare_side_table(providers, timings)
+    }
+
+    fn append_in_project(
+        &self,
+        frontends: &crate::SourceFrontends,
+        providers: &crate::InterpretedProviderSelections,
+        timings: &mut CompileTimings,
+    ) -> Option<SideTableBuildInterval> {
+        let parsed = &self.parsed;
+        let source = self.entry.source_id;
+        let files = &parsed.files;
+        let syntax = &parsed.syntax;
+        let installed = |id| {
+            files
+                .get(id)
+                .is_some_and(|file| file.origin == SourceOrigin::Toolchain)
+        };
+        if !files.source_is_selected(source)
+            || !parsed.roots.iter().all(|id| files.source_is_selected(*id))
+            || files.get(source)?.origin != SourceOrigin::User
+            || syntax.trees.syntax_node_count() != 0
+            || files.selected_files().any(|file| {
+                file.dependency_scope != source_provenance::DependencyScope::Build
+                    || (file.source_id != source
+                        && (!matches!(
+                            file.origin,
+                            SourceOrigin::Toolchain | SourceOrigin::ToolchainLibrary
+                        ) || file.package_identity.is_some()))
+            })
+            || syntax.deferred.iter().any(|unit| {
+                !files.source_is_selected(unit.id)
+                    || files.bundled_core_file(unit.id)
+                        == Some(language_core::bundled_files::BundledFile::CoreFloatOperations)
+            })
+        {
+            return None;
+        }
+        let mut appended = crate::SourceSyntax::new(source);
+        for unit in syntax.deferred.iter().filter(|unit| !installed(unit.id)) {
+            let script = &unit.unit.parsed_unit().ok()?.syntax;
+            if !script.roots.mathematical_definitions.is_empty()
+                || !script.roots.constant_extent_probes.is_empty()
+                || super::prelude::needs_float_operations(script)
+            {
+                return None;
+            }
+            for item in script.root_items() {
+                if let Item::Use(_) = item {
+                    continue;
+                }
+                let Item::Machine(machine) = item else {
+                    return None;
+                };
+                if machine.attached_data.is_some()
+                    || machine.bodyless
+                    || machine.boundary
+                    || machine.spelling.is_some()
+                    || !machine.satisfies.is_empty()
+                    || !machine.type_parameters.is_empty()
+                    || !machine.conformance_bounds.is_empty()
+                {
+                    return None;
+                }
+            }
+            appended.deferred.push(unit.clone());
+        }
+        if !appended.deferred.iter().any(|unit| unit.id == source) {
+            return None;
+        }
+        let (imports, local): (Vec<_>, Vec<_>) = parsed
+            .imports
+            .iter()
+            .cloned()
+            .partition(|binding| installed(binding.reference_source()));
+        if imports.iter().any(|binding| {
+            binding
+                .file_alias_target()
+                .or_else(|| binding.prelude_module_alias())
+                .is_some_and(|(_, target)| !installed(target))
+        }) {
+            return None;
+        }
+        let prefix = frontends
+            .build
+            .get_or_init(|| BuildPrelude::compile(parsed, imports.clone(), timings))
+            .as_ref()?;
+        if imports != prefix.imports
+            || !syntax
+                .deferred
+                .iter()
+                .filter(|unit| installed(unit.id))
+                .map(|unit| files.get(unit.id))
+                .eq(prefix.files.iter().map(Some))
+        {
+            return None;
+        }
+        let base = &prefix.program;
+        appended.trees = Arc::new(base.ast.clone());
+        appended.set_primary_source(source);
+        appended.materialize_all_deferred(timings).ok()?;
+        let ast = Arc::unwrap_or_clone(appended.trees);
+        let resolved = timings.record_scope_counted(
+            source::RESOLVE,
+            |_| {
+                prefix.symbols.append_entry(
+                    &base.resolved,
+                    ast,
+                    base.ast.root_item_count(),
+                    files,
+                    &local,
+                )
+            },
+            |result| {
+                result
+                    .as_ref()
+                    .map_or_else(BoundaryCounts::none, |program| {
+                        BoundaryCounts::new(
+                            (program.ast.syntax_node_count() - base.ast.syntax_node_count()) as u64,
+                            "syntax_nodes",
+                            symbols(&program.side_table) - symbols(&base.resolved),
+                            "symbols",
+                        )
+                    })
+            },
+        )?;
+        let program = timings.record_scope_counted(
+            source::TYPE,
+            |_| base.append_build_entry(resolved),
+            |result| {
+                result
+                    .as_ref()
+                    .map_or_else(BoundaryCounts::none, |program| {
+                        type_counts(program, Some(base))
+                    })
+            },
+        )?;
+        let providers = BuildProviders::resolve(&program, files, providers).ok()?;
+        let counts = base.dense_index.table_counts();
+        let prepared = timings.record_scope_counted(
+            source::PREPARE,
+            |_| {
+                typed_trees_to_prepared_typed_trees::prepare_appended_build_entry(
+                    &program.ast,
+                    &program.dense_index,
+                    &program.resolved,
+                    &program.typed,
+                    &prefix.prepared,
+                    counts.item_count,
+                    counts.expression_count,
+                )
+            },
+            |result| {
+                result
+                    .as_ref()
+                    .map_or_else(BoundaryCounts::none, |prepared| {
+                        BoundaryCounts::new(
+                            nodes(&program) - nodes(base),
+                            "typed_nodes",
+                            (prepared.specs.len() - prefix.prepared.specs.len()) as u64,
+                            "prepared_bodies",
+                        )
+                    })
+            },
+        )?;
+        Some(SideTableBuildInterval {
+            providers,
+            program,
+            files: Arc::clone(files),
+            build_sources: self.build_sources.clone(),
+            entry: self.entry,
+            imports: parsed.imports.clone(),
+            build_file_aliases: self.file_aliases(),
+            appended: Some(prepared),
+        })
+    }
+
+    pub(super) fn file_aliases(&self) -> Vec<(SourceId, String, SourceId)> {
+        self.parsed
+            .imports
+            .iter()
+            .filter_map(|binding| {
+                let (alias, target) = binding.file_alias_target()?;
+                Some((binding.reference_source(), alias.to_owned(), target))
+            })
+            .collect()
+    }
+}

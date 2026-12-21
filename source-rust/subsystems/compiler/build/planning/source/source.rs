@@ -526,6 +526,7 @@ pub fn prepare(
 }
 
 pub struct AssembledPlanningStage {
+    build_frontend: source_compiler::SourceFrontends,
     build_catalog: Arc<std::sync::OnceLock<Vec<source_admission::SourceFile>>>,
     handoff_writes: HandoffWrites,
     root: std::path::PathBuf,
@@ -674,6 +675,7 @@ pub fn assemble_in_project(
         );
     }
     Ok(AssembledPlanningStage {
+        build_frontend: project_core.build_frontend.clone(),
         build_catalog: Arc::clone(&project_core.build_catalog),
         handoff_writes: Arc::downgrade(&project_core.handoff_writes),
         root: request.root.to_path_buf(),
@@ -695,6 +697,7 @@ pub fn finish_assembled_in_project(
     stage: AssembledPlanningStage,
 ) -> Result<PreparedPlanningStage, CompileFailure> {
     let AssembledPlanningStage {
+        build_frontend,
         build_catalog,
         handoff_writes,
         root,
@@ -726,7 +729,11 @@ pub fn finish_assembled_in_project(
             stage.implicit_build_catalog()
         };
     let interval = stage
-        .prepare_side_table(&execution.interpreter_providers, &mut timings)
+        .prepare_in_project(
+            &build_frontend,
+            &execution.interpreter_providers,
+            &mut timings,
+        )
         .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, inputs))?;
     preparations
         .file_imports
