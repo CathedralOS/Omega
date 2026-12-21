@@ -486,6 +486,13 @@ fn install_storage_plan_detail(
         }
         if update_rosters {
             for (edge, actions) in block.terminator.cleanup_rosters_mut() {
+                let scheduled = plan
+                    .cleanup
+                    .binary_search_by_key(&edge, |(edge, _)| *edge)
+                    .map_or(&[][..], |position| plan.cleanup[position].1.as_slice());
+                if !actions.is_empty() && cleanup_already_installed(actions, scheduled, plan) {
+                    continue;
+                }
                 if has_scheduled_roots && !actions.is_empty() {
                     let before = actions.len();
                     actions.retain(|action| {
@@ -505,11 +512,9 @@ fn install_storage_plan_detail(
                         rosters_changed = true;
                     }
                 }
-                if let Ok(position) = plan.cleanup.binary_search_by_key(&edge, |(edge, _)| *edge)
-                    && !plan.cleanup[position].1.is_empty()
-                {
+                if !scheduled.is_empty() {
                     if !invoke_owned_changed
-                        && plan.cleanup[position].1.iter().any(|action| {
+                        && scheduled.iter().any(|action| {
                             matches!(
                                 action,
                                 terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
@@ -518,7 +523,7 @@ fn install_storage_plan_detail(
                     {
                         invoke_owned_changed = true;
                     }
-                    actions.extend(plan.cleanup[position].1.iter().cloned());
+                    actions.extend(scheduled.iter().cloned());
                     rosters_changed = true;
                 }
             }
@@ -864,4 +869,49 @@ fn expand_displaced_stores(
         }
     }
     Ok((carried, dirty))
+}
+
+// Installation retains unscheduled actions in order, then appends the plan.
+// An identical suffix alone is insufficient: each of its actions must also
+// be removed by retain, and no earlier action may be removed.
+fn cleanup_already_installed(
+    actions: &[terminal_psi::TerminalAffineCleanupAction],
+    scheduled: &[terminal_psi::TerminalAffineCleanupAction],
+    plan: &terminal_semantics::plain_affine::Plan,
+) -> bool {
+    let Some(prefix) = actions.strip_suffix(scheduled) else {
+        return false;
+    };
+    prefix
+        .iter()
+        .all(|action| !plan.scheduled_roots.contains(action.place()))
+        && scheduled
+            .iter()
+            .all(|action| plan.scheduled_roots.contains(action.place()))
+}
+
+#[cfg(test)]
+mod cleanup_tests {
+    use super::*;
+    use terminal_psi::TerminalAffineCleanupAction::{DiscardRoot, RetireHome};
+
+    #[test]
+    fn cleanup_requires_exact_order_and_removal_set() {
+        let first = semantic_vocabulary::PlaceId::new(1).unwrap();
+        let second = semantic_vocabulary::PlaceId::new(2).unwrap();
+        let mut plan = terminal_semantics::plain_affine::Plan::default();
+        plan.scheduled_roots.insert(second);
+        let actions = [DiscardRoot(first), RetireHome(second)];
+        assert!(cleanup_already_installed(&actions, &actions[1..], &plan));
+        assert!(!cleanup_already_installed(&actions, &actions, &plan));
+        assert!(!cleanup_already_installed(&actions, &[], &plan));
+        plan.scheduled_roots.insert(first);
+        assert!(!cleanup_already_installed(&actions, &actions[1..], &plan));
+        assert!(!cleanup_already_installed(
+            &actions,
+            &[RetireHome(second), DiscardRoot(first)],
+            &plan
+        ));
+        assert!(cleanup_already_installed(&actions, &actions, &plan));
+    }
 }
