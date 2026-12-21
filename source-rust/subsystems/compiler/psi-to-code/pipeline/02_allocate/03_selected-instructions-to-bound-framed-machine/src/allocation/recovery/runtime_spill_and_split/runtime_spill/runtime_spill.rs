@@ -15,7 +15,7 @@
 
 // Scope boundary: this module owns stack-backed spill rewrites. Cheap
 // recomputable values belong to `runtime_rematerialization`, and loop-cold
-// call-only live-range splitting belongs to `cold_call_split`.
+// live-range splitting belongs to `cold_call_split`.
 
 pub(crate) mod admission;
 pub(crate) mod case_payload_address;

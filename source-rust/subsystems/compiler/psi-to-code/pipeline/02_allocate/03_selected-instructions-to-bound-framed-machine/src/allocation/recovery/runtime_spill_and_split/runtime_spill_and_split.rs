@@ -1,6 +1,6 @@
 // We coordinate the runtime register-pressure recovery rewrites replayed during
 // home assignment:
-// - `cold_call_split`: isolates live ranges across cold call boundaries.
+// - `cold_call_split`: isolates live ranges around conditional calls and pressure peaks.
 // - `runtime_rematerialization`: regenerates pure constants, frame addresses,
 //   and proven read-only loads directly before their uses instead of spilling.
 // - `runtime_spill`: inserts stack-slot spill stores and reloads while
