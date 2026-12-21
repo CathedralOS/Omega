@@ -81,6 +81,8 @@ LADDER = (
         out[20] == 19u8 && out[21] == 1u8 && out[22] == 2u8 &&
         out[29] == 0u8 && out[30] == 0u8""",
      "encoding.omg"),
+    ("lowered_program_names", "lowered_program_ir.omg",
+     "match |subject|::OP_ADD == 7u8 && |subject|::OP_SUB == 8u8"),
     ("compiler_source_to_psi", "source-syntax/source_syntax.omg",
      """mutable workspace: |subject|::ParsedText;
     let source: @[u8] = "machine answer() -> u8 { 42u8 }";
@@ -112,7 +114,7 @@ def packet(subject, filename, check, second_unit=None):
     # Bundled core is implicit in the hosted graph. These closures import it
     # through {omega}/language/core/ without a named dependency edge.
     if subject in ("standalone_request", "bound_framed_machine", "backend_isa_alpha",
-                   "compiler_source_to_psi", "alpha_entry"):
+                   "lowered_program_names", "compiler_source_to_psi", "alpha_entry"):
         pending.append("omega_language_core")
     indices = {name: index for index, name in enumerate(pending, 1)}
     for owner, name in enumerate(pending, 1):
