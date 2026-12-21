@@ -1,0 +1,451 @@
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+
+// A checked recursive component becomes one control-flow graph. Keep
+// ABI parameters outside the loop and give each body distinct registers.
+public data Member [copy] {
+    group: u64;
+    registers: u64;
+    base: u64;
+    incoming: bool8;
+}
+
+public data Plan {
+    active: bool8;
+    rows: [Member; |ir|::MAX_ABSTRACT_FUNCTIONS];
+}
+
+machine lookup(
+    source: @|ir|::AdmittedNativeInputProgram,
+    identity: u64,
+    index: u64
+) -> u64
+    requires index <= source.functions.length
+    terminates by source.functions.length - index {
+    transition {
+        index >= source.function_count || index >= source.functions.length -> source.functions.length,
+        source.functions[index].machine_id == identity -> index,
+        _ -> lookup(source, identity, index + 1)
+    }
+}
+
+machine discover(
+    source: @|ir|::AdmittedNativeInputProgram,
+    plan: @mutable Plan,
+    index: u64,
+    operation: u64
+) -> bool8
+    requires index <= source.functions.length && operation <= source.operations.length
+    terminates by source.functions.length - index + (source.operations.length - operation) {
+    transition {
+        index == source.function_count -> operation == source.operation_count,
+        index >= source.functions.length || index >= plan.rows.length -> false,
+        _ -> {
+            let function: |ir|::AdmittedFunctionInput = source.functions[index];
+            let end: u64 = function.blocks_start +| function.blocks_len;
+            plan.rows[index].incoming = plan.rows[index].incoming || function.machine_id == source.entry_machine_id || plan.rows[index].group == 0;
+            transition {
+                end == 0 || end > source.blocks.length -> false,
+                operation >= source.blocks[end - 1].operations_start +| source.blocks[end - 1].operations_len -> discover(source, plan, index + 1, operation),
+                operation >= source.operations.length -> false,
+                _ -> {
+                    let item: |ir|::AdmittedOpInput = source.operations[operation];
+                    transition item.operation_kind == |ir|::ADMIT_OP_CALL_MACHINE {
+                        false -> discover(source, plan, index, operation + 1),
+                        true -> {
+                            let target: u64 = lookup(source, item.call_target_id, 0);
+                            transition target >= plan.rows.length {
+                                true -> false,
+                                false -> {
+                                    plan.rows[target].incoming = plan.rows[target].incoming || plan.rows[target].group != plan.rows[index].group;
+                                    discover(source, plan, index, operation + 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine layout(
+    plan: @mutable Plan,
+    group: u64,
+    index: u64,
+    cursor: u64
+) -> bool8
+    requires index <= plan.rows.length
+    terminates by plan.rows.length - index {
+    transition {
+        cursor >= |ir|::MAX_ABSTRACT_VREGS -> false,
+        index == plan.rows.length -> true,
+        plan.rows[index].group != group -> layout(plan, group, index + 1, cursor),
+        _ -> {
+            plan.rows[index].base = cursor;
+            layout(plan, group, index + 1, cursor +| plan.rows[index].registers)
+        }
+    }
+}
+
+machine label(
+    source: @|ir|::AdmittedNativeInputProgram,
+    function: |ir|::AdmittedFunctionInput,
+    identity: u64,
+    index: u64
+) -> u64
+    requires index <= source.
+    blocks.length
+    terminates by source.
+    blocks.length - index {
+    transition {
+        identity == 0 || index >= source.blocks.length || index >= function.blocks_start +| function.blocks_len -> 0,
+        source.blocks[index].block_id == identity -> index + 2,
+        _ -> label(source, function, identity, index + 1)
+    }
+}
+
+machine shifted(
+    value: u64,
+    base: u64
+) -> u64 {
+    match value == 0 {
+        true -> 0,
+        false -> base +| value
+    }
+}
+
+machine arguments(
+    source: @|ir|::CallArguments,
+    output: @mutable |ir|::CallArguments,
+    span: |ir|::CallArgumentSpan,
+    base: u64,
+    index: u64
+) -> bool8
+    requires index <= |ir|::MAX_ABSTRACT_CALL_ARGS
+    terminates by |ir|::MAX_ABSTRACT_CALL_ARGS - index {
+    let slot: u64 = span.start +| index;
+    let next: u64 = output.count;
+    transition {
+        index == span.count -> true,
+        index >= |ir|::MAX_ABSTRACT_CALL_ARGS || slot >= source.values.length || slot >= source.count || next >= output.values.length -> false,
+        _ -> {
+            output.values[next] = shifted(source.values[slot], base);
+            output.count = next + 1;
+            arguments(source, output, span, base, index + 1)
+        }
+    }
+}
+
+machine bindings(
+    source: @|ir|::ScalarBindings,
+    output: @mutable |ir|::ScalarBindings,
+    span: |ir|::ScalarEdge,
+    base: u64,
+    index: u64
+) -> bool8
+    requires index <= source.rows.length
+    terminates by source.rows.length - index {
+    let slot: u64 = span.start +| index;
+    let next: u64 = output.count;
+    transition {
+        index == span.count -> true,
+        index >= source.rows.length || slot >= source.rows.length || slot >= source.count || next >= output.rows.length -> false,
+        _ -> {
+            let binding: |ir|::ScalarBinding = source.rows[slot];
+            output.rows[next] = |ir|::ScalarBinding {
+                argument: shifted(binding.argument, base),
+                parameter: shifted(binding.parameter, base),
+                scalar_type: binding.scalar_type
+            };
+            output.count = next + 1;
+            bindings(source, output, span, base, index + 1)
+        }
+    }
+}
+
+// Bind all parameters on one edge so that swaps are simultaneous.
+machine transfer(
+    source: @|ir|::CallArguments,
+    output: @mutable |ir|::ScalarBindings,
+    target: |ir|::AdmittedFunctionInput,
+    destination: u64,
+    initial: bool8,
+    span: |ir|::CallArgumentSpan,
+    base: u64,
+    index: u64
+) -> bool8
+    requires index <= target.parameter_types.length
+    terminates by target.parameter_types.length - index {
+    let slot: u64 = span.start +| index;
+    let next: u64 = output.count;
+    transition {
+        index == target.parameter_count -> true,
+        index >= target.parameter_types.length || next >= output.rows.length -> false,
+        !initial && (slot >= source.values.length || slot >= source.count) -> false,
+        _ -> {
+            let argument: u64 = match initial {
+                true -> index + 1,
+                false -> shifted(source.values[slot], base)
+            };
+            output.rows[next] = |ir|::ScalarBinding {
+                argument: argument,
+                parameter: destination +| (index + 1),
+                scalar_type: target.parameter_types[index]
+            };
+            output.count = next + 1;
+            transfer(source, output, target, destination, initial, span, base, index + 1)
+        }
+    }
+}
+
+machine jump(
+    source: @|ir|::AdmittedNativeInputProgram,
+    output: @mutable |ir|::AdmittedNativeInputProgram,
+    plan: @Plan,
+    target: u64,
+    block: @mutable |ir|::AdmittedBlockInput,
+    initial: bool8,
+    span: |ir|::CallArgumentSpan,
+    base: u64
+) -> bool8 {
+    transition {
+        target >= plan.rows.length || target >= source.functions.length -> false,
+        _ -> {
+            let function: |ir|::AdmittedFunctionInput = source.functions[target];
+            transition {
+                function.blocks_start >= source.blocks.length || (!initial && span.count != function.parameter_count) -> false,
+                _ -> {
+                    let entry: u64 = label(source, function, function.entry_block_id, function.blocks_start);
+                    let start: u64 = output.bindings.count;
+                    block.terminator_kind = |ir|::ADMIT_TERM_JUMP;
+                    block.terminator_value_id = 0;
+                    block.terminator_return_kind = 0u8;
+                    block.returned_fields = |ir|::CallArgumentSpan { .. };
+                    block.true_target_block = entry;
+                    block.false_target_block = 0;
+                    block.scalar_edges = |ir|::ScalarSuccessors {
+                        taken: |ir|::ScalarEdge { start: start, count: function.parameter_count },
+                        ..
+                    };
+                    entry != 0 && transfer(@source.arguments, @mutable output.bindings, function, plan.rows[target].base, initial, span, base, 0)
+                }
+            }
+        }
+    }
+}
+
+machine operations(
+    source: @|ir|::AdmittedNativeInputProgram,
+    output: @mutable |ir|::AdmittedNativeInputProgram,
+    plan: @Plan,
+    member: Member,
+    owner: u64,
+    block: @mutable |ir|::AdmittedBlockInput,
+    index: u64,
+    end: u64
+) -> bool8
+    requires index <= source.operations.length
+    terminates by source.operations.length - index {
+    let next: u64 = output.operation_count;
+    transition {
+        index == end -> {
+            let start: u64 = output.arguments.count;
+            let taken: u64 = output.bindings.count;
+            transition {
+                !arguments(@source.arguments, @mutable output.arguments, block.returned_fields, member.base, 0) || !bindings(@source.bindings, @mutable output.bindings, block.scalar_edges.taken, member.base, 0) ->
+                    false,
+                _ -> {
+                    let other: u64 = output.bindings.count;
+                    block.returned_fields.start = start;
+                    block.scalar_edges.taken.start = taken;
+                    block.terminator_value_id = shifted(block.terminator_value_id, member.base);
+                    transition bindings(@source.bindings, @mutable output.bindings, block.scalar_edges.other, member.base, 0) {
+                        false -> false,
+                        true -> {
+                            block.scalar_edges.other.start = other;
+                            true
+                        }
+                    }
+                }
+            }
+        },
+        index >= source.operations.length || next >= output.operations.length -> false,
+        _ -> {
+            mutable item: |ir|::AdmittedOpInput = source.operations[index];
+            let target: u64 = match member.group != 0 && item.operation_kind == |ir|::ADMIT_OP_CALL_MACHINE {
+                true -> lookup(source, item.call_target_id, 0),
+                false -> plan.rows.length
+            };
+            let start: u64 = output.arguments.count;
+            transition {
+                target < plan.rows.length && plan.rows[target].group == member.group -> {
+                    transition {
+                        index + 1 != end || (block.terminator_kind != |ir|::ADMIT_TERM_RETURN_UNIT && block.terminator_kind != |ir|::ADMIT_TERM_RETURN_VALUE) ->
+                            false,
+                        _ -> {
+                            block.operations_len = block.operations_len -| 1;
+                            jump(source, output, plan, target, block, false, item.arguments, member.base)
+                        }
+                    }
+                },
+                !arguments(@source.arguments, @mutable output.arguments, item.arguments, member.base, 0) -> false,
+                _ -> {
+                    item.arguments.start = start;
+                    item.result_value_id = shifted(item.result_value_id, member.base);
+                    item.left_value_id = shifted(item.left_value_id, member.base);
+                    item.right_value_id = shifted(item.right_value_id, member.base);
+                    item.psi_machine = owner;
+                    output.operations[next] = item;
+                    output.evidence[next] = source.evidence[index];
+                    output.operation_count = next + 1;
+                    operations(source, output, plan, member, owner, block, index + 1, end)
+                }
+            }
+        }
+    }
+}
+
+machine
+    blocks (source: @|ir|::AdmittedNativeInputProgram, output: @mutable |ir|::AdmittedNativeInputProgram, plan: @Plan, member: Member, function: |ir|::AdmittedFunctionInput, index: u64)
+    -> bool8
+    requires index <= source.
+    blocks.length
+    terminates by source.
+    blocks.length - index {
+    let next: u64 = output.block_count;
+    transition {
+        index == function.blocks_start +| function.blocks_len -> true,
+        index >= source.blocks.length || next >= output.blocks.length || function.blocks_start >= source.blocks.length -> false,
+        _ -> {
+            mutable block: |ir|::AdmittedBlockInput = source.blocks[index];
+            let start: u64 = block.operations_start;
+            let header: bool8 = member.group != 0 && block.block_id == function.entry_block_id;
+            transition {
+                start > source.operations.length || (header && block.scalar_param_count != 0) -> false,
+                _ -> {
+                    block.operations_start = output.operation_count;
+                    match member.group != 0 {
+                        true -> {
+                            block.block_id = index + 2;
+                            block.true_target_block = label(source, function, block.true_target_block, function.blocks_start);
+                            block.false_target_block = label(source, function, block.false_target_block, function.blocks_start);
+                            block.scalar_param_count = match header {
+                                true -> function.parameter_count,
+                                false -> block.scalar_param_count
+                            };
+                        },
+                        false -> {}
+                    };
+                    let end: u64 = start +| block.operations_len;
+                    transition operations(source, output, plan, member, function.machine_id, @mutable block, start, end) {
+                        false -> false,
+                        true -> {
+                            output.blocks[next] = block;
+                            output.block_count = next + 1;
+                            blocks (source, output, plan, member, function, index + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine members(
+    source: @|ir|::AdmittedNativeInputProgram,
+    output: @mutable |ir|::AdmittedNativeInputProgram,
+    plan: @Plan,
+    group: u64,
+    index: u64
+) -> bool8
+    requires index <= source.functions.length
+    terminates by source.functions.length - index {
+    transition {
+        index == source.function_count -> true,
+        index >= source.functions.length || index >= plan.rows.length -> false,
+        plan.rows[index].group != group -> members(source, output, plan, group, index + 1),
+        _ -> {
+            let function: |ir|::AdmittedFunctionInput = source.functions[index];
+            transition {
+                function.blocks_start >= source.blocks.length || !blocks (source, output, plan, plan.rows[index], function, function.blocks_start) -> false,
+                _ -> members(source, output, plan, group, index + 1)
+            }
+        }
+    }
+}
+
+machine functions(
+    source: @|ir|::AdmittedNativeInputProgram,
+    output: @mutable |ir|::AdmittedNativeInputProgram,
+    plan: @mutable Plan,
+    index: u64
+) -> bool8
+    requires index <= source.functions.length
+    terminates by source.functions.length - index {
+    let next: u64 = output.function_count;
+    let start: u64 = output.block_count;
+    transition {
+        index == source.function_count -> true,
+        index >= source.functions.length || index >= plan.rows.length -> false,
+        !plan.rows[index].incoming -> functions(source, output, plan, index + 1),
+        next >= output.functions.length || start >= output.blocks.length -> false,
+        _ -> {
+            mutable function: |ir|::AdmittedFunctionInput = source.functions[index];
+            let group: u64 = plan.rows[index].group;
+            mutable stub: |ir|::AdmittedBlockInput = |ir|::AdmittedBlockInput { block_id: 1, operations_start: output.operation_count, .. };
+            transition {
+                function.blocks_start >= source.blocks.length -> false,
+                group == 0 && !blocks (source, output, plan, plan.rows[index], function, function.blocks_start) -> false,
+                group != 0 && (!layout(plan, group, 0, function.parameter_count) || !jump(source, output, plan, index, @mutable stub, true, |ir|::CallArgumentSpan { .. }, 0)) ->
+                    false,
+                _ -> {
+                    match group != 0 {
+                        true -> {
+                            output.blocks[start] = stub;
+                            output.block_count = start + 1;
+                            function.entry_block_id = 1;
+                        },
+                        false -> {}
+                    };
+                    transition group != 0 && !members(source, output, plan, group, 0) {
+                        true -> false,
+                        false -> {
+                            function.blocks_start = start;
+                            function.blocks_len = output.block_count -| start;
+                            output.functions[next] = function;
+                            output.function_count = next + 1;
+                            functions(source, output, plan, index + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine fold(
+    input: @mutable |ir|::AdmittedNativeInputProgram,
+    plan: @mutable Plan
+) -> bool8 {
+    mutable output: |ir|::AdmittedNativeInputProgram;
+    output.function_count = 0;
+    output.block_count = 0;
+    output.operation_count = 0;
+    output.arguments.count = 0;
+    output.bindings.count = 0;
+    transition discover(input, plan, 0, 0) && functions(input, @mutable output, plan, 0) {
+        false -> false,
+        true -> {
+            input.function_count = output.function_count;
+            input.block_count = output.block_count;
+            input.operation_count = output.operation_count;
+            input.functions = output.functions;
+            input.blocks = output.blocks;
+            input.operations = output.operations;
+            input.evidence = output.evidence;
+            input.arguments = move output.arguments;
+            input.bindings = move output.bindings;
+            true
+        }
+    }
+}

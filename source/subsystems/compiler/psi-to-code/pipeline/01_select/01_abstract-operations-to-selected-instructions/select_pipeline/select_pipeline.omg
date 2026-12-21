@@ -971,7 +971,15 @@ machine select_single_operation(
     let target_arch: u8 = abstract_program.target_arch;
     let imm_arch: u8 = to_imm_fold_arch(target_arch);
     let projection: u32 = match valid_integer_operands(@operation) {
-        true -> project_integer(@operation, state.machine_id, @abstract_program.facts),
+        true ->
+            project_integer(
+                @operation,
+                match operation.psi_machine == 0 {
+                    true -> state.machine_id,
+                    false -> operation.psi_machine
+                },
+                @abstract_program.facts
+            ),
         false -> |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP
     };
     match {

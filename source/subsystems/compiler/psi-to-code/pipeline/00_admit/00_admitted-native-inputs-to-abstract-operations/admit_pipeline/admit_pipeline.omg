@@ -234,6 +234,7 @@ machine admitted_operation(
         has_immediate: source_op.has_immediate,
         immediate_negative: source_op.immediate_negative,
         immediate_magnitude: source_op.immediate_magnitude,
+        psi_machine: source_op.psi_machine,
         psi_operation: source_op.psi_operation,
         arithmetic: arithmetic,
         conversion: |abstract_ir|::IntegerConversion {
@@ -445,7 +446,10 @@ machine retain_operation_fact(
                     let fact: |proof|::AcceptedObligationFactRecord = |proof|::checked_integer_fact(
                         entry.terminal,
                         evidence.proof_bundle_fp,
-                        machine_id,
+                        match input.operations[index].psi_machine == 0 {
+                            true -> machine_id,
+                            false -> input.operations[index].psi_machine
+                        },
                         input.operations[index].psi_operation,
                         obligation
                     );

@@ -409,6 +409,7 @@ public data AdmittedOpInput [copy] {
     comparison: ScalarComparison;
     operation_kind: u8;
     // Original machine-local Psi site. Auxiliary instructions have no site.
+    psi_machine: u64;
     psi_operation: u64;
     result_value_id: u64;
     result_scalar_type: u8;
@@ -500,6 +501,7 @@ public data AbstractOperationEntry [copy] {
     comparison: ScalarComparison;
     operation_kind: u8;
     // Original machine-local Psi site. Auxiliary instructions have no site.
+    psi_machine: u64;
     psi_operation: u64;
     result_value_id: u64;
     result_scalar_type: u8;

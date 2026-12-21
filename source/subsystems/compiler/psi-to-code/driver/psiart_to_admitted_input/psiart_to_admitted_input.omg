@@ -17,6 +17,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_abstract_operations}/operations/calls.omg as abstract_calls;
+use lowering/tail_transfers.omg;
 use lowering/dense_values.omg;
 use lowering/value_types.omg;
 use lowering/zeroed_record_fields.omg as record_fields;
@@ -1231,6 +1232,7 @@ machine result_types(
 }
 
 machine translate_machines(
+    plan: @mutable |tail_transfers|::Plan,
     summary: @mutable |scalar_inspection|::ScalarProgram,
     external_imports: @|publication|::ExternalImportTable,
     params: @mutable [|scalar_body|::ScalarValue],
@@ -1394,7 +1396,11 @@ machine translate_machines(
                                         blocks_start: block_cursor,
                                         blocks_len: translated.total_blocks - block_cursor
                                     };
+                                    plan.rows[machine_index].group = machine_summary.recursive_group;
+                                    plan.rows[machine_index].registers = locals.next_register -| 1;
+                                    plan.active = plan.active || machine_summary.recursive_group != 0;
                                     translate_machines(
+                                        plan,
                                         summary,
                                         external_imports,
                                         params,
@@ -1491,7 +1497,9 @@ public machine lower_input(
                                     physical_source_digest: program.contract.physical_source_digest
                                 }
                             };
+                            mutable plan: |tail_transfers|::Plan = |tail_transfers|::Plan { .. };
                             let translated: BlockTranslationStatus = translate_machines(
+                                @mutable plan,
                                 program,
                                 @external_imports,
                                 parameters,
@@ -1507,10 +1515,21 @@ public machine lower_input(
                             transition !translated.ok {
                                 true -> translated,
                                 false -> {
-                                    input_program.function_count = machine_count;
                                     input_program.block_count = translated.total_blocks;
                                     input_program.operation_count = translated.total_ops;
-                                    translated
+                                    input_program.function_count = machine_count;
+                                    transition {
+                                        !plan.active -> translated,
+                                        !|tail_transfers|::fold(input_program, @mutable plan) ->
+                                            BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, .. },
+                                        _ ->
+                                            BlockTranslationStatus {
+                                                ok: true,
+                                                total_blocks: input_program.block_count,
+                                                total_ops: input_program.operation_count,
+                                                ..
+                                            }
+                                    }
                                 }
                             }
                         }

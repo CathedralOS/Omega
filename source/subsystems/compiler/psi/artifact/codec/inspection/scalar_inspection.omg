@@ -28,6 +28,7 @@ use inspection/module_psi_report.omg as report;
 use publication/closed_module.omg as closed;
 
 public data MachineSummary [copy] {
+    recursive_group: u64;
     callable_parameter: u64;
     id: u64;
     body: |scalar|::ScalarBodyResult;
@@ -301,6 +302,7 @@ machine close_scalar(
                 !call_rows(@scratch.graph, @scratch.summary, @mutable reach, operations, @scratch.tables.callable_descriptors[..module.counts.callable_descriptor_count], 0) || !linked(bytes, @scratch.graph, @mutable reach, @scratch.summary, parameters, operations, arguments, 0) ->
                     InspectionStatus::UnsupportedShape,
                 !|inputs|::resolve_loans(@reach.loans, @mutable scratch.summary.blocks.records, |inputs|::MAX_INPUTS) -> InspectionStatus::UnsupportedShape,
+                !classify_cycles(@reach, @mutable scratch.summary, 0) -> InspectionStatus::UnsupportedShape,
                 _ -> InspectionStatus::Program
             }
         }
@@ -402,6 +404,7 @@ machine bodies(
                             false,
                         _ -> {
                             summary.machines[machine_index] = MachineSummary {
+                                recursive_group: 0,
                                 id: owner,
                                 callable_parameter: machine_row.decl.invoked_parameter,
                                 body: body,
@@ -1186,6 +1189,42 @@ machine matching_parameters(
                     false,
                 _ -> matching_parameters(bytes, contracts, invoked, types, identities, values, count, parameter_index + 1)
             }
+        }
+    }
+}
+
+// The smallest mutually reachable slot names a checked recursive group.
+// Reserve zero for machines outside cycles. Only publish after linking
+// has checked the return and termination obligations of recursive calls.
+machine cycle_root(
+    reach: @Reachability,
+    member: u64,
+    candidate: u64
+) -> u64
+    requires candidate <= member && member < reach.rows.length
+    terminates by member - candidate {
+    transition {
+        candidate == member || (reaches_machine(@reach.rows[member], candidate) && reaches_machine(@reach.rows[candidate], member)) -> candidate + 1,
+        _ -> cycle_root(reach, member, candidate + 1)
+    }
+}
+
+machine classify_cycles(
+    reach: @Reachability,
+    program: @mutable ScalarProgram,
+    index: u64
+) -> bool8
+    requires index <= program.machines.length
+    terminates by program.machines.length - index {
+    transition {
+        index == program.count -> true,
+        index >= program.machines.length || index >= reach.rows.length -> false,
+        _ -> {
+            program.machines[index].recursive_group = match reaches_machine(@reach.rows[index], index) {
+                true -> cycle_root(reach, index, 0),
+                false -> 0
+            };
+            classify_cycles(reach, program, index + 1)
         }
     }
 }
