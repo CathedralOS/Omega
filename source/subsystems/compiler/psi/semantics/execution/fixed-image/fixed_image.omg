@@ -5,6 +5,10 @@ public const SEALED_FIXED_IMAGE: u8 = 1u8;
 public const SEALED_WASM: u8 = 2u8;
 public const SEALED_HOSTED: u8 = 3u8;
 
+public const TARGET_CLASS_HOSTED: u8 = 0u8;
+public const TARGET_CLASS_FIXED_IMAGE: u8 = 1u8;
+public const TARGET_CLASS_WEB_ASSEMBLY: u8 = 2u8;
+
 public const OP_RETAINED_SUFFIX_START: u8 = 0u8;
 public const OP_PROGRAM_STORAGE_ENTRY: u8 = 1u8;
 
@@ -31,6 +35,7 @@ public const SEL_ERR_HOSTED_UNADMITTED: u8 = 5u8;
 public const SEL_ERR_WASM_TARGET: u8 = 6u8;
 public const SEL_ERR_COMPETING_WASM: u8 = 7u8;
 public const SEL_ERR_MEMBER_MISMATCH: u8 = 8u8;
+public const SEL_ERR_UNKNOWN_INTRINSIC: u8 = 9u8;
 
 public data ObligationFlags [copy] {
     unconditional_termination: bool;
@@ -121,8 +126,9 @@ public data ProviderChoice [copy] {
     custody_is_toolchain: bool;
     has_provider_application: bool;
     composition_is_fused: bool;
-    target_is_uefi_x86_64: bool;
-    target_is_wasm: bool;
+    target_class: u8;
+    // Target IDs share the same identity table as pinned supply targets.
+    target_id: u64;
 }
 
 public data ExternalSupplyRow [copy] {
@@ -134,7 +140,7 @@ public data ExternalSupplyRow [copy] {
     requirement_id: u64;
     sealed_kind: u8;
     has_supply_target: bool;
-    supply_target_is_uefi_x86_64: bool;
+    supply_target_id: u64;
     member_verified: bool;
 }
 
@@ -267,7 +273,7 @@ machine select_loop(
                         true -> {
                             transition row.sealed_kind {
                                 1u8 -> {
-                                    let target_ok: bool = row.has_supply_target && row.supply_target_is_uefi_x86_64 && choice.target_is_uefi_x86_64;
+                                    let target_ok: bool = choice.target_class == TARGET_CLASS_FIXED_IMAGE && row.has_supply_target && row.supply_target_id == choice.target_id;
                                     transition target_ok {
                                         false -> SelectionResult { status: SEL_ERR_FIXED_IMAGE_TARGET, matched_position: 0u64 },
                                         true -> {
@@ -287,7 +293,7 @@ machine select_loop(
                                     }
                                 },
                                 2u8 -> {
-                                    let wasm_ok: bool = !row.has_supply_target && choice.target_is_wasm;
+                                    let wasm_ok: bool = !row.has_supply_target && choice.target_class == TARGET_CLASS_WEB_ASSEMBLY;
                                     transition wasm_ok {
                                         false -> SelectionResult { status: SEL_ERR_WASM_TARGET, matched_position: 0u64 },
                                         true -> {
@@ -304,7 +310,7 @@ machine select_loop(
                                     }
                                 },
                                 3u8 -> SelectionResult { status: SEL_ERR_HOSTED_UNADMITTED, matched_position: 0u64 },
-                                _ -> select_loop(choice, supplies, idx + 1u64, has_match, matched_pos)
+                                _ -> SelectionResult { status: SEL_ERR_UNKNOWN_INTRINSIC, matched_position: 0u64 }
                             }
                         }
                     }

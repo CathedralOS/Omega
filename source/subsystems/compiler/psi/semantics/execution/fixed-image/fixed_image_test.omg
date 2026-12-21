@@ -74,7 +74,7 @@ machine clean_header(
 public machine fixed_image_selection_and_custody_test()
     satisfies PsiSemanticsFixedImageTests::run
     crashes? Trap {
-    let uefi_choice: |fi|::ProviderChoice = |fi|::ProviderChoice {
+    let fixed_choice: |fi|::ProviderChoice = |fi|::ProviderChoice {
         provider_declaration: 10u64,
         provider_identity: 20u64,
         has_provider_package: false,
@@ -83,11 +83,11 @@ public machine fixed_image_selection_and_custody_test()
         custody_is_toolchain: true,
         has_provider_application: false,
         composition_is_fused: true,
-        target_is_uefi_x86_64: true,
-        target_is_wasm: false
+        target_class: |fi|::TARGET_CLASS_FIXED_IMAGE,
+        target_id: 41u64
     };
 
-    // Non-sealed row is skipped, sealed UEFI fixed-image row matches at position 1.
+    // Non-sealed row is skipped, sealed fixed-image row matches at position 1.
     let rows_ok: [|fi|::ExternalSupplyRow; 2] = [
         |fi|::ExternalSupplyRow {
             has_owner: true,
@@ -98,7 +98,7 @@ public machine fixed_image_selection_and_custody_test()
             requirement_id: 30u64,
             sealed_kind: |fi|::SEALED_NONE,
             has_supply_target: false,
-            supply_target_is_uefi_x86_64: false,
+            supply_target_id: 0u64,
             member_verified: false
         },
         |fi|::ExternalSupplyRow {
@@ -110,12 +110,18 @@ public machine fixed_image_selection_and_custody_test()
             requirement_id: 30u64,
             sealed_kind: |fi|::SEALED_FIXED_IMAGE,
             has_supply_target: true,
-            supply_target_is_uefi_x86_64: true,
+            supply_target_id: 41u64,
             member_verified: true
         }
     ];
-    let r1: |fi|::SelectionResult = |fi|::select_sealed_supply(uefi_choice, @rows_ok[..]);
+    let r1: |fi|::SelectionResult = |fi|::select_sealed_supply(fixed_choice, @rows_ok[..]);
     assert_true(r1.status == |fi|::SEL_MATCHED && r1.matched_position == 1u64);
+    mutable other_target: |fi|::ProviderChoice = fixed_choice;
+    other_target.target_id = 42u64;
+    assert_true(|fi|::select_sealed_supply(other_target, @rows_ok[..]).status == |fi|::SEL_ERR_FIXED_IMAGE_TARGET);
+    other_target.target_id = fixed_choice.target_id;
+    other_target.target_class = |fi|::TARGET_CLASS_HOSTED;
+    assert_true(|fi|::select_sealed_supply(other_target, @rows_ok[..]).status == |fi|::SEL_ERR_FIXED_IMAGE_TARGET);
 
     // Non-fused choice is refused for bundled custody.
     let bad_custody: |fi|::ProviderChoice = |fi|::ProviderChoice {
@@ -127,18 +133,22 @@ public machine fixed_image_selection_and_custody_test()
         custody_is_toolchain: true,
         has_provider_application: false,
         composition_is_fused: false,
-        target_is_uefi_x86_64: true,
-        target_is_wasm: false
+        target_class: |fi|::TARGET_CLASS_FIXED_IMAGE,
+        target_id: 41u64
     };
     assert_true(|fi|::select_sealed_supply(bad_custody, @rows_ok[..]).status == |fi|::SEL_ERR_BUNDLED_CUSTODY);
 
+    mutable unknown: [|fi|::ExternalSupplyRow; 1] = [rows_ok[1u64]];
+    unknown[0u64].sealed_kind = 255u8;
+    assert_true(|fi|::select_sealed_supply(fixed_choice, @unknown[..]).status == |fi|::SEL_ERR_UNKNOWN_INTRINSIC);
+
     // Competing fixed-image conformances are refused.
     let competing: [|fi|::ExternalSupplyRow; 2] = [rows_ok[1u64], rows_ok[1u64]];
-    assert_true(|fi|::select_sealed_supply(uefi_choice, @competing[..]).status == |fi|::SEL_ERR_COMPETING_FIXED_IMAGE);
+    assert_true(|fi|::select_sealed_supply(fixed_choice, @competing[..]).status == |fi|::SEL_ERR_COMPETING_FIXED_IMAGE);
 
     // Hosted sealed intrinsic has no admitted logical provider realization.
-    let hosted: [|fi|::ExternalSupplyRow; 1] = [|fi|::ExternalSupplyRow { has_owner: true, owner_declaration: 10u64, owner_identity: 20u64, has_owner_package: false, owner_package: 0u64, requirement_id: 30u64, sealed_kind: |fi|::SEALED_HOSTED, has_supply_target: false, supply_target_is_uefi_x86_64: false, member_verified: true }];
-    assert_true(|fi|::select_sealed_supply(uefi_choice, @hosted[..]).status == |fi|::SEL_ERR_HOSTED_UNADMITTED);
+    let hosted: [|fi|::ExternalSupplyRow; 1] = [|fi|::ExternalSupplyRow { has_owner: true, owner_declaration: 10u64, owner_identity: 20u64, has_owner_package: false, owner_package: 0u64, requirement_id: 30u64, sealed_kind: |fi|::SEALED_HOSTED, has_supply_target: false, supply_target_id: 0u64, member_verified: true }];
+    assert_true(|fi|::select_sealed_supply(fixed_choice, @hosted[..]).status == |fi|::SEL_ERR_HOSTED_UNADMITTED);
 
     // Wasm primitive requires a WebAssembly target and no supply target override.
     let wasm_choice: |fi|::ProviderChoice = |fi|::ProviderChoice {
@@ -150,13 +160,13 @@ public machine fixed_image_selection_and_custody_test()
         custody_is_toolchain: true,
         has_provider_application: false,
         composition_is_fused: true,
-        target_is_uefi_x86_64: false,
-        target_is_wasm: true
+        target_class: |fi|::TARGET_CLASS_WEB_ASSEMBLY,
+        target_id: 42u64
     };
-    let wasm_row: [|fi|::ExternalSupplyRow; 1] = [|fi|::ExternalSupplyRow { has_owner: true, owner_declaration: 10u64, owner_identity: 20u64, has_owner_package: false, owner_package: 0u64, requirement_id: 30u64, sealed_kind: |fi|::SEALED_WASM, has_supply_target: false, supply_target_is_uefi_x86_64: false, member_verified: true }];
+    let wasm_row: [|fi|::ExternalSupplyRow; 1] = [|fi|::ExternalSupplyRow { has_owner: true, owner_declaration: 10u64, owner_identity: 20u64, has_owner_package: false, owner_package: 0u64, requirement_id: 30u64, sealed_kind: |fi|::SEALED_WASM, has_supply_target: false, supply_target_id: 0u64, member_verified: true }];
     let rw: |fi|::SelectionResult = |fi|::select_sealed_supply(wasm_choice, @wasm_row[..]);
     assert_true(rw.status == |fi|::SEL_MATCHED && rw.matched_position == 0u64);
-    assert_true(|fi|::select_sealed_supply(uefi_choice, @wasm_row[..]).status == |fi|::SEL_ERR_WASM_TARGET);
+    assert_true(|fi|::select_sealed_supply(fixed_choice, @wasm_row[..]).status == |fi|::SEL_ERR_WASM_TARGET);
 }
 
 public machine fixed_image_obligations_and_operations_test()

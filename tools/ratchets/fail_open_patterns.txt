@@ -450,7 +450,7 @@
 1 source/subsystems/compiler/psi-to-code/verification/installation-admission/conditions/review.omg
 3 source/subsystems/compiler/psi-to-code/verification/installation-admission/selected_control_and_spills/selected_control_and_spills.omg
 1 source/subsystems/compiler/psi-to-code/verification/installation-admission/selected_expressions/selected_expressions.omg
-10 source/subsystems/compiler/psi-to-code/verification/native-bindings/bindings.omg
+9 source/subsystems/compiler/psi-to-code/verification/native-bindings/bindings.omg
 1 source/subsystems/compiler/psi-to-code/verification/native-bindings/function_field.omg
 2 source/subsystems/compiler/psi-to-code/verification/native-bindings/provenance.omg
 2 source/subsystems/compiler/psi-to-code/verification/numeric-intrinsics/admission.omg
@@ -491,7 +491,6 @@
 6 source/subsystems/compiler/psi/artifact/authorization/selection_questions.omg
 1 source/subsystems/compiler/psi/artifact/codec/publication/canonical_publish.omg
 3 source/subsystems/compiler/psi/artifact/codec/publication/closed_module.omg
-1 source/subsystems/compiler/psi/artifact/codec/publication/entry_receipt.omg
 1 source/subsystems/compiler/psi/artifact/codec/publication/machine_graph.omg
 1 source/subsystems/compiler/psi/artifact/codec/publication/program_interfaces.omg
 1 source/subsystems/compiler/psi/artifact/codec/publication/publication_provenance.omg

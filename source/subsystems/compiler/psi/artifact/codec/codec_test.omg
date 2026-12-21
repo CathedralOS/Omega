@@ -544,16 +544,13 @@ public machine test_entry_receipt_and_application_custody(
     let sem_id: |cm|::TerminalPsiIdentity = sample_psi_id(290u16, 7u8);
     let sig_id: [u8; 32] = sample_digest(7u8);
     let root_name: [u8; 4] = "Root";
-    let uefi_name: [u8; 8] = "UefiMain";
-    let uefi_schema: [u8; 39] = "targets::uefi_x86_64::UefiPhysicalImage";
-    let linux_schema: [u8; 30] = "targets::linux_x86_64::Process";
 
     let unit_entry: |er|::EntryMachineDesc = |er|::EntryMachineDesc {
         resolved_count: 1u64,
         machine_id: 11u64,
         is_unit_result: true,
         is_structural_result: false,
-        is_uefi_physical_image: false,
+        declares_entry_result: false,
         has_source_decl: true,
         source_decl_id: 3u32
     };
@@ -561,30 +558,31 @@ public machine test_entry_receipt_and_application_custody(
     require_ok(st_unit == |er|::ENTRY_OK);
     require_ok(bufs.receipt.terminal_entry == 11u64 && bufs.receipt.declaration == 3u32);
 
-    // Non-unit entry rejected unless structural UEFI physical image.
+    // Non-unit entry rejected unless the schema declares a structural result.
     let bad_entry: |er|::EntryMachineDesc = |er|::EntryMachineDesc {
         resolved_count: 1u64,
         machine_id: 12u64,
         is_unit_result: false,
         is_structural_result: true,
-        is_uefi_physical_image: false,
+        declares_entry_result: false,
         has_source_decl: true,
         source_decl_id: 4u32
     };
     require_ok(|er|::prepare_program_entry_receipt(bad_entry, @root_name[..], sig_id, sem_id, @mutable bufs.receipt) == |er|::ENTRY_ERR_NON_UNIT);
-    require_ok(|er|::is_uefi_physical_image_schema(@uefi_schema[..]));
-    require_ok(!|er|::is_uefi_physical_image_schema(@linux_schema[..]));
 
-    let uefi_entry: |er|::EntryMachineDesc = |er|::EntryMachineDesc {
+    let structural_entry: |er|::EntryMachineDesc = |er|::EntryMachineDesc {
         resolved_count: 1u64,
         machine_id: 13u64,
         is_unit_result: false,
         is_structural_result: true,
-        is_uefi_physical_image: true,
+        declares_entry_result: true,
         has_source_decl: true,
         source_decl_id: 5u32
     };
-    require_ok(|er|::prepare_program_entry_receipt(uefi_entry, @uefi_name[..], sig_id, sem_id, @mutable bufs.receipt) == |er|::ENTRY_OK);
+    require_ok(|er|::prepare_program_entry_receipt(structural_entry, @root_name[..], sig_id, sem_id, @mutable bufs.receipt) == |er|::ENTRY_OK);
+    mutable scalar_entry: |er|::EntryMachineDesc = structural_entry;
+    scalar_entry.is_structural_result = false;
+    require_ok(|er|::prepare_program_entry_receipt(scalar_entry, @root_name[..], sig_id, sem_id, @mutable bufs.receipt) == |er|::ENTRY_ERR_NON_UNIT);
 
     // Application custody attachment mirrors `application_checks_view_identity_and_retains_portability_errors_on_the_receipt`.
     let portable_m: |cm|::ClosedTerminalModuleMeta = |cm|::closed_local(sem_id, |cm|::InvocationCodeScope { has_scope: false, owner_token: 0u64 }, 0u64, 0u64);
@@ -629,7 +627,7 @@ public machine test_entry_receipt_and_application_custody(
     mutable cbs64: [|er|::TerminalAdmissionRoot; 64];
     let st_cb_over: u8 = |er|::attach_application_roots(@selected, @portable_m, true, |er|::ENTRY_OK, @portable_m, @cbs64[..], @mutable bufs.attached);
     require_ok(st_cb_over == |er|::ENTRY_ERR_ROOT_CAPACITY && bufs.attached.root_count == 0u64);
-    let with_adapter: |er|::TerminalApplicationCustody = |er|::custody_prepare(true, unit_entry, false, sig_id, true, true, uefi_entry);
+    let with_adapter: |er|::TerminalApplicationCustody = |er|::custody_prepare(true, unit_entry, false, sig_id, true, true, structural_entry);
     let st_ad_over: u8 = |er|::attach_application_roots(
         @with_adapter,
         @portable_m,
@@ -710,7 +708,7 @@ public machine test_entry_receipt_unbounded_roots_slice(
         machine_id: 21u64,
         is_unit_result: true,
         is_structural_result: false,
-        is_uefi_physical_image: false,
+        declares_entry_result: false,
         has_source_decl: true,
         source_decl_id: 7u32
     };
@@ -719,7 +717,7 @@ public machine test_entry_receipt_unbounded_roots_slice(
         machine_id: 22u64,
         is_unit_result: false,
         is_structural_result: true,
-        is_uefi_physical_image: true,
+        declares_entry_result: true,
         has_source_decl: true,
         source_decl_id: 8u32
     };
