@@ -2133,7 +2133,7 @@ impl<'a> Permissions<'_, 'a> {
                         || !(self.boundary_authorizes_access(header, id, formal.access)
                             || (formal.access == terminal_psi::StructuralAccess::SharedBorrow
                                 && crate::shared_mutation_indexed(
-                                    types,
+                                    self.analysis.type_index(),
                                     formal.structural_type,
                                     &[],
                                 ) == crate::SharedMutation::None
