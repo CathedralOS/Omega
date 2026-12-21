@@ -5,6 +5,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "selected_instructions_to_bound_framed_machine" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/bound-framed-machine/physical-recipes" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/bound-framed-machine" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/selected-instructions" }));

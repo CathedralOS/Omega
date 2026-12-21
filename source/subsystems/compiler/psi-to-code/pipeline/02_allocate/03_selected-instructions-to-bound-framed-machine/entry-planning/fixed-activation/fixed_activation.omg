@@ -1,9 +1,3 @@
-// Fixed activation entry point (`fixed_activation`).
-//
-// Directory map:
-// - `fixed_activation.omg`: fixed activation layouts and split storage measurement
-// - `import_recipes.omg`: import body resources and program plan recipes
-//
 // Stage 03 caller-owned fixed and split activation layout planning.
 // 1:1 port of source-rust/.../entry-planning/src/fixed_activation/fixed_activation.rs
 // with exact overflow-checked alignment math and empty-park fast-path fixpoint.

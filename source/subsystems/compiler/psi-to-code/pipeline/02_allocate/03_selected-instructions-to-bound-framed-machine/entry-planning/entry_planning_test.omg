@@ -1,6 +1,8 @@
 use {backend_target}/target_profile.omg as tp;
 use bridge_values.omg as bv;
-use activation_and_imports.omg as ai;
+use activation_and_handlers.omg as ai;
+use imports.omg as imp;
+use {physical_recipes}/frame_and_imports.omg as physical;
 
 public data EntryTestBufs {
     alloc: |bv|::FrameAllocator;
@@ -178,27 +180,11 @@ public machine test_fixed_activation_and_may_suspend(
     require_ok(closed == 7u64);
 }
 
-public machine test_imports_handlers_and_physical_stack(
+public machine test_handlers_and_physical_stack(
     bufs: @mutable EntryTestBufs
 )
     satisfies EntryPlanningTests::run
     crashes? Trap {
-    require_ok(|ai|::select_import_recipe(|ai|::FMT_ELF, |tp|::ARCH_X86_64, false) == |ai|::RECIPE_EMPTY);
-    require_ok(|ai|::select_import_recipe(|ai|::FMT_ELF, |tp|::ARCH_X86_64, true) == |ai|::RECIPE_X86_ELF);
-    require_ok(|ai|::select_import_recipe(|ai|::FMT_ELF, |tp|::ARCH_AARCH64, true) == |ai|::RECIPE_AARCH64_ELF);
-    require_ok(|ai|::select_import_recipe(|ai|::FMT_MACHO, |tp|::ARCH_AARCH64, true) == |ai|::RECIPE_AARCH64_INDIRECT);
-    require_ok(|ai|::select_import_recipe(|ai|::FMT_COFF, |tp|::ARCH_X86_64, true) == |ai|::RECIPE_X86_INDIRECT);
-    require_ok(|ai|::select_import_recipe(|ai|::FMT_WASM_MODULE, |tp|::ARCH_WASM32, true) == |ai|::RECIPE_INVALID);
-    require_ok(|ai|::select_import_recipe(|ai|::FMT_ELF, |tp|::ARCH_RISCV64, false) == |ai|::RECIPE_EMPTY);
-    require_ok(|ai|::select_import_recipe(|ai|::FMT_ELF, |tp|::ARCH_RISCV64, true) == |ai|::RECIPE_INVALID);
-    require_ok(|ai|::select_import_recipe(|ai|::FMT_ALPHA_TAPE, |tp|::ARCH_ALPHA, false) == |ai|::RECIPE_EMPTY);
-    require_ok(|ai|::select_import_recipe(|ai|::FMT_ALPHA_TAPE, |tp|::ARCH_ALPHA, true) == |ai|::RECIPE_INVALID);
-
-    let r_x86: |ai|::ImportRecipeResources = |ai|::import_recipe_resources(|ai|::RECIPE_X86_ELF);
-    require_ok(r_x86.entry_stack_bytes == 8u64 && r_x86.has_resolver && r_x86.resolver_stack_bytes == 8u64);
-    let r_arm: |ai|::ImportRecipeResources = |ai|::import_recipe_resources(|ai|::RECIPE_AARCH64_ELF);
-    require_ok(r_arm.entry_stack_bytes == 0u64 && r_arm.has_resolver && r_arm.resolver_stack_bytes == 16u64);
-
     // Sorted retained handler table: out-of-order inserts, duplicate rejection, binary search lookup.
     bufs.handlers.count = 0u64;
     let h_b: |ai|::HandlerMeasurement = |ai|::HandlerMeasurement {
@@ -238,57 +224,150 @@ public machine test_imports_handlers_and_physical_stack(
     require_ok(stk_ovf.status == |ai|::PLAN_ERR_OVERFLOW);
 }
 
-public machine test_retained_import_locator_dedup_by_digest(
-    bufs: @mutable EntryTestBufs
+machine sample_imports(
+    target: |tp|::NativeTarget,
+    count: u64
+) -> |imp|::ImportPlan
+    requires count <= 1u64 {
+    let entries: [|imp|::ImportLocatorEntry; 1] = [|imp|::ImportLocatorEntry { target: target, digest_hi: 1u64, digest_lo: 2u64, symbol_tag: 10u64 }];
+    mutable retained: [|imp|::ImportLocatorEntry; 1];
+    mutable slots: [u64; 1];
+    |imp|::plan_import_program(target, @entries[0u64..count], @mutable retained[..], @mutable slots[..])
+}
+
+machine check_indirect(
+    target: |tp|::NativeTarget,
+    recipe: u8,
+    mask: u64
+)
+    crashes? Trap {
+    match sample_imports(target, 1u64) {
+        |imp|::ImportPlan::Planned { program } -> {
+            require_ok(program.recipe == recipe && !program.has_resolver);
+            require_ok(program.entry_resources.local_stack_bytes == 0u64);
+            require_ok(program.entry_resources.reg_reads == mask && program.entry_resources.reg_writes == mask);
+        },
+        _ -> require_ok(false)
+    }
+}
+
+machine check_static(
+    target: |tp|::NativeTarget
+)
+    crashes? Trap {
+    match sample_imports(target, 0u64) {
+        |imp|::ImportPlan::Planned { program } -> {
+            require_ok(program.recipe == |physical|::IMPORT_RECIPE_EMPTY && program.import_count == 0u64);
+            require_ok(!program.has_resolver && program.entry_resources.local_stack_bytes == 0u64);
+        },
+        _ -> require_ok(false)
+    };
+    match sample_imports(target, 1u64) {
+        |imp|::ImportPlan::UnsupportedTarget -> {},
+        _ -> require_ok(false)
+    }
+}
+
+public machine test_import_target_and_resources(
+    _bufs: @mutable EntryTestBufs
 )
     satisfies EntryPlanningTests::run
     crashes? Trap {
-    let _touch: u32 = bufs.alloc.cursor;
-    mutable retained: [|ai|::ImportLocatorEntry; 8] = zero_value::<[|ai|::ImportLocatorEntry; 8]>();
-    mutable index: [|ai|::ImportDigestSlot; 8] = zero_value::<[|ai|::ImportDigestSlot; 8]>();
-    mutable count: u64 = 0u64;
+    check_indirect(|tp|::target_windows_x64(), |physical|::IMPORT_RECIPE_X86_INDIRECT, 0u64);
+    check_indirect(|tp|::target_macos_x64(), |physical|::IMPORT_RECIPE_X86_INDIRECT, 0u64);
+    check_indirect(|tp|::target_windows_arm64(), |physical|::IMPORT_RECIPE_AARCH64_INDIRECT, |imp|::REG_AARCH64_X16);
+    check_indirect(|tp|::target_macos_arm64(), |physical|::IMPORT_RECIPE_AARCH64_INDIRECT, |imp|::REG_AARCH64_X16);
+    check_static(|tp|::target_linux_riscv64());
+    check_static(|tp|::target_alpha_bootstrap());
+    match sample_imports(|tp|::target_linux_x64(), 1u64) {
+        |imp|::ImportPlan::Planned { program } -> {
+            require_ok(program.recipe == |physical|::IMPORT_RECIPE_X86_ELF && program.has_resolver);
+            require_ok(program.entry_resources.local_stack_bytes == 8u64 && program.resolver_resources.local_stack_bytes == 8u64);
+            require_ok(program.entry_resources.reg_reads == |imp|::REG_X86_RSP && program.resolver_resources.reg_writes == |imp|::REG_X86_RSP);
+            require_ok(program.entry_resources.state_mask == (|imp|::STATE_IP | |imp|::STATE_SP));
+        },
+        _ -> require_ok(false)
+    };
+    match sample_imports(|tp|::target_linux_arm64(), 1u64) {
+        |imp|::ImportPlan::Planned { program } -> {
+            require_ok(program.recipe == |physical|::IMPORT_RECIPE_AARCH64_ELF && program.has_resolver);
+            require_ok(program.entry_resources.local_stack_bytes == 0u64 && program.resolver_resources.local_stack_bytes == 16u64);
+            require_ok(program.entry_resources.state_mask == |imp|::STATE_IP && program.resolver_resources.state_mask == (|imp|::STATE_IP | |imp|::STATE_SP));
+            let scratch: u64 = |imp|::REG_AARCH64_X16 | |imp|::REG_AARCH64_X17;
+            require_ok(program.entry_resources.reg_reads == scratch && program.entry_resources.reg_writes == scratch);
+            require_ok(program.resolver_resources.reg_reads == (scratch | |imp|::REG_AARCH64_X30) && program.resolver_resources.reg_writes == scratch);
+        },
+        _ -> require_ok(false)
+    };
+    match sample_imports(|tp|::target_wasm32_wasi(), 1u64) {
+        |imp|::ImportPlan::WasmUnsupported -> {},
+        _ -> require_ok(false)
+    };
+    match sample_imports(|tp|::target_wasm32_wasi(), 0u64) {
+        |imp|::ImportPlan::Planned { program } -> require_ok(program.recipe == |physical|::IMPORT_RECIPE_EMPTY),
+        _ -> require_ok(false)
+    };
+    match sample_imports(|tp|::native_target(|tp|::ARCH_X86_64, 99u8, 8u64, 8u64), 0u64) {
+        |imp|::ImportPlan::UnsupportedTarget -> {},
+        _ -> require_ok(false)
+    };
+    match sample_imports(|tp|::native_target(99u8, |tp|::FMT_ELF, 8u64, 8u64), 0u64) {
+        |imp|::ImportPlan::UnsupportedTarget -> {},
+        _ -> require_ok(false)
+    }
+}
 
-    let imp_hi: |ai|::ImportLocatorEntry = |ai|::ImportLocatorEntry {
-        target_id: 1u8,
+public machine test_import_collisions_and_target_custody(
+    _bufs: @mutable EntryTestBufs
+)
+    satisfies EntryPlanningTests::run
+    crashes? Trap {
+    let target: |tp|::NativeTarget = |tp|::target_linux_x64();
+    let a: |imp|::ImportLocatorEntry = |imp|::ImportLocatorEntry {
+        target: target,
         digest_hi: 20u64,
-        digest_lo: 1u64,
+        digest_lo: 2u64,
         symbol_tag: 100u64
     };
-    let imp_lo_a: |ai|::ImportLocatorEntry = |ai|::ImportLocatorEntry {
-        target_id: 1u8,
+    let b: |imp|::ImportLocatorEntry = |imp|::ImportLocatorEntry {
+        target: target,
         digest_hi: 10u64,
         digest_lo: 2u64,
         symbol_tag: 200u64
     };
-    let imp_lo_collision: |ai|::ImportLocatorEntry = |ai|::ImportLocatorEntry {
-        target_id: 1u8,
+    let c: |imp|::ImportLocatorEntry = |imp|::ImportLocatorEntry {
+        target: target,
         digest_hi: 10u64,
         digest_lo: 2u64,
         symbol_tag: 201u64
     };
-    let imp_wrong_target: |ai|::ImportLocatorEntry = |ai|::ImportLocatorEntry {
-        target_id: 2u8,
-        digest_hi: 5u64,
-        digest_lo: 0u64,
-        symbol_tag: 300u64
+    mutable inputs: [|imp|::ImportLocatorEntry; 5] = [a, b, c, b, a];
+    mutable retained: [|imp|::ImportLocatorEntry; 3];
+    mutable slots: [u64; 3] = [99u64, 99u64, 99u64];
+    match |imp|::plan_import_program(target, @inputs[..], @mutable retained[..], @mutable slots[..]) {
+        |imp|::ImportPlan::Planned { program } -> require_ok(program.import_count == 3u64),
+        _ -> require_ok(false)
     };
-
-    // Wrong-target locator is rejected before mutating tables.
-    require_ok(|ai|::retain_import_locator_by_digest(1u8, @mutable retained[..], @mutable index[..], @mutable count, imp_wrong_target) == |ai|::IMPORT_ADMIT_WRONG_TARGET);
-    require_ok(count == 0u64);
-
-    // Distinct locators (including digest-colliding ones) preserve first-occurrence order in `retained`.
-    require_ok(|ai|::retain_import_locator_by_digest(1u8, @mutable retained[..], @mutable index[..], @mutable count, imp_hi) == |ai|::IMPORT_ADMIT_ADDED);
-    require_ok(|ai|::retain_import_locator_by_digest(1u8, @mutable retained[..], @mutable index[..], @mutable count, imp_lo_a) == |ai|::IMPORT_ADMIT_ADDED);
-    require_ok(|ai|::retain_import_locator_by_digest(1u8, @mutable retained[..], @mutable index[..], @mutable count, imp_lo_collision) == |ai|::IMPORT_ADMIT_ADDED);
-    require_ok(|ai|::retain_import_locator_by_digest(1u8, @mutable retained[..], @mutable index[..], @mutable count, imp_lo_a) == |ai|::IMPORT_ADMIT_DUPLICATE);
-    require_ok(|ai|::retain_import_locator_by_digest(1u8, @mutable retained[..], @mutable index[..], @mutable count, imp_hi) == |ai|::IMPORT_ADMIT_DUPLICATE);
-
-    require_ok(count == 3u64);
-    require_ok(retained[0u64].symbol_tag == 100u64);
-    require_ok(retained[1u64].symbol_tag == 200u64);
-    require_ok(retained[2u64].symbol_tag == 201u64);
-    require_ok(index[0u64].digest_hi == 10u64 && index[1u64].digest_hi == 10u64 && index[2u64].digest_hi == 20u64);
+    require_ok(retained[0u64].symbol_tag == 100u64 && retained[1u64].symbol_tag == 200u64 && retained[2u64].symbol_tag == 201u64);
+    match |imp|::plan_import_program(target, @inputs[..], @mutable retained[..], @mutable slots[0u64..2u64]) {
+        |imp|::ImportPlan::CapacityError -> {},
+        _ -> require_ok(false)
+    };
+    match |imp|::plan_import_program(target, @inputs[..], @mutable retained[0u64..2u64], @mutable slots[..]) {
+        |imp|::ImportPlan::CapacityError -> {},
+        _ -> require_ok(false)
+    };
+    retained[0u64] = c;
+    inputs[4u64].target.pointer_alignment = 4u64;
+    match |imp|::plan_import_program(target, @inputs[..], @mutable retained[..], @mutable slots[..]) {
+        |imp|::ImportPlan::TargetMismatch -> {},
+        _ -> require_ok(false)
+    };
+    require_ok(retained[0u64].symbol_tag == 201u64);
+    match |imp|::plan_import_program(|tp|::target_linux_riscv64(), @inputs[..], @mutable retained[..], @mutable slots[..]) {
+        |imp|::ImportPlan::TargetMismatch -> {},
+        _ -> require_ok(false)
+    }
 }
 
 public machine test_entry_planning_fail_closed_guards(
@@ -340,31 +419,6 @@ public machine test_entry_planning_fail_closed_guards(
         alignment: 6u16
     };
     require_ok(!|bv|::returning_job_homes_fit(bad_homes_align, 4098u64, 64u64));
-
-    // 2. activation_and_imports: unknown object_format/arch rejected even with has_imports == false.
-    require_ok(|ai|::select_import_recipe(99u8, |tp|::ARCH_X86_64, false) == |ai|::RECIPE_INVALID);
-    require_ok(|ai|::select_import_recipe(|ai|::FMT_ELF, 99u8, false) == |ai|::RECIPE_INVALID);
-    require_ok(|ai|::select_import_recipe(|ai|::FMT_WASM_MODULE, |tp|::ARCH_WASM32, false) == |ai|::RECIPE_EMPTY);
-
-    // Corrupt digest_index.retained_index (>= n) fails closed with IMPORT_ADMIT_CAPACITY.
-    mutable retained: [|ai|::ImportLocatorEntry; 4] = zero_value::<[|ai|::ImportLocatorEntry; 4]>();
-    mutable digest_idx: [|ai|::ImportDigestSlot; 4] = zero_value::<[|ai|::ImportDigestSlot; 4]>();
-    mutable cnt: u64 = 1u64;
-    retained[0u64] = |ai|::ImportLocatorEntry {
-        target_id: 1u8,
-        digest_hi: 10u64,
-        digest_lo: 20u64,
-        symbol_tag: 1u64
-    };
-    digest_idx[0u64] = |ai|::ImportDigestSlot { digest_hi: 10u64, digest_lo: 20u64, retained_index: 99u64 };
-    let probe_imp: |ai|::ImportLocatorEntry = |ai|::ImportLocatorEntry {
-        target_id: 1u8,
-        digest_hi: 10u64,
-        digest_lo: 20u64,
-        symbol_tag: 2u64
-    };
-    require_ok(|ai|::retain_import_locator_by_digest(1u8, @mutable retained[..], @mutable digest_idx[..], @mutable cnt, probe_imp) == |ai|::IMPORT_ADMIT_CAPACITY);
-    require_ok(cnt == 1u64);
 
     // Unknown ValueShape.class rejected with PLAN_ERR_UNADMITTED.
     let bad_class_shape: |bv|::ValueShape = |bv|::ValueShape { present: true, class: 99u8, byte_size: 8u32, alignment: 8u16 };
@@ -433,7 +487,7 @@ machine insert_reverse_handlers_slice(
     }
 }
 
-public machine test_activation_and_imports_unbounded_slices(
+public machine test_activation_and_handlers_unbounded_slices(
     _bufs: @mutable EntryTestBufs
 )
     satisfies EntryPlanningTests::run

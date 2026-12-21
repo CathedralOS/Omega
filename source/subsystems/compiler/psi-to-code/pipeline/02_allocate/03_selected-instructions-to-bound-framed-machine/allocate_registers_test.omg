@@ -1,3 +1,5 @@
+use {native_entry_planning}/imports.omg as imp;
+use {physical_recipes}/frame_and_imports.omg as physical;
 use {wire}/codec_bytes.omg as cb;
 use instruction_roster.omg as ir;
 use invariants.omg as inv;
@@ -661,6 +663,15 @@ public machine test_physical_stack_demand_aarch64_cpu_feature_probe_and_arch_ref
     require_ok(!bad_arch.has_hosted_instruction);
 }
 
+machine one_import(
+    target: |tp|::NativeTarget
+) -> |imp|::ImportPlan {
+    let inputs: [|imp|::ImportLocatorEntry; 1] = [|imp|::ImportLocatorEntry { target: target, digest_hi: 10u64, digest_lo: 30u64, symbol_tag: 9u64 }];
+    mutable retained: [|imp|::ImportLocatorEntry; 1];
+    mutable slots: [u64; 1];
+    |imp|::plan_import_program(target, @inputs[..], @mutable retained[..], @mutable slots[..])
+}
+
 machine allocation_request(
 ) -> |abf|::Stage03AllocationRequest {
     let digest: [u8; 32] = [
@@ -699,14 +710,13 @@ machine allocation_request(
     ];
     |abf|::Stage03AllocationRequest {
         machine_id: 1u32,
-        target_architecture: |tp|::ARCH_X86_64,
-        object_format: |tp|::FMT_ELF,
+        target: |tp|::target_linux_x64(),
         frame_abi: |s3_fl|::ABI_SYSV_AMD64,
         frame_policy: |s3_fl|::POLICY_STANDARD,
         is_hardware_entry: false,
         contains_call: true,
         writes_link_register: false,
-        has_imports: false,
+        imports: one_import(|tp|::target_linux_x64()),
         block_count: 1u64,
         expected_callee_machine: 4u64,
         max_solver_trials: |s3_solver|::DEFAULT_MAX_TRIALS,
@@ -887,10 +897,17 @@ public machine test_canonical_allocate_and_bind_function_pipeline()
     require_ok(linux.distinct_physical_views == 2u64 && linux.is_chordal);
     require_ok(|bfm|::bound_function_body_is_valid(linux.bound_body, @empty_activations[..]));
 
-    request.object_format = |tp|::FMT_COFF;
+    require_ok(linux.imports.recipe == |physical|::IMPORT_RECIPE_X86_ELF);
+    require_ok(linux.imports.import_count == 1u64 && linux.imports.entry_resources.local_stack_bytes == 8u64);
+    require_ok(linux.imports.has_resolver && linux.imports.resolver_resources.local_stack_bytes == 8u64);
+    request.target = |tp|::target_windows_x64();
     request.frame_abi = |s3_fl|::ABI_MICROSOFT_X64;
+    let stale: |abf|::Stage03AllocatedBoundFunction = bind_x86(request, 2u64, 5u16, @locals[..], 1u64, 1u64);
+    require_ok(stale.status == |abf|::ALLOC_ERR_IMPORT_RECIPE);
+    request.imports = one_import(request.target);
     let windows: |abf|::Stage03AllocatedBoundFunction = bind_x86(request, 2u64, 5u16, @locals[..], 1u64, 1u64);
     require_ok(windows.status == |abf|::ALLOC_OK && windows.outgoing_shadow_bytes == 32u32);
+    require_ok(windows.imports.recipe == |physical|::IMPORT_RECIPE_X86_INDIRECT && !windows.imports.has_resolver);
     require_ok(windows.frame_size_bytes == 56u64 && windows.committed_bytes == 56u64);
     require_ok(|bfm|::bound_function_body_is_valid(windows.bound_body, @empty_activations[..]));
 }
@@ -1084,8 +1101,8 @@ public machine test_darwin_paired_saved_registers()
     let empty_activations: [|bfm_ent|::BoundFixedActivationCall; 0] = [];
     mutable request: |abf|::Stage03AllocationRequest;
     request = allocation_request();
-    request.target_architecture = |tp|::ARCH_AARCH64;
-    request.object_format = |tp|::FMT_MACHO;
+    request.target = |tp|::target_macos_arm64();
+    request.imports = one_import(request.target);
     request.frame_abi = |s3_fl|::ABI_DARWIN_ARM64;
     request.contains_call = false;
     request.expected_callee_machine = 0u64;
