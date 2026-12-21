@@ -42,11 +42,11 @@ public machine valid_literal(
     |driver|::valid_literal(page, start, end)
 }
 
-public machine literal<'page>(
-    page: @'page |declarations|::Page,
+public machine literal(
+    page: @|declarations|::Page,
     start: u64,
     end: u64
-) -> @'page [u8] {
+) -> @[u8] {
     |driver|::literal(page, start, end)
 }
 

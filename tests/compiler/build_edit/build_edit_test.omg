@@ -1,0 +1,55 @@
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use {compiler_facade}/build_edit.omg as editor;
+
+public trait EditTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool8
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine build_body_and_receiver()
+    satisfies EditTests::run
+    crashes? Trap {
+    let source: @[u8] = "use {omega}/build/dependency.omg;\nmachine build(builder: @mutable BuildPlan) { }";
+    mutable page: |syntax|::ParsedText;
+    check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
+    check(|editor|::dependency_import(source, @page, 0));
+    check(!|editor|::dependency_import(source, @page, 1));
+    check(|editor|::discover(source, @page, "other") in |editor|::Discovery::NonCanonicalSignature);
+    transition |editor|::discover(source, @page, "builder") {
+        |editor|::Discovery::Found { body_open_end, body_close_start, entry_end_start,.. } -> {
+            check(body_open_end +| 1 == body_close_start);
+            check(entry_end_start == body_close_start && body_close_start +| 1 == source.length);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine literal_ranges()
+    satisfies EditTests::run
+    crashes? Trap {
+    let source: @[u8] = "machine message() -> @[u8] { \"abc\" }";
+    mutable page: |syntax|::ParsedText;
+    check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
+    let count: u64 = |editor|::literal_extent(@page);
+    check(count == 3 && |editor|::valid_literal(@page, 0, count));
+    let bytes: @[u8] = |editor|::literal(@page, 0, count);
+    check(bytes.length == 3 && bytes[0] == 97 && bytes[2] == 99);
+    check(|editor|::valid_literal(@page, count, count));
+    check(!|editor|::valid_literal(@page, count, 0));
+    check(!|editor|::valid_literal(@page, 0, count +| 1));
+    check(|editor|::literal(@page, 0, count +| 1).length == 0);
+}

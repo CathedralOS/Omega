@@ -32,11 +32,11 @@ public machine valid_literal(
     start <= end && end <= page.tokens.decoded_byte_len && end <= page.tokens.decoded_bytes.length
 }
 
-public machine literal<'page>(
-    page: @'page |syntax|::ParsedText,
+public machine literal(
+    page: @|syntax|::ParsedText,
     start: u64,
     end: u64
-) -> @'page [u8] {
+) -> @[u8] {
     transition start <= end && end <= page.tokens.decoded_byte_len && end <= page.tokens.decoded_bytes.length {
         true -> @page.tokens.decoded_bytes[start..end],
         false -> @page.tokens.decoded_bytes[..0]

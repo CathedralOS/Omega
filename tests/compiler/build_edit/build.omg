@@ -1,0 +1,11 @@
+use {omega}/build/dependency.omg;
+use build_edit_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "build_edit_tests" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/facade" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/source-to-psi" }));
+    _ = builder.tests.group::<|tests|::EditTests::run>();
+}
