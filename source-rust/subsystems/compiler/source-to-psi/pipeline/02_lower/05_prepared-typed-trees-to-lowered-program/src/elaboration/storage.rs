@@ -120,8 +120,17 @@ fn finish_storage_inner(
     // @Robustness: `MAX_STORAGE_CONVERGENCE_ROUNDS = 16` bounds the fixpoint
     // loop so a pathological cleanup/reference-end cycle cannot spin forever.
     const MAX_STORAGE_CONVERGENCE_ROUNDS: usize = 16;
+    // A successful plan that made no edit has no work left unless its
+    // own body or one of its graph inputs changes. Keep only its read set
+    // so wave ordering and within-round invalidation still see every edge.
+    let mut settled: IdTable<MachineId, Option<Vec<MachineId>>> = IdTable::default();
     for _ in 0..MAX_STORAGE_CONVERGENCE_ROUNDS {
         let mut rosters_changed_machines: Vec<MachineId> = Vec::new();
+        let mut unchanged = if parallel {
+            sources.map(|_, _| None)
+        } else {
+            IdTable::default()
+        };
         let (next_carried, next_dirty) = {
             let sources = &*sources;
             lower::machine_order::plan_then_apply_speculative_outcomes(
@@ -131,6 +140,13 @@ fn finish_storage_inner(
                     parallel,
                     carried,
                     dirty: &dirty,
+                },
+                |machine| {
+                    let graphed_machines = settled.get_mut(machine)?.take()?;
+                    Some(Ok(Ok(terminal_semantics::plain_affine::Plan {
+                        graphed_machines,
+                        ..Default::default()
+                    })))
                 },
                 |walks, machine| storage_plan(walks, machine, names, sources),
                 |plan| match plan {
@@ -145,6 +161,11 @@ fn finish_storage_inner(
                             summary_changed_machines.push(machine.id);
                         } else if changed_rosters {
                             rosters_changed_machines.push(machine.id);
+                        }
+                        if outcome == lower::machine_order::ApplyOutcome::Unchanged
+                            && let Some(reads) = unchanged.get_mut(machine.id)
+                        {
+                            *reads = Some(plan.graphed_machines);
                         }
                         Ok(outcome)
                     }
@@ -229,12 +250,31 @@ fn finish_storage_inner(
             },
             parallel,
         )?;
-        summary_changed_machines.clear();
         carried = next_carried;
         dirty.clear();
         if follow_up_ends_dirty.is_empty() {
             break;
         }
+        // Expansion is restricted to the machines with new reference ends.
+        // Treat all of them as changed, even if a walk consumes their dirty slots.
+        let mut invalidated = arena::IdSet::new();
+        for machine in summary_changed_machines.drain(..).chain(
+            follow_up_ends_dirty
+                .iter()
+                .map(|&slot| module.machines[slot].id),
+        ) {
+            invalidated.insert(machine);
+        }
+        for (machine, reads) in unchanged.iter_mut() {
+            if invalidated.contains(machine)
+                || reads.as_ref().is_some_and(|dependencies| {
+                    dependencies.iter().any(|id| invalidated.contains(*id))
+                })
+            {
+                *reads = None;
+            }
+        }
+        settled = unchanged;
         let (next_carried, next_dirty) = sum_disposal::expand_unmatched_sums(
             module,
             &elaboration.nominal_calls,
@@ -446,6 +486,13 @@ fn install_storage_plan_detail(
         }
         if update_rosters {
             for (edge, actions) in block.terminator.cleanup_rosters_mut() {
+                let scheduled = plan
+                    .cleanup
+                    .binary_search_by_key(&edge, |(edge, _)| *edge)
+                    .map_or(&[][..], |position| plan.cleanup[position].1.as_slice());
+                if !actions.is_empty() && cleanup_already_installed(actions, scheduled, plan) {
+                    continue;
+                }
                 if has_scheduled_roots && !actions.is_empty() {
                     let before = actions.len();
                     actions.retain(|action| {
@@ -465,11 +512,9 @@ fn install_storage_plan_detail(
                         rosters_changed = true;
                     }
                 }
-                if let Ok(position) = plan.cleanup.binary_search_by_key(&edge, |(edge, _)| *edge)
-                    && !plan.cleanup[position].1.is_empty()
-                {
+                if !scheduled.is_empty() {
                     if !invoke_owned_changed
-                        && plan.cleanup[position].1.iter().any(|action| {
+                        && scheduled.iter().any(|action| {
                             matches!(
                                 action,
                                 terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
@@ -478,7 +523,7 @@ fn install_storage_plan_detail(
                     {
                         invoke_owned_changed = true;
                     }
-                    actions.extend(plan.cleanup[position].1.iter().cloned());
+                    actions.extend(scheduled.iter().cloned());
                     rosters_changed = true;
                 }
             }
@@ -824,4 +869,49 @@ fn expand_displaced_stores(
         }
     }
     Ok((carried, dirty))
+}
+
+// Installation retains unscheduled actions in order, then appends the plan.
+// An identical suffix alone is insufficient: each of its actions must also
+// be removed by retain, and no earlier action may be removed.
+fn cleanup_already_installed(
+    actions: &[terminal_psi::TerminalAffineCleanupAction],
+    scheduled: &[terminal_psi::TerminalAffineCleanupAction],
+    plan: &terminal_semantics::plain_affine::Plan,
+) -> bool {
+    let Some(prefix) = actions.strip_suffix(scheduled) else {
+        return false;
+    };
+    prefix
+        .iter()
+        .all(|action| !plan.scheduled_roots.contains(action.place()))
+        && scheduled
+            .iter()
+            .all(|action| plan.scheduled_roots.contains(action.place()))
+}
+
+#[cfg(test)]
+mod cleanup_tests {
+    use super::*;
+    use terminal_psi::TerminalAffineCleanupAction::{DiscardRoot, RetireHome};
+
+    #[test]
+    fn cleanup_requires_exact_order_and_removal_set() {
+        let first = semantic_vocabulary::PlaceId::new(1).unwrap();
+        let second = semantic_vocabulary::PlaceId::new(2).unwrap();
+        let mut plan = terminal_semantics::plain_affine::Plan::default();
+        plan.scheduled_roots.insert(second);
+        let actions = [DiscardRoot(first), RetireHome(second)];
+        assert!(cleanup_already_installed(&actions, &actions[1..], &plan));
+        assert!(!cleanup_already_installed(&actions, &actions, &plan));
+        assert!(!cleanup_already_installed(&actions, &[], &plan));
+        plan.scheduled_roots.insert(first);
+        assert!(!cleanup_already_installed(&actions, &actions[1..], &plan));
+        assert!(!cleanup_already_installed(
+            &actions,
+            &[RetireHome(second), DiscardRoot(first)],
+            &plan
+        ));
+        assert!(cleanup_already_installed(&actions, &actions, &plan));
+    }
 }

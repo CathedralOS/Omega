@@ -139,6 +139,7 @@ pub(crate) struct MachineOrderPass<'a> {
 /// read set actually mutated with `ApplyOutcome::AffectsCallers`.
 pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
     pass: MachineOrderPass<'_>,
+    mut settled: impl FnMut(MachineId) -> Option<Plan>,
     plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
     reads: impl Fn(&Plan) -> Option<&[MachineId]>,
     mut apply: impl FnMut(&mut TerminalMachine, Plan) -> Result<ApplyOutcome, Error>,
@@ -154,13 +155,21 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
     let (advance, remaining_dirty): (Vec<Option<Plan>>, &[usize]) =
         if parallel && count >= 2 && worker_budget::current_workers() > 1 {
             use worker_budget::prelude::*;
-            let (planned, next_carried): (Vec<(usize, Plan)>, Option<ReusableModuleAnalyses>) = {
+            let (advance, next_carried) = {
                 let module = &*module;
                 let walks =
                     ModuleWalks::from_reusable(module, nominal_calls, carried.take(), dirty);
                 // Schedule largest machines first (longest-processing-time) so
                 // one big machine does not sit in the parallel tail.
-                let mut jobs: Vec<usize> = (0..count).collect();
+                let mut jobs = Vec::with_capacity(count);
+                let mut advance = Vec::with_capacity(count);
+                for (index, machine) in module.machines.iter().enumerate() {
+                    let previous = settled(machine.id);
+                    if previous.is_none() {
+                        jobs.push(index);
+                    }
+                    advance.push(previous);
+                }
                 jobs.sort_unstable_by(|&a, &b| {
                     (module.machines[b].blocks.len(), a).cmp(&(module.machines[a].blocks.len(), b))
                 });
@@ -169,13 +178,12 @@ pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
                     .with_max_len(1)
                     .map(|index| (index, plan(&walks, &module.machines[index])))
                     .collect();
-                (planned, walks.into_reusable())
+                for (index, item) in planned {
+                    advance[index] = Some(item);
+                }
+                (advance, walks.into_reusable())
             };
             carried = next_carried;
-            let mut advance: Vec<Option<Plan>> = (0..count).map(|_| None).collect();
-            for (index, item) in planned {
-                advance[index] = Some(item);
-            }
             (advance, &[])
         } else {
             ((0..count).map(|_| None).collect(), dirty)
@@ -205,13 +213,19 @@ pub(crate) fn plan_then_apply_speculative<Plan: Send, Error>(
     reads: impl Fn(&Plan) -> Option<&[MachineId]>,
     mut apply: impl FnMut(&mut TerminalMachine, Plan) -> Result<bool, Error>,
 ) -> Result<(Option<ReusableModuleAnalyses>, Vec<usize>), Error> {
-    plan_then_apply_speculative_outcomes(pass, plan, reads, |machine, planned| {
-        Ok(if apply(machine, planned)? {
-            ApplyOutcome::AffectsCallers
-        } else {
-            ApplyOutcome::Unchanged
-        })
-    })
+    plan_then_apply_speculative_outcomes(
+        pass,
+        |_| None,
+        plan,
+        reads,
+        |machine, planned| {
+            Ok(if apply(machine, planned)? {
+                ApplyOutcome::AffectsCallers
+            } else {
+                ApplyOutcome::Unchanged
+            })
+        },
+    )
 }
 
 fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
@@ -533,6 +547,53 @@ mod outcome_tests {
     }
 
     #[test]
+    fn settled_callers_only_replan_after_observable_callee_edits() {
+        worker_budget::ExecutionBudget::with_workers(2)
+            .unwrap()
+            .run(|| {
+                let caller = MachineId::new(1).unwrap();
+                let callee = MachineId::new(2).unwrap();
+                for outcome in [ApplyOutcome::LocalOnly, ApplyOutcome::AffectsCallers] {
+                    let mut module = TerminalModule::declarations();
+                    module.machines.extend([empty_machine(1), empty_machine(2)]);
+                    let replans = AtomicUsize::new(0);
+                    let mut applied = Vec::new();
+                    plan_then_apply_speculative_outcomes(
+                        MachineOrderPass {
+                            module: &mut module,
+                            nominal_calls: &[],
+                            parallel: true,
+                            carried: None,
+                            dirty: &[],
+                        },
+                        |owner| (owner == caller).then(|| vec![callee]),
+                        |_, machine| {
+                            if machine.id == caller {
+                                replans.fetch_add(1, Ordering::Relaxed);
+                            }
+                            Vec::new()
+                        },
+                        |dependencies| Some(dependencies.as_slice()),
+                        |machine, _| -> Result<_, ()> {
+                            applied.push(machine.id);
+                            Ok(if machine.id == callee {
+                                outcome
+                            } else {
+                                ApplyOutcome::Unchanged
+                            })
+                        },
+                    )
+                    .unwrap();
+                    assert_eq!(applied, [callee, caller]);
+                    assert_eq!(
+                        replans.load(Ordering::Relaxed),
+                        usize::from(outcome == ApplyOutcome::AffectsCallers)
+                    );
+                }
+            });
+    }
+
+    #[test]
     fn local_only_edits_record_dirty_slots_without_replanning_callers() {
         let caller_id = MachineId::new(1).unwrap();
         let callee_id = MachineId::new(2).unwrap();
@@ -549,6 +610,7 @@ mod outcome_tests {
                     carried: None,
                     dirty: &[],
                 },
+                |_| None,
                 |_walks, machine| {
                     if machine.id == caller_id {
                         caller_plans.fetch_add(1, Ordering::Relaxed);
@@ -597,6 +659,7 @@ mod outcome_tests {
                     carried: None,
                     dirty: &[],
                 },
+                |_| None,
                 |_walks, machine| {
                     if machine.id == caller_id {
                         caller_plans.fetch_add(1, Ordering::Relaxed);

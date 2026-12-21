@@ -12,29 +12,18 @@ use terminal_semantics::descriptor_results::{
 };
 use terminal_semantics::{DescriptorRows, ModuleAnalyses};
 
-/// The callee summaries of the reference-parent analyses, which all read one
-/// graph built with the module's scoped requirement addresses and nominal
-/// calls. That graph's rows are not the rows a `ModuleAnalyses` bundle shares,
-/// so these analyses keep their own table. Each analysis takes a summary only
-/// where its own replay would have produced the same one, so each callee is
-/// replayed once per graph rather than once per analysis.
-fn module_summaries<'a>(
-    module: &'a TerminalModule,
-    nominal_calls: &'a [terminal_psi::generic_calls::NominalCallType],
-) -> ModuleSummaries<'a> {
-    ModuleSummaries::borrowed_storage(module, nominal_calls)
-}
-
-/// A fresh analysis over `graph`, sharing `summaries` (`module_summaries` of
-/// that module and `nominal_calls`).
+/// Shared rows already use the bundle's matching family. Only owned rows
+/// need a separate table for the nominal and scoped call bindings.
 fn shared_analysis<'a>(
     analyses: &'a ModuleAnalyses<'_>,
     graph: &'a DescriptorRows<'_>,
-    summaries: &'a ModuleSummaries<'a>,
+    summaries: Option<&'a ModuleSummaries<'a>>,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
 ) -> DescriptorAnalysis<'a> {
     let mut analysis = analyses.analysis(DescriptorSlotKind::BorrowedStorage, graph);
-    analysis.share_summaries(summaries, nominal_calls);
+    if let Some(summaries) = summaries {
+        analysis.share_summaries(summaries, nominal_calls);
+    }
     analysis
 }
 
@@ -1047,23 +1036,19 @@ fn publish_parents(
     use terminal_semantics::descriptor_results::DescriptorContentsQuery;
     let module = analyses.module();
     let types = analyses.type_index();
-    let mut queries = Vec::new();
-    for machine in &module.machines {
+    let prepare = |slot: usize| -> Checked<Option<_>> {
+        let machine = &module.machines[slot];
         let tables = check_tables.machines.get(machine.id).ok_or_else(|| {
             identity(
                 machine.id,
                 "reference parent publication lost its machine tables",
             )
         })?;
-        let demanded = tables
-            .obligations
-            .iter()
-            .any(|(_, row)| matches!(row.kind, ObligationKind::Loan { .. }));
-        if !demanded {
-            continue;
-        }
         let loan_index =
             MachineLoanIndex::build(tables).map_err(|reason| identity(machine.id, reason))?;
+        if loan_index.rows.is_empty() {
+            return Ok(None);
+        }
         let mut children = tables.obligations.map(|_, _| None);
         for (created_at, loan) in &loan_index.rows {
             let id = loan.id;
@@ -1247,10 +1232,23 @@ fn publish_parents(
                 ));
         }
         if view_reborrows.is_empty() && children.iter().all(|(_, child)| child.is_none()) {
-            continue;
+            return Ok(None);
         }
-        queries.push((machine, loan_index, children, view_reborrows));
-    }
+        Ok(Some((machine, loan_index, children, view_reborrows)))
+    };
+    // Build the per-machine indexes independently. Resolve errors in catalog
+    // order before computing any parent or changing a lender.
+    let slots = 0..module.machines.len();
+    let prepared: Vec<_> = if parallel && slots.len() >= 32 {
+        use worker_budget::prelude::*;
+        slots.into_par_iter().map(prepare).collect()
+    } else {
+        slots.map(prepare).collect()
+    };
+    let queries: Vec<_> = prepared
+        .into_iter()
+        .filter_map(Result::transpose)
+        .collect::<Checked<_>>()?;
     if queries.is_empty() {
         return Ok(());
     }
@@ -1265,7 +1263,10 @@ fn publish_parents(
             ),
         )
         .map_err(|error| graph_unavailable(module, error))?;
-    let summaries = &module_summaries(module, nominal_calls);
+    let summaries = match &graph {
+        DescriptorRows::Shared { .. } => None,
+        DescriptorRows::Owned(_) => Some(ModuleSummaries::borrowed_storage(module, nominal_calls)),
+    };
     let solve_machine = |query: (
         &terminal_psi::TerminalMachine,
         MachineLoanIndex,
@@ -1279,7 +1280,7 @@ fn publish_parents(
         // Calls share one immutable graph and the module's callee summaries.
         // Saved storage states are needed only while finding the parents of
         // this machine's loans.
-        let mut analysis = shared_analysis(analyses, &graph, summaries, nominal_calls);
+        let mut analysis = shared_analysis(analyses, &graph, summaries.as_ref(), nominal_calls);
         let flow = analysis
             .flow_arc(machine.id)
             .map_err(|error| graph_unavailable(module, error))?;
@@ -1623,11 +1624,8 @@ fn publish_parents(
             .map(solve_machine)
             .collect()
     };
-    let mut updates = Vec::new();
-    for machine_updates in per_machine {
-        updates.extend(machine_updates?);
-    }
-    for (machine, child, lender) in updates {
+    let updates = per_machine.into_iter().collect::<Checked<Vec<_>>>()?;
+    for (machine, child, lender) in updates.into_iter().flatten() {
         let row = check_tables
             .machines
             .get_mut(machine)
