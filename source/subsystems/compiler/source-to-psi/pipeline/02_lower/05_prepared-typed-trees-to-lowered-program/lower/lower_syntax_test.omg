@@ -6715,3 +6715,54 @@ public machine test_const_string_aggregate_lowers_and_refuses_bad_kind()
     |lowerer|::lower_machine(@decoded[..], @tables, @resolved, @typed, @prepared, @params, @clauses, body_decl, fn_sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_HANDLE);
 }
+
+public machine test_const_integer128_lowers_with_exact_words()
+    satisfies ConstStringLowerTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    resolved.active_module = |rside|::ROOT_SYMBOL;
+    let name_fn: u32 = |rside|::intern_name(@mutable resolved.names, "f");
+    let name_c: u32 = |rside|::intern_name(@mutable resolved.names, "OPT_ALL_MASK");
+    let fn_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name_fn, true, 0u32, 0u64, 1u64);
+    let const_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name_c, true, 0u32, 1u64, 2u64);
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let wide_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 0u32, 128u32, 0u32);
+    let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, |tside|::TYPE_UNIT, 0u32, 0u32);
+    set_sym_type(@mutable typed, fn_sym, fn_ty);
+    set_sym_type(@mutable typed, const_sym, wide_ty);
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    require_ok(|pside|::register_monomorphic_spec(@mutable prepared, fn_sym, 0u32, false) != |pside|::SPEC_NONE);
+    let packed_max: |pside|::ConstValue = |pside|::const_integer128(18446744073709551614u64, 18446744073709551615u64);
+    require_ok(|pside|::const_integer128_high(packed_max) == 18446744073709551615u64);
+    |pside|::set_sym_const(@mutable prepared, const_sym, |pside|::const_integer128(18446744073709551614u64, 16383u64));
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    resolved.expr_syms[0] = const_sym;
+    typed.expr_types[0] = wide_ty;
+    tables.expressions.count = 1u64;
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(0u64) };
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.count = 1u32;
+    tables.statements.handle_count = 1u32;
+    let body_decl: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 1u64), .. };
+    mutable params: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage;
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    |fixtures|::prepare(@mutable tables.spellings, "f");
+    |lowerer|::lower_machine("", @tables, @resolved, @typed, @prepared, @params, @clauses, body_decl, fn_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.inst_count > 0u32);
+    require_ok(program.insts[0].op == |lpir|::OP_CONST_INTEGER128 && program.insts[0].type_id == wide_ty);
+    require_ok(program.insts[0].imm_u64 == 18446744073709551614u64 && program.insts[0].arg_a == 16383u32 && program.insts[0].arg_b == 0u32);
+}

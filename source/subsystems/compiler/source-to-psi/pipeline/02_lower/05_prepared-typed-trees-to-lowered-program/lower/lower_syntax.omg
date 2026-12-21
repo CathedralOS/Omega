@@ -1969,6 +1969,18 @@ machine emit_const_value(
     match {
         cval.kind == |pside|::CONST_INT -> |lpir|::append_inst(program, block_id, |lpir|::OP_CONST_INT, type_id, 0, 0, |bits|::i64_to_raw_u64(cval.i64_val)),
         cval.kind == |pside|::CONST_UINT -> |lpir|::append_inst(program, block_id, |lpir|::OP_CONST_UINT, type_id, 0u32, 0u32, cval.u64_val),
+        cval.kind == |pside|::CONST_INTEGER128 -> {
+            let high: u64 = |pside|::const_integer128_high(cval);
+            |lpir|::append_inst(
+                program,
+                block_id,
+                |lpir|::OP_CONST_INTEGER128,
+                type_id,
+                (high % 4294967296u64) as u32,
+                (high / 4294967296u64) as u32,
+                cval.u64_val
+            )
+        },
         cval.kind == |pside|::CONST_BOOL -> {
             let imm: u64 = match cval.bool_val {
                 true -> 1u64,
@@ -2381,7 +2393,8 @@ machine finish_lower_expr(
                         |exprs|::ExpressionNode::Cast { .. } -> false,
                         |exprs|::ExpressionNode::Integer { value,.. } ->
                             !|numbers|::needs_integer128(value) && (folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_INT),
-                        _ -> folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_INT || folded.kind == |pside|::CONST_BOOL
+                        _ ->
+                            folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_INT || folded.kind == |pside|::CONST_BOOL || folded.kind == |pside|::CONST_INTEGER128
                     };
                     let emitted: u32 = match ready {
                         true -> emit_const_value(program, block_id, expr_ty, folded),
