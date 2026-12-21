@@ -299,7 +299,11 @@ impl TerminalExecution<'_> {
                     || values
                         .insert(
                             parameter.place,
-                            ByteSequenceBinding::Immutable(snapshot.owned_snapshot()),
+                            ByteSequenceBinding::Immutable(
+                                snapshot
+                                    .owned_snapshot()
+                                    .with_descriptor_home(resolved.clone()),
+                            ),
                         )?
                         .is_some()
                 {

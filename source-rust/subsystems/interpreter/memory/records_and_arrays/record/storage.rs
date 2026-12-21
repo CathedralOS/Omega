@@ -1700,7 +1700,9 @@ impl ConstructorStorage {
             execution.byte_owner_bytes(home)?;
         }
         for (home, bytes) in std::mem::take(&mut self.owner_writes) {
-            *execution.byte_owner_bytes_mut(&home)? = bytes;
+            execution
+                .byte_owner_bytes_mut(&home)?
+                .replace_contents(bytes);
         }
         for_constructor_tables!(@fields @append self, execution);
         Ok(())

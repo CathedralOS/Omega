@@ -1,9 +1,8 @@
 // Executes `EstablishByteSequenceConcatenation` into a newly minted bounded owned byte sequence within its declared capacity.
 
 use crate::boundary::errors::{TerminalInterpretError, malformed};
-use crate::boundary::values::TerminalStructuralValue;
 use crate::engine::execution::{OperationFlow, TerminalExecution, operation_kind};
-use crate::storage::byte_sequences::{ByteSequenceView, binding::ByteSequenceBinding};
+use crate::storage::byte_sequences::ByteSequenceView;
 use terminal_psi::{ByteSequenceCarrier, Operation, OperationKind, StructuralTypeShape};
 
 impl TerminalExecution<'_> {
@@ -35,29 +34,12 @@ impl TerminalExecution<'_> {
             right.bytes(),
             self.account.as_ref(),
         )?;
-        let mut cursor = self.local_structural_identities.cursor();
-        let value = TerminalStructuralValue::minted(
-            self.local_structural_identities
-                .allocate_staged(&mut cursor)?,
+        self.publish_immutable_bytes(
+            result.place,
             result.structural_type,
             result.qualifications.clone(),
-        );
-        let mut staged_bytes = crate::storage::runtime_rows::RuntimeRows::from_rows(
-            self.account.as_ref(),
-            [(
-                result.place,
-                ByteSequenceBinding::Immutable(ByteSequenceView::new(bytes)),
-            )],
+            ByteSequenceView::new(bytes),
         )?;
-        let mut staged_value = crate::storage::runtime_rows::RuntimeRows::from_rows(
-            self.account.as_ref(),
-            [(result.place, value)],
-        )?;
-        self.byte_sequence_values.validate_append(&staged_bytes)?;
-        self.structural_values.validate_append(&staged_value)?;
-        self.byte_sequence_values.append(&mut staged_bytes)?;
-        self.structural_values.append(&mut staged_value)?;
-        self.local_structural_identities.commit_cursor(cursor);
         self.track_affine_result(result);
         Ok(OperationFlow::Advance)
     }
@@ -66,8 +48,9 @@ impl TerminalExecution<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::boundary::values::TerminalScalarValue;
+    use crate::boundary::values::{TerminalScalarValue, TerminalStructuralValue};
     use crate::engine::calls::frames::tests::empty_program;
+    use crate::storage::byte_sequences::binding::ByteSequenceBinding;
     use crate::storage::byte_sequences::storage::ByteSequenceStorage;
     use build_model::accounting::BuildEvaluationSponsor;
     use build_model::contracts::{
@@ -166,7 +149,8 @@ mod tests {
             for (place, bytes) in [(left_place, b"ab"), (right_place, b"cd")] {
                 let view = ByteSequenceView::new(
                     ByteSequenceStorage::copy(bytes, execution.account.as_ref()).unwrap(),
-                );
+                )
+                .with_descriptor_home(execution.structural_value(place).unwrap().clone());
                 execution
                     .byte_sequence_values
                     .insert(place, ByteSequenceBinding::Immutable(view))
@@ -229,16 +213,23 @@ mod tests {
         // occupied destination place is rejected without overwriting the result.
         let (_, mut ok_exec) = make_execution(baseline + 2);
         ok_exec.execute_byte_sequence_concatenation(&op).unwrap();
-        assert_eq!(
-            ok_exec
-                .byte_sequence_values
-                .require(&dest_place)
-                .unwrap()
-                .immutable()
-                .unwrap()
-                .bytes(),
-            b"abcd"
-        );
+        let view = ok_exec
+            .byte_sequence_values
+            .require(&dest_place)
+            .unwrap()
+            .immutable()
+            .unwrap();
+        let result = ok_exec.structural_value(dest_place).unwrap();
+        let source = ok_exec.structural_value(left_place).unwrap();
+        assert_eq!(view.bytes(), b"abcd");
+        assert!(view.matches_descriptor_home(result));
+        assert!(view.matches_bound_descriptor_home(result, result));
+        let detached = view.owned_snapshot();
+        assert!(!detached.matches_descriptor_home(result));
+        assert!(!detached.matches_bound_descriptor_home(result, result));
+        let stale = detached.with_descriptor_home(source.clone());
+        assert!(!stale.matches_descriptor_home(result));
+        assert!(!stale.matches_bound_descriptor_home(result, result));
         assert!(ok_exec.execute_byte_sequence_concatenation(&op).is_err());
     }
 }

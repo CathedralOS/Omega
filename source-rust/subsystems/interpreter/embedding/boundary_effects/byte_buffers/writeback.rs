@@ -266,7 +266,9 @@ impl BoundaryByteBufferBinding {
                 if buffer.bytes().len() as u128 > u128::from(capacity) {
                     return Err(malformed());
                 }
-                *execution.byte_owner_bytes_mut(&home)? = ByteSequenceView::new(buffer.bytes);
+                execution
+                    .byte_owner_bytes_mut(&home)?
+                    .replace_contents(ByteSequenceView::new(buffer.bytes));
             }
             ByteSequenceBinding::Representation(view)
                 if view.access() == StructuralAccess::MutableBorrow =>

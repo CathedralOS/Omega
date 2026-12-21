@@ -6,9 +6,9 @@
 // immutable `ByteSequenceBacking` whose payload bytes are charged to an
 // `EvaluationInvocationAccount`. Mutating a byte via `replace_byte` updates
 // the buffer in place when `Arc::get_mut` succeeds and otherwise copies the
-// visible window into a fresh accounted allocation (copy-on-write). Views
-// optionally remember their `descriptor_home` (to authenticate descriptor
-// reborrows) and `original_array` (either a local fixed-array window for
+// visible window into a fresh accounted allocation (copy-on-write). Published views
+// carry their `descriptor_home` to authenticate reborrows. A detached snapshot
+// has no home. A view may also carry its `original_array` (either a local fixed-array window for
 // `upgrade_mutability`, or a cross-instance `Component` anchor carrying the
 // first-element address for address observations).
 //
@@ -164,6 +164,14 @@ impl ByteSequenceView {
         copy
     }
 
+    /// Replacing an owner's contents preserves the destination descriptor.
+    /// The source's identity and any borrowed array origin stay with the source.
+    pub(crate) fn replace_contents(&mut self, mut source: Self) {
+        source.descriptor_home = self.descriptor_home.take();
+        source.original_array = None;
+        *self = source;
+    }
+
     pub(crate) fn original_byte_allocation(&self) -> Option<(u64, usize, usize)> {
         if self.original_array.is_some() {
             return None;
@@ -191,9 +199,7 @@ impl ByteSequenceView {
         &self,
         value: &crate::boundary::values::TerminalStructuralValue,
     ) -> bool {
-        self.descriptor_home
-            .as_ref()
-            .map_or_else(|| value.path.is_empty(), |home| home == value)
+        self.descriptor_home.as_ref() == Some(value)
     }
 
     pub(crate) fn matches_bound_descriptor_home(
@@ -206,7 +212,7 @@ impl ByteSequenceView {
                 && home.path == selected.path
                 && home.structural_type == selected.structural_type
         };
-        same_home(binding) && self.descriptor_home.as_ref().is_none_or(same_home)
+        same_home(binding) && self.descriptor_home.as_ref().is_some_and(same_home)
     }
 
     pub(crate) fn storage_address_coordinate(&self, index: usize) -> Option<(u64, u64)> {
@@ -297,5 +303,37 @@ impl ByteSequenceView {
             descriptor_home: None,
             original_array,
         })
+    }
+}
+
+impl crate::engine::execution::TerminalExecution<'_> {
+    /// Publish a newly minted byte value and its authenticated descriptor together.
+    /// A rejected storage charge must leave the identity and both rows available.
+    pub(crate) fn publish_immutable_bytes(
+        &mut self,
+        place: semantic_vocabulary::PlaceId,
+        structural_type: semantic_vocabulary::StructuralTypeId,
+        qualifications: Vec<semantic_vocabulary::StructuralDomainId>,
+        bytes: ByteSequenceView,
+    ) -> Result<(), crate::boundary::errors::TerminalInterpretError> {
+        use crate::boundary::values::TerminalStructuralValue;
+        use crate::storage::runtime_rows::RuntimeRows;
+        let mut cursor = self.local_structural_identities.cursor();
+        let value = TerminalStructuralValue::minted(
+            self.local_structural_identities
+                .allocate_staged(&mut cursor)?,
+            structural_type,
+            qualifications,
+        );
+        let binding =
+            binding::ByteSequenceBinding::Immutable(bytes.with_descriptor_home(value.clone()));
+        let mut byte_row = RuntimeRows::from_rows(self.account.as_ref(), [(place, binding)])?;
+        let mut value_row = RuntimeRows::from_rows(self.account.as_ref(), [(place, value)])?;
+        self.byte_sequence_values.validate_append(&byte_row)?;
+        self.structural_values.validate_append(&value_row)?;
+        self.byte_sequence_values.append(&mut byte_row)?;
+        self.structural_values.append(&mut value_row)?;
+        self.local_structural_identities.commit_cursor(cursor);
+        Ok(())
     }
 }
