@@ -167,6 +167,20 @@
           (alpha_dictionary next left (- sample 1) (m_put seen key 1 0) index entries))))
     (pair index (p_reverse entries))))
 
+; The prefix may end before the first function with a large frame.
+; Use spare dictionary entries for the low slot offsets emitted by e_slot.
+; Each entry is the complete two-field instruction imm r10, 16 * slot.
+(def alpha_frame_entries ((slot Int) (index Int) (entries Int)) Int
+  (if (lt (p_length entries) 240)
+    (let ((prefix Int (+ 1 (* 256 10))) (offset Int (* 16 slot))
+          (key Int (alpha_instruction_key prefix offset)))
+      (if (alpha_token index key)
+        (alpha_frame_entries (+ slot 1) index entries)
+        (let ((fields Int (pair (pair 2 (pair prefix 0)) (pair (pair 8 (pair offset 0)) 0)))
+              (token Int (+ 16 (p_length entries))))
+          (alpha_frame_entries (+ slot 1) (m_put index key token 0) (p_cons fields entries)))))
+    (pair index (p_reverse entries))))
+
 ; Unlike user immediates, branch and call addresses refer to the expanded
 ; code interval. Dictionary entries and literal instructions use this same
 ; resolution. Their other bytes are identical to the plain Alpha encoding.
@@ -186,7 +200,8 @@
           (padding Int (alpha_zeroes (- 15 width))))
       (alpha_emit_table (p_tail entries) labels size)) 0))
 
-; Count and write with the same instruction walk. Literal commands carry
+; Stop an oversized count at the first byte beyond the budget. An oversized
+; write still fails before emitting that instruction. Literal commands carry
 ; their byte length (1..11). Commands 16..255 copy one dictionary entry.
 (def alpha_stream ((fields Int) (remaining Int) (labels Int) (size Int)
                    (index Int) (used Int) (emit Int)) Int
@@ -195,11 +210,12 @@
           (rest Int (second fields)) (width Int (+ (first (first fields)) (* wide 8)))
           (word Int (if wide (alpha_prefix rest) 0))
           (token Int (alpha_token index (alpha_instruction_key prefix word)))
-          (length Int (+ used (if token 1 (+ 1 width))))
-          (fit Int (c_check (lt length (i_limit)) 0))
-          (output Int (if emit (if token (write token)
-            (let marker Int (write width) (alpha_emit_instruction fields wide labels size))) 0)))
-      (alpha_stream (if wide (second rest) rest) (- remaining width) labels size index length emit))
+          (length Int (+ used (if token 1 (+ 1 width)))))
+      (if (lt length (i_limit))
+        (let output Int (if emit (if token (write token)
+            (let marker Int (write width) (alpha_emit_instruction fields wide labels size))) 0)
+          (alpha_stream (if wide (second rest) rest) (- remaining width) labels size index length emit))
+        (c_check (eq emit 0) length)))
     used))
 
 ; Decoder registers: 0 stream cursor, 1 destination, 2 destination end,
@@ -249,17 +265,25 @@
 
 (def alpha_publish_packed ((fields Int) (size Int) (labels Int)) Int
   (let ((within Int (c_check (lt size (+ 1 (alpha_code_capacity))) 0))
-        (dictionary Int (alpha_dictionary fields size 4096 (m_empty) (m_empty) (p_empty)))
-        (index Int (first dictionary)) (entries Int (second dictionary))
-        (count Int (p_length entries))
+        (dictionary Int (alpha_dictionary fields size 4096 (m_empty) (m_empty) (p_empty))))
+    (alpha_try_packed fields size labels (first dictionary) (second dictionary))))
+
+; Count before publication. Preserve every tape that already fits and
+; retry only when the bounded sample left some dictionary slots empty.
+(def alpha_try_packed ((fields Int) (size Int) (labels Int) (index Int) (entries Int)) Int
+  (let ((count Int (p_length entries))
         (packed Int (alpha_stream fields size labels size index 0 0))
         (decoder Int (second (alpha_decoder size count packed)))
-        (total Int (+ (alpha_field_size decoder 0) (+ (* 16 count) packed)))
-        (fit Int (c_check (lt total (i_limit)) 0))
-        (entry Int (i_layout decoder 0 0 (m_empty)))
-        (table Int (alpha_emit_table entries labels size))
-        (written Int (alpha_stream fields size labels size index 0 1)))
-    (c_check (eq written packed) (pair 0 1))))
+        (total Int (+ (alpha_field_size decoder 0) (+ (* 16 count) packed))))
+    (if (lt total (i_limit))
+      (let ((entry Int (i_layout decoder 0 0 (m_empty)))
+            (table Int (alpha_emit_table entries labels size))
+            (written Int (alpha_stream fields size labels size index 0 1)))
+        (c_check (eq written packed) (pair 0 1)))
+      (if (lt count 240)
+        (let expanded Int (alpha_frame_entries 0 index (p_reverse entries))
+          (alpha_try_packed fields size labels (first expanded) (second expanded)))
+        (p_fail)))))
 (def i_publish ((fields Int) (size Int) (labels Int)) Int
   (if (lt size (i_limit)) (i_output fields size labels size)
     (alpha_publish_packed fields size labels)))

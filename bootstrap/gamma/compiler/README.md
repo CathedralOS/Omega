@@ -13,3 +13,14 @@
 | Windows PE | [windows_x86_64](windows_x86_64/native.gamma) |
 
 [Host and target comparisons](../../../wiki/development/bootstrap/gamma-hosts.md)
+
+## Fitting a program on Alpha
+
+The Alpha backend emits plain instructions when they fit. Otherwise it
+counts a [packed tape](../../../wiki/development/bootstrap/compiled-alpha.md#running-the-whole-omega-constructor-on-one-tape)
+using instructions repeated in the first 4,096. A program can start with
+small functions and use many more frame slots later. If the first count
+exceeds the seed budget, the backend fills unused dictionary slots with
+instructions that load low frame offsets into register 10. It skips
+duplicates and counts once more. Both counts include the decoder and table.
+An oversized result fails before any tape bytes are written.
