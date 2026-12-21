@@ -551,6 +551,19 @@ public machine test_place_aliasing_full_analyze_deferred_overwritten_and_direct_
     let empty_args: [|paa|::PaCallArg; 0] = [];
     let empty_u32: [u32; 0] = [];
 
+    mutable mutated: [u32; 6];
+    mutable needs_home: [u32; 6];
+    mutable deferred_locals: [|paa|::DeferredLocalAlias; 3];
+    mutable overwritten: [|paa|::OpPlacePair; 3];
+    mutable direct_returns: [|paa|::OpPlacePair; 3];
+    mutable leaf_copies: [|paa|::OpPlacePair; 3];
+    mutable mentions: [|pa|::PlaceMentionEntry; 16];
+    mutable opaque: [|pa|::OpaqueMentionSite; 3];
+    mutable pred_counts: [u32; 1];
+    mutable other_mutated: [u32; 6];
+    mutable stored_places: [u32; 3];
+    mutable pointer_backed: [|paa|::PointerBackedEntry; 6];
+    mutable visited_stamp: [u32; 1];
     let facts: |paa|::PlaceAliasingFacts = |paa|::analyze_place_aliasing(
         fn_in,
         @params[..],
@@ -560,16 +573,30 @@ public machine test_place_aliasing_full_analyze_deferred_overwritten_and_direct_
         @empty_u32[..],
         @empty_u32[..],
         @empty_u32[..],
-        @empty_u32[..]
+        @empty_u32[..],
+        @mutable mutated[..],
+        @mutable needs_home[..],
+        @mutable deferred_locals[..],
+        @mutable overwritten[..],
+        @mutable direct_returns[..],
+        @mutable leaf_copies[..],
+        @mutable mentions[..],
+        @mutable opaque[..],
+        @mutable pred_counts[..],
+        @mutable other_mutated[..],
+        @mutable stored_places[..],
+        @mutable pointer_backed[..],
+        @mutable visited_stamp[..]
     );
-    require_true(|paa|::facts_is_immutable_result(@facts, 1u32));
-    require_true(!|paa|::facts_is_immutable_result(@facts, 2u32));
-    require_true(|paa|::facts_is_deferred_establish(@facts, 10u32, 3u32));
-    require_true(|paa|::facts_is_deferred_store(@facts, 12u32, 3u32, 4u32));
-    require_true(|paa|::facts_is_immutable_source(@facts, 3u32));
-    require_true(!|paa|::facts_is_fragment_eligible(@facts, 3u32));
-    require_true(!|paa|::facts_is_fragment_eligible(@facts, 4u32));
-    require_true(|paa|::facts_is_direct_indirect_return_record(@facts, 11u32, 4u32));
+    require_true(!facts.overflowed);
+    require_true(|paa|::facts_is_immutable_result(facts, @mutated[..], 1u32));
+    require_true(!|paa|::facts_is_immutable_result(facts, @mutated[..], 2u32));
+    require_true(|paa|::facts_is_deferred_establish(facts, @deferred_locals[..], 10u32, 3u32));
+    require_true(|paa|::facts_is_deferred_store(facts, @deferred_locals[..], 12u32, 3u32, 4u32));
+    require_true(|paa|::facts_is_immutable_source(facts, @mutated[..], @deferred_locals[..], 3u32));
+    require_true(!|paa|::facts_is_fragment_eligible(facts, @mutated[..], @needs_home[..], 3u32));
+    require_true(!|paa|::facts_is_fragment_eligible(facts, @mutated[..], @needs_home[..], 4u32));
+    require_true(|paa|::facts_is_direct_indirect_return_record(facts, @direct_returns[..], 11u32, 4u32));
 
     // Negative twin: streaming store downgrades to overwritten_before_read and blocks direct indirect return through hop.
     insts[2u64].is_streaming = true;
@@ -582,11 +609,25 @@ public machine test_place_aliasing_full_analyze_deferred_overwritten_and_direct_
         @empty_u32[..],
         @empty_u32[..],
         @empty_u32[..],
-        @empty_u32[..]
+        @empty_u32[..],
+        @mutable mutated[..],
+        @mutable needs_home[..],
+        @mutable deferred_locals[..],
+        @mutable overwritten[..],
+        @mutable direct_returns[..],
+        @mutable leaf_copies[..],
+        @mutable mentions[..],
+        @mutable opaque[..],
+        @mutable pred_counts[..],
+        @mutable other_mutated[..],
+        @mutable stored_places[..],
+        @mutable pointer_backed[..],
+        @mutable visited_stamp[..]
     );
-    require_true(!|paa|::facts_is_deferred_establish(@facts_stream, 10u32, 3u32));
-    require_true(|paa|::facts_is_overwritten_before_read(@facts_stream, 10u32, 3u32));
-    require_true(!|paa|::facts_is_direct_indirect_return_record(@facts_stream, 11u32, 4u32));
+    require_true(!facts_stream.overflowed);
+    require_true(!|paa|::facts_is_deferred_establish(facts_stream, @deferred_locals[..], 10u32, 3u32));
+    require_true(|paa|::facts_is_overwritten_before_read(facts_stream, @overwritten[..], 10u32, 3u32));
+    require_true(!|paa|::facts_is_direct_indirect_return_record(facts_stream, @direct_returns[..], 11u32, 4u32));
 }
 
 public machine test_place_aliasing_full_analyze_same_block_leaf_copy_and_fragment_eligibility()
@@ -663,6 +704,19 @@ public machine test_place_aliasing_full_analyze_same_block_leaf_copy_and_fragmen
     let blocks: [|paa|::PaBlock; 1] = [make_empty_pa_block(0u32, true, 0u64, 7u64)];
     let empty_u32: [u32; 0] = [];
 
+    mutable mutated: [u32; 10];
+    mutable needs_home: [u32; 10];
+    mutable deferred_locals: [|paa|::DeferredLocalAlias; 7];
+    mutable overwritten: [|paa|::OpPlacePair; 7];
+    mutable direct_returns: [|paa|::OpPlacePair; 7];
+    mutable leaf_copies: [|paa|::OpPlacePair; 7];
+    mutable mentions: [|pa|::PlaceMentionEntry; 32];
+    mutable opaque: [|pa|::OpaqueMentionSite; 7];
+    mutable pred_counts: [u32; 1];
+    mutable other_mutated: [u32; 10];
+    mutable stored_places: [u32; 7];
+    mutable pointer_backed: [|paa|::PointerBackedEntry; 10];
+    mutable visited_stamp: [u32; 1];
     let facts: |paa|::PlaceAliasingFacts = |paa|::analyze_place_aliasing(
         fn_in,
         @params[..],
@@ -672,11 +726,25 @@ public machine test_place_aliasing_full_analyze_same_block_leaf_copy_and_fragmen
         @empty_u32[..],
         @empty_u32[..],
         @empty_u32[..],
-        @empty_u32[..]
+        @empty_u32[..],
+        @mutable mutated[..],
+        @mutable needs_home[..],
+        @mutable deferred_locals[..],
+        @mutable overwritten[..],
+        @mutable direct_returns[..],
+        @mutable leaf_copies[..],
+        @mutable mentions[..],
+        @mutable opaque[..],
+        @mutable pred_counts[..],
+        @mutable other_mutated[..],
+        @mutable stored_places[..],
+        @mutable pointer_backed[..],
+        @mutable visited_stamp[..]
     );
-    require_true(|paa|::facts_is_fragment_eligible(@facts, 10u32));
-    require_true(!|paa|::facts_is_fragment_eligible(@facts, 11u32));
-    require_true(|paa|::facts_is_same_block_unmutated_leaf_copy(@facts, 20u32, 12u32));
+    require_true(!facts.overflowed);
+    require_true(|paa|::facts_is_fragment_eligible(facts, @mutated[..], @needs_home[..], 10u32));
+    require_true(!|paa|::facts_is_fragment_eligible(facts, @mutated[..], @needs_home[..], 11u32));
+    require_true(|paa|::facts_is_same_block_unmutated_leaf_copy(facts, @leaf_copies[..], 20u32, 12u32));
 
     // Negative twin 1: intervening mutation at inst 5 blocks same-block leaf copy aliasing.
     insts[5u64].kind = |paa|::PaInstKind::OtherPlaceWrite;
@@ -689,9 +757,23 @@ public machine test_place_aliasing_full_analyze_same_block_leaf_copy_and_fragmen
         @empty_u32[..],
         @empty_u32[..],
         @empty_u32[..],
-        @empty_u32[..]
+        @empty_u32[..],
+        @mutable mutated[..],
+        @mutable needs_home[..],
+        @mutable deferred_locals[..],
+        @mutable overwritten[..],
+        @mutable direct_returns[..],
+        @mutable leaf_copies[..],
+        @mutable mentions[..],
+        @mutable opaque[..],
+        @mutable pred_counts[..],
+        @mutable other_mutated[..],
+        @mutable stored_places[..],
+        @mutable pointer_backed[..],
+        @mutable visited_stamp[..]
     );
-    require_true(!|paa|::facts_is_same_block_unmutated_leaf_copy(@facts_mut, 20u32, 12u32));
+    require_true(!facts_mut.overflowed);
+    require_true(!|paa|::facts_is_same_block_unmutated_leaf_copy(facts_mut, @leaf_copies[..], 20u32, 12u32));
 
     // Negative twin 2: access binding on owned call argument at last use blocks aliasing.
     insts[5u64].kind = |paa|::PaInstKind::PureScalar;
@@ -705,9 +787,23 @@ public machine test_place_aliasing_full_analyze_same_block_leaf_copy_and_fragmen
         @empty_u32[..],
         @empty_u32[..],
         @empty_u32[..],
-        @empty_u32[..]
+        @empty_u32[..],
+        @mutable mutated[..],
+        @mutable needs_home[..],
+        @mutable deferred_locals[..],
+        @mutable overwritten[..],
+        @mutable direct_returns[..],
+        @mutable leaf_copies[..],
+        @mutable mentions[..],
+        @mutable opaque[..],
+        @mutable pred_counts[..],
+        @mutable other_mutated[..],
+        @mutable stored_places[..],
+        @mutable pointer_backed[..],
+        @mutable visited_stamp[..]
     );
-    require_true(!|paa|::facts_is_same_block_unmutated_leaf_copy(@facts_bind, 20u32, 12u32));
+    require_true(!facts_bind.overflowed);
+    require_true(!|paa|::facts_is_same_block_unmutated_leaf_copy(facts_bind, @leaf_copies[..], 20u32, 12u32));
 }
 
 public machine test_wired_place_aliasing_entrypoints()
@@ -830,6 +926,19 @@ public machine test_heapsort_and_sole_store_bsearch_large_inputs()
     let empty_args: [|paa|::PaCallArg; 0] = [];
     let empty_u32: [u32; 0] = [];
 
+    mutable mutated: [u32; 65];
+    mutable needs_home: [u32; 65];
+    mutable deferred_locals: [|paa|::DeferredLocalAlias; 41];
+    mutable overwritten: [|paa|::OpPlacePair; 41];
+    mutable direct_returns: [|paa|::OpPlacePair; 41];
+    mutable leaf_copies: [|paa|::OpPlacePair; 41];
+    mutable mentions: [|pa|::PlaceMentionEntry; 128];
+    mutable opaque: [|pa|::OpaqueMentionSite; 41];
+    mutable pred_counts: [u32; 1];
+    mutable other_mutated: [u32; 65];
+    mutable stored_places: [u32; 41];
+    mutable pointer_backed: [|paa|::PointerBackedEntry; 65];
+    mutable visited_stamp: [u32; 1];
     let facts: |paa|::PlaceAliasingFacts = |paa|::analyze_place_aliasing(
         fn_in,
         @params[..],
@@ -839,20 +948,34 @@ public machine test_heapsort_and_sole_store_bsearch_large_inputs()
         @empty_u32[..],
         @empty_u32[..],
         @empty_u32[..],
-        @empty_u32[..]
+        @empty_u32[..],
+        @mutable mutated[..],
+        @mutable needs_home[..],
+        @mutable deferred_locals[..],
+        @mutable overwritten[..],
+        @mutable direct_returns[..],
+        @mutable leaf_copies[..],
+        @mutable mentions[..],
+        @mutable opaque[..],
+        @mutable pred_counts[..],
+        @mutable other_mutated[..],
+        @mutable stored_places[..],
+        @mutable pointer_backed[..],
+        @mutable visited_stamp[..]
     );
+    require_true(!facts.overflowed);
 
     // Places 481..499 each have a sole store -> all 19 deferred locals found via sorted heapsort!
     // Place 500 has 2 stores -> excluded by O(log N) has_sole_u32 binary search!
     require_true(facts.deferred_len == 19u64);
-    require_true(facts.deferred_locals[0u64].dest_place == 481u32);
-    require_true(facts.deferred_locals[18u64].dest_place == 499u32);
-    require_true(|paa|::facts_is_deferred_establish(@facts, 962u32, 481u32));
-    require_true(|paa|::facts_is_deferred_store(@facts, 961u32, 481u32, 181u32));
-    require_true(|paa|::facts_is_deferred_establish(@facts, 998u32, 499u32));
-    require_true(|paa|::facts_is_deferred_store(@facts, 997u32, 499u32, 199u32));
-    require_true(!|paa|::facts_is_deferred_establish(@facts, 1000u32, 500u32));
-    require_true(!|paa|::facts_is_immutable_source(@facts, 500u32));
+    require_true(deferred_locals[0u64].dest_place == 481u32);
+    require_true(deferred_locals[18u64].dest_place == 499u32);
+    require_true(|paa|::facts_is_deferred_establish(facts, @deferred_locals[..], 962u32, 481u32));
+    require_true(|paa|::facts_is_deferred_store(facts, @deferred_locals[..], 961u32, 481u32, 181u32));
+    require_true(|paa|::facts_is_deferred_establish(facts, @deferred_locals[..], 998u32, 499u32));
+    require_true(|paa|::facts_is_deferred_store(facts, @deferred_locals[..], 997u32, 499u32, 199u32));
+    require_true(!|paa|::facts_is_deferred_establish(facts, @deferred_locals[..], 1000u32, 500u32));
+    require_true(!|paa|::facts_is_immutable_source(facts, @mutated[..], @deferred_locals[..], 500u32));
 }
 
 machine fill_large_scale_params(
@@ -1031,7 +1154,7 @@ public machine test_unbounded_place_aliasing_slices_and_fail_closed_overflow()
     mutable pointer_backed: [|paa|::PointerBackedEntry; 256];
     mutable visited_stamp: [u32; 64];
 
-    let hdr: |paa|::PlaceAliasingFactsHeader = |paa|::analyze_place_aliasing_slices(
+    let hdr: |paa|::PlaceAliasingFacts = |paa|::analyze_place_aliasing(
         fn_in,
         @params[..],
         @blocks[..],
@@ -1067,20 +1190,20 @@ public machine test_unbounded_place_aliasing_slices_and_fail_closed_overflow()
     require_true(hdr.mention_len > 256u64);
 
     // Spot-check first and last (index 0 and index 39) beyond every former fixed cap.
-    require_true(!|paa|::facts_is_immutable_result_slices(hdr, @mutated[..], 140u32));
-    require_true(|paa|::facts_is_immutable_result_slices(hdr, @mutated[..], 4039u32));
-    require_true(|paa|::facts_is_fragment_eligible_slices(hdr, @mutated[..], @needs_home[..], 4039u32));
-    require_true(!|paa|::facts_is_fragment_eligible_slices(hdr, @mutated[..], @needs_home[..], 1039u32));
-    require_true(|paa|::facts_is_immutable_source_slices(hdr, @mutated[..], @deferred_locals[..], 1039u32));
-    require_true(|paa|::facts_is_deferred_establish_slices(hdr, @deferred_locals[..], 1039u32, 1039u32));
-    require_true(|paa|::facts_is_deferred_store_slices(hdr, @deferred_locals[..], 2039u32, 1039u32, 180u32));
-    require_true(|paa|::facts_is_overwritten_before_read_slices(hdr, @overwritten[..], 3039u32, 2039u32));
-    require_true(|paa|::facts_is_same_block_unmutated_leaf_copy_slices(hdr, @leaf_copies[..], 5039u32, 3039u32));
-    require_true(|paa|::facts_is_direct_indirect_return_record_slices(hdr, @direct_returns[..], 6039u32, 4039u32));
+    require_true(!|paa|::facts_is_immutable_result(hdr, @mutated[..], 140u32));
+    require_true(|paa|::facts_is_immutable_result(hdr, @mutated[..], 4039u32));
+    require_true(|paa|::facts_is_fragment_eligible(hdr, @mutated[..], @needs_home[..], 4039u32));
+    require_true(!|paa|::facts_is_fragment_eligible(hdr, @mutated[..], @needs_home[..], 1039u32));
+    require_true(|paa|::facts_is_immutable_source(hdr, @mutated[..], @deferred_locals[..], 1039u32));
+    require_true(|paa|::facts_is_deferred_establish(hdr, @deferred_locals[..], 1039u32, 1039u32));
+    require_true(|paa|::facts_is_deferred_store(hdr, @deferred_locals[..], 2039u32, 1039u32, 180u32));
+    require_true(|paa|::facts_is_overwritten_before_read(hdr, @overwritten[..], 3039u32, 2039u32));
+    require_true(|paa|::facts_is_same_block_unmutated_leaf_copy(hdr, @leaf_copies[..], 5039u32, 3039u32));
+    require_true(|paa|::facts_is_direct_indirect_return_record(hdr, @direct_returns[..], 6039u32, 4039u32));
 
     // Negative twin 1: undersized mutated slice latches overflowed and fails closed on every query.
     mutable tiny_mutated: [u32; 16];
-    let hdr_mut_ovf: |paa|::PlaceAliasingFactsHeader = |paa|::analyze_place_aliasing_slices(
+    let hdr_mut_ovf: |paa|::PlaceAliasingFacts = |paa|::analyze_place_aliasing(
         fn_in,
         @params[..],
         @blocks[..],
@@ -1105,14 +1228,14 @@ public machine test_unbounded_place_aliasing_slices_and_fail_closed_overflow()
         @mutable visited_stamp[..]
     );
     require_true(hdr_mut_ovf.overflowed);
-    require_true(!|paa|::facts_is_immutable_result_slices(hdr_mut_ovf, @tiny_mutated[..], 4039u32));
-    require_true(!|paa|::facts_is_fragment_eligible_slices(hdr_mut_ovf, @tiny_mutated[..], @needs_home[..], 4039u32));
-    require_true(!|paa|::facts_is_immutable_source_slices(hdr_mut_ovf, @tiny_mutated[..], @deferred_locals[..], 4039u32));
-    require_true(!|paa|::facts_is_direct_indirect_return_record_slices(hdr_mut_ovf, @direct_returns[..], 6039u32, 4039u32));
+    require_true(!|paa|::facts_is_immutable_result(hdr_mut_ovf, @tiny_mutated[..], 4039u32));
+    require_true(!|paa|::facts_is_fragment_eligible(hdr_mut_ovf, @tiny_mutated[..], @needs_home[..], 4039u32));
+    require_true(!|paa|::facts_is_immutable_source(hdr_mut_ovf, @tiny_mutated[..], @deferred_locals[..], 4039u32));
+    require_true(!|paa|::facts_is_direct_indirect_return_record(hdr_mut_ovf, @direct_returns[..], 6039u32, 4039u32));
 
     // Negative twin 2: undersized pred_counts slice latches overflowed and fails closed.
     mutable tiny_preds: [u32; 8];
-    let hdr_pred_ovf: |paa|::PlaceAliasingFactsHeader = |paa|::analyze_place_aliasing_slices(
+    let hdr_pred_ovf: |paa|::PlaceAliasingFacts = |paa|::analyze_place_aliasing(
         fn_in,
         @params[..],
         @blocks[..],
@@ -1137,10 +1260,10 @@ public machine test_unbounded_place_aliasing_slices_and_fail_closed_overflow()
         @mutable visited_stamp[..]
     );
     require_true(hdr_pred_ovf.overflowed);
-    require_true(!|paa|::facts_is_deferred_establish_slices(hdr_pred_ovf, @deferred_locals[..], 1039u32, 1039u32));
+    require_true(!|paa|::facts_is_deferred_establish(hdr_pred_ovf, @deferred_locals[..], 1039u32, 1039u32));
 
-    // Negative twin 3: legacy fixed-cap PlaceAliasingFacts latches overflowed instead of silently misclassifying.
-    let legacy_ovf: |paa|::PlaceAliasingFacts = |paa|::analyze_place_aliasing(
+    // Refuse all positive facts when the deferred table is one row short.
+    let short: |paa|::PlaceAliasingFacts = |paa|::analyze_place_aliasing(
         fn_in,
         @params[..],
         @blocks[..],
@@ -1149,11 +1272,24 @@ public machine test_unbounded_place_aliasing_slices_and_fail_closed_overflow()
         @empty_u32[..],
         @empty_u32[..],
         @empty_u32[..],
-        @empty_u32[..]
+        @empty_u32[..],
+        @mutable mutated[..],
+        @mutable needs_home[..],
+        @mutable deferred_locals[..39],
+        @mutable overwritten[..],
+        @mutable direct_returns[..],
+        @mutable leaf_copies[..],
+        @mutable mentions[..],
+        @mutable opaque[..],
+        @mutable pred_counts[..],
+        @mutable other_mutated[..],
+        @mutable stored_places[..],
+        @mutable pointer_backed[..],
+        @mutable visited_stamp[..]
     );
-    require_true(legacy_ovf.overflowed);
-    require_true(!|paa|::facts_is_immutable_result(@legacy_ovf, 4039u32));
-    require_true(!|paa|::facts_is_fragment_eligible(@legacy_ovf, 4039u32));
+    require_true(short.overflowed);
+    require_true(!|paa|::facts_is_immutable_result(short, @mutated[..], 4039u32));
+    require_true(!|paa|::facts_is_fragment_eligible(short, @mutated[..], @needs_home[..], 4039u32));
 }
 
 data LargeChainAliasingScratch {

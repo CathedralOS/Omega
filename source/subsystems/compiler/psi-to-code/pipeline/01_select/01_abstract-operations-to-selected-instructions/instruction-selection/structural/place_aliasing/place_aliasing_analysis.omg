@@ -169,7 +169,7 @@ public data PointerBackedEntry [copy] {
     alignment: u16;
 }
 
-public data PlaceAliasingFactsHeader [copy] {
+public data PlaceAliasingFacts [copy] {
     mutated_len: u64;
     needs_memory_home_len: u64;
     deferred_len: u64;
@@ -182,9 +182,9 @@ public data PlaceAliasingFactsHeader [copy] {
     overflowed: bool8;
 }
 
-public machine place_aliasing_facts_header_empty(
-) -> PlaceAliasingFactsHeader {
-    PlaceAliasingFactsHeader {
+public machine place_aliasing_facts_empty(
+) -> PlaceAliasingFacts {
+    PlaceAliasingFacts {
         mutated_len: 0u64,
         needs_memory_home_len: 0u64,
         deferred_len: 0u64,
@@ -196,44 +196,6 @@ public machine place_aliasing_facts_header_empty(
         pred_count_len: 0u64,
         overflowed: false
     }
-}
-
-public data PlaceAliasingFacts [copy] {
-    mutated: [u32; 128];
-    mutated_len: u64;
-    needs_memory_home: [u32; 128];
-    needs_memory_home_len: u64;
-    deferred_locals: [DeferredLocalAlias; 32];
-    deferred_len: u64;
-    overwritten_before_read: [OpPlacePair; 32];
-    overwritten_len: u64;
-    direct_indirect_return_records: [OpPlacePair; 32];
-    direct_return_len: u64;
-    same_block_unmutated_leaf_copies: [OpPlacePair; 32];
-    same_block_leaf_len: u64;
-    mention_entries: [|pa|::PlaceMentionEntry; 256];
-    mention_len: u64;
-    opaque_sites: [|pa|::OpaqueMentionSite; 64];
-    opaque_len: u64;
-    pred_counts: [u32; 32];
-    pred_count_len: u64;
-    overflowed: bool8;
-}
-
-public machine place_aliasing_facts_empty(
-) -> PlaceAliasingFacts {
-    mutable f: PlaceAliasingFacts;
-    f.mutated_len = 0u64;
-    f.needs_memory_home_len = 0u64;
-    f.deferred_len = 0u64;
-    f.overwritten_len = 0u64;
-    f.direct_return_len = 0u64;
-    f.same_block_leaf_len = 0u64;
-    f.mention_len = 0u64;
-    f.opaque_len = 0u64;
-    f.pred_count_len = 0u64;
-    f.overflowed = false;
-    f
 }
 
 // -----------------------------------------------------------------------------
@@ -1089,13 +1051,6 @@ machine dedup_mentions_loop(
 // Analysis scratch and push helpers
 // -----------------------------------------------------------------------------
 
-data AnalyzeScratch [copy] {
-    other_mutated: [u32; 128];
-    stored_places: [u32; 128];
-    pointer_backed: [PointerBackedEntry; 128];
-    visited_stamp: [u32; 32];
-}
-
 data AnalyzeScratchHeader [copy] {
     other_mutated_len: u64;
     stored_len: u64;
@@ -1125,7 +1080,7 @@ machine zero_u32_prefix(
 }
 
 machine push_mutated(
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     mutated: @mutable [u32],
     place_id: u32
 ) -> bool8 {
@@ -1144,7 +1099,7 @@ machine push_mutated(
 }
 
 machine push_other_mutated(
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     sc: @mutable AnalyzeScratchHeader,
     other_mutated: @mutable [u32],
     place_id: u32
@@ -1164,7 +1119,7 @@ machine push_other_mutated(
 }
 
 machine push_both_mutated(
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     mutated: @mutable [u32],
     sc: @mutable AnalyzeScratchHeader,
     other_mutated: @mutable [u32],
@@ -1176,7 +1131,7 @@ machine push_both_mutated(
 }
 
 machine push_needs_home(
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     needs_memory_home: @mutable [u32],
     place_id: u32
 ) -> bool8 {
@@ -1195,7 +1150,7 @@ machine push_needs_home(
 }
 
 machine push_stored(
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     sc: @mutable AnalyzeScratchHeader,
     stored_places: @mutable [u32],
     place_id: u32
@@ -1215,7 +1170,7 @@ machine push_stored(
 }
 
 machine push_pb(
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     sc: @mutable AnalyzeScratchHeader,
     pointer_backed: @mutable [PointerBackedEntry],
     place_id: u32,
@@ -1241,7 +1196,7 @@ machine push_pb(
 }
 
 machine push_mention(
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     mention_entries: @mutable [|pa|::PlaceMentionEntry],
     place_id: u32,
     block_idx: u32,
@@ -1266,7 +1221,7 @@ machine push_mention(
 }
 
 machine push_opaque(
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     opaque_sites: @mutable [|pa|::OpaqueMentionSite],
     block_idx: u32,
     inst_idx: u32
@@ -1292,7 +1247,7 @@ machine push_opaque(
 machine scan_func_params_loop(
     params: @[PaFuncParam],
     idx: u64,
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     mutated: @mutable [u32],
     sc: @mutable AnalyzeScratchHeader,
     other_mutated: @mutable [u32],
@@ -1331,7 +1286,7 @@ machine scan_u32_slice_both_mutated(
     places: @[u32],
     start: u64,
     end: u64,
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     mutated: @mutable [u32],
     sc: @mutable AnalyzeScratchHeader,
     other_mutated: @mutable [u32]
@@ -1351,7 +1306,7 @@ machine scan_u32_slice_needs_home(
     places: @[u32],
     start: u64,
     end: u64,
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     needs_memory_home: @mutable [u32]
 ) -> bool8
     requires start <= end && end <= places.length
@@ -1370,7 +1325,7 @@ machine scan_call_args_loop(
     start: u64,
     end: u64,
     allow_owned_readonly: bool8,
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     mutated: @mutable [u32],
     needs_memory_home: @mutable [u32],
     sc: @mutable AnalyzeScratchHeader,
@@ -1415,7 +1370,7 @@ machine scan_record_args_loop(
     start: u64,
     end: u64,
     all_need_home: bool8,
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     needs_memory_home: @mutable [u32]
 ) -> bool8
     requires start <= end && end <= args.length
@@ -1441,7 +1396,7 @@ machine scan_record_args_loop(
 
 machine mark_result_if_restricted(
     row: PaInstruction,
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     mutated: @mutable [u32],
     sc: @mutable AnalyzeScratchHeader,
     other_mutated: @mutable [u32]
@@ -1457,7 +1412,7 @@ machine scan_block_insts_step3(
     args: @[PaCallArg],
     start: u64,
     end: u64,
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     mutated: @mutable [u32],
     needs_memory_home: @mutable [u32],
     sc: @mutable AnalyzeScratchHeader,
@@ -1750,7 +1705,7 @@ machine scan_blocks_step2_3(
     term_home: @[u32],
     return_placement_fragment_ok: bool8,
     idx: u64,
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     mutated: @mutable [u32],
     needs_memory_home: @mutable [u32],
     sc: @mutable AnalyzeScratchHeader,
@@ -1850,7 +1805,7 @@ machine scan_blocks_step2_3(
 // -----------------------------------------------------------------------------
 
 machine bump_pred_count(
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     pred_counts: @mutable [u32],
     target_block: u32
 ) -> bool8 {
@@ -1881,7 +1836,7 @@ machine bump_pred_count(
 machine compute_pred_counts_loop(
     blocks: @[PaBlock],
     idx: u64,
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     pred_counts: @mutable [u32]
 ) -> bool8
     requires idx <=
@@ -2191,7 +2146,7 @@ machine step5_block_insts_loop(
     inst_len: u64,
     local_idx: u64,
     has_structural: bool8,
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     mutated: @[u32],
     pred_counts: @[u32],
     deferred_locals: @mutable [DeferredLocalAlias],
@@ -2444,7 +2399,7 @@ machine step5_blocks_loop(
     args: @[PaCallArg],
     block_idx: u64,
     has_structural: bool8,
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     mutated: @[u32],
     pred_counts: @[u32],
     deferred_locals: @mutable [DeferredLocalAlias],
@@ -2513,7 +2468,7 @@ machine add_deferred_homes_loop(
     deferred_locals: @[DeferredLocalAlias],
     count: u64,
     idx: u64,
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     needs_memory_home: @mutable [u32]
 ) -> bool8
     requires count <= deferred_locals.length
@@ -2540,7 +2495,7 @@ machine push_arg_mentions_loop(
     end: u64,
     block_u32: u32,
     inst_u32: u32,
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     mention_entries: @mutable [|pa|::PlaceMentionEntry]
 ) -> bool8
     requires start <= end && end <= args.length
@@ -2561,7 +2516,7 @@ machine build_mentions_insts_loop(
     inst_start: u64,
     inst_len: u64,
     local_idx: u64,
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     mention_entries: @mutable [|pa|::PlaceMentionEntry],
     opaque_sites: @mutable [|pa|::OpaqueMentionSite]
 ) -> bool8
@@ -2626,7 +2581,7 @@ machine push_term_mentions_loop(
     start: u64,
     end: u64,
     block_u32: u32,
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     mention_entries: @mutable [|pa|::PlaceMentionEntry]
 ) -> bool8
     requires start <= end && end <= term_places.length
@@ -2646,7 +2601,7 @@ machine build_mentions_blocks_loop(
     args: @[PaCallArg],
     term_places: @[u32],
     block_idx: u64,
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     mention_entries: @mutable [|pa|::PlaceMentionEntry],
     opaque_sites: @mutable [|pa|::OpaqueMentionSite]
 ) -> bool8
@@ -3053,7 +3008,7 @@ machine step6_block_insts_loop(
     ret_align: u16,
     return_producer: u32,
     return_place: u32,
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     mutated: @[u32],
     mention_entries: @[|pa|::PlaceMentionEntry],
     opaque_sites: @[|pa|::OpaqueMentionSite],
@@ -3231,7 +3186,7 @@ machine step6_blocks_loop(
     ret_bytes: u32,
     ret_align: u16,
     block_idx: u64,
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     mutated: @[u32],
     mention_entries: @[|pa|::PlaceMentionEntry],
     opaque_sites: @[|pa|::OpaqueMentionSite],
@@ -3415,7 +3370,7 @@ machine step7_block_insts_loop(
     inst_start: u64,
     inst_len: u64,
     local_idx: u64,
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     mutated: @[u32],
     mention_entries: @[|pa|::PlaceMentionEntry],
     opaque_sites: @[|pa|::OpaqueMentionSite],
@@ -3659,7 +3614,7 @@ machine step7_blocks_loop(
     insts: @[PaInstruction],
     args: @[PaCallArg],
     block_idx: u64,
-    hdr: @mutable PlaceAliasingFactsHeader,
+    hdr: @mutable PlaceAliasingFacts,
     mutated: @[u32],
     mention_entries: @[|pa|::PlaceMentionEntry],
     opaque_sites: @[|pa|::OpaqueMentionSite],
@@ -3718,7 +3673,7 @@ machine sort_and_dedup_u32_checked(
     }
 }
 
-public machine analyze_place_aliasing_slices(
+public machine analyze_place_aliasing(
     fn_in: PaFunctionInput,
     func_params: @[PaFuncParam],
     blocks: @[PaBlock],
@@ -3741,8 +3696,8 @@ public machine analyze_place_aliasing_slices(
     stored_places_scratch: @mutable [u32],
     pointer_backed_scratch: @mutable [PointerBackedEntry],
     visited_stamp_scratch: @mutable [u32]
-) -> PlaceAliasingFactsHeader {
-    mutable hdr: PlaceAliasingFactsHeader = place_aliasing_facts_header_empty();
+) -> PlaceAliasingFacts {
+    mutable hdr: PlaceAliasingFacts = place_aliasing_facts_empty();
     mutable sc: AnalyzeScratchHeader = AnalyzeScratchHeader {
         other_mutated_len: 0u64,
         stored_len: 0u64,
@@ -3938,79 +3893,10 @@ public machine analyze_place_aliasing_slices(
     hdr
 }
 
-public machine analyze_place_aliasing(
-    fn_in: PaFunctionInput,
-    func_params: @[PaFuncParam],
-    blocks: @[PaBlock],
-    insts: @[PaInstruction],
-    args: @[PaCallArg],
-    block_params: @[u32],
-    term_places: @[u32],
-    term_mutated: @[u32],
-    term_home: @[u32]
-) -> PlaceAliasingFacts {
-    mutable facts: PlaceAliasingFacts = place_aliasing_facts_empty();
-    mutable sc: AnalyzeScratch;
-    let hdr: PlaceAliasingFactsHeader = analyze_place_aliasing_slices(
-        fn_in,
-        func_params,
-        blocks,
-        insts,
-        args,
-        block_params,
-        term_places,
-        term_mutated,
-        term_home,
-        @mutable facts.mutated[..],
-        @mutable facts.needs_memory_home[..],
-        @mutable facts.deferred_locals[..],
-        @mutable facts.overwritten_before_read[..],
-        @mutable facts.direct_indirect_return_records[..],
-        @mutable facts.same_block_unmutated_leaf_copies[..],
-        @mutable facts.mention_entries[..],
-        @mutable facts.opaque_sites[..],
-        @mutable facts.pred_counts[..],
-        @mutable sc.other_mutated[..],
-        @mutable sc.stored_places[..],
-        @mutable sc.pointer_backed[..],
-        @mutable sc.visited_stamp[..]
-    );
-    facts.mutated_len = hdr.mutated_len;
-    facts.needs_memory_home_len = hdr.needs_memory_home_len;
-    facts.deferred_len = hdr.deferred_len;
-    facts.overwritten_len = hdr.overwritten_len;
-    facts.direct_return_len = hdr.direct_return_len;
-    facts.same_block_leaf_len = hdr.same_block_leaf_len;
-    facts.mention_len = hdr.mention_len;
-    facts.opaque_len = hdr.opaque_len;
-    facts.pred_count_len = hdr.pred_count_len;
-    facts.overflowed = hdr.overflowed;
-    facts
-}
-
-// -----------------------------------------------------------------------------
-// All 8 PlaceAliasingFacts query methods (slice-backed + legacy wrappers)
-// -----------------------------------------------------------------------------
-
-machine place_aliasing_facts_header(
-    facts: @PlaceAliasingFacts
-) -> PlaceAliasingFactsHeader {
-    PlaceAliasingFactsHeader {
-        mutated_len: facts.mutated_len,
-        needs_memory_home_len: facts.needs_memory_home_len,
-        deferred_len: facts.deferred_len,
-        overwritten_len: facts.overwritten_len,
-        direct_return_len: facts.direct_return_len,
-        same_block_leaf_len: facts.same_block_leaf_len,
-        mention_len: facts.mention_len,
-        opaque_len: facts.opaque_len,
-        pred_count_len: facts.pred_count_len,
-        overflowed: facts.overflowed
-    }
-}
-
-public machine facts_is_direct_indirect_return_record_slices(
-    hdr: PlaceAliasingFactsHeader,
+// Query the populated prefixes of the caller's tables. Incomplete analysis
+// cannot establish a positive fact.
+public machine facts_is_direct_indirect_return_record(
+    hdr: PlaceAliasingFacts,
     direct_indirect_return_records: @[OpPlacePair],
     op_id: u32,
     place_id: u32
@@ -4028,8 +3914,8 @@ public machine facts_is_direct_indirect_return_record_slices(
     }
 }
 
-public machine facts_is_same_block_unmutated_leaf_copy_slices(
-    hdr: PlaceAliasingFactsHeader,
+public machine facts_is_same_block_unmutated_leaf_copy(
+    hdr: PlaceAliasingFacts,
     same_block_unmutated_leaf_copies: @[OpPlacePair],
     op_id: u32,
     place_id: u32
@@ -4047,8 +3933,8 @@ public machine facts_is_same_block_unmutated_leaf_copy_slices(
     }
 }
 
-public machine facts_is_overwritten_before_read_slices(
-    hdr: PlaceAliasingFactsHeader,
+public machine facts_is_overwritten_before_read(
+    hdr: PlaceAliasingFacts,
     overwritten_before_read: @[OpPlacePair],
     op_id: u32,
     place_id: u32
@@ -4060,8 +3946,8 @@ public machine facts_is_overwritten_before_read_slices(
     }
 }
 
-public machine facts_is_immutable_result_slices(
-    hdr: PlaceAliasingFactsHeader,
+public machine facts_is_immutable_result(
+    hdr: PlaceAliasingFacts,
     mutated: @[u32],
     place_id: u32
 ) -> bool8 {
@@ -4071,8 +3957,8 @@ public machine facts_is_immutable_result_slices(
     }
 }
 
-public machine facts_is_fragment_eligible_slices(
-    hdr: PlaceAliasingFactsHeader,
+public machine facts_is_fragment_eligible(
+    hdr: PlaceAliasingFacts,
     mutated: @[u32],
     needs_memory_home: @[u32],
     place_id: u32
@@ -4090,8 +3976,8 @@ public machine facts_is_fragment_eligible_slices(
     }
 }
 
-public machine facts_is_immutable_source_slices(
-    hdr: PlaceAliasingFactsHeader,
+public machine facts_is_immutable_source(
+    hdr: PlaceAliasingFacts,
     mutated: @[u32],
     deferred_locals: @[DeferredLocalAlias],
     place_id: u32
@@ -4109,8 +3995,8 @@ public machine facts_is_immutable_source_slices(
     }
 }
 
-public machine facts_is_deferred_establish_slices(
-    hdr: PlaceAliasingFactsHeader,
+public machine facts_is_deferred_establish(
+    hdr: PlaceAliasingFacts,
     deferred_locals: @[DeferredLocalAlias],
     op_id: u32,
     place_id: u32
@@ -4124,8 +4010,8 @@ public machine facts_is_deferred_establish_slices(
     }
 }
 
-public machine facts_is_deferred_store_slices(
-    hdr: PlaceAliasingFactsHeader,
+public machine facts_is_deferred_store(
+    hdr: PlaceAliasingFacts,
     deferred_locals: @[DeferredLocalAlias],
     op_id: u32,
     dest_place: u32,
@@ -4138,66 +4024,4 @@ public machine facts_is_deferred_store_slices(
             lk.found && lk.entry.store_op == op_id && lk.entry.source_place == src_place
         }
     }
-}
-
-public machine facts_is_direct_indirect_return_record(
-    facts: @PlaceAliasingFacts,
-    op_id: u32,
-    place_id: u32
-) -> bool8 {
-    facts_is_direct_indirect_return_record_slices(place_aliasing_facts_header(facts), @facts.direct_indirect_return_records[..], op_id, place_id)
-}
-
-public machine facts_is_same_block_unmutated_leaf_copy(
-    facts: @PlaceAliasingFacts,
-    op_id: u32,
-    place_id: u32
-) -> bool8 {
-    facts_is_same_block_unmutated_leaf_copy_slices(place_aliasing_facts_header(facts), @facts.same_block_unmutated_leaf_copies[..], op_id, place_id)
-}
-
-public machine facts_is_overwritten_before_read(
-    facts: @PlaceAliasingFacts,
-    op_id: u32,
-    place_id: u32
-) -> bool8 {
-    facts_is_overwritten_before_read_slices(place_aliasing_facts_header(facts), @facts.overwritten_before_read[..], op_id, place_id)
-}
-
-public machine facts_is_immutable_result(
-    facts: @PlaceAliasingFacts,
-    place_id: u32
-) -> bool8 {
-    facts_is_immutable_result_slices(place_aliasing_facts_header(facts), @facts.mutated[..], place_id)
-}
-
-public machine facts_is_fragment_eligible(
-    facts: @PlaceAliasingFacts,
-    place_id: u32
-) -> bool8 {
-    facts_is_fragment_eligible_slices(place_aliasing_facts_header(facts), @facts.mutated[..], @facts.needs_memory_home[..], place_id)
-}
-
-public machine facts_is_immutable_source(
-    facts: @PlaceAliasingFacts,
-    place_id: u32
-) -> bool8 {
-    facts_is_immutable_source_slices(place_aliasing_facts_header(facts), @facts.mutated[..], @facts.deferred_locals[..], place_id)
-}
-
-public machine facts_is_deferred_establish(
-    facts: @PlaceAliasingFacts,
-    op_id: u32,
-    place_id: u32
-) -> bool8 {
-    facts_is_deferred_establish_slices(place_aliasing_facts_header(facts), @facts.deferred_locals[..], op_id, place_id)
-}
-
-public machine facts_is_deferred_store(
-    facts: @PlaceAliasingFacts,
-    op_id: u32,
-    dest_place: u32,
-    src_place: u32
-) -> bool8 {
-    facts_is_deferred_store_slices(place_aliasing_facts_header(facts), @facts.deferred_locals[..], op_id, dest_place, src_place)
 }
