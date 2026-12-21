@@ -8,5 +8,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../machine-forms" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../function-identity" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "physical-recipes" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../targets/calling-conventions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../targets/target" }));
     _ = builder.tests.group::<|test|::BoundFramedMachineTests::run, |test|::run_bound_framed_machine_test>();
 }

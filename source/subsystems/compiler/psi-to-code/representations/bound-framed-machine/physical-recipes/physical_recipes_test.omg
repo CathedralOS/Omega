@@ -1,3 +1,4 @@
+use {backend_calling_conventions}/vocabulary.omg as cc;
 // Psi + native tests for `physical_recipes`.
 
 use {backend_target}/target_profile.omg as tp;
@@ -39,33 +40,36 @@ public machine test_fixed_control_layouts_across_targets()
     satisfies PhysicalRecipesTests::run
     crashes? Trap {
     // SysV AMD64 (Linux x86-64): 64B context * 2 + 10 * 8B = 208B, fp=56, vec=0
-    let sysv: |fa|::FixedControlLayout = |fa|::fixed_control_layout_for_target(|tp|::ARCH_X86_64, |tp|::FAMILY_LINUX);
+    let sysv: |fa|::FixedControlLayout = |fa|::fixed_control_layout_for_target(|tp|::target_linux_x64());
     require_true(sysv.caller_context == 0u32 && sysv.worker_context == 64u32 && sysv.backing_length == 128u32);
     require_true(sysv.control_bytes == |fa|::CONTROL_BYTES && sysv.control_bytes == 208u32);
     require_true(sysv.fp_control_offset == 56u32 && sysv.vector_offset == 0u32);
 
     // Microsoft x64 (Windows x86-64): 240B context * 2 + 80B = 560B, fp=72, vec=80 (16B-aligned)
-    let win64: |fa|::FixedControlLayout = |fa|::fixed_control_layout_for_target(|tp|::ARCH_X86_64, |tp|::FAMILY_WINDOWS);
+    let win64: |fa|::FixedControlLayout = |fa|::fixed_control_layout_for_target(|tp|::target_windows_x64());
     require_true(win64.worker_context == 240u32 && win64.backing_length == 480u32 && win64.control_bytes == 560u32);
     require_true(win64.fp_control_offset == 72u32 && win64.vector_offset == 80u32 && (win64.vector_offset % 16u32) == 0u32);
 
     // AArch64 (macOS / Linux): 176B context * 2 + 80B = 432B, vec=104, fp=168
-    let a64: |fa|::FixedControlLayout = |fa|::fixed_control_layout_for_target(|tp|::ARCH_AARCH64, |tp|::FAMILY_MACOS);
+    let a64: |fa|::FixedControlLayout = |fa|::fixed_control_layout_for_target(|tp|::target_macos_arm64());
     require_true(a64.worker_context == 176u32 && a64.backing_length == 352u32 && a64.control_bytes == 432u32);
     require_true(a64.vector_offset == 104u32 && a64.fp_control_offset == 168u32);
 
     // Wasm: 0B context + 80B = 80B
-    let wasm: |fa|::FixedControlLayout = |fa|::fixed_control_layout_for_policy(|fa|::POLICY_WASM32_CORE);
+    let wasm: |fa|::FixedControlLayout = |fa|::fixed_control_layout_for_target(|tp|::target_wasm32_wasi());
     require_true(wasm.worker_context == 0u32 && wasm.control_bytes == 80u32 && wasm.fp_control_offset == 0u32);
 
-    // UEFI x64 uses Microsoft x64 layout (560B); Wasm64 uses POLICY_WASM64_CORE; unknown arch/family fails closed.
-    require_true(|fa|::native_policy_for_target(|tp|::ARCH_X86_64, |tp|::FAMILY_UEFI) == |fa|::POLICY_MICROSOFT_X64);
-    let uefi: |fa|::FixedControlLayout = |fa|::fixed_control_layout_for_target(|tp|::ARCH_X86_64, |tp|::FAMILY_UEFI);
+    let uefi: |fa|::FixedControlLayout = |fa|::fixed_control_layout_for_target(|tp|::target_uefi_x64());
     require_true(uefi.control_bytes == 560u32);
-    require_true(|fa|::native_policy_for_target(|tp|::ARCH_AARCH64, |tp|::FAMILY_WINDOWS) == |fa|::POLICY_AAPCS64);
-    require_true(|fa|::native_policy_for_target(|tp|::ARCH_WASM64, |tp|::FAMILY_WASM) == |fa|::POLICY_WASM64_CORE);
-    require_true(|fa|::native_policy_for_target(99u8, |tp|::FAMILY_LINUX) == |fa|::POLICY_INVALID);
-    require_true(|fa|::native_policy_for_target(|tp|::ARCH_X86_64, 99u8) == |fa|::POLICY_INVALID);
+    require_true(|fa|::fixed_control_layout_for_target(|tp|::target_windows_arm64()).control_bytes == 432u32);
+    require_true(!|fa|::supports_fixed_activation(|tp|::target_wasm64_wasi()));
+    require_true(!|fa|::supports_fixed_activation(|tp|::target_linux_riscv64()));
+    mutable invalid_target: |tp|::NativeTarget = |tp|::target_linux_x64();
+    invalid_target.architecture = 99;
+    require_true(!|fa|::supports_fixed_activation(invalid_target));
+    invalid_target = |tp|::target_linux_x64();
+    invalid_target.object_format = 99;
+    require_true(!|fa|::supports_fixed_activation(invalid_target));
 }
 
 public machine test_callable_entry_permutation_and_identity_transport()
@@ -92,7 +96,7 @@ public machine test_callable_entry_permutation_and_identity_transport()
     require_true(|be|::build_native_entry_parameters(3u64, 3u64, 2u64, 1u64, @perm_ok[0u64..3u64], @codecs[0u64..2u64], @mutable out[0u64..3u64]) == |be|::ENTRY_REQ_ERR_MISSING_CONVERSION);
 
     let cp: |be|::CallPlanSummary = |be|::CallPlanSummary {
-        policy: |fa|::POLICY_SYSV_AMD64,
+        policy: |cc|::POLICY_SYSTEM_V_AMD64,
         entry_control: 0u8,
         result_kind: 1u8,
         result_reg: 0u32,
@@ -265,7 +269,6 @@ public machine test_wired_physical_recipes_entrypoints()
     satisfies PhysicalRecipesTests::run
     crashes? Trap {
     require_true(|pre|::pr_call_stack_bias(|tp|::ARCH_X86_64) == 8u32 && |pre|::pr_call_stack_bias(|tp|::ARCH_AARCH64) == 0u32);
-    require_true(|pre|::pr_native_policy_for_target(|tp|::ARCH_X86_64, 0u8) <= 4u8);
     let ctx_z: |fi|::HostedProgramContextSummary = zero_value::<|fi|::HostedProgramContextSummary>();
     require_true(!|pre|::pr_hosted_context_has_receiver(ctx_z));
     let empty_ops: [|he|::HostedEntryOperation; 0] = [];

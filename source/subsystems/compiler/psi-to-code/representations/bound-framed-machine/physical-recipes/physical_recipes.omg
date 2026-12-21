@@ -9,7 +9,6 @@
 // - `physical_recipes_test.omg`: Psi + native verification suite.
 
 use bridges_and_entry.omg as be;
-use fixed_activation.omg as fa;
 use frame_and_imports.omg as fi;
 use hosted_entry.omg as he;
 
@@ -41,14 +40,6 @@ public machine pr_build_native_entry_parameters_with_scratch(
         seen_scratch,
         out_params
     )
-}
-
-// 2. fixed_activation.omg
-public machine pr_native_policy_for_target(
-    arch: u8,
-    family: u8
-) -> u8 {
-    |fa|::native_policy_for_target(arch, family)
 }
 
 // 3. frame_and_imports.omg

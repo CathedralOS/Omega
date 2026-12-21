@@ -355,7 +355,6 @@
 1 source/subsystems/compiler/psi-to-code/representations/bound-framed-machine/entries.omg
 1 source/subsystems/compiler/psi-to-code/representations/machine-code/core/boundary.omg
 1 source/subsystems/compiler/psi-to-code/representations/machine-code/core/encoding/import_code.omg
-1 source/subsystems/compiler/psi-to-code/representations/machine-code/encoded/encoded.omg
 1 source/subsystems/compiler/psi-to-code/representations/machine-code/encoding-admission/frame_address.omg
 2 source/subsystems/compiler/psi-to-code/representations/machine-code/placed/branches.omg
 1 source/subsystems/compiler/psi-to-code/representations/object-file/names.omg
