@@ -207,6 +207,44 @@ public machine test_copied_parameter_in_exact_arithmetic()
     );
 }
 
+public machine test_boolean_parameter_guarantees_need_every_normal_return()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "machine demand(ok: bool8) crashes? Trap ensures ok { match ok { true -> {}, _ -> { crash Trap; } } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine demand(ok: bool8) crashes? Trap ensures !ok { transition ok { false -> {}, _ -> { crash Trap; } } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect("machine demand(ok: bool8) ensures ok {}", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+    expect(
+        "machine demand(ok: bool8) crashes? Trap ensures !ok { transition ok { true -> {}, _ -> { crash Trap; } } }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION,
+        @mutable workspace
+    );
+    expect(
+        "machine demand(ok: bool8, other: bool8) crashes? Trap ensures ok { match other { true -> {}, _ -> { crash Trap; } } }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION,
+        @mutable workspace
+    );
+    expect("machine demand(ok: bool8) ensures ok { transition ok { true -> {}, _ -> {} } }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+    expect(
+        "machine demand(ok: bool8) crashes? Trap ensures ok ensures !ok { transition ok { true -> {}, _ -> { crash Trap; } } }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION,
+        @mutable workspace
+    );
+    expect(
+        "machine demand(ok: bool24) crashes? Trap ensures ok { match ok { true -> {}, _ -> { crash Trap; } } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+}
+
 public machine test_sized_boolean_requirements()
     satisfies ParameterBoundsTests::run
     crashes? Trap {

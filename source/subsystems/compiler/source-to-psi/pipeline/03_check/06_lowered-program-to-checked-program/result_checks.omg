@@ -96,7 +96,7 @@ machine proves_deref_ensures(
 ) -> bool8 {
     let owner: u64 = machine_id as u64;
     transition {
-        owner > 0 && owner <= program.machines.length && !restores_domains(program, states, program.machines[owner - 1], program.machines[owner - 1].param_count) ->
+        owner > 0 && owner <= program.machines.length && !proves_parameter_exits(program, states, program.machines[owner - 1], program.machines[owner - 1].param_count) ->
             false,
         owner == 0u64 || owner > program.deref_ensures.length || owner > program.machines.length -> false,
         _ -> {
@@ -121,7 +121,7 @@ machine proves_deref_ensures(
     }
 }
 
-machine restores_domains(
+machine proves_parameter_exits(
     program: @|lpir|::LoweredProgram,
     states: @|check_workspace|::LocalStateTable,
     row: |lpir|::LoweredMachine,
@@ -137,9 +137,19 @@ machine restores_domains(
                 |lpir|::EntryRange::Unrestricted -> true,
                 |lpir|::EntryRange::Bounded { minimum, maximum } -> |integer_bounds|::within(states.ranges[slot], minimum, maximum)
             };
-            transition restored {
+            let established: bool8 = match program.locals[slot].truth_on_return {
+                |lpir|::TruthOnReturn::Unspecified -> true,
+                |lpir|::TruthOnReturn::Equal { value } -> {
+                    let expected: i128 = match value {
+                        true -> 1i128,
+                        false -> 0i128
+                    };
+                    |integer_bounds|::within(states.ranges[slot], expected, expected)
+                }
+            };
+            transition restored && established {
                 false -> false,
-                true -> restores_domains(program, states, row, remaining - 1)
+                true -> proves_parameter_exits(program, states, row, remaining - 1)
             }
         }
     }

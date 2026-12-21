@@ -2089,18 +2089,22 @@ machine narrow_bool_subject(
                 true -> 1i128,
                 false -> 0i128
             };
-            let narrowed: bool8 = narrow(
-                resolved,
-                typed,
-                machine_row,
-                machine_index,
-                postcondition,
-                unwrapped,
-                false,
-                is_deref,
-                ParameterBound::Comparison { lower: true, upper: true, strict: false, endpoint: endpoint },
-                program
-            );
+            let narrowed: bool8 = match postcondition && resolved.result_owner[unwrapped] == 0 {
+                true -> retain_parameter_truth(program, machine_row, resolved.expr_syms[unwrapped], typed, expected),
+                false ->
+                    narrow(
+                        resolved,
+                        typed,
+                        machine_row,
+                        machine_index,
+                        postcondition,
+                        unwrapped,
+                        false,
+                        is_deref,
+                        ParameterBound::Comparison { lower: true, upper: true, strict: false, endpoint: endpoint },
+                        program
+                    )
+            };
             match narrowed && postcondition && machine_index < program.guarantees.length {
                 true -> {
                     program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;
@@ -2109,6 +2113,29 @@ machine narrow_bool_subject(
             };
             narrowed
         }
+    }
+}
+
+machine retain_parameter_truth(
+    program: @mutable |ir|::LoweredProgram,
+    machine_row: |ir|::LoweredMachine,
+    symbol: u32,
+    typed: @|tside|::TypedSyntaxSideTable,
+    expected: bool8
+) -> bool8 {
+    let local: u64 = |ir|::find_local_by_sym(program, machine_row.param_start, machine_row.param_count, symbol) as u64;
+    transition {
+        symbol == 0 || local == 0 || local > program.locals.length || local > program.local_count as u64 -> false,
+        !program.locals[local - 1].is_param || program.locals[local - 1].is_mutable || !|tside|::is_boolean_type(@typed.pool, program.locals[local - 1].type_id) ->
+            false,
+        _ ->
+            match program.locals[local - 1].truth_on_return {
+                |ir|::TruthOnReturn::Equal { value } -> value == expected,
+                |ir|::TruthOnReturn::Unspecified -> {
+                    program.locals[local - 1].truth_on_return = |ir|::TruthOnReturn::Equal { value: expected };
+                    true
+                }
+            }
     }
 }
 

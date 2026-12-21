@@ -240,7 +240,15 @@ public data EntryGuard [copy] {
 
 public const MAX_ENTRY_GUARDS: u64 = 16384u64;
 
+// A Boolean value parameter can be constrained on normal returns.
+// This is a proof obligation, never an assumption at machine entry.
+public data TruthOnReturn [copy] {
+    case Unspecified;
+    case Equal(value: bool8);
+}
+
 public data LoweredLocal [copy] {
+    truth_on_return: TruthOnReturn;
     // Only the declared mutable domain is owed back, independently of requires.
     restoration: EntryRange;
     numeric_policy: u8;
@@ -2854,6 +2862,7 @@ public machine append_local(
         },
         true -> {
             program.locals[slot] = LoweredLocal {
+                truth_on_return: TruthOnReturn::Unspecified,
                 restoration: EntryRange::Unrestricted,
                 numeric_policy: 0,
                 defaulted: false,
