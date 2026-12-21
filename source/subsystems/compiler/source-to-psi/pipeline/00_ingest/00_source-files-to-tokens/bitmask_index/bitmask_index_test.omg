@@ -19,6 +19,51 @@ machine assert_true(
     };
 }
 
+public machine test_bitmask_cursor_stops_at_source_end()
+    satisfies Stage00BitmaskIndexTests::run
+    crashes? Trap {
+    let starts: [u64; 1] = [1u64];
+    let start: |bmi|::BitmaskCursorState = |bmi|::init_bitmask_cursor(@starts[..]);
+    assert_true(!|bmi|::next_token_span(@starts[..], 0u64, start).has_token);
+
+    let padding: [u64; 1] = [1u64 <<% 63u64];
+    let past_end: |bmi|::BitmaskCursorState = |bmi|::init_bitmask_cursor(@padding[..]);
+    assert_true(!|bmi|::next_token_span(@padding[..], 3u64, past_end).has_token);
+
+    check_last_span(3u64);
+    check_last_span(4u64);
+    check_last_span(63u64);
+
+    machine check_last_span(
+        padding_bit: u64
+    )
+        requires padding_bit < 64u64
+        crashes? Trap {
+        let masks: [u64; 1] = [1u64 | (1u64 <<% padding_bit)];
+        let cursor: |bmi|::BitmaskCursorState = |bmi|::init_bitmask_cursor(@masks[..]);
+        let last: |bmi|::TokenSpanStep = |bmi|::next_token_span(@masks[..], 3u64, cursor);
+        assert_true(last.has_token && last.start_offset == 0u64 && last.end_offset == 3u64);
+        let end: |bmi|::TokenSpanStep = |bmi|::next_token_span(@masks[..], 3u64, last.cursor);
+        assert_true(!end.has_token);
+        assert_true(!|bmi|::next_token_span(@masks[..], 3u64, end.cursor).has_token);
+    }
+}
+
+public machine test_bitmask_cursor_keeps_both_sides_of_a_chunk_boundary()
+    satisfies Stage00BitmaskIndexTests::run
+    crashes? Trap {
+    // 63 spaces, then () and a padding bit at byte 65.
+    let masks: [u64; 2] = [1u64 | (1u64 <<% 63u64), 3u64];
+    let cursor: |bmi|::BitmaskCursorState = |bmi|::init_bitmask_cursor(@masks[..]);
+    let whitespace: |bmi|::TokenSpanStep = |bmi|::next_token_span(@masks[..], 65u64, cursor);
+    let opening: |bmi|::TokenSpanStep = |bmi|::next_token_span(@masks[..], 65u64, whitespace.cursor);
+    let closing: |bmi|::TokenSpanStep = |bmi|::next_token_span(@masks[..], 65u64, opening.cursor);
+    assert_true(whitespace.has_token && whitespace.start_offset == 0u64 && whitespace.end_offset == 63u64);
+    assert_true(opening.has_token && opening.start_offset == 63u64 && opening.end_offset == 64u64);
+    assert_true(closing.has_token && closing.start_offset == 64u64 && closing.end_offset == 65u64);
+    assert_true(!|bmi|::next_token_span(@masks[..], 65u64, closing.cursor).has_token);
+}
+
 public machine test_bitmask_cursor_and_chunk_range_clearing()
     satisfies Stage00BitmaskIndexTests::run
     crashes? Trap {

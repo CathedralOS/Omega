@@ -2,6 +2,8 @@
 // masking, and byte-balanced static worker partitioning mirroring
 // `00_source-files-to-tokens/src/bitmask_index.rs`.
 
+use {omega}/language/core/numeric/integer.omg;
+
 public data BitmaskCursorState [copy] {
     next_chunk_index: u64;
     current_mask: u64;
@@ -44,36 +46,7 @@ public machine trailing_zeros_u64(
 ) -> u64
     requires value != 0u64
     ensures result < 64u64 {
-    let step32_shift: u64 = match (value & 4294967295u64) == 0u64 {
-        true -> 32u64,
-        false -> 0u64
-    };
-    let v32: u64 = value >> step32_shift;
-    let step16_shift: u64 = match (v32 & 65535u64) == 0u64 {
-        true -> 16u64,
-        false -> 0u64
-    };
-    let v16: u64 = v32 >> step16_shift;
-    let step8_shift: u64 = match (v16 & 255u64) == 0u64 {
-        true -> 8u64,
-        false -> 0u64
-    };
-    let v8: u64 = v16 >> step8_shift;
-    let step4_shift: u64 = match (v8 & 15u64) == 0u64 {
-        true -> 4u64,
-        false -> 0u64
-    };
-    let v4: u64 = v8 >> step4_shift;
-    let step2_shift: u64 = match (v4 & 3u64) == 0u64 {
-        true -> 2u64,
-        false -> 0u64
-    };
-    let v2: u64 = v4 >> step2_shift;
-    let step1_shift: u64 = match (v2 & 1u64) == 0u64 {
-        true -> 1u64,
-        false -> 0u64
-    };
-    step32_shift + step16_shift + step8_shift + step4_shift + step2_shift + step1_shift
+    |integer|::trailing_zeros_u64(value) % 64u64
 }
 
 // Mirrors `bit_range(lo, hi)`: bitmask with bits `[low_bit_offset..end_bit_offset)` set.
@@ -127,128 +100,80 @@ public machine clear_range_in_chunk(
     ClearRangeResult { starts_mask: next_starts, pending_end: next_pending_end }
 }
 
-machine scan_next_nonempty_chunk_loop(
-    masks: @[u64],
-    chunk_index: u64
-) -> OffsetPopResult
-    requires chunk_index <= masks.length, masks.length <= 288230376151711743u64
-    ensures result.next_chunk_index <= masks.length
-    terminates by masks.length - chunk_index {
-    transition chunk_index < masks.length {
-        false -> OffsetPopResult {
-                found: false,
-                byte_offset: 0u64,
-                next_chunk_index: chunk_index,
-                current_mask: 0u64
-            },
-        true -> {
-            let chunk_mask: u64 = masks[chunk_index];
-            match chunk_mask == 0u64 {
-                true -> scan_next_nonempty_chunk_loop(masks, chunk_index + 1u64),
-                false -> {
-                    let bit_offset: u64 = trailing_zeros_u64(chunk_mask);
-                    let remaining_mask: u64 = chunk_mask & (chunk_mask - 1u64);
-                    OffsetPopResult {
-                        found: true,
-                        byte_offset: chunk_index * 64u64 + bit_offset,
-                        next_chunk_index: chunk_index + 1u64,
-                        current_mask: remaining_mask
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `BitmaskTokenCursor::pop_next_token_byte_offset`.
+// Consume a start from the current chunk, advancing past empty chunks as
+// needed. Only next_token_span knows where the source ends in the last chunk.
 public machine pop_next_token_byte_offset(
     masks: @[u64],
     next_chunk_index: u64,
     current_mask: u64
 ) -> OffsetPopResult
     requires next_chunk_index <= masks.length, masks.length <= 288230376151711743u64
-    ensures result.next_chunk_index <= masks.length {
-    match current_mask != 0u64 && next_chunk_index > 0u64 {
-        true -> {
-            let bit_offset: u64 = trailing_zeros_u64(current_mask);
-            let remaining_mask: u64 = current_mask & (current_mask - 1u64);
+    ensures result.next_chunk_index <= masks.length
+    terminates by masks.length - next_chunk_index {
+    transition {
+        current_mask != 0u64 && next_chunk_index > 0u64 -> {
+            let chunk_start: u64 = (next_chunk_index - 1u64) * 64u64;
             OffsetPopResult {
                 found: true,
-                byte_offset: (next_chunk_index - 1u64) * 64u64 + bit_offset,
+                byte_offset: chunk_start + trailing_zeros_u64(current_mask),
                 next_chunk_index: next_chunk_index,
-                current_mask: remaining_mask
+                current_mask: current_mask & (current_mask - 1u64)
             }
         },
-        false -> scan_next_nonempty_chunk_loop(masks, next_chunk_index)
+        next_chunk_index < masks.length -> pop_next_token_byte_offset(masks, next_chunk_index + 1u64, masks[next_chunk_index]),
+        _ -> OffsetPopResult { next_chunk_index: next_chunk_index, .. }
     }
 }
 
-// Mirrors `BitmaskTokenCursor::new`.
+machine cursor_at(
+    start: OffsetPopResult
+) -> BitmaskCursorState
+    ensures result.next_chunk_index == start.next_chunk_index {
+    BitmaskCursorState {
+        next_chunk_index: start.next_chunk_index,
+        current_mask: start.current_mask,
+        next_token_byte_offset: start.byte_offset,
+        has_next_token: start.found
+    }
+}
+
 public machine init_bitmask_cursor(
     masks: @[u64]
 ) -> BitmaskCursorState
     requires masks.length <= 288230376151711743u64
     ensures result.next_chunk_index <= masks.length {
-    let first_pop: OffsetPopResult = pop_next_token_byte_offset(masks, 0u64, 0u64);
-    match first_pop.found {
-        false -> BitmaskCursorState {
-                next_chunk_index: first_pop.next_chunk_index,
-                current_mask: 0u64,
-                next_token_byte_offset: 0u64,
-                has_next_token: false
-            },
-        true ->
-            BitmaskCursorState {
-                next_chunk_index: first_pop.next_chunk_index,
-                current_mask: first_pop.current_mask,
-                next_token_byte_offset: first_pop.byte_offset,
-                has_next_token: true
-            }
-    }
+    cursor_at(pop_next_token_byte_offset(masks, 0u64, 0u64))
 }
 
-// Mirrors `BitmaskTokenCursor::next_token` span emission.
+// Each span ends at the next start or at the source end. Ignore padding
+// bits in the final chunk and return an exhausted cursor at that boundary.
 public machine next_token_span(
     masks: @[u64],
     source_length: u64,
     cursor: BitmaskCursorState
 ) -> TokenSpanStep
     requires cursor.next_chunk_index <= masks.length, masks.length <= 288230376151711743u64
-    ensures result.cursor.next_chunk_index <= masks.length {
-    match cursor.has_next_token {
-        false -> TokenSpanStep {
-                has_token: false,
-                start_offset: 0u64,
-                end_offset: 0u64,
-                cursor: cursor
-            },
+    ensures result.cursor.next_chunk_index <= masks.length
+    ensures !result.has_token || (result.start_offset < result.end_offset && result.end_offset <= source_length) {
+    let start: u64 = cursor.next_token_byte_offset;
+    transition cursor.has_next_token && start < source_length {
+        false -> TokenSpanStep { .. },
         true -> {
-            let token_start: u64 = cursor.next_token_byte_offset;
-            let next_pop: OffsetPopResult = pop_next_token_byte_offset(masks, cursor.next_chunk_index, cursor.current_mask);
-            match next_pop.found {
-                true ->
+            let next: OffsetPopResult = pop_next_token_byte_offset(masks, cursor.next_chunk_index, cursor.current_mask);
+            transition {
+                next.found && start < next.byte_offset && next.byte_offset < source_length ->
                     TokenSpanStep {
                         has_token: true,
-                        start_offset: token_start,
-                        end_offset: next_pop.byte_offset,
-                        cursor: BitmaskCursorState {
-                            next_chunk_index: next_pop.next_chunk_index,
-                            current_mask: next_pop.current_mask,
-                            next_token_byte_offset: next_pop.byte_offset,
-                            has_next_token: true
-                        }
+                        start_offset: start,
+                        end_offset: next.byte_offset,
+                        cursor: cursor_at(next)
                     },
-                false ->
-                    TokenSpanStep {
+                next.found && next.byte_offset <= start -> TokenSpanStep { .. },
+                _ -> TokenSpanStep {
                         has_token: true,
-                        start_offset: token_start,
+                        start_offset: start,
                         end_offset: source_length,
-                        cursor: BitmaskCursorState {
-                            next_chunk_index: next_pop.next_chunk_index,
-                            current_mask: 0u64,
-                            next_token_byte_offset: 0u64,
-                            has_next_token: false
-                        }
+                        ..
                     }
             }
         }
