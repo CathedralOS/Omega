@@ -16,9 +16,7 @@ public trait FutexIo {
         val3: u32
     ) -> i64
         reaches |core_wait|::WaitWake
-        blocks?
-        crashes? Trap
-        crashes? Abort;
+        blocks?;
 
     machine futex_wake(
         uaddr: @u64,
@@ -28,9 +26,7 @@ public trait FutexIo {
         uaddr2: u64,
         val3: u32
     ) -> i64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort;
+        reaches |core_wait|::WaitWake;
 }
 
 public machine futex_low32(
@@ -72,9 +68,7 @@ public machine wait<const Io: FutexIo>(
     expected: u64
 ) -> |core_wait|::WaitOutcome
     reaches |core_wait|::WaitWake
-    blocks?
-    crashes? Trap
-    crashes? Abort {
+    blocks? {
     let observed: u64 = $word;
     transition observed != expected {
         true -> |core_wait|::WaitOutcome::Mismatched,
@@ -87,9 +81,7 @@ machine wait_park<const Io: FutexIo>(
     expected: u64
 ) -> |core_wait|::WaitOutcome
     reaches |core_wait|::WaitWake
-    blocks?
-    crashes? Trap
-    crashes? Abort {
+    blocks? {
     let raw: i64 = blocks? Io::futex_wait(word, 128i32, futex_low32(expected), 0u64, 0u64, 0u32);
     futex_wait_outcome(raw)
 }
@@ -97,9 +89,7 @@ machine wait_park<const Io: FutexIo>(
 public machine wake_one<const Io: FutexIo>(
     word: @u64
 ) -> u64
-    reaches |core_wait|::WaitWake
-    crashes? Trap
-    crashes? Abort {
+    reaches |core_wait|::WaitWake {
     let raw: i64 = Io::futex_wake(word, 129i32, 1i32, 0u64, 0u64, 0u32);
     wake_result(raw)
 }
@@ -108,9 +98,7 @@ public machine wake_many<const Io: FutexIo>(
     word: @u64,
     limit: u64
 ) -> u64
-    reaches |core_wait|::WaitWake
-    crashes? Trap
-    crashes? Abort {
+    reaches |core_wait|::WaitWake {
     transition limit == 0u64 {
         true -> 0u64,
         false -> wake_nonzero::<Io>(word, limit)
@@ -121,9 +109,7 @@ machine wake_nonzero<const Io: FutexIo>(
     word: @u64,
     limit: u64
 ) -> u64
-    reaches |core_wait|::WaitWake
-    crashes? Trap
-    crashes? Abort {
+    reaches |core_wait|::WaitWake {
     let count: i32 = clamp_wake_count(limit);
     let raw: i64 = Io::futex_wake(word, 129i32, count, 0u64, 0u64, 0u32);
     wake_result(raw)

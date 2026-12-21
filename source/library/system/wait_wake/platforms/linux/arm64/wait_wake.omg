@@ -15,9 +15,7 @@ boundary trait LinuxArm64FutexIo: |abi|::Calling<|byte_views|::LinuxArm64ByteVie
         val3: u32
     ) -> i64
         reaches |core_wait|::WaitWake
-        blocks?
-        crashes? Trap
-        crashes? Abort;
+        blocks?;
 
     machine futex_wake(
         uaddr: @u64,
@@ -27,9 +25,7 @@ boundary trait LinuxArm64FutexIo: |abi|::Calling<|byte_views|::LinuxArm64ByteVie
         uaddr2: u64,
         val3: u32
     ) -> i64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort;
+        reaches |core_wait|::WaitWake;
 
     machine atomic_futex_wait(
         uaddr: @AtomicU64,
@@ -40,9 +36,7 @@ boundary trait LinuxArm64FutexIo: |abi|::Calling<|byte_views|::LinuxArm64ByteVie
         val3: u32
     ) -> i64
         reaches |core_wait|::WaitWake
-        blocks?
-        crashes? Trap
-        crashes? Abort;
+        blocks?;
 
     machine atomic_futex_wake(
         uaddr: @AtomicU64,
@@ -52,9 +46,7 @@ boundary trait LinuxArm64FutexIo: |abi|::Calling<|byte_views|::LinuxArm64ByteVie
         uaddr2: u64,
         val3: u32
     ) -> i64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort;
+        reaches |core_wait|::WaitWake;
 }
 
 LinuxArm64FutexSyscalls satisfies |linux_wait|::FutexIo {
@@ -67,9 +59,7 @@ LinuxArm64FutexSyscalls satisfies |linux_wait|::FutexIo {
         val3: u32
     ) -> i64
         reaches |core_wait|::WaitWake
-        blocks?
-        crashes? Trap
-        crashes? Abort {
+        blocks? {
         blocks? LinuxArm64FutexIo::futex_wait(uaddr, op, val, timeout, uaddr2, val3)
     }
 
@@ -81,9 +71,7 @@ LinuxArm64FutexSyscalls satisfies |linux_wait|::FutexIo {
         uaddr2: u64,
         val3: u32
     ) -> i64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         LinuxArm64FutexIo::futex_wake(uaddr, op, count, timeout, uaddr2, val3)
     }
 }
@@ -94,18 +82,14 @@ public LinuxArm64WaitWake satisfies |core_wait|::WaitWake {
         expected: u64
     ) -> |core_wait|::WaitOutcome
         reaches |core_wait|::WaitWake
-        blocks?
-        crashes? Trap
-        crashes? Abort {
+        blocks? {
         blocks? |linux_wait|::wait::<LinuxArm64FutexSyscalls>(word, expected)
     }
 
     machine wake_one(
         word: @u64
     ) -> u64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         |linux_wait|::wake_one::<LinuxArm64FutexSyscalls>(word)
     }
 
@@ -113,9 +97,7 @@ public LinuxArm64WaitWake satisfies |core_wait|::WaitWake {
         word: @u64,
         limit: u64
     ) -> u64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         |linux_wait|::wake_many::<LinuxArm64FutexSyscalls>(word, limit)
     }
 }
@@ -126,9 +108,7 @@ public LinuxArm64AtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
         expected: u64
     ) -> |core_wait|::WaitOutcome
         reaches |core_wait|::WaitWake
-        blocks?
-        crashes? Trap
-        crashes? Abort {
+        blocks? {
         let observed: u64 = word.load(Receive);
         transition observed != expected {
             true -> |core_wait|::WaitOutcome::Mismatched,
@@ -140,9 +120,7 @@ public LinuxArm64AtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
             expected: u64
         ) -> |core_wait|::WaitOutcome
             reaches |core_wait|::WaitWake
-            blocks?
-            crashes? Trap
-            crashes? Abort {
+            blocks? {
             let raw: i64 = blocks? LinuxArm64FutexIo::atomic_futex_wait(word, 128i32, |linux_wait|::futex_low32(expected), 0u64, 0u64, 0u32);
             |linux_wait|::futex_wait_outcome(raw)
         }
@@ -151,9 +129,7 @@ public LinuxArm64AtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
     machine wake_one(
         word: @AtomicU64
     ) -> u64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         |linux_wait|::wake_result(LinuxArm64FutexIo::atomic_futex_wake(word, 129i32, 1i32, 0u64, 0u64, 0u32))
     }
 
@@ -161,9 +137,7 @@ public LinuxArm64AtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
         word: @AtomicU64,
         limit: u64
     ) -> u64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         transition limit == 0u64 {
             true -> 0u64,
             false -> wake_nonzero(word, limit)
@@ -173,9 +147,7 @@ public LinuxArm64AtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
             word: @AtomicU64,
             limit: u64
         ) -> u64
-            reaches |core_wait|::WaitWake
-            crashes? Trap
-            crashes? Abort {
+            reaches |core_wait|::WaitWake {
             let count: i32 = |linux_wait|::clamp_wake_count(limit);
             |linux_wait|::wake_result(LinuxArm64FutexIo::atomic_futex_wake(word, 129i32, count, 0u64, 0u64, 0u32))
         }

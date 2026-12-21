@@ -99,9 +99,7 @@ public DeterministicTestAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
         expected: u64
     ) -> |core_wait|::WaitOutcome
         reaches |core_wait|::WaitWake
-        blocks?
-        crashes? Trap
-        crashes? Abort {
+        blocks? {
         let observed: u64 = word.load(Receive);
         match observed == expected {
             true -> |core_wait|::WaitOutcome::Woken,
@@ -112,9 +110,7 @@ public DeterministicTestAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
     machine wake_one(
         word: @AtomicU64
     ) -> u64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         let _unused_word: @AtomicU64 = word;
         0u64
     }
@@ -123,9 +119,7 @@ public DeterministicTestAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
         word: @AtomicU64,
         limit: u64
     ) -> u64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         let _unused_word: @AtomicU64 = word;
         let _unused_limit: u64 = limit;
         0u64

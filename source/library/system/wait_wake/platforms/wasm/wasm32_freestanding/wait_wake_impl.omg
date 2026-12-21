@@ -9,9 +9,7 @@ public Wasm32FreestandingWaitWake satisfies |core_wait|::WaitWake {
         expected: u64
     ) -> |core_wait|::WaitOutcome
         reaches |core_wait|::WaitWake
-        blocks?
-        crashes? Trap
-        crashes? Abort {
+        blocks? {
         let rc: i32 = blocks? |wasm_prim|::WasmThreads::wait64(word, expected, -1i64);
         transition rc == 1i32 {
             true -> |core_wait|::WaitOutcome::Mismatched,
@@ -22,9 +20,7 @@ public Wasm32FreestandingWaitWake satisfies |core_wait|::WaitWake {
     machine wake_one(
         word: @u64
     ) -> u64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         let woken: i32 = |wasm_prim|::WasmThreads::notify(word, 1u32);
         transition woken > 0i32 {
             true -> (woken as u64),
@@ -36,9 +32,7 @@ public Wasm32FreestandingWaitWake satisfies |core_wait|::WaitWake {
         word: @u64,
         limit: u64
     ) -> u64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         let count: u32 = match limit > 4294967295u64 {
             true -> 4294967295u32,
             false -> (limit as u32)
@@ -57,9 +51,7 @@ public Wasm32FreestandingAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
         expected: u64
     ) -> |core_wait|::WaitOutcome
         reaches |core_wait|::WaitWake
-        blocks?
-        crashes? Trap
-        crashes? Abort {
+        blocks? {
         let rc: i32 = blocks? |wasm_prim|::WasmThreads::atomic_wait64(word, expected, -1i64);
         transition rc == 1i32 {
             true -> |core_wait|::WaitOutcome::Mismatched,
@@ -70,9 +62,7 @@ public Wasm32FreestandingAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
     machine wake_one(
         word: @AtomicU64
     ) -> u64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         let woken: i32 = |wasm_prim|::WasmThreads::atomic_notify(word, 1u32);
         transition woken > 0i32 {
             true -> (woken as u64),
@@ -84,9 +74,7 @@ public Wasm32FreestandingAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
         word: @AtomicU64,
         limit: u64
     ) -> u64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         let count: u32 = match limit > 4294967295u64 {
             true -> 4294967295u32,
             false -> (limit as u32)

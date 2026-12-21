@@ -162,18 +162,14 @@ public UncontendedWaitWake satisfies |synchronization|::AtomicParking {
         expected: u64
     ) -> |wait_wake|::WaitOutcome
         reaches |wait_wake|::WaitWake
-        blocks?
-        crashes? Trap
-        crashes? Abort {
-        crash Trap;
+        blocks? {
+        |wait_wake|::WaitOutcome::Woken
     }
 
     machine wake_one(
         word: @AtomicU64
     ) -> u64
-        reaches |wait_wake|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |wait_wake|::WaitWake {
         0u64
     }
 }
@@ -181,9 +177,7 @@ public UncontendedWaitWake satisfies |synchronization|::AtomicParking {
 data LockOp = machine(lock: @|synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>)
     reaches |wait_wake|::WaitWake
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort;
+    terminates?;
 
 machine take_and_drop<'s>(
     lock: @'s |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64>
@@ -191,8 +185,6 @@ machine take_and_drop<'s>(
     reaches |wait_wake|::WaitWake
     blocks?
     terminates?
-    crashes? Trap
-    crashes? Abort
 {
     let guard: |synchronization|::Guard<'s, u64> in |synchronization|::Guard::Held<u64> =
         blocks? |synchronization|::acquire::<u64>(lock);
@@ -206,8 +198,6 @@ machine nested<'s>(
     reaches |wait_wake|::WaitWake
     blocks?
     terminates?
-    crashes? Trap
-    crashes? Abort
 {
     let outer: |synchronization|::Guard<'s, u64> in |synchronization|::Guard::Held<u64> =
         blocks? |synchronization|::acquire::<u64>(first);
@@ -223,8 +213,6 @@ machine sequential<'s>(
     reaches |wait_wake|::WaitWake
     blocks?
     terminates?
-    crashes? Trap
-    crashes? Abort
 {
     let g1: |synchronization|::Guard<'s, u64> in |synchronization|::Guard::Held<u64> =
         blocks? |synchronization|::acquire::<u64>(lock);
@@ -238,8 +226,6 @@ public machine main()
     reaches |wait_wake|::WaitWake
     blocks?
     terminates?
-    crashes? Trap
-    crashes? Abort
 {
     let a: |synchronization|::Lock<u64> in |synchronization|::Lock::Initialized<u64> =
         |synchronization|::new_lock::<u64>(0u64);

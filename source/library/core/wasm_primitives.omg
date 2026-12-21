@@ -20,6 +20,7 @@ public WasmMemoryNativeProvider satisfies WasmMemory {
         crashes? Abort;
 }
 
+// Select only with shared memory and a host context that permits waiting.
 public boundary trait WasmThreads {
     machine wait32(
         word: @u32,
@@ -27,9 +28,7 @@ public boundary trait WasmThreads {
         timeout_ns: i64
     ) -> i32
         reaches |core_wait|::WaitWake
-        blocks?
-        crashes? Trap
-        crashes? Abort;
+        blocks?;
 
     machine wait64(
         word: @u64,
@@ -37,17 +36,13 @@ public boundary trait WasmThreads {
         timeout_ns: i64
     ) -> i32
         reaches |core_wait|::WaitWake
-        blocks?
-        crashes? Trap
-        crashes? Abort;
+        blocks?;
 
     machine notify(
         word: @u64,
         count: u32
     ) -> i32
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort;
+        reaches |core_wait|::WaitWake;
 
     machine atomic_wait64(
         word: @AtomicU64,
@@ -55,17 +50,13 @@ public boundary trait WasmThreads {
         timeout_ns: i64
     ) -> i32
         reaches |core_wait|::WaitWake
-        blocks?
-        crashes? Trap
-        crashes? Abort;
+        blocks?;
 
     machine atomic_notify(
         word: @AtomicU64,
         count: u32
     ) -> i32
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort;
+        reaches |core_wait|::WaitWake;
 }
 
 public WasmThreadsNativeProvider satisfies WasmThreads {
@@ -75,9 +66,7 @@ public WasmThreadsNativeProvider satisfies WasmThreads {
         timeout_ns: i64
     ) -> i32 satisfies WasmThreads::wait32
         reaches |core_wait|::WaitWake
-        blocks?
-        crashes? Trap
-        crashes? Abort;
+        blocks?;
 
     boundary machine wait64(
         word: @u64,
@@ -85,17 +74,13 @@ public WasmThreadsNativeProvider satisfies WasmThreads {
         timeout_ns: i64
     ) -> i32 satisfies WasmThreads::wait64
         reaches |core_wait|::WaitWake
-        blocks?
-        crashes? Trap
-        crashes? Abort;
+        blocks?;
 
     boundary machine notify(
         word: @u64,
         count: u32
     ) -> i32 satisfies WasmThreads::notify
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort;
+        reaches |core_wait|::WaitWake;
 
     boundary machine atomic_wait64(
         word: @AtomicU64,
@@ -103,15 +88,11 @@ public WasmThreadsNativeProvider satisfies WasmThreads {
         timeout_ns: i64
     ) -> i32 satisfies WasmThreads::atomic_wait64
         reaches |core_wait|::WaitWake
-        blocks?
-        crashes? Trap
-        crashes? Abort;
+        blocks?;
 
     boundary machine atomic_notify(
         word: @AtomicU64,
         count: u32
     ) -> i32 satisfies WasmThreads::atomic_notify
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort;
+        reaches |core_wait|::WaitWake;
 }
