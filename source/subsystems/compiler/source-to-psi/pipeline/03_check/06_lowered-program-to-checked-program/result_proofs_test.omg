@@ -242,3 +242,39 @@ public machine test_forwarded_result_uses_the_declared_argument()
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION && verdict.refusal.machine_index == 2);
 }
+
+public machine test_boolean_comparison_result_accepts_bool8_and_rejects_u64()
+    satisfies ResultProofTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    |fixture_types|::seed(@mutable program.types);
+    let bool8_ty: u32 = |fixture_types|::intern_boolean(@mutable program.types.pool, 8u64);
+    require_ok(bool8_ty != 0u32 && |types|::is_boolean_type(@program.types.pool, bool8_ty));
+    |ir|::init_lowered_program(@mutable program);
+    let left: u32 = |ir|::append_local(@mutable program, 1, |types|::TYPE_U64, true, false);
+    let right: u32 = |ir|::append_local(@mutable program, 2, |types|::TYPE_U64, true, false);
+    let entry: u32 = |ir|::append_block(@mutable program);
+    let first: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, left, 0, 0);
+    let second: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_LOAD_LOCAL, |types|::TYPE_U64, right, 0, 0);
+    let equal: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_EQ, bool8_ty, first, second, 0);
+    |ir|::set_block_terminator(@mutable program, entry, |ir|::TERM_RETURN, equal, 0, 0, 0);
+    program.machines[0] = |ir|::LoweredMachine {
+        sym_id: 3,
+        spec_id: 1,
+        param_count: 2,
+        local_count: 2,
+        return_type: bool8_ty,
+        entry_block: entry,
+        block_count: 1,
+        ..
+    };
+    program.machine_count = 1;
+    program.result_binary[0] = |ir|::ResultBinary { left: left, right: right, op: |ir|::OP_EQ, suffix: 0 };
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+    // Negative twin: non-boolean return type cannot satisfy a comparison postcondition.
+    program.machines[0].return_type = |types|::TYPE_U64;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
+}

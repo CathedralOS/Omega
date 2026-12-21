@@ -600,7 +600,7 @@ machine finish_call_borrows(
                     let next_top: u64 = top - 1u64;
                     let kind: u8 = |lowered_types|::type_kind(@facts.pool, carrier);
                     transition {
-                        carrier == |lowered_types|::TYPE_UNIT || carrier == |lowered_types|::TYPE_BOOL || |lowered_types|::is_numeric_type(@facts.pool, carrier) ->
+                        carrier == |lowered_types|::TYPE_UNIT || |lowered_types|::is_boolean_type(@facts.pool, carrier) || |lowered_types|::is_numeric_type(@facts.pool, carrier) ->
                             drain(program, facts, stack, next_top, budget - 1u64),
                         kind == |lowered_types|::TY_KIND_ARRAY || kind == |lowered_types|::TY_KIND_POLICY_INTEGER || kind == |lowered_types|::TY_KIND_CONST_INTEGER -> {
                             stack[next_top] = |lowered_types|::type_data_a(@facts.pool, carrier);

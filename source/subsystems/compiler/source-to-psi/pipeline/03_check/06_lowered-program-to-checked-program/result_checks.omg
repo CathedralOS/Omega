@@ -478,7 +478,7 @@ machine proves_result(
                             // intervals. Only integer operands can supply a
                             // fallback from the carrier width.
                             let val_ty: u32 = program.insts[value - 1].type_id;
-                            let range: |cverdict|::Interval = match val_ty == |lowered_types|::TYPE_BOOL || |scalar_facts|::is_float_type(val_ty) {
+                            let range: |cverdict|::Interval = match |lowered_types|::is_boolean_type(@facts.pool, val_ty) || |scalar_facts|::is_float_type(val_ty) {
                                 true -> verdict.ranges[value - 1],
                                 false -> |branch_bounds|::operand(program, facts, verdict, value_id).range
                             };

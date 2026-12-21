@@ -76,7 +76,7 @@ machine init_local_states(
                         true -> {
                             let dom: |lpir|::DomainBounds = |lpir|::domain_bounds(program, dom_sym as u64);
                             let ty: u32 = program.locals[slot].type_id;
-                            let is_bool_dom: bool8 = ty == |lowered_types|::TYPE_BOOL;
+                            let is_bool_dom: bool8 = |lowered_types|::is_boolean_type(@facts.pool, ty);
                             let carrier: |cverdict|::Interval = match is_bool_dom {
                                 true -> |cverdict|::Interval { known: true, minimum: 0i128, maximum: 1i128 },
                                 false -> |branch_bounds|::carrier(width, |scalar_facts|::int_type_is_signed(facts, ty))

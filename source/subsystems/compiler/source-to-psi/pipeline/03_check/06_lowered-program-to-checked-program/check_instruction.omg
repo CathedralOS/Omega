@@ -1320,7 +1320,7 @@ machine check_instruction(
                     workspace.val_ctor_origin[inst_slot] = ctor_val;
                     let receiver_clean: bool8 = |field_restoration|::receiver_is_clean(program, @facts.pool, @workspace.pending_fields, inst.arg_a);
                     match case_proved && receiver_clean && ((bit_width > 0u32 && bit_width <= 64u32) || |scalar_facts|::is_float_type(inst.type_id)
-                            || inst.type_id == |lowered_types|::TYPE_BOOL) {
+                            || |lowered_types|::is_boolean_type(@facts.pool, inst.type_id)) {
                         true -> {
                             let origin: u64 = direct_ctor_val as u64;
                             match bit_width > 0 && origin > 0 && origin <= program.insts.length && origin < (inst_id as u64) && program.insts[origin - 1].type_id == inst.type_id {

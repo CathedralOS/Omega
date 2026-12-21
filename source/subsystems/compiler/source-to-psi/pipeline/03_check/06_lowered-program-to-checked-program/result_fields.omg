@@ -145,12 +145,12 @@ machine proves_binary(
         _ -> {
             let carrier: u32 = program.locals[left - 1].type_id;
             let inst: |ir|::LoweredInst = program.insts[at - 1];
-            let result_type: u32 = match goal.op >= |ir|::OP_EQ {
-                true -> |types|::TYPE_BOOL,
-                false -> carrier
+            let result_ok: bool8 = match goal.op >= |ir|::OP_EQ {
+                true -> |types|::is_boolean_type(@facts.pool, row.return_type),
+                false -> carrier == row.return_type
             };
             transition {
-                !integer(facts, carrier) || result_type != row.return_type -> false,
+                !integer(facts, carrier) || !result_ok -> false,
                 inst.op == |ir|::OP_CALL -> {
                     let target: u64 = |ir|::find_machine_by_spec(program, inst.arg_a) as u64;
                     transition target > 0 && target <= program.machine_count && target <= program.machines.length {
