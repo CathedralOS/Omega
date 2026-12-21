@@ -140,12 +140,12 @@ public machine intern(
 }
 
 machine locate(
-    pool: @StringPool,
+    entries: @[Occurrence],
     start: u64,
     low: u64,
     high: u64
 ) -> u64
-    requires low <= high && high <= CAPACITY
+    requires low <= high && high <= CAPACITY && high <= entries.length
     terminates by high - low {
     transition low == high {
         true ->
@@ -157,8 +157,8 @@ machine locate(
             let middle: u64 = low + (high - low) / 2;
             transition {
                 middle < low || middle >= high || middle >= CAPACITY -> CAPACITY,
-                (pool.entries[middle].start as u64) > start -> locate(pool, start, low, middle),
-                _ -> locate(pool, start, middle + 1, high)
+                (entries[middle].start as u64) > start -> locate(entries, start, low, middle),
+                _ -> locate(entries, start, middle + 1, high)
             }
         }
     }
@@ -170,25 +170,37 @@ public machine spelling(
     start: u64,
     end: u64
 ) -> @[u8] {
-    let slot: u64 = match pool.count <= CAPACITY {
-        true -> locate(pool, start, 0, pool.count),
+    match pool.count <= CAPACITY {
+        true -> read(@pool.bytes[..], @pool.entries[..pool.count], start, end),
+        false -> @pool.bytes[..0]
+    }
+}
+
+public machine read(
+    bytes: @[u8],
+    entries: @[Occurrence],
+    start: u64,
+    end: u64
+) -> @[u8] {
+    let slot: u64 = match entries.length <= CAPACITY {
+        true -> locate(entries, start, 0, entries.length),
         false -> CAPACITY
     };
     transition {
-        start >= end || slot >= CAPACITY || slot >= pool.count -> @pool.bytes[..0],
+        start >= end || slot >= CAPACITY || slot >= entries.length -> @bytes[..0],
         _ -> {
-            let item: Occurrence = pool.entries[slot];
+            let item: Occurrence = entries[slot];
             let first: u64 = item.start as u64;
             let base: u64 = item.offset as u64;
             let size: u64 = item.length as u64;
-            transition first <= start && end <= first + size && base <= BYTE_CAPACITY && size <= BYTE_CAPACITY - base {
-                false -> @pool.bytes[..0],
+            transition first <= start && end <= first + size && base <= bytes.length && size <= bytes.length - base {
+                false -> @bytes[..0],
                 true -> {
                     let left: u64 = base + (start - first);
                     let right: u64 = base + (end - first);
-                    match left <= right && right <= BYTE_CAPACITY {
-                        true -> @pool.bytes[left..right],
-                        false -> @pool.bytes[..0]
+                    match left <= right && right <= bytes.length {
+                        true -> @bytes[left..right],
+                        false -> @bytes[..0]
                     }
                 }
             }

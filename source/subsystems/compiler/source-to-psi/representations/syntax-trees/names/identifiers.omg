@@ -348,16 +348,21 @@ public machine pooled_path(
         members.length == 1 -> members[0],
         _ -> {
             let base: u64 = arena.owned_len;
-            transition write_pooled_fragment(pool, arena, members, base) {
-                PathWrite::Invalid -> ident_missing(),
-                PathWrite::Written { written } -> finish_path(arena, members[0].source_span, members, written)
+            transition pool.count <= pool.entries.length {
+                false -> ident_missing(),
+                true ->
+                    match write_pooled_fragment(@pool.bytes[..], @pool.entries[..pool.count], arena, members, base) {
+                        PathWrite::Invalid -> ident_missing(),
+                        PathWrite::Written { written } -> finish_path(arena, members[0].source_span, members, written)
+                    }
             }
         }
     }
 }
 
 public machine write_pooled_fragment(
-    pool: @|strings|::StringPool,
+    bytes: @[u8],
+    entries: @[|strings|::Occurrence],
     arena: @mutable IdentifierTextArena,
     members: @[Identifier],
     cursor: u64
@@ -368,7 +373,7 @@ public machine write_pooled_fragment(
         false -> {
             mutable member: Identifier = members[0];
             let span: |rel|::SyntaxSpan = member.source_span.span;
-            let text: @[u8] = |strings|::spelling(pool, span.start, span.end);
+            let text: @[u8] = |strings|::read(bytes, entries, span.start, span.end);
             transition member.kind == IDENT_KIND_SOURCE_BACKED && text.length == 0 {
                 true -> PathWrite::Invalid,
                 false -> {
@@ -379,7 +384,7 @@ public machine write_pooled_fragment(
                         PathWrite::Written { written } ->
                             match members.length == 1 {
                                 true -> PathWrite::Written { written: written },
-                                false -> write_pooled_fragment(pool, arena, @members[1..], written)
+                                false -> write_pooled_fragment(bytes, entries, arena, @members[1..], written)
                             }
                     }
                 }
