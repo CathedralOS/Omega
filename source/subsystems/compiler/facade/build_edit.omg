@@ -49,3 +49,9 @@ public machine literal<'page>(
 ) -> @'page [u8] {
     |driver|::literal(page, start, end)
 }
+
+public machine literal_extent(
+    page: @|declarations|::Page
+) -> u64 {
+    |driver|::literal_extent(page)
+}

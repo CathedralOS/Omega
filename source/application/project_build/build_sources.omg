@@ -1,3 +1,4 @@
+use {compiler_facade}/build_edit.omg as literals;
 use {compiler_facade}/source_imports.omg as import_paths;
 use {compiler_facade_build_entry}/build_entry.omg as admission;
 use {build_entry}/product/service_declarations.omg;
@@ -1251,12 +1252,12 @@ machine scan_literals(
 ) -> bool8
     requires index <= |values|::EXPRESSION_CAPACITY
     terminates by |values|::EXPRESSION_CAPACITY - index {
-    let used: u64 = parsed.tokens.decoded_byte_len;
+    let used: u64 = |literals|::literal_extent(parsed);
     transition {
         index == parsed.roots.tables.expressions.count -> true,
-        index >= |values|::EXPRESSION_CAPACITY || index >= parsed.roots.tables.expressions.nodes.length || used > parsed.tokens.decoded_bytes.length -> false,
+        index >= |values|::EXPRESSION_CAPACITY || index >= parsed.roots.tables.expressions.nodes.length || !|literals|::valid_literal(parsed, 0, used) -> false,
         _ -> {
-            let decoded: @[u8] = @parsed.tokens.decoded_bytes[..used];
+            let decoded: @[u8] = |literals|::literal(parsed, 0, used);
             let literal: |entry|::SuccessorLiteral = |entry|::successor_literal(source, decoded, @parsed.roots.tables.expressions, generation, index);
             let ok: bool8 = match literal {
                 |entry|::SuccessorLiteral::Absent -> true,
