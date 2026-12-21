@@ -1101,7 +1101,7 @@ fn ensure_boundary_scalar_storage(
             .ok_or(missing_error)?,
     };
     Ok(ensure_side_table_structural_scalar(
-        module,
+        &mut module.types.structural_types,
         identities,
         scalar,
         &scalar_name,

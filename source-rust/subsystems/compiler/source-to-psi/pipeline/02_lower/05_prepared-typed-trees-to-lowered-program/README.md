@@ -10,6 +10,10 @@ retain calling-parent spans and resolved symbols on lowered policy requests.
 Layout storage uses the declaration of its schema and the schema's field order.
 The checker receives these facts with the lowered program.
 
+Package construction matches the canonical arguments of nominal record instances. Existential arguments carry witness record IDs and scalar arguments retain their Stage 03 types.
+
+Direct entry contracts use the ordered scalar and structural parameters of the typed machine signature. Structural parameters retain their access mode.
+
 ## Entry and result
 
 Start at [`lower_from_side_tables`](src/side_table_lowering/side_table_lowering.rs),

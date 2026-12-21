@@ -22,6 +22,12 @@ impl<'a> SideTableContext<'a> {
         use application_identity::type_identity::encoding::{atom, compound};
         use application_identity::type_identity::vocabulary::{Label, TypeForm};
         match arg {
+            CanonicalGenericArg::Witness(record) => self
+                .records
+                .get(*record)
+                .expect("registered existential witness")
+                .identity
+                .clone(),
             CanonicalGenericArg::ValueIndex => {
                 compound(TypeForm::Named, [atom(Label::Name, "value_index")])
             }
@@ -2012,4 +2018,119 @@ impl<'a> SideTableContext<'a> {
                     .map(|access| (access, BorrowedReferent::Slice))
             })
     }
+}
+
+impl SideTableContext<'_> {
+    /// Follow the application arguments retained when each nominal record was
+    /// materialized. Only the package's own existential parameters can bind.
+    pub(in super::super) fn package_witnesses(
+        &self,
+        formal: StructuralTypeId,
+        actual: StructuralTypeId,
+        binders: &[StructuralTypeId],
+    ) -> Option<Vec<(usize, ValueType)>> {
+        let mut matches = Vec::new();
+        let (Some((owner, parameters)), Some((supplied_owner, arguments))) = (
+            self.data_instances.find_by_record(formal),
+            self.data_instances.find_by_record(actual),
+        ) else {
+            return Some(matches);
+        };
+        if owner != supplied_owner || parameters.len() != arguments.len() {
+            return Some(matches);
+        }
+        let mut pending: Vec<_> = parameters.iter().zip(arguments).collect();
+        while let Some((parameter, argument)) = pending.pop() {
+            use CanonicalGenericArg as Argument;
+            match (parameter, argument) {
+                (Argument::Witness(witness), supplied) => {
+                    let Some(index) = binders.iter().position(|binder| binder == witness) else {
+                        continue;
+                    };
+                    let value = match supplied {
+                        Argument::Witness(record) => ValueType::record(*record),
+                        Argument::Raw(actual) => {
+                            let ty = TypeId::new(*actual)?;
+                            if let Some(scalar) = self.domain_scalar(ty) {
+                                ValueType::plain(scalar)
+                            } else {
+                                let row = self.typed.type_pool.row(ty)?;
+                                let record = match row.kind {
+                                    TypeKind::Data => self.record_for_symbol(row.data_first),
+                                    TypeKind::GenericParam => self.some_witness_for_owner_param(
+                                        row.data_first,
+                                        row.data_second as usize,
+                                    ),
+                                    _ => self.record_for_type(ty),
+                                }?;
+                                ValueType::record(record)
+                            }
+                        }
+                        Argument::GenericInstance { owner_symbol, args } => ValueType::record(
+                            self.data_instances
+                                .find_by_owner_args(*owner_symbol, args)?,
+                        ),
+                        _ => return None,
+                    };
+                    matches.push((index, value));
+                }
+                (
+                    Argument::GenericInstance { owner_symbol, args },
+                    Argument::GenericInstance {
+                        owner_symbol: other,
+                        args: supplied,
+                    },
+                ) if owner_symbol == other && args.len() == supplied.len() => {
+                    pending.extend(args.iter().zip(supplied))
+                }
+                (
+                    Argument::Reference { access, inner },
+                    Argument::Reference {
+                        access: other,
+                        inner: supplied,
+                    },
+                ) if access == other => pending.push((inner, supplied)),
+                (Argument::Slice(inner), Argument::Slice(supplied)) => {
+                    pending.push((inner, supplied))
+                }
+                (expected, actual) if expected == actual => continue,
+                _ => return None,
+            }
+        }
+        Some(matches)
+    }
+}
+
+#[test]
+fn nested_package_witness_uses_the_supplied_integer_type() {
+    use source_text::SourceId;
+    let syntax = SyntaxTrees::new(SourceId(1));
+    let dense = syntax.dense_index();
+    let resolved = ResolvedSideTable::from_dense_index(&dense);
+    let mut typed = TypedSideTable::from_counts(Default::default());
+    let integer = typed.type_pool.intern(TypeKind::Int, 1, 33, 0);
+    let prepared = PreparedSideTable::new();
+    let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    let witness = StructuralTypeId::new(1).unwrap();
+    let formal = StructuralTypeId::new(2).unwrap();
+    let actual = StructuralTypeId::new(3).unwrap();
+    let nested = |argument| CanonicalGenericArg::GenericInstance {
+        owner_symbol: 2,
+        args: vec![argument],
+    };
+    context
+        .data_instances
+        .push(1, [nested(CanonicalGenericArg::Witness(witness))], formal);
+    context
+        .data_instances
+        .push(1, [nested(CanonicalGenericArg::Raw(integer.raw()))], actual);
+    let scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 33).unwrap());
+    assert_eq!(
+        context.package_witnesses(formal, actual, &[witness]),
+        Some(vec![(0, ValueType::plain(scalar))])
+    );
+    assert_eq!(
+        context.package_witnesses(formal, actual, &[actual]),
+        Some(Vec::new())
+    );
 }

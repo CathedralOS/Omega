@@ -993,6 +993,12 @@ pub(super) fn instance_with_argument_refs(
                 .or_else(|| context.nominal_index_label(&canonical))
                 .unwrap_or_else(|| format!("{canonical:?}"));
             let mut identity = match &canonical {
+                super::context::CanonicalGenericArg::Witness(record) => context
+                    .records
+                    .get(*record)
+                    .ok_or_else(|| unsupported(machine))?
+                    .identity
+                    .clone(),
                 super::context::CanonicalGenericArg::ConstU64(const_val) => {
                     compound(TypeForm::Named, [atom(Label::Name, &const_val.to_string())])
                 }

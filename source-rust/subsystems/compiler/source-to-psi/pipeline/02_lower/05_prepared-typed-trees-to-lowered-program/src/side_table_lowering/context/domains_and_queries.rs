@@ -85,6 +85,7 @@ impl<'a> SideTableContext<'a> {
                 (*owner_symbol, Some(args))
             }
             CanonicalGenericArg::ConstU64(_)
+            | CanonicalGenericArg::Witness(_)
             | CanonicalGenericArg::ValueIndex
             | CanonicalGenericArg::ConformanceValue { .. }
             | CanonicalGenericArg::Reference { .. }

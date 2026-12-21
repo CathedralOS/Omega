@@ -2,12 +2,9 @@
 // construction and opens each borrowed package subject once per machine so
 // Stage 06 checks projections and calls against the same opening.
 use super::*;
-use crate::RecordType;
 use crate::read::field_openings::FieldOpening;
-use crate::side_table_lowering::context::{CaseFieldNames, LoweredRecordMetadata};
 use crate::source_state::package_openings::PackageOpeningHandle;
 use semantic_vocabulary::StructuralTypeId;
-use terminal_psi::StructuralMultiplicity;
 use typed_trees::side_table::TypeKind;
 
 impl BodyLowerer<'_, '_> {
@@ -40,77 +37,6 @@ impl BodyLowerer<'_, '_> {
                         .iter()
                         .any(|schema| schema.record == record)
                 })
-    }
-
-    fn intern_witness_by_identity(&mut self, identity: &str) -> StructuralTypeId {
-        for (id, rec) in self.context.records.iter() {
-            if rec.identity == identity {
-                return id;
-            }
-        }
-        if let Some(name) = identity
-            .strip_prefix("named(name(")
-            .and_then(|rest| rest.strip_suffix("))"))
-        {
-            let existing_id = self
-                .context
-                .records
-                .iter()
-                .find_map(|(id, rec)| (rec.identity == name).then_some(id));
-            if let Some(existing_id) = existing_id {
-                if let Some(rec) = self.context.records.get_mut(existing_id) {
-                    rec.identity = identity.to_owned();
-                }
-                return existing_id;
-            }
-            let scalar = match name {
-                "bool" => Some(ScalarType::Boolean),
-                "f32" => Some(ScalarType::IeeeFloat(
-                    semantic_vocabulary::IeeeFloatFormat::Binary32,
-                )),
-                "f64" => Some(ScalarType::IeeeFloat(
-                    semantic_vocabulary::IeeeFloatFormat::Binary64,
-                )),
-                "i" => Some(ScalarType::Integer(IntegerType::unbounded(
-                    IntegerSign::Signed,
-                ))),
-                "u" => Some(ScalarType::Integer(IntegerType::unbounded(
-                    IntegerSign::Unsigned,
-                ))),
-                _ => name
-                    .strip_prefix('u')
-                    .and_then(|bits| bits.parse::<u16>().ok())
-                    .and_then(|bits| IntegerType::new(IntegerSign::Unsigned, bits).ok())
-                    .or_else(|| {
-                        name.strip_prefix('i')
-                            .and_then(|bits| bits.parse::<u16>().ok())
-                            .and_then(|bits| IntegerType::new(IntegerSign::Signed, bits).ok())
-                    })
-                    .map(ScalarType::Integer),
-            };
-            if let Some(scalar) = scalar {
-                return self
-                    .context
-                    .intern_scalar_element_record(scalar, crate::body::Qualification::NONE);
-            }
-        }
-        let id = self.context.records.push(RecordType {
-            multiplicity: StructuralMultiplicity::Unrestricted,
-            cleanup: None,
-            identity: identity.to_owned(),
-            shape: StorageShape::Opaque,
-            requires: Vec::new(),
-            authored_layout: None,
-            has_erased_lifetimes: false,
-            erased: Vec::new(),
-        });
-        self.context.record_metadata.push(LoweredRecordMetadata {
-            owner: None,
-            field_names: Vec::new(),
-            case_names: Vec::new(),
-            case_field_names: CaseFieldNames::new(),
-        });
-        id
     }
 
     fn substitute_nominal_record_witnesses(
@@ -277,19 +203,8 @@ impl BodyLowerer<'_, '_> {
             )
         };
         let binders = schema.witnesses.clone();
-        let binder_identities: Vec<String> = binders
-            .iter()
-            .map(|&id| {
-                self.context
-                    .records
-                    .get(id)
-                    .map(|rec| rec.identity.clone())
-                    .unwrap_or_default()
-            })
-            .collect();
         let mut arguments = vec![None; binders.len()];
-        let mut record_matches: Vec<(usize, String)> = Vec::new();
-        let mut scalar_matches: Vec<(usize, ScalarType, crate::body::Qualification)> = Vec::new();
+        let mut supplied_witnesses = Vec::new();
         let mut deferred_record_literals: Vec<(
             usize,
             StructuralTypeId,
@@ -374,37 +289,24 @@ impl BodyLowerer<'_, '_> {
                             bind(*referent, *actual_referent)?;
                             continue;
                         }
-                        let witness_refs: Vec<&str> =
-                            binder_identities.iter().map(String::as_str).collect();
-                        if let Some(found) =
-                            application_identity::type_identity::package_applications::supplied(
-                                &formal_row.identity,
-                                &actual_row.identity,
-                                &witness_refs,
-                            )
+                        let found = self
+                            .context
+                            .package_witnesses(formal_rec, actual_rec, &binders)
+                            .ok_or_else(invalid)?;
+                        if matches!(value.kind, ExpressionKind::Record { .. })
+                            && !found.is_empty()
+                            && found.iter().all(|(index, actual)| {
+                                *actual == ValueType::record(binders[*index])
+                            })
                         {
-                            let uninstantiated_record_literal =
-                                matches!(value.kind, ExpressionKind::Record { .. })
-                                    && !found.is_empty()
-                                    && found
-                                        .iter()
-                                        .all(|(formal_str, actual_str)| formal_str == actual_str);
-                            if uninstantiated_record_literal {
-                                deferred_record_literals.push((
-                                    field_pos,
-                                    formal_rec,
-                                    actual_qual,
-                                    actual_regions,
-                                ));
-                            } else {
-                                for (formal_str, actual_str) in found {
-                                    if let Some(idx) =
-                                        binder_identities.iter().position(|id| id == formal_str)
-                                    {
-                                        record_matches.push((idx, actual_str.to_owned()));
-                                    }
-                                }
-                            }
+                            deferred_record_literals.push((
+                                field_pos,
+                                formal_rec,
+                                actual_qual,
+                                actual_regions,
+                            ));
+                        } else {
+                            supplied_witnesses.extend(found);
                         }
                     }
                 }
@@ -427,8 +329,6 @@ impl BodyLowerer<'_, '_> {
                     let contracts = &self.context.callables.contracts;
                     let formal = &contracts.get(expected).ok_or_else(invalid)?.signature;
                     let selected = &contracts.get(contract).ok_or_else(invalid)?.signature;
-                    let witness_refs: Vec<&str> =
-                        binder_identities.iter().map(String::as_str).collect();
                     for (parameter, argument) in formal
                         .parameters
                         .iter()
@@ -453,27 +353,19 @@ impl BodyLowerer<'_, '_> {
                                         && binders.contains(referent)
                                     {
                                         bind(*referent, *actual_referent)?;
-                                    } else if let Some(found) =
-                                        application_identity::type_identity::package_applications::supplied(
-                                            &formal_row.identity,
-                                            &actual_row.identity,
-                                            &witness_refs,
-                                        )
-                                    {
-                                        for (formal_str, actual_str) in found {
-                                            if let Some(idx) = binder_identities
-                                                .iter()
-                                                .position(|id| id == formal_str)
-                                            {
-                                                record_matches.push((idx, actual_str.to_owned()));
-                                            }
-                                        }
+                                    } else {
+                                        supplied_witnesses.extend(
+                                            self.context
+                                                .package_witnesses(*binder, *actual, &binders)
+                                                .ok_or_else(invalid)?,
+                                        );
                                     }
                                 }
                             }
                             (ValueType::Record(binder, ..), ValueType::Scalar(scalar, qual)) => {
                                 if let Some(idx) = binders.iter().position(|id| id == binder) {
-                                    scalar_matches.push((idx, *scalar, *qual));
+                                    supplied_witnesses
+                                        .push((idx, ValueType::Scalar(*scalar, *qual)));
                                 }
                             }
                             _ => {}
@@ -483,15 +375,15 @@ impl BodyLowerer<'_, '_> {
                 _ => {}
             }
         }
-        for (idx, scalar, qual) in scalar_matches {
-            let actual_id = self.context.intern_scalar_element_record(scalar, qual);
-            if *arguments[idx].get_or_insert(actual_id) != actual_id {
-                return Err(invalid());
-            }
-        }
-        for (idx, actual_identity) in record_matches {
-            let actual_id = self.intern_witness_by_identity(&actual_identity);
-            if *arguments[idx].get_or_insert(actual_id) != actual_id {
+        for (index, actual) in supplied_witnesses {
+            let record = match actual {
+                ValueType::Scalar(scalar, qualification) => self
+                    .context
+                    .intern_scalar_element_record(scalar, qualification),
+                ValueType::Record(record, ..) => record,
+                ValueType::Rigid(_) => return Err(invalid()),
+            };
+            if *arguments[index].get_or_insert(record) != record {
                 return Err(invalid());
             }
         }

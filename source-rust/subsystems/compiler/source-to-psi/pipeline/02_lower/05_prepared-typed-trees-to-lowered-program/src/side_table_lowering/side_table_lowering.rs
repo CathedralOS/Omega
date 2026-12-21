@@ -320,42 +320,35 @@ impl SideTableEntryContractInput<'_> {
 }
 
 fn ensure_side_table_structural_scalar(
-    module: &mut terminal_psi::TerminalModule,
+    structural_types: &mut Vec<terminal_psi::StructuralTypeDeclaration>,
     identities: &mut terminal_psi::TerminalIdentityTableBuilder,
     scalar: semantic_vocabulary::ScalarType,
     name: &str,
 ) -> semantic_vocabulary::StructuralTypeId {
-    if let Some(existing) = module
-        .types
-        .structural_types
+    if let Some(existing) = structural_types
         .iter()
         .find(|row| row.shape == terminal_psi::StructuralTypeShape::PrimitiveScalar(scalar))
     {
         return existing.id;
     }
-    let next_id = semantic_vocabulary::StructuralTypeId::new(
-        (module.types.structural_types.len() as u64) + 1,
-    )
-    .expect("nonzero structural type id");
+    let next_id = semantic_vocabulary::StructuralTypeId::new((structural_types.len() as u64) + 1)
+        .expect("nonzero structural type id");
     let identity = identities.intern(name);
-    module
-        .types
-        .structural_types
-        .push(terminal_psi::StructuralTypeDeclaration {
-            declaration_identity: terminal_psi::TerminalIdentityIndex::ABSENT,
-            quotient_carrier: None,
-            id: next_id,
-            identity,
-            owns_linear_claim: false,
-            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-            no_code_affine_cleanup: true,
-            descriptor_cleanup: true,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            shape: terminal_psi::StructuralTypeShape::PrimitiveScalar(scalar),
-            scalar_restriction: None,
-            requires: Vec::new(),
-        });
+    structural_types.push(terminal_psi::StructuralTypeDeclaration {
+        declaration_identity: terminal_psi::TerminalIdentityIndex::ABSENT,
+        quotient_carrier: None,
+        id: next_id,
+        identity,
+        owns_linear_claim: false,
+        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape: terminal_psi::StructuralTypeShape::PrimitiveScalar(scalar),
+        scalar_restriction: None,
+        requires: Vec::new(),
+    });
     next_id
 }
 
@@ -865,23 +858,21 @@ pub fn attach_side_table_program_entry_contracts(
                 .unwrap_or_else(|| "@[@[u8]]".to_owned())
         });
         let target_entry_id = entry.entry_machine.unwrap_or(entry_machine);
+        let is_direct_physical =
+            entry.physical_arrival_requirement == Some(entry.semantic_arrival_requirement);
         let visible_entry_signature = elaboration
             .module
             .machines
             .iter()
             .find(|machine| machine.id == target_entry_id)
             .and_then(|machine| {
-                if machine.structural_parameters.is_empty()
-                    || machine.parameter_order.len() != machine.structural_parameters.len()
-                    || machine
-                        .parameter_order
-                        .iter()
-                        .any(|kind| *kind != terminal_psi::BoundaryParameterKind::Structural)
+                if !is_direct_physical
+                    && (machine.structural_parameters.is_empty() || !machine.parameters.is_empty())
                 {
                     return None;
                 }
                 let checked = machine.declaration.as_ref()?;
-                if checked.parameter_types.len() != machine.structural_parameters.len() {
+                if checked.parameter_types.len() != machine.parameter_order.len() {
                     return None;
                 }
                 let param_names: Option<Vec<String>> = checked
@@ -890,29 +881,47 @@ pub fn attach_side_table_program_entry_contracts(
                     .map(|&ty| identities.text(ty).map(str::to_owned))
                     .collect();
                 let param_names = param_names?;
-                let result_name = identities
-                    .text(checked.result_type)
-                    .filter(|&name| name != "unit")
-                    .map(str::to_owned);
-                let abi_params: Vec<(
-                    semantic_vocabulary::StructuralTypeId,
-                    terminal_psi::StructuralAccess,
-                )> = machine
-                    .structural_parameters
-                    .iter()
-                    .map(|param| (param.structural_type, param.access))
-                    .collect();
+                let result_name = match machine.result {
+                    terminal_psi::TerminalMachineResult::Unit => None,
+                    _ => Some(identities.text(checked.result_type)?.to_owned()),
+                };
+                let mut scalar_storage = |scalar| {
+                    ensure_side_table_structural_scalar(
+                        &mut elaboration.module.types.structural_types,
+                        &mut identities,
+                        scalar,
+                        &contracts::format_scalar_carrier_name(scalar),
+                    )
+                };
+                let mut scalars = machine.parameters.iter();
+                let mut records = machine.structural_parameters.iter();
+                let mut abi_params = Vec::with_capacity(machine.parameter_order.len());
+                for kind in &machine.parameter_order {
+                    abi_params.push(match kind {
+                        terminal_psi::BoundaryParameterKind::Scalar => (
+                            scalar_storage(scalars.next()?.scalar_type),
+                            terminal_psi::StructuralAccess::Owned,
+                        ),
+                        terminal_psi::BoundaryParameterKind::Structural => {
+                            let parameter = records.next()?;
+                            (parameter.structural_type, parameter.access)
+                        }
+                    });
+                }
+                if scalars.next().is_some() || records.next().is_some() {
+                    return None;
+                }
                 let abi_result = match &machine.result {
                     terminal_psi::TerminalMachineResult::Structural(value) => {
                         Some(value.structural_type)
                     }
-                    terminal_psi::TerminalMachineResult::Scalar(_)
-                    | terminal_psi::TerminalMachineResult::Unit => None,
+                    terminal_psi::TerminalMachineResult::Scalar(value) => {
+                        Some(scalar_storage(value.scalar_type))
+                    }
+                    terminal_psi::TerminalMachineResult::Unit => None,
                 };
                 Some((param_names, result_name, abi_params, abi_result))
             });
-        let is_direct_physical =
-            entry.physical_arrival_requirement == Some(entry.semantic_arrival_requirement);
         let (semantic_param_names, semantic_result_name, semantic_abi_override): (
             Vec<String>,
             Option<String>,
@@ -1312,24 +1321,22 @@ pub fn attach_side_table_program_entry_contracts(
                     .filter(|row| row.identity == req_id_for_abi)
                     .map(|row| row.id)
                     .collect();
-                let physical_boundary_abi = if Some(requirement)
-                    == entry.physical_arrival_requirement
-                    && requirement != entry.semantic_arrival_requirement
-                {
-                    matching_boundaries
-                        .first()
-                        .and_then(|&bid| {
-                            elaboration
-                                .module
-                                .interfaces
-                                .boundary_machines
-                                .iter()
-                                .find(|row| row.id == bid)
-                        })
-                        .cloned()
-                } else {
-                    None
-                };
+                let physical_boundary_abi =
+                    if Some(requirement) == entry.physical_arrival_requirement {
+                        matching_boundaries
+                            .first()
+                            .and_then(|&bid| {
+                                elaboration
+                                    .module
+                                    .interfaces
+                                    .boundary_machines
+                                    .iter()
+                                    .find(|row| row.id == bid)
+                            })
+                            .cloned()
+                    } else {
+                        None
+                    };
                 let (parameters, result, formals) = if requirement
                     == entry.semantic_arrival_requirement
                     && let Some((ref abi_params, abi_result)) = semantic_abi_override
@@ -1354,24 +1361,9 @@ pub fn attach_side_table_program_entry_contracts(
                     (parameters, abi_result, formals)
                 } else if let Some(ref b) = physical_boundary_abi {
                     let mut intern_scalar_type = |scalar: semantic_vocabulary::ScalarType| {
-                        let name = match scalar {
-                            semantic_vocabulary::ScalarType::Boolean => "bool".to_owned(),
-                            semantic_vocabulary::ScalarType::Integer(int) if int.is_address() => {
-                                "address".to_owned()
-                            }
-                            semantic_vocabulary::ScalarType::Integer(int) => format!(
-                                "{}{}",
-                                if int.sign() == semantic_vocabulary::IntegerSign::Signed {
-                                    "i"
-                                } else {
-                                    "u"
-                                },
-                                int.bits().unwrap_or(64)
-                            ),
-                            _ => "u64".to_owned(),
-                        };
+                        let name = contracts::format_scalar_carrier_name(scalar);
                         ensure_side_table_structural_scalar(
-                            &mut elaboration.module,
+                            &mut elaboration.module.types.structural_types,
                             &mut identities,
                             scalar,
                             &name,
@@ -1419,49 +1411,14 @@ pub fn attach_side_table_program_entry_contracts(
                     };
                     (parameters, result, formals)
                 } else {
+                    if is_direct_physical {
+                        return Err("direct program arrival has no typed machine signature");
+                    }
                     let mut storage_type_with_access = |name: &str| -> (
                         semantic_vocabulary::StructuralTypeId,
                         terminal_psi::StructuralAccess,
                     ) {
-                        if Some(name) != cli_arg_type.as_deref() {
-                            let trimmed = name.trim();
-                            let (access, rest) = if let Some(after_at) = trimmed.strip_prefix('@') {
-                                let after_at = after_at.trim_start();
-                                if let Some(after_mut) = after_at.strip_prefix("mutable ") {
-                                    (
-                                        terminal_psi::StructuralAccess::MutableBorrow,
-                                        after_mut.trim_start(),
-                                    )
-                                } else if let Some(after_write) = after_at.strip_prefix("write ") {
-                                    (
-                                        terminal_psi::StructuralAccess::WriteOnlyBorrow,
-                                        after_write.trim_start(),
-                                    )
-                                } else {
-                                    (terminal_psi::StructuralAccess::SharedBorrow, after_at)
-                                }
-                            } else {
-                                (terminal_psi::StructuralAccess::Owned, trimmed)
-                            };
-                            let base = rest.split(" in ").next().unwrap_or(rest).trim();
-                            let bare = base.rsplit("::").next().unwrap_or(base).trim();
-                            if !bare.is_empty() {
-                                let prefix = format!("{bare}@");
-                                if let Some(row) = elaboration
-                                    .module
-                                    .types
-                                    .structural_types
-                                    .iter()
-                                    .find(|row| {
-                                        identities.text(row.identity).is_some_and(|text| {
-                                            text == bare || text.starts_with(&prefix)
-                                        })
-                                    })
-                                {
-                                    return (row.id, access);
-                                }
-                            }
-                        }
+                        // Synthetic startup surfaces have no source record to look up here.
                         let mut storage_type = |name: &str| {
                             use semantic_vocabulary::{IntegerSign, ScalarType};
                             if Some(name) == cli_arg_type.as_deref() {
@@ -1469,7 +1426,7 @@ pub fn attach_side_table_program_entry_contracts(
                                     return existing_id;
                                 }
                                 let byte_ty = ensure_side_table_structural_scalar(
-                                    &mut elaboration.module,
+                                    &mut elaboration.module.types.structural_types,
                                     &mut identities,
                                     ScalarType::Integer(
                                         IntegerType::new(IntegerSign::Unsigned, 8).expect("u8"),
@@ -1550,7 +1507,7 @@ pub fn attach_side_table_program_entry_contracts(
                             };
                             let scalar = ScalarType::Integer(integer);
                             ensure_side_table_structural_scalar(
-                                &mut elaboration.module,
+                                &mut elaboration.module.types.structural_types,
                                 &mut identities,
                                 scalar,
                                 name,
