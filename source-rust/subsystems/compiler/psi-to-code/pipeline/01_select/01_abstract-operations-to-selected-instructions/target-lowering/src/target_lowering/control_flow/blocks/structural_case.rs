@@ -4,7 +4,9 @@ use super::aggregate_results::value_home_layout;
 use super::terminator::plain_home_cleanup;
 use super::{LiveDefinitions, RowSite};
 use crate::target_lowering::LoweringError;
-use crate::target_lowering::structural_layout::reference_projection_regions;
+use crate::target_lowering::structural_layout::{
+    RuntimeIndex, parameter_storage_shape, structural_shape,
+};
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::{AbstractFunction, AbstractOperation};
 use legalized_operations::structural_inputs::structural_reference_input::descriptor_source_geometry_at;
@@ -14,8 +16,8 @@ use target_operations::{
     TargetScalarBlockValue, TargetStructuralCaseSource, TargetStructuralParameter,
 };
 use target_operations::{TargetUnitOperation, TerminalPsiProvenance};
-use terminal_psi::StructuralAccess;
 use terminal_psi::StructuralPathSegment;
+use terminal_psi::{StructuralAccess, StructuralParameterDeclaration};
 
 pub(crate) fn observe(
     operation: &AbstractOperation,
@@ -35,21 +37,27 @@ pub(crate) fn observe(
     let identity = live
         .structural_observation_type(function, *source)
         .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
-    let (tag_byte_offset, tag_byte_size, discriminant, case_tag, runs, pointer_slots) =
-        case_projection(
-            identity,
-            function
-                .structural_parameter(*source)
-                .or_else(|| function.block_structural_parameter(*source)),
-            path,
-            *case,
-            types,
-        )?;
+    let projection = case_projection(function, *source, identity, path, types)?;
+    let identity = projection.selected;
+    let invalid = || LoweringError::UnknownStructuralType(identity);
+    let declaration = types.get(identity).ok_or_else(invalid)?;
+    let cases = declaration.shape.sum_cases().ok_or_else(invalid)?;
+    let layout = crate::target_lowering::structural_layout::structural_sum_layout(identity, types)?;
+    let tag_byte_size = u8::try_from(layout.tag_shape.byte_size).map_err(|_| invalid())?;
+    let tag_byte_offset = projection
+        .byte_offset
+        .checked_add(layout.tag_byte_offset)
+        .ok_or_else(invalid)?;
+    let case_tag = cases
+        .iter()
+        .position(|candidate| candidate.id == *case)
+        .and_then(|ordinal| layout.case_selector(ordinal))
+        .ok_or_else(invalid)?;
     if result.scalar_type != ScalarType::Boolean {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
     let indices = super::scalar_sources::runtime_indices(
-        runs,
+        projection.elements,
         function,
         &super::scalar_sources::ScalarSources::from(&*live),
         types,
@@ -62,11 +70,11 @@ pub(crate) fn observe(
         path: path.clone(),
         tag_byte_offset,
         tag_byte_size,
-        discriminant,
+        discriminant: layout.discriminant,
         case: *case,
         case_tag,
         indices,
-        pointer_slots,
+        pointer_slots: projection.pointer_slots,
     });
     provenance.operations.push(*psi_operation);
     Ok(())
@@ -91,7 +99,10 @@ fn case_source(
     if let Some(home) = live.structural_homes.get(&source) {
         return Ok(TargetStructuralCaseSource::Home(home.clone()));
     }
-    if let Some(parameter) = super::transfers::address_parameter(function, live, source) {
+    if live.address_joins.contains(source) || live.block_views.contains(source) {
+        let parameter = function
+            .block_structural_parameter(source)
+            .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
         let borrowed = matches!(
             parameter.access,
             terminal_psi::reading_borrow_pair_pattern!()
@@ -99,7 +110,7 @@ fn case_source(
         if !borrowed {
             return Err(LoweringError::unsupported_control_flow(function.machine));
         }
-        let layout = value_home_layout(parameter.structural_type, structural_types)?;
+        let layout = case_parameter_layout(parameter, structural_types)?;
         return Ok(TargetStructuralCaseSource::BorrowedBlockParameter {
             parameter: parameter.clone(),
             layout,
@@ -121,8 +132,7 @@ fn case_source(
     {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
-    let layout =
-        super::aggregate_results::value_home_layout(parameter.structural_type, structural_types)?;
+    let layout = case_parameter_layout(declaration, structural_types)?;
     if borrowed {
         if parameter.shape.class != calling_conventions::ValueClass::BorrowedReference {
             return Err(LoweringError::unsupported_control_flow(function.machine));
@@ -141,29 +151,52 @@ fn case_source(
     })
 }
 
-fn case_projection(
-    identity: StructuralTypeId,
-    formal: Option<&terminal_psi::StructuralParameterDeclaration>,
-    path: &[StructuralPathSegment],
-    case: semantic_vocabulary::StructuralCaseId,
+fn case_parameter_layout(
+    parameter: &StructuralParameterDeclaration,
     types: &StructuralTypeLookup<'_>,
-) -> Result<
-    (
-        u32,
-        u8,
-        calling_conventions::SumDiscriminantEncoding,
-        u64,
-        Vec<crate::target_lowering::structural_layout::RuntimeIndex>,
-        Vec<target_operations::TargetCasePointerSlot>,
-    ),
-    LoweringError,
-> {
-    let invalid = || LoweringError::UnknownStructuralType(identity);
-    let projection = descriptor_source_geometry_at(identity, formal, path, &types.projections)
-        .ok_or_else(invalid)?;
-    if !projection.readable {
-        return Err(invalid());
+) -> Result<target_operations::TargetStructuralHomeLayout, LoweringError> {
+    if types
+        .get(parameter.structural_type)
+        .is_some_and(|declaration| {
+            calling_conventions::terminal_layout::borrowed_slice_element(
+                &declaration.shape,
+                parameter.access,
+            )
+            .is_some()
+        })
+    {
+        return Ok(target_operations::TargetStructuralHomeLayout::Aggregate(
+            parameter_storage_shape(parameter, types)?,
+        ));
     }
+    value_home_layout(parameter.structural_type, types)
+}
+
+struct CaseProjection {
+    selected: StructuralTypeId,
+    region_root: StructuralTypeId,
+    region_element_end: Option<u32>,
+    byte_offset: u32,
+    elements: Vec<RuntimeIndex>,
+    pointer_slots: Vec<target_operations::TargetCasePointerSlot>,
+}
+
+// Membership tests and dispatch must cross the same descriptors and consume
+// the same index operands before reading the discriminant.
+fn case_projection(
+    function: &AbstractFunction,
+    source: PlaceId,
+    identity: StructuralTypeId,
+    path: &[StructuralPathSegment],
+    types: &StructuralTypeLookup<'_>,
+) -> Result<CaseProjection, LoweringError> {
+    let invalid = || LoweringError::UnknownStructuralType(identity);
+    let formal = function
+        .structural_parameter(source)
+        .or_else(|| function.block_structural_parameter(source));
+    let projection = descriptor_source_geometry_at(identity, formal, path, &types.projections)
+        .filter(|projection| projection.readable)
+        .ok_or_else(invalid)?;
     let pointer_slots = projection
         .pointer_slots
         .into_iter()
@@ -179,52 +212,14 @@ fn case_projection(
             })
         })
         .collect::<Result<_, LoweringError>>()?;
-    let identity = projection.selected;
-    let declaration = types.get(identity).ok_or_else(invalid)?;
-    let Some(cases) = declaration.shape.sum_cases() else {
-        return Err(invalid());
-    };
-    let layout = crate::target_lowering::structural_layout::structural_sum_layout(identity, types)?;
-    let tag_byte_size = u8::try_from(layout.tag_shape.byte_size).map_err(|_| invalid())?;
-    let tag_byte_offset = projection
-        .byte_offset
-        .checked_add(layout.tag_byte_offset)
-        .ok_or_else(invalid)?;
-    let case_tag = cases
-        .iter()
-        .position(|candidate| candidate.id == case)
-        .and_then(|ordinal| layout.case_selector(ordinal))
-        .ok_or_else(invalid)?;
-    Ok((
-        tag_byte_offset,
-        tag_byte_size,
-        layout.discriminant,
-        case_tag,
-        projection.elements,
+    Ok(CaseProjection {
+        selected: projection.selected,
+        region_root: projection.region_root,
+        region_element_end: projection.region_element_end,
+        byte_offset: projection.byte_offset,
+        elements: projection.elements,
         pointer_slots,
-    ))
-}
-
-fn prepared_pointer_slots(
-    slots: &[crate::target_lowering::structural_layout::StorageProjection],
-) -> Option<Vec<target_operations::TargetCasePointerSlot>> {
-    let mut end = 0u32;
-    let mut prepared = Vec::with_capacity(slots.len());
-    for slot in slots {
-        if slot.scalar_descriptor {
-            return None;
-        }
-        let start = end;
-        let count = u32::try_from(slot.indices.len()).ok()?;
-        end = start.checked_add(count)?;
-        prepared.push(target_operations::TargetCasePointerSlot {
-            byte_offset: slot.byte_offset,
-            index_start: start,
-            index_end: end,
-            scalar_descriptor: false,
-        });
-    }
-    Some(prepared)
+    })
 }
 
 pub(crate) fn lower(
@@ -245,22 +240,22 @@ pub(crate) fn lower(
         return Err(LoweringError::unsupported_control_flow(function.machine));
     };
     let home = case_source(function, prepared, live, structural_types, *source)?;
-    let regions = reference_projection_regions(home.structural_type(), path, structural_types)
-        .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
-    if !regions.readable {
-        return Err(LoweringError::unsupported_control_flow(function.machine));
-    }
-    let pointer_slots = prepared_pointer_slots(&regions.pointer_slots)
-        .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
-    let (selected_type, _, byte_offset, leaf_indices) =
-        crate::target_lowering::structural_layout::runtime_projection(
-            regions.root,
-            regions.path,
-            structural_types,
-        )?;
-    let region_root = regions.root;
+    let CaseProjection {
+        selected: selected_type,
+        region_root,
+        region_element_end,
+        byte_offset,
+        elements,
+        pointer_slots,
+    } = case_projection(
+        function,
+        *source,
+        home.structural_type(),
+        path,
+        structural_types,
+    )?;
     let indices = super::scalar_sources::runtime_indices(
-        regions.selector_runs(leaf_indices),
+        elements,
         function,
         &super::scalar_sources::ScalarSources::from(&*live),
         structural_types,
@@ -275,16 +270,14 @@ pub(crate) fn lower(
         selected_type,
         structural_types,
     )?;
-    // The chase addresses `regions.root`. That is the sum itself only
-    // when the path never leaves the sum's own storage. A pointer chase
-    // or a sum stored in a larger record addresses the outer region,
-    // and the target row has to carry that size: selection no longer
-    // walks the type to recover it.
-    let region_byte_size = if pointer_slots.is_empty() && region_root == selected_type {
+    // Bound the sum by its enclosing storage. After crossing a slice,
+    // that is the selected element, even if the descriptor is smaller.
+    let region_byte_size = if let Some(end) = region_element_end {
+        end
+    } else if region_root == selected_type {
         layout.shape.byte_size
     } else {
-        crate::target_lowering::structural_layout::structural_shape(region_root, structural_types)?
-            .byte_size
+        structural_shape(region_root, structural_types)?.byte_size
     };
     if byte_offset
         .checked_add(layout.shape.byte_size)

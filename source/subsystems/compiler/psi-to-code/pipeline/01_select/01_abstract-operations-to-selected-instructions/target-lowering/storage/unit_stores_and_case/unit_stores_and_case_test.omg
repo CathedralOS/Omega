@@ -146,6 +146,35 @@ public machine test_argument_roots_and_projected_results()
     require_true(r_view.error == |usc|::ERR_OK);
     require_true(r_view.source_block == 6u64);
 
+    let view_case: |usc|::CaseSourceResolution = |usc|::resolve_structural_case_source(
+        @params[..],
+        @homes[..],
+        @blocks[..],
+        32u64,
+        |usc|::ACCESS_MUTABLE_BORROW,
+        |usc|::MULT_AFFINE,
+        302u64,
+        true,
+        true
+    );
+    require_true(view_case.error == |usc|::ERR_OK);
+    require_true(view_case.source_kind == |usc|::CASE_SOURCE_BORROWED_BLOCK_PARAMETER);
+    require_true(view_case.structural_type == 302u64 && view_case.backing_size == 16u64);
+
+    blocks[2u64].access = |usc|::ACCESS_WRITE_ONLY_BORROW;
+    let unreadable_case: |usc|::CaseSourceResolution = |usc|::resolve_structural_case_source(
+        @params[..],
+        @homes[..],
+        @blocks[..],
+        32u64,
+        |usc|::ACCESS_WRITE_ONLY_BORROW,
+        |usc|::MULT_AFFINE,
+        302u64,
+        true,
+        true
+    );
+    require_true(unreadable_case.error == |usc|::ERR_ACCESS_MISMATCH);
+
     // Projected call-result store fragments (supports >16 rows via slice)
     mutable calls: [|usc|::CallResultRow; 18];
     mutable locs: [|usc|::PlacementLocation; 4];

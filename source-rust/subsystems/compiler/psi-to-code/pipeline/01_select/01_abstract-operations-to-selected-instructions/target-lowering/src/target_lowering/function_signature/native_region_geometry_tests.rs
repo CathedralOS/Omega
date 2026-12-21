@@ -477,6 +477,13 @@ fn slice_element_addresses_use_the_formals_borrowed_backing() {
                     access: None,
                 },
             ),
+            declaration(
+                3,
+                StructuralTypeShape::ElementView {
+                    element: id(1),
+                    access: Some(StructuralAccess::SharedBorrow),
+                },
+            ),
         ],
         Vec::new(),
     );
@@ -519,6 +526,11 @@ fn slice_element_addresses_use_the_formals_borrowed_backing() {
             assert_eq!(address.elements, indices);
             assert!(address.uses_borrowed_backing);
             assert_eq!(address.byte_offset, offset);
+            assert_eq!(address.region_element_end, Some(offset + 4));
+            let view = storage_address_geometry_at(id(3), None, path, &types.projections).unwrap();
+            assert_eq!(view.region_element_end, address.region_element_end);
+            assert_eq!(view.byte_offset, address.byte_offset);
+            assert_eq!(view.elements, address.elements);
             assert_eq!(address.pointer_slots.len(), 1);
             assert_eq!(address.pointer_slots[0].byte_offset, 0);
         }

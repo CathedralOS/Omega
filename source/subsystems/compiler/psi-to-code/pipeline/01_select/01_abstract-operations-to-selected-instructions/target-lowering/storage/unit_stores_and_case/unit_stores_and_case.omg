@@ -1175,7 +1175,7 @@ public machine resolve_structural_case_source(
             match block_parameter_index < block_params.length {
                 true -> {
                     let block_parameter: BlockParamEntry = block_params[block_parameter_index];
-                    match block_parameter.in_address_joins && block_parameter.is_address_join_type {
+                    match block_parameter.in_block_views || (block_parameter.in_address_joins && block_parameter.is_address_join_type) {
                         true ->
                             match is_reading_borrow_access(block_parameter.access) {
                                 true ->

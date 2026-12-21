@@ -11,6 +11,9 @@ pub struct PointerSlot {
 
 pub struct ReferenceSourceGeometry<Endpoint = StructuralTypeId> {
     pub region_root: StructuralTypeId, // Type of the storage region after the last pointer dereference.
+    /// End of the selected element relative to the last backing pointer
+    /// after runtime scaling. Fixed indices still contribute their stride.
+    pub region_element_end: Option<u32>,
     pub uses_borrowed_backing: bool,
     pub readable: bool, // False if any crossed `Reference` only grants `WriteOnlyBorrow`.
     pub selected: Endpoint,
@@ -101,6 +104,7 @@ pub(super) fn projection_at<Endpoint>(
     if path.is_empty() {
         return Some(ReferenceSourceGeometry {
             region_root: root,
+            region_element_end: None,
             uses_borrowed_backing: false,
             readable: true,
             selected: direct(root)?,
@@ -109,10 +113,8 @@ pub(super) fn projection_at<Endpoint>(
             elements: Vec::new(),
         });
     }
-    let first = calling_conventions::terminal_layout::borrowed_element_index(
-        shape(element, declarations)?,
-        path,
-    )?;
+    let element_shape = shape(element, declarations)?;
+    let first = calling_conventions::terminal_layout::borrowed_element_index(element_shape, path)?;
     let mut geometry = project(element, first.remaining)?;
     let count = usize::from(first.selector.is_some());
     for slot in &mut geometry.pointer_slots {
@@ -124,6 +126,8 @@ pub(super) fn projection_at<Endpoint>(
         slot.indices.start = 0;
     } else {
         geometry.byte_offset = geometry.byte_offset.checked_add(first.fixed_offset)?;
+        geometry.region_element_end =
+            Some(first.fixed_offset.checked_add(element_shape.byte_size)?);
     }
     if let Some((index, obligation, stride)) = first.selector {
         geometry.elements.insert(
@@ -300,12 +304,28 @@ pub(super) fn reference_geometry<Endpoint>(
     ) -> Option<(Endpoint, u32, Vec<RuntimeElement>)>,
 ) -> Option<ReferenceSourceGeometry<Endpoint>> {
     let regions = storage_projection_regions(root, path, declarations)?;
-    let (selected, byte_offset, leaf_elements) =
-        endpoint(regions.root, &path[regions.segment_start..])?;
+    let tail = &path[regions.segment_start..];
+    let (selected, byte_offset, leaf_elements) = endpoint(regions.root, tail)?;
+    let region_element_end = if let Some(
+        StructuralPathSegment::FixedIndex(_) | StructuralPathSegment::RuntimeIndex { .. },
+    ) = tail.first()
+        && let StructuralTypeShape::ElementView {
+            element,
+            access: Some(_),
+        } = &find_structural_type(declarations, regions.root)?.shape
+    {
+        let element_shape = shape(*element, declarations)?;
+        let first =
+            calling_conventions::terminal_layout::borrowed_element_index(element_shape, tail)?;
+        Some(first.fixed_offset.checked_add(element_shape.byte_size)?)
+    } else {
+        None
+    };
     let mut elements = regions.elements;
     elements.extend(leaf_elements);
     Some(ReferenceSourceGeometry {
         region_root: regions.root,
+        region_element_end,
         uses_borrowed_backing: regions.uses_borrowed_backing,
         readable: regions.readable,
         selected,

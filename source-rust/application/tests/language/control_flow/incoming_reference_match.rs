@@ -36,3 +36,8 @@ fn a_write_to_the_untaken_lender_while_the_match_is_live_is_refused() {
 fn a_match_dereferencing_borrowed_parameters_returns_plain_values() {
     assert_runs("source-rust/application/tests/fixtures/ownership/run/dereferenced_borrow_match");
 }
+
+#[test]
+fn case_dispatch_reads_payloads_inside_borrowed_slice_windows() {
+    assert_runs("source-rust/application/tests/fixtures/ownership/run/borrowed_slice_case");
+}
