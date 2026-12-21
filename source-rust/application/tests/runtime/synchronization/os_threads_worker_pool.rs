@@ -55,7 +55,7 @@ public machine main()
 reaches |core_wait|::WaitWake
 blocks?
 terminates?
-crashes? Trap crashes? Abort {
+crashes? Trap {
     let cpus: u64 = |worker_pool|::hardware_concurrency();
     let probe: u64 = 7u64;
     let mismatch_ok: bool = match blocks? |core_wait|::WaitWake::wait(@probe, 8u64) {
@@ -251,7 +251,7 @@ public machine main()
 blocks?
 terminates?
 reaches |core_wait|::WaitWake, |vmem|::OsPageMemory
-crashes? Trap crashes? Abort {
+crashes? Trap {
     let total_units: u64 = 1024u64;
     let stride: u64 = 64u64;
     let bytes: u64 = 65536u64;
@@ -515,7 +515,7 @@ reaches |process|::StandardOutput {
 
 public machine main()
 reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead + |process|::StandardOutput
-crashes? Trap crashes? Abort {
+crashes? Trap {
     let qos_ok: bool = |thread|::set_current_thread_high_priority();
     let topo: |cpu_topology|::CpuTopology = |cpu_topology|::query();
     let perf: u64 = |cpu_topology|::performance_core_count();
@@ -790,6 +790,19 @@ use {omega}/language/core/process/process_exit.omg as exit_process;
 use {system}/worker_pool/worker_pool.omg;
 use {system}/worker_pool/worker_pool_state.omg as pool_state;
 
+// The inline arm does not acquire the pool or need its Trap permission.
+machine run_inline(
+    pool: @|pool_state|::WorkerPoolState,
+    left: @[u8],
+    right: @[u8],
+    output: @mutable [u8]
+)
+    reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
+    blocks?
+    terminates? {
+    blocks? |worker_pool|::dispatch_byte_slice_shards(pool, 1u64, left, right, output, 64u64, 23u64);
+}
+
 public RowXorShard satisfies |worker_pool|::ByteSliceShardTask {
     machine run(
         input0: @[u8],
@@ -824,8 +837,7 @@ public machine main()
     reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite + |exit_process|::ProcessExit
     blocks?
     terminates?
-    crashes? Trap
-    crashes? Abort {
+    crashes? Trap {
     mutable in0: [u8; 4096];
     mutable in1: [u8; 4096];
     mutable out: [u8; 4096];
@@ -833,12 +845,14 @@ public machine main()
 
     mutable pool: |pool_state|::WorkerPoolState;
     |worker_pool|::initialize(@mutable pool);
+    blocks? run_inline(@pool, @in0[..], @in1[..], @mutable out[..]);
+    let inline_ok: bool = verify_out(@in0, @in1, @out, 23u8, 0u64);
     let handles: |pool_state|::WorkerPoolHandles = blocks? |worker_pool|::start_byte_slice_workers(@pool, 3u64);
     let workers: u64 = match handles.worker_count <= 64u64 { true -> handles.worker_count, false -> 64u64 };
     blocks? |worker_pool|::dispatch_byte_slice_shards(@pool, workers, @in0[..], @in1[..], @mutable out[..], 64u64, 0x5Au64);
     blocks? |worker_pool|::shutdown_byte_slice_workers(@pool, move handles);
 
-    let ok: bool = verify_out(@in0, @in1, @out, 0x5Au8, 0u64);
+    let ok: bool = inline_ok && verify_out(@in0, @in1, @out, 0x5Au8, 0u64);
     transition ok {
         true -> |exit_process|::ProcessExit::exit_process(0),
         false -> |exit_process|::ProcessExit::exit_process(1)

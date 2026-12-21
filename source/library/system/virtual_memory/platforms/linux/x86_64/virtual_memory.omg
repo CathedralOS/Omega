@@ -65,9 +65,7 @@ public LinuxX64VirtualMemory satisfies |vm|::VirtualMemoryHost {
     machine try_allocate(
         byte_count: u64
     ) -> |vm|::VirtualMemoryResult
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
+        reaches |vm|::OsPageMemory {
         |linux_vm|::try_allocate::<LinuxX64VirtualMemorySyscalls>(byte_count)
     }
 
@@ -76,17 +74,14 @@ public LinuxX64VirtualMemory satisfies |vm|::VirtualMemoryHost {
     ) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
         reaches |vm|::OsPageMemory
         ensures result.length >= byte_count
-        crashes? Trap
-        crashes? Abort {
+        crashes? Trap {
         |linux_vm|::allocate::<LinuxX64VirtualMemorySyscalls>(byte_count)
     }
 
     machine deallocate(
         storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
     )
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
+        reaches |vm|::OsPageMemory {
         |linux_vm|::deallocate::<LinuxX64VirtualMemorySyscalls>(storage);
     }
 }

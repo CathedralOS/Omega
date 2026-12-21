@@ -26,9 +26,7 @@ public trait VirtualMemoryIo {
 public machine try_allocate<const Io: VirtualMemoryIo>(
     byte_count: u64
 ) -> |vm|::VirtualMemoryResult
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
+    reaches |vm|::OsPageMemory {
     let aligned: u64 = |vm|::page_round_up_4k(byte_count);
     transition aligned == 0u64 {
         true -> |vm|::VirtualMemoryResult::Failed { code: -22i32 },
@@ -40,9 +38,7 @@ machine do_map<const Io: VirtualMemoryIo>(
     aligned: u64
 ) -> |vm|::VirtualMemoryResult
     requires aligned >= 4096u64
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
+    reaches |vm|::OsPageMemory {
     let raw: i64 = Io::mmap(0u64, aligned, 3u64, 34u64, -1i64, 0u64);
     transition raw > 0i64 {
         true -> check_extent::<Io>(raw as u64, aligned),
@@ -65,9 +61,7 @@ machine check_extent<const Io: VirtualMemoryIo>(
     aligned: u64
 ) -> |vm|::VirtualMemoryResult
     requires base != 0u64, aligned >= 4096u64
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
+    reaches |vm|::OsPageMemory {
     transition base <= 18446744073709551615u64 - aligned {
         true -> wrap_ok(base, aligned),
         false -> unmap_fail::<Io>(base, aligned)
@@ -79,9 +73,7 @@ machine wrap_ok(
     aligned: u64
 ) -> |vm|::VirtualMemoryResult
     requires base != 0u64, base <= 18446744073709551615u64 - aligned
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
+    reaches |vm|::OsPageMemory {
     let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |extent|::OsPageExtentProvider::grant(|extent|::Extent {
         base: base as address,
         length: aligned
@@ -93,9 +85,7 @@ machine unmap_fail<const Io: VirtualMemoryIo>(
     base: u64,
     aligned: u64
 ) -> |vm|::VirtualMemoryResult
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
+    reaches |vm|::OsPageMemory {
     let _rc: i64 = Io::munmap(base, aligned);
     |vm|::VirtualMemoryResult::Failed { code: -12i32 }
 }
@@ -105,8 +95,7 @@ public machine allocate<const Io: VirtualMemoryIo>(
 ) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
     reaches |vm|::OsPageMemory
     ensures result.length >= byte_count
-    crashes? Trap
-    crashes? Abort {
+    crashes? Trap {
     let aligned: u64 = |vm|::page_round_up_4k(byte_count);
     transition aligned == 0u64 || aligned < byte_count {
         true -> trap_alloc(byte_count),
@@ -119,8 +108,7 @@ machine trap_alloc(
 ) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
     reaches |vm|::OsPageMemory
     ensures result.length >= byte_count
-    crashes? Trap
-    crashes? Abort {
+    crashes? Trap {
     crash Trap;
 }
 
@@ -131,8 +119,7 @@ machine alloc_mapped<const Io: VirtualMemoryIo>(
     requires aligned >= byte_count, aligned >= 4096u64
     reaches |vm|::OsPageMemory
     ensures result.length >= byte_count
-    crashes? Trap
-    crashes? Abort {
+    crashes? Trap {
     let raw: i64 = Io::mmap(0u64, aligned, 3u64, 34u64, -1i64, 0u64);
     transition raw > 0i64 {
         true -> check_alloc::<Io>(byte_count, raw as u64, aligned),
@@ -148,8 +135,7 @@ machine check_alloc<const Io: VirtualMemoryIo>(
     requires base != 0u64, aligned >= byte_count, aligned >= 4096u64
     reaches |vm|::OsPageMemory
     ensures result.length >= byte_count
-    crashes? Trap
-    crashes? Abort {
+    crashes? Trap {
     transition base <= 18446744073709551615u64 - aligned {
         true -> grant_alloc(byte_count, base, aligned),
         false -> fail_unmap::<Io>(byte_count, base, aligned)
@@ -164,8 +150,7 @@ machine grant_alloc(
     requires base != 0u64, base <= 18446744073709551615u64 - aligned, aligned >= byte_count
     reaches |vm|::OsPageMemory
     ensures result.length >= byte_count
-    crashes? Trap
-    crashes? Abort {
+    crashes? Trap {
     |extent|::OsPageExtentProvider::grant(|extent|::Extent { base: base as address, length: aligned }) as + Granted + Vacant
 }
 
@@ -176,8 +161,7 @@ machine fail_unmap<const Io: VirtualMemoryIo>(
 ) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
     reaches |vm|::OsPageMemory
     ensures result.length >= byte_count
-    crashes? Trap
-    crashes? Abort {
+    crashes? Trap {
     let _rc: i64 = Io::munmap(base, aligned);
     crash Trap;
 }
@@ -185,9 +169,7 @@ machine fail_unmap<const Io: VirtualMemoryIo>(
 public machine deallocate<const Io: VirtualMemoryIo>(
     storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
 )
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
+    reaches |vm|::OsPageMemory {
     let raw: |extent|::Extent = storage as - Granted - Vacant;
     let { base, length } = raw;
     let base_addr: u64 = base as u64;
@@ -201,9 +183,7 @@ machine do_unmap<const Io: VirtualMemoryIo>(
     base: u64,
     length: u64
 )
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
+    reaches |vm|::OsPageMemory {
     let _rc: i64 = Io::munmap(base, length);
 }
 

@@ -19,9 +19,7 @@ boundary trait LinuxCpuTopologyIo {
         flags: i32
     ) -> i32
         requires flags == 524288i32
-        reaches |filesystem|::FilesystemContentRead
-        crashes? Trap
-        crashes? Abort;
+        reaches |filesystem|::FilesystemContentRead;
 
     machine read(
         file: i32,
@@ -29,31 +27,23 @@ boundary trait LinuxCpuTopologyIo {
         count: u64
     ) -> i64
         requires count <= 4096u64
-        reaches |filesystem|::FilesystemContentRead
-        crashes? Trap
-        crashes? Abort;
+        reaches |filesystem|::FilesystemContentRead;
 
     machine close(
         file: i32
     ) -> i32
-        reaches none
-        crashes? Trap
-        crashes? Abort;
+        reaches none;
 
     machine sysconf(
         name: i32
     ) -> i64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort;
+        reaches |core_wait|::WaitWake;
 }
 
 public LinuxCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
     machine query(
     ) -> |cpu_topology|::CpuTopology
-        reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead {
         let logical: u64 = positive_or(LinuxCpuTopologyIo::sysconf(84i32), 1u64);
         let line: u64 = positive_or(LinuxCpuTopologyIo::sysconf(190i32), 64u64);
         let l1d: u64 = positive_or(LinuxCpuTopologyIo::sysconf(188i32), 32768u64);
@@ -101,9 +91,7 @@ machine read_sysfs(
     path: @[u8; 80],
     out: @mutable [u8; 4096]
 ) -> u64
-    reaches |filesystem|::FilesystemContentRead
-    crashes? Trap
-    crashes? Abort {
+    reaches |filesystem|::FilesystemContentRead {
     let file: i32 = LinuxCpuTopologyIo::open_topology(path, 524288i32);
     transition file >= 0i32 {
         true -> read_and_close(file, out),
@@ -114,9 +102,7 @@ machine read_sysfs(
         file: i32,
         out: @mutable [u8; 4096]
     ) -> u64
-        reaches |filesystem|::FilesystemContentRead
-        crashes? Trap
-        crashes? Abort {
+        reaches |filesystem|::FilesystemContentRead {
         let count: i64 = LinuxCpuTopologyIo::read(file, out, 4096u64);
         _ = LinuxCpuTopologyIo::close(file);
         // A full buffer could contain just the prefix of a longer CPU list.
@@ -240,9 +226,7 @@ machine cpu_number(
 machine first_sibling(
     cpu: u64
 ) -> u64
-    reaches |filesystem|::FilesystemContentRead
-    crashes? Trap
-    crashes? Abort {
+    reaches |filesystem|::FilesystemContentRead {
     mutable path: [u8; 80];
     let start: u64 = append_bytes(@mutable path, "/sys/devices/system/cpu/cpu", 0u64, 0u64, 80u64);
     let end: u64 = append_decimal(@mutable path, start, cpu, 10000u64, 5u64);
@@ -284,9 +268,7 @@ machine observe_core(
     scan: @mutable CoreScan,
     cpu: u64
 ) -> bool
-    reaches |filesystem|::FilesystemContentRead
-    crashes? Trap
-    crashes? Abort {
+    reaches |filesystem|::FilesystemContentRead {
     let representative: u64 = first_sibling(cpu);
     transition representative <= cpu && representative < 65536u64 {
         true -> record(scan, representative),
@@ -321,8 +303,6 @@ machine observe_range(
 ) -> bool
     requires cpu <= last, last < 65536u64
     reaches |filesystem|::FilesystemContentRead
-    crashes? Trap
-    crashes? Abort
     terminates by remaining {
     let ok: bool = observe_core(scan, cpu);
     transition ok && cpu < last && remaining > 0u64 {
@@ -341,8 +321,6 @@ machine online_ranges(
 ) -> bool
     requires at < length, length <= 4096u64
     reaches |filesystem|::FilesystemContentRead
-    crashes? Trap
-    crashes? Abort
     terminates by remaining {
     let first: CpuNumber = cpu_number(bytes, length, at, 0u64, length);
     transition first.next > at && first.next < length && first.value >= minimum && first.value < 65536u64 && remaining > 0u64 {
@@ -360,8 +338,6 @@ machine online_ranges(
     ) -> bool
         requires at < first.next, first.next < length, length <= 4096u64, first.value < 65536u64, remaining > 0u64
         reaches |filesystem|::FilesystemContentRead
-        crashes? Trap
-        crashes? Abort
         terminates by remaining {
         let range: bool = bytes[first.next] == 45u8;
         let last: CpuNumber = match range {
@@ -385,8 +361,6 @@ machine online_ranges(
     ) -> bool
         requires at < last.next, last.next < length, length <= 4096u64, first <= last.value, last.value < 65536u64, remaining > 0u64
         reaches |filesystem|::FilesystemContentRead
-        crashes? Trap
-        crashes? Abort
         terminates by remaining {
         let ok: bool = observe_range(scan, first, last.value, last.value - first);
         let next: u64 = last.next + 1u64;
@@ -401,9 +375,7 @@ machine online_ranges(
 machine linux_physical_core_count(
     logical: u64
 ) -> u64
-    reaches |filesystem|::FilesystemContentRead
-    crashes? Trap
-    crashes? Abort {
+    reaches |filesystem|::FilesystemContentRead {
     mutable path: [u8; 80];
     _ = append_bytes(@mutable path, "/sys/devices/system/cpu/online\0", 0u64, 0u64, 80u64);
     mutable online: [u8; 4096];
@@ -419,9 +391,7 @@ machine linux_physical_core_count(
         logical: u64
     ) -> u64
         requires length > 0u64, length <= 4096u64
-        reaches |filesystem|::FilesystemContentRead
-        crashes? Trap
-        crashes? Abort {
+        reaches |filesystem|::FilesystemContentRead {
         mutable scan: CoreScan = CoreScan { .. };
         let ok: bool = online_ranges(@mutable scan, online, length, 0u64, 0u64, length);
         transition ok && scan.logical == logical && scan.physical > 0u64 {

@@ -8,9 +8,7 @@ public Wasm32WasiVirtualMemory satisfies |vm|::VirtualMemoryHost {
     machine try_allocate(
         byte_count: u64
     ) -> |vm|::VirtualMemoryResult
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
+        reaches |vm|::OsPageMemory {
         let aligned: u64 = round_up_64k(byte_count);
         transition aligned == 0u64 || aligned > 4294901760u64 {
             true -> (|vm|::VirtualMemoryResult::Failed { code: -12i32 }),
@@ -21,9 +19,7 @@ public Wasm32WasiVirtualMemory satisfies |vm|::VirtualMemoryHost {
             aligned: u64
         ) -> |vm|::VirtualMemoryResult
             requires aligned >= 65536u64, aligned <= 4294901760u64
-            reaches |vm|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
+            reaches |vm|::OsPageMemory {
             let pages: u64 = aligned / 65536u64;
             let old_pages: i64 = |wasm_prim|::WasmMemory::grow_pages(pages);
             transition old_pages > 0i64 {
@@ -36,9 +32,7 @@ public Wasm32WasiVirtualMemory satisfies |vm|::VirtualMemoryHost {
             old_pages: u64,
             aligned: u64
         ) -> |vm|::VirtualMemoryResult
-            requires old_pages >= 1u64, aligned >= 65536u64
-            crashes? Trap
-            crashes? Abort {
+            requires old_pages >= 1u64, aligned >= 65536u64 {
             transition old_pages <= 65535u64 && aligned <= 4294967295u64 && (old_pages * 65536u64) <= 4294967295u64 - aligned {
                 true -> build_extent(old_pages * 65536u64, aligned),
                 false -> (|vm|::VirtualMemoryResult::Failed { code: -12i32 })
@@ -49,9 +43,7 @@ public Wasm32WasiVirtualMemory satisfies |vm|::VirtualMemoryHost {
             base_u64: u64,
             aligned: u64
         ) -> |vm|::VirtualMemoryResult
-            requires base_u64 >= 65536u64, aligned >= 65536u64, base_u64 <= 4294967295u64, aligned <= 4294967295u64 - base_u64
-            crashes? Trap
-            crashes? Abort {
+            requires base_u64 >= 65536u64, aligned >= 65536u64, base_u64 <= 4294967295u64, aligned <= 4294967295u64 - base_u64 {
             let base_addr: address = base_u64 as address;
             let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |extent|::OsPageExtentProvider::grant(|extent|::Extent {
                 base: base_addr,
@@ -66,8 +58,7 @@ public Wasm32WasiVirtualMemory satisfies |vm|::VirtualMemoryHost {
     ) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
         reaches |vm|::OsPageMemory
         ensures result.length >= byte_count
-        crashes? Trap
-        crashes? Abort {
+        crashes? Trap {
         let aligned: u64 = round_up_64k(byte_count);
         transition aligned >= byte_count && aligned >= 65536u64 && aligned <= 4294901760u64 {
             true -> grow_or_trap(byte_count, aligned),
@@ -81,8 +72,7 @@ public Wasm32WasiVirtualMemory satisfies |vm|::VirtualMemoryHost {
             requires aligned >= byte_count, aligned >= 65536u64, aligned <= 4294901760u64
             reaches |vm|::OsPageMemory
             ensures result.length >= byte_count
-            crashes? Trap
-            crashes? Abort {
+            crashes? Trap {
             let pages: u64 = aligned / 65536u64;
             let old_pages: i64 = |wasm_prim|::WasmMemory::grow_pages(pages);
             transition old_pages > 0i64 {
@@ -98,8 +88,7 @@ public Wasm32WasiVirtualMemory satisfies |vm|::VirtualMemoryHost {
         ) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
             requires aligned >= byte_count, old_pages >= 1u64, aligned >= 65536u64
             ensures result.length >= byte_count
-            crashes? Trap
-            crashes? Abort {
+            crashes? Trap {
             transition old_pages <= 65535u64 && aligned <= 4294967295u64 && (old_pages * 65536u64) <= 4294967295u64 - aligned {
                 true -> build_ok(byte_count, old_pages * 65536u64, aligned),
                 false -> trap_alloc(byte_count)
@@ -113,8 +102,7 @@ public Wasm32WasiVirtualMemory satisfies |vm|::VirtualMemoryHost {
         ) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
             requires aligned >= byte_count, base_u64 >= 65536u64, aligned >= 65536u64, base_u64 <= 4294967295u64, aligned <= 4294967295u64 - base_u64
             ensures result.length >= byte_count
-            crashes? Trap
-            crashes? Abort {
+            crashes? Trap {
             let base_addr: address = base_u64 as address;
             |extent|::OsPageExtentProvider::grant(|extent|::Extent { base: base_addr, length: aligned }) as + Granted + Vacant
         }
@@ -123,8 +111,7 @@ public Wasm32WasiVirtualMemory satisfies |vm|::VirtualMemoryHost {
             byte_count: u64
         ) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
             ensures result.length >= byte_count
-            crashes? Trap
-            crashes? Abort {
+            crashes? Trap {
             crash Trap;
         }
     }
@@ -132,9 +119,7 @@ public Wasm32WasiVirtualMemory satisfies |vm|::VirtualMemoryHost {
     machine deallocate(
         storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
     )
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
+        reaches |vm|::OsPageMemory {
         let raw: |extent|::Extent = storage as - Granted - Vacant;
         let { base, length } = raw;
         let _ignored_base: address = base;

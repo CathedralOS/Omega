@@ -6,18 +6,14 @@ public boundary trait WasmMemory {
     machine grow_pages(
         delta_pages: u64
     ) -> i64
-        reaches none
-        crashes? Trap
-        crashes? Abort;
+        reaches none;
 }
 
 public WasmMemoryNativeProvider satisfies WasmMemory {
     boundary machine grow_pages(
         delta_pages: u64
     ) -> i64 satisfies WasmMemory::grow_pages
-        reaches none
-        crashes? Trap
-        crashes? Abort;
+        reaches none;
 }
 
 // Select only with shared memory and a host context that permits waiting.

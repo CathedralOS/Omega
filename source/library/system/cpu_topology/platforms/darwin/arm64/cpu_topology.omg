@@ -25,25 +25,19 @@ boundary trait DarwinCpuTopologyIo {
         newp: u64,
         newlen: u64
     ) -> i32
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort;
+        reaches |core_wait|::WaitWake;
 
     // Darwin `_SC_NPROCESSORS_ONLN` is 58.
     machine sysconf(
         name: i32
     ) -> i64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort;
+        reaches |core_wait|::WaitWake;
 }
 
 public DarwinCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
     machine query(
     ) -> |cpu_topology|::CpuTopology
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         // "hw.physicalcpu\0"
         let key_phys: [u8; 32] = [
             104u8,
@@ -339,9 +333,7 @@ public DarwinCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
         machine read_sysctl(
             key: @[u8; 32]
         ) -> u64
-            reaches |core_wait|::WaitWake
-            crashes? Trap
-            crashes? Abort {
+            reaches |core_wait|::WaitWake {
             mutable value: u64 = 0u64;
             mutable size: u64 = 8u64;
             let rc: i32 = DarwinCpuTopologyIo::sysctlbyname(key, @mutable value, @mutable size, 0u64, 0u64);
@@ -353,9 +345,7 @@ public DarwinCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
 
         machine fallback_sysconf_cpus(
         ) -> u64
-            reaches |core_wait|::WaitWake
-            crashes? Trap
-            crashes? Abort {
+            reaches |core_wait|::WaitWake {
             let raw: i64 = DarwinCpuTopologyIo::sysconf(58i32);
             transition raw > 0i64 {
                 true -> raw as u64,

@@ -249,8 +249,6 @@ data Result {
 }
 machine allocate() -> Result
     reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
 {
     transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
         |vm|::VirtualMemoryResult::Ok { extent } -> {
@@ -268,8 +266,6 @@ machine touch(bytes: @mutable [u8]) {
 }
 machine release(buffer: Buffer)
     reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
 {
     let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_byte_run(move buffer.storage);
     |vm|::VirtualMemoryHost::deallocate(move retired);
@@ -283,8 +279,6 @@ machine transfer(dst: @mutable [u8], src: @Buffer) -> bool {
 }
 machine grow(buffer: Buffer) -> bool
     reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort
 {
     transition allocate() {
         Result::Present { buffer as replacement } -> {
@@ -301,8 +295,6 @@ machine grow(buffer: Buffer) -> bool
 // The call may write external storage, but has no address into pending.
 machine forwarded() -> Result
     reaches |vm|::OsPageMemory + |process|::StandardError
-    crashes? Trap
-    crashes? Abort
     terminates?
 {
     let pending: Result = allocate();
@@ -312,8 +304,6 @@ machine forwarded() -> Result
 machine entry_start()
     reaches |vm|::OsPageMemory + |process|::StandardError
     terminates?
-    crashes? Trap
-    crashes? Abort
 {
     transition forwarded() {
         Result::Present { buffer } -> { _ = grow(move buffer); },

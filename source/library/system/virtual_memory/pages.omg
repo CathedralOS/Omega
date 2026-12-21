@@ -159,9 +159,7 @@ public machine reserve(
 public machine commit(
     reservation: Reservation
 ) -> CommitResult
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
+    reaches |vm|::OsPageMemory {
     let length: u64 = reservation.region.length;
     commit_range(reservation, 0, length)
 }
@@ -173,9 +171,7 @@ public machine commit_range(
     offset: u64,
     length: u64
 ) -> CommitResult
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
+    reaches |vm|::OsPageMemory {
     let origin: u64 = reservation.region.base;
     let capacity: u64 = reservation.region.length;
     let unit: u64 = page_size();
@@ -248,8 +244,7 @@ public machine whole_pages(
     base: u64,
     length: u64,
     unit: u64
-) -> Range
-    crashes? Trap {
+) -> Range {
     transition unit == 0 || unit > length || base > 18446744073709551615u64 - length {
         true -> Range { base: 0, length: 0 },
         false -> {
@@ -275,8 +270,7 @@ machine reclaim_interior(
     base: u64,
     length: u64
 )
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
+    reaches |vm|::OsPageMemory {
     transition length >= 1048576u64 {
         false -> {},
         true -> {
@@ -299,9 +293,7 @@ public data ZeroedAllocation<P, T> {
 machine release_zeroed<P, T>(
     storage: |run|::Run<P, T> in |run|::Run::Live<P, T>
 )
-    reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
+    reaches |vm|::OsPageMemory {
     let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<P, T>(move storage);
     |vm|::VirtualMemoryHost::deallocate(move retired);
 }
@@ -350,8 +342,7 @@ public machine allocate_zeroed<P, T>(
     needed: u64
 ) -> ZeroedAllocation<P, T>
     reaches |vm|::OsPageMemory
-    crashes? Trap
-    crashes? Abort {
+    crashes? Trap {
     let stride: u64 = size_of::<T>();
     transition stride == 0 || needed == 0 {
         true -> {

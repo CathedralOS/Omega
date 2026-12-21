@@ -22,9 +22,7 @@ const SLICE_DISPATCH_SPIN_BUDGET: u64 = 16384u64;
 
 public machine hardware_concurrency(
 ) -> u64
-    reaches |core_wait|::WaitWake
-    crashes? Trap
-    crashes? Abort {
+    reaches |core_wait|::WaitWake {
     let raw: u64 = |thread|::ThreadHost::logical_cpu_count();
     transition raw == 0u64 {
         true -> 1u64,
@@ -44,9 +42,7 @@ public machine hardware_concurrency(
 
 public machine physical_concurrency(
 ) -> u64
-    reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead
-    crashes? Trap
-    crashes? Abort {
+    reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead {
     let raw: u64 = |cpu_topology|::physical_core_count();
     transition raw == 0u64 {
         true -> 1u64,
@@ -66,9 +62,7 @@ public machine physical_concurrency(
 
 public machine performance_concurrency(
 ) -> u64
-    reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead
-    crashes? Trap
-    crashes? Abort {
+    reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead {
     let raw: u64 = |cpu_topology|::performance_core_count();
     transition raw == 0u64 {
         true -> 1u64,
@@ -223,9 +217,7 @@ public machine start(
 ) -> |pool_state|::WorkerPoolHandles
     reaches |core_wait|::WaitWake
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     let target_count: u64 = clamp_workers(requested_workers);
     mutable out: |pool_state|::WorkerPoolHandles;
     zero_handles(@mutable out, 0u64, 64u64);
@@ -294,9 +286,7 @@ public machine start(
     ) -> u64
         requires index <= 64u64, remaining <= 64u64
         terminates by remaining
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         transition remaining > 0u64 && index < 64u64 {
             true -> spawn_one(pool, out, index, remaining),
             false -> index
@@ -311,9 +301,7 @@ public machine start(
     ) -> u64
         requires index < 64u64, remaining <= 64u64, remaining > 0u64
         terminates by remaining
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         let handle: u64 = |thread|::ThreadHost::spawn_worker(pool);
         transition handle == 0u64 {
             true -> index,
@@ -330,9 +318,7 @@ public machine start(
     ) -> u64
         requires index < 64u64, remaining <= 64u64, remaining > 0u64
         terminates by remaining
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         out.handles[index] = handle;
         spawn_loop(pool, out, index + 1u64, remaining - 1u64)
     }
@@ -343,9 +329,7 @@ public machine start(
     )
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let seen: u64 = pool.started_workers.load(Receive);
         transition seen >= expected {
             true -> done(),
@@ -360,9 +344,7 @@ public machine start(
     )
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let _outcome: |core_wait|::WaitOutcome = blocks? |sys_wait|::AtomicWaitWake::wait(@pool.started_workers, seen);
         blocks? wait_started(pool, expected)
     }
@@ -381,9 +363,7 @@ public machine start_tasks(
 ) -> |pool_state|::WorkerPoolHandles
     reaches |core_wait|::WaitWake
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     blocks? start_worker_group::<spawn_task_resident>(pool, requested_workers)
 }
 
@@ -394,9 +374,7 @@ public machine start_float_slice_workers(
 ) -> |pool_state|::WorkerPoolHandles
     reaches |core_wait|::WaitWake
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     let handles: |pool_state|::WorkerPoolHandles = blocks? start_worker_group::<spawn_slice_resident>(pool, requested_workers);
     pool.slice_worker_count.store(handles.worker_count, Publish);
     move handles
@@ -409,9 +387,7 @@ public machine start_byte_slice_workers(
 ) -> |pool_state|::WorkerPoolHandles
     reaches |core_wait|::WaitWake
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     let handles: |pool_state|::WorkerPoolHandles = blocks? start_worker_group::<spawn_byte_slice_resident>(pool, requested_workers);
     pool.slice_worker_count.store(handles.worker_count, Publish);
     move handles
@@ -420,27 +396,21 @@ public machine start_byte_slice_workers(
 machine spawn_task_resident(
     pool: @|pool_state|::WorkerPoolState
 ) -> u64 satisfies |thread|::WorkerPoolSpawner::spawn_worker
-    reaches |core_wait|::WaitWake
-    crashes? Trap
-    crashes? Abort {
+    reaches |core_wait|::WaitWake {
     |thread|::TaskThreadHost::spawn_task_worker(pool)
 }
 
 machine spawn_slice_resident(
     pool: @|pool_state|::WorkerPoolState
 ) -> u64 satisfies |thread|::WorkerPoolSpawner::spawn_worker
-    reaches |core_wait|::WaitWake
-    crashes? Trap
-    crashes? Abort {
+    reaches |core_wait|::WaitWake {
     |thread|::FloatSliceThreadHost::spawn_slice_worker(pool)
 }
 
 machine spawn_byte_slice_resident(
     pool: @|pool_state|::WorkerPoolState
 ) -> u64 satisfies |thread|::WorkerPoolSpawner::spawn_worker
-    reaches |core_wait|::WaitWake
-    crashes? Trap
-    crashes? Abort {
+    reaches |core_wait|::WaitWake {
     |thread|::ByteSliceThreadHost::spawn_byte_slice_worker(pool)
 }
 
@@ -450,9 +420,7 @@ machine start_worker_group<const Spawn: |thread|::WorkerPoolSpawner::spawn_worke
 ) -> |pool_state|::WorkerPoolHandles
     reaches |core_wait|::WaitWake
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     let target_count: u64 = clamp_workers(requested_workers);
     mutable handles: |pool_state|::WorkerPoolHandles;
     zero_handles(@mutable handles, 0u64, 64u64);
@@ -493,9 +461,7 @@ machine start_worker_group<const Spawn: |thread|::WorkerPoolSpawner::spawn_worke
         target_count: u64
     ) -> u64
         requires target_count >= 1u64, target_count <= 64u64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         let handle: u64 = Spawn(pool);
         transition handle == 0u64 {
             true -> 0u64,
@@ -510,9 +476,7 @@ machine start_worker_group<const Spawn: |thread|::WorkerPoolSpawner::spawn_worke
         handle: u64
     ) -> u64
         requires target_count >= 1u64, target_count <= 64u64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         handles.handles[0u64] = handle;
         spawn_loop(pool, handles, 1u64, target_count - 1u64)
     }
@@ -551,9 +515,7 @@ machine start_worker_group<const Spawn: |thread|::WorkerPoolSpawner::spawn_worke
     ) -> u64
         requires index <= 64u64, remaining <= 64u64
         terminates by remaining
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         transition remaining > 0u64 && index < 64u64 {
             true -> spawn_one(pool, handles, index, remaining),
             false -> index
@@ -568,9 +530,7 @@ machine start_worker_group<const Spawn: |thread|::WorkerPoolSpawner::spawn_worke
     ) -> u64
         requires index < 64u64, remaining <= 64u64, remaining > 0u64
         terminates by remaining
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         let handle: u64 = Spawn(pool);
         transition handle == 0u64 {
             true -> index,
@@ -587,9 +547,7 @@ machine start_worker_group<const Spawn: |thread|::WorkerPoolSpawner::spawn_worke
     ) -> u64
         requires index < 64u64, remaining <= 64u64, remaining > 0u64
         terminates by remaining
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         handles.handles[index] = handle;
         spawn_loop(pool, handles, index + 1u64, remaining - 1u64)
     }
@@ -600,9 +558,7 @@ machine start_worker_group<const Spawn: |thread|::WorkerPoolSpawner::spawn_worke
     )
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let seen: u64 = pool.started_workers.load(Receive);
         transition seen >= expected {
             true -> done(),
@@ -617,9 +573,7 @@ machine start_worker_group<const Spawn: |thread|::WorkerPoolSpawner::spawn_worke
     )
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let _outcome: |core_wait|::WaitOutcome = blocks? |sys_wait|::AtomicWaitWake::wait(@pool.started_workers, seen);
         blocks? wait_started(pool, expected)
     }
@@ -635,9 +589,7 @@ public machine wait_idle(
 )
     reaches |core_wait|::WaitWake
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     let active: u64 = pool.active_workers.load(Receive);
     transition active == 0u64 {
         true -> done(),
@@ -650,9 +602,7 @@ public machine wait_idle(
     )
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let _outcome: |core_wait|::WaitOutcome = blocks? |sys_wait|::AtomicWaitWake::wait(@pool.active_workers, active);
         blocks? wait_idle(pool)
     }
@@ -672,9 +622,7 @@ public machine dispatch_fetch_add(
 )
     reaches |core_wait|::WaitWake
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     transition worker_count == 0u64 || ticket_count == 0u64 {
         true -> done(),
         false -> blocks? run_batch(pool, worker_count, ticket_count, delta)
@@ -688,9 +636,7 @@ public machine dispatch_fetch_add(
     )
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         blocks? wait_idle(pool);
         pool.task_kind.store(1u64, Publish);
         pool.task_arg.store(delta, Publish);
@@ -717,9 +663,7 @@ public machine dispatch_tasks(
 )
     reaches |core_wait|::WaitWake
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     transition worker_count == 0u64 || ticket_count == 0u64 {
         true -> done(),
         false -> blocks? run_batch(pool, worker_count, ticket_count, task_arg)
@@ -733,9 +677,7 @@ public machine dispatch_tasks(
     )
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         blocks? wait_idle(pool);
         pool.task_kind.store(2u64, Publish);
         pool.task_arg.store(task_arg, Publish);
@@ -810,9 +752,7 @@ public machine shutdown_and_join(
 )
     reaches |core_wait|::WaitWake
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     blocks? wait_idle(pool);
     pool.shutdown.store(1u64, Publish);
     let _prev_epoch: u64 = pool.epoch.fetch_add(1u64, ReceivePublish);
@@ -825,9 +765,7 @@ machine join_worker_handles(
 )
     reaches |core_wait|::WaitWake
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     let count: u64 = clamp_count(handles.worker_count);
     blocks? join_loop(@handles, 0u64, count);
 
@@ -850,9 +788,7 @@ machine join_worker_handles(
         requires index <= 64u64, remaining <= 64u64
         terminates by remaining
         reaches |core_wait|::WaitWake
-        blocks?
-        crashes? Trap
-        crashes? Abort {
+        blocks? {
         transition remaining > 0u64 && index < 64u64 {
             true -> blocks? join_one(handles, index, remaining),
             false -> done()
@@ -867,9 +803,7 @@ machine join_worker_handles(
         requires index < 64u64, remaining <= 64u64, remaining > 0u64
         terminates by remaining
         reaches |core_wait|::WaitWake
-        blocks?
-        crashes? Trap
-        crashes? Abort {
+        blocks? {
         blocks? |thread|::ThreadHost::join_worker(handles.handles[index]);
         blocks? join_loop(handles, index + 1u64, remaining - 1u64)
     }
@@ -1086,8 +1020,7 @@ public machine dispatch_float_slice_shards(
     reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
     blocks?
     terminates?
-    crashes? Trap
-    crashes? Abort {
+    crashes? Trap worker_count >= 2u64 && output.length > 0u64 {
     transition worker_count < 2u64 || output.length == 0u64 {
         true -> dispatch_float_slice_shards_inline(weights, activations, output, 18446744073709551615u64),
         false -> blocks? dispatch_resident_slices(pool, worker_count, weights, activations, output)
@@ -1105,8 +1038,7 @@ machine dispatch_resident_slices(
     reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
     blocks?
     terminates?
-    crashes? Trap
-    crashes? Abort {
+    crashes? Trap {
     let shard_count: u64 = worker_count + 1u64;
     let output_length: u64 = output.length;
     let first_width: u64 = first_shard_width(output_length, shard_count);
@@ -1148,8 +1080,7 @@ machine publish_and_compute(
     reaches |core_wait|::WaitWake
     blocks?
     terminates?
-    crashes? Trap
-    crashes? Abort {
+    crashes? Trap {
     acquire_slice_dispatch(pool, 64u64);
     let resident_count: u64 = pool.slice_worker_count.load(Receive);
     transition resident_count == worker_count {
@@ -1179,9 +1110,7 @@ machine compute_locked_slice_dispatch(
     requires first_width > 0u64, first_width <= output.length
     reaches |core_wait|::WaitWake
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     let weights_address: u64 = slice_base_address(weights);
     let activations_address: u64 = slice_base_address(activations);
     let output_address: u64 = address_of(@output[0u64]) as u64;
@@ -1396,9 +1325,7 @@ public machine worker_pool_run_float_slice_loop(
 )
     reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     let worker_index: u64 = pool.next_worker_id.fetch_add(1u64, ReceivePublish);
     let _started: u64 = pool.started_workers.fetch_add(1u64, ReceivePublish);
     let _woken_coordinator: |core_wait|::WakeCount = |sys_wait|::AtomicWaitWake::wake_one(@pool.started_workers);
@@ -1411,9 +1338,7 @@ public machine worker_pool_run_float_slice_loop(
     )
         reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         spin_for_dispatch_epoch(pool, seen_epoch, SLICE_DISPATCH_SPIN_BUDGET);
         let current_epoch: u64 = pool.dispatch_epoch.load(Receive);
         let stopping: u64 = pool.shutdown.load(Receive);
@@ -1431,9 +1356,7 @@ public machine worker_pool_run_float_slice_loop(
     )
         reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         transition current_epoch == seen_epoch {
             true -> blocks? park(pool, shard_index, seen_epoch),
             false -> blocks? run_dispatch(pool, shard_index, current_epoch)
@@ -1447,9 +1370,7 @@ public machine worker_pool_run_float_slice_loop(
     )
         reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let _outcome: |core_wait|::WaitOutcome = blocks? |sys_wait|::AtomicWaitWake::wait(@pool.dispatch_epoch, seen_epoch);
         blocks? await_dispatch(pool, shard_index, seen_epoch)
     }
@@ -1461,9 +1382,7 @@ public machine worker_pool_run_float_slice_loop(
     )
         reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         run_dispatched_slice_shard(pool, shard_index);
         record_slice_completion(pool, shard_index);
         let _completed: u64 = pool.completed_shards.fetch_add(1u64, ReceivePublish);
@@ -1481,9 +1400,7 @@ public machine worker_pool_run_float_slice_loop(
     )
         reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let _woken: |core_wait|::WakeCount = |sys_wait|::AtomicWaitWake::wake_one(@pool.active_workers);
         blocks? await_dispatch(pool, shard_index, current_epoch)
     }
@@ -1517,8 +1434,7 @@ public machine shutdown_float_slice_workers(
     reaches |core_wait|::WaitWake
     blocks?
     terminates?
-    crashes? Trap
-    crashes? Abort {
+    crashes? Trap {
     let outcome: |atomic_layout|::AtomicCompareExchangeOutcome<u64> = pool.dispatch_lock
         .compare_exchange(0u64, 1u64, Receive, NoOrdering);
     transition outcome {
@@ -1533,9 +1449,7 @@ machine finish_slice_shutdown(
 )
     reaches |core_wait|::WaitWake
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     pool.slice_worker_count.store(0u64, NoOrdering);
     pool.shutdown.store(1u64, Publish);
     let _previous_epoch: u64 = pool.dispatch_epoch.fetch_add(1u64, ReceivePublish);
@@ -1684,9 +1598,7 @@ public machine parallel_for_ranges(
 )
     reaches |core_wait|::WaitWake
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     transition job.total_items == 0u64 || job.chunk_size == 0u64 {
         true -> done(),
         false -> blocks? run_job(pool, job)
@@ -1699,9 +1611,7 @@ public machine parallel_for_ranges(
         requires job.total_items > 0u64, job.chunk_size > 0u64
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let tickets: u64 = ceil_div(job.total_items, job.chunk_size);
         pool.range_total.store(job.total_items, Publish);
         pool.range_chunk.store(job.chunk_size, Publish);
@@ -1764,9 +1674,7 @@ public machine scoped_parallel_for_ranges(
 )
     reaches |core_wait|::WaitWake
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     transition total_items == 0u64 || chunk_size == 0u64 {
         true -> done(),
         false -> blocks? execute(worker_count, total_items, chunk_size, task_arg)
@@ -1781,9 +1689,7 @@ public machine scoped_parallel_for_ranges(
         requires total_items > 0u64, chunk_size > 0u64
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         mutable pool: |pool_state|::WorkerPoolState;
         initialize(@mutable pool);
         transition worker_count <= 1u64 {
@@ -1818,9 +1724,7 @@ public machine scoped_parallel_for_ranges(
     )
         reaches |core_wait|::WaitWake
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let handles: |pool_state|::WorkerPoolHandles = blocks? start_tasks(pool, worker_count);
         let job: |pool_state|::SharedBufferJob = |pool_state|::SharedBufferJob {
             worker_count: handles.worker_count,
@@ -1871,8 +1775,7 @@ public machine dispatch_byte_slice_shards(
     reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
     blocks?
     terminates?
-    crashes? Trap
-    crashes? Abort {
+    crashes? Trap worker_count >= 2u64 && output.length / row_stride >= 2u64 {
     let total_units: u64 = output.length / row_stride;
     transition worker_count < 2u64 || total_units < 2u64 {
         true -> dispatch_byte_slice_shards_inline(input0, input1, output, row_stride, task_arg),
@@ -1912,8 +1815,7 @@ machine dispatch_resident_byte_slices(
     reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
     blocks?
     terminates?
-    crashes? Trap
-    crashes? Abort {
+    crashes? Trap {
     let shard_count: u64 = worker_count + 1u64;
     let first_units: u64 = first_unit_width(total_units, shard_count);
     let first_bytes: u64 = first_units *% row_stride;
@@ -1958,8 +1860,7 @@ machine publish_and_compute_bytes(
     reaches |core_wait|::WaitWake
     blocks?
     terminates?
-    crashes? Trap
-    crashes? Abort {
+    crashes? Trap {
     acquire_slice_dispatch(pool, 64u64);
     let resident_count: u64 = pool.slice_worker_count.load(Receive);
     transition resident_count == worker_count {
@@ -1983,9 +1884,7 @@ machine compute_locked_byte_dispatch(
     requires first_bytes > 0u64, first_bytes <= output.length, row_stride > 0u64
     reaches |core_wait|::WaitWake
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     let in0_addr: u64 = byte_slice_base_address(input0);
     let in1_addr: u64 = byte_slice_base_address(input1);
     let out_addr: u64 = address_of(@output[0u64]) as u64;
@@ -2110,9 +2009,7 @@ public machine worker_pool_run_byte_slice_loop(
 )
     reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
     blocks?
-    terminates?
-    crashes? Trap
-    crashes? Abort {
+    terminates? {
     let worker_index: u64 = pool.next_worker_id.fetch_add(1u64, ReceivePublish);
     let _started: u64 = pool.started_workers.fetch_add(1u64, ReceivePublish);
     let _woken_coordinator: |core_wait|::WakeCount = |sys_wait|::AtomicWaitWake::wake_one(@pool.started_workers);
@@ -2125,9 +2022,7 @@ public machine worker_pool_run_byte_slice_loop(
     )
         reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let current_epoch: u64 = pool.dispatch_epoch.load(Receive);
         transition current_epoch != seen_epoch {
             true -> blocks? handle_byte_epoch(pool, shard_index, current_epoch),
@@ -2142,9 +2037,7 @@ public machine worker_pool_run_byte_slice_loop(
     )
         reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         spin_for_dispatch_epoch(pool, seen_epoch, SLICE_DISPATCH_SPIN_BUDGET);
         let polled_epoch: u64 = pool.dispatch_epoch.load(Receive);
         transition polled_epoch != seen_epoch {
@@ -2160,9 +2053,7 @@ public machine worker_pool_run_byte_slice_loop(
     )
         reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         _ = blocks? |sys_wait|::AtomicWaitWake::wait(@pool.dispatch_epoch, seen_epoch);
         blocks? await_byte_dispatch(pool, shard_index, seen_epoch)
     }
@@ -2174,9 +2065,7 @@ public machine worker_pool_run_byte_slice_loop(
     )
         reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let stop: u64 = pool.shutdown.load(Receive);
         transition stop != 0u64 {
             true -> {},
@@ -2191,9 +2080,7 @@ public machine worker_pool_run_byte_slice_loop(
     )
         reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         run_dispatched_byte_shard(pool, shard_index);
         let _done: u64 = pool.completed_shards.fetch_add(1u64, ReceivePublish);
         record_byte_completion(pool, shard_index);
@@ -2211,9 +2098,7 @@ public machine worker_pool_run_byte_slice_loop(
     )
         reaches |core_wait|::WaitWake + |native_borrow|::RawMemoryRead + |native_borrow|::RawMemoryWrite
         blocks?
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let _woken: |core_wait|::WakeCount = |sys_wait|::AtomicWaitWake::wake_one(@pool.active_workers);
         blocks? await_byte_dispatch(pool, shard_index, current_epoch)
     }
@@ -2247,7 +2132,6 @@ public machine shutdown_byte_slice_workers(
     reaches |core_wait|::WaitWake
     blocks?
     terminates?
-    crashes? Trap
-    crashes? Abort {
+    crashes? Trap {
     blocks? shutdown_float_slice_workers(pool, move handles);
 }

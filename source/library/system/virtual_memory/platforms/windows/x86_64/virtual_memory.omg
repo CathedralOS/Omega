@@ -33,9 +33,7 @@ public WindowsVirtualMemory satisfies |vm|::VirtualMemoryHost {
     machine try_allocate(
         byte_count: u64
     ) -> |vm|::VirtualMemoryResult
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
+        reaches |vm|::OsPageMemory {
         let aligned: u64 = |vm|::page_round_up_4k(byte_count);
         transition aligned == 0u64 {
             true -> |vm|::VirtualMemoryResult::Failed { code: -22i32 },
@@ -46,9 +44,7 @@ public WindowsVirtualMemory satisfies |vm|::VirtualMemoryHost {
             aligned: u64
         ) -> |vm|::VirtualMemoryResult
             requires aligned >= 4096u64
-            reaches |vm|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
+            reaches |vm|::OsPageMemory {
             let base: u64 = WindowsVirtualMemoryIo::virtual_alloc(0u64, aligned, 12288u32, 4u32);
             transition base != 0u64 {
                 true -> check_extent(base, aligned),
@@ -61,9 +57,7 @@ public WindowsVirtualMemory satisfies |vm|::VirtualMemoryHost {
             aligned: u64
         ) -> |vm|::VirtualMemoryResult
             requires base != 0u64, aligned >= 4096u64
-            reaches |vm|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
+            reaches |vm|::OsPageMemory {
             transition base <= 18446744073709551615u64 - aligned {
                 true -> wrap_ok(base, aligned),
                 false -> free_fail(base)
@@ -75,9 +69,7 @@ public WindowsVirtualMemory satisfies |vm|::VirtualMemoryHost {
             aligned: u64
         ) -> |vm|::VirtualMemoryResult
             requires base != 0u64, base <= 18446744073709551615u64 - aligned
-            reaches |vm|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
+            reaches |vm|::OsPageMemory {
             let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |extent|::OsPageExtentProvider::grant(|extent|::Extent {
                 base: base as address,
                 length: aligned
@@ -88,9 +80,7 @@ public WindowsVirtualMemory satisfies |vm|::VirtualMemoryHost {
         machine free_fail(
             base: u64
         ) -> |vm|::VirtualMemoryResult
-            reaches |vm|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
+            reaches |vm|::OsPageMemory {
             let _ok: i32 = WindowsVirtualMemoryIo::virtual_free(base, 0u64, 32768u32);
             |vm|::VirtualMemoryResult::Failed { code: -12i32 }
         }
@@ -101,8 +91,7 @@ public WindowsVirtualMemory satisfies |vm|::VirtualMemoryHost {
     ) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
         reaches |vm|::OsPageMemory
         ensures result.length >= byte_count
-        crashes? Trap
-        crashes? Abort {
+        crashes? Trap {
         let aligned: u64 = |vm|::page_round_up_4k(byte_count);
         transition aligned == 0u64 || aligned < byte_count {
             true -> trap_alloc(byte_count),
@@ -114,8 +103,7 @@ public WindowsVirtualMemory satisfies |vm|::VirtualMemoryHost {
         ) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
             reaches |vm|::OsPageMemory
             ensures result.length >= byte_count
-            crashes? Trap
-            crashes? Abort {
+            crashes? Trap {
             crash Trap;
         }
 
@@ -126,8 +114,7 @@ public WindowsVirtualMemory satisfies |vm|::VirtualMemoryHost {
             requires aligned >= byte_count, aligned >= 4096u64
             reaches |vm|::OsPageMemory
             ensures result.length >= byte_count
-            crashes? Trap
-            crashes? Abort {
+            crashes? Trap {
             let base: u64 = WindowsVirtualMemoryIo::virtual_alloc(0u64, aligned, 12288u32, 4u32);
             transition base != 0u64 {
                 true -> check_alloc(byte_count, base, aligned),
@@ -143,8 +130,7 @@ public WindowsVirtualMemory satisfies |vm|::VirtualMemoryHost {
             requires base != 0u64, aligned >= byte_count, aligned >= 4096u64
             reaches |vm|::OsPageMemory
             ensures result.length >= byte_count
-            crashes? Trap
-            crashes? Abort {
+            crashes? Trap {
             transition base <= 18446744073709551615u64 - aligned {
                 true -> grant_alloc(byte_count, base, aligned),
                 false -> fail_free(byte_count, base)
@@ -159,8 +145,7 @@ public WindowsVirtualMemory satisfies |vm|::VirtualMemoryHost {
             requires base != 0u64, base <= 18446744073709551615u64 - aligned, aligned >= byte_count
             reaches |vm|::OsPageMemory
             ensures result.length >= byte_count
-            crashes? Trap
-            crashes? Abort {
+            crashes? Trap {
             |extent|::OsPageExtentProvider::grant(|extent|::Extent { base: base as address, length: aligned }) as + Granted + Vacant
         }
 
@@ -170,8 +155,7 @@ public WindowsVirtualMemory satisfies |vm|::VirtualMemoryHost {
         ) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
             reaches |vm|::OsPageMemory
             ensures result.length >= byte_count
-            crashes? Trap
-            crashes? Abort {
+            crashes? Trap {
             let _ok: i32 = WindowsVirtualMemoryIo::virtual_free(base, 0u64, 32768u32);
             crash Trap;
         }
@@ -180,9 +164,7 @@ public WindowsVirtualMemory satisfies |vm|::VirtualMemoryHost {
     machine deallocate(
         storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
     )
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
+        reaches |vm|::OsPageMemory {
         let raw: |extent|::Extent = storage as - Granted - Vacant;
         let { base, length } = raw;
         let base_addr: u64 = base as u64;
@@ -194,9 +176,7 @@ public WindowsVirtualMemory satisfies |vm|::VirtualMemoryHost {
         machine do_free(
             base: u64
         )
-            reaches |vm|::OsPageMemory
-            crashes? Trap
-            crashes? Abort {
+            reaches |vm|::OsPageMemory {
             let _ok: i32 = WindowsVirtualMemoryIo::virtual_free(base, 0u64, 32768u32);
         }
 

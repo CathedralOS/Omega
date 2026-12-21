@@ -794,14 +794,14 @@ machine expect(cond: bool) crashes? Trap {
     machine ok() {}
 }
 
-machine fail_bump(b: |bump|::Bump) reaches |vm|::OsPageMemory crashes Trap crashes? Abort {
+machine fail_bump(b: |bump|::Bump) reaches |vm|::OsPageMemory crashes Trap {
     |vm|::VirtualMemoryHost::deallocate(move b.tail);
     fail();
 }
 
 machine finish_bump(b: |bump|::Bump, part: |bump_mem|::VacantStorage)
 requires part.base == b.base, embed(part.length) + embed(b.remaining) == embed(b.capacity), part.length == 128u64
-reaches |vm|::OsPageMemory, |proc_auth|::StandardOutput crashes? Trap crashes? Abort
+reaches |vm|::OsPageMemory, |proc_auth|::StandardOutput crashes? Trap
 {
     let released: |bump|::Released = |bump|::release(move b, move part);
     let reset_b: |bump|::Bump = |bump|::reset(move released.strategy, move released.retired_storage);
@@ -810,7 +810,7 @@ reaches |vm|::OsPageMemory, |proc_auth|::StandardOutput crashes? Trap crashes? A
 }
 
 machine exercise_bump(raw: |ext|::Extent in |ext|::Extent::Granted & |ext|::Extent::Vacant)
-reaches |vm|::OsPageMemory, |proc_auth|::StandardOutput crashes? Trap crashes? Abort
+reaches |vm|::OsPageMemory, |proc_auth|::StandardOutput crashes? Trap
 {
     expect(raw.length >= 4096u64);
     let vacant: |bump_mem|::VacantStorage = raw;
@@ -821,7 +821,7 @@ reaches |vm|::OsPageMemory, |proc_auth|::StandardOutput crashes? Trap crashes? A
     }
 
     machine check_part(b: |bump|::Bump, part: |bump_mem|::VacantStorage)
-    reaches |vm|::OsPageMemory, |proc_auth|::StandardOutput crashes? Trap crashes? Abort
+    reaches |vm|::OsPageMemory, |proc_auth|::StandardOutput crashes? Trap
     {
         transition part.base == b.base && part.length == 128u64 && b.remaining <= b.capacity && part.length == b.capacity - b.remaining {
             true -> finish_bump(move b, move part),
@@ -830,7 +830,7 @@ reaches |vm|::OsPageMemory, |proc_auth|::StandardOutput crashes? Trap crashes? A
     }
 
     machine fail_both(b: |bump|::Bump, part: |bump_mem|::VacantStorage)
-    reaches |vm|::OsPageMemory crashes Trap crashes? Abort
+    reaches |vm|::OsPageMemory crashes Trap
     {
         |vm|::VirtualMemoryHost::deallocate(move part);
         |vm|::VirtualMemoryHost::deallocate(move b.tail);
@@ -838,7 +838,7 @@ reaches |vm|::OsPageMemory, |proc_auth|::StandardOutput crashes? Trap crashes? A
     }
 }
 
-public machine entry() reaches |vm|::OsPageMemory, |proc_auth|::StandardOutput crashes? Trap crashes? Abort {
+public machine entry() reaches |vm|::OsPageMemory, |proc_auth|::StandardOutput crashes? Trap {
     transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
         |vm|::VirtualMemoryResult::Ok { extent } -> exercise_bump(move extent),
         |vm|::VirtualMemoryResult::Failed { .. } -> fail()
