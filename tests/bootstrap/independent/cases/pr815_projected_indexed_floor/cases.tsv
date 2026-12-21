@@ -1,0 +1,6 @@
+pr815_ne0_sub1_ok	exit	42
+pr815_gt0_sub1_ok	exit	42
+pr815_clobber_bad	refuse	2	300	bound
+pr815_diff_index_bad	refuse	2	255	bound
+pr815_wrong_branch_bad	refuse	2	229	bound
+pr815_no_guard_bad	refuse	2	202	bound

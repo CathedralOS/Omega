@@ -13431,6 +13431,16 @@ machine OmegaScalarCompiler::prove_bound(
         transition (minimum <= 0) && (maximum >= 0) &&
             (self.prove_projected_word_ceiling(state_index, before, expression, maximum, 0, guard, truth) == 1) {
             true -> 1
+            _ -> projected_indexed()
+        }
+    }
+    machine projected_indexed() {
+        transition (omega_unsigned_width(self.cell_types[294912 + expression]) > 0) &&
+            ((minimum <= 0) || (self.guard_implies(OmegaGuardGoal::IndexedFloor(expression, minimum), guard, truth) == 1) ||
+                (self.statement_arm_indexed_goal(state_index, before, expression, OmegaGuardGoal::IndexedFloor(expression, minimum)) == 1)) &&
+            ((maximum < 0) || (self.guard_implies(OmegaGuardGoal::IndexedCeiling(expression, maximum), guard, truth) == 1) ||
+                (self.statement_arm_indexed_goal(state_index, before, expression, OmegaGuardGoal::IndexedCeiling(expression, maximum)) == 1)) {
+            true -> 1
             _ -> unsigned_upper()
         }
     }
