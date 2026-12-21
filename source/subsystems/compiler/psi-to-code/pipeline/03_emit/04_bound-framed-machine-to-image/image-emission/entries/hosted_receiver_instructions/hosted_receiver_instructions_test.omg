@@ -1,3 +1,5 @@
+use {image_emission_hosted_entry_storage}/hosted_entry_storage.omg as storage;
+use {physical_recipes}/frame_and_imports.omg as recipe;
 use hosted_receiver_instructions.omg as hri;
 
 public data HostedReceiverInstructionsTestFn = machine() crashes? Trap;
@@ -27,7 +29,7 @@ machine assert_true(
 public machine test_addresses_rip_relative_and_residences()
     satisfies HostedReceiverInstructionsTests::run
     crashes? Trap {
-    let parts: |hri|::HostedEntryPartitions = |hri|::HostedEntryPartitions {
+    let parts: |storage|::HostedEntryPartitions = |storage|::HostedEntryPartitions {
         saved_continuation_offset: 0x10u64,
         stack_offset: 0x20u64,
         stack_byte_count: 0x80u64,
@@ -54,33 +56,38 @@ public machine test_addresses_rip_relative_and_residences()
     // Place 2 recipes starting at receiver_allocation = 0x200a0:
     // Recipe 0: align=16, contents=24, header=8 -> orig=0x200a0, hdr=0x200b8, next=0x200c0
     // Recipe 1: align=32, contents=32, header=8 -> orig=0x200c0, hdr=0x200e0, end=0x200e8
-    let recipes: [|hri|::RecipeExtent; 2] = [
-        |hri|::RecipeExtent {
+    let recipes: [|recipe|::PrivateRamExtent; 2] = [
+        |recipe|::PrivateRamExtent {
             alignment: 16u64,
-            contents_len: 24u64,
-            observation_header_len: 8u64
+            contents_bytes: 24u64,
+            observation_header_bytes: 8u64
         },
-        |hri|::RecipeExtent {
+        |recipe|::PrivateRamExtent {
             alignment: 32u64,
-            contents_len: 32u64,
-            observation_header_len: 8u64
+            contents_bytes: 32u64,
+            observation_header_bytes: 8u64
         }
     ];
-    mutable out: [|hri|::RecipeResidence; 2] = [
-        |hri|::RecipeResidence { original: 0u64, header: 0u64 },
-        |hri|::RecipeResidence { original: 0u64, header: 0u64 }
+    mutable out: [|storage|::PrivateRamPlacement; 2] = [
+        |storage|::PrivateRamPlacement { offset: 0u64, header_offset: 0u64, .. },
+        |storage|::PrivateRamPlacement { offset: 0u64, header_offset: 0u64, .. }
     ];
-    assert_true(|hri|::place_recipe_residences(0x200a0u64, 0x200e8u64, @recipes[..], @mutable out[..]));
-    assert_true(out[0].original == 0x200a0u64 && out[0].header == 0x200b8u64);
-    assert_true(out[1].original == 0x200c0u64 && out[1].header == 0x200e0u64);
+    assert_true(|storage|::place_private_ram(addrs.receiver_allocation, @recipes[..], |storage|::Placement::RequireEnd { end: 0x200e8u64 }, @mutable out[..]).ok);
+    assert_true(out[0].offset == 0x200a0u64 && out[0].header_offset == 0x200b8u64);
+    assert_true(out[1].offset == 0x200c0u64 && out[1].header_offset == 0x200e0u64);
     // Failing placement must leave out_residences untouched.
-    mutable sentinel: [|hri|::RecipeResidence; 2] = [
-        |hri|::RecipeResidence { original: 0xdeadbeefu64, header: 0x1111u64 },
-        |hri|::RecipeResidence { original: 0xcafebabeu64, header: 0x2222u64 }
+    mutable sentinel: [|storage|::PrivateRamPlacement; 2] = [
+        |storage|::PrivateRamPlacement { offset: 0xdeadbeefu64, header_offset: 0x1111u64, .. },
+        |storage|::PrivateRamPlacement { offset: 0xcafebabeu64, header_offset: 0x2222u64, .. }
     ];
-    assert_true(!|hri|::place_recipe_residences(0x200a0u64, 0x200f0u64, @recipes[..], @mutable sentinel[..]));
-    assert_true(sentinel[0].original == 0xdeadbeefu64 && sentinel[0].header == 0x1111u64);
-    assert_true(sentinel[1].original == 0xcafebabeu64 && sentinel[1].header == 0x2222u64);
+    assert_true(!|storage|::place_private_ram(
+        addrs.receiver_allocation,
+        @recipes[..],
+        |storage|::Placement::RequireEnd { end: 0x200f0u64 },
+        @mutable sentinel[..]
+    ).ok);
+    assert_true(sentinel[0].offset == 0xdeadbeefu64 && sentinel[0].header_offset == 0x1111u64);
+    assert_true(sentinel[1].offset == 0xcafebabeu64 && sentinel[1].header_offset == 0x2222u64);
 }
 
 public machine test_aarch64_instruction_decoders()
@@ -125,37 +132,4 @@ public machine test_aarch64_instruction_decoders()
     assert_true(!|hri|::verify_aarch64_branch26(0x1000u64, 0x14000008u32, true, 0x1020u64));
     assert_true(|hri|::verify_aarch64_branch26(0x1000u64, 0x17fffffcu32, false, 0x0ff0u64));
     assert_true(!|hri|::verify_aarch64_branch26(0x1002u64, 0x94000008u32, true, 0x1022u64));
-}
-
-public machine test_place_recipe_residences_soa()
-    satisfies HostedReceiverInstructionsTests::run
-    crashes? Trap {
-    let alignments: [u64; 2] = [16u64, 32u64];
-    let contents: [u64; 2] = [24u64, 32u64];
-    let headers: [u64; 2] = [8u64, 8u64];
-    mutable out_orig: [u64; 2] = [0u64, 0u64];
-    mutable out_hdr: [u64; 2] = [0u64, 0u64];
-    assert_true(|hri|::place_recipe_residences_soa(
-        0x200a0u64,
-        0x200e8u64,
-        @alignments[..],
-        @contents[..],
-        @headers[..],
-        @mutable out_orig[..],
-        @mutable out_hdr[..]
-    ));
-    assert_true(out_orig[0] == 0x200a0u64 && out_hdr[0] == 0x200b8u64);
-    assert_true(out_orig[1] == 0x200c0u64 && out_hdr[1] == 0x200e0u64);
-
-    // Mismatched expected end leaves outputs untouched.
-    assert_true(!|hri|::place_recipe_residences_soa(
-        0x200a0u64,
-        0x200f0u64,
-        @alignments[..],
-        @contents[..],
-        @headers[..],
-        @mutable out_orig[..],
-        @mutable out_hdr[..]
-    ));
-    assert_true(out_orig[0] == 0x200a0u64 && out_hdr[1] == 0x200e0u64);
 }

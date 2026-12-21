@@ -1,3 +1,4 @@
+use {image_emission_hosted_entry_storage}/hosted_entry_storage.omg as storage;
 use hosted_unit_entry.omg as hue;
 
 public data HostedUnitEntryTestFn = machine() crashes? Trap;
@@ -257,10 +258,12 @@ public machine test_pe_elf_macho_and_x86_owned_entry_checks()
     shim[27] = 0xc0u8;
     shim[28] = 0xc3u8;
 
-    let parts: |hue|::HostedEntryPartitions = |hue|::HostedEntryPartitions {
+    let parts: |storage|::HostedEntryPartitions = |storage|::HostedEntryPartitions {
         saved_continuation_offset: 0x10u64,
         stack_offset: 0x20u64,
-        stack_byte_count: 0x40u64
+        stack_byte_count: 0x40u64,
+        allocation_offset: 0x60u64,
+        end_offset: 0x60u64
     };
     assert_true(|hue|::validate_x86_64_owned_entry_bytes(|hue|::TARGET_MACOS_X64, @shim[..], 0x10000u64, 0x0ff00u64, 0x20000u64, parts));
     // Tampering a single byte rejects.

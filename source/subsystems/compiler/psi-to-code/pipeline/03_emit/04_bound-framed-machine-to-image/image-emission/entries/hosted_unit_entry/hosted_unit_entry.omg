@@ -1,3 +1,4 @@
+use {image_emission_hosted_entry_storage}/hosted_entry_storage.omg as storage;
 // Hosted Unit entry surface, header-target, and x86-64 owned-stack verification.
 // 1:1 port of image-emission/src/entries/hosted_unit_entry/{hosted_unit_entry,owned_stack}.rs.
 
@@ -24,12 +25,6 @@ public const TARGET_WINDOWS_ARM64: u64 = 4u64;
 public const TARGET_LINUX_X64: u64 = 5u64;
 public const TARGET_LINUX_ARM64: u64 = 6u64;
 public const TARGET_UNSUPPORTED: u64 = 0u64;
-
-public data HostedEntryPartitions [copy] {
-    saved_continuation_offset: u64;
-    stack_offset: u64;
-    stack_byte_count: u64;
-}
 
 public data ExecutableRegion [copy] {
     is_compiler_function: bool8;
@@ -1039,7 +1034,7 @@ public machine validate_x86_64_owned_entry_bytes(
     address: u64,
     entry: u64,
     bss: u64,
-    partitions: HostedEntryPartitions
+    partitions: |storage|::HostedEntryPartitions
 ) -> bool8 {
     let continuation: U64Result = checked_add_u64(bss, partitions.saved_continuation_offset);
     let stack_base: U64Result = checked_add_u64(bss, partitions.stack_offset);

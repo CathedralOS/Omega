@@ -1,3 +1,5 @@
+use {image_emission_hosted_entry_storage}/hosted_entry_storage.omg as storage;
+use {physical_recipes}/frame_and_imports.omg as recipe;
 use hosted_unit_stacks.omg as unit_stacks;
 
 public data HostedUnitStacksTestFn = machine() crashes? Trap;
@@ -236,9 +238,10 @@ public machine test_owned_stack_partitions_and_x64_validation()
     assert_true(arm_stack.ok && arm_stack.value == 16u64);
 
     // Place partitions with existing_bss = 8, stack = 48, 1 private RAM extent (align 32, 64 bytes + 16 header)
-    let extents: [|unit_stacks|::PrivateRamExtent; 1] = [|unit_stacks|::PrivateRamExtent { alignment: 32u64, contents_bytes: 64u64, observation_header_bytes: 16u64 }];
-    let placed: |unit_stacks|::PartitionPlacementResult = |unit_stacks|::compute_hosted_entry_partitions(8u64, 48u64, @extents[..]);
-    assert_true(placed.ok);
+    let extents: [|recipe|::PrivateRamExtent; 1] = [|recipe|::PrivateRamExtent { alignment: 32u64, contents_bytes: 64u64, observation_header_bytes: 16u64 }];
+    mutable unused: [|storage|::PrivateRamPlacement; 0] = [];
+    let placed: |storage|::PlaceResult = |storage|::place_hosted_entry_partitions(48, 8, @extents[..], |storage|::Placement::Measure, @mutable unused[..]);
+    assert_true(placed.status == |storage|::STATUS_OK);
     assert_true(placed.partitions.saved_continuation_offset == 16u64);
     assert_true(placed.partitions.stack_offset == 32u64);
     assert_true(placed.partitions.allocation_offset == 80u64);
@@ -367,8 +370,8 @@ public machine test_owned_stack_partitions_and_x64_validation()
     assert_true(|unit_stacks|::validate_owned_stack_entry(owned_check, @extents[..], @bad_owned_shim[..]) == |unit_stacks|::STATUS_X64_OWNED_BYTES_MISMATCH);
 
     // Non-power-of-two private RAM alignment must fail closed
-    let bad_extents: [|unit_stacks|::PrivateRamExtent; 1] = [|unit_stacks|::PrivateRamExtent { alignment: 24u64, contents_bytes: 64u64, observation_header_bytes: 16u64 }];
-    assert_true(!|unit_stacks|::compute_hosted_entry_partitions(8u64, 48u64, @bad_extents[..]).ok);
+    let bad_extents: [|recipe|::PrivateRamExtent; 1] = [|recipe|::PrivateRamExtent { alignment: 24u64, contents_bytes: 64u64, observation_header_bytes: 16u64 }];
+    assert_true(|storage|::place_hosted_entry_partitions(48, 8, @bad_extents[..], |storage|::Placement::Measure, @mutable unused[..]).status == |storage|::ERR_INVALID_BACKING);
 
     // Unsupported target_kind must fail closed across stack sizing and entry verification.
     let bad_target_stack: |unit_stacks|::CheckedU64 = |unit_stacks|::expected_owned_stack_bytes(99u32, 40u64);

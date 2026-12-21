@@ -1,8 +1,13 @@
+use {omega}/build/dependency.omg;
 use hosted_entry_storage_test.omg as hestest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "image_emission_hosted_entry_storage" };
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../../../../representations/bound-framed-machine/physical-recipes" })
+    );
     _ = builder.tests.group::<|hestest|::HostedEntryStorageTests::run, |hestest|::run_hosted_entry_storage_test>();
 }
