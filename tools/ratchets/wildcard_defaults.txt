@@ -127,7 +127,6 @@
 1 source/subsystems/compiler/psi/artifact/optimization-selections/optimization_selections.omg
 1 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar_row_writer.omg
 1 source/subsystems/compiler/psi/artifact/wire/codecs/proofs/math_proof_slots.omg
-3 source/subsystems/compiler/psi/artifact/wire/interface_summary.omg
 1 source/subsystems/compiler/psi/execution-inputs/providers/bindings/memberships.omg
 2 source/subsystems/compiler/psi/execution-inputs/providers/reach/logical_reach.omg
 3 source/subsystems/compiler/psi/execution-inputs/scalar-applications/checks/entry_checks.omg

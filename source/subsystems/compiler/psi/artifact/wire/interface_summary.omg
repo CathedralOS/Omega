@@ -1,24 +1,13 @@
-// Modular `.psi` Section 6 interface summaries (`PSISUM\0\0`), aligned machine
-// summary tables (`PSIALN\0\0`), and modular container framing
-// (`PSIMOD\0\0`) for O(summary size) cross-package loading.
-//
-// Implements Mark 3 M20 (`wiki/drafts/designs/mark3/25_m20_100m_loc_self_hosting.md` §3
-// and `01_program_arena_and_decls.md`) with:
-// - Naturally aligned 64-byte `MachineSummary` records (written-contract-proved bounds,
-//   never body-inferred private helper bounds), 32-byte `PublicDeclSummary` records,
-//   and 32-byte `PublicTypeSummary` records.
-// - Zero hard caps: all encode/decode routines operate on caller-owned slices with
-//   exact length/count probing (`encoded_interface_summary_len`, `peek_interface_summary_counts`).
-// - Zero `HashMap`/`BTreeMap`: strictly-increasing IDs with O(log N) binary lookup.
-// - `stage_trust.md`-compliant admission: decoding verifies canonical structure,
-//   `LoadAccount` budgets, FIPS 180-4 `content_sha256`, `abi_hash`, and domain-separated
-//   `section_digest`, while reusing any summary judgment requires explicit host trust
-//   (`admit_interface_summary`) for the exact semantic identity, package, and ABI.
-
+// Section 6, its modular framing and the cache-line-aligned machine view.
+// Both machine tables use the same 64-byte record. Only PSISUM appends
+// the separate per-machine content commitment.
+use codecs/sections/interface/identities.omg as ids;
+use codecs/sections/interface/rows.omg;
+use codecs/values/semantic_prefix.omg as prefix;
 use {wire}/codec_bytes.omg as cb;
 use {wire}/cursor.omg as cur;
 use {wire}/hashes/digest_encoder.omg as de;
-use {wire}/hashes/sha256.omg;
+
 use loading_and_sections.omg as loading;
 
 // ---- Wire format constants ----
@@ -30,33 +19,7 @@ public const ALIGNED_MACHINE_SUMMARY_MAGIC: [u8; 8] = [80u8, 83u8, 73u8, 65u8, 7
 public const ALIGNED_MACHINE_SUMMARY_FORMAT_MARKER: u16 = 1u16;
 public const ALIGNED_MACHINE_SUMMARY_HEADER_BYTES: u64 = 128u64;
 
-// Header layout (129 bytes fixed before counted tables):
-//   0..8     magic ("PSISUM\0\0")
-//   8..10    format_marker (u16 LE)
-//   10..11   compat_flags (u8)
-//   11..13   vocabulary_marker (u16 LE)
-//   13..45   program_fingerprint ([u8; 32])
-//   45..53   package_id (u64 LE, nonzero)
-//   53..85   abi_hash ([u8; 32])
-//   85..117  content_sha256 ([u8; 32])
-//   117..121 machine_count (u32 LE)
-//   121..125 decl_count (u32 LE)
-//   125..129 type_count (u32 LE)
-// Total header = 129 bytes; followed by:
-//   machine_count * 64 bytes (`MachineSummary`)
-//   decl_count * 32 bytes (`PublicDeclSummary`)
-//   type_count * 32 bytes (`PublicTypeSummary`)
-public const INTERFACE_SUMMARY_HEADER_BYTES: u64 = 129u64;
-public const MACHINE_SUMMARY_WIRE_BYTES: u64 = 64u64;
-public const DECL_SUMMARY_WIRE_BYTES: u64 = 32u64;
-public const TYPE_SUMMARY_WIRE_BYTES: u64 = 32u64;
-
-// Optional compatibility flag byte bits.
-public const COMPAT_FLAG_HAS_MACHINES: u8 = 1u8;
-public const COMPAT_FLAG_HAS_DECLS: u8 = 2u8;
-public const COMPAT_FLAG_HAS_TYPES: u8 = 4u8;
-public const COMPAT_FLAG_KNOWN_MASK: u8 = 7u8;
-
+public const MACHINE_RECORD_BYTES: u64 = 64;
 // `MachineSummary.flags` bits.
 public const MACHINE_FLAG_CAN_RETURN_NORMALLY: u32 = 1u32;
 public const MACHINE_FLAG_SUMMARIZED: u32 = 2u32;
@@ -71,34 +34,6 @@ public const CRASH_ROUTE_TRAP: u32 = 1u32;
 public const CRASH_ROUTE_ABORT: u32 = 2u32;
 public const CRASH_ROUTE_KNOWN_MASK: u32 = 3u32;
 
-// `PublicDeclSummary.kind` tags (aligned with `01_program_arena_and_decls.md`).
-public const DECL_KIND_DATA: u8 = 1u8;
-public const DECL_KIND_MACHINE: u8 = 2u8;
-public const DECL_KIND_TRAIT: u8 = 3u8;
-public const DECL_KIND_CONFORMANCE: u8 = 4u8;
-public const DECL_KIND_DOMAIN: u8 = 5u8;
-public const DECL_KIND_CONST: u8 = 6u8;
-public const DECL_KIND_PROPOSITION: u8 = 7u8;
-
-// `PublicDeclSummary.visibility_flags` bits.
-public const DECL_FLAG_PUBLIC: u8 = 1u8;
-public const DECL_FLAG_BOUNDARY: u8 = 2u8;
-public const DECL_FLAG_COPY: u8 = 4u8;
-public const DECL_FLAG_LINEAR: u8 = 8u8;
-public const DECL_FLAG_KNOWN_MASK: u8 = 15u8;
-
-// `PublicTypeSummary.kind` tags (aligned with `01_program_arena_and_decls.md`).
-public const TYPE_KIND_UNIT: u8 = 1u8;
-public const TYPE_KIND_BOOL: u8 = 2u8;
-public const TYPE_KIND_INT: u8 = 3u8;
-public const TYPE_KIND_FLOAT: u8 = 4u8;
-public const TYPE_KIND_REF: u8 = 5u8;
-public const TYPE_KIND_ARRAY: u8 = 6u8;
-public const TYPE_KIND_SLICE: u8 = 7u8;
-public const TYPE_KIND_NAMED: u8 = 8u8;
-public const TYPE_KIND_GENERIC_PARAM: u8 = 9u8;
-
-// Modular `.psi` container constants (for O(1) Section 6 seeking).
 public const MODULAR_PSI_MAGIC: [u8; 8] = [80u8, 83u8, 73u8, 77u8, 79u8, 68u8, 0u8, 0u8];
 public const MODULAR_PSI_FORMAT_MARKER: u16 = 1u16;
 public const MODULAR_PSI_HEADER_BYTES: u64 = 19u64;
@@ -111,128 +46,38 @@ public const SUMMARY_OK: u8 = 0u8;
 public const SUMMARY_ERR_INVALID_MAGIC: u8 = 1u8;
 public const SUMMARY_ERR_UNSUPPORTED_FORMAT: u8 = 2u8;
 public const SUMMARY_ERR_UNSUPPORTED_VOCABULARY: u8 = 3u8;
-public const SUMMARY_ERR_UNKNOWN_COMPAT_FLAGS: u8 = 4u8;
+
 public const SUMMARY_ERR_TRUNCATED: u8 = 5u8;
 public const SUMMARY_ERR_TRAILING_BYTES: u8 = 6u8;
 public const SUMMARY_ERR_ZERO_IDENTITY: u8 = 7u8;
 public const SUMMARY_ERR_NON_CANONICAL_ORDER: u8 = 8u8;
 public const SUMMARY_ERR_INVALID_RECORD: u8 = 9u8;
-public const SUMMARY_ERR_CONTENT_SHA256_MISMATCH: u8 = 10u8;
+
 public const SUMMARY_ERR_ABI_HASH_MISMATCH: u8 = 11u8;
 public const SUMMARY_ERR_OUTPUT_TOO_SMALL: u8 = 12u8;
 public const SUMMARY_ERR_WORK_EXHAUSTED: u8 = 13u8;
 public const SUMMARY_ERR_SECTION_MISSING: u8 = 14u8;
 public const SUMMARY_ERR_INVALID_ALIGNED_HEADER: u8 = 15u8;
 
-// `stage_trust.md` admission status codes.
-public const ADMIT_OK: u8 = 0u8;
-public const ADMIT_ERR_UNTRUSTED_PRODUCER: u8 = 1u8;
-public const ADMIT_ERR_SEMANTIC_MISMATCH: u8 = 2u8;
-public const ADMIT_ERR_PACKAGE_MISMATCH: u8 = 3u8;
-public const ADMIT_ERR_ABI_MISMATCH: u8 = 4u8;
-public const ADMIT_ERR_DIGEST_MISMATCH: u8 = 5u8;
-
-// ---- POD summary records ----
-
 // Exact 64-byte naturally aligned machine interface summary (1 cache line).
 // `ret_lo` and `ret_hi` carry written-contract-proved bounds only.
 public data MachineSummary [copy] {
-    machine_id: u64;
-    abi_hash: u64;
+    decl_id: u64;
     reaches_mask: u64;
     write_frame: u64;
     ret_lo: i64;
     ret_hi: i64;
+    abi_hash: u64;
     crashes_mask: u32;
     flags: u32;
     frame_bytes: u32;
     code_offset: u32;
 }
 
-// Exact 32-byte public declaration summary (2 per cache line).
-public data PublicDeclSummary [copy] {
-    decl_id: u64;
-    abi_hash: u64;
-    name_hash: u64;
-    kind: u8;
-    visibility_flags: u8;
-    param_count: u16;
-    member_count: u32;
-}
-
-// Exact 32-byte public type layout summary (2 per cache line).
-public data PublicTypeSummary [copy] {
-    type_id: u64;
-    decl_id: u64;
-    size_bytes: u32;
-    align_bytes: u32;
-    kind: u8;
-    flags: u8;
-    bit_width: u16;
-    field_count: u32;
-}
-
-public data InterfaceSummaryHeader [copy] {
-    format_marker: u16;
-    compat_flags: u8;
-    semantic: |loading|::TerminalPsiIdentity;
-    package_id: u64;
-    abi_hash: [u8; 32];
-    content_sha256: [u8; 32];
-    section_digest: [u8; 32];
-    machine_count: u32;
-    decl_count: u32;
-    type_count: u32;
-}
-
-public data InterfaceSummaryCounts [copy] {
-    status: u8;
-    compat_flags: u8;
-    machine_count: u32;
-    decl_count: u32;
-    type_count: u32;
-}
-
-public data InterfaceSummaryEncodeResult [copy] {
-    status: u8;
-    written_bytes: u64;
-    header: InterfaceSummaryHeader;
-}
-
-public data InterfaceSummaryDecodeResult [copy] {
-    status: u8;
-    header: InterfaceSummaryHeader;
-    machines_written: u64;
-    decls_written: u64;
-    types_written: u64;
-}
-
 public data SectionSpanResult [copy] {
     status: u8;
     offset: u64;
     length: u64;
-}
-
-public data SummaryLookupResult [copy] {
-    found: bool;
-    index: u64;
-}
-
-// Explicit host trust policy required by `wiki/drafts/designs/stage_trust.md`.
-// A clean decode or matching hash alone never grants reuse permission.
-public data HostSummaryTrustPolicy [copy] {
-    host_explicitly_trusts_producer: bool;
-    expected_semantic: |loading|::TerminalPsiIdentity;
-    expected_package_id: u64;
-    require_abi_match: bool;
-    expected_abi_hash: [u8; 32];
-    require_exact_section_digest: bool;
-    expected_section_digest: [u8; 32];
-}
-
-public data SummaryAdmissionResult [copy] {
-    status: u8;
-    admitted: bool;
 }
 
 public data AlignedMachineSummaryHeader [copy] {
@@ -256,12 +101,338 @@ public data AlignedMachineSummaryDecodeResult [copy] {
     machines_written: u64;
 }
 
-// ---- Zero / sentinel constructors ----
+// Fixed semantic header, followed by the five count-prefixed Rust tables.
+// A decoded section borrows offsets into the original PSISUM byte slice.
+// Zero is the implicit empty identity. Names use caller-owned index storage.
+public const HEADER_BYTES: u64 = 108;
+public const MACHINE_ENTRY_BYTES: u64 = 96;
+
+public data Commitments [copy] {
+    semantic: |loading|::TerminalPsiIdentity;
+    abi_hash: [u8; 32];
+    content_sha256: [u8; 32];
+}
+
+public data Section [copy] {
+    status: u8;
+    commitments: Commitments;
+    identity_count: u64;
+    decls: |rows|::Table;
+    types: |rows|::Table;
+    fields: |rows|::Table;
+    machines: |rows|::Table;
+}
+
+public data MachineEntry [copy] {
+    record: MachineSummary;
+    content_digest: [u8; 32];
+}
+
+public data EncodeResult [copy] {
+    status: u8;
+    written_bytes: u64;
+}
+
+machine refuse(
+    status: u8
+) -> Section {
+    Section { status: status, .. }
+}
+
+machine zero(
+    bytes: [u8; 32]
+) -> bool {
+    |loading|::bytes32_eq(bytes, |loading|::bytes32_zero())
+}
+
+// The digest covers each table count as a u64 and the packed ABI fields,
+// excluding the content digest following each machine's cache line.
+public machine decode_interface_summary_section(
+    encoded: @[u8],
+    enc: @mutable |de|::DomainDigestEncoder,
+    work: @mutable |loading|::LoadAccount,
+    slots: @mutable [|prefix|::IdentitySlot]
+) -> Section {
+    transition {
+        !charge_work(work, encoded.length) -> refuse(SUMMARY_ERR_WORK_EXHAUSTED),
+        encoded.length < HEADER_BYTES -> refuse(SUMMARY_ERR_TRUNCATED),
+        !magic_matches(encoded, @INTERFACE_SUMMARY_MAGIC[..]) -> refuse(SUMMARY_ERR_INVALID_MAGIC),
+        |cb|::u16_from_le_bytes(encoded[8], encoded[9]) != INTERFACE_SUMMARY_FORMAT_MARKER -> refuse(SUMMARY_ERR_UNSUPPORTED_FORMAT),
+        _ -> {
+            let semantic: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity {
+                vocabulary_marker: |cb|::u16_from_le_bytes(encoded[10], encoded[11]),
+                program_fingerprint: read_bytes32(encoded, 12)
+            };
+            let expected: [u8; 32] = read_bytes32(encoded, 44);
+            let content: [u8; 32] = read_bytes32(encoded, 76);
+            let section: Section = scan(encoded, semantic, content, enc, work, slots);
+            transition {
+                section.status != SUMMARY_OK -> section,
+                !|loading|::bytes32_eq(expected, section.commitments.abi_hash) -> refuse(SUMMARY_ERR_ABI_HASH_MISMATCH),
+                _ -> section
+            }
+        }
+    }
+}
+
+machine scan(
+    encoded: @[u8],
+    semantic: |loading|::TerminalPsiIdentity,
+    content: [u8; 32],
+    enc: @mutable |de|::DomainDigestEncoder,
+    work: @mutable |loading|::LoadAccount,
+    slots: @mutable [|prefix|::IdentitySlot]
+) -> Section {
+    |de|::dde_init(enc, "psi-terminal-interface-summary-abi.v1\0");
+    let names: |ids|::Scan = |ids|::scan(encoded, HEADER_BYTES, slots, enc, work);
+    transition {
+        semantic.vocabulary_marker == 0 -> refuse(SUMMARY_ERR_UNSUPPORTED_VOCABULARY),
+        zero(semantic.program_fingerprint) || zero(content) -> refuse(SUMMARY_ERR_ZERO_IDENTITY),
+        names.exhausted && names.count > slots.length / 2 -> Section {
+                status: SUMMARY_ERR_OUTPUT_TOO_SMALL,
+                identity_count: names.count,
+                ..
+            },
+        names.exhausted -> refuse(SUMMARY_ERR_WORK_EXHAUSTED),
+        !names.ok -> refuse(SUMMARY_ERR_INVALID_RECORD),
+        _ -> {
+            mutable pos: |cur|::Cursor = |cur|::Cursor { offset: names.end };
+            let decls: |rows|::Table = |rows|::read_table(encoded, @mutable pos, |rows|::DECL_BYTES);
+            let types: |rows|::Table = |rows|::read_table(encoded, @mutable pos, |rows|::TYPE_BYTES);
+            let fields: |rows|::Table = |rows|::read_table(encoded, @mutable pos, |rows|::FIELD_BYTES);
+            let machines: |rows|::Table = |rows|::read_table(encoded, @mutable pos, MACHINE_ENTRY_BYTES);
+            transition {
+                decls.width == 0 || types.width == 0 || fields.width == 0 || machines.width == 0 -> refuse(SUMMARY_ERR_TRUNCATED),
+                pos.offset != encoded.length -> refuse(SUMMARY_ERR_TRAILING_BYTES),
+                // The shared name index debits nonempty identities and any
+                // collision probes. Include identity zero and each public row.
+                !charge_work(work, 1) || !charge_work(work, decls.count) || !charge_work(work, types.count) || !charge_work(work, fields.count) || !charge_work(work, machines.count) ->
+                    refuse(SUMMARY_ERR_WORK_EXHAUSTED),
+                !|rows|::validate(encoded, names.count, decls, types, fields, enc) -> refuse(SUMMARY_ERR_INVALID_RECORD),
+                _ -> {
+                    |de|::dde_len(enc, machines.count);
+                    let status: u8 = scan_machines(encoded, enc, machines.start, machines.count, 0);
+                    let abi: [u8; 32] = |de|::dde_finish(enc);
+                    transition {
+                        status != SUMMARY_OK -> refuse(status),
+                        zero(abi) -> refuse(SUMMARY_ERR_ZERO_IDENTITY),
+                        _ ->
+                            Section {
+                                status: SUMMARY_OK,
+                                commitments: Commitments { semantic: semantic, abi_hash: abi, content_sha256: content },
+                                identity_count: names.count,
+                                decls: decls,
+                                types: types,
+                                fields: fields,
+                                machines: machines
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_machines(
+    encoded: @[u8],
+    enc: @mutable |de|::DomainDigestEncoder,
+    pos: u64,
+    left: u64,
+    previous: u64
+) -> u8
+    terminates by left {
+    transition {
+        left == 0 -> SUMMARY_OK,
+        pos > |loading|::U64_MAX - MACHINE_ENTRY_BYTES || pos > encoded.length || encoded.length - pos < MACHINE_ENTRY_BYTES -> SUMMARY_ERR_TRUNCATED,
+        _ -> {
+            let row: MachineEntry = read_machine_entry(encoded, pos);
+            transition {
+                row.record.decl_id == 0 || zero(row.content_digest) -> SUMMARY_ERR_ZERO_IDENTITY,
+                row.record.decl_id <= previous -> SUMMARY_ERR_NON_CANONICAL_ORDER,
+                !machine_summary_valid(row.record) -> SUMMARY_ERR_INVALID_RECORD,
+                _ -> {
+                    |de|::dde_raw(enc, @encoded[pos..pos + MACHINE_RECORD_BYTES]);
+                    scan_machines(encoded, enc, pos + MACHINE_ENTRY_BYTES, left - 1, row.record.decl_id)
+                }
+            }
+        }
+    }
+}
+
+public machine read_machine_entry(
+    encoded: @[u8],
+    pos: u64
+) -> MachineEntry
+    requires pos <= |loading|::U64_MAX - MACHINE_ENTRY_BYTES && pos <= encoded.length && encoded.length - pos >= MACHINE_ENTRY_BYTES {
+    MachineEntry {
+        record: read_machine_record(encoded, pos),
+        content_digest: read_bytes32(encoded, pos + MACHINE_RECORD_BYTES)
+    }
+}
+
+// Reuse requires one exact host-authorized triple. The aligned table has
+// its own ABI commitment and the same semantic and content identity.
+public machine admit_interface_summary(
+    section: Section,
+    trusted: @[Commitments]
+) -> bool {
+    section.status == SUMMARY_OK && admits(section.commitments, trusted)
+}
+
+public machine admit_aligned_machine_summaries(
+    decoded: AlignedMachineSummaryDecodeResult,
+    trusted: @[Commitments]
+) -> bool {
+    decoded.status == SUMMARY_OK && admits(
+        Commitments {
+            semantic: decoded.header.semantic,
+            abi_hash: decoded.header.abi_hash,
+            content_sha256: decoded.header.content_sha256
+        },
+        trusted
+    )
+}
+
+machine admits(
+    actual: Commitments,
+    trusted: @[Commitments]
+) -> bool {
+    actual.semantic.vocabulary_marker != 0 && !zero(actual.semantic.program_fingerprint) && !zero(actual.abi_hash) && !zero(actual.content_sha256)
+        && matches(actual, trusted, 0)
+
+    machine matches(
+        actual: Commitments,
+        trusted: @[Commitments],
+        i: u64
+    ) -> bool
+        requires i <= trusted.length
+        terminates by trusted.length - i {
+        transition i < trusted.length {
+            false -> false,
+            true -> {
+                let expected: Commitments = trusted[i];
+                transition (|loading|::terminal_psi_identity_eq(actual.semantic, expected.semantic) && |loading|::bytes32_eq(actual.abi_hash, expected.abi_hash)
+                        && |loading|::bytes32_eq(actual.content_sha256, expected.content_sha256)) {
+                    true -> true,
+                    false -> matches(actual, trusted, i + 1)
+                }
+            }
+        }
+    }
+}
+
+// The module and its content commitment come from the producer. Seal the
+// emitted tables using the same structural checks and ABI walk as the reader.
+public machine encode_interface_summary_section(
+    semantic: |loading|::TerminalPsiIdentity,
+    content: [u8; 32],
+    pool: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    decls: @[|rows|::PublicDeclSummary],
+    types: @[|rows|::PublicTypeSummary],
+    fields: @[|rows|::PublicFieldSummary],
+    machines: @[MachineEntry],
+    enc: @mutable |de|::DomainDigestEncoder,
+    slots: @mutable [|prefix|::IdentitySlot],
+    out: @mutable [u8]
+) -> EncodeResult {
+    transition {
+        out.length < HEADER_BYTES || names.length > slots.length / 2 -> encode_error(SUMMARY_ERR_OUTPUT_TOO_SMALL),
+        decls.length > 4294967295 || types.length > 4294967295 || fields.length > 4294967295 || machines.length > 4294967295 ->
+            encode_error(SUMMARY_ERR_INVALID_RECORD),
+        _ -> {
+            let head: |cb|::WriteResult = |ids|::write(out, HEADER_BYTES, pool, names);
+            let d: |cb|::WriteResult = count_prefix(out, head, decls.length as u32);
+            let decl_end: |cb|::WriteResult = match d.ok {
+                true -> |rows|::write_decls(out, d.next_pos, decls, 0),
+                false -> d
+            };
+            let t: |cb|::WriteResult = count_prefix(out, decl_end, types.length as u32);
+            let type_end: |cb|::WriteResult = match t.ok {
+                true -> |rows|::write_types(out, t.next_pos, types, 0),
+                false -> t
+            };
+            let f: |cb|::WriteResult = count_prefix(out, type_end, fields.length as u32);
+            let field_end: |cb|::WriteResult = match f.ok {
+                true -> |rows|::write_fields(out, f.next_pos, fields, 0),
+                false -> f
+            };
+            let m: |cb|::WriteResult = count_prefix(out, field_end, machines.length as u32);
+            let written: |cb|::WriteResult = write_machines(out, m, machines, 0);
+            let end: u64 = written.next_pos;
+            transition !written.ok || end > out.length || end < HEADER_BYTES {
+                true -> encode_error(SUMMARY_ERR_OUTPUT_TOO_SMALL),
+                false -> {
+                    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { used: 0, limit: |loading|::U64_MAX };
+                    let section: Section = scan(@out[0..end], semantic, content, enc, @mutable work, slots);
+                    transition {
+                        section.status != SUMMARY_OK -> encode_error(section.status),
+                        !write_header(out, section.commitments) -> encode_error(SUMMARY_ERR_OUTPUT_TOO_SMALL),
+                        _ -> EncodeResult { status: SUMMARY_OK, written_bytes: end }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_header(
+    out: @mutable [u8],
+    commitments: Commitments
+) -> bool {
+    |cb|::write_bytes(out, 0, @INTERFACE_SUMMARY_MAGIC[..]).ok && |cb|::write_u16(out, 8, INTERFACE_SUMMARY_FORMAT_MARKER).ok && |cb|::write_u16(
+        out,
+        10,
+        commitments.semantic.vocabulary_marker
+    ).ok && |cb|::write_bytes(out, 12, @commitments.semantic.program_fingerprint[..]).ok && |cb|::write_bytes(out, 44, @commitments.abi_hash[..]).ok
+        && |cb|::write_bytes(out, 76, @commitments.content_sha256[..]).ok
+}
+
+machine encode_error(
+    status: u8
+) -> EncodeResult {
+    EncodeResult { status: status, written_bytes: 0 }
+}
+
+machine count_prefix(
+    out: @mutable [u8],
+    prior: |cb|::WriteResult,
+    count: u32
+) -> |cb|::WriteResult {
+    transition prior.ok {
+        true -> |cb|::write_u32(out, prior.next_pos, count),
+        false -> prior
+    }
+}
+
+machine write_machines(
+    out: @mutable [u8],
+    prior: |cb|::WriteResult,
+    entries: @[MachineEntry],
+    i: u64
+) -> |cb|::WriteResult
+    requires i <= entries.length
+    terminates by entries.length - i {
+    transition !prior.ok || i == entries.length {
+        true -> prior,
+        false -> {
+            let entry: MachineEntry = entries[i];
+            let row: |cb|::WriteResult = write_machine_record(out, prior.next_pos, entry.record);
+            transition row.ok {
+                false -> row,
+                true -> {
+                    let next: |cb|::WriteResult = |cb|::write_bytes(out, row.next_pos, @entry.content_digest[..]);
+                    write_machines(out, next, entries, i + 1)
+                }
+            }
+        }
+    }
+}
 
 public machine machine_summary_zero(
 ) -> MachineSummary {
     MachineSummary {
-        machine_id: 0u64,
+        decl_id: 0u64,
         abi_hash: 0u64,
         reaches_mask: 0u64,
         write_frame: 0u64,
@@ -274,118 +445,19 @@ public machine machine_summary_zero(
     }
 }
 
-public machine decl_summary_zero(
-) -> PublicDeclSummary {
-    PublicDeclSummary {
-        decl_id: 0u64,
-        abi_hash: 0u64,
-        name_hash: 0u64,
-        kind: 0u8,
-        visibility_flags: 0u8,
-        param_count: 0u16,
-        member_count: 0u32
-    }
-}
-
-public machine type_summary_zero(
-) -> PublicTypeSummary {
-    PublicTypeSummary {
-        type_id: 0u64,
-        decl_id: 0u64,
-        size_bytes: 0u32,
-        align_bytes: 0u32,
-        kind: 0u8,
-        flags: 0u8,
-        bit_width: 0u16,
-        field_count: 0u32
-    }
-}
-
-public machine interface_summary_header_empty(
-) -> InterfaceSummaryHeader {
-    InterfaceSummaryHeader {
-        format_marker: 0u16,
-        compat_flags: 0u8,
-        semantic: |loading|::TerminalPsiIdentity {
-            vocabulary_marker: 0u16,
-            program_fingerprint: |loading|::bytes32_zero()
-        },
-        package_id: 0u64,
-        abi_hash: |loading|::bytes32_zero(),
-        content_sha256: |loading|::bytes32_zero(),
-        section_digest: |loading|::bytes32_zero(),
-        machine_count: 0u32,
-        decl_count: 0u32,
-        type_count: 0u32
-    }
-}
-
-// ---- Validation helpers ----
-
 public machine machine_summary_valid(
     record: MachineSummary
 ) -> bool {
-    record.machine_id != 0u64 && (record.crashes_mask & (~CRASH_ROUTE_KNOWN_MASK)) == 0u32 && (record.flags & (~MACHINE_FLAG_KNOWN_MASK)) == 0u32
+    record.decl_id != 0u64 && (record.crashes_mask & (~CRASH_ROUTE_KNOWN_MASK)) == 0u32 && (record.flags & (~MACHINE_FLAG_KNOWN_MASK)) == 0u32
         && record.ret_lo <= record.ret_hi
 }
-
-public machine decl_summary_valid(
-    record: PublicDeclSummary
-) -> bool {
-    record.decl_id != 0u64 && record.kind >= DECL_KIND_DATA && record.kind <= DECL_KIND_PROPOSITION && (record.visibility_flags & (~DECL_FLAG_KNOWN_MASK)) == 0u8
-}
-
-machine is_zero_or_power_of_two(
-    value: u32
-) -> bool {
-    value == 0u32 || (value & (value - 1u32)) == 0u32
-}
-
-public machine type_summary_valid(
-    record: PublicTypeSummary
-) -> bool {
-    record.type_id != 0u64 && record.kind >= TYPE_KIND_UNIT && record.kind <= TYPE_KIND_GENERIC_PARAM && is_zero_or_power_of_two(record.align_bytes)
-}
-
-public machine encoded_interface_summary_len(
-    machine_count: u64,
-    decl_count: u64,
-    type_count: u64
-) -> u64 {
-    match machine_count > 4294967295u64 || decl_count > 4294967295u64 || type_count > 4294967295u64 {
-        true -> |loading|::U64_MAX,
-        _ ->
-            INTERFACE_SUMMARY_HEADER_BYTES + machine_count * MACHINE_SUMMARY_WIRE_BYTES + decl_count * DECL_SUMMARY_WIRE_BYTES + type_count * TYPE_SUMMARY_WIRE_BYTES
-    }
-}
-
-// ---- Internal byte & digest helpers ----
 
 machine read_bytes32(
     encoded: @[u8],
     start: u64
 ) -> [u8; 32]
     requires start <= encoded.length && encoded.length - start >= 32u64 {
-    let src: @[u8] = @encoded[start..(start + 32u64)];
-    mutable out: [u8; 32] = |loading|::bytes32_zero();
-    copy_loop(src, @mutable out, 0u64);
-    out
-
-    machine copy_loop(
-        src: @[u8],
-        out: @mutable [u8; 32],
-        byte_index: u64
-    )
-        requires src.length == 32u64 && byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
-            true -> {
-                out[byte_index] = src[byte_index];
-                copy_loop(src, out, byte_index + 1u64)
-            },
-            _ -> {}
-        }
-    }
+    |loading|::read_bytes32_from(@encoded[start..start + 32u64])
 }
 
 machine magic_matches(
@@ -410,48 +482,10 @@ machine magic_matches(
                     true -> cmp_loop(encoded, expected, byte_index + 1u64),
                     _ -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
-
-machine compute_abi_hash(
-    digest_enc: @mutable |de|::DomainDigestEncoder,
-    payload_bytes: @[u8]
-) -> [u8; 32] {
-    let domain: [u8; 30] = "psi-terminal-interface-abi.v1\0";
-    |de|::dde_content(digest_enc, @domain[..], payload_bytes)
-}
-
-machine compute_section_digest(
-    digest_enc: @mutable |de|::DomainDigestEncoder,
-    section_bytes: @[u8]
-) -> [u8; 32] {
-    let domain: [u8; 39] = "psi-terminal-interface-summary-section\0";
-    |de|::dde_content(digest_enc, @domain[..], section_bytes)
-}
-
-machine compute_compat_flags(
-    machine_count: u64,
-    decl_count: u64,
-    type_count: u64
-) -> u8 {
-    let m_flag: u8 = match machine_count > 0u64 {
-        true -> COMPAT_FLAG_HAS_MACHINES,
-        _ -> 0u8
-    };
-    let d_flag: u8 = match decl_count > 0u64 {
-        true -> COMPAT_FLAG_HAS_DECLS,
-        _ -> 0u8
-    };
-    let t_flag: u8 = match type_count > 0u64 {
-        true -> COMPAT_FLAG_HAS_TYPES,
-        _ -> 0u8
-    };
-    m_flag | d_flag | t_flag
-}
-
-// ---- Section 6 encoder ----
 
 machine write_i64_le(
     out: @mutable [u8],
@@ -460,156 +494,6 @@ machine write_i64_le(
 ) -> |cb|::WriteResult {
     let encoded: [u8; 8] = |cb|::i64_to_le_bytes(value);
     |cb|::write_bytes(out, pos, @encoded[..])
-}
-
-machine write_machine_summary(
-    out: @mutable [u8],
-    pos: u64,
-    record: MachineSummary
-) -> |cb|::WriteResult {
-    let w0: |cb|::WriteResult = |cb|::write_u64(out, pos, record.machine_id);
-    match !w0.ok {
-        true -> w0,
-        _ -> {
-            let w1: |cb|::WriteResult = |cb|::write_u64(out, w0.next_pos, record.abi_hash);
-            match !w1.ok {
-                true -> w1,
-                _ -> {
-                    let w2: |cb|::WriteResult = |cb|::write_u64(out, w1.next_pos, record.reaches_mask);
-                    match !w2.ok {
-                        true -> w2,
-                        _ -> {
-                            let w3: |cb|::WriteResult = |cb|::write_u64(out, w2.next_pos, record.write_frame);
-                            match !w3.ok {
-                                true -> w3,
-                                _ -> {
-                                    let w4: |cb|::WriteResult = write_i64_le(out, w3.next_pos, record.ret_lo);
-                                    match !w4.ok {
-                                        true -> w4,
-                                        _ -> {
-                                            let w5: |cb|::WriteResult = write_i64_le(out, w4.next_pos, record.ret_hi);
-                                            match !w5.ok {
-                                                true -> w5,
-                                                _ -> {
-                                                    let w6: |cb|::WriteResult = |cb|::write_u32(out, w5.next_pos, record.crashes_mask);
-                                                    match !w6.ok {
-                                                        true -> w6,
-                                                        _ -> {
-                                                            let w7: |cb|::WriteResult = |cb|::write_u32(out, w6.next_pos, record.flags);
-                                                            match !w7.ok {
-                                                                true -> w7,
-                                                                _ -> {
-                                                                    let w8: |cb|::WriteResult = |cb|::write_u32(out, w7.next_pos, record.frame_bytes);
-                                                                    match !w8.ok {
-                                                                        true -> w8,
-                                                                        _ -> |cb|::write_u32(out, w8.next_pos, record.code_offset)
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine write_decl_summary(
-    out: @mutable [u8],
-    pos: u64,
-    record: PublicDeclSummary
-) -> |cb|::WriteResult {
-    let w0: |cb|::WriteResult = |cb|::write_u64(out, pos, record.decl_id);
-    match !w0.ok {
-        true -> w0,
-        _ -> {
-            let w1: |cb|::WriteResult = |cb|::write_u64(out, w0.next_pos, record.abi_hash);
-            match !w1.ok {
-                true -> w1,
-                _ -> {
-                    let w2: |cb|::WriteResult = |cb|::write_u64(out, w1.next_pos, record.name_hash);
-                    match !w2.ok {
-                        true -> w2,
-                        _ -> {
-                            let w3: |cb|::WriteResult = |cb|::write_byte(out, w2.next_pos, record.kind);
-                            match !w3.ok {
-                                true -> w3,
-                                _ -> {
-                                    let w4: |cb|::WriteResult = |cb|::write_byte(out, w3.next_pos, record.visibility_flags);
-                                    match !w4.ok {
-                                        true -> w4,
-                                        _ -> {
-                                            let w5: |cb|::WriteResult = |cb|::write_u16(out, w4.next_pos, record.param_count);
-                                            match !w5.ok {
-                                                true -> w5,
-                                                _ -> |cb|::write_u32(out, w5.next_pos, record.member_count)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine write_type_summary(
-    out: @mutable [u8],
-    pos: u64,
-    record: PublicTypeSummary
-) -> |cb|::WriteResult {
-    let w0: |cb|::WriteResult = |cb|::write_u64(out, pos, record.type_id);
-    match !w0.ok {
-        true -> w0,
-        _ -> {
-            let w1: |cb|::WriteResult = |cb|::write_u64(out, w0.next_pos, record.decl_id);
-            match !w1.ok {
-                true -> w1,
-                _ -> {
-                    let w2: |cb|::WriteResult = |cb|::write_u32(out, w1.next_pos, record.size_bytes);
-                    match !w2.ok {
-                        true -> w2,
-                        _ -> {
-                            let w3: |cb|::WriteResult = |cb|::write_u32(out, w2.next_pos, record.align_bytes);
-                            match !w3.ok {
-                                true -> w3,
-                                _ -> {
-                                    let w4: |cb|::WriteResult = |cb|::write_byte(out, w3.next_pos, record.kind);
-                                    match !w4.ok {
-                                        true -> w4,
-                                        _ -> {
-                                            let w5: |cb|::WriteResult = |cb|::write_byte(out, w4.next_pos, record.flags);
-                                            match !w5.ok {
-                                                true -> w5,
-                                                _ -> {
-                                                    let w6: |cb|::WriteResult = |cb|::write_u16(out, w5.next_pos, record.bit_width);
-                                                    match !w6.ok {
-                                                        true -> w6,
-                                                        _ -> |cb|::write_u32(out, w6.next_pos, record.field_count)
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 machine validate_machines_strictly_increasing(
@@ -628,362 +512,16 @@ machine validate_machines_strictly_increasing(
             true -> {
                 let record: MachineSummary = machines[entry_index];
                 transition {
-                    record.machine_id == 0u64 -> SUMMARY_ERR_ZERO_IDENTITY,
-                    entry_index > 0u64 && record.machine_id <= prev_id -> SUMMARY_ERR_NON_CANONICAL_ORDER,
-                    !machine_summary_valid(record) -> SUMMARY_ERR_INVALID_RECORD,
-                    _ -> check_loop(machines, entry_index + 1u64, record.machine_id)
-                }
-            },
-            _ -> SUMMARY_OK
-        }
-    }
-}
-
-machine validate_decls_strictly_increasing(
-    decls: @[PublicDeclSummary]
-) -> u8 {
-    check_loop(decls, 0u64, 0u64)
-
-    machine check_loop(
-        decls: @[PublicDeclSummary],
-        entry_index: u64,
-        prev_id: u64
-    ) -> u8
-        requires entry_index <= decls.length
-        terminates by decls.length - entry_index {
-        transition entry_index < decls.length {
-            true -> {
-                let record: PublicDeclSummary = decls[entry_index];
-                transition {
                     record.decl_id == 0u64 -> SUMMARY_ERR_ZERO_IDENTITY,
                     entry_index > 0u64 && record.decl_id <= prev_id -> SUMMARY_ERR_NON_CANONICAL_ORDER,
-                    !decl_summary_valid(record) -> SUMMARY_ERR_INVALID_RECORD,
-                    _ -> check_loop(decls, entry_index + 1u64, record.decl_id)
+                    !machine_summary_valid(record) -> SUMMARY_ERR_INVALID_RECORD,
+                    _ -> check_loop(machines, entry_index + 1u64, record.decl_id)
                 }
             },
-            _ -> SUMMARY_OK
+            false -> SUMMARY_OK
         }
     }
 }
-
-machine validate_types_strictly_increasing(
-    types: @[PublicTypeSummary]
-) -> u8 {
-    check_loop(types, 0u64, 0u64)
-
-    machine check_loop(
-        types: @[PublicTypeSummary],
-        entry_index: u64,
-        prev_id: u64
-    ) -> u8
-        requires entry_index <= types.length
-        terminates by types.length - entry_index {
-        transition entry_index < types.length {
-            true -> {
-                let record: PublicTypeSummary = types[entry_index];
-                transition {
-                    record.type_id == 0u64 -> SUMMARY_ERR_ZERO_IDENTITY,
-                    entry_index > 0u64 && record.type_id <= prev_id -> SUMMARY_ERR_NON_CANONICAL_ORDER,
-                    !type_summary_valid(record) -> SUMMARY_ERR_INVALID_RECORD,
-                    _ -> check_loop(types, entry_index + 1u64, record.type_id)
-                }
-            },
-            _ -> SUMMARY_OK
-        }
-    }
-}
-
-public machine encode_interface_summary_section(
-    digest_enc: @mutable |de|::DomainDigestEncoder,
-    sha_hasher: @mutable |sha256|::Sha256,
-    semantic: |loading|::TerminalPsiIdentity,
-    package_id: u64,
-    machines: @[MachineSummary],
-    decls: @[PublicDeclSummary],
-    types: @[PublicTypeSummary],
-    out: @mutable [u8]
-) -> InterfaceSummaryEncodeResult {
-    let total_len: u64 = encoded_interface_summary_len(machines.length, decls.length, types.length);
-    let m_status: u8 = validate_machines_strictly_increasing(machines);
-    let d_status: u8 = validate_decls_strictly_increasing(decls);
-    let t_status: u8 = validate_types_strictly_increasing(types);
-    transition {
-        semantic.vocabulary_marker != |loading|::CURRENT_VOCABULARY_MARKER ->
-            InterfaceSummaryEncodeResult {
-                status: SUMMARY_ERR_UNSUPPORTED_VOCABULARY,
-                written_bytes: 0u64,
-                header: interface_summary_header_empty()
-            },
-        package_id == 0u64 -> InterfaceSummaryEncodeResult {
-                status: SUMMARY_ERR_ZERO_IDENTITY,
-                written_bytes: 0u64,
-                header: interface_summary_header_empty()
-            },
-        machines.length > 4294967295u64 || decls.length > 4294967295u64 || types.length > 4294967295u64 ->
-            InterfaceSummaryEncodeResult {
-                status: SUMMARY_ERR_INVALID_RECORD,
-                written_bytes: 0u64,
-                header: interface_summary_header_empty()
-            },
-        m_status != SUMMARY_OK -> InterfaceSummaryEncodeResult {
-                status: m_status,
-                written_bytes: 0u64,
-                header: interface_summary_header_empty()
-            },
-        d_status != SUMMARY_OK -> InterfaceSummaryEncodeResult {
-                status: d_status,
-                written_bytes: 0u64,
-                header: interface_summary_header_empty()
-            },
-        t_status != SUMMARY_OK -> InterfaceSummaryEncodeResult {
-                status: t_status,
-                written_bytes: 0u64,
-                header: interface_summary_header_empty()
-            },
-        total_len > out.length || total_len < INTERFACE_SUMMARY_HEADER_BYTES ->
-            InterfaceSummaryEncodeResult {
-                status: SUMMARY_ERR_OUTPUT_TOO_SMALL,
-                written_bytes: 0u64,
-                header: interface_summary_header_empty()
-            },
-        _ -> encode_payload_and_header(digest_enc, sha_hasher, semantic, package_id, machines, decls, types, out, total_len)
-    }
-
-    machine encode_payload_and_header(
-        digest_enc: @mutable |de|::DomainDigestEncoder,
-        sha_hasher: @mutable |sha256|::Sha256,
-        semantic: |loading|::TerminalPsiIdentity,
-        package_id: u64,
-        machines: @[MachineSummary],
-        decls: @[PublicDeclSummary],
-        types: @[PublicTypeSummary],
-        out: @mutable [u8],
-        total_len: u64
-    ) -> InterfaceSummaryEncodeResult
-        requires machines.length <= 4294967295u64 && decls.length <= 4294967295u64 && types.length <= 4294967295u64
-        requires total_len >= INTERFACE_SUMMARY_HEADER_BYTES && total_len <= out.length {
-        let w_counts0: |cb|::WriteResult = |cb|::write_u32(out, 117u64, machines.length as u32);
-        let w_counts1: |cb|::WriteResult = |cb|::write_u32(out, 121u64, decls.length as u32);
-        let w_counts2: |cb|::WriteResult = |cb|::write_u32(out, 125u64, types.length as u32);
-        match !w_counts0.ok || !w_counts1.ok || !w_counts2.ok {
-            true -> InterfaceSummaryEncodeResult {
-                    status: SUMMARY_ERR_OUTPUT_TOO_SMALL,
-                    written_bytes: 0u64,
-                    header: interface_summary_header_empty()
-                },
-            _ -> {
-                let pos_after_machines: |cb|::WriteResult = write_machines_loop(out, INTERFACE_SUMMARY_HEADER_BYTES, machines, 0u64);
-                match !pos_after_machines.ok {
-                    true -> InterfaceSummaryEncodeResult {
-                            status: SUMMARY_ERR_OUTPUT_TOO_SMALL,
-                            written_bytes: 0u64,
-                            header: interface_summary_header_empty()
-                        },
-                    _ -> {
-                        let pos_after_decls: |cb|::WriteResult = write_decls_loop(out, pos_after_machines.next_pos, decls, 0u64);
-                        match !pos_after_decls.ok {
-                            true ->
-                                InterfaceSummaryEncodeResult {
-                                    status: SUMMARY_ERR_OUTPUT_TOO_SMALL,
-                                    written_bytes: 0u64,
-                                    header: interface_summary_header_empty()
-                                },
-                            _ -> {
-                                let pos_after_types: |cb|::WriteResult = write_types_loop(out, pos_after_decls.next_pos, types, 0u64);
-                                match !pos_after_types.ok || pos_after_types.next_pos != total_len {
-                                    true ->
-                                        InterfaceSummaryEncodeResult {
-                                            status: SUMMARY_ERR_OUTPUT_TOO_SMALL,
-                                            written_bytes: 0u64,
-                                            header: interface_summary_header_empty()
-                                        },
-                                    _ -> {
-                                        let payload_slice: @[u8] = @out[117u64..total_len];
-                                        let abi_hash: [u8; 32] = compute_abi_hash(digest_enc, payload_slice);
-                                        let content_sha256: [u8; 32] = |sha256|::sha256_digest(sha_hasher, payload_slice);
-                                        let compat_flags: u8 = compute_compat_flags(machines.length, decls.length, types.length);
-                                        let h0: |cb|::WriteResult = |cb|::write_bytes(out, 0u64, @INTERFACE_SUMMARY_MAGIC[..]);
-                                        let h1: |cb|::WriteResult = |cb|::write_u16(out, 8u64, INTERFACE_SUMMARY_FORMAT_MARKER);
-                                        let h2: |cb|::WriteResult = |cb|::write_byte(out, 10u64, compat_flags);
-                                        let h3: |cb|::WriteResult = |cb|::write_u16(out, 11u64, semantic.vocabulary_marker);
-                                        let h4: |cb|::WriteResult = |cb|::write_bytes(out, 13u64, @semantic.program_fingerprint[..]);
-                                        let h5: |cb|::WriteResult = |cb|::write_u64(out, 45u64, package_id);
-                                        let h6: |cb|::WriteResult = |cb|::write_bytes(out, 53u64, @abi_hash[..]);
-                                        let h7: |cb|::WriteResult = |cb|::write_bytes(out, 85u64, @content_sha256[..]);
-                                        match !h0.ok || !h1.ok || !h2.ok || !h3.ok || !h4.ok || !h5.ok || !h6.ok || !h7.ok {
-                                            true ->
-                                                InterfaceSummaryEncodeResult {
-                                                    status: SUMMARY_ERR_OUTPUT_TOO_SMALL,
-                                                    written_bytes: 0u64,
-                                                    header: interface_summary_header_empty()
-                                                },
-                                            _ -> {
-                                                let section_digest: [u8; 32] = compute_section_digest(digest_enc, @out[0u64..total_len]);
-                                                InterfaceSummaryEncodeResult {
-                                                    status: SUMMARY_OK,
-                                                    written_bytes: total_len,
-                                                    header: InterfaceSummaryHeader {
-                                                        format_marker: INTERFACE_SUMMARY_FORMAT_MARKER,
-                                                        compat_flags: compat_flags,
-                                                        semantic: semantic,
-                                                        package_id: package_id,
-                                                        abi_hash: abi_hash,
-                                                        content_sha256: content_sha256,
-                                                        section_digest: section_digest,
-                                                        machine_count: machines.length as u32,
-                                                        decl_count: decls.length as u32,
-                                                        type_count: types.length as u32
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine write_machines_loop(
-        out: @mutable [u8],
-        pos: u64,
-        machines: @[MachineSummary],
-        entry_index: u64
-    ) -> |cb|::WriteResult
-        requires entry_index <= machines.length
-        terminates by machines.length - entry_index {
-        transition entry_index < machines.length {
-            true -> {
-                let written: |cb|::WriteResult = write_machine_summary(out, pos, machines[entry_index]);
-                match written.ok {
-                    true -> write_machines_loop(out, written.next_pos, machines, entry_index + 1u64),
-                    _ -> written
-                }
-            },
-            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
-        }
-    }
-
-    machine write_decls_loop(
-        out: @mutable [u8],
-        pos: u64,
-        decls: @[PublicDeclSummary],
-        entry_index: u64
-    ) -> |cb|::WriteResult
-        requires entry_index <= decls.length
-        terminates by decls.length - entry_index {
-        transition entry_index < decls.length {
-            true -> {
-                let written: |cb|::WriteResult = write_decl_summary(out, pos, decls[entry_index]);
-                match written.ok {
-                    true -> write_decls_loop(out, written.next_pos, decls, entry_index + 1u64),
-                    _ -> written
-                }
-            },
-            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
-        }
-    }
-
-    machine write_types_loop(
-        out: @mutable [u8],
-        pos: u64,
-        types: @[PublicTypeSummary],
-        entry_index: u64
-    ) -> |cb|::WriteResult
-        requires entry_index <= types.length
-        terminates by types.length - entry_index {
-        transition entry_index < types.length {
-            true -> {
-                let written: |cb|::WriteResult = write_type_summary(out, pos, types[entry_index]);
-                match written.ok {
-                    true -> write_types_loop(out, written.next_pos, types, entry_index + 1u64),
-                    _ -> written
-                }
-            },
-            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
-        }
-    }
-}
-
-// ---- Section 6 count probe (for caller-owned growable slice sizing) ----
-
-public machine peek_interface_summary_counts(
-    encoded: @[u8]
-) -> InterfaceSummaryCounts {
-    transition {
-        encoded.length < 8u64 ->
-            InterfaceSummaryCounts {
-                status: SUMMARY_ERR_TRUNCATED,
-                compat_flags: 0u8,
-                machine_count: 0u32,
-                decl_count: 0u32,
-                type_count: 0u32
-            },
-        !magic_matches(encoded, @INTERFACE_SUMMARY_MAGIC[..]) ->
-            InterfaceSummaryCounts {
-                status: SUMMARY_ERR_INVALID_MAGIC,
-                compat_flags: 0u8,
-                machine_count: 0u32,
-                decl_count: 0u32,
-                type_count: 0u32
-            },
-        encoded.length < INTERFACE_SUMMARY_HEADER_BYTES ->
-            InterfaceSummaryCounts {
-                status: SUMMARY_ERR_TRUNCATED,
-                compat_flags: 0u8,
-                machine_count: 0u32,
-                decl_count: 0u32,
-                type_count: 0u32
-            },
-        _ -> {
-            let format_marker: u16 = |cb|::u16_from_le_bytes(encoded[8], encoded[9]);
-            let compat_flags: u8 = encoded[10];
-            let vocab_marker: u16 = |cb|::u16_from_le_bytes(encoded[11], encoded[12]);
-            let machine_count: u32 = |cb|::u32_from_le_bytes(encoded[117], encoded[118], encoded[119], encoded[120]);
-            let decl_count: u32 = |cb|::u32_from_le_bytes(encoded[121], encoded[122], encoded[123], encoded[124]);
-            let type_count: u32 = |cb|::u32_from_le_bytes(encoded[125], encoded[126], encoded[127], encoded[128]);
-            transition {
-                format_marker != INTERFACE_SUMMARY_FORMAT_MARKER ->
-                    InterfaceSummaryCounts {
-                        status: SUMMARY_ERR_UNSUPPORTED_FORMAT,
-                        compat_flags: 0u8,
-                        machine_count: 0u32,
-                        decl_count: 0u32,
-                        type_count: 0u32
-                    },
-                (compat_flags & (~COMPAT_FLAG_KNOWN_MASK)) != 0u8 ->
-                    InterfaceSummaryCounts {
-                        status: SUMMARY_ERR_UNKNOWN_COMPAT_FLAGS,
-                        compat_flags: compat_flags,
-                        machine_count: 0u32,
-                        decl_count: 0u32,
-                        type_count: 0u32
-                    },
-                vocab_marker != |loading|::CURRENT_VOCABULARY_MARKER ->
-                    InterfaceSummaryCounts {
-                        status: SUMMARY_ERR_UNSUPPORTED_VOCABULARY,
-                        compat_flags: compat_flags,
-                        machine_count: 0u32,
-                        decl_count: 0u32,
-                        type_count: 0u32
-                    },
-                _ ->
-                    InterfaceSummaryCounts {
-                        status: SUMMARY_OK,
-                        compat_flags: compat_flags,
-                        machine_count: machine_count,
-                        decl_count: decl_count,
-                        type_count: type_count
-                    }
-            }
-        }
-    }
-}
-
-// ---- Section 6 decoder ----
 
 machine charge_work(
     work: @mutable |loading|::LoadAccount,
@@ -993,314 +531,6 @@ machine charge_work(
     $work = charge_result.account;
     charge_result.status == |loading|::LOAD_OK
 }
-
-data ReadMachineResult [copy] {
-    ok: bool;
-    record: MachineSummary;
-}
-
-data ReadDeclResult [copy] {
-    ok: bool;
-    record: PublicDeclSummary;
-}
-
-data ReadTypeResult [copy] {
-    ok: bool;
-    record: PublicTypeSummary;
-}
-
-machine read_machine_summary(
-    encoded: @[u8],
-    cursor: @mutable |cur|::Cursor
-) -> ReadMachineResult {
-    let r0: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, cursor);
-    let r1: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, cursor);
-    let r2: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, cursor);
-    let r3: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, cursor);
-    let r4: |cur|::ReadI64Result = |cur|::cursor_i64(encoded, cursor);
-    let r5: |cur|::ReadI64Result = |cur|::cursor_i64(encoded, cursor);
-    let r6: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, cursor);
-    let r7: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, cursor);
-    let r8: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, cursor);
-    let r9: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, cursor);
-    match r0.ok && r1.ok && r2.ok && r3.ok && r4.ok && r5.ok && r6.ok && r7.ok && r8.ok && r9.ok {
-        true ->
-            ReadMachineResult {
-                ok: true,
-                record: MachineSummary {
-                    machine_id: r0.value,
-                    abi_hash: r1.value,
-                    reaches_mask: r2.value,
-                    write_frame: r3.value,
-                    ret_lo: r4.value,
-                    ret_hi: r5.value,
-                    crashes_mask: r6.value,
-                    flags: r7.value,
-                    frame_bytes: r8.value,
-                    code_offset: r9.value
-                }
-            },
-        _ -> ReadMachineResult { ok: false, record: machine_summary_zero() }
-    }
-}
-
-machine read_decl_summary(
-    encoded: @[u8],
-    cursor: @mutable |cur|::Cursor
-) -> ReadDeclResult {
-    let r0: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, cursor);
-    let r1: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, cursor);
-    let r2: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, cursor);
-    let r3: |cur|::ReadU8Result = |cur|::cursor_byte(encoded, cursor);
-    let r4: |cur|::ReadU8Result = |cur|::cursor_byte(encoded, cursor);
-    let r5: |cur|::ReadU16Result = |cur|::cursor_u16(encoded, cursor);
-    let r6: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, cursor);
-    match r0.ok && r1.ok && r2.ok && r3.ok && r4.ok && r5.ok && r6.ok {
-        true ->
-            ReadDeclResult {
-                ok: true,
-                record: PublicDeclSummary {
-                    decl_id: r0.value,
-                    abi_hash: r1.value,
-                    name_hash: r2.value,
-                    kind: r3.value,
-                    visibility_flags: r4.value,
-                    param_count: r5.value,
-                    member_count: r6.value
-                }
-            },
-        _ -> ReadDeclResult { ok: false, record: decl_summary_zero() }
-    }
-}
-
-machine read_type_summary(
-    encoded: @[u8],
-    cursor: @mutable |cur|::Cursor
-) -> ReadTypeResult {
-    let r0: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, cursor);
-    let r1: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, cursor);
-    let r2: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, cursor);
-    let r3: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, cursor);
-    let r4: |cur|::ReadU8Result = |cur|::cursor_byte(encoded, cursor);
-    let r5: |cur|::ReadU8Result = |cur|::cursor_byte(encoded, cursor);
-    let r6: |cur|::ReadU16Result = |cur|::cursor_u16(encoded, cursor);
-    let r7: |cur|::ReadU32Result = |cur|::cursor_u32(encoded, cursor);
-    match r0.ok && r1.ok && r2.ok && r3.ok && r4.ok && r5.ok && r6.ok && r7.ok {
-        true ->
-            ReadTypeResult {
-                ok: true,
-                record: PublicTypeSummary {
-                    type_id: r0.value,
-                    decl_id: r1.value,
-                    size_bytes: r2.value,
-                    align_bytes: r3.value,
-                    kind: r4.value,
-                    flags: r5.value,
-                    bit_width: r6.value,
-                    field_count: r7.value
-                }
-            },
-        _ -> ReadTypeResult { ok: false, record: type_summary_zero() }
-    }
-}
-
-machine decode_err(
-    status: u8
-) -> InterfaceSummaryDecodeResult {
-    InterfaceSummaryDecodeResult {
-        status: status,
-        header: interface_summary_header_empty(),
-        machines_written: 0u64,
-        decls_written: 0u64,
-        types_written: 0u64
-    }
-}
-
-public machine decode_interface_summary_section(
-    encoded: @[u8],
-    digest_enc: @mutable |de|::DomainDigestEncoder,
-    sha_hasher: @mutable |sha256|::Sha256,
-    work: @mutable |loading|::LoadAccount,
-    out_machines: @mutable [MachineSummary],
-    out_decls: @mutable [PublicDeclSummary],
-    out_types: @mutable [PublicTypeSummary]
-) -> InterfaceSummaryDecodeResult {
-    let counts: InterfaceSummaryCounts = peek_interface_summary_counts(encoded);
-    transition {
-        counts.status != SUMMARY_OK -> decode_err(counts.status),
-        !charge_work(work, encoded.length) -> decode_err(SUMMARY_ERR_WORK_EXHAUSTED),
-        _ -> {
-            let expected_len: u64 = encoded_interface_summary_len(counts.machine_count as u64, counts.decl_count as u64, counts.type_count as u64);
-            transition {
-                encoded.length < INTERFACE_SUMMARY_HEADER_BYTES -> decode_err(SUMMARY_ERR_TRUNCATED),
-                encoded.length < expected_len -> decode_err(SUMMARY_ERR_TRUNCATED),
-                encoded.length > expected_len -> decode_err(SUMMARY_ERR_TRAILING_BYTES),
-                (counts.machine_count as u64) > out_machines.length || (counts.decl_count as u64) > out_decls.length || (counts.type_count as u64) > out_types.length ->
-                    decode_err(SUMMARY_ERR_OUTPUT_TOO_SMALL),
-                _ -> decode_verified_body(encoded, digest_enc, sha_hasher, counts, out_machines, out_decls, out_types)
-            }
-        }
-    }
-
-    machine decode_verified_body(
-        encoded: @[u8],
-        digest_enc: @mutable |de|::DomainDigestEncoder,
-        sha_hasher: @mutable |sha256|::Sha256,
-        counts: InterfaceSummaryCounts,
-        out_machines: @mutable [MachineSummary],
-        out_decls: @mutable [PublicDeclSummary],
-        out_types: @mutable [PublicTypeSummary]
-    ) -> InterfaceSummaryDecodeResult
-        requires encoded.length >= INTERFACE_SUMMARY_HEADER_BYTES
-        requires (counts.machine_count as u64) <= out_machines.length
-        requires (counts.decl_count as u64) <= out_decls.length
-        requires (counts.type_count as u64) <= out_types.length {
-        let vocab_marker: u16 = |cb|::u16_from_le_bytes(encoded[11], encoded[12]);
-        let program_fp: [u8; 32] = read_bytes32(encoded, 13u64);
-        let package_id: u64 = |cb|::u64_from_le_bytes(encoded[45], encoded[46], encoded[47], encoded[48], encoded[49], encoded[50], encoded[51], encoded[52]);
-        let stored_abi_hash: [u8; 32] = read_bytes32(encoded, 53u64);
-        let stored_sha256: [u8; 32] = read_bytes32(encoded, 85u64);
-        let payload_slice: @[u8] = @encoded[117u64..encoded.length];
-        let computed_sha256: [u8; 32] = |sha256|::sha256_digest(sha_hasher, payload_slice);
-        let computed_abi_hash: [u8; 32] = compute_abi_hash(digest_enc, payload_slice);
-        let expected_compat: u8 = compute_compat_flags(counts.machine_count as u64, counts.decl_count as u64, counts.type_count as u64);
-        transition {
-            package_id == 0u64 -> decode_err(SUMMARY_ERR_ZERO_IDENTITY),
-            counts.compat_flags != expected_compat -> decode_err(SUMMARY_ERR_UNKNOWN_COMPAT_FLAGS),
-            !|loading|::bytes32_eq(stored_sha256, computed_sha256) -> decode_err(SUMMARY_ERR_CONTENT_SHA256_MISMATCH),
-            !|loading|::bytes32_eq(stored_abi_hash, computed_abi_hash) -> decode_err(SUMMARY_ERR_ABI_HASH_MISMATCH),
-            _ -> {
-                mutable cursor: |cur|::Cursor = |cur|::Cursor { offset: INTERFACE_SUMMARY_HEADER_BYTES };
-                let m_status: u8 = read_machines_loop(encoded, @mutable cursor, out_machines, counts.machine_count as u64, 0u64, 0u64);
-                match m_status != SUMMARY_OK {
-                    true -> decode_err(m_status),
-                    _ -> {
-                        let d_status: u8 = read_decls_loop(encoded, @mutable cursor, out_decls, counts.decl_count as u64, 0u64, 0u64);
-                        match d_status != SUMMARY_OK {
-                            true -> decode_err(d_status),
-                            _ -> {
-                                let t_status: u8 = read_types_loop(encoded, @mutable cursor, out_types, counts.type_count as u64, 0u64, 0u64);
-                                match t_status != SUMMARY_OK {
-                                    true -> decode_err(t_status),
-                                    _ -> {
-                                        let section_digest: [u8; 32] = compute_section_digest(digest_enc, encoded);
-                                        InterfaceSummaryDecodeResult {
-                                            status: SUMMARY_OK,
-                                            header: InterfaceSummaryHeader {
-                                                format_marker: INTERFACE_SUMMARY_FORMAT_MARKER,
-                                                compat_flags: counts.compat_flags,
-                                                semantic: |loading|::TerminalPsiIdentity {
-                                                    vocabulary_marker: vocab_marker,
-                                                    program_fingerprint: program_fp
-                                                },
-                                                package_id: package_id,
-                                                abi_hash: stored_abi_hash,
-                                                content_sha256: stored_sha256,
-                                                section_digest: section_digest,
-                                                machine_count: counts.machine_count,
-                                                decl_count: counts.decl_count,
-                                                type_count: counts.type_count
-                                            },
-                                            machines_written: counts.machine_count as u64,
-                                            decls_written: counts.decl_count as u64,
-                                            types_written: counts.type_count as u64
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine read_machines_loop(
-        encoded: @[u8],
-        cursor: @mutable |cur|::Cursor,
-        out_machines: @mutable [MachineSummary],
-        count: u64,
-        entry_index: u64,
-        prev_id: u64
-    ) -> u8
-        requires count <= out_machines.length && entry_index <= count
-        terminates by count - entry_index {
-        transition entry_index < count {
-            true -> {
-                let decoded: ReadMachineResult = read_machine_summary(encoded, cursor);
-                transition {
-                    !decoded.ok -> SUMMARY_ERR_TRUNCATED,
-                    decoded.record.machine_id == 0u64 -> SUMMARY_ERR_ZERO_IDENTITY,
-                    entry_index > 0u64 && decoded.record.machine_id <= prev_id -> SUMMARY_ERR_NON_CANONICAL_ORDER,
-                    !machine_summary_valid(decoded.record) -> SUMMARY_ERR_INVALID_RECORD,
-                    _ -> {
-                        out_machines[entry_index] = decoded.record;
-                        read_machines_loop(encoded, cursor, out_machines, count, entry_index + 1u64, decoded.record.machine_id)
-                    }
-                }
-            },
-            _ -> SUMMARY_OK
-        }
-    }
-
-    machine read_decls_loop(
-        encoded: @[u8],
-        cursor: @mutable |cur|::Cursor,
-        out_decls: @mutable [PublicDeclSummary],
-        count: u64,
-        entry_index: u64,
-        prev_id: u64
-    ) -> u8
-        requires count <= out_decls.length && entry_index <= count
-        terminates by count - entry_index {
-        transition entry_index < count {
-            true -> {
-                let decoded: ReadDeclResult = read_decl_summary(encoded, cursor);
-                transition {
-                    !decoded.ok -> SUMMARY_ERR_TRUNCATED,
-                    decoded.record.decl_id == 0u64 -> SUMMARY_ERR_ZERO_IDENTITY,
-                    entry_index > 0u64 && decoded.record.decl_id <= prev_id -> SUMMARY_ERR_NON_CANONICAL_ORDER,
-                    !decl_summary_valid(decoded.record) -> SUMMARY_ERR_INVALID_RECORD,
-                    _ -> {
-                        out_decls[entry_index] = decoded.record;
-                        read_decls_loop(encoded, cursor, out_decls, count, entry_index + 1u64, decoded.record.decl_id)
-                    }
-                }
-            },
-            _ -> SUMMARY_OK
-        }
-    }
-
-    machine read_types_loop(
-        encoded: @[u8],
-        cursor: @mutable |cur|::Cursor,
-        out_types: @mutable [PublicTypeSummary],
-        count: u64,
-        entry_index: u64,
-        prev_id: u64
-    ) -> u8
-        requires count <= out_types.length && entry_index <= count
-        terminates by count - entry_index {
-        transition entry_index < count {
-            true -> {
-                let decoded: ReadTypeResult = read_type_summary(encoded, cursor);
-                transition {
-                    !decoded.ok -> SUMMARY_ERR_TRUNCATED,
-                    decoded.record.type_id == 0u64 -> SUMMARY_ERR_ZERO_IDENTITY,
-                    entry_index > 0u64 && decoded.record.type_id <= prev_id -> SUMMARY_ERR_NON_CANONICAL_ORDER,
-                    !type_summary_valid(decoded.record) -> SUMMARY_ERR_INVALID_RECORD,
-                    _ -> {
-                        out_types[entry_index] = decoded.record;
-                        read_types_loop(encoded, cursor, out_types, count, entry_index + 1u64, decoded.record.type_id)
-                    }
-                }
-            },
-            _ -> SUMMARY_OK
-        }
-    }
-}
-
-// ---- Modular `.psi` container framing & O(summary size) Section 6 loader ----
 
 public machine encoded_modular_psi_container_len(
     body_section_len: u64,
@@ -1356,6 +586,12 @@ public machine locate_section_in_container(
     target_section_id: u8
 ) -> SectionSpanResult {
     transition {
+        target_section_id == SECTION_ID_INTERFACE_SUMMARY && magic_matches(container_bytes, @INTERFACE_SUMMARY_MAGIC[..]) ->
+            SectionSpanResult {
+                status: SUMMARY_OK,
+                offset: 0,
+                length: container_bytes.length
+            },
         !magic_matches(container_bytes, @MODULAR_PSI_MAGIC[..]) -> section_error(SUMMARY_ERR_INVALID_MAGIC),
         container_bytes.length < 10u64 -> section_error(SUMMARY_ERR_TRUNCATED),
         |cb|::u16_from_le_bytes(container_bytes[8], container_bytes[9]) != MODULAR_PSI_FORMAT_MARKER -> section_error(SUMMARY_ERR_UNSUPPORTED_FORMAT),
@@ -1400,199 +636,6 @@ public machine locate_section_in_container(
     }
 }
 
-// Loads Section 6 interface summaries from a modular `.psi` container in O(summary size)
-// time and work units, completely bypassing Section 5 machine bodies.
-public machine load_psi_interface_summary(
-    container_bytes: @[u8],
-    digest_enc: @mutable |de|::DomainDigestEncoder,
-    sha_hasher: @mutable |sha256|::Sha256,
-    work: @mutable |loading|::LoadAccount,
-    out_machines: @mutable [MachineSummary],
-    out_decls: @mutable [PublicDeclSummary],
-    out_types: @mutable [PublicTypeSummary]
-) -> InterfaceSummaryDecodeResult {
-    let span: SectionSpanResult = match magic_matches(container_bytes, @INTERFACE_SUMMARY_MAGIC[..]) {
-        true -> SectionSpanResult {
-                status: SUMMARY_OK,
-                offset: 0u64,
-                length: container_bytes.length
-            },
-        false -> locate_section_in_container(container_bytes, SECTION_ID_INTERFACE_SUMMARY)
-    };
-    transition {
-        span.status != SUMMARY_OK -> decode_err(span.status),
-        span.offset > container_bytes.length || span.length > container_bytes.length - span.offset -> decode_err(SUMMARY_ERR_TRUNCATED),
-        _ -> {
-            let end_offset: u64 = span.offset + span.length;
-            decode_interface_summary_section(@container_bytes[span.offset..end_offset], digest_enc, sha_hasher, work, out_machines, out_decls, out_types)
-        }
-    }
-}
-
-// ---- `stage_trust.md`-compliant admission check ----
-
-// Explicit host admission gate for a decoded Section 6 interface summary.
-// A clean decode and valid SHA-256 / ABI hashes never grant reuse permission on their own.
-public machine admit_interface_summary(
-    header: InterfaceSummaryHeader,
-    policy: HostSummaryTrustPolicy
-) -> SummaryAdmissionResult {
-    transition {
-        !policy.host_explicitly_trusts_producer -> SummaryAdmissionResult { status: ADMIT_ERR_UNTRUSTED_PRODUCER, admitted: false },
-        !|loading|::terminal_psi_identity_eq(header.semantic, policy.expected_semantic) ->
-            SummaryAdmissionResult { status: ADMIT_ERR_SEMANTIC_MISMATCH, admitted: false },
-        header.package_id != policy.expected_package_id -> SummaryAdmissionResult { status: ADMIT_ERR_PACKAGE_MISMATCH, admitted: false },
-        policy.require_abi_match && !|loading|::bytes32_eq(header.abi_hash, policy.expected_abi_hash) ->
-            SummaryAdmissionResult { status: ADMIT_ERR_ABI_MISMATCH, admitted: false },
-        policy.require_exact_section_digest && !|loading|::bytes32_eq(header.section_digest, policy.expected_section_digest) ->
-            SummaryAdmissionResult { status: ADMIT_ERR_DIGEST_MISMATCH, admitted: false },
-        _ -> SummaryAdmissionResult { status: ADMIT_OK, admitted: true }
-    }
-}
-
-// ---- O(log N) binary lookup over sorted flat summary slices ----
-
-public machine find_machine_summary(
-    summaries: @[MachineSummary],
-    target_machine_id: u64
-) -> SummaryLookupResult {
-    search_loop(summaries, target_machine_id, 0u64, summaries.length)
-
-    machine search_loop(
-        summaries: @[MachineSummary],
-        target_machine_id: u64,
-        low_index: u64,
-        remaining_span: u64
-    ) -> SummaryLookupResult
-        requires low_index <= summaries.length && remaining_span <= summaries.length - low_index
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
-            true -> {
-                let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span <= summaries.length - low_index {
-                    true -> {
-                        let mid_index: u64 = low_index + half_span;
-                        transition mid_index < summaries.length {
-                            true -> {
-                                let mid_id: u64 = summaries[mid_index].machine_id;
-                                match mid_id == target_machine_id {
-                                    true -> SummaryLookupResult { found: true, index: mid_index },
-                                    _ ->
-                                        match mid_id < target_machine_id {
-                                            true -> {
-                                                let consumed_span: u64 = half_span + 1u64;
-                                                let right_span: u64 = remaining_span - consumed_span;
-                                                search_loop(summaries, target_machine_id, mid_index + 1u64, right_span)
-                                            },
-                                            _ -> search_loop(summaries, target_machine_id, low_index, half_span)
-                                        }
-                                }
-                            },
-                            _ -> SummaryLookupResult { found: false, index: 0u64 }
-                        }
-                    },
-                    _ -> SummaryLookupResult { found: false, index: 0u64 }
-                }
-            },
-            _ -> SummaryLookupResult { found: false, index: 0u64 }
-        }
-    }
-}
-
-public machine find_decl_summary(
-    summaries: @[PublicDeclSummary],
-    target_decl_id: u64
-) -> SummaryLookupResult {
-    search_loop(summaries, target_decl_id, 0u64, summaries.length)
-
-    machine search_loop(
-        summaries: @[PublicDeclSummary],
-        target_decl_id: u64,
-        low_index: u64,
-        remaining_span: u64
-    ) -> SummaryLookupResult
-        requires low_index <= summaries.length && remaining_span <= summaries.length - low_index
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
-            true -> {
-                let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span <= summaries.length - low_index {
-                    true -> {
-                        let mid_index: u64 = low_index + half_span;
-                        transition mid_index < summaries.length {
-                            true -> {
-                                let mid_id: u64 = summaries[mid_index].decl_id;
-                                match mid_id == target_decl_id {
-                                    true -> SummaryLookupResult { found: true, index: mid_index },
-                                    _ ->
-                                        match mid_id < target_decl_id {
-                                            true -> {
-                                                let consumed_span: u64 = half_span + 1u64;
-                                                let right_span: u64 = remaining_span - consumed_span;
-                                                search_loop(summaries, target_decl_id, mid_index + 1u64, right_span)
-                                            },
-                                            _ -> search_loop(summaries, target_decl_id, low_index, half_span)
-                                        }
-                                }
-                            },
-                            _ -> SummaryLookupResult { found: false, index: 0u64 }
-                        }
-                    },
-                    _ -> SummaryLookupResult { found: false, index: 0u64 }
-                }
-            },
-            _ -> SummaryLookupResult { found: false, index: 0u64 }
-        }
-    }
-}
-
-public machine find_type_summary(
-    summaries: @[PublicTypeSummary],
-    target_type_id: u64
-) -> SummaryLookupResult {
-    search_loop(summaries, target_type_id, 0u64, summaries.length)
-
-    machine search_loop(
-        summaries: @[PublicTypeSummary],
-        target_type_id: u64,
-        low_index: u64,
-        remaining_span: u64
-    ) -> SummaryLookupResult
-        requires low_index <= summaries.length && remaining_span <= summaries.length - low_index
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
-            true -> {
-                let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span <= summaries.length - low_index {
-                    true -> {
-                        let mid_index: u64 = low_index + half_span;
-                        transition mid_index < summaries.length {
-                            true -> {
-                                let mid_id: u64 = summaries[mid_index].type_id;
-                                match mid_id == target_type_id {
-                                    true -> SummaryLookupResult { found: true, index: mid_index },
-                                    _ ->
-                                        match mid_id < target_type_id {
-                                            true -> {
-                                                let consumed_span: u64 = half_span + 1u64;
-                                                let right_span: u64 = remaining_span - consumed_span;
-                                                search_loop(summaries, target_type_id, mid_index + 1u64, right_span)
-                                            },
-                                            _ -> search_loop(summaries, target_type_id, low_index, half_span)
-                                        }
-                                }
-                            },
-                            _ -> SummaryLookupResult { found: false, index: 0u64 }
-                        }
-                    },
-                    _ -> SummaryLookupResult { found: false, index: 0u64 }
-                }
-            },
-            _ -> SummaryLookupResult { found: false, index: 0u64 }
-        }
-    }
-}
-
 // ---- Aligned Machine Summary table (`PSIALN\0\0`) ----
 // Mirrors `source-rust/subsystems/compiler/psi/artifact/wire/src/sections/interface_summary.rs`
 // (`encode_aligned_machine_summaries` / `AlignedMachineSummaryView::open`) with exact
@@ -1618,7 +661,7 @@ public machine encoded_aligned_machine_summaries_len(
 ) -> u64 {
     match machine_count > 4294967295u64 {
         true -> |loading|::U64_MAX,
-        _ -> ALIGNED_MACHINE_SUMMARY_HEADER_BYTES + machine_count * MACHINE_SUMMARY_WIRE_BYTES
+        _ -> ALIGNED_MACHINE_SUMMARY_HEADER_BYTES + machine_count * MACHINE_RECORD_BYTES
     }
 }
 
@@ -1630,62 +673,23 @@ public machine compute_aligned_table_abi_hash(
     |de|::dde_content(digest_enc, @domain[..], table_bytes)
 }
 
-machine write_aligned_machine_summary(
+machine write_machine_record(
     out: @mutable [u8],
     pos: u64,
     record: MachineSummary
 ) -> |cb|::WriteResult {
-    let w0: |cb|::WriteResult = |cb|::write_u64(out, pos, record.machine_id);
-    match !w0.ok {
-        true -> w0,
-        _ -> {
-            let w1: |cb|::WriteResult = |cb|::write_u64(out, w0.next_pos, record.reaches_mask);
-            match !w1.ok {
-                true -> w1,
-                _ -> {
-                    let w2: |cb|::WriteResult = |cb|::write_u64(out, w1.next_pos, record.write_frame);
-                    match !w2.ok {
-                        true -> w2,
-                        _ -> {
-                            let w3: |cb|::WriteResult = write_i64_le(out, w2.next_pos, record.ret_lo);
-                            match !w3.ok {
-                                true -> w3,
-                                _ -> {
-                                    let w4: |cb|::WriteResult = write_i64_le(out, w3.next_pos, record.ret_hi);
-                                    match !w4.ok {
-                                        true -> w4,
-                                        _ -> {
-                                            let w5: |cb|::WriteResult = |cb|::write_u64(out, w4.next_pos, record.abi_hash);
-                                            match !w5.ok {
-                                                true -> w5,
-                                                _ -> {
-                                                    let w6: |cb|::WriteResult = |cb|::write_u32(out, w5.next_pos, record.crashes_mask);
-                                                    match !w6.ok {
-                                                        true -> w6,
-                                                        _ -> {
-                                                            let w7: |cb|::WriteResult = |cb|::write_u32(out, w6.next_pos, record.flags);
-                                                            match !w7.ok {
-                                                                true -> w7,
-                                                                _ -> {
-                                                                    let w8: |cb|::WriteResult = |cb|::write_u32(out, w7.next_pos, record.frame_bytes);
-                                                                    match !w8.ok {
-                                                                        true -> w8,
-                                                                        _ -> |cb|::write_u32(out, w8.next_pos, record.code_offset)
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    transition pos > |loading|::U64_MAX - MACHINE_RECORD_BYTES || pos > out.length || out.length - pos < MACHINE_RECORD_BYTES {
+        true -> |cb|::WriteResult { ok: false, next_pos: pos },
+        false -> {
+            let row: @mutable [u8] = @mutable out[pos..pos + MACHINE_RECORD_BYTES];
+            let ok: bool = |cb|::write_u64(row, 0, record.decl_id).ok && |cb|::write_u64(row, 8, record.reaches_mask).ok && |cb|::write_u64(
+                row,
+                16,
+                record.write_frame
+            ).ok && write_i64_le(row, 24, record.ret_lo).ok && write_i64_le(row, 32, record.ret_hi).ok && |cb|::write_u64(row, 40, record.abi_hash).ok
+                && |cb|::write_u32(row, 48, record.crashes_mask).ok && |cb|::write_u32(row, 52, record.flags).ok && |cb|::write_u32(row, 56, record.frame_bytes).ok
+                && |cb|::write_u32(row, 60, record.code_offset).ok;
+            |cb|::WriteResult { ok: ok, next_pos: pos + MACHINE_RECORD_BYTES }
         }
     }
 }
@@ -1717,13 +721,13 @@ machine read_u32_at(
     |cb|::u32_from_le_bytes(b[0u64], b[1u64], b[2u64], b[3u64])
 }
 
-machine read_aligned_machine_summary(
+machine read_machine_record(
     encoded: @[u8],
     pos: u64
 ) -> MachineSummary
-    requires pos <= encoded.length && encoded.length - pos >= MACHINE_SUMMARY_WIRE_BYTES {
-    let row: @[u8] = @encoded[pos..(pos + MACHINE_SUMMARY_WIRE_BYTES)];
-    let machine_id: u64 = read_u64_at(row, 0u64);
+    requires pos <= encoded.length && encoded.length - pos >= MACHINE_RECORD_BYTES {
+    let row: @[u8] = @encoded[pos..(pos + MACHINE_RECORD_BYTES)];
+    let decl_id: u64 = read_u64_at(row, 0u64);
     let reaches_mask: u64 = read_u64_at(row, 8u64);
     let write_frame: u64 = read_u64_at(row, 16u64);
     let ret_lo: i64 = read_i64_at(row, 24u64);
@@ -1734,7 +738,7 @@ machine read_aligned_machine_summary(
     let frame_bytes: u32 = read_u32_at(row, 56u64);
     let code_offset: u32 = read_u32_at(row, 60u64);
     MachineSummary {
-        machine_id: machine_id,
+        decl_id: decl_id,
         abi_hash: abi_hash,
         reaches_mask: reaches_mask,
         write_frame: write_frame,
@@ -1850,7 +854,7 @@ public machine encode_aligned_machine_summaries(
         terminates by machines.length - entry_index {
         transition entry_index < machines.length {
             true -> {
-                let res: |cb|::WriteResult = write_aligned_machine_summary(out, pos, machines[entry_index]);
+                let res: |cb|::WriteResult = write_machine_record(out, pos, machines[entry_index]);
                 match !res.ok {
                     true -> res,
                     _ -> write_aligned_machines_loop(out, res.next_pos, machines, entry_index + 1u64)
@@ -1919,7 +923,7 @@ public machine decode_aligned_machine_summaries(
         let reserved_ok: bool = encoded[120u64] == 0u8 && encoded[121u64] == 0u8 && encoded[122u64] == 0u8 && encoded[123u64] == 0u8 && encoded[124u64] == 0u8
             && encoded[125u64] == 0u8 && encoded[126u64] == 0u8 && encoded[127u64] == 0u8;
         let zero32: [u8; 32] = |loading|::bytes32_zero();
-        let expected_table_bytes: u64 = (machine_count_u32 as u64) * MACHINE_SUMMARY_WIRE_BYTES;
+        let expected_table_bytes: u64 = (machine_count_u32 as u64) * MACHINE_RECORD_BYTES;
         let expected_total: u64 = ALIGNED_MACHINE_SUMMARY_HEADER_BYTES + expected_table_bytes;
         transition {
             format_marker != ALIGNED_MACHINE_SUMMARY_FORMAT_MARKER ->
@@ -2016,42 +1020,28 @@ public machine decode_aligned_machine_summaries(
         requires machine_count <= 4294967295u64
             && entry_index <= machine_count
             && machine_count <= machines_out.length
-            && ALIGNED_MACHINE_SUMMARY_HEADER_BYTES + machine_count * MACHINE_SUMMARY_WIRE_BYTES == encoded.length
+            && ALIGNED_MACHINE_SUMMARY_HEADER_BYTES + machine_count * MACHINE_RECORD_BYTES == encoded.length
         terminates by machine_count - entry_index {
         transition entry_index < machine_count {
             true -> {
-                let offset: u64 = ALIGNED_MACHINE_SUMMARY_HEADER_BYTES + entry_index * MACHINE_SUMMARY_WIRE_BYTES;
-                transition offset <= encoded.length && encoded.length - offset >= MACHINE_SUMMARY_WIRE_BYTES {
+                let offset: u64 = ALIGNED_MACHINE_SUMMARY_HEADER_BYTES + entry_index * MACHINE_RECORD_BYTES;
+                transition offset <= encoded.length && encoded.length - offset >= MACHINE_RECORD_BYTES {
                     true -> {
-                        let record: MachineSummary = read_aligned_machine_summary(encoded, offset);
+                        let record: MachineSummary = read_machine_record(encoded, offset);
                         transition {
-                            record.machine_id == 0u64 -> SUMMARY_ERR_ZERO_IDENTITY,
-                            entry_index > 0u64 && record.machine_id <= prev_id -> SUMMARY_ERR_NON_CANONICAL_ORDER,
+                            record.decl_id == 0u64 -> SUMMARY_ERR_ZERO_IDENTITY,
+                            entry_index > 0u64 && record.decl_id <= prev_id -> SUMMARY_ERR_NON_CANONICAL_ORDER,
                             !machine_summary_valid(record) -> SUMMARY_ERR_INVALID_RECORD,
                             _ -> {
                                 machines_out[entry_index] = record;
-                                read_aligned_machines_loop(encoded, machines_out, machine_count, entry_index + 1u64, record.machine_id)
+                                read_aligned_machines_loop(encoded, machines_out, machine_count, entry_index + 1u64, record.decl_id)
                             }
                         }
                     },
                     _ -> SUMMARY_ERR_TRUNCATED
                 }
             },
-            _ -> SUMMARY_OK
+            false -> SUMMARY_OK
         }
-    }
-}
-
-public machine admit_aligned_machine_summaries(
-    header: AlignedMachineSummaryHeader,
-    policy: HostSummaryTrustPolicy
-) -> SummaryAdmissionResult {
-    transition {
-        !policy.host_explicitly_trusts_producer -> SummaryAdmissionResult { status: ADMIT_ERR_UNTRUSTED_PRODUCER, admitted: false },
-        !|loading|::terminal_psi_identity_eq(header.semantic, policy.expected_semantic) ->
-            SummaryAdmissionResult { status: ADMIT_ERR_SEMANTIC_MISMATCH, admitted: false },
-        policy.require_abi_match && !|loading|::bytes32_eq(header.abi_hash, policy.expected_abi_hash) ->
-            SummaryAdmissionResult { status: ADMIT_ERR_ABI_MISMATCH, admitted: false },
-        _ -> SummaryAdmissionResult { status: ADMIT_OK, admitted: true }
     }
 }

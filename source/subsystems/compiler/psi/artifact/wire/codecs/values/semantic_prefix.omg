@@ -118,7 +118,7 @@ machine write_identities(
                 _ -> write_identities(out, writer, identity_text, live_identities, identity_index + 1)
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -267,7 +267,7 @@ public machine clear_slots(
             slots[slot_index] = IdentitySlot { start: 0, end: 0 };
             clear_slots(slots, slot_index + 1)
         },
-        _ -> {}
+        false -> {}
     }
 }
 
@@ -302,13 +302,7 @@ machine read_identities(
                             slots[identity_index] = IdentitySlot { start: span.start, end: end };
                             let status: InsertResult = match identity_index == 0 {
                                 true -> InsertResult::Added,
-                                false -> {
-                                    mutable hash: |fnv|::Fnv1a = |fnv|::fnv1a_new();
-                                    |fnv|::fnv1a_bytes(@mutable hash, @encoded[span.start..end]);
-                                    let slot_count: u64 = slots.length;
-                                    let bucket: u64 = |fnv|::fnv1a_finish(hash) % slot_count;
-                                    insert(encoded, slots, count, identity_index, bucket, slot_count, work)
-                                }
+                                false -> register_identity(encoded, slots, count, identity_index, work)
                             };
                             match status {
                                 InsertResult::Added -> read_identities(encoded, pos, slots, work, entry, count, start, identity_index + 1),
@@ -329,10 +323,36 @@ machine read_identities(
     }
 }
 
-data InsertResult {
+public data InsertResult {
     case Added;
     case Duplicate;
     case Exhausted;
+}
+
+// Register one nonempty slot in the cleared scratch region after the names.
+public machine register_identity(
+    encoded: @[u8],
+    slots: @mutable [IdentitySlot],
+    count: u64,
+    index: u64,
+    work: @mutable |loading|::LoadAccount
+) -> InsertResult {
+    transition {
+        index == 0 || index >= count || count > slots.length || count > slots.length - count -> InsertResult::Exhausted,
+        _ -> {
+            let span: IdentitySlot = slots[index];
+            transition span.start < span.end && span.end <= encoded.length {
+                false -> InsertResult::Exhausted,
+                true -> {
+                    mutable hash: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+                    |fnv|::fnv1a_bytes(@mutable hash, @encoded[span.start..span.end]);
+                    let slot_count: u64 = slots.length;
+                    let bucket: u64 = |fnv|::fnv1a_finish(hash) % slot_count;
+                    insert(encoded, slots, count, index, bucket, slot_count, work)
+                }
+            }
+        }
+    }
 }
 
 // Each scratch cell has two u64 words. Use both as bucket heads so the

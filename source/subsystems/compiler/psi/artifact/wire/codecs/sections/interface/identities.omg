@@ -1,0 +1,119 @@
+// PSISUM counts the empty identity at zero but omits its bytes. The other
+// strings have the same encoding and uniqueness rules as the module prefix.
+use codecs/values/semantic_prefix.omg as prefix;
+use loading_and_sections.omg as loading;
+use {psi_declaration_encoding}/wire.omg as records;
+use {psi_declaration_encoding}/error.omg as err;
+use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/codec_bytes.omg as cb;
+
+public data Scan [copy] {
+    ok: bool;
+    exhausted: bool;
+    count: u64;
+    end: u64;
+}
+
+public machine scan(
+    encoded: @[u8],
+    start: u64,
+    slots: @mutable [|prefix|::IdentitySlot],
+    enc: @mutable |de|::DomainDigestEncoder,
+    work: @mutable |loading|::LoadAccount
+) -> Scan {
+    mutable pos: |records|::WireReader = |records|::WireReader { offset: start };
+    let n: |records|::ReadU32Result = |records|::read_u32(@mutable pos, encoded);
+    let count: u64 = n.value as u64;
+    let size: u64 = count * 2;
+    transition {
+        n.status != |err|::CODEC_OK || count == 0 || count - 1 > |records|::reader_remaining(@pos, encoded) / 5 -> Scan { ok: false, .. },
+        slots.length == 0 || size < count || size > slots.length -> Scan { ok: false, exhausted: true, count: count, .. },
+        _ -> {
+            slots[0] = |prefix|::IdentitySlot { start: 0, end: 0 };
+            |prefix|::clear_slots(@mutable slots[count..size], 0);
+            |de|::dde_len(enc, count);
+            |de|::dde_len(enc, 0);
+            read_names(encoded, @mutable pos, @mutable slots[0..size], enc, work, count, 1)
+        }
+    }
+}
+
+machine read_names(
+    encoded: @[u8],
+    pos: @mutable |records|::WireReader,
+    slots: @mutable [|prefix|::IdentitySlot],
+    enc: @mutable |de|::DomainDigestEncoder,
+    work: @mutable |loading|::LoadAccount,
+    count: u64,
+    i: u64
+) -> Scan
+    requires i <= count && count <= slots.length
+    terminates by count - i {
+    transition i < count {
+        false -> Scan { ok: true, exhausted: false, count: count, end: pos.offset },
+        true -> {
+            let span: |records|::ReadSpanResult = |records|::read_string_span(pos, encoded);
+            let end: u64 = pos.offset;
+            transition {
+                span.status != |err|::CODEC_OK || span.start >= end || end > encoded.length -> Scan { ok: false, .. },
+                _ -> {
+                    slots[i] = |prefix|::IdentitySlot { start: span.start, end: end };
+                    match |prefix|::register_identity(encoded, slots, count, i, work) {
+                        |prefix|::InsertResult::Duplicate -> Scan { ok: false, .. },
+                        |prefix|::InsertResult::Exhausted -> Scan { ok: false, exhausted: true, count: count, .. },
+                        |prefix|::InsertResult::Added -> {
+                            |de|::dde_bytes(enc, @encoded[span.start..end]);
+                            read_names(encoded, pos, slots, enc, work, count, i + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine write(
+    out: @mutable [u8],
+    pos: u64,
+    pool: @[u8],
+    names: @[|prefix|::IdentitySlot]
+) -> |cb|::WriteResult {
+    transition {
+        names.length == 0 || names.length > 4294967295 || names[0].start != names[0].end -> |cb|::WriteResult { ok: false, next_pos: pos },
+        _ -> {
+            let head: |cb|::WriteResult = |cb|::write_u32(out, pos, names.length as u32);
+            write_names(out, head, pool, names, 1)
+        }
+    }
+
+    machine write_names(
+        out: @mutable [u8],
+        previous: |cb|::WriteResult,
+        pool: @[u8],
+        names: @[|prefix|::IdentitySlot],
+        i: u64
+    ) -> |cb|::WriteResult
+        requires i <= names.length
+        terminates by names.length - i {
+        transition !previous.ok || i == names.length {
+            true -> previous,
+            false -> {
+                let name: |prefix|::IdentitySlot = names[i];
+                transition {
+                    name.start >= name.end || name.end > pool.length || name.end - name.start > |records|::MAX_CONTENT_IDENTITY_BYTES ->
+                        |cb|::WriteResult { ok: false, next_pos: previous.next_pos },
+                    _ -> {
+                        let len: |cb|::WriteResult = |cb|::write_u32(out, previous.next_pos, (name.end - name.start) as u32);
+                        transition len.ok {
+                            false -> len,
+                            true -> {
+                                let part: |cb|::WriteResult = |cb|::write_bytes(out, len.next_pos, @pool[name.start..name.end]);
+                                write_names(out, part, pool, names, i + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
