@@ -69,6 +69,7 @@ fn compile_test_program<'a>(
     timings: &mut source_compiler::CompileTimings,
 ) -> Result<(Program<'a>, Vec<semantic_vocabulary::MachineId>), Vec<Diagnostic>> {
     use source_compiler::registered_tests::TestBinding;
+    let grant = cohort.runner_grant(roots)?;
     let target = cohort.target;
     let mut source = stage.source();
     source.product.policy.executed = &cohort.policy;
@@ -110,12 +111,7 @@ fn compile_test_program<'a>(
         compiled: Arc::new(compiled),
         subject: source.product.subject,
     };
-    let program = stage.program_for_deployment(
-        target,
-        deployment,
-        assumptions.to_vec(),
-        cohort.runner_grant(),
-    )?;
+    let program = stage.program_for_deployment(target, deployment, assumptions.to_vec(), grant)?;
     Ok((program, entries))
 }
 
@@ -157,14 +153,54 @@ impl CohortKey {
     // An unavailable test still needs a checked Product and a binding report.
     // Only scheduled engines have an execution grant to check against the
     // admitted provider closure.
-    fn runner_grant(&self) -> Option<provider_admission::IsolatedExecutionGrant> {
-        (self.compile_native || self.run_psi).then(|| {
+    fn runner_grant(
+        &self,
+        roots: &[&PlannedTestRoot],
+    ) -> Result<Option<provider_admission::IsolatedExecutionGrant>, Vec<Diagnostic>> {
+        let invalid = |reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+            ]
+        };
+        if roots.is_empty() {
+            return Err(invalid("registered test cohort has no entries"));
+        }
+        for root in roots {
+            if self.private_filesystem != root.inputs.private_filesystem
+                || self.finite_input != super::standard_input(&root.inputs, self.target).is_some()
+            {
+                return Err(invalid(
+                    "registered test cohort has inconsistent execution inputs",
+                ));
+            }
+            if !self.private_filesystem
+                && (!root.inputs.files.is_empty() || !root.expected.files.is_empty())
+            {
+                return Err(invalid(
+                    "declared test files need a filesystem backing for this invocation",
+                ));
+            }
+        }
+        if !self.compile_native && !self.run_psi {
+            return Ok(None);
+        }
+        let capabilities = super::capabilities::Capabilities::for_target(self.target);
+        for (scheduled, runner) in [
+            (self.run_psi, capabilities.psi),
+            (self.compile_native, capabilities.native),
+        ] {
+            if scheduled && let Some(reason) = runner.unavailable(&roots[0].inputs) {
+                return Err(invalid(reason));
+            }
+        }
+        Ok(Some(
             provider_admission::IsolatedExecutionGrant::captured_process(
                 self.target,
                 self.finite_input,
                 self.private_filesystem,
-            )
-        })
+            ),
+        ))
     }
 
     pub(super) fn matches_root(
@@ -303,14 +339,6 @@ impl PlannedTest {
             ..
         } = cohort;
         let cohort_attempt = (|| -> Result<_, Vec<Diagnostic>> {
-            if items.iter().any(|(_, root)| {
-                !root.inputs.private_filesystem
-                    && (!root.inputs.files.is_empty() || !root.expected.files.is_empty())
-            }) {
-                return Err(vec![Diagnostic::error(
-                    "test files require private storage",
-                )]);
-            }
             let roots: Vec<_> = items.iter().map(|(_, root)| root).collect();
             let started = Instant::now();
             let (program, entries) =
@@ -437,16 +465,6 @@ impl PlannedTest {
             ..
         } = cohort;
         let mut prepare = || {
-            if !root.inputs.private_filesystem
-                && (!root.inputs.files.is_empty() || !root.expected.files.is_empty())
-            {
-                return Err(vec![
-                    Diagnostic::error(
-                        "declared test files need a filesystem backing for this invocation",
-                    )
-                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
-                ]);
-            }
             let t_src = Instant::now();
             let (program, _) =
                 compile_test_program(stage, &cohort, assumptions, &[&root], preparation.timings)?;
@@ -655,18 +673,33 @@ mod tests {
         root.tags.push("other".into());
         assert!(!key.matches_root(&root, target, engines));
         root.tags.clear();
+        assert!(key.runner_grant(&[]).is_err());
+        root.expected.files.push((
+            b"output".to_vec(),
+            source_compiler::registered_tests::TestFileExpectation::Observe,
+        ));
+        assert!(key.runner_grant(&[&root]).is_err());
         root.inputs.private_filesystem = true;
+        assert!(key.runner_grant(&[&root]).is_err());
         let bare = TargetProfile::Wasm32Freestanding;
         let unavailable = PlannedTest::engines_for(&root, bare, request);
         assert!(
             PlannedTest::cohort_key(&root, bare, unavailable)
-                .runner_grant()
+                .runner_grant(&[&root])
+                .unwrap()
                 .is_none()
         );
+        let mut inconsistent = PlannedTest::cohort_key(&root, bare, unavailable);
+        inconsistent.run_psi = true;
+        assert!(inconsistent.runner_grant(&[&root]).is_err());
+        inconsistent.run_psi = false;
+        inconsistent.compile_native = true;
+        assert!(inconsistent.runner_grant(&[&root]).is_err());
         let available = PlannedTest::engines_for(&root, target, request);
         assert!(
             PlannedTest::cohort_key(&root, target, available)
-                .runner_grant()
+                .runner_grant(&[&root])
+                .unwrap()
                 .is_some()
         );
         assert!(!key.matches_root(&root, target, engines));
