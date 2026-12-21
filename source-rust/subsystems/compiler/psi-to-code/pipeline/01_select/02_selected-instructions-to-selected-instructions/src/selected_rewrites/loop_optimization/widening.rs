@@ -11,8 +11,7 @@
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterConstraintKey, RegisterOperandAccess};
 use selected_instructions::{
-    SelectedConstraintKeys, SelectedFunction, SelectedInstruction, SelectedInstructionKind,
-    VirtualRegisterId,
+    SelectedConstraintKeys, SelectedFunction, SelectedInstructionKind, VirtualRegisterId,
 };
 
 use super::counted_loop::{CountedVectorLoop, block_index};
@@ -533,6 +532,8 @@ pub(crate) fn build_widening_plan(
         if constraint_row.operands.len() != instruction.operands.len() {
             return None;
         }
+        use selected_instructions::VectorMemoryRole;
+        let memory_role = instruction.kind.vector_metadata()?.memory_role;
         for (operand, row_operand) in instruction
             .operands
             .iter()
@@ -541,9 +542,18 @@ pub(crate) fn build_widening_plan(
             if operand.access != row_operand.access {
                 return None;
             }
-            if is_vector_use(instruction, operand.operand as usize, spec.role)
-                && !defined_vectors.contains(&operand.virtual_register)
-            {
+            // Only indexed transfers and register operations reach this point.
+            let reads_operand = matches!(
+                operand.access,
+                RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+            );
+            let reads_vector = match memory_role {
+                VectorMemoryRole::Load => false,
+                VectorMemoryRole::Store => reads_operand && operand.operand == 2,
+                VectorMemoryRole::None => reads_operand,
+                VectorMemoryRole::FrameLoad | VectorMemoryRole::FrameStore => return None,
+            };
+            if reads_vector && !defined_vectors.contains(&operand.virtual_register) {
                 return None;
             }
             if matches!(
@@ -637,25 +647,6 @@ pub(crate) fn build_widening_plan(
         peak_vectors: peak_vectors.max(1),
         live_gprs,
     })
-}
-
-fn is_vector_use(
-    instruction: &SelectedInstruction,
-    operand_index: usize,
-    role: WidenedOpRole,
-) -> bool {
-    let operand = &instruction.operands[operand_index];
-    if !matches!(
-        operand.access,
-        RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
-    ) {
-        return false;
-    }
-    match role {
-        WidenedOpRole::ContiguousLoad | WidenedOpRole::StridedLoad => false,
-        WidenedOpRole::ContiguousStore | WidenedOpRole::StridedStore => operand_index == 2,
-        WidenedOpRole::Arithmetic { .. } | WidenedOpRole::CopyOrZero => true,
-    }
 }
 
 /// Only map forms whose semantics are identical in all four 128-bit lanes.

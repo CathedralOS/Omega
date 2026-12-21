@@ -7399,25 +7399,59 @@ fn specializes_cross_block_local_descriptor_encoded_scalar_load_and_store() {
 }
 
 #[test]
-fn x86_64_folds_address_offset_into_packed_load_and_store_256() {
+fn x86_64_folds_address_offset_into_wide_packed_loads_and_stores() {
+    use SelectedInstructionKind as Kind;
+    for (load, store, expected_load, expected_store) in [
+        (
+            Kind::PackedLoad256 { byte_offset: 0 },
+            Kind::PackedStore256 { byte_offset: 32 },
+            Kind::PackedLoad256 { byte_offset: 32 },
+            Kind::PackedStore256 { byte_offset: 96 },
+        ),
+        (
+            Kind::PackedLoad512 { byte_offset: 32 },
+            Kind::PackedStore512 { byte_offset: 33 },
+            Kind::PackedLoad512 { byte_offset: 64 },
+            Kind::PackedStore512 { byte_offset: 97 },
+        ),
+    ] {
+        check_wide_address_fold(load, store, expected_load, expected_store);
+    }
+}
+
+fn check_wide_address_fold(
+    load: SelectedInstructionKind,
+    store: SelectedInstructionKind,
+    expected_load: SelectedInstructionKind,
+    expected_store: SelectedInstructionKind,
+) {
     let env = register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
         .unwrap();
     let keys = env.selected_keys();
     let addr_off_key = keys.address_offset.unwrap();
     let addr_off_row = env.constraint(addr_off_key).unwrap();
-    let load256_key = keys.packed_load_256.unwrap();
-    let load256_row = env.constraint(load256_key).unwrap();
-    let store256_key = keys.packed_store_256.unwrap();
-    let store256_row = env.constraint(store256_key).unwrap();
+    let (load_key, store_key) = if matches!(load, SelectedInstructionKind::PackedLoad512 { .. }) {
+        (
+            keys.packed_load_512.unwrap(),
+            keys.packed_store_512.unwrap(),
+        )
+    } else {
+        (
+            keys.packed_load_256.unwrap(),
+            keys.packed_store_256.unwrap(),
+        )
+    };
+    let load_row = env.constraint(load_key).unwrap();
+    let store_row = env.constraint(store_key).unwrap();
     let ret_key = keys.return_unit;
     let gpr_class = addr_off_row.operands[0].class;
-    let vec256_class = load256_row.operands[1].class;
+    let vector_class = load_row.operands[1].class;
 
     let base_ptr = VirtualRegisterId(0);
     let ptr_load = VirtualRegisterId(1);
     let ptr_store = VirtualRegisterId(2);
     let vec_val = VirtualRegisterId(3);
-    let u256_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let carrier_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
 
     let mk = |id: u32,
               kind: SelectedInstructionKind,
@@ -7470,8 +7504,8 @@ fn x86_64_folds_address_offset_into_packed_load_and_store_256() {
         },
         VirtualRegister {
             id: vec_val,
-            scalar_type: u256_ty,
-            class: vec256_class,
+            scalar_type: carrier_type,
+            class: vector_class,
             origin: VirtualRegisterOrigin::InstructionScratch {
                 instruction: SelectedInstructionId(1),
                 operand: 1,
@@ -7489,13 +7523,7 @@ fn x86_64_folds_address_offset_into_packed_load_and_store_256() {
             addr_off_row,
             &[base_ptr, ptr_load],
         ),
-        mk(
-            1,
-            SelectedInstructionKind::PackedLoad256 { byte_offset: 0 },
-            load256_key,
-            load256_row,
-            &[ptr_load, vec_val],
-        ),
+        mk(1, load, load_key, load_row, &[ptr_load, vec_val]),
         mk(
             2,
             SelectedInstructionKind::AddressOffset { byte_offset: 64 },
@@ -7503,13 +7531,7 @@ fn x86_64_folds_address_offset_into_packed_load_and_store_256() {
             addr_off_row,
             &[base_ptr, ptr_store],
         ),
-        mk(
-            3,
-            SelectedInstructionKind::PackedStore256 { byte_offset: 32 },
-            store256_key,
-            store256_row,
-            &[ptr_store, vec_val],
-        ),
+        mk(3, store, store_key, store_row, &[ptr_store, vec_val]),
     ];
 
     let mut func = base_function(vec![], vregs, insts, SelectedInstructionId(4), ret_key);
@@ -7519,11 +7541,11 @@ fn x86_64_folds_address_offset_into_packed_load_and_store_256() {
     assert_eq!(
         kinds,
         vec![
-            SelectedInstructionKind::PackedLoad256 { byte_offset: 32 },
-            SelectedInstructionKind::PackedStore256 { byte_offset: 96 },
+            expected_load,
+            expected_store,
             SelectedInstructionKind::VZeroUpper,
         ],
-        "expected AddressOffset to fold directly into PackedLoad256 and PackedStore256"
+        "expected AddressOffset to fold directly into both wide accesses"
     );
     assert_eq!(
         func.blocks[0].instructions[0].operands[0].virtual_register,

@@ -1382,6 +1382,23 @@ pub(super) fn pointer_access(kind: &SelectedInstructionKind) -> Option<(bool, u3
     kind.pointer_access()
 }
 
+// A ZMM transfer also establishes vector ownership for 32-byte subcopies.
+// The copy itself still needs the YMM constraints and the usual alias proof.
+fn wide_vector_transfer(kind: SelectedInstructionKind) -> bool {
+    use selected_instructions::{VectorMemoryRole, VectorWidthBits};
+    kind.vector_metadata().is_some_and(|metadata| {
+        matches!(
+            metadata.width_bits,
+            VectorWidthBits::Bits256 | VectorWidthBits::Bits512
+        ) && matches!(
+            metadata.memory_role,
+            VectorMemoryRole::Load | VectorMemoryRole::Store
+        )
+    }) && kind
+        .pointer_access()
+        .is_some_and(|(_, _, width)| width >= 32)
+}
+
 /// Coalesces 16-byte `2× (Load64 + Store(8))` copies touching vector-typed
 /// slots into `PackedLoad128 + PackedStore128` before `compute_chunk_liveness`
 /// and `block_promotion`.
@@ -1430,9 +1447,8 @@ fn function_has_16byte_vector_copy_candidate(function: &SelectedFunction) -> boo
                         | SelectedInstructionKind::PackedStore32 { .. }
                         | SelectedInstructionKind::PackedLoad128Frame { .. }
                         | SelectedInstructionKind::PackedStore128Frame { .. }
-                        | SelectedInstructionKind::PackedLoad256 { .. }
-                        | SelectedInstructionKind::PackedStore256 { .. }
-                ) || packed_op_spec(&inst.kind).is_some()
+                ) || wide_vector_transfer(inst.kind)
+                    || packed_op_spec(&inst.kind).is_some()
                     || vec256_promotion::is_vec256_instruction(&inst.kind);
                 if is_vec_seed {
                     has_vector_op = true;
@@ -1543,9 +1559,9 @@ pub(super) fn coalesce_16byte_vector_copies(
     propagate_frame_ptrs_worklist(frame_roots, &mut frame_edges, &mut all_frame_ptrs);
 
     // 2. Seed vector-typed byte ranges on frame slots from 128-bit packed ops
-    //    and packed loads/stores. Exclude slots touched by 256-bit vector ops
-    //    so `vec256_promotion` retains full ownership of 32-byte VECTOR256 slots.
+    //    and packed loads/stores. Reserve wide slots for wide promotion.
     let mut vec256_slots: FlatSet<FrameStorageSlotId> = FlatSet::new();
+    let mut zmm_slots: FlatSet<FrameStorageSlotId> = FlatSet::new();
     let mut vector_ranges: FlatMap<FrameStorageSlotId, Vec<(u32, u32)>> = FlatMap::new();
     fn add_vec_range(
         ranges: &mut FlatMap<FrameStorageSlotId, Vec<(u32, u32)>>,
@@ -1598,12 +1614,14 @@ pub(super) fn coalesce_16byte_vector_copies(
                 | SelectedInstructionKind::PackedStore128Frame { slot, byte_offset } => {
                     add_vec_range(&mut vector_ranges, slot, byte_offset, 16);
                 }
-                SelectedInstructionKind::PackedLoad256 { .. }
-                | SelectedInstructionKind::PackedStore256 { .. } => {
+                kind if wide_vector_transfer(kind) => {
                     if let Some(op0) = inst.operands.first()
                         && let Some(&(slot, _)) = all_frame_ptrs.get(op0.virtual_register.0)
                     {
                         vec256_slots.insert(slot);
+                        if matches!(kind.pointer_access(), Some((_, _, 64))) {
+                            zmm_slots.insert(slot);
+                        }
                     }
                 }
                 _ => {
@@ -2205,7 +2223,17 @@ pub(super) fn coalesce_16byte_vector_copies(
                 slot_pairs.push((dst_slot, src_slot));
             }
         }
-        propagate_vec256_slots_worklist(&mut slot_pairs, &mut vec256_slots);
+        propagate_wide_slots_worklist(&mut slot_pairs, &mut vec256_slots);
+        if !zmm_slots.is_empty() {
+            // Keep whole ZMM copies available to promote_wide_vectors::<8>.
+            // Splitting them into two YMM moves hides the scalar copy chain.
+            let fits_zmm = |slot| {
+                matches!(slot, FrameStorageSlotId::Local(local)
+                if slot_size_of(local).is_some_and(|size| size >= 64))
+            };
+            slot_pairs.retain(|&(left, right)| fits_zmm(left) && fits_zmm(right));
+            propagate_wide_slots_worklist(&mut slot_pairs, &mut zmm_slots);
+        }
     }
 
     // 6. Rewrite every quad that touches a vector-typed slot into
@@ -2246,6 +2274,17 @@ pub(super) fn coalesce_16byte_vector_copies(
     let mut vec256_quads: Vec<CopyQuad> = Vec::new();
     let mut vec128_quads: Vec<CopyQuad> = Vec::new();
     for q in all_quads {
+        if let (
+            CopyAddr::Frame { slot: source, .. },
+            CopyAddr::Frame {
+                slot: destination, ..
+            },
+        ) = (q.lo.src_addr, q.lo.dst_addr)
+            && zmm_slots.contains(&source)
+            && zmm_slots.contains(&destination)
+        {
+            continue;
+        }
         if is_vec256_addr(q.lo.src_addr) || is_vec256_addr(q.lo.dst_addr) {
             if vec256_rows.is_some() {
                 vec256_quads.push(q);
@@ -2745,16 +2784,16 @@ fn propagate_base_ptrs_worklist(
     }
 }
 
-fn propagate_vec256_slots_worklist(
+fn propagate_wide_slots_worklist(
     slot_pairs: &mut Vec<(FrameStorageSlotId, FrameStorageSlotId)>,
-    vec256_slots: &mut FlatSet<FrameStorageSlotId>,
+    wide_slots: &mut FlatSet<FrameStorageSlotId>,
 ) {
-    if vec256_slots.is_empty() || slot_pairs.is_empty() {
+    if wide_slots.is_empty() || slot_pairs.is_empty() {
         return;
     }
     slot_pairs.sort_unstable();
     slot_pairs.dedup();
-    let mut worklist: Vec<FrameStorageSlotId> = vec256_slots.iter().copied().collect();
+    let mut worklist: Vec<FrameStorageSlotId> = wide_slots.iter().copied().collect();
     let mut head_index = 0usize;
     while head_index < worklist.len() {
         let src_slot = worklist[head_index];
@@ -2764,7 +2803,7 @@ fn propagate_vec256_slots_worklist(
             if left != src_slot {
                 break;
             }
-            if vec256_slots.insert(right) {
+            if wide_slots.insert(right) {
                 worklist.push(right);
             }
         }
@@ -2826,7 +2865,7 @@ mod ptr_and_slot_bfs_tests {
             (slot_d, slot_c),
             (slot_c, slot_d),
         ];
-        propagate_vec256_slots_worklist(&mut pairs, &mut vec256_slots);
+        propagate_wide_slots_worklist(&mut pairs, &mut vec256_slots);
         assert!(vec256_slots.contains(&slot_a));
         assert!(vec256_slots.contains(&slot_b));
         assert!(vec256_slots.contains(&slot_c));
@@ -4093,7 +4132,21 @@ mod ptr_and_slot_bfs_tests {
 
             // Case 5 (Positive twin): disjoint 32-byte copy slot_256[0..32] -> slot_a[0..32]
             // executed as batched Load64s + Store(8)s DOES fuse into PackedLoad256 + PackedStore256.
-            {
+            for (seed, key) in [
+                (
+                    SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
+                    store256_key,
+                ),
+                (
+                    SelectedInstructionKind::PackedStore512 { byte_offset: 0 },
+                    keys.packed_store_512.unwrap(),
+                ),
+                (
+                    SelectedInstructionKind::PackedLoad512 { byte_offset: 0 },
+                    keys.packed_load_512.unwrap(),
+                ),
+            ] {
+                let value = &env.constraint(key).unwrap().operands[1];
                 let insts = vec![
                     mk_inst(
                         1,
@@ -4115,11 +4168,11 @@ mod ptr_and_slot_bfs_tests {
                     ),
                     mk_inst(
                         3,
-                        SelectedInstructionKind::PackedStore256 { byte_offset: 0 },
-                        store256_key,
+                        seed,
+                        key,
                         vec![
                             mk_op(0, 12, gpr_class, RegisterOperandAccess::Use),
-                            mk_op(1, 21, v256_class, RegisterOperandAccess::Use),
+                            mk_op(1, 21, value.class, value.access),
                         ],
                     ),
                     mk_load64(10, 12, 30, 0),
@@ -4134,7 +4187,7 @@ mod ptr_and_slot_bfs_tests {
                 let mut func = build_func(
                     insts,
                     vec![
-                        entry_vreg(21, v256_class),
+                        entry_vreg(21, value.class),
                         mk_vreg(
                             12,
                             gpr_class,
