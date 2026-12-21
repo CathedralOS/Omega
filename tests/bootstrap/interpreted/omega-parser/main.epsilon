@@ -38,7 +38,7 @@ machine Main::main(@mutable self) {
     self.check_syntax_refused(19, 20);
     self.check_membership_terms("machine test()->bool8 { pick() in A | B & Rules::C }");
     self.parser.parse_view("machine test()->bool8 { pick() in A & }");
-    self.check_syntax_refused(37, 38);
+    self.check_syntax_refused(38, 39);
     self.check_instruction_effects();
     self.parser.parse_view("machine enter(x: Extent in Extent::Granted) {}");
     self.check_complete();
@@ -3180,16 +3180,24 @@ machine Main::check_unit_ownership(@mutable self) {
     assert self.parser.sources.unit_at(7) == -1;
 }
 
-machine Main::parse_effect_unit(@mutable self, source: @[u8], filename_end: i32, role: i32) {
+machine Main::parse_effect_unit(@mutable self, source: @[u8], filename_length: i32, role: i32) {
     self.parser.sources.single(source.len);
     self.parser.sources.packages[0].role = role;
-    self.parser.sources.units[0].path.end = filename_end;
-    self.parser.sources.units[0].start = filename_end;
+    // Trusted packages must have a name. Keep the same named owner for
+    // both roles so a rejected proposition reaches the parser.
+    let package_name: @[u8] = "omega_language_core";
+    let path_start: i32 = package_name.len + 1;
+    assert self.parser.scan.span_equals(source, 0, package_name.len, package_name) == 1;
+    self.parser.sources.packages[0].name.end = package_name.len;
+    self.parser.sources.units[0].path.start = path_start;
+    self.parser.sources.units[0].path.end = path_start + filename_length;
+    self.parser.sources.units[0].start = path_start + filename_length;
+    assert self.parser.sources.valid(source) == 1;
     self.parser.parse_set(source);
 }
 
 machine Main::check_instruction_effects(@mutable self) {
-    self.parse_effect_unit("hardware/assembly_model.omgpublic proposition port_written(port:u16, byte:u8); public proposition model_specific_written(index:u32, value:u64); public proposition atomic_release_written<Cell, Value>(destination:@Cell, value:Value);", 27, 1);
+    self.parse_effect_unit("omega_language_core:hardware/assembly_model.omgpublic proposition port_written(port:u16, byte:u8); public proposition model_specific_written(index:u32, value:u64); public proposition atomic_release_written<Cell, Value>(destination:@Cell, value:Value);", 27, 1);
     self.check_complete();
     assert self.parser.root_count == 3;
     assert self.parser.machine_count == 0;
@@ -3197,22 +3205,22 @@ machine Main::check_instruction_effects(@mutable self) {
     self.check_effect_signature(1, 0);
     self.check_effect_signature(2, 2);
 
-    self.parse_effect_unit("hardware/assembly_model.omgboundary trait Registrar { machine install<const Chosen: Handler::run>(native callback head from Chosen); } public proposition port_written(port:u16, byte:u8);", 27, 1);
+    self.parse_effect_unit("omega_language_core:hardware/assembly_model.omgboundary trait Registrar { machine install<const Chosen: Handler::run>(native callback head from Chosen); } public proposition port_written(port:u16, byte:u8);", 27, 1);
     self.check_complete();
     self.check_effect_signature(1, 0);
-    self.parse_effect_unit("hardware/assembly_model.omgpublic proposition port_written(port:u16, byte:u8);", 27, 0);
+    self.parse_effect_unit("omega_language_core:hardware/assembly_model.omgpublic proposition port_written(port:u16, byte:u8);", 27, 0);
     self.check_refused();
-    self.parse_effect_unit("assembly_model.omgpublic proposition port_written(port:u16, byte:u8);", 18, 1);
+    self.parse_effect_unit("omega_language_core:assembly_model.omgpublic proposition port_written(port:u16, byte:u8);", 18, 1);
     self.check_refused();
-    self.parse_effect_unit("sub/assembly_model.omgpublic proposition port_written(port:u16, byte:u8);", 22, 1);
+    self.parse_effect_unit("omega_language_core:sub/assembly_model.omgpublic proposition port_written(port:u16, byte:u8);", 22, 1);
     self.check_refused();
-    self.parse_effect_unit("hardware/assembly_model.omgpublic proposition invented(port:u16, byte:u8);", 27, 1);
+    self.parse_effect_unit("omega_language_core:hardware/assembly_model.omgpublic proposition invented(port:u16, byte:u8);", 27, 1);
     self.check_refused();
-    self.parse_effect_unit("hardware/assembly_model.omgpublic proposition port_written(port:u16, byte:u8) {}", 27, 1);
+    self.parse_effect_unit("omega_language_core:hardware/assembly_model.omgpublic proposition port_written(port:u16, byte:u8) {}", 27, 1);
     self.check_refused();
-    self.parse_effect_unit("hardware/assembly_model.omgpublic proposition port_written(port:u16, byte:u8) -> u8;", 27, 1);
+    self.parse_effect_unit("omega_language_core:hardware/assembly_model.omgpublic proposition port_written(port:u16, byte:u8) -> u8;", 27, 1);
     self.check_refused();
-    self.parse_effect_unit("hardware/assembly_model.omgpublic proposition port_written(port:, byte:u8);", 27, 1);
+    self.parse_effect_unit("omega_language_core:hardware/assembly_model.omgpublic proposition port_written(port:, byte:u8);", 27, 1);
     self.check_refused();
 }
 
