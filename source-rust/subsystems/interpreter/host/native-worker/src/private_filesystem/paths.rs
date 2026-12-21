@@ -370,7 +370,23 @@ impl PrivateLinuxFilesystem {
         Ok(())
     }
 
-    pub(super) fn insert_node(&mut self, contents: Contents, permissions: u32) -> NodeId {
+    pub(super) fn live_node_count(&self) -> usize {
+        self.nodes.len().saturating_sub(self.free_nodes.len())
+    }
+
+    pub(super) fn can_insert_node(&self) -> Result<(), i64> {
+        if self.live_node_count() >= NODE_LIMIT {
+            return Err(ENOSPC);
+        }
+        Ok(())
+    }
+
+    pub(super) fn insert_node(
+        &mut self,
+        contents: Contents,
+        permissions: u32,
+    ) -> Result<NodeId, i64> {
+        self.can_insert_node()?;
         let now = now();
         let node = Node {
             contents,
@@ -386,11 +402,25 @@ impl PrivateLinuxFilesystem {
         };
         if let Some(free) = self.free_nodes.pop() {
             self.nodes[free] = Some(node);
-            free
+            Ok(free)
         } else {
             self.nodes.push(Some(node));
-            self.nodes.len() - 1
+            Ok(self.nodes.len() - 1)
         }
+    }
+
+    pub(super) fn can_link_entry(&self, directory: NodeId, name: &[u8]) -> Result<(), i64> {
+        let parent = self.node(directory)?;
+        let Contents::Directory { entries, .. } = &parent.contents else {
+            return Err(ENOTDIR);
+        };
+        if search_directory_entry(entries, name).is_ok() {
+            return Err(EEXIST);
+        }
+        if entries.len() >= DIRECTORY_ENTRY_LIMIT {
+            return Err(ENOSPC);
+        }
+        Ok(())
     }
 
     pub(super) fn link_entry(
@@ -405,6 +435,9 @@ impl PrivateLinuxFilesystem {
             return Err(ENOTDIR);
         };
         let index = search_directory_entry(entries, name).err().ok_or(EEXIST)?;
+        if entries.len() >= DIRECTORY_ENTRY_LIMIT {
+            return Err(ENOSPC);
+        }
         entries.insert(index, (name.to_vec(), node));
         parent.modified = now;
         parent.changed = now;
@@ -435,8 +468,11 @@ impl PrivateLinuxFilesystem {
             && node != ROOT
             && let Some(removed) = self.nodes[node].take()
         {
-            if let Contents::File(bytes) = removed.contents {
-                self.stored -= bytes.len();
+            match removed.contents {
+                Contents::File(bytes) | Contents::Symlink(bytes) => {
+                    self.stored = self.stored.saturating_sub(bytes.len());
+                }
+                Contents::Directory { .. } => {}
             }
             self.free_nodes.push(node);
         }

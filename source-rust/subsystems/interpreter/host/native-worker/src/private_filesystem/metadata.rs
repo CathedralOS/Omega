@@ -102,6 +102,9 @@ impl PrivateLinuxFilesystem {
     pub(super) fn getdents64(&mut self, guest: i32, buffer: &mut [u8]) -> Result<i64, i64> {
         let description = self.description_of(guest)?;
         let open = self.descriptions[description].as_ref().ok_or(EBADF)?;
+        if !open.readable {
+            return Err(EBADF);
+        }
         let (node, mut position) = (
             open.node,
             usize::try_from(open.offset).unwrap_or(usize::MAX),
@@ -152,6 +155,9 @@ impl PrivateLinuxFilesystem {
     pub fn getdirentries64(&mut self, guest: i32, buffer: &mut [u8]) -> Result<(i64, i64), i64> {
         let description = self.description_of(guest)?;
         let open = self.descriptions[description].as_ref().ok_or(EBADF)?;
+        if !open.readable {
+            return Err(EBADF);
+        }
         let (node, mut position) = (
             open.node,
             usize::try_from(open.offset).unwrap_or(usize::MAX),

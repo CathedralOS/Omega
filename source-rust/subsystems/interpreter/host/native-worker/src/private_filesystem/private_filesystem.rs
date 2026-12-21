@@ -44,6 +44,7 @@ const EINVAL: i64 = 22;
 const EMFILE: i64 = 24;
 const EFBIG: i64 = 27;
 const ENOSPC: i64 = 28;
+const EMLINK: i64 = 31;
 const EDEADLK: i64 = 35;
 const ENAMETOOLONG: i64 = 36;
 const ENOTEMPTY: i64 = 39;
@@ -75,7 +76,13 @@ const NAME_MAX: usize = 255;
 const PATH_MAX: usize = 4096;
 const SYMLINK_DEPTH: usize = 40;
 const DESCRIPTOR_LIMIT: usize = 1024;
-/// tmpfs's `size=64m` mount: file contents count against it.
+/// Bound live inodes and directory entries so guests cannot exhaust host
+/// memory via empty files, directories, symlinks, or hard links, and so Darwin
+/// LP64 16-bit link counts (`st_nlink`) never truncate.
+const NODE_LIMIT: usize = 65_536;
+const DIRECTORY_ENTRY_LIMIT: usize = 65_533;
+const LINK_LIMIT: u64 = 65_535;
+/// tmpfs's `size=64m` mount: file and symlink payload bytes count against it.
 const CAPACITY: usize = 64 << 20;
 const PAGE: u64 = 4096;
 /// tmpfs reports a directory's size as 20 bytes per entry, `.` and `..` included.
@@ -147,7 +154,7 @@ pub struct PrivateLinuxFilesystem {
     descriptions: Vec<Option<Description>>, // Open file descriptions shared across `dup`'d guest fds.
     free_descriptions: Vec<usize>,
     guests: Vec<Guest>, // Guest descriptor table; 0..=2 start as `Guest::ModeledStandard`.
-    stored: usize,      // Total regular-file payload bytes currently stored; capped at `CAPACITY`.
+    stored: usize, // Total regular-file and symlink payload bytes stored; capped at `CAPACITY`.
 }
 
 /// What path resolution found.
@@ -424,15 +431,9 @@ impl PrivateLinuxFilesystem {
             (Op::Ftruncate, [K::Descriptor(fd), K::Value(length)]) => {
                 self.ftruncate(*fd, *length).map(|()| 0)
             }
-            (
-                Op::Utimensat,
-                [
-                    K::Descriptor(fd),
-                    K::Value(_null),
-                    K::Input(times),
-                    K::Value(_flags),
-                ],
-            ) => self.utimens(*fd, times).map(|()| 0),
+            (Op::Utimensat, [K::Descriptor(fd), K::Value(0), K::Input(times), K::Value(0)]) => {
+                self.utimens(*fd, times).map(|()| 0)
+            }
             (Op::Fsync | Op::Fdatasync, [K::Descriptor(fd)]) => {
                 self.description_of(*fd)?;
                 Ok(0)
