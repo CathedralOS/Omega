@@ -125,6 +125,7 @@ pub use layout::{
     SelectedFunctionLayoutPolicy, X86BranchRelaxationIdentity, code_layout,
     requirements as layout_requirements,
 };
+pub mod callback_stack;
 pub use native_stack_demand as physical_stack;
 pub use provenance::*;
 pub use storage::*;

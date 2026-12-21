@@ -1648,6 +1648,7 @@ dependencies = [
  "diagnostics",
  "frame-admission",
  "function-identity",
+ "installation-admission",
  "machine-code",
  "post-allocation-machine",
  "register-model",
@@ -2448,6 +2449,7 @@ dependencies = [
 name = "selected-instructions-to-bound-framed-machine"
 version = "0.1.0"
 dependencies = [
+ "arena",
  "calling-conventions",
  "diagnostics",
  "frame-admission",

@@ -48,7 +48,7 @@
 //!
 //! Internal Stage 15 modules stay private:
 //! ```compile_fail,E0603
-//! use image_emission::callback_stack;
+//! use image_emission::object_artifact;
 //! ```
 
 #![forbid(unsafe_code)]
@@ -58,10 +58,6 @@
 pub mod image_elf;
 
 mod callable_calls;
-mod callback_stack;
-pub use callback_stack::{
-    CallbackStackBody, Error as CallbackStackError, derive as derive_callback_stack,
-};
 
 pub(crate) use ::wire::codec_bytes;
 

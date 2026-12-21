@@ -13,6 +13,7 @@ pub(in crate::function_fragments) fn validate_function(
     source: &ObjectEmissionInput,
     function: &ObjectFunction,
     rows: &[SemanticCodeAttribution],
+    audit_abi: bool,
 ) -> Result<(), Error> {
     let plan = super::super::internal_calls::publication(source, function.machine)?;
     let invalid = || Error::Mismatch("structural object differs from current ABI or call evidence");
@@ -38,10 +39,12 @@ pub(in crate::function_fragments) fn validate_function(
     {
         return Err(invalid());
     }
-    for home in homes {
-        validate_incoming_location(home.access, &home.source, home.location)?;
-        if !home.indirect {
-            return Err(invalid());
+    if audit_abi {
+        for home in homes {
+            validate_incoming_location(home.access, &home.source, home.location)?;
+            if !home.indirect {
+                return Err(invalid());
+            }
         }
     }
     let fragment = fragment(source, function.machine)?;

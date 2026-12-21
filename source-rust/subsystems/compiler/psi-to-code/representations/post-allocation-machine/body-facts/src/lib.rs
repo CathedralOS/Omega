@@ -76,6 +76,7 @@ pub struct PhysicalEmissionFacts {
     pub termination: Result<(), String>,
     pub faults: Result<machine_code::fault_origins::PhysicalFaultOrigins, String>,
     pub cpu: machine_code::cpu_origins::PhysicalCpuOrigins,
+    pub entry_cpu: std::sync::Arc<installation_admission::cpu::EntryCpu>,
     pub internal_calls: machine_code::internal_call_plans::PhysicalInternalCallPlans,
     pub boundary_settlements: machine_code::boundary_settlements::PhysicalBoundarySettlements,
     pub contracts: std::sync::Arc<selected_instructions::SelectedProgramContracts>,

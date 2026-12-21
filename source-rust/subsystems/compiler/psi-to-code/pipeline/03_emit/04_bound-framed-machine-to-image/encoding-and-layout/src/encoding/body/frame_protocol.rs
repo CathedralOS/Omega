@@ -150,6 +150,7 @@ pub(super) fn encode_function_frame<FrameOrigin, ImportOrigin>(
         storage,
         frame: layout,
         protocols,
+        entry_cpu: _,
     } = body.frame;
     let environment = &program.environment;
     let protocol = encode_target_frame_protocols(protocols, environment)

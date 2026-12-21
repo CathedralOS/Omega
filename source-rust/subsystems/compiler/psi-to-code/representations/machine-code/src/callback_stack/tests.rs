@@ -1,7 +1,7 @@
 // Unit tests for callback stack-demand composition: diamond deduplication, first-failure precedence, and all three `RosterLookup` tiers.
 
 use super::*;
-use machine_code::physical_stack::{LocalStackExtent, PhysicalStackFunction};
+use crate::physical_stack::{LocalStackExtent, PhysicalStackFunction};
 use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker};
 
 fn leaf_program() -> PhysicalStackProgram {

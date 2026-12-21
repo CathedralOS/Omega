@@ -1,9 +1,9 @@
 // Composes physical stack demands across reachable callback bodies in iterative post-order, preserving call order and first-failure precedence for both planning and object replay.
 
-use function_identity::MachineFunctionIdentity;
-use machine_code::physical_stack::{
+use crate::physical_stack::{
     PhysicalStackProgram, StackDemand, StackDemandError, StackEntry, derive_physical_stack_demand,
 };
+use function_identity::MachineFunctionIdentity;
 use semantic_vocabulary::MachineId;
 
 pub struct CallbackStackBody<'a> {
