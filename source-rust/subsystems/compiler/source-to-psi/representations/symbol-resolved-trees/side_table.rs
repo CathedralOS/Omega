@@ -746,6 +746,22 @@ pub enum IntrinsicDeclaration {
     ExtentResident,
     ActivationClaim,
     BorrowingOpaqueActivation,
+    BuildPlan,
+    AssemblyMachineControl,
+    AssemblyPortIo,
+    AssemblyInterruptControl,
+    CryptoRound(CryptoRound),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
+pub enum CryptoRound {
+    AesEncrypt,
+    AesEncryptLast,
+    AesDecrypt,
+    AesDecryptLast,
+    Sha256Rounds2,
+    Sha256Message1,
+    Sha256Message2,
 }
 
 impl IntrinsicDeclaration {
@@ -787,6 +803,7 @@ pub struct ResolvedSideTable {
     /// by the enclosing conformance and the ordinal in its frozen member list.
     conformance_members: Vec<(u64, SymbolId)>, // Key packs `(owner.raw() << 32) | ordinal`.
     pub file_aliases: Vec<FileAliasEntry>,
+    pub sibling_imports: Vec<(SourceId, SourceId)>,
     pub product_aliases: Vec<(SourceId, String, SourceId)>,
     pub machine_overloads: Vec<MachineOverloadEntry>,
     pub build_sources: Vec<SourceId>,
@@ -889,6 +906,7 @@ impl PartialEq for ResolvedSideTable {
             && self.build_sources == other.build_sources
             && self.build_companions == other.build_companions
             && self.mathematical_definitions == other.mathematical_definitions
+            && self.sibling_imports == other.sibling_imports
             && self.intrinsics == other.intrinsics
             && self.attached_owners == other.attached_owners
             && self.domain_names == other.domain_names
@@ -941,6 +959,7 @@ impl ResolvedSideTable {
             static_descriptors: Vec::new(),
             conformance_members: Vec::new(),
             file_aliases: Vec::new(),
+            sibling_imports: Vec::new(),
             product_aliases: Vec::new(),
             machine_overloads: Vec::new(),
             build_sources: Vec::new(),
@@ -1171,6 +1190,19 @@ impl ResolvedSideTable {
             hash_argument_span,
         )?;
         Some(self.static_descriptors[position].1)
+    }
+
+    pub fn imports_sibling(&self, importer: SourceId, selected: SourceId) -> bool {
+        self.sibling_imports.contains(&(importer, selected))
+    }
+
+    pub fn unique_intrinsic(&self, kind: IntrinsicDeclaration) -> Option<SymbolId> {
+        let mut matches = self
+            .intrinsics
+            .iter()
+            .filter_map(|&(symbol, intrinsic)| (intrinsic == kind).then_some(symbol));
+        let symbol = matches.next()?;
+        matches.next().is_none().then_some(symbol)
     }
 
     pub fn intrinsic(&self, symbol: u32) -> Option<IntrinsicDeclaration> {

@@ -398,43 +398,11 @@ pub(in crate::side_table_lowering) fn nominal_source(
     };
     let path = format!("{filename}::{name}");
     Ok(NominalSource {
-        crypto_round: checked_crypto_round(&filename, name, file.source.as_bytes()),
+        crypto_round: None,
         package,
         owner,
         path,
     })
-}
-
-/// Authenticate the whole portable implementation, including private helpers.
-/// A matching name alone must never authorize a hardware replacement.
-fn checked_crypto_round(
-    filename: &str,
-    name: &str,
-    implementation: &[u8],
-) -> Option<terminal_psi::CheckedCryptoRound> {
-    use terminal_psi::CheckedCryptoRound as Round;
-
-    const AES: [u8; 32] = [
-        0xc1, 0x5a, 0x22, 0x8a, 0x1e, 0x01, 0xca, 0xdc, 0x99, 0x60, 0x2c, 0x3d, 0xae, 0xc3, 0xd8,
-        0xdc, 0xe2, 0x0d, 0x9f, 0xce, 0x66, 0x55, 0xc5, 0x9b, 0x53, 0x57, 0x53, 0xdf, 0xed, 0xd0,
-        0x35, 0xd6,
-    ];
-    const SHA256: [u8; 32] = [
-        0x61, 0xd0, 0x51, 0xb0, 0xb2, 0x4e, 0x33, 0x8d, 0x7a, 0x2d, 0x12, 0xb3, 0xe9, 0x1d, 0xbf,
-        0x74, 0xe0, 0x57, 0x54, 0xc4, 0x76, 0xef, 0x9a, 0x2a, 0xf1, 0x29, 0xc8, 0x56, 0xc4, 0x9b,
-        0xad, 0x60,
-    ];
-    let (round, expected) = match (filename, name) {
-        ("simd/aes.omg", "aes_encrypt_round") => (Round::AesEncrypt, AES),
-        ("simd/aes.omg", "aes_encrypt_last_round") => (Round::AesEncryptLast, AES),
-        ("simd/aes.omg", "aes_decrypt_round") => (Round::AesDecrypt, AES),
-        ("simd/aes.omg", "aes_decrypt_last_round") => (Round::AesDecryptLast, AES),
-        ("simd/sha256.omg", "sha256_rounds2") => (Round::Sha256Rounds2, SHA256),
-        ("simd/sha256.omg", "sha256_msg1") => (Round::Sha256Message1, SHA256),
-        ("simd/sha256.omg", "sha256_msg2") => (Round::Sha256Message2, SHA256),
-        _ => return None,
-    };
-    (wire::crypto::sha256::Sha256::digest(implementation) == expected).then_some(round)
 }
 
 /// Retain the declaring source of a nominal cleanup. A standalone file has no

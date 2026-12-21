@@ -1,5 +1,7 @@
 # Resolving names in parsed Omega source
 
+Stage 02 records same-package sibling imports and identifies the BuildPlan receiver, assembly services and authenticated SIMD routines by declaration. SIMD recognition checks the complete implementation digest.
+
 Domain policy aliases bind to conformance symbols alongside other static arguments. Stage 04 keys closed plans by these symbols.
 
 Each generated entry state has a scope for parameters, locals and contracts.

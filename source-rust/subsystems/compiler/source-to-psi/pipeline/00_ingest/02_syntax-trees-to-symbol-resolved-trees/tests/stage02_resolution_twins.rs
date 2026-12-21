@@ -292,7 +292,7 @@ fn fallback_imports_keep_package_instances_and_reject_ambiguous_targets() {
                 .source_id
         };
         let importer = add("app", "main.omg", imports);
-        add("other", "helper.omg", "");
+        let foreign = add("other", "helper.omg", "");
         let helper = add("app", "helper.omg", "");
         let extra = add("app", "extra/mod.omg", "");
         if ambiguous {
@@ -308,11 +308,57 @@ fn fallback_imports_keep_package_instances_and_reject_ambiguous_targets() {
             top_level_bindings: Vec::new(),
         });
         let aliases = &program.side_table.file_alias_spellings;
+        assert!(program.side_table.imports_sibling(importer, extra));
+        assert!(!program.side_table.imports_sibling(importer, foreign));
+        assert_eq!(
+            program.side_table.imports_sibling(importer, helper),
+            !ambiguous
+        );
         assert!(aliases.contains(&(importer, "extra".to_owned(), extra)));
         assert_eq!(aliases.len(), if ambiguous { 1 } else { 2 });
         assert_eq!(
             aliases.contains(&(importer, "helper".to_owned(), helper)),
             !ambiguous
         );
+    }
+}
+
+#[test]
+fn build_and_assembly_roles_require_toolchain_ownership() {
+    use source_admission::{SourceOrigin, source_identity::BUILD_PRELUDE_ROOT};
+    use symbol_resolved_trees::side_table::IntrinsicDeclaration;
+    use syntax_trees_to_symbol_resolved_trees::source_inputs::SourceMap;
+
+    for (path, source, kind) in [
+        (
+            BUILD_PRELUDE_ROOT,
+            "public data BuildPlan {}",
+            IntrinsicDeclaration::BuildPlan,
+        ),
+        (
+            "assembly.omg",
+            "public boundary trait PortIo {}",
+            IntrinsicDeclaration::AssemblyPortIo,
+        ),
+    ] {
+        for origin in [SourceOrigin::User, SourceOrigin::Toolchain] {
+            let mut files = SourceMap::default();
+            let importer = files
+                .add_with_metadata(path.into(), source.to_owned(), ".".into(), None, origin)
+                .source_id;
+            let mut scratch = TokenScratch::default();
+            let tokens = lex_unit_reusing(source, &mut scratch).unwrap();
+            let mut syntax = SyntaxTrees::new(importer);
+            parse_into(&mut syntax, importer, &tokens).unwrap();
+            let program = resolve_to_side_table(ResolutionRequest {
+                syntax,
+                sources: Some(files.into()),
+                top_level_bindings: Vec::new(),
+            });
+            assert_eq!(
+                program.side_table.unique_intrinsic(kind).is_some(),
+                origin.is_toolchain()
+            );
+        }
     }
 }

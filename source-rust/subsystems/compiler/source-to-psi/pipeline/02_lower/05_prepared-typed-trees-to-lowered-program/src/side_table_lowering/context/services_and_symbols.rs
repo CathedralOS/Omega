@@ -1539,34 +1539,16 @@ impl<'a> SideTableContext<'a> {
         &self,
         service: IntrinsicService,
     ) -> ServiceKey {
-        let target_name = service.name();
-        if let Some(sources) = self.sources {
-            for (slot_index, maybe_item) in self.symbol_to_item.iter().enumerate() {
-                let Some(item_handle) = maybe_item else {
-                    continue;
-                };
-                let symbol_raw = (slot_index + 1) as u32;
-                if let syntax_trees::item::Item::Trait(trait_def) =
-                    self.syntax.items.item(*item_handle)
-                    && trait_def.is_boundary
-                    && trait_def.is_public
-                    && trait_def.machines.is_empty()
-                    && trait_def.type_parameters.is_empty()
-                    && trait_def.name.as_str(self.syntax) == target_name
-                    && let Some(file) = sources.get(trait_def.name.source_span().source_id)
-                    && file.origin == source_admission::SourceOrigin::Toolchain
-                    && file.path.file_name().and_then(|n| n.to_str()) == Some("assembly.omg")
-                    && self.resolved.intrinsic(symbol_raw)
-                        != Some(
-                            symbol_resolved_trees::side_table::IntrinsicDeclaration::MachineControl,
-                        )
-                    && let Some(sym) = SymbolId::new(symbol_raw)
-                {
-                    return ServiceKey::Declaration(sym);
-                }
-            }
-        }
-        ServiceKey::Intrinsic(service)
+        use symbol_resolved_trees::side_table::IntrinsicDeclaration as Intrinsic;
+        let kind = match service {
+            IntrinsicService::MachineControl => Intrinsic::AssemblyMachineControl,
+            IntrinsicService::PortIo => Intrinsic::AssemblyPortIo,
+            IntrinsicService::InterruptControl => Intrinsic::AssemblyInterruptControl,
+        };
+        self.resolved
+            .unique_intrinsic(kind)
+            .map(ServiceKey::Declaration)
+            .unwrap_or(ServiceKey::Intrinsic(service))
     }
 
     pub(in super::super) fn intern_service_key(

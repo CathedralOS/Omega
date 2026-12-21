@@ -1730,25 +1730,21 @@ fn publish_access_lifecycles(
                 .records
                 .get(extent_carrier)
                 .ok_or_else(|| malformed("access lifecycle extent carrier is absent"))?;
-            let extent_meta = context
-                .record_metadata
-                .get(extent_carrier)
-                .ok_or_else(|| malformed("access lifecycle extent metadata is absent"))?;
             let StorageShape::Record(extent_fields) = &extent_record.shape else {
                 return Err(malformed("access lifecycle extent is not a record"));
             };
-            let field_id_named = |target_name: &str| {
-                extent_meta
-                    .field_names
-                    .iter()
-                    .position(|name| name == target_name)
-                    .and_then(|idx| extent_fields.get(idx))
-                    .map(|field| field.id)
-            };
-            let base = field_id_named("base")
-                .ok_or_else(|| malformed("access lifecycle extent has no base field"))?;
-            let length = field_id_named("length")
-                .ok_or_else(|| malformed("access lifecycle extent has no length field"))?;
+            let (base_ordinal, length_ordinal) = context
+                .resolved
+                .extent_field_ordinals()
+                .ok_or_else(|| malformed("access lifecycle extent ordinals are absent"))?;
+            let base = extent_fields
+                .get(base_ordinal as usize)
+                .ok_or_else(|| malformed("access lifecycle extent has no base field"))?
+                .id;
+            let length = extent_fields
+                .get(length_ordinal as usize)
+                .ok_or_else(|| malformed("access lifecycle extent has no length field"))?
+                .id;
             if let Some(view) = matched_view {
                 let policy_identity = identities.intern(&view.policy_identity);
                 let policy_plan_machine_identity =
@@ -2131,25 +2127,21 @@ fn publish_run_access_lifecycle(
         .records
         .get(extent_carrier)
         .ok_or_else(|| malformed("run lifecycle extent carrier is absent"))?;
-    let extent_meta = context
-        .record_metadata
-        .get(extent_carrier)
-        .ok_or_else(|| malformed("run lifecycle extent metadata is absent"))?;
     let StorageShape::Record(extent_fields) = &extent_record.shape else {
         return Err(malformed("run lifecycle extent is not a record"));
     };
-    let field_id_named = |target_name: &str| {
-        extent_meta
-            .field_names
-            .iter()
-            .position(|name| name == target_name)
-            .and_then(|idx| extent_fields.get(idx))
-            .map(|field| field.id)
-    };
-    let base = field_id_named("base")
-        .ok_or_else(|| malformed("run lifecycle extent has no base field"))?;
-    let length = field_id_named("length")
-        .ok_or_else(|| malformed("run lifecycle extent has no length field"))?;
+    let (base_ordinal, length_ordinal) = context
+        .resolved
+        .extent_field_ordinals()
+        .ok_or_else(|| malformed("run lifecycle extent ordinals are absent"))?;
+    let base = extent_fields
+        .get(base_ordinal as usize)
+        .ok_or_else(|| malformed("run lifecycle extent has no base field"))?
+        .id;
+    let length = extent_fields
+        .get(length_ordinal as usize)
+        .ok_or_else(|| malformed("run lifecycle extent has no length field"))?
+        .id;
     let policy_identity = identities.intern(policy_identity);
     let policy_plan_machine_identity = identities.intern(policy_plan_machine_identity);
     let schema_identity = identities.intern(schema_identity);

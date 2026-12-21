@@ -4797,6 +4797,24 @@ fn lower_from_side_tables_internal(
                 )
             })
             .transpose()?;
+        if let (Some(owner), context::MachineSource::Item(item)) = (&mut nominal, plan.source)
+            && let Some(symbol) = context.resolved.item_symbol(context.dense_index, item)
+            && let Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::CryptoRound(
+                intrinsic,
+            )) = context.resolved.intrinsic(symbol.raw())
+        {
+            use symbol_resolved_trees::side_table::CryptoRound as Intrinsic;
+            use terminal_psi::CheckedCryptoRound as Round;
+            owner.crypto_round = Some(match intrinsic {
+                Intrinsic::AesEncrypt => Round::AesEncrypt,
+                Intrinsic::AesEncryptLast => Round::AesEncryptLast,
+                Intrinsic::AesDecrypt => Round::AesDecrypt,
+                Intrinsic::AesDecryptLast => Round::AesDecryptLast,
+                Intrinsic::Sha256Rounds2 => Round::Sha256Rounds2,
+                Intrinsic::Sha256Message1 => Round::Sha256Message1,
+                Intrinsic::Sha256Message2 => Round::Sha256Message2,
+            });
+        }
         if let (Some(owner), Some(files), Some(spec)) = (&mut nominal, sources, plan.spec_id)
             && let [argument] = context.prepared.specialization_type_args(spec)
             && let Some(selected) = context.static_machine_source(*argument)

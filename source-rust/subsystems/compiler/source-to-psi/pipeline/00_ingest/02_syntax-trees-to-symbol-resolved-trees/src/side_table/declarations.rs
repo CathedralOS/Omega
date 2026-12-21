@@ -365,6 +365,9 @@ pub(crate) fn index_file_aliases(
 
         if let Some(existing) = sink.side_table.file_alias(importer_source, alias_name) {
             sink.bind_item_symbol(item_handle, existing.target_scope);
+            if let Some(target) = symbols.record(existing.target_scope) {
+                record_sibling_import(sink, sources, use_item, target.source_id);
+            }
             continue;
         }
 
@@ -376,6 +379,7 @@ pub(crate) fn index_file_aliases(
                 resolve_use_target_source(ast, use_item, source_map, &mut selected_paths)
         {
             let target_scope = symbols.ensure_source_module(target_source);
+            record_sibling_import(sink, sources, use_item, target_source);
             let same_instance = sources_share_instance(source_map, importer_source, target_source);
             sink.side_table.file_alias_spellings.push((
                 importer_source,
@@ -634,6 +638,23 @@ fn register_explicit_top_level_file_aliases(
     unresolved_bindings
 }
 
+fn record_sibling_import(
+    sink: &mut ResolveSink<'_>,
+    sources: Option<&SourceMap>,
+    import: &UseItem,
+    target: SourceId,
+) {
+    let importer = import.span.source_id;
+    if import.root.is_none()
+        && let Some(files) = sources
+        && sources_share_instance(files, importer, target)
+        && let (Some(source), Some(selected)) = (files.get(importer), files.get(target))
+        && source.origin == selected.origin
+    {
+        sink.side_table.sibling_imports.push((importer, target));
+    }
+}
+
 fn sources_share_instance(
     source_map: &SourceMap,
     importer_source: SourceId,
@@ -809,6 +830,12 @@ pub(crate) fn index_all_declarations(
             }
         }
         index_item(ast, sink, symbols, module_scope, item_handle, false);
+        if let Some(files) = sources
+            && let Some(symbol) = sink.item_symbol(item_handle)
+            && let Some(kind) = admitted_intrinsic(ast, item, files, source_id)
+        {
+            sink.side_table.intrinsics.push((symbol, kind));
+        }
         if let Item::Trait(owner) = item
             && owner.is_boundary
             && let Some(sources) = sources
@@ -2410,4 +2437,86 @@ pub(crate) fn item_source_id(syntax: &SyntaxTrees, item: &Item) -> SourceId {
             .first()
             .map_or(syntax.source_id, |ident| ident.source_span().source_id),
     }
+}
+
+fn admitted_intrinsic(
+    ast: &SyntaxTrees,
+    item: &Item,
+    files: &SourceMap,
+    source: SourceId,
+) -> Option<symbol_resolved_trees::side_table::IntrinsicDeclaration> {
+    use symbol_resolved_trees::side_table::IntrinsicDeclaration as Intrinsic;
+
+    let file = files.get(source)?;
+    match item {
+        Item::Data(data)
+            if file.origin.is_toolchain()
+                && source_admission::source_identity::is_build_prelude_path(&file.path)
+                && data.name.as_str(ast) == "BuildPlan" =>
+        {
+            Some(Intrinsic::BuildPlan)
+        }
+        Item::Trait(owner)
+            if file.origin.is_toolchain()
+                && owner.is_boundary
+                && owner.is_public
+                && owner.machines.is_empty()
+                && owner.type_parameters.is_empty()
+                && file.path.file_name() == Some(std::ffi::OsStr::new("assembly.omg")) =>
+        {
+            match owner.name.as_str(ast) {
+                "MachineControl" => Some(Intrinsic::AssemblyMachineControl),
+                "PortIo" => Some(Intrinsic::AssemblyPortIo),
+                "InterruptControl" => Some(Intrinsic::AssemblyInterruptControl),
+                _ => None,
+            }
+        }
+        Item::Machine(machine) => checked_crypto_round(
+            files.logical_filename(source)?.ok()?,
+            machine.name.as_str(ast),
+            file.source.as_bytes(),
+        ),
+        Item::Capability(_)
+        | Item::Conformance(_)
+        | Item::Const(_)
+        | Item::Data(_)
+        | Item::Domain(_)
+        | Item::Measure(_)
+        | Item::Package(_)
+        | Item::Use(_)
+        | Item::Trait(_)
+        | Item::TypeAlias(_) => None,
+    }
+}
+/// Authenticate the whole portable implementation, including private helpers.
+/// A matching name alone must never authorize a hardware replacement.
+fn checked_crypto_round(
+    filename: &str,
+    name: &str,
+    implementation: &[u8],
+) -> Option<symbol_resolved_trees::side_table::IntrinsicDeclaration> {
+    use symbol_resolved_trees::side_table::CryptoRound as Round;
+
+    const AES: [u8; 32] = [
+        0xc1, 0x5a, 0x22, 0x8a, 0x1e, 0x01, 0xca, 0xdc, 0x99, 0x60, 0x2c, 0x3d, 0xae, 0xc3, 0xd8,
+        0xdc, 0xe2, 0x0d, 0x9f, 0xce, 0x66, 0x55, 0xc5, 0x9b, 0x53, 0x57, 0x53, 0xdf, 0xed, 0xd0,
+        0x35, 0xd6,
+    ];
+    const SHA256: [u8; 32] = [
+        0x61, 0xd0, 0x51, 0xb0, 0xb2, 0x4e, 0x33, 0x8d, 0x7a, 0x2d, 0x12, 0xb3, 0xe9, 0x1d, 0xbf,
+        0x74, 0xe0, 0x57, 0x54, 0xc4, 0x76, 0xef, 0x9a, 0x2a, 0xf1, 0x29, 0xc8, 0x56, 0xc4, 0x9b,
+        0xad, 0x60,
+    ];
+    let (round, expected) = match (filename, name) {
+        ("simd/aes.omg", "aes_encrypt_round") => (Round::AesEncrypt, AES),
+        ("simd/aes.omg", "aes_encrypt_last_round") => (Round::AesEncryptLast, AES),
+        ("simd/aes.omg", "aes_decrypt_round") => (Round::AesDecrypt, AES),
+        ("simd/aes.omg", "aes_decrypt_last_round") => (Round::AesDecryptLast, AES),
+        ("simd/sha256.omg", "sha256_rounds2") => (Round::Sha256Rounds2, SHA256),
+        ("simd/sha256.omg", "sha256_msg1") => (Round::Sha256Message1, SHA256),
+        ("simd/sha256.omg", "sha256_msg2") => (Round::Sha256Message2, SHA256),
+        _ => return None,
+    };
+    (wire::crypto::sha256::Sha256::digest(implementation) == expected)
+        .then_some(symbol_resolved_trees::side_table::IntrinsicDeclaration::CryptoRound(round))
 }

@@ -390,12 +390,7 @@ impl SideTableBuildInterval {
                 Item::Machine(machine) => (
                     machine.name.as_str(&self.program.ast).to_owned(),
                     machine.name.source_span(),
-                    validate_side_table_build_receiver(
-                        &self.program,
-                        self.files.as_ref(),
-                        entry_item,
-                        machine,
-                    ),
+                    validate_side_table_build_receiver(&self.program, entry_item, machine),
                 ),
                 _ => {
                     return Err(vec![
@@ -1193,11 +1188,9 @@ pub struct SideTableBuildInvocation {
 
 fn validate_side_table_build_receiver(
     program: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
-    files: &crate::source_inputs::SourceMap,
     entry_item: syntax_trees::declarations::ItemHandle,
     machine: &syntax_trees::declarations::Machine,
 ) -> Result<symbol_resolved_trees::side_table::SymbolId, String> {
-    use syntax_trees::item::Item;
     use typed_trees::side_table::{REFERENCE_ACCESS_MUTABLE, TypeId, TypeKind};
 
     if machine.attached_data.is_some()
@@ -1237,21 +1230,11 @@ fn validate_side_table_build_receiver(
         .and_then(|ty| pool.row(ty))
         .filter(|row| matches!(row.kind, TypeKind::Data | TypeKind::GenericInstance))
         .ok_or(invalid)?;
-    let mut plans = program.ast.roots.items.iter().filter_map(|&item| {
-        let Item::Data(data) = program.ast.root_item(item) else {
-            return None;
-        };
-        let file = files.file_at(data.name.source_span())?;
-        (file.origin == source_admission::SourceOrigin::Toolchain
-            && source_admission::source_identity::is_build_prelude_path(&file.path)
-            && data.name.as_str(&program.ast) == "BuildPlan")
-            .then(|| program.resolved.item_symbol(&program.dense_index, item))
-            .flatten()
-    });
-    match (plans.next(), plans.next()) {
-        (Some(plan), None) if plan.raw() == referent.data_first => Ok(plan),
-        _ => Err(invalid.into()),
-    }
+    program
+        .resolved
+        .unique_intrinsic(symbol_resolved_trees::side_table::IntrinsicDeclaration::BuildPlan)
+        .filter(|plan| plan.raw() == referent.data_first)
+        .ok_or_else(|| invalid.into())
 }
 
 /// Complete zero-`TypedTrees` Build compilation judgment carrying the published
