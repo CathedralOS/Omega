@@ -100,9 +100,26 @@ machine drain(
     mutable event: |api|::Event;
     event.input.click_count = 2;
     _ = |api|::WindowHost::poll(window, @mutable event);
-    let seen: u32 = found | checked(@event);
+    let captured: u32 = match event.kind == |input|::BUTTON && event.input.button == |input|::LEFT {
+        true -> {
+            match event.input.pressed {
+                true ->
+                    match |api|::DragCapture::begin(window) && window.input.drag_capture {
+                        true -> 128,
+                        false -> 0
+                    },
+                false ->
+                    match |api|::DragCapture::release(window) && !window.input.drag_capture {
+                        true -> 256,
+                        false -> 0
+                    }
+            }
+        },
+        false -> 0
+    };
+    let seen: u32 = found | checked(@event) | captured;
     transition {
-        seen == 127 -> true,
+        seen == 511 -> true,
         remaining > 0 -> drain(window, seen, remaining - 1),
         _ -> false
     }

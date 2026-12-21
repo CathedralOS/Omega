@@ -186,11 +186,39 @@ machine custom_client(
         true -> {
             let handle: u64 = window.handle;
             let received: bool = Test::post(handle, 0x8000, 123, 0) != 0 && Test::post(handle, 0x0203, 1, 0x00020001) != 0 && messages(window, false, 64);
+            let captured: bool = received && drag_capture(window);
             mutable event: |api|::Event;
             let disconnected: bool = Test::post(handle, 0x0010, 0, 0) != 0 && wait_for_close(window, 64) && |api|::WindowHost::poll(window, @mutable event)
                 && event.kind == |api|::DISCONNECTED && !window.win32_dispatched;
             |api|::WindowHost::close(window);
-            received && disconnected && window.backend == 0 && window.handle == 0 && !window.win32_dispatched
+            captured && disconnected && window.backend == 0 && window.handle == 0 && !window.win32_dispatched
+        }
+    }
+}
+
+// Transfer capture directly. No WM_CAPTURECHANGED is posted to the queue.
+machine drag_capture(
+    window: @mutable |api|::Window
+) -> bool
+    terminates? {
+    mutable other: |api|::Window;
+    let class_name: [u8; 7] = "STATIC\0";
+    let title: [u8; 6] = "Other\0";
+    transition |windows|::open_client(@mutable other, @class_name[..], @title[..], 0x00CF0100, 80, 80, 256, 128) {
+        false -> false,
+        true -> {
+            let released: bool = |api|::DragCapture::begin(window) && |api|::DragCapture::release(window) && !|api|::DragCapture::release(window);
+            let transferred: bool = |api|::DragCapture::begin(window) && Test::post(other.handle, 0x0203, 1, 0x00020001) != 0 && messages(
+                @mutable other,
+                true,
+                64
+            ) && |api|::DragCapture::begin(@mutable other);
+            mutable event: |api|::Event;
+            let lost: bool = |api|::WindowHost::poll(window, @mutable event) && event.kind == |input|::CAPTURE_LOST && !window.win32_dispatched
+                && !window.input.drag_capture && !window.input.buttons.left;
+            let preserved: bool = !|api|::DragCapture::release(window) && !|api|::DragCapture::begin(window) && |api|::DragCapture::release(@mutable other);
+            |api|::WindowHost::close(@mutable other);
+            released && transferred && lost && preserved
         }
     }
 }

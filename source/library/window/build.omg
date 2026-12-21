@@ -9,7 +9,7 @@ use {omega}/language/core/authority/presentation_authority.omg as presentation;
 use {omega}/language/core/authority/process_authority.omg as streams;
 use {omega}/language/core/process/process_exit.omg as process;
 use {omega}/language/core/authority/time_authority.omg as time;
-use {omega}/language/core/memory/unsafe.omg as trust;
+use {omega}/language/core/memory/unsafe.omg;
 use platforms/linux/bindings.omg as linux_window;
 use platforms/linux/wayland/bindings.omg as wayland;
 use window.omg;
@@ -20,10 +20,10 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "window" };
-    Build::enable_unsafe::<|trust|::ForeignCodeExecution>(builder);
+    Build::enable_unsafe::<|unsafe|::ForeignCodeExecution>(builder);
     let allowed: [BoundaryServiceReference; 21] = [
         Build::service::<|native_exec|::NativeImageLoad>(builder),
-        Build::service::<|trust|::ForeignCodeExecution>(builder),
+        Build::service::<|unsafe|::ForeignCodeExecution>(builder),
         Build::service::<|presentation|::WindowManagement>(builder),
         Build::service::<|presentation|::SurfacePresentation>(builder),
         Build::service::<|presentation|::WindowEventObservation>(builder),
@@ -56,4 +56,10 @@ machine build(
     Build::select_provider::<|window|::WindowHost, |windows|::Win32WindowHost>(builder, windows_x86_64);
     Build::select_provider::<|window|::WindowHost, |darwin|::AppKitWindowHost>(builder, macos_arm64);
     Build::select_provider::<|window|::WindowHost, |darwin|::AppKitWindowHost>(builder, macos_x86_64);
+    Build::select_provider::<|window|::DragCapture, |windows|::Win32DragCapture>(builder, windows_arm64);
+    Build::select_provider::<|window|::DragCapture, |windows|::Win32DragCapture>(builder, windows_x86_64);
+    Build::select_provider::<|window|::DragCapture, |window|::ImplicitDragCapture>(builder, linux_x86_64);
+    Build::select_provider::<|window|::DragCapture, |window|::ImplicitDragCapture>(builder, linux_arm64);
+    Build::select_provider::<|window|::DragCapture, |window|::ImplicitDragCapture>(builder, macos_arm64);
+    Build::select_provider::<|window|::DragCapture, |window|::ImplicitDragCapture>(builder, macos_x86_64);
 }

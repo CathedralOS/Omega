@@ -6,16 +6,17 @@ use {omega}/language/core/authority/presentation_authority.omg as presentation;
 use {omega}/language/core/authority/process_authority.omg as streams;
 use {omega}/language/core/process/process_exit.omg as process;
 use {omega}/language/core/authority/time_authority.omg as time;
-use {omega}/language/core/memory/unsafe.omg as trust;
+use {omega}/language/core/memory/unsafe.omg;
 
 public machine main()
-    reaches |native_exec|::NativeImageLoad + |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
+    reaches |native_exec|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
     crashes? Trap
     terminates? {
     check_keyboard();
     mutable window: |api|::Window;
     transition |api|::WindowHost::open(@mutable window, 128, 96) {
         true -> {
+            let idle: bool = !|api|::DragCapture::begin(@mutable window) && !|api|::DragCapture::release(@mutable window);
             mutable pixels: [u32; 12288];
             pixels[0] = 0x118844;
             let first: bool = |api|::WindowHost::present(@mutable window, @pixels[..]);
@@ -25,7 +26,7 @@ public machine main()
             _ = |api|::WindowHost::poll(@mutable window, @mutable event);
             let reported: bool = (window.display_size.width > 0 && window.display_size.height > 0) || (window.backend == 1 && window.display_size.width == 0
                 && window.display_size.height == 0);
-            let correct: bool = reported && event.kind != |api|::DISCONNECTED && first && second && (window.backend != 1 || !busy);
+            let correct: bool = idle && reported && event.kind != |api|::DISCONNECTED && first && second && (window.backend != 1 || !busy);
             |api|::WindowHost::close(@mutable window);
             transition correct && window.backend == 0 && window.display_size.width == 0 && window.display_size.height == 0 {
                 true -> {},

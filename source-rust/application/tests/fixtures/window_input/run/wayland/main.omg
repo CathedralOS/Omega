@@ -82,7 +82,7 @@ machine input_test(
     words[5] = 1;
     |seat|::pointer(window, @mutable event, @words);
     let click: bool = event.kind == |input|::BUTTON && event.input.timestamp_ms == 5 && event.input.click_count == 0 && event.input.pressed && event.input.button == 1;
-    let buttons: bool = drag_buttons(window, @mutable event, @mutable words);
+    let buttons: bool = |api|::DragCapture::begin(window) && drag_buttons(window, @mutable event, @mutable words);
     words[1] = 0x140004;
     words[2] = 71;
     words[3] = 0;
@@ -115,12 +115,13 @@ machine drag_buttons(
     let released: bool = motion_has(window, event, words, false, true);
     words[1] = 0x100001;
     |seat|::pointer(window, event, words);
+    let lost: bool = event.kind == |input|::CAPTURE_LOST && !window.input.drag_capture && !|api|::DragCapture::begin(window);
     words[1] = 0x180000;
     words[3] = 7;
     words[4] = 3200;
     words[5] = 4352;
     |seat|::pointer(window, event, words);
-    chord && released && event.kind == |input|::MOTION && event.input.timestamp_ms == 0 && !event.input.motion_buttons.left && !event.input.motion_buttons.right
+    chord && released && lost && event.kind == |input|::MOTION && event.input.timestamp_ms == 0 && !event.input.motion_buttons.left && !event.input.motion_buttons.right
 
     machine motion_has(
         window: @mutable |api|::Window,

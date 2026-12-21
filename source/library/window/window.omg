@@ -134,6 +134,44 @@ public boundary trait WindowHost {
         terminates?;
 }
 
+// Begin while handling a button press. Release after the drag ends or is
+// cancelled. The window that loses capture must not release its successor.
+public boundary trait DragCapture {
+    machine begin(
+        window: @mutable Window
+    ) -> bool
+        reaches |presentation|::WindowManagement + |presentation|::WindowEventDispatch + |presentation|::WindowEventObservation;
+
+    machine release(
+        window: @mutable Window
+    ) -> bool
+        reaches |presentation|::WindowManagement + |presentation|::WindowEventDispatch + |presentation|::WindowEventObservation;
+}
+
+// X11, Wayland and AppKit already route the drag sequence to the client
+// that received the press. Record the client's interest in interruptions.
+public ImplicitDragCapture satisfies DragCapture {
+    machine begin(
+        window: @mutable Window
+    ) -> bool {
+        transition window.backend != 0 && |input|::any_pressed(window.input.buttons) {
+            true -> {
+                window.input.drag_capture = true;
+                true
+            },
+            false -> false
+        }
+    }
+
+    machine release(
+        window: @mutable Window
+    ) -> bool {
+        let active: bool = window.input.drag_capture;
+        window.input.drag_capture = false;
+        active && window.backend != 0
+    }
+}
+
 // A key may produce text. Deliver the text on the next poll, before reading
 // another native event. Text is never reconstructed from physical key codes.
 public machine pending_text(
@@ -163,6 +201,7 @@ public machine focus(
     match !focused {
         true -> {
             state.buttons = |input|::PointerButtons { .. };
+            state.drag_capture = false;
         },
         false -> {}
     };

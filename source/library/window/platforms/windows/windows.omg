@@ -40,6 +40,72 @@ public machine open_client(
     }
 }
 
+public Win32DragCapture satisfies |api|::DragCapture {
+    machine begin(
+        window: @mutable |api|::Window
+    ) -> bool {
+        transition window.backend == 3 && |input|::any_pressed(window.input.buttons) && |win|::WindowsGuiHost::is_window(window.handle) {
+            true -> {
+                // SetCapture returns the previous owner, which can be null.
+                _ = |native|::UserInput::set_capture(window.handle);
+                window.input.drag_capture = |native|::UserInput::captured_window() == window.handle;
+                window.input.drag_capture
+            },
+            false -> false
+        }
+    }
+
+    machine release(
+        window: @mutable |api|::Window
+    ) -> bool {
+        release_drag(window)
+    }
+}
+
+machine release_drag(
+    window: @mutable |api|::Window
+) -> bool {
+    let active: bool = window.input.drag_capture;
+    window.input.drag_capture = false;
+    window.backend == 3 && active && |native|::UserInput::captured_window() == window.handle && |native|::UserInput::release_capture() != 0
+}
+
+// WM_CAPTURECHANGED can be sent synchronously, without a posted message.
+machine capture_lost(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event
+) -> bool {
+    transition window.input.drag_capture && |native|::UserInput::captured_window() != window.handle {
+        true -> lost(window, event),
+        false -> false
+    }
+}
+
+machine lost(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event
+) -> bool {
+    window.input.drag_capture = false;
+    window.input.buttons = |input|::PointerButtons { .. };
+    event.input.timestamp_ms = 0;
+    event.kind = |input|::CAPTURE_LOST;
+    true
+}
+
+machine focus(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event,
+    focused: bool
+) -> bool {
+    match !focused {
+        true -> {
+            _ = release_drag(window);
+        },
+        false -> {}
+    };
+    |api|::focus(@mutable window.input, event, focused)
+}
+
 public Win32WindowHost satisfies |api|::WindowHost {
     machine open(
         window: @mutable |api|::Window,
@@ -63,14 +129,15 @@ public Win32WindowHost satisfies |api|::WindowHost {
         transition {
             window.backend != 3 -> false,
             !|win|::WindowsGuiHost::is_window(window.handle) -> disconnected(event),
-            focused != window.input.focused -> |api|::focus(@mutable window.input, event, focused),
+            focused != window.input.focused -> focus(window, event, focused),
+            capture_lost(window, event) -> true,
             resized(window, event) -> true,
             _ -> {
                 // PeekMessage may dispatch a sent WM_CLOSE even when the queue is empty.
                 window.win32_dispatched = |native|::pump(@mutable window.win32_message);
                 transition {
                     !|win|::WindowsGuiHost::is_window(window.handle) -> disconnected(event),
-                    !window.win32_dispatched -> false,
+                    !window.win32_dispatched -> capture_lost(window, event),
                     _ -> message_event(window, event)
                 }
             }
@@ -91,6 +158,7 @@ public Win32WindowHost satisfies |api|::WindowHost {
         terminates? {
         transition window.backend == 3 {
             true -> {
+                _ = release_drag(window);
                 match |win|::WindowsGuiHost::is_window(window.handle) {
                     true -> {
                         _ = |win|::WindowsGuiHost::window_destroy(window.handle);
@@ -123,6 +191,16 @@ machine message_event(
     transition {
         kind == 18 -> disconnected(event),
         |win|::windows_message_window(@window.win32_message) != window.handle -> false,
+        kind == 0x0008 -> focus(window, event, false),
+        kind == 0x0215 -> lost(window, event),
+        kind == 0x001F -> {
+            _ = release_drag(window);
+            window.input.buttons = |input|::PointerButtons { .. };
+            window.input.high_surrogate = 0;
+            event.input.timestamp_ms = 0;
+            event.kind = |input|::CANCEL;
+            true
+        },
         kind == 15 -> {
             event.kind = |api|::REDRAW;
             true

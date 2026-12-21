@@ -63,6 +63,8 @@ owns both records. Only the fields listed for the current event are meaningful.
 | `MOTION`, `BUTTON` | `horizontal` and `vertical` are client coordinates from the top left in native window units. For motion, `motion_buttons` reports `left`, `right`, `middle`, `side_one` and `side_two` at that point in the event queue. Button events add `button` (1 left, 2 right, 3 middle, 4/5 side) and `pressed`. |
 | `SCROLL` | Signed `horizontal` (right positive) and `vertical` (up positive) deltas. `unit` distinguishes wheel `STEPS`, precise `PIXELS` and Wayland `SURFACE` distances. `scroll_position` is `Client { x, y }` in the same coordinates as motion or `Unavailable` if the window system could not convert the point. |
 | `FOCUS` | `focused` reports keyboard focus. Clear application-held keys and buttons on focus loss. |
+| `CAPTURE_LOST` | Cancel a drag. Another window may now own capture. |
+| `CANCEL` | Dismiss transient modes and cancel a drag. |
 
 On a button press, `event.input.click_count` reports the native count.
 Win32 reports 2 for a double-click message and 1 for a regular press.
@@ -105,6 +107,23 @@ raw relative mouse capture, or multi-seat routing.
 [Native input tests](../../../source-rust/application/tests/fixtures/window_input/run)
 exercise the message queues on Win32 and X11 and use a live Wayland keymap
 with protocol test events.
+
+### Pointer drags
+
+Call `DragCapture::begin(@mutable window)` in response to a button press.
+Start the drag if it returns true. Call `DragCapture::release(@mutable window)`
+on button release or local cancellation. Release returns false when the window
+no longer owns a drag. On `CAPTURE_LOST`, `CANCEL` or focus loss, stop the
+interaction. A later release cannot remove capture from another window.
+
+Win32 uses [SetCapture](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setcapture)
+and checks the owner when polling because a transfer can occur synchronously.
+[Wayland](https://wayland.freedesktop.org/docs/book/Protocol.html),
+[X11](https://www.x.org/releases/X11R7.7/doc/xproto/x11protocol.html)
+and [AppKit](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/EventOverview/HandlingMouseEvents/HandlingMouseEvents.html)
+route a drag to the original client. Release ends the application's tracking
+on those systems. The window system still controls native delivery until
+button release. Wayland reports loss if the pointer leaves during a tracked drag.
 
 ## Direct X11 and XWayland
 

@@ -151,6 +151,7 @@ public machine decode(
                         side_one: (key & 32) != 0,
                         side_two: (key & 64) != 0
                     };
+                    window.input.buttons = event.input.motion_buttons;
                     true
                 },
                 false -> {
@@ -161,27 +162,15 @@ public machine decode(
                         event.input.pressed -> 1,
                         _ -> 0
                     };
-                    transition {
-                        kind <= 515 -> {
-                            event.input.button = |input|::LEFT;
-                            true
-                        },
-                        kind <= 518 -> {
-                            event.input.button = |input|::RIGHT;
-                            true
-                        },
-                        kind <= 521 -> {
-                            event.input.button = |input|::MIDDLE;
-                            true
-                        },
-                        _ -> {
-                            event.input.button = match (key >> 16) == 1 {
-                                true -> 4,
-                                false -> 5
-                            };
-                            true
-                        }
-                    }
+                    event.input.button = match {
+                        kind <= 515 -> |input|::LEFT,
+                        kind <= 518 -> |input|::RIGHT,
+                        kind <= 521 -> |input|::MIDDLE,
+                        (key >> 16) == 1 -> 4,
+                        _ -> 5
+                    };
+                    |input|::set_button(@mutable window.input.buttons, event.input.button, event.input.pressed);
+                    true
                 }
             }
         },
