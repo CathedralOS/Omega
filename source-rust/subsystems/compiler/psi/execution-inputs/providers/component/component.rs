@@ -126,6 +126,14 @@ pub fn admit_component_provider<'receiver>(
     {
         return Err("component import/export checked callable contracts differ".into());
     }
+    if supplying.crash_routes.iter().any(|supplied_bucket| {
+        !receiving
+            .crash_routes
+            .iter()
+            .any(|allowed_bucket| allowed_bucket.cause == supplied_bucket.cause)
+    }) {
+        return Err("component export declares a crash cause the receiver does not allow".into());
+    }
     if !terminal_semantics::same_boundary_memberships(
         receiver.module(),
         receiving,
@@ -412,5 +420,46 @@ mod tests {
             admit_component_provider(callable.view(), slot, operator_kind.view(), &selection)
                 .unwrap_err();
         assert!(kind_err.contains("callable contracts differ"), "{kind_err}");
+    }
+
+    #[test]
+    fn admit_component_provider_rejects_disallowed_export_crash_causes() {
+        let (receiver, slot, selection) = component_artifact(
+            BoundaryDeclarationRole::Callable,
+            BoundaryRequirementKind::Trait,
+        );
+        let mut crashing_module = receiver.view().module().clone();
+        crashing_module.interfaces.boundary_machines[0]
+            .crash_routes
+            .push(terminal_psi::CrashRouteBucket {
+                cause: semantic_vocabulary::CrashCause::Trap,
+                alternatives: vec![terminal_psi::CrashRouteGuard::Truth],
+            });
+        let code = terminal_codec::ClosedTerminalModule::new(crashing_module).unwrap();
+        let identity = code.identity();
+        let record = terminal_codec::PsiOptimizationExecutionRecord::new(
+            Default::default(),
+            identity,
+            identity,
+        )
+        .unwrap();
+        let crashing_provider =
+            terminal_codec::CanonicalTerminalArtifact::from_closed_parts(code, record, None)
+                .unwrap();
+
+        let err =
+            admit_component_provider(receiver.view(), slot, crashing_provider.view(), &selection)
+                .unwrap_err();
+        assert!(err.contains("crash cause"), "{err}");
+        // Matching crash causes on both sides remain admitted.
+        assert!(
+            admit_component_provider(
+                crashing_provider.view(),
+                slot,
+                crashing_provider.view(),
+                &selection,
+            )
+            .is_ok()
+        );
     }
 }

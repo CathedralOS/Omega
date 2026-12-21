@@ -91,6 +91,19 @@ pub(super) fn admit_result_memberships(
     }
 }
 
+fn unique_structural_domain(
+    module: &TerminalModule,
+    id: StructuralDomainId,
+) -> Option<&StructuralDomainDeclaration> {
+    let mut matches = module
+        .types
+        .structural_domains
+        .iter()
+        .filter(|row| row.id == id);
+    let row = matches.next()?;
+    matches.next().is_none().then_some(row)
+}
+
 fn admit_projections(
     source: &TerminalModule,
     supplied: &[terminal_psi::StructuralPathQualification],
@@ -100,11 +113,10 @@ fn admit_projections(
     use terminal_psi::StructuralPathSegment as Segment;
     let mut remaining = required.iter().collect::<Vec<_>>();
     for projection in supplied {
-        let domain = source
-            .structural_domain(projection.domain)
-            .ok_or("missing projected result domain")?;
+        let domain = unique_structural_domain(source, projection.domain)
+            .ok_or("missing or ambiguous projected result domain")?;
         let mut matches = remaining.iter().enumerate().filter(|(_, candidate)| {
-            let Some(other) = target.structural_domain(candidate.domain) else {
+            let Some(other) = unique_structural_domain(target, candidate.domain) else {
                 return false;
             };
             projection.path.len() == candidate.path.len()
@@ -150,8 +162,7 @@ fn carrier_identity(
     module: &TerminalModule,
     id: StructuralTypeId,
 ) -> Option<NominalDeclarationIdentity> {
-    module
-        .structural_type(id)
+    terminal_psi::unique_structural_declaration(&module.types.structural_types, id, &[])
         .map(|row| NominalDeclarationIdentity::new(row.identity))
 }
 
@@ -210,6 +221,11 @@ fn admit_memberships(
                 }
             }
             if let Some(destination) = destination {
+                if bindings.iter().any(|&(existing_source, existing_target)| {
+                    existing_source == source.id || existing_target == destination
+                }) {
+                    return Err("has ambiguous membership theories".into());
+                }
                 bindings.push((source.id, destination));
             }
         }
@@ -980,6 +996,93 @@ mod tests {
         assert!(
             admit_result_memberships(&receiver, &required, &provider, &wrong_result_multiplicity)
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn admit_memberships_rejects_duplicate_carriers_domains_and_non_injective_bindings() {
+        let receiver = module(1, 1, false, false);
+        let provider = module(2, 2, true, false);
+        let r_type = receiver.types.structural_types[0].id;
+        let p_type = provider.types.structural_types[0].id;
+        let r_domain = receiver.types.structural_domains[0].id;
+        let p_domain = provider.types.structural_domains[0].id;
+
+        assert_eq!(
+            admit_memberships(
+                &receiver,
+                r_type,
+                &[r_domain],
+                &provider,
+                p_type,
+                &[p_domain]
+            ),
+            Ok(vec![(r_domain, p_domain)])
+        );
+
+        // Two distinct source domains matching the same target domain violate injectivity.
+        let mut non_injective_receiver = receiver.clone();
+        let mut second_source = non_injective_receiver.types.structural_domains[0].clone();
+        second_source.id = StructuralDomainId::new(9).unwrap();
+        second_source.semantic_domain = DomainSemanticId::new(9).unwrap();
+        non_injective_receiver
+            .types
+            .structural_domains
+            .push(second_source);
+        assert_eq!(
+            admit_memberships(
+                &non_injective_receiver,
+                r_type,
+                &[r_domain],
+                &provider,
+                p_type,
+                &[p_domain]
+            ),
+            Err("has ambiguous membership theories".into())
+        );
+
+        // Duplicate carrier declaration fails closed instead of taking the first match.
+        let mut dup_carrier_receiver = receiver.clone();
+        let dup_carrier = dup_carrier_receiver.types.structural_types[0].clone();
+        dup_carrier_receiver
+            .types
+            .structural_types
+            .push(dup_carrier);
+        assert!(
+            admit_memberships(
+                &dup_carrier_receiver,
+                r_type,
+                &[r_domain],
+                &provider,
+                p_type,
+                &[p_domain]
+            )
+            .is_err()
+        );
+
+        // Duplicate projected domain ID fails closed in admit_projections.
+        let mut dup_domain_receiver = receiver;
+        let dup_domain = dup_domain_receiver.types.structural_domains[0].clone();
+        dup_domain_receiver
+            .types
+            .structural_domains
+            .push(dup_domain);
+        let projection = vec![terminal_psi::StructuralPathQualification {
+            path: vec![terminal_psi::StructuralPathSegment::Referent],
+            domain: r_domain,
+        }];
+        let target_projection = vec![terminal_psi::StructuralPathQualification {
+            path: vec![terminal_psi::StructuralPathSegment::Referent],
+            domain: p_domain,
+        }];
+        assert!(
+            admit_projections(
+                &dup_domain_receiver,
+                &projection,
+                &provider,
+                &target_projection
+            )
+            .is_err()
         );
     }
 }
