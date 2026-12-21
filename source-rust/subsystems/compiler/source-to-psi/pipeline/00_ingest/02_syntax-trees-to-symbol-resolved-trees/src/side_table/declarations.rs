@@ -705,6 +705,26 @@ fn resolve_use_target_source(
     candidates.next().is_none().then_some(target.source_id)
 }
 
+fn system_boundary_entry(trait_name: &str, method: &str) -> Option<String> {
+    use application_identity::system_boundary::SystemBoundary;
+    let role = match (trait_name, method) {
+        ("LinuxX64CommandLineIo", "openat") => SystemBoundary::LinuxX64Openat,
+        ("LinuxX64CommandLineIo", "read") => SystemBoundary::LinuxX64Read,
+        ("LinuxX64CommandLineIo", "close") => SystemBoundary::LinuxX64Close,
+        ("LinuxArm64CommandLineIo", "openat") => SystemBoundary::LinuxArm64Openat,
+        ("LinuxArm64CommandLineIo", "read") => SystemBoundary::LinuxArm64Read,
+        ("LinuxArm64CommandLineIo", "close") => SystemBoundary::LinuxArm64Close,
+        ("MacosArm64CommandLineIo", "getpid") => SystemBoundary::MacosGetpid,
+        ("MacosArm64CommandLineIo", "sysctl") => SystemBoundary::MacosSysctl,
+        ("LinuxCpuTopologyIo", "open_topology") => SystemBoundary::TopologyOpen,
+        ("LinuxCpuTopologyIo", "read") => SystemBoundary::TopologyRead,
+        ("LinuxCpuTopologyIo", "close") => SystemBoundary::TopologyClose,
+        ("LinuxCpuTopologyIo", "sysconf") => SystemBoundary::TopologySysconf,
+        _ => return None,
+    };
+    Some(role.entry())
+}
+
 pub(crate) fn index_all_declarations(
     ast: &SyntaxTrees,
     sink: &mut ResolveSink<'_>,
@@ -767,6 +787,32 @@ pub(crate) fn index_all_declarations(
             }
         }
         index_item(ast, sink, symbols, module_scope, item_handle, false);
+        if let Item::Trait(owner) = item
+            && owner.is_boundary
+            && let Some(sources) = sources
+            && sources.source_is_selected(source_id)
+            && let Some(file) = sources.get(source_id)
+            && file.origin == source_admission::SourceOrigin::User
+            && file.package_identity.is_some()
+            && file.resolution_stratum == source_admission::SourceResolutionStratum::Base
+            && file.package_root.file_name() == Some(std::ffi::OsStr::new("system"))
+            && let Ok(relative) = file.path.strip_prefix(&file.package_root)
+            && bundled_declarations::system_boundary_file(
+                relative,
+                file.source.as_bytes(),
+                owner.name.as_str(ast),
+            )
+        {
+            for &handle in ast.items.state_signatures(owner.machines) {
+                let method = ast.items.state_signature(handle);
+                if method.name.source_span().source_id == source_id
+                    && let Some(entry) =
+                        system_boundary_entry(owner.name.as_str(ast), method.name.as_str(ast))
+                {
+                    sink.side_table.system_entries.push((handle, entry));
+                }
+            }
+        }
         // Keep the prelude signatures for ordinary argument typing. Only the
         // installed Build namespace can issue an evaluated enum exclusion.
         if let Item::Machine(machine) = item

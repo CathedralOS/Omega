@@ -18,6 +18,7 @@ pub mod callback_declarations;
 pub mod conformance_identity;
 pub mod const_value;
 pub mod opaque_representations;
+pub mod system_boundary;
 pub mod type_identity;
 
 #[cfg(test)]

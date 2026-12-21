@@ -45,6 +45,66 @@ pub fn recognize_core_file(relative_path: &std::path::Path, source: &[u8]) -> Op
     (bytes(file) == source).then_some(file)
 }
 
+/// Check both the selected system unit and its complete installed revision.
+pub fn system_boundary_file(relative: &std::path::Path, source: &[u8], trait_name: &str) -> bool {
+    macro_rules! installed {
+        ($path:literal) => {
+            relative == std::path::Path::new($path)
+                && source
+                    == include_bytes!(concat!(
+                        env!("CARGO_MANIFEST_DIR"),
+                        "/../../../../../../../source/library/system/",
+                        $path
+                    ))
+        };
+    }
+    match trait_name {
+        "LinuxX64CommandLineIo" => installed!("arguments/platforms/linux/x86_64/arguments.omg"),
+        "LinuxArm64CommandLineIo" => installed!("arguments/platforms/linux/arm64/arguments.omg"),
+        "MacosArm64CommandLineIo" => installed!("arguments/platforms/darwin/arm64/arguments.omg"),
+        "LinuxCpuTopologyIo" => installed!("cpu_topology/platforms/linux/x86_64/cpu_topology.omg"),
+        _ => false,
+    }
+}
+
+#[test]
+fn system_entries_require_the_exact_installed_file_and_trait() {
+    macro_rules! check {
+        ($path:literal, $name:literal) => {{
+            let path = std::path::Path::new($path);
+            let bytes = include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../../../../../source/library/system/",
+                $path
+            ));
+            assert!(system_boundary_file(path, bytes, $name));
+            assert!(!system_boundary_file(path, bytes, concat!("User", $name)));
+            assert!(!system_boundary_file(path, &bytes[1..], $name));
+            assert!(!system_boundary_file(
+                std::path::Path::new("user.omg"),
+                bytes,
+                $name
+            ));
+        }};
+    }
+    check!(
+        "arguments/platforms/linux/x86_64/arguments.omg",
+        "LinuxX64CommandLineIo"
+    );
+    check!(
+        "arguments/platforms/linux/arm64/arguments.omg",
+        "LinuxArm64CommandLineIo"
+    );
+    check!(
+        "arguments/platforms/darwin/arm64/arguments.omg",
+        "MacosArm64CommandLineIo"
+    );
+    check!(
+        "cpu_topology/platforms/linux/x86_64/cpu_topology.omg",
+        "LinuxCpuTopologyIo"
+    );
+}
+
 /// Exact installed bytes of a Build companion file.
 pub const fn build_companion_bytes(file: BuildCompanionFile) -> &'static [u8] {
     match file {

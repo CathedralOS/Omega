@@ -13,6 +13,7 @@ use terminal_interpreter::{
     TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter,
     TerminalImportSignature, TerminalProgram, TerminalScalarValue,
 };
+use terminal_psi::identities::SystemBoundary;
 use terminal_psi::{
     BoundaryMachineDeclaration, BoundaryMachineResult, BoundaryParameterKind, ByteSequenceCarrier,
     StructuralAccess, StructuralMultiplicity, StructuralTypeShape,
@@ -720,19 +721,20 @@ impl LinuxCommandLineOperation {
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
     ) -> Option<Self> {
-        let identity = program.module().identities.text(declaration.identity)?;
-        let is_cmdline_trait = identity.contains("LinuxX64CommandLineIo::")
-            || identity.contains("LinuxArm64CommandLineIo::");
-        if !is_cmdline_trait {
-            return None;
-        }
-        let system_call = binding.system_call()?;
-        match (system_call.target, system_call.number) {
-            (TargetProfile::LinuxX64, 257) | (TargetProfile::LinuxArm64, 56) => Some(Self::OpenAt),
-            (TargetProfile::LinuxX64, 0) | (TargetProfile::LinuxArm64, 63) => Some(Self::Read),
-            (TargetProfile::LinuxX64, 3) | (TargetProfile::LinuxArm64, 57) => Some(Self::Close),
-            _ => None,
-        }
+        let call = binding.system_call()?;
+        let (role, operation) = match (call.target, call.number) {
+            (TargetProfile::LinuxX64, 257) => (SystemBoundary::LinuxX64Openat, Self::OpenAt),
+            (TargetProfile::LinuxX64, 0) => (SystemBoundary::LinuxX64Read, Self::Read),
+            (TargetProfile::LinuxX64, 3) => (SystemBoundary::LinuxX64Close, Self::Close),
+            (TargetProfile::LinuxArm64, 56) => (SystemBoundary::LinuxArm64Openat, Self::OpenAt),
+            (TargetProfile::LinuxArm64, 63) => (SystemBoundary::LinuxArm64Read, Self::Read),
+            (TargetProfile::LinuxArm64, 57) => (SystemBoundary::LinuxArm64Close, Self::Close),
+            _ => return None,
+        };
+        program
+            .module()
+            .has_system_boundary(declaration, role)
+            .then_some(operation)
     }
 }
 
@@ -753,7 +755,7 @@ impl LinuxCommandLineImport {
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
         storage_layouts: &[NativeBorrowedStorageLayout],
-        guest_arguments: &[String],
+        guest_arguments: Option<&[String]>,
         files: Arc<LinuxArgumentFiles>,
     ) -> Result<Option<Self>, TerminalRuntimeError> {
         let Some(operation) =
@@ -761,6 +763,15 @@ impl LinuxCommandLineImport {
         else {
             return Ok(None);
         };
+        let guest_arguments = guest_arguments.ok_or(TerminalRuntimeError::InvalidProvision(
+            "guest argument supply was not installed",
+        ))?;
+        super::host_services::admit_services(
+            program.module(),
+            declaration,
+            (operation != LinuxCommandLineOperation::Close)
+                .then_some(language_core::core_vocabulary::CoreVocabulary::ProcessArgumentsService),
+        )?;
         let invalid = super::unprovisioned(
             "Linux command-line import differs from its exact declaration/ABI",
         );
@@ -1027,35 +1038,31 @@ impl MacosCommandLineOperation {
         program: &TerminalProgram,
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
-    ) -> Result<Option<Self>, TerminalRuntimeError> {
-        let Some(identity) = program.module().identities.text(declaration.identity) else {
-            return Ok(None);
-        };
-        if !identity.contains("MacosArm64CommandLineIo::") {
-            return Ok(None);
-        }
-        let Some(locator) = binding.foreign_import_locator() else {
-            return Ok(None);
-        };
+    ) -> Option<Self> {
+        let locator = binding.foreign_import_locator()?;
         let target = locator.target();
         if !matches!(target, TargetProfile::MacosArm64 | TargetProfile::MacosX64) {
-            return Ok(None);
+            return None;
         }
         let ForeignLocatorCandidate::MachODylibSymbol {
             install_name,
             symbol,
         } = locator.locator()
         else {
-            return Ok(None);
+            return None;
         };
         if install_name.as_slice() != b"/usr/lib/libSystem.B.dylib" {
-            return Ok(None);
+            return None;
         }
-        Ok(match symbol.as_slice() {
-            b"_getpid" => Some(Self::GetPid),
-            b"_sysctl" => Some(Self::Sysctl),
-            _ => None,
-        })
+        let (role, operation) = match symbol.as_slice() {
+            b"_getpid" => (SystemBoundary::MacosGetpid, Self::GetPid),
+            b"_sysctl" => (SystemBoundary::MacosSysctl, Self::Sysctl),
+            _ => return None,
+        };
+        program
+            .module()
+            .has_system_boundary(declaration, role)
+            .then_some(operation)
     }
 }
 
@@ -1075,13 +1082,22 @@ impl MacosCommandLineImport {
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
         storage_layouts: &[NativeBorrowedStorageLayout],
-        guest_arguments: &[String],
+        guest_arguments: Option<&[String]>,
     ) -> Result<Option<Self>, TerminalRuntimeError> {
         let Some(operation) =
-            MacosCommandLineOperation::from_binding(program, declaration, binding)?
+            MacosCommandLineOperation::from_binding(program, declaration, binding)
         else {
             return Ok(None);
         };
+        let guest_arguments = guest_arguments.ok_or(TerminalRuntimeError::InvalidProvision(
+            "guest argument supply was not installed",
+        ))?;
+        super::host_services::admit_services(
+            program.module(),
+            declaration,
+            (operation != MacosCommandLineOperation::GetPid)
+                .then_some(language_core::core_vocabulary::CoreVocabulary::ProcessArgumentsService),
+        )?;
         let invalid = super::unprovisioned(
             "macOS command-line import differs from its exact declaration/ABI",
         );
@@ -1382,15 +1398,11 @@ mod tests {
         }
     }
 
-    #[test]
-    fn only_checked_non_suspending_providers_without_guest_entries_are_synchronous() {
-        use super::super::synchronous_foreign_call;
+    fn attach_provider(boundary: &mut BoundaryMachineDeclaration) {
         use terminal_psi::{
             CheckedBoundaryCallable, CheckedBoundaryExecution, CheckedMachineDeclaration,
         };
 
-        let mut boundary = declaration(Vec::new(), BoundaryMachineResult::Unit);
-        assert!(!synchronous_foreign_call(&boundary));
         boundary.declaration = Some(CheckedBoundaryCallable {
             service_declaration: [1; 32],
             source: CheckedMachineDeclaration {
@@ -1409,6 +1421,64 @@ mod tests {
             execution: CheckedBoundaryExecution::Provider,
             method_arguments: Vec::new(),
         });
+    }
+
+    #[test]
+    fn user_traits_containing_system_names_cannot_claim_the_installed_entries() {
+        for (name, role) in [
+            (
+                "LinuxX64CommandLineIo::close",
+                SystemBoundary::LinuxX64Close,
+            ),
+            (
+                "LinuxArm64CommandLineIo::close",
+                SystemBoundary::LinuxArm64Close,
+            ),
+            (
+                "MacosArm64CommandLineIo::getpid",
+                SystemBoundary::MacosGetpid,
+            ),
+            ("LinuxCpuTopologyIo::close", SystemBoundary::TopologyClose),
+        ] {
+            let mut module = TerminalModule::declarations();
+            let mut identities = module.identities.into_builder();
+            let mut boundary = declaration(Vec::new(), BoundaryMachineResult::Unit);
+            boundary.identity = identities.intern(&format!("app::User{name}"));
+            boundary.owner = NominalDeclarationIdentity::new(
+                identities.intern(&format!("app::User{name}::entry")),
+            );
+            attach_provider(&mut boundary);
+            let owner = semantic_vocabulary::ServiceId::new(1).unwrap();
+            boundary.owning_service = Some(owner);
+            module
+                .interfaces
+                .services
+                .push(terminal_psi::ServiceDeclaration {
+                    id: owner,
+                    identity: identities.intern("app::User"),
+                    parents: Vec::new(),
+                });
+            let trusted = NominalDeclarationIdentity::new(identities.intern(&role.entry()));
+            module.identities = identities.build();
+            assert!(!module.has_system_boundary(&boundary, role));
+            boundary.declaration.as_mut().unwrap().source.state = trusted;
+            assert!(module.has_system_boundary(&boundary, role));
+            assert!(!module.has_system_boundary(&boundary, SystemBoundary::LinuxX64Read));
+            assert!(super::super::host_services::admit_services(&module, &boundary, None).is_ok());
+            boundary
+                .published_service_ceiling
+                .push(semantic_vocabulary::ServiceId::new(2).unwrap());
+            assert!(super::super::host_services::admit_services(&module, &boundary, None).is_err());
+        }
+    }
+
+    #[test]
+    fn only_checked_non_suspending_providers_without_guest_entries_are_synchronous() {
+        use super::super::synchronous_foreign_call;
+        use terminal_psi::CheckedBoundaryExecution;
+        let mut boundary = declaration(Vec::new(), BoundaryMachineResult::Unit);
+        assert!(!synchronous_foreign_call(&boundary));
+        attach_provider(&mut boundary);
         assert!(synchronous_foreign_call(&boundary));
         boundary
             .declaration

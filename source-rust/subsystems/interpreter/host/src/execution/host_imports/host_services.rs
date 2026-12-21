@@ -34,6 +34,41 @@ pub(super) fn core_role(
     CoreVocabularyCatalog::classify_bundled(file, surface.identity_text(surface.trait_name))
 }
 
+pub(super) fn admit_services(
+    module: &TerminalModule,
+    declaration: &BoundaryMachineDeclaration,
+    expected: Option<CoreVocabulary>,
+) -> Result<(), TerminalRuntimeError> {
+    let invalid =
+        TerminalRuntimeError::InvalidProvision("system import has unsupported service reach");
+    if !declaration.published_synchronous_entries.is_empty() {
+        return Err(invalid);
+    }
+    let mut found = false;
+    for service in declaration.reach_beyond_owning_supply() {
+        let matches = match expected {
+            Some(CoreVocabulary::ProcessArgumentsService) => {
+                core_role(module, service, BundledFile::CoreProcessAuthority) == expected
+            }
+            Some(CoreVocabulary::FilesystemService(kind)) => {
+                module.core_filesystem_service(service) == Ok(kind)
+            }
+            Some(CoreVocabulary::WaitWakeService) => module
+                .service(service)
+                .is_some_and(|row| module.is_core_wait_wake_service(row)),
+            _ => false,
+        };
+        if !matches {
+            return Err(invalid);
+        }
+        found = true;
+    }
+    if found != expected.is_some() {
+        return Err(invalid);
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum PlatformService {
     Gui,

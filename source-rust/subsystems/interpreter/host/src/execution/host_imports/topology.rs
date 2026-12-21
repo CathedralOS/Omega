@@ -186,27 +186,26 @@ impl TopologyOperation {
                 if object.as_slice() != b"libc.so.6" {
                     return None;
                 }
-                if symbol.as_slice() == b"sysconf" && version.as_slice() == expected_base_version {
-                    return Some(Self::LinuxSysconf);
-                }
-                let is_linux_topology_trait = program
+                use terminal_psi::identities::SystemBoundary;
+                let (role, operation) = match (symbol.as_slice(), version.as_slice()) {
+                    (b"sysconf", version) if version == expected_base_version => {
+                        (SystemBoundary::TopologySysconf, Self::LinuxSysconf)
+                    }
+                    (b"__open_2", version) if version == expected_open2_version => {
+                        (SystemBoundary::TopologyOpen, Self::LinuxTopologyOpen)
+                    }
+                    (b"read", version) if version == expected_base_version => {
+                        (SystemBoundary::TopologyRead, Self::LinuxTopologyRead)
+                    }
+                    (b"close", version) if version == expected_base_version => {
+                        (SystemBoundary::TopologyClose, Self::LinuxTopologyClose)
+                    }
+                    _ => return None,
+                };
+                program
                     .module()
-                    .identities
-                    .text(declaration.identity)
-                    .is_some_and(|identity| identity.contains("LinuxCpuTopologyIo::"));
-                if !is_linux_topology_trait {
-                    return None;
-                }
-                match (symbol.as_slice(), version.as_slice()) {
-                    (b"__open_2", ver) if ver == expected_open2_version => {
-                        Some(Self::LinuxTopologyOpen)
-                    }
-                    (b"read", ver) if ver == expected_base_version => Some(Self::LinuxTopologyRead),
-                    (b"close", ver) if ver == expected_base_version => {
-                        Some(Self::LinuxTopologyClose)
-                    }
-                    _ => None,
-                }
+                    .has_system_boundary(declaration, role)
+                    .then_some(operation)
             }
             TargetProfile::WindowsX64 | TargetProfile::WindowsArm64 => {
                 let ForeignLocatorCandidate::PeByName { library, export } = locator.locator()
@@ -249,6 +248,7 @@ pub(super) struct SystemTopologyImport {
 impl SystemTopologyImport {
     pub(super) fn admit(
         program: &TerminalProgram,
+        filesystem: &super::filesystem::FilesystemContext,
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
         storage_layouts: &[NativeBorrowedStorageLayout],
@@ -257,6 +257,37 @@ impl SystemTopologyImport {
         let Some(operation) = TopologyOperation::from_binding(program, declaration, binding) else {
             return Ok(None);
         };
+        use language_core::core_vocabulary::{CoreVocabulary, FilesystemService};
+        let module = program.module();
+        match operation {
+            TopologyOperation::LinuxTopologyOpen | TopologyOperation::LinuxTopologyRead => {
+                if !filesystem.supplies_host_namespace() {
+                    return Err(TerminalRuntimeError::InvalidProvision(
+                        "sysfs topology requires the host namespace",
+                    ));
+                }
+                super::host_services::admit_services(
+                    module,
+                    declaration,
+                    Some(CoreVocabulary::FilesystemService(
+                        FilesystemService::ContentRead,
+                    )),
+                )?;
+            }
+            TopologyOperation::LinuxTopologyClose => {
+                super::host_services::admit_services(module, declaration, None)?
+            }
+            TopologyOperation::LinuxSysconf => super::host_services::admit_services(
+                module,
+                declaration,
+                Some(CoreVocabulary::WaitWakeService),
+            )?,
+            TopologyOperation::DarwinSysctlByName
+            | TopologyOperation::DarwinSysconf
+            | TopologyOperation::DarwinSetQosClassSelf
+            | TopologyOperation::WindowsGetSystemInfo
+            | TopologyOperation::WindowsGetLogicalProcessorInfo => {}
+        }
         let invalid = super::unprovisioned(
             "CPU topology / QoS import differs from its exact declaration/ABI",
         );

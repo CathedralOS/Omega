@@ -493,7 +493,7 @@ pub struct HostContext<'host> {
     host_directory: Option<std::path::PathBuf>, // Set only for `HostDirectory`; also sets the native sponsor's cwd.
     mapped_directories: Option<platform_custody::directory_mappings::DirectoryMappings>, // Set only for `Mapped`; mutually exclusive with native sponsor.
     program_launch: program_launch::TerminalProgramLaunchDelegation,
-    guest_arguments: Vec<String>,
+    guest_arguments: Option<Vec<String>>,
     allocations: std::sync::Arc<std::sync::Mutex<allocation::AllocationValues>>, // Shared emulated heap/VM allocation table; charged to containment account when present.
 }
 impl<'host> HostContext<'host> {
@@ -514,7 +514,7 @@ impl<'host> HostContext<'host> {
     }
 
     pub(crate) fn with_guest_arguments(mut self, guest_arguments: Vec<String>) -> Self {
-        self.guest_arguments = guest_arguments;
+        self.guest_arguments = Some(guest_arguments);
         self
     }
 
@@ -592,7 +592,7 @@ impl<'host> HostContext<'host> {
             host_directory,
             mapped_directories,
             program_launch: program_launch::TerminalProgramLaunchDelegation::Unprovided,
-            guest_arguments: Vec::new(),
+            guest_arguments: None,
             output: buffered_output::BufferedStreams::new(None),
             input: input.map(|reader| std::sync::Arc::new(std::sync::Mutex::new(reader))),
             clock: clock.map(|snapshot| std::sync::Arc::new(std::sync::Mutex::new(snapshot))),
@@ -747,7 +747,7 @@ pub(super) fn bind<'host>(
         &context.filesystem,
         context.host_directory.clone(),
         context.mapped_directories.clone(),
-        context.guest_arguments.clone(),
+        context.guest_arguments.clone().unwrap_or_default(),
         std::sync::Arc::clone(allocations),
     )));
     let storage = std::rc::Rc::new(allocation::AllocationStorage {
@@ -880,7 +880,7 @@ pub(super) fn bind<'host>(
                     declaration,
                     binding,
                     layouts,
-                    &context.guest_arguments,
+                    context.guest_arguments.as_deref(),
                     std::sync::Arc::clone(&linux_argument_files),
                 ));
                 bind_admitted!(process::MacosCommandLineImport::admit(
@@ -888,10 +888,11 @@ pub(super) fn bind<'host>(
                     declaration,
                     binding,
                     layouts,
-                    &context.guest_arguments,
+                    context.guest_arguments.as_deref(),
                 ));
                 bind_admitted!(topology::SystemTopologyImport::admit(
                     program,
+                    &context.filesystem,
                     declaration,
                     binding,
                     layouts,
@@ -1098,7 +1099,7 @@ pub(super) fn bind<'host>(
                     declaration,
                     binding,
                     layouts,
-                    &context.guest_arguments,
+                    context.guest_arguments.as_deref().unwrap_or_default(),
                 ));
                 bind_admitted!(wasm::WasmImportAdapter::admit(
                     declaration,
