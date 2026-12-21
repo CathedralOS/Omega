@@ -393,8 +393,7 @@ const MAX_TOTAL_NON_COPY: usize = 4;
 const MAX_RETURN_PER_ARM_INSTS: usize = 16;
 const MAX_RETURN_PER_ARM_NON_COPY: usize = 12;
 const MAX_RETURN_TOTAL_NON_COPY: usize = 14;
-const MAX_SELECTS_PER_DIAMOND: usize = 2;
-const MAX_SCALAR_ARM_INSTRUCTIONS: usize = 3;
+const MAX_SELECTS_PER_DIAMOND: usize = 4;
 
 fn local_frame_store_target(
     kind: SelectedInstructionKind,
@@ -2710,24 +2709,12 @@ pub(super) fn if_convert_diamonds_with_evidence(
             .map(|&idx| count_effective_non_copy(arm_slice(idx)).0)
             .sum();
         let total_non_copy = then_nc + else_nc;
-        // Count copies and split edge blocks across both arms. Only an
-        // existing flag-dependent chain earns the larger folding budget.
-        let arms = then_blocks
-            .iter()
-            .chain(else_blocks.iter())
-            .map(|&index| arm_slice(index));
         let is_select_chain_diamond = then_nc.min(else_nc) <= 2
             && total_non_copy <= MAX_RETURN_TOTAL_NON_COPY
-            && arms
-                .clone()
-                .flatten()
-                .any(|inst| is_pure_flag_consumer(&inst.kind))
-            && arms.clone().flatten().all(is_pure_select_chain_inst);
-        if !is_select_chain_diamond
-            && arms.map(<[SelectedInstruction]>::len).sum::<usize>() > MAX_SCALAR_ARM_INSTRUCTIONS
-        {
-            continue;
-        }
+            && then_blocks
+                .iter()
+                .chain(else_blocks.iter())
+                .all(|&idx| arm_slice(idx).iter().all(is_pure_select_chain_inst));
         let (arm_max_insts, arm_max_nc, total_max_nc) = if is_select_chain_diamond {
             (
                 MAX_RETURN_PER_ARM_INSTS,
