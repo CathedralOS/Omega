@@ -1687,32 +1687,45 @@ public machine test_scalar_array_bindings_retirement_and_funding()
     crashes? Trap {
     // Mirrors `bindings.rs` unit tests: logical retirement preserves payload token & refuses
     // rebinding, funding stays live until GC releases retired rows, and peak tracks 2 cells.
-    mutable table: |sab|::ScalarArrayBindingTable = |sab|::new_binding_table(2u64);
-    assert_true(|sab|::sab_publish_packed(@mutable table, 1u64, 7001u64, 1u64) == |sab|::SAB_OK);
+    mutable bindings: [|sab|::PackedBindingRow; 2];
+    mutable table: |sab|::ScalarArrayBindingHeader = |sab|::new_binding_header(2u64);
+    assert_true(|sab|::sab_publish_packed(@mutable table, @mutable bindings[..], 1u64, 7001u64, 1u64) == |sab|::SAB_OK);
     assert_true(table.live_cells == 2u64 && table.peak_live_cells == 2u64);
-    let live1: |sab|::BindingLookupOutcome = |sab|::sab_get_live(@table, 1u64);
+    let live1: |sab|::BindingLookupOutcome = |sab|::sab_get_live(@table, @bindings[..], 1u64);
     assert_true(live1.found && live1.live && live1.payload_token == 7001u64);
 
     // Logical remove keeps backing & funding live, prevents rebind on slot 1.
-    assert_true(|sab|::sab_remove(@mutable table, 1u64));
+    assert_true(|sab|::sab_remove(@mutable table, @mutable bindings[..], 1u64));
     assert_true(table.live_count == 0u64 && table.live_cells == 2u64);
-    assert_true(!|sab|::sab_get_live(@table, 1u64).found);
-    let back1: |sab|::BindingLookupOutcome = |sab|::sab_get_backing(@table, 1u64);
+    assert_true(!|sab|::sab_get_live(@table, @bindings[..], 1u64).found);
+    let back1: |sab|::BindingLookupOutcome = |sab|::sab_get_backing(@table, @bindings[..], 1u64);
     assert_true(back1.found && !back1.live && back1.payload_token == 7001u64);
-    assert_true(|sab|::sab_has_retired(@table) && |sab|::sab_retains_retired(@table, 1u64));
-    assert_true(|sab|::sab_publish_packed(@mutable table, 1u64, 7002u64, 1u64) == |sab|::SAB_ERR_MALFORMED);
-    assert_true(|sab|::sab_publish_packed(@mutable table, 2u64, 7003u64, 1u64) == |sab|::SAB_ERR_STORAGE_LIMIT);
+    assert_true(|sab|::sab_has_retired(@table) && |sab|::sab_retains_retired(@table, @bindings[..], 1u64));
+    assert_true(|sab|::sab_publish_packed(@mutable table, @mutable bindings[..], 1u64, 7002u64, 1u64) == |sab|::SAB_ERR_MALFORMED);
+    assert_true(|sab|::sab_publish_packed(@mutable table, @mutable bindings[..], 2u64, 7003u64, 1u64) == |sab|::SAB_ERR_STORAGE_LIMIT);
 
     // Retaining slot 1 during GC preserves payload and funding.
     let keep_one: [u64; 1] = [1u64];
-    assert_true(|sab|::sab_collect_retired(@mutable table, @keep_one[..]) == 0u64);
-    assert_true(|sab|::sab_get_backing(@table, 1u64).found && table.live_cells == 2u64);
+    assert_true(|sab|::sab_collect_retired(@mutable table, @mutable bindings[..], @keep_one[..]) == 0u64);
+    assert_true(|sab|::sab_get_backing(@table, @bindings[..], 1u64).found && table.live_cells == 2u64);
 
     // Releasing slot 1 frees both row and payload cells, allowing clean re-publish.
     let keep_none: [u64; 1] = [999u64];
-    assert_true(|sab|::sab_collect_retired(@mutable table, @keep_none[..]) == 1u64);
-    assert_true(!|sab|::sab_get_backing(@table, 1u64).found && table.live_cells == 0u64 && table.peak_live_cells == 2u64);
-    assert_true(|sab|::sab_publish_packed(@mutable table, 1u64, 7004u64, 1u64) == |sab|::SAB_OK);
+    assert_true(|sab|::sab_collect_retired(@mutable table, @mutable bindings[..], @keep_none[..]) == 1u64);
+    assert_true(!|sab|::sab_get_backing(@table, @bindings[..], 1u64).found && table.live_cells == 0u64 && table.peak_live_cells == 2u64);
+    assert_true(|sab|::sab_publish_packed(@mutable table, @mutable bindings[..], 1u64, 7004u64, 1u64) == |sab|::SAB_OK);
+    assert_true(!|sab|::sab_remove(@mutable table, @mutable bindings[..], 9u64));
+    assert_true(|sab|::sab_remove(@mutable table, @mutable bindings[..], 1u64));
+    assert_true(!|sab|::sab_remove(@mutable table, @mutable bindings[..], 1u64));
+    bindings[0u64].cell_count = 18446744073709551615u64;
+    assert_true(|sab|::sab_collect_retired(@mutable table, @mutable bindings[..], @keep_none[..]) == 0u64);
+    assert_true(table.row_count == 1u64 && table.live_cells == 2u64 && bindings[0u64].payload_token == 7004u64);
+    table = |sab|::new_binding_header(8u64);
+    assert_true(!|sab|::sab_get_live(@table, @bindings[..], 1u64).found);
+    table.live_count = 1u64;
+    assert_true(!|sab|::sab_has_retired(@table));
+    assert_true(|sab|::sab_publish_packed(@mutable table, @mutable bindings[..], 1u64, 10u64, 1u64) == |sab|::SAB_ERR_MALFORMED);
+    assert_true(table.row_count == 0u64 && table.live_cells == 0u64 && bindings[0u64].payload_token == 7004u64);
     assert_true(|sab|::admit_scalar_array_collect(4u64, 4u64, 16u64, 1024u64, 8u64) == |sab|::SAB_OK);
     assert_true(|sab|::admit_scalar_array_collect(4u64, 3u64, 16u64, 1024u64, 8u64) == |sab|::SAB_ERR_MALFORMED);
     assert_true(|sab|::admit_scalar_array_collect(9u64, 9u64, 16u64, 1024u64, 8u64) == |sab|::SAB_ERR_STORAGE_LIMIT);
@@ -1742,12 +1755,13 @@ public machine test_scalar_array_initialization_and_loans()
     assert_true(hit_vac.found && hit_vac.prefix_len == 1u32 && hit_vac.row_index < 4u64 && !init_rows[hit_vac.row_index].initialized);
 
     // 2. Fast u64 bitmask coverage check (`initialization.rs:350-364`) & zero_element_field.
+    mutable scratch: [u64; 0] = [];
     let cov_ok: [u64; 4] = [2u64, 0u64, 3u64, 1u64];
     let cov_miss: [u64; 3] = [0u64, 1u64, 3u64];
     let cov_oob: [u64; 2] = [0u64, 4u64];
-    assert_true(|sab|::array_init_children_covered_u64(@cov_ok[..], 4u64) == |sab|::SAB_OK);
-    assert_true(|sab|::array_init_children_covered_u64(@cov_miss[..], 4u64) == |sab|::SAB_ERR_NOT_COVERED);
-    assert_true(|sab|::array_init_children_covered_u64(@cov_oob[..], 4u64) == |sab|::SAB_ERR_MALFORMED);
+    assert_true(|sab|::array_init_children_covered(@cov_ok[..], 4u64, @mutable scratch[..]) == |sab|::SAB_OK);
+    assert_true(|sab|::array_init_children_covered(@cov_miss[..], 4u64, @mutable scratch[..]) == |sab|::SAB_ERR_NOT_COVERED);
+    assert_true(|sab|::array_init_children_covered(@cov_oob[..], 4u64, @mutable scratch[..]) == |sab|::SAB_ERR_MALFORMED);
     assert_true(|sab|::array_init_zero_field_admit(|sstor|::SS_NS_CASE_PAYLOAD, false, true, 1u64, true, true, 1u64, true));
     assert_true(!|sab|::array_init_zero_field_admit(|sstor|::SS_NS_CASE_PAYLOAD, false, true, 1u64, true, true, 2u64, true));
 
@@ -2425,7 +2439,7 @@ machine publish_48_bindings_loop(
     transition index < 48u64 {
         false -> {},
         true -> {
-            assert_true(|sab|::sab_publish_packed_slice(header, rows, 100u64 + index, 500u64 + index, 3u64) == |sab|::SAB_OK);
+            assert_true(|sab|::sab_publish_packed(header, rows, 100u64 + index, 500u64 + index, 3u64) == |sab|::SAB_OK);
             publish_48_bindings_loop(header, rows, index + 1u64)
         }
     }
@@ -2442,7 +2456,7 @@ machine remove_16_bindings_loop(
     transition index < 16u64 {
         false -> {},
         true -> {
-            assert_true(|sab|::sab_remove_slice(header, rows, 100u64 + index));
+            assert_true(|sab|::sab_remove(header, rows, 100u64 + index));
             remove_16_bindings_loop(header, rows, index + 1u64)
         }
     }
@@ -2474,45 +2488,45 @@ public machine test_scalar_array_bindings_unbounded_slices_48_and_coverage_100()
     assert_true(hdr.row_count == 48u64 && hdr.live_count == 48u64 && hdr.live_cells == 192u64 && hdr.peak_live_cells == 192u64);
 
     // Negative twin: 49th publish fails closed with SAB_ERR_STORAGE_LIMIT on a 48-row slice.
-    assert_true(|sab|::sab_publish_packed_slice(@mutable hdr, @mutable rows[..], 999u64, 1u64, 1u64) == |sab|::SAB_ERR_STORAGE_LIMIT);
+    assert_true(|sab|::sab_publish_packed(@mutable hdr, @mutable rows[..], 999u64, 1u64, 1u64) == |sab|::SAB_ERR_STORAGE_LIMIT);
 
-    let hit47: |sab|::BindingLookupOutcome = |sab|::sab_get_live_slice(@hdr, @rows[..], 147u64);
+    let hit47: |sab|::BindingLookupOutcome = |sab|::sab_get_live(@hdr, @rows[..], 147u64);
     assert_true(hit47.found && hit47.live && hit47.payload_token == 547u64 && hit47.cell_count == 3u64);
 
     // Retire slots 100..115 (16 retired); retain 4 of them during collection -> 12 dropped, 36 kept (144 live cells).
     remove_16_bindings_loop(@mutable hdr, @mutable rows[..], 0u64);
-    assert_true(hdr.row_count == 48u64 && hdr.live_count == 32u64 && |sab|::sab_has_retired_header(@hdr));
-    assert_true(!|sab|::sab_get_live_slice(@hdr, @rows[..], 100u64).found);
-    assert_true(|sab|::sab_retains_retired_slice(@hdr, @rows[..], 100u64));
+    assert_true(hdr.row_count == 48u64 && hdr.live_count == 32u64 && |sab|::sab_has_retired(@hdr));
+    assert_true(!|sab|::sab_get_live(@hdr, @rows[..], 100u64).found);
+    assert_true(|sab|::sab_retains_retired(@hdr, @rows[..], 100u64));
 
     let retained: [u64; 4] = [100u64, 105u64, 110u64, 115u64];
-    let dropped: u64 = |sab|::sab_collect_retired_slice(@mutable hdr, @mutable rows[..], @retained[..]);
+    let dropped: u64 = |sab|::sab_collect_retired(@mutable hdr, @mutable rows[..], @retained[..]);
     assert_true(dropped == 12u64 && hdr.row_count == 36u64 && hdr.live_count == 32u64 && hdr.live_cells == 144u64 && hdr.peak_live_cells == 192u64);
-    assert_true(|sab|::sab_retains_retired_slice(@hdr, @rows[..], 105u64));
-    assert_true(!|sab|::sab_retains_retired_slice(@hdr, @rows[..], 101u64));
-    let backing_retired: |sab|::BindingLookupOutcome = |sab|::sab_get_backing_slice(@hdr, @rows[..], 105u64);
+    assert_true(|sab|::sab_retains_retired(@hdr, @rows[..], 105u64));
+    assert_true(!|sab|::sab_retains_retired(@hdr, @rows[..], 101u64));
+    let backing_retired: |sab|::BindingLookupOutcome = |sab|::sab_get_backing(@hdr, @rows[..], 105u64);
     assert_true(backing_retired.found && !backing_retired.live && backing_retired.payload_token == 505u64);
-    assert_true(!|sab|::sab_get_backing_slice(@hdr, @rows[..], 101u64).found);
-    assert_true(|sab|::sab_get_live_slice(@hdr, @rows[..], 147u64).found);
+    assert_true(!|sab|::sab_get_backing(@hdr, @rows[..], 101u64).found);
+    assert_true(|sab|::sab_get_live(@hdr, @rows[..], 147u64).found);
 
     // 2. Multi-word coverage check for 100 elements (> legacy 64-bit cap).
     mutable indices100: [u64; 100] = zero_value::<[u64; 100]>();
     fill_indices_100_loop(@mutable indices100[..], 0u64);
     mutable seen_words: [u64; 2] = zero_value::<[u64; 2]>();
-    assert_true(|sab|::array_init_children_covered_with_scratch(@indices100[..], 100u64, @mutable seen_words[..]) == |sab|::SAB_OK);
+    assert_true(|sab|::array_init_children_covered(@indices100[..], 100u64, @mutable seen_words[..]) == |sab|::SAB_OK);
 
     // Negative twin: missing one element (duplicate 0 replacing 99) -> SAB_ERR_NOT_COVERED.
     indices100[0u64] = 0u64;
-    assert_true(|sab|::array_init_children_covered_with_scratch(@indices100[..], 100u64, @mutable seen_words[..]) == |sab|::SAB_ERR_NOT_COVERED);
+    assert_true(|sab|::array_init_children_covered(@indices100[..], 100u64, @mutable seen_words[..]) == |sab|::SAB_ERR_NOT_COVERED);
 
     // Negative twin: out-of-range element 100 -> SAB_ERR_MALFORMED.
     indices100[0u64] = 100u64;
-    assert_true(|sab|::array_init_children_covered_with_scratch(@indices100[..], 100u64, @mutable seen_words[..]) == |sab|::SAB_ERR_MALFORMED);
+    assert_true(|sab|::array_init_children_covered(@indices100[..], 100u64, @mutable seen_words[..]) == |sab|::SAB_ERR_MALFORMED);
 
     // Negative twin: undersized 1-word bitset for 100 elements -> SAB_ERR_MALFORMED.
     indices100[0u64] = 99u64;
     mutable narrow_words: [u64; 1] = zero_value::<[u64; 1]>();
-    assert_true(|sab|::array_init_children_covered_with_scratch(@indices100[..], 100u64, @mutable narrow_words[..]) == |sab|::SAB_ERR_MALFORMED);
+    assert_true(|sab|::array_init_children_covered(@indices100[..], 100u64, @mutable narrow_words[..]) == |sab|::SAB_ERR_MALFORMED);
 }
 
 public machine test_storage_atomicity_bounds_and_validation_hardening()

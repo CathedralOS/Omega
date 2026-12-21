@@ -37,7 +37,6 @@ use {interpreter_record_storage_bytes}/byte_carrier_and_membership_presentation.
 use {interpreter_record_storage_bytes}/byte_fields.omg as rbytes_field;
 use {interpreter_record_storage_bytes}/constructor_storage.omg as rbytes_stor;
 use {interpreter_structural_storage}/runtime_structural_storage.omg as sstor_rt;
-use {interpreter_structural_storage}/scalar_array_bindings.omg as sstor_arr;
 use {interpreter_structural_storage}/storage_contents.omg as sstor_cont;
 use {interpreter_structural_storage}/aggregate_view_regions.omg as sstor_avr;
 use {interpreter_structural_copy_observe}/byte_record.omg as scopy_rec;
@@ -154,8 +153,6 @@ public data StructuralStorageAndMutateRequest [copy] {
     establish_place: u64;
     establish_multiplicity: u64;
     second_establish_same_place: bool8;
-    array_binding_cells: u64;
-    array_cell_limit: u64;
     lent_host_identity: u64;
     mutated_identity: u64;
     byte_record_byte_0: u64;
@@ -174,7 +171,6 @@ public data StructuralStorageAndMutateOutcome [copy] {
     status: u8;
     decoded_field_value: u64;
     observed_byte_value: u64;
-    array_binding_live: bool8;
     mutation_route: u64;
 }
 
@@ -758,7 +754,7 @@ public machine construct_and_verify_record(
     }
 }
 
-// Exercises structural establishment, host-atom mutation guards, scalar-array bindings,
+// Exercises structural establishment, host-atom mutation guards,
 // byte-carrier record decode, leaf copy/observation, and field mutation validation.
 public machine execute_structural_storage_copy_observe_mutate(
     request: @StructuralStorageAndMutateRequest
@@ -777,41 +773,9 @@ public machine execute_structural_storage_copy_observe_mutate(
                 status: MEMORY_ERR_STRUCTURAL_ESTABLISH,
                 decoded_field_value: 0u64,
                 observed_byte_value: 0u64,
-                array_binding_live: false,
                 mutation_route: 0u64
             },
         false -> {
-            mutable binding_rows: [|sstor_arr|::BindingRow; 2] = [
-                |sstor_arr|::BindingRow {
-                    place_id: 0u64,
-                    live: false,
-                    backing_id: 0u64,
-                    payload_cells: 0u64
-                },
-                |sstor_arr|::BindingRow {
-                    place_id: 0u64,
-                    live: false,
-                    backing_id: 0u64,
-                    payload_cells: 0u64
-                }
-            ];
-            let initial_bindings: |sstor_arr|::BindingsState = |sstor_arr|::BindingsState {
-                row_len: 0u64,
-                live_count: 0u64,
-                budget: |sstor_arr|::CellBudget {
-                    live_cells: 0u64,
-                    peak_cells: 0u64,
-                    limit_cells: request.array_cell_limit
-                }
-            };
-            let publish_res: |sstor_arr|::BindingsOpResult = |sstor_arr|::bindings_publish(
-                @mutable binding_rows[..],
-                initial_bindings,
-                1u64,
-                100u64,
-                request.array_binding_cells
-            );
-            let live_lookup: |sstor_arr|::BindingLookup = |sstor_arr|::bindings_get_live(@binding_rows[..], publish_res.state, 1u64);
             let lent_atoms: [|sstor_rt|::HostAtomRow; 1] = [|sstor_rt|::HostAtomRow { opaque_identity: request.lent_host_identity, path_len: 0u64, seg0: 0u64, seg1: 0u64, payload_kind: |sstor_rt|::HOST_OPAQUE, host_identity: request.lent_host_identity }];
             let mutation_guard: u8 = |sstor_rt|::require_guest_storage_mutation(@lent_atoms[..], 1u64, request.mutated_identity, 0u64, 0u64, 0u64);
             let leaf_valid: u64 = |sstor_cont|::validate_leaf_value(|sstor_cont|::LeafValidationInput {
@@ -831,14 +795,12 @@ public machine execute_structural_storage_copy_observe_mutate(
                 8u64,
                 16u64
             );
-            match publish_res.status != |sstor_arr|::SAB_OK || mutation_guard != |sstor_rt|::SS_OK || leaf_valid != |sstor_cont|::VALIDATE_OK
-                    || !view_fits {
+            match mutation_guard != |sstor_rt|::SS_OK || leaf_valid != |sstor_cont|::VALIDATE_OK || !view_fits {
                 true ->
                     StructuralStorageAndMutateOutcome {
                         status: MEMORY_ERR_STRUCTURAL_STORAGE_GUARD,
                         decoded_field_value: 0u64,
                         observed_byte_value: 0u64,
-                        array_binding_live: live_lookup.found,
                         mutation_route: 0u64
                     },
                 false -> {
@@ -910,7 +872,6 @@ public machine execute_structural_storage_copy_observe_mutate(
                                 status: MEMORY_ERR_STRUCTURAL_COPY_OBSERVE,
                                 decoded_field_value: decoded_field,
                                 observed_byte_value: read_res.value,
-                                array_binding_live: live_lookup.found,
                                 mutation_route: 0u64
                             },
                         false -> {
@@ -931,7 +892,6 @@ public machine execute_structural_storage_copy_observe_mutate(
                                         status: MEMORY_ERR_STRUCTURAL_MUTATE,
                                         decoded_field_value: decoded_field,
                                         observed_byte_value: read_res.value,
-                                        array_binding_live: live_lookup.found,
                                         mutation_route: route
                                     },
                                 false ->
@@ -939,7 +899,6 @@ public machine execute_structural_storage_copy_observe_mutate(
                                         status: MEMORY_OK,
                                         decoded_field_value: decoded_field,
                                         observed_byte_value: read_res.value,
-                                        array_binding_live: live_lookup.found,
                                         mutation_route: route
                                     }
                             }

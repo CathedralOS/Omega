@@ -4,7 +4,6 @@
 use aggregate_view_regions.omg as avr;
 use runtime_structural_storage.omg as ss;
 use original_allocation.omg as oa;
-use scalar_array_bindings.omg as sab;
 use retained_regions.omg as rr;
 use storage_contents.omg as sc;
 use structural_storage.omg as ss_ep;
@@ -147,47 +146,6 @@ public machine test_original_owned_allocation_resolution()
     ];
     assert_true(|oa|::owned_allocation_at(@tie_rows[..], 2u64, 55u64, 1u64, 2u64, 0u64).status == |oa|::ALLOC_COMPETING);
     assert_true(|oa|::owned_allocation_at(@tie_rows[..], 2u64, 99u64, 0u64, 0u64, 0u64).status == |oa|::ALLOC_MISSING);
-}
-
-public machine test_scalar_array_bindings_retirement_and_gc()
-    satisfies InterpreterStructuralStorageTests::run
-    crashes? Trap {
-    let empty_row: |sab|::BindingRow = |sab|::BindingRow {
-        place_id: 0u64,
-        live: false,
-        backing_id: 0u64,
-        payload_cells: 0u64
-    };
-    mutable rows: [|sab|::BindingRow; 4] = [empty_row, empty_row, empty_row, empty_row];
-    let init_state: |sab|::BindingsState = |sab|::BindingsState {
-        row_len: 0u64,
-        live_count: 0u64,
-        budget: |sab|::CellBudget { live_cells: 0u64, peak_cells: 0u64, limit_cells: 2u64 }
-    };
-
-    // Publish place 1 with 1 payload cell -> 2 live cells (1 row + 1 payload).
-    let p1: |sab|::BindingsOpResult = |sab|::bindings_publish(@mutable rows[..], init_state, 1u64, 777u64, 1u64);
-    assert_true(p1.status == |sab|::SAB_OK && p1.state.budget.live_cells == 2u64 && !|sab|::bindings_has_retired(p1.state));
-
-    // Retire place 1: live lookup misses, backing preserved, cells stay 2, rebinding refused.
-    let s2: |sab|::BindingsState = |sab|::bindings_remove(@mutable rows[..], p1.state, 1u64);
-    assert_true(|sab|::bindings_has_retired(s2) && s2.budget.live_cells == 2u64);
-    assert_true(!|sab|::bindings_get_live(@rows[..], s2, 1u64).found);
-    let bk: |sab|::BindingLookup = |sab|::bindings_get_backing(@rows[..], s2, 1u64);
-    assert_true(bk.found && bk.backing_id == 777u64);
-    assert_true(|sab|::bindings_publish(@mutable rows[..], s2, 1u64, 888u64, 1u64).status == |sab|::SAB_ERR_OCCUPIED);
-
-    // GC while place 1 is retained keeps backing and 2 cells.
-    let s3: |sab|::BindingsState = |sab|::bindings_collect_retired(@mutable rows[..], s2, true, 1u64);
-    assert_true(s3.row_len == 1u64 && s3.budget.live_cells == 2u64);
-
-    // GC with no retained loans frees both row and payload cells (live_cells = 0).
-    let s4: |sab|::BindingsState = |sab|::bindings_collect_retired(@mutable rows[..], s3, false, 0u64);
-    assert_true(s4.row_len == 0u64 && s4.budget.live_cells == 0u64 && s4.budget.peak_cells == 2u64);
-
-    // Rebinding place 1 now succeeds cleanly.
-    let p2: |sab|::BindingsOpResult = |sab|::bindings_publish(@mutable rows[..], s4, 1u64, 999u64, 1u64);
-    assert_true(p2.status == |sab|::SAB_OK && p2.state.budget.live_cells == 2u64);
 }
 
 machine mk_rr_seg(
@@ -746,16 +704,7 @@ public machine test_wired_all_structural_storage_entrypoints()
     assert_true(|ss_ep|::ss_paths_equal(2u64, 5u64, 9u64, 2u64, 5u64, 9u64));
     assert_true(!|ss_ep|::ss_paths_equal(2u64, 5u64, 9u64, 2u64, 5u64, 8u64));
 
-    // 5. scalar_array_bindings
-    let empty_binds: [|sab|::BindingRow; 0] = [];
-    let st: |sab|::BindingsState = |sab|::BindingsState {
-        row_len: 0u64,
-        live_count: 0u64,
-        budget: |sab|::CellBudget { live_cells: 0u64, peak_cells: 0u64, limit_cells: 16u64 }
-    };
-    assert_true(!|ss_ep|::ss_bindings_get_live(@empty_binds[..], st, 1u64).found);
-
-    // 6. storage_contents
+    // 5. storage_contents
     assert_true(|ss_ep|::ss_include_atomic_leaf(true, |sc|::ACCESS_SHARED));
     assert_true(!|ss_ep|::ss_include_atomic_leaf(false, |sc|::ACCESS_SHARED));
 }
@@ -1161,14 +1110,4 @@ public machine test_structural_storage_hardened_tags_deep_paths_and_live_counts(
     let inv_deep: u64 = |ss|::invalidate_host_atoms(@mutable atoms[..], 2u64, 20u64, 3u64, 3u64, 7u64);
     assert_true(inv_deep == 1u64 && atoms[0u64].payload_kind == |ss|::HOST_MODIFIED && atoms[1u64].payload_kind == |ss|::HOST_OPAQUE);
     assert_true(|ss|::export_host_atom(@atoms[..], 2u64, 20u64, 3u64, 3u64, 7u64).status == |ss|::SS_ERR_MODIFIED_HOST_EXPORT);
-
-    // 3. Corrupt live_count > row_len in scalar array bindings is rejected cleanly.
-    mutable brows: [|sab|::BindingRow; 2];
-    let bad_bstate: |sab|::BindingsState = |sab|::BindingsState {
-        row_len: 0u64,
-        live_count: 1u64,
-        budget: |sab|::CellBudget { live_cells: 0u64, peak_cells: 0u64, limit_cells: 8u64 }
-    };
-    assert_true(!|sab|::bindings_has_retired(bad_bstate));
-    assert_true(|sab|::bindings_publish(@mutable brows[..], bad_bstate, 1u64, 10u64, 1u64).status == |sab|::SAB_ERR_CAPACITY);
 }
