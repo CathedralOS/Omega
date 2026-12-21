@@ -210,6 +210,21 @@ public machine test_observation_terms_and_selector_checks()
     let written: [u64; 1] = [3u64];
     let sibling: [u64; 1] = [4u64];
 
+    mutable stack: [|so|::WorkItem; 8];
+    mutable visited: [u64; 1];
+    require_true(|so|::validate_observation_terms(
+        @nodes[..],
+        @children[..],
+        @children[..0],
+        @struct_params[..],
+        @scalar_params[..],
+        @paths[..],
+        @no_writes[..],
+        @written[..],
+        @mutable stack[..0],
+        @mutable visited[..0]
+    ) == |so|::ERR_OK);
+
     // Valid structural read + closed fixed-array extent.
     let roots_ok: [u64; 2] = [0u64, 2u64];
     require_true(|so|::validate_observation_terms(
@@ -220,7 +235,9 @@ public machine test_observation_terms_and_selector_checks()
         @scalar_params[..],
         @paths[..],
         @no_writes[..],
-        @written[..]
+        @written[..],
+        @mutable stack[..],
+        @mutable visited[..]
     ) == |so|::ERR_OK);
 
     // Check coverage independently inside expressions and structural selectors.
@@ -233,7 +250,9 @@ public machine test_observation_terms_and_selector_checks()
         @scalar_params[..],
         @paths[..],
         @no_writes[..],
-        @written[..]
+        @written[..],
+        @mutable stack[..],
+        @mutable visited[..]
     ) == |so|::ERR_NO_READABLE_ROOT);
     require_true(|so|::validate_observation_terms(
         @nodes[..],
@@ -243,7 +262,9 @@ public machine test_observation_terms_and_selector_checks()
         @scalar_params[..],
         @paths[..],
         @writes[..],
-        @written[..]
+        @written[..],
+        @mutable stack[..],
+        @mutable visited[..]
     ) == |so|::ERR_OK);
     require_true(|so|::validate_observation_terms(
         @nodes[..],
@@ -253,10 +274,13 @@ public machine test_observation_terms_and_selector_checks()
         @scalar_params[..],
         @paths[..],
         @writes[..],
-        @sibling[..]
+        @sibling[..],
+        @mutable stack[..],
+        @mutable visited[..]
     ) == |so|::ERR_NO_READABLE_ROOT);
     let selector: [u64; 1] = [3u64];
-    let read: [u64; 1] = [0u64];
+    // Check the same field first as a returned value and then as a selector.
+    let read: [u64; 2] = [0u64, 3u64];
     require_true(|so|::validate_observation_terms(
         @nodes[..],
         @selector[..],
@@ -265,7 +289,9 @@ public machine test_observation_terms_and_selector_checks()
         @scalar_params[..],
         @paths[..],
         @writes[..],
-        @written[..]
+        @written[..],
+        @mutable stack[..],
+        @mutable visited[..]
     ) == |so|::ERR_NO_READABLE_ROOT);
 
     // Undeclared selector value under StructuralRead fails with ERR_SELECTOR_VALUE.
@@ -278,7 +304,9 @@ public machine test_observation_terms_and_selector_checks()
         @scalar_params[..],
         @paths[..],
         @no_writes[..],
-        @written[..]
+        @written[..],
+        @mutable stack[..],
+        @mutable visited[..]
     ) == |so|::ERR_SELECTOR_VALUE);
 
     // Unknown term kind fails closed with ERR_INVALID_TERM_KIND.
@@ -292,7 +320,9 @@ public machine test_observation_terms_and_selector_checks()
         @scalar_params[..],
         @paths[..],
         @no_writes[..],
-        @written[..]
+        @written[..],
+        @mutable stack[..],
+        @mutable visited[..]
     ) == |so|::ERR_INVALID_TERM_KIND);
 
     // Unknown structural param access (>= 4) fails closed with ERR_NO_READABLE_ROOT.
@@ -305,11 +335,13 @@ public machine test_observation_terms_and_selector_checks()
         @scalar_params[..],
         @paths[..],
         @no_writes[..],
-        @written[..]
+        @written[..],
+        @mutable stack[..],
+        @mutable visited[..]
     ) == |so|::ERR_NO_READABLE_ROOT);
 }
 
-public machine test_validate_observation_terms_into_unbounded()
+public machine test_observation_terms_use_caller_storage()
     satisfies ScalarObservationsTests::run
     crashes? Trap {
     // Build a 600-node right-nested binary DAG (> 512 nodes and stack depth 600 > 64):
@@ -341,13 +373,10 @@ public machine test_validate_observation_terms_into_unbounded()
     let writes: [|so|::PublishedWriteSpec; 0] = [];
     let pool: [u64; 0] = [];
 
-    // Legacy 64-stack / 512-node wrapper refuses fail-closed with ERR_WORKSTACK_OVERFLOW.
-    require_true(|so|::validate_observation_terms(@nodes[..], @children[..], @roots[..], @sparams[..], @vparams[..], @paths[..], @writes[..], @pool[..]) == |so|::ERR_WORKSTACK_OVERFLOW);
-
     // Caller-owned 640-slot workstack and 20-word (640-node) visited bitset admit cleanly.
     mutable stack_ok: [|so|::WorkItem; 640];
     mutable visited_ok: [u64; 20];
-    require_true(|so|::validate_observation_terms_into(
+    require_true(|so|::validate_observation_terms(
         @nodes[..],
         @children[..],
         @roots[..],
@@ -362,7 +391,7 @@ public machine test_validate_observation_terms_into_unbounded()
 
     // Negative twin 1: undersized workstack refuses with ERR_WORKSTACK_OVERFLOW.
     mutable stack_small: [|so|::WorkItem; 32];
-    require_true(|so|::validate_observation_terms_into(
+    require_true(|so|::validate_observation_terms(
         @nodes[..],
         @children[..],
         @roots[..],
@@ -377,7 +406,7 @@ public machine test_validate_observation_terms_into_unbounded()
 
     // Negative twin 2: undersized visited bitset (16 words = 512 nodes) refuses with ERR_WORKSTACK_OVERFLOW.
     mutable visited_small: [u64; 16];
-    require_true(|so|::validate_observation_terms_into(
+    require_true(|so|::validate_observation_terms(
         @nodes[..],
         @children[..],
         @roots[..],
@@ -390,9 +419,25 @@ public machine test_validate_observation_terms_into_unbounded()
         @mutable visited_small[..]
     ) == |so|::ERR_WORKSTACK_OVERFLOW);
 
+    // A malformed child span must fail before pushing even when its end wraps.
+    nodes[0].child_start = 18446744073709551615u64;
+    require_true(|so|::validate_observation_terms(
+        @nodes[..],
+        @children[..],
+        @roots[..],
+        @sparams[..],
+        @vparams[..],
+        @paths[..],
+        @writes[..],
+        @pool[..],
+        @mutable stack_ok[..],
+        @mutable visited_ok[..]
+    ) == |so|::ERR_WORKSTACK_OVERFLOW);
+    nodes[0].child_start = 0;
+
     // Negative twin 3: deep carrier mismatch at node 599 is caught and refused with ERR_APP_CARRIER.
     nodes[599u64].catalog_scalar_type_id = 32u32;
-    require_true(|so|::validate_observation_terms_into(
+    require_true(|so|::validate_observation_terms(
         @nodes[..],
         @children[..],
         @roots[..],
@@ -437,4 +482,45 @@ public machine test_validate_observation_terms_into_unbounded()
             }
         }
     }
+}
+
+public machine test_observation_scratch_only_touches_the_active_prefix()
+    satisfies ScalarObservationsTests::run
+    crashes? Trap {
+    let nodes: [|so|::ObsTermNode; 1] = [|so|::ObsTermNode { kind: |so|::TERM_VALUE,.. }];
+    let roots: [u64; 2] = [0, 0];
+    let empty: [u64; 0] = [];
+    let sparams: [|so|::StructuralParamSpec; 0] = [];
+    let vparams: [|so|::ScalarParamSpec; 0] = [];
+    let paths: [|so|::PathSegSpec; 0] = [];
+    let writes: [|so|::PublishedWriteSpec; 0] = [];
+    mutable stack: [|so|::WorkItem; 2];
+    mutable visited: [u64; 1048577];
+    visited[0] = 31;
+    visited[1] = 47;
+    require_true(|so|::validate_observation_terms(
+        @nodes[..],
+        @empty[..],
+        @roots[..],
+        @sparams[..],
+        @vparams[..],
+        @paths[..],
+        @writes[..],
+        @empty[..],
+        @mutable stack[..],
+        @mutable visited[..]
+    ) == |so|::ERR_OK);
+    require_true(visited[0] == 1 && visited[1] == 47);
+    require_true(|so|::validate_observation_terms(
+        @nodes[..],
+        @empty[..],
+        @roots[..],
+        @sparams[..],
+        @vparams[..],
+        @paths[..],
+        @writes[..],
+        @empty[..],
+        @mutable stack[..1],
+        @mutable visited[..]
+    ) == |so|::ERR_WORKSTACK_OVERFLOW);
 }

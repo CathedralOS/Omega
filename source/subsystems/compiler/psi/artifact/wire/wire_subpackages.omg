@@ -1,4 +1,4 @@
-// Parent-package facade wiring all 35 remaining nested subpackages of
+// Parent-package checks for nested subpackages of
 // `psi_artifact_wire` across `codecs/`, `contract_forms/`,
 // `foundation_validation/`, `semantic_module/`, and `verification/`.
 
@@ -23,7 +23,6 @@ use {psi_wire_machine_foundations}/machine_foundations.omg as w_mcf;
 use {psi_wire_operation_validation}/operation_validation.omg as w_opv;
 use {psi_wire_scalar_applications}/scalar_applications.omg as w_sapp;
 use {psi_wire_scalar_fields}/scalar_fields.omg as w_sfld;
-use {psi_wire_scalar_observations}/scalar_observations.omg as w_sobs;
 use {psi_wire_element_views}/element_views.omg as w_eview;
 use {psi_wire_storage_foundations}/storage_foundations.omg as w_stf;
 use {psi_wire_structural_fields}/structural_fields.omg as w_strf;
@@ -229,19 +228,6 @@ public machine wire_find_field_qual_row(
         }
     ];
     |w_sfld|::find_field_qual_row(@rows[..], target_field_id)
-}
-
-public machine wire_validate_empty_scalar_observations(
-) -> u32 {
-    let nodes: [|w_sobs|::ObsTermNode; 0] = [];
-    let children: [u64; 0] = [];
-    let roots: [u64; 0] = [];
-    let sparams: [|w_sobs|::StructuralParamSpec; 0] = [];
-    let scparams: [|w_sobs|::ScalarParamSpec; 0] = [];
-    let fpaths: [|w_sobs|::PathSegSpec; 0] = [];
-    let writes: [|w_sobs|::PublishedWriteSpec; 0] = [];
-    let wpool: [u64; 0] = [];
-    |w_sobs|::validate_observation_terms(@nodes[..], @children[..], @roots[..], @sparams[..], @scparams[..], @fpaths[..], @writes[..], @wpool[..])
 }
 
 public machine wire_element_view_result_slot_ok(

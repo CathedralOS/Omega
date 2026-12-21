@@ -43,64 +43,64 @@ machine assert_true(
     }
 }
 
-public machine test_all_35_artifact_wire_nested_subpackages()
+public machine test_artifact_wire_nested_subpackages()
     satisfies WireSubpackagesTests::run
     crashes? Trap {
-    // 1. boundary_application_wire
+    // boundary_application_wire
     assert_true(|sub|::wire_validate_candidate_selection(1u32, true, 4u32) == 0u32);
     assert_true(|sub|::wire_validate_candidate_selection(0u32, false, 0u32) != 0u32);
 
-    // 2. assembly_exit
+    // assembly_exit
     assert_true(|sub|::wire_validate_exit_tag(|w_aex|::TAG_ADJACENT) == 0u32);
     assert_true(|sub|::wire_validate_exit_tag(255u8) != 0u32);
 
-    // 3. suspension_wire
+    // suspension_wire
     assert_true(|sub|::wire_validate_call_target_tag(|w_susp|::TARGET_MACHINE) == 0u32);
     assert_true(|sub|::wire_validate_call_target_tag(255u8) != 0u32);
 
-    // 4. proof_params_and_borrows
+    // proof_params_and_borrows
     assert_true(|sub|::wire_is_valid_cc_param_kind(1u8));
     assert_true(!|sub|::wire_is_valid_cc_param_kind(255u8));
 
-    // 5. proof_scope_wire
+    // proof_scope_wire
     assert_true(|sub|::wire_validate_declaration_tag(|w_psw|::TAG_DECL_NOMINAL) == 0u32);
     assert_true(|sub|::wire_validate_declaration_tag(0u8) != 0u32);
 
-    // 6. scalar_condition_wire
+    // scalar_condition_wire
     assert_true(|sub|::wire_validate_condition_role_tag(|w_scw|::ROLE_PREREQUISITE) == 0u32);
     assert_true(|sub|::wire_validate_condition_role_tag(255u8) != 0u32);
 
-    // 7. scalar_predicate_wire
+    // scalar_predicate_wire
     assert_true(|sub|::wire_validate_predicate_op_tag(|w_spw|::OP_AND) == 0u32);
     assert_true(|sub|::wire_validate_predicate_op_tag(255u8) != 0u32);
 
-    // 8. atomic_operations
+    // atomic_operations
     assert_true(|sub|::wire_is_valid_rmw_op(|w_atm|::TAG_RMW_FETCH_ADD));
     assert_true(!|sub|::wire_is_valid_rmw_op(255u8));
 
-    // 9. structural_signature_wire
+    // structural_signature_wire
     assert_true(|sub|::wire_is_valid_activation_op(|w_ssw|::TAG_ACT_PARK));
     assert_true(!|sub|::wire_is_valid_activation_op(255u8));
 
-    // 10. module_wire
+    // module_wire
     let asms: [u32; 1] = [1u32];
     assert_true(|sub|::wire_validate_indexed_theorem_root(1u32, @asms[..]) == 0u32);
     assert_true(|sub|::wire_validate_indexed_theorem_root(0u32, @asms[..]) != 0u32);
 
-    // 11. contract_forms
+    // contract_forms
     assert_true(|sub|::wire_formal_same_location_view(|w_cf|::ACCESS_SHARED_BORROW, 0u64));
     assert_true(!|sub|::wire_formal_same_location_view(|w_cf|::ACCESS_SHARED_BORROW, 1u64));
 
-    // 12. scalar_boundary_contracts
+    // scalar_boundary_contracts
     assert_true(|sub|::wire_validate_empty_scalar_boundary_provider() == 0u32);
 
-    // 13. call_foundations
+    // call_foundations
     let distinct: [u64; 3] = [1u64, 2u64, 3u64];
     let dup: [u64; 3] = [1u64, 2u64, 1u64];
     assert_true(|sub|::wire_all_distinct_u64(@distinct[..]));
     assert_true(!|sub|::wire_all_distinct_u64(@dup[..]));
 
-    // 14. callable_contracts
+    // callable_contracts
     let b_ids: [u64; 1] = [10u64];
     let b_app: [bool; 1] = [false];
     let d_ids_ok: [u64; 1] = [20u64];
@@ -108,82 +108,79 @@ public machine test_all_35_artifact_wire_nested_subpackages()
     assert_true(|sub|::wire_validate_body_decl_disjoint(@b_ids[..], @b_app[..], @d_ids_ok[..]) == 0u32);
     assert_true(|sub|::wire_validate_body_decl_disjoint(@b_ids[..], @b_app[..], @d_ids_bad[..]) != 0u32);
 
-    // 15. calling_signatures
+    // calling_signatures
     assert_true(|sub|::wire_validate_policy_instance(true, true, true) == 0u32);
     assert_true(|sub|::wire_validate_policy_instance(true, false, true) != 0u32);
 
-    // 16. native_layouts
+    // native_layouts
     let ord: [u64; 2] = [1u64, 2u64];
     let rev: [u64; 2] = [2u64, 1u64];
     assert_true(|sub|::wire_validate_ordered_record_inventory(@ord[..], @ord[..]) == 0u32);
     assert_true(|sub|::wire_validate_ordered_record_inventory(@ord[..], @rev[..]) != 0u32);
 
-    // 17. unoptimized_behavior
+    // unoptimized_behavior
     assert_true(|sub|::wire_same_unoptimized_contribution(1u8, 42u64, 1u8, 42u64));
     assert_true(!|sub|::wire_same_unoptimized_contribution(1u8, 42u64, 1u8, 43u64));
 
-    // 18. machine_foundations
+    // machine_foundations
     assert_true(|sub|::wire_validate_privilege_exit(true, true) == 0u32);
     assert_true(|sub|::wire_validate_privilege_exit(false, false) != 0u32);
 
-    // 19. operation_validation
+    // operation_validation
     assert_true(|sub|::wire_validate_atomic_access(false, true) != 0u32);
     assert_true(|sub|::wire_validate_atomic_access(true, false) != 0u32);
 
-    // 20. scalar_applications
+    // scalar_applications
     assert_true(|sub|::wire_validate_empty_scalar_apps() == 0u32);
 
-    // 21. scalar_fields
+    // scalar_fields
     assert_true(|sub|::wire_find_field_qual_row(20u64) == 1u64);
     assert_true(|sub|::wire_find_field_qual_row(99u64) == 2u64);
 
-    // 22. scalar_observations
-    assert_true(|sub|::wire_validate_empty_scalar_observations() == 0u32);
-
-    // 23. element_views
+    // element_views
     assert_true(|sub|::wire_element_view_result_slot_ok(true, 1u32, 1u32));
     assert_true(!|sub|::wire_element_view_result_slot_ok(false, 1u32, 1u32));
 
-    // 24. storage_foundations
+    // storage_foundations
     assert_true(|sub|::wire_storage_access_matches_direction(true, |w_stf|::ACCESS_MUTABLE_BORROW));
     assert_true(!|sub|::wire_storage_access_matches_direction(true, |w_stf|::ACCESS_SHARED_BORROW));
 
-    // 25. structural_fields
+    // structural_fields
     assert_true(|sub|::wire_validate_structural_case_membership(true, true, true) == 0u32);
     assert_true(|sub|::wire_validate_structural_case_membership(false, true, true) != 0u32);
 
-    // 26. structural_transfers
+    // structural_transfers
     assert_true(|sub|::wire_validate_structural_leaf_copy(true, true) == 0u32);
     assert_true(|sub|::wire_validate_structural_leaf_copy(false, true) != 0u32);
 
-    // 27. byte_sequences
+    // byte_sequences
     assert_true(|sub|::wire_validate_structural_byte_view_store(true, true, true, true) == 0u32);
     assert_true(|sub|::wire_validate_structural_byte_view_store(false, true, true, true) != 0u32);
 
-    // 28. case_path_foundations
+    // case_path_foundations
     assert_true(!|sub|::wire_has_case_step(0u32));
 
-    // 29. opaque_representations
+    // opaque_representations
     assert_true(|sub|::wire_validate_empty_opaque_relations() == 0u32);
 
-    // 30. value_foundations
+    // value_foundations
     assert_true(|sub|::wire_validate_empty_constructor_claims() == 0u32);
 
-    // 31. canonical_order
+    // canonical_order
     assert_true(|sub|::wire_strictly_increasing_u64(@ord[..]));
     assert_true(!|sub|::wire_strictly_increasing_u64(@rev[..]));
 
-    // 32. provider_candidate_wire
+    // provider_candidate_wire
     assert_true(|sub|::wire_empty_candidate_boundary_id() == 0u32);
 
-    // 33. obligation_evidence
+    // obligation_evidence
     assert_true(|sub|::wire_obligation_seal_intact(77u64, 77u64));
     assert_true(!|sub|::wire_obligation_seal_intact(77u64, 78u64));
 
-    // 34. theorem_citations (fail-closed when derivation_count != 3)
+    // theorem_citations (fail-closed when derivation_count != 3)
     assert_true(|sub|::wire_validate_empty_theorem_roles() != 0u8);
 
-    // 35. identity_formations
+    // identity_formations
     assert_true(|sub|::wire_validate_empty_identity_catalog() == 0u64);
 }
 
