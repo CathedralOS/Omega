@@ -44,3 +44,6 @@ access-admission = { path = "../../../../psi/access/validated-placements" }
 access-vocabulary = { path = "../../../../psi/access/policies" }
 layout-plans = { path = "../../../../psi/layouts/geometry" }
 worker-budget = { path = "../../../../foundation/worker-budget" }
+
+[dev-dependencies]
+bundled-declarations = { path = "../../../representations/source-files/bundled-declarations" }

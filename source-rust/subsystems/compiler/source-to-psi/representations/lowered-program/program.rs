@@ -210,6 +210,7 @@ pub struct Unreachable {
 /// `provider` and `requirement` identify declarations in the checked source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SuppliedRequirement {
+    pub numeric: Option<language_core::float_operations::CheckedFloatMachine>,
     pub provider: SymbolHandle,
     pub requirement: SymbolHandle,
     pub machine: MachineId,
@@ -440,6 +441,23 @@ pub enum PublicationPurpose {
     PackageReview,
 }
 
+/// Source attribution belongs to the resolved Calling parent, never to
+/// the display spelling of the inheriting service.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallingOrigin {
+    pub calling_trait: symbols::SymbolHandle,
+    pub span: source_text::SourceSpan,
+    pub path: String,
+    pub line: u32,
+    pub column: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct LoweredCallingPolicyRequest {
+    pub request: terminal_psi::CallingPolicyRequest,
+    pub origin: Option<CallingOrigin>,
+}
+
 /// Result of elaborating a compilation's entries, Build selections, subject
 /// declarations, and transitive callees.
 #[derive(Debug, Clone)]
@@ -588,6 +606,7 @@ pub struct Elaboration {
     /// boundary calls so Stage 07 populates `TerminalBuildBindings` without
     /// retaining frontend AST tables.
     pub build_selection_calls: Vec<LoweredBuildSelectionCall>,
+    pub calling_policy_requests: Vec<LoweredCallingPolicyRequest>,
     /// Selected static callback bound violations detected during specialization lowering.
     pub callback_bound_violations: Vec<(MachineId, Option<source_text::SourceSpan>, String)>,
     /// Diagnostic-only file-qualified display names for lowered boundary callables
@@ -624,6 +643,8 @@ pub enum LoweredBuildSelection {
         operation: language_core::build_operations::BuildOperation,
         source_span: source_text::SourceSpan,
         operands: std::sync::Arc<[LoweredBuildOperand]>,
+        readiness_service: Option<semantic_vocabulary::ServiceId>,
+        native_author: Option<Box<LoweredNativeAuthor>>,
         selecting_machine: source_text::SourceSpan,
         locator: Option<LoweredNativeLocator>,
     },
@@ -641,6 +662,17 @@ pub enum LoweredBuildSelection {
 pub enum LoweredExclusionVocabulary {
     CrashCause,
     PhysicalAuthorityClass,
+}
+
+/// Authenticated Build author, sealed before source custody ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoweredNativeAuthor {
+    pub author_package: Option<semantic_vocabulary::PackageKeyIdentity>,
+    pub root_scope: bool,
+    pub declaration_path: String,
+    pub callable_identity: String,
+    pub source_occurrence_digest: [u8; 32],
+    pub resolution_stratum: source_admission::SourceResolutionStratum,
 }
 
 /// A named Build operand retains each authored component and the application

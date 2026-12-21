@@ -121,6 +121,43 @@ pub trait NativeBindingRequirementLookup {
     ) -> bool;
 }
 
+/// A binding validated for one exact (possibly instantiated) requirement.
+#[derive(Debug, Clone)]
+pub struct ResolvedNativeSupply {
+    supply: NativeBuildSupply,
+    requirement: SymbolHandle,
+}
+
+impl ResolvedNativeSupply {
+    pub fn supply(&self) -> &NativeBuildSupply {
+        &self.supply
+    }
+    pub fn requirement(&self) -> SymbolHandle {
+        self.requirement
+    }
+}
+
+impl NativeBuildSupply {
+    pub fn resolve_for(
+        &self,
+        lookup: &impl NativeBindingRequirementLookup,
+        requirement: SymbolHandle,
+    ) -> Result<Option<ResolvedNativeSupply>, String> {
+        let Some(identity) = self
+            .selection
+            .requirement_identity_for_with(lookup, requirement)?
+        else {
+            return Ok(None);
+        };
+        let mut supply = self.clone();
+        supply.selection.requirement_identity = identity;
+        Ok(Some(ResolvedNativeSupply {
+            supply,
+            requirement,
+        }))
+    }
+}
+
 impl NativeBuildSupply {
     fn materialization_with_identity(
         &self,

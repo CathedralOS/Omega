@@ -4129,7 +4129,10 @@ fn resolve_call_expression(
         // resolved against the Product stage after Build runs, not Build-stage values.
         if designated_build_operation.is_some_and(|operation| {
             operation == BuildOperation::TestGroupRegistration
-                || operation.product_operand_role(position).is_some()
+                // Readiness names a service in this Build invocation. Only
+                // its supplied backing belongs to the separate library.
+                || (operation.product_operand_role(position).is_some()
+                    && !(operation == BuildOperation::ProviderReadiness && position == 0))
         }) {
             continue;
         }

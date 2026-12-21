@@ -1566,3 +1566,75 @@ fn boolean_application_uses_its_own_specialized_width() {
     assert!(context.lower_type(machine, result, &[eight, wide]).is_err());
     assert!(context.lower_type(machine, result, &[]).is_err());
 }
+
+#[test]
+fn checked_float_body_requires_exact_core_revision_and_executable_source() {
+    use language_core::bundled_files::BundledFile;
+    use language_core::float_operations::CheckedFloatMachine;
+    use source_admission::{SourceFile, SourceOrigin, SourceResolutionStratum};
+    use source_provenance::DependencyScope;
+    use source_symbol_table::source_inputs::SourceMap;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    let expected = CheckedFloatMachine {
+        file: BundledFile::CoreFloatOperations,
+        machine: "core::float::float_operations::add_f32",
+    };
+    let core_text = std::str::from_utf8(bundled_declarations::bytes(expected.file))
+        .expect("bundled core float_operations source must be UTF-8");
+    let core_path = expected.file.core_relative_path();
+
+    let core_id = source_text::SourceId(0);
+    let spoof_id = source_text::SourceId(1);
+    let sources = SourceMap::from_files(vec![
+        SourceFile {
+            source_id: core_id,
+            path: PathBuf::from("core").join(core_path),
+            package_root: PathBuf::from("core"),
+            package_identity: None,
+            dependency_scope: DependencyScope::Product,
+            origin: SourceOrigin::Toolchain,
+            resolution_stratum: SourceResolutionStratum::Base,
+            source: Arc::from(core_text),
+        },
+        SourceFile {
+            source_id: spoof_id,
+            path: PathBuf::from("core").join(core_path),
+            package_root: PathBuf::from("core"),
+            package_identity: None,
+            dependency_scope: DependencyScope::Product,
+            origin: SourceOrigin::User,
+            resolution_stratum: SourceResolutionStratum::Base,
+            source: Arc::from("machine add_f32() -> u64 { 0 }"),
+        },
+    ]);
+
+    assert!(checked_numeric_body(
+        &sources,
+        expected,
+        core_id,
+        expected.machine,
+        false
+    ));
+    assert!(!checked_numeric_body(
+        &sources,
+        expected,
+        spoof_id,
+        expected.machine,
+        false
+    ));
+    assert!(!checked_numeric_body(
+        &sources,
+        expected,
+        core_id,
+        expected.machine,
+        true
+    ));
+    assert!(!checked_numeric_body(
+        &sources,
+        expected,
+        core_id,
+        "different",
+        false
+    ));
+}

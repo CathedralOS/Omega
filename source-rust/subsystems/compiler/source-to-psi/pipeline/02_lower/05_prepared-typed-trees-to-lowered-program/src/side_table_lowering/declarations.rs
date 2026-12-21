@@ -82,6 +82,26 @@ use self::reachability::*;
 pub(super) use self::signatures::lower_machine_signature;
 use self::signatures::*;
 
+fn checked_numeric_body(
+    sources: &source_symbol_table::source_inputs::SourceMap,
+    expected: language_core::float_operations::CheckedFloatMachine,
+    source: source_text::SourceId,
+    name: &str,
+    bodyless: bool,
+) -> bool {
+    !bodyless
+        && name == expected.machine
+        && sources
+            .get(source)
+            .is_some_and(|file| file.origin.is_toolchain())
+        && sources.bundled_core_file(source) == Some(expected.file)
+        && expected.file.core_revision_digest().is_some_and(|digest| {
+            sources
+                .toolchain_source_identity_digest(source)
+                .is_ok_and(|actual| actual == *digest)
+        })
+}
+
 /// Indexes all top-level, nested, and conformance items by their Stage 02 `SymbolId`,
 /// lowers the primary record graph and cleanup owners, and builds
 /// the multi-state machine specialization plan and `IdTable<MachineId, Signature>`.
@@ -424,11 +444,15 @@ pub(crate) fn lower_declarations_and_signatures(
                 let Some(machine) = context.machine_decl(source) else {
                     continue;
                 };
-                if machine.name.as_str(context.syntax) == expected.machine
-                    && context.sources.and_then(|files| {
-                        files.bundled_core_file(machine.name.source_span().source_id)
-                    }) == Some(expected.file)
-                {
+                if context.sources.is_some_and(|files| {
+                    checked_numeric_body(
+                        files,
+                        expected,
+                        machine.name.source_span().source_id,
+                        machine.name.as_str(context.syntax),
+                        machine.bodyless,
+                    )
+                }) {
                     let row = super::CheckedNumericImplementation {
                         requirement,
                         implementation,
@@ -783,6 +807,8 @@ pub(crate) fn lower_declarations_and_signatures(
                 context
                     .lowered_requirements
                     .push(super::LoweredRequirement {
+                        constants: Vec::new(),
+                        callbacks: Vec::new(),
                         service,
                         requirement: super::BoundaryRequirement {
                             owner,
@@ -864,6 +890,8 @@ pub(crate) fn lower_declarations_and_signatures(
                     context
                         .lowered_requirements
                         .push(super::LoweredRequirement {
+                            constants: Vec::new(),
+                            callbacks: Vec::new(),
                             service,
                             requirement: super::BoundaryRequirement {
                                 owner,
@@ -1506,6 +1534,8 @@ pub(crate) fn lower_declarations_and_signatures(
         context
             .lowered_requirements
             .push(super::LoweredRequirement {
+                constants: Vec::new(),
+                callbacks: Vec::new(),
                 service,
                 requirement: spec.requirement,
                 boundary: id,

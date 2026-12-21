@@ -681,7 +681,6 @@ impl SideTableBuildInterval {
             checked.program(),
             publication,
         )?
-        .with_build_sources(&files, entry_span)?
         .publish(timings)?;
         let closure = Arc::clone(checked.program());
         let dependency_calls = crate::compile_product::build_side_table_dependency_calls(
@@ -689,11 +688,11 @@ impl SideTableBuildInterval {
             &collected_calls,
             &imports,
         );
-        let accepted = Arc::new(
+        let accepted = Arc::new(crate::publication::AcceptedTerminalSummary::new(
             production::AcceptedTerminalSummary::from_checked_program(closure, publication)
-                .with_source_map(files)
                 .with_dependency_calls(dependency_calls),
-        );
+            files,
+        ));
 
         Ok(SideTableBuildJudgment {
             invocation: SideTableBuildInvocation {
@@ -1148,7 +1147,7 @@ fn resolve_build_provider_readiness_backings(
 /// Zero-`TypedTrees` checked Build invocation produced from a [`SideTableBuildInterval`]
 /// through Stages `04 -> 05 -> 06 -> 07`.
 pub struct SideTableBuildInvocation {
-    pub accepted: Arc<production::AcceptedTerminalSummary>,
+    pub accepted: Arc<crate::publication::AcceptedTerminalSummary>,
     pub produced: ProducedTerminalProgram,
     pub entry_name: String,
     pub entry_span: source_text::SourceSpan,

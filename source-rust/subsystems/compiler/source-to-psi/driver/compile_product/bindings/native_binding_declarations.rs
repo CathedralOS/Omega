@@ -145,7 +145,9 @@ impl<'syntax> BoundaryServices<'syntax> {
                 let atom = format!("index-expression(integer({value}))");
                 resolved
                     .applied_operands
-                    .push(AppliedRequirementOperand::Const(atom.clone()));
+                    .push(AppliedRequirementOperand::Const(bignum::BigInt::from_i128(
+                        value,
+                    )));
                 identities.push(atom);
                 continue;
             }
@@ -167,7 +169,7 @@ impl<'syntax> BoundaryServices<'syntax> {
                 let atom = format!("index-expression(integer({value}))");
                 resolved
                     .applied_operands
-                    .push(AppliedRequirementOperand::Const(atom.clone()));
+                    .push(AppliedRequirementOperand::Const(value));
                 identities.push(atom);
                 continue;
             }
@@ -242,8 +244,8 @@ impl<'syntax> BoundaryServices<'syntax> {
                 let value = integer.decimal_value_i128().ok_or(invalid)?;
                 resolved
                     .applied_operands
-                    .push(AppliedRequirementOperand::Const(format!(
-                        "index-expression(integer({value}))"
+                    .push(AppliedRequirementOperand::Const(bignum::BigInt::from_i128(
+                        value,
                     )));
                 continue;
             }
@@ -264,9 +266,7 @@ impl<'syntax> BoundaryServices<'syntax> {
                 };
                 resolved
                     .applied_operands
-                    .push(AppliedRequirementOperand::Const(format!(
-                        "index-expression(integer({value}))"
-                    )));
+                    .push(AppliedRequirementOperand::Const(value));
                 continue;
             }
             let names = graph.names.span(operand.path).ok_or(invalid)?;
@@ -471,7 +471,7 @@ impl<'syntax> BoundaryServices<'syntax> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppliedRequirementOperand {
-    Const(String),
+    Const(bignum::BigInt),
     Callback(SourceSpan),
 }
 
@@ -949,6 +949,8 @@ mod side_table_commitment_tests {
         .unwrap();
         assert_eq!(bindings[0].resolved.requirement, selected.requirement);
         let lowered = [super::super::super::LoweredRequirement {
+            constants: Vec::new(),
+            callbacks: Vec::new(),
             service: semantic_vocabulary::ServiceId::new(1).unwrap(),
             requirement: collision.requirement,
             boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),

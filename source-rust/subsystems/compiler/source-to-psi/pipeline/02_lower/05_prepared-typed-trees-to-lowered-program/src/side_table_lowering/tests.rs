@@ -365,9 +365,11 @@ fn service_signatures_reject_missing_types_and_preserve_omitted_results() {
     let mut elaboration = lowered_addition();
     elaboration.module.entry = Some(terminal_psi::TargetMachineCallable::Machine(machine));
     let mut entry = super::SideTableEntryContractInput {
+        calling_origin: None,
         target_name: "linux_x86_64",
         entry_machine: None,
         boundary_schema: "Startup",
+        entry_schema: semantic_vocabulary::ProgramEntrySchema::HostedApplication,
         semantic_arrival_requirement: "Startup::arrive",
         physical_arrival_requirement: Some("Startup::enter"),
         physical_parameters: &[""],
@@ -408,6 +410,7 @@ fn service_signatures_reject_missing_types_and_preserve_omitted_results() {
         super::attach_side_table_provider_selections(
             &mut elaboration,
             &[super::SideTableProviderSelectionInput {
+                calling_origin: None,
                 composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
                 target_name: "linux_x86_64",
                 schema_name: "Port",
@@ -533,6 +536,7 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
         &mut elaboration,
         &[
             super::SideTableProviderSelectionInput {
+                calling_origin: None,
                 composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
                 target_name: "windows_x86_64",
                 schema_name: "LocalEntry",
@@ -550,6 +554,7 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
                 methods: &methods,
             },
             super::SideTableProviderSelectionInput {
+                calling_origin: None,
                 composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
                 target_name: "",
                 schema_name: "LocalEntry",
@@ -571,10 +576,7 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
     .expect("attaching selected policy and unselected conformance must succeed");
 
     // Positive: custom calling policy emits canonical ABI signature and policy request.
-    assert_eq!(
-        elaboration.module.interfaces.calling_policy_requests.len(),
-        1
-    );
+    assert_eq!(elaboration.calling_policy_requests.len(), 1);
     assert_eq!(
         elaboration.module.interfaces.calling_abi_signatures.len(),
         1
@@ -608,7 +610,8 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
         Some("LocalEntry"),
         "selected provider schema application must match the child trait and calling policy request"
     );
-    let policy_instances = elaboration.module.interfaces.calling_policy_requests[0]
+    let policy_instances = elaboration.calling_policy_requests[0]
+        .request
         .instances
         .as_ref()
         .expect("calling policy instances");
@@ -666,9 +669,11 @@ fn entry_signatures_keep_complete_structural_backing() {
     super::attach_side_table_program_entry_contracts(
         &mut elaboration,
         &[super::SideTableEntryContractInput {
+            calling_origin: None,
             target_name: "linux_x86_64",
             entry_machine: None,
             boundary_schema: "Startup",
+            entry_schema: semantic_vocabulary::ProgramEntrySchema::HostedApplication,
             semantic_arrival_requirement: "Startup::arrive",
             physical_arrival_requirement: Some("Startup::enter"),
             physical_parameters: &["u64", "address", "i32"],
@@ -751,9 +756,11 @@ fn entry_signatures_deduplicate_shared_semantic_arrival_across_targets() {
         &mut elaboration,
         &[
             super::SideTableEntryContractInput {
+                calling_origin: None,
                 target_name: "linux_x86_64",
                 entry_machine: None,
                 boundary_schema: "LinuxX86_64ProgramEntry",
+                entry_schema: semantic_vocabulary::ProgramEntrySchema::ProgramStorageApplication,
                 semantic_arrival_requirement: "ProgramStorageEntry::enter",
                 physical_arrival_requirement: Some("LinuxX86_64Arrival::arrive"),
                 physical_parameters: &["u64", "address"],
@@ -763,9 +770,11 @@ fn entry_signatures_deduplicate_shared_semantic_arrival_across_targets() {
                 custody: DeclarationCustody::Toolchain,
             },
             super::SideTableEntryContractInput {
+                calling_origin: None,
                 target_name: "windows_x86_64",
                 entry_machine: None,
                 boundary_schema: "WindowsX86_64ProgramEntry",
+                entry_schema: semantic_vocabulary::ProgramEntrySchema::ProgramStorageApplication,
                 semantic_arrival_requirement: "ProgramStorageEntry::enter",
                 physical_arrival_requirement: Some("WindowsX86_64Arrival::arrive"),
                 physical_parameters: &[],
@@ -781,17 +790,15 @@ fn entry_signatures_deduplicate_shared_semantic_arrival_across_targets() {
 
     let signatures = &elaboration.module.interfaces.calling_abi_signatures;
     assert_eq!(signatures.len(), 3);
-    assert_eq!(
-        elaboration.module.interfaces.calling_policy_requests.len(),
-        2
-    );
+    assert_eq!(elaboration.calling_policy_requests.len(), 2);
     let semantic_id = semantic_vocabulary::CallingAbiIdentity {
         requirement_identity: "ProgramStorageEntry::enter".into(),
         declaring_application: "ProgramStorageEntry".into(),
         operands: Vec::new(),
     }
     .id();
-    for request in &elaboration.module.interfaces.calling_policy_requests {
+    for row in &elaboration.calling_policy_requests {
+        let request = &row.request;
         let instances = request.instances.as_ref().unwrap();
         let sig_ids = instances[0].signatures.as_ref().unwrap();
         assert_eq!(sig_ids.len(), 2);
@@ -7716,6 +7723,7 @@ fn boundary_trait_invokes_populates_synchronous_entries_envelope_and_provider_su
         super::attach_side_table_provider_selections(
             &mut elaboration,
             &[super::SideTableProviderSelectionInput {
+                calling_origin: None,
                 composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
                 target_name: "windows_x86_64",
                 schema_name: "SelectedObserveTarget",
@@ -9565,6 +9573,7 @@ fn provider_service_synchronous_invocations_sort_by_service_name_not_id() {
     super::attach_side_table_provider_selections(
         &mut elaboration,
         &[super::SideTableProviderSelectionInput {
+            calling_origin: None,
             composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
             target_name: "macos_x86_64",
             schema_name: "WindowSurface",
@@ -9700,6 +9709,7 @@ fn attach_provider_selections_publishes_default_calling_abi_for_package_owned_pr
         result_type: None,
     }];
     let selections = [super::SideTableProviderSelectionInput {
+        calling_origin: None,
         composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
         target_name: "linux_x86_64",
         schema_name: "Lending",
@@ -9748,6 +9758,7 @@ fn attach_provider_selections_publishes_default_calling_abi_for_package_owned_pr
     super::attach_side_table_provider_selections(
         &mut local_elab,
         &[super::SideTableProviderSelectionInput {
+            calling_origin: None,
             composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
             target_name: "linux_x86_64",
             schema_name: "Lending",

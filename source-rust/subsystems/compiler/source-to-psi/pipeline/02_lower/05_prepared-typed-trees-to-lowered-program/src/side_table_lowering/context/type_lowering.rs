@@ -733,11 +733,7 @@ impl<'a> SideTableContext<'a> {
                     | syntax_trees::item::TypeParameterKind::SomeType
             )
         });
-        let decl_prefix = base
-            .identity
-            .strip_prefix("generic(name(")
-            .and_then(|rest| rest.split_once(')'))
-            .map(|(decl, _)| format!("generic(name({decl})"));
+        let declaration = self.record_metadata_for(base_id).and_then(|row| row.owner);
         let same_shape_types = |left: &StorageShape, right: &StorageShape| match (left, right) {
             (StorageShape::Record(a), StorageShape::Record(b)) => {
                 a.len() == b.len()
@@ -758,10 +754,13 @@ impl<'a> SideTableContext<'a> {
             _ => false,
         };
         if has_only_type_params
-            && let Some(prefix) = decl_prefix.as_deref()
-            && let Some((existing_id, _)) = self.records.iter().find(|(_, row)| {
+            && let Some(owner) = declaration
+            && let Some((existing_id, _)) = self.records.iter().find(|(record_id, row)| {
                 row.multiplicity == base.multiplicity
-                    && row.identity.starts_with(prefix)
+                    && self
+                        .record_metadata_for(*record_id)
+                        .and_then(|metadata| metadata.owner)
+                        == Some(owner)
                     && same_shape_types(&row.shape, &shape)
             })
         {

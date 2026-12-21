@@ -40,6 +40,115 @@ pub(super) fn validate_foreign_crash_routes(
     Ok(())
 }
 
+/// Close each function-field application against its typed signature. All
+/// methods on a receiver must commit to the same complete service surface.
+pub(super) fn seal_function_field_services(
+    program: &symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    files: &crate::source_inputs::SourceMap,
+    supplies: &mut [SideTableNativeBuildSupply],
+) -> Result<(), Vec<Diagnostic>> {
+    use syntax_trees::item::Item;
+    let invalid = |reason: &str| {
+        vec![
+            Diagnostic::error(reason.to_owned())
+                .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+        ]
+    };
+    if !supplies.iter().any(|supply| {
+        matches!(
+            supply.selection.locator,
+            semantic_vocabulary::NativeBindingLocator::FunctionField(_)
+        )
+    }) {
+        return Ok(());
+    }
+    for &handle in program.ast.root_item_handles() {
+        let Item::Trait(definition) = program.ast.root_item(handle) else {
+            continue;
+        };
+        let Some(owner) = program.resolved.item_symbol(&program.dense_index, handle) else {
+            continue;
+        };
+        let mut applications = Vec::new();
+        for supply in supplies
+            .iter()
+            .filter(|row| row.selection.resolved.requirement.owner == owner)
+        {
+            let semantic_vocabulary::NativeBindingLocator::FunctionField(selector) =
+                &supply.selection.locator
+            else {
+                continue;
+            };
+            let requirement = supply.selection.resolved.requirement;
+            let signature = program.ast.items.state_signature(requirement.signature);
+            let position = usize::try_from(selector.table.declaration_position)
+                .map_err(|_| invalid("function field parameter position overflow"))?;
+            let parameter = program
+                .ast
+                .items
+                .state_parameters(signature.parameters)
+                .get(position)
+                .ok_or_else(|| invalid("function field table parameter is absent"))?;
+            let identities = super::member_identities::parameter_identities(
+                program,
+                files,
+                definition,
+                signature,
+                program.ast.items.state_parameter(*parameter),
+            )
+            .map_err(|reason| invalid(&reason))?;
+            if identities.requirement_application != selector.table.requirement_application
+                || identities.parameter_identity != selector.table.parameter_identity
+            {
+                return Err(invalid(
+                    "function field table differs from the selected native declaration",
+                ));
+            }
+            let application = String::from_utf8(identities.requirement_application)
+                .map_err(|_| invalid("invalid native requirement application"))?;
+            applications.push((requirement, application));
+        }
+        if applications.is_empty() {
+            continue;
+        }
+        let mut selected = supplies
+            .iter_mut()
+            .filter(|row| row.selection.resolved.requirement.owner == owner);
+        let Some(first) = selected.next() else {
+            return Err(invalid("function field lost its selected service"));
+        };
+        let previous = first.selection.resolved.service.commitment();
+        let sealed = Arc::new(
+            first
+                .selection
+                .resolved
+                .service
+                .with_applications(&applications)
+                .map_err(invalid)?,
+        );
+        for supply in std::iter::once(first).chain(selected) {
+            let selection = &mut supply.selection;
+            if selection.resolved.service.commitment() != previous {
+                return Err(invalid("inconsistent native service declarations"));
+            }
+            selection.resolved.service = Arc::clone(&sealed);
+            if let native_binding_declarations::NativeBindingOrigin::Captured {
+                service_declaration,
+                requirement_identity,
+                ..
+            } = &mut selection.origin
+            {
+                if *service_declaration != previous {
+                    return Err(invalid("captured native service commitment changed"));
+                }
+                *service_declaration = sealed.commitment();
+                *requirement_identity = selection.resolved.identity().to_owned();
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn complete_native_supplies(
     supplies: &[SideTableNativeBuildSupply],
     default_body_native_bindings: &[(
@@ -48,11 +157,6 @@ pub(super) fn complete_native_supplies(
         source_text::SourceSpan,
     )],
     lowered_requirements: &[LoweredRequirement],
-    registrar_callback_spans: &[(
-        semantic_vocabulary::BoundaryMachineId,
-        u32,
-        source_text::SourceSpan,
-    )],
     summary: &checked_program_to_psi::AcceptedTerminalSummary,
     formations: &[crate::declaration_selection::NativeBindingFormation],
 ) -> Result<Vec<CompletedNativeSupply>, Vec<Diagnostic>> {
@@ -81,45 +185,18 @@ pub(super) fn complete_native_supplies(
                 .filter(|row| row.requirement == supply.selection.resolved.requirement)
             {
                 if !supply.selection.resolved.applied_operands.is_empty() {
-                    let module = summary.module();
                     let matches_operands = supply
                         .selection
                         .resolved
                         .applied_operands
                         .iter()
                         .enumerate()
-                        .all(|(index, operand)| match operand {
-                            AppliedRequirementOperand::Const(expected_atom) => module
-                                .boundary_machine(row.boundary)
-                                .and_then(|header| header.declaration.as_ref())
-                                .and_then(|declaration| declaration.method_arguments.get(index))
-                                .is_some_and(|argument| match argument {
-                                    terminal_psi::ClosedReachArgument::Const(id) => {
-                                        let bare = expected_atom
-                                            .strip_prefix("index-expression(")
-                                            .and_then(|rest| rest.strip_suffix(')'))
-                                            .unwrap_or(expected_atom.as_str());
-                                        module.identities.text(*id).is_some_and(|text| {
-                                            text == expected_atom.as_str() || text == bare
-                                        })
-                                    }
-                                    terminal_psi::ClosedReachArgument::Type(_)
-                                    | terminal_psi::ClosedReachArgument::Proposition(_)
-                                    | terminal_psi::ClosedReachArgument::Machine { .. }
-                                    | terminal_psi::ClosedReachArgument::Conformance { .. } => {
-                                        false
-                                    }
-                                }),
-                            AppliedRequirementOperand::Callback(expected_span) => {
-                                u32::try_from(index).ok().is_some_and(|ordinal| {
-                                    registrar_callback_spans.iter().any(
-                                        |&(boundary, cb_ordinal, span)| {
-                                            boundary == row.boundary
-                                                && cb_ordinal == ordinal
-                                                && span == *expected_span
-                                        },
-                                    )
-                                })
+                        .all(|(ordinal, operand)| match operand {
+                            AppliedRequirementOperand::Const(integer) => integer
+                                .to_u64()
+                                .is_some_and(|value| row.constants.contains(&(ordinal, value))),
+                            AppliedRequirementOperand::Callback(span) => {
+                                row.callbacks.contains(&(ordinal, *span))
                             }
                         });
                     if !matches_operands {

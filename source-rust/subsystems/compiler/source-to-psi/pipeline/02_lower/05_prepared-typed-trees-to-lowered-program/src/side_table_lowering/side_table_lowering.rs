@@ -34,6 +34,7 @@ mod bodies;
 mod build_ops;
 mod context;
 mod contracts;
+pub mod declaration_identities;
 mod declarations;
 mod native_services;
 mod wasm_providers;
@@ -283,9 +284,11 @@ pub struct SideTableLoweringInput<'a> {
 /// and `CallingPolicyRequest` resolve the bound entry schema and target calling
 /// policy without reopening `TypedTrees`.
 pub struct SideTableEntryContractInput<'a> {
+    pub calling_origin: Option<terminal_check_tables::program::CallingOrigin>,
     pub target_name: &'a str, // Deduplicated target profile name (e.g. `linux_x86_64`).
     pub entry_machine: Option<MachineId>, // Bound entry machine for this target, defaulting to module.entry.
     pub boundary_schema: &'a str, // Non-empty schema trait identity; empty string is rejected.
+    pub entry_schema: semantic_vocabulary::ProgramEntrySchema,
     pub semantic_arrival_requirement: &'a str, // Qualified requirement name for the semantic program entry.
     pub physical_arrival_requirement: Option<&'a str>, // Optional distinct physical entry requirement when hosted ABI differs.
     pub physical_parameters: &'a [&'a str], // Surface type names for `physical_arrival_requirement` parameters.
@@ -356,31 +359,29 @@ fn ensure_side_table_structural_scalar(
     next_id
 }
 
-/// Nominal declaration identity metadata for bundled Core data records.
-pub(crate) struct ToolchainRecordIdentity {
+/// Nominal declarations for Core records and layout-backed storage.
+pub(crate) struct RecordDeclarationIdentity {
     pub record_id: semantic_vocabulary::StructuralTypeId, // Lowered structural type ID in `TerminalModule`.
-    pub data_name: String,        // Source `data` item name from bundled Core.
+    pub declaration: String,
     pub field_names: Vec<String>, // Authored record field names in declaration order.
     pub case_names: Vec<String>,  // Authored sum-case names in declaration order.
     pub case_field_names: context::CaseFieldNames, // Per-case payload field names aligned with `case_names`.
 }
 
-fn collect_toolchain_record_identities(
+fn collect_record_declaration_identities(
     context: &context::SideTableContext<'_>,
-) -> Vec<ToolchainRecordIdentity> {
+) -> Vec<RecordDeclarationIdentity> {
     let Some(sources) = context.sources else {
         return Vec::new();
     };
     let mut rows = Vec::new();
     for (record_id, _) in context.records.iter() {
-        if context
+        let layout = context
             .layout_storage_records
             .iter()
-            .any(|row| row.record_id == record_id)
-        {
-            continue;
-        }
-        let Some(metadata) = context.record_metadata_for(record_id) else {
+            .find(|layout| layout.record_id == record_id);
+        let schema_id = layout.map_or(record_id, |layout| layout.schema_record_id);
+        let Some(metadata) = context.record_metadata_for(schema_id) else {
             continue;
         };
         let Some(owner) = metadata.owner else {
@@ -393,14 +394,46 @@ fn collect_toolchain_record_identities(
             continue;
         };
         let source_id = data.name.source_span().source_id;
-        if !sources.source_is_selected(source_id) || sources.bundled_core_file(source_id).is_none()
-        {
+        let name = data.name.as_str(context.syntax);
+        if !sources.source_is_selected(source_id) {
             continue;
         }
-        rows.push(ToolchainRecordIdentity {
+        let (declaration, field_names) = if layout.is_some() {
+            let Ok((file, path)) =
+                declaration_identities::source_path(sources, data.name.source_span(), name)
+            else {
+                continue;
+            };
+            let Ok(owner) = declaration_identities::declaration_identity(file, &path) else {
+                continue;
+            };
+            let Ok(fields) = metadata
+                .field_names
+                .iter()
+                .map(|field| {
+                    declaration_identities::declaration_identity(file, &format!("{path}::{field}"))
+                })
+                .collect::<Result<Vec<_>, _>>()
+            else {
+                continue;
+            };
+            (owner, fields)
+        } else if sources.bundled_core_file(source_id).is_some() {
+            (
+                format!("toolchain::{name}"),
+                metadata
+                    .field_names
+                    .iter()
+                    .map(|field| format!("toolchain::{name}::{field}"))
+                    .collect(),
+            )
+        } else {
+            continue;
+        };
+        rows.push(RecordDeclarationIdentity {
             record_id,
-            data_name: data.name.as_str(context.syntax).to_owned(),
-            field_names: metadata.field_names.clone(),
+            declaration,
+            field_names,
             case_names: metadata.case_names.clone(),
             case_field_names: metadata.case_field_names.clone(),
         });
@@ -793,9 +826,8 @@ pub fn attach_side_table_program_entry_contracts(
         }
         // The service surface and calling storage describe the same arrivals.
         // A shared physical/semantic requirement has only one declaration.
-        let is_linux_cli = entry
-            .semantic_arrival_requirement
-            .ends_with("CliEntry::enter");
+        let is_linux_cli =
+            entry.entry_schema == semantic_vocabulary::ProgramEntrySchema::LinuxCliApplication;
         let existing_cli_type = is_linux_cli
             .then(|| {
                 elaboration
@@ -1599,16 +1631,21 @@ pub fn attach_side_table_program_entry_contracts(
                 .interfaces
                 .calling_abi_signatures
                 .sort_unstable_by_key(|row| row.id);
-            elaboration.module.interfaces.calling_policy_requests.push(
-                terminal_psi::CallingPolicyRequest {
-                    declaration: Ok(declaration_id),
-                    display_name: entry.boundary_schema.to_owned(),
-                    instances: Ok(vec![terminal_psi::CallingPolicyInstance {
-                        declaring_application: application_id,
-                        policy_declaration: Ok(policy_decl_id),
-                        policy: Ok(terminal_psi::TargetMachineCallable::Machine(policy_machine)),
-                        signatures: Ok(signature_ids),
-                    }]),
+            elaboration.calling_policy_requests.push(
+                terminal_check_tables::program::LoweredCallingPolicyRequest {
+                    origin: entry.calling_origin.clone(),
+                    request: terminal_psi::CallingPolicyRequest {
+                        declaration: Ok(declaration_id),
+                        display_name: entry.boundary_schema.to_owned(),
+                        instances: Ok(vec![terminal_psi::CallingPolicyInstance {
+                            declaring_application: application_id,
+                            policy_declaration: Ok(policy_decl_id),
+                            policy: Ok(terminal_psi::TargetMachineCallable::Machine(
+                                policy_machine,
+                            )),
+                            signatures: Ok(signature_ids),
+                        }]),
+                    },
                 },
             );
         }
@@ -1921,6 +1958,7 @@ pub struct SideTableProviderMethodInput<'a> {
 /// verifies every conformance and emits canonical `provider_candidates`
 /// alongside `service_schemas`, `provider_selections`, and `calling_policy_requests`.
 pub struct SideTableProviderSelectionInput<'a> {
+    pub calling_origin: Option<terminal_check_tables::program::CallingOrigin>,
     pub composition_mode: semantic_vocabulary::source_selections::CompositionMode,
     pub target_name: &'a str, // Target profile name; required non-empty when `selected` is true.
     pub schema_name: &'a str, // Boundary schema identity; empty entries are skipped.
@@ -2082,9 +2120,15 @@ fn attach_prepared_providers(
             selected: sel.selected,
             trait_is_toolchain: sel.trait_is_toolchain,
             exported: sel.exported,
-            calling_policy: roots.policy_machines.iter().find_map(|&(owner, machine)| {
-                (sel.selected && owner == sel.trait_symbol_id).then_some(machine)
-            }),
+            calling_policy: sel
+                .selected
+                .then(|| roots.policy_machine_for_trait(sel.trait_symbol_id))
+                .flatten(),
+            calling_origin: roots
+                .policy_machines
+                .iter()
+                .find(|(owner, _, _)| *owner == sel.trait_symbol_id)
+                .and_then(|(_, _, origin)| origin.clone()),
             methods: methods.as_slice(),
         })
         .collect();
@@ -2514,6 +2558,14 @@ fn queue_checked_numeric(
         let callable = identities
             .text(declaration.callable)
             .ok_or("checked numeric machine has no callable identity")?;
+        elaboration
+            .supplied
+            .push(terminal_check_tables::program::SuppliedRequirement {
+                provider: symbols::SymbolHandle::from_parts(row.implementation, 1),
+                requirement: symbols::SymbolHandle::from_parts(row.requirement, 1),
+                machine: implementation,
+                numeric: Some(row.expected),
+            });
         elaboration
             .static_conformances
             .push(StaticConformanceQuestion {
@@ -3451,24 +3503,25 @@ fn attach_provider_policies(
             }
             if !signature_ids.is_empty()
                 && !elaboration
-                    .module
-                    .interfaces
                     .calling_policy_requests
                     .iter()
-                    .any(|row| row.declaration.as_ref().ok() == Some(&schema_declaration))
+                    .any(|row| row.request.declaration.as_ref().ok() == Some(&schema_declaration))
             {
                 signature_ids.sort_unstable();
                 signature_ids.dedup();
-                elaboration.module.interfaces.calling_policy_requests.push(
-                    terminal_psi::CallingPolicyRequest {
-                        declaration: Ok(schema_declaration),
-                        display_name: selection.schema_name.to_owned(),
-                        instances: Ok(vec![terminal_psi::CallingPolicyInstance {
-                            declaring_application: schema_application,
-                            policy_declaration: Ok(policy_declaration),
-                            policy: Ok(policy),
-                            signatures: Ok(signature_ids),
-                        }]),
+                elaboration.calling_policy_requests.push(
+                    terminal_check_tables::program::LoweredCallingPolicyRequest {
+                        origin: selection.calling_origin.clone(),
+                        request: terminal_psi::CallingPolicyRequest {
+                            declaration: Ok(schema_declaration),
+                            display_name: selection.schema_name.to_owned(),
+                            instances: Ok(vec![terminal_psi::CallingPolicyInstance {
+                                declaring_application: schema_application,
+                                policy_declaration: Ok(policy_declaration),
+                                policy: Ok(policy),
+                                signatures: Ok(signature_ids),
+                            }]),
+                        },
                     },
                 );
             }
@@ -3559,7 +3612,11 @@ pub struct SideTableLoweredRoots {
     )>, // Duplicate toolchain marker symbols aliased to the canonical `ServiceId`.
     service_owners: Vec<Option<symbol_resolved_trees::side_table::SymbolId>>, // 0-based table aligned with 1-based `ServiceId`s; `None` for intrinsic/unresolved services.
     machines: Vec<(u32, MachineId)>, // `(symbol_id, MachineId)` for explicitly seeded extra root symbols.
-    policy_machines: Vec<(u32, MachineId)>, // `(owner_trait_symbol, MachineId)` for planned calling-policy conformances.
+    policy_machines: Vec<(
+        u32,
+        MachineId,
+        Option<terminal_check_tables::program::CallingOrigin>,
+    )>, // `(owner_trait_symbol, MachineId)` for planned calling-policy conformances.
     machine_sources: arena::IdTable<MachineId, Option<source_text::SourceId>>, // 1:1 with `MachineId`; populated whenever sources, extra roots, or policies exist.
     boundary_sources: Vec<(
         semantic_vocabulary::BoundaryMachineId,
@@ -3770,27 +3827,6 @@ impl SideTableLoweredRoots {
             .collect()
     }
 
-    pub fn registrar_callback_body_spans(
-        &self,
-    ) -> Vec<(
-        semantic_vocabulary::BoundaryMachineId,
-        u32,
-        source_text::SourceSpan,
-    )> {
-        self.native_callbacks
-            .iter()
-            .filter_map(|callback| {
-                callback.body_span.map(|span| {
-                    (
-                        callback.registrar_boundary,
-                        callback.generic_formal_ordinal,
-                        span,
-                    )
-                })
-            })
-            .collect()
-    }
-
     /// Once proof scopes have their source identities, consumers that only
     /// need declaration-to-body bindings can release the source table.
     pub fn into_machines(self) -> Vec<(u32, MachineId)> {
@@ -3827,10 +3863,25 @@ impl SideTableLoweredRoots {
         targets.all(|other| other == selected).then_some(selected)
     }
 
+    fn application_ordinal(
+        &self,
+        requirement: BoundaryRequirement,
+        boundary: semantic_vocabulary::BoundaryMachineId,
+    ) -> Option<usize> {
+        let index = self
+            .specialized_boundary_methods
+            .iter()
+            .position(|row| row.boundary_id == boundary)?;
+        self.specialized_boundary_methods[..index]
+            .iter()
+            .any(|row| row.requirement == requirement)
+            .then_some(index + 1)
+    }
+
     pub fn policy_machine_for_trait(&self, owner_trait_symbol: u32) -> Option<MachineId> {
         self.policy_machines
             .iter()
-            .find_map(|&(owner, machine)| (owner == owner_trait_symbol).then_some(machine))
+            .find_map(|&(owner, machine, _)| (owner == owner_trait_symbol).then_some(machine))
     }
 
     pub fn boundary_source(
@@ -4534,6 +4585,10 @@ fn lower_from_side_tables_internal(
         }
     };
 
+    context.build_entry_span = program_entry.and_then(|entry| {
+        let plan = context.machine_plan(entry)?;
+        Some(context.machine_decl(plan.source)?.name.source_span())
+    });
     let mut collected_calls = Vec::new();
     let mut names = terminal_check_tables::CheckingRows::default();
     let (mut bodies, scratch_stats) = lower_machine_bodies(
@@ -4936,7 +4991,7 @@ fn lower_from_side_tables_internal(
         &context.nominal,
         &domains,
         &context.build_selections,
-        &collect_toolchain_record_identities(&context),
+        &collect_record_declaration_identities(&context),
         publication,
     )?;
 
@@ -6654,6 +6709,18 @@ fn lower_from_side_tables_internal(
                 }),
         )
         .collect();
+    // An untaken readiness call can be the service's only use.
+    required_services.extend(context.build_selections.iter().filter_map(|selection| {
+        if let terminal_check_tables::program::LoweredBuildSelection::Declaration {
+            readiness_service,
+            ..
+        } = selection
+        {
+            *readiness_service
+        } else {
+            None
+        }
+    }));
     required_services.sort_unstable();
     required_services.dedup();
     let mut service_queue = required_services;
@@ -6913,18 +6980,40 @@ fn lower_from_side_tables_internal(
                         identity,
                         parents,
                     });
-                if let (Some(name), Some(pkg)) = (service_name, package_owner) {
+                // A bundled service can have executable methods without being
+                // a Core marker. Its application is the service's own identity.
+                let core_revision = context
+                    .service_keys
+                    .get(service_id.get() as usize - 1)
+                    .and_then(|key| {
+                        let context::ServiceKey::Declaration(owner) = key else {
+                            return None;
+                        };
+                        let item = context.item_for_symbol(owner.raw())?;
+                        let syntax_trees::item::Item::Trait(definition) =
+                            context.syntax.items.item(item)
+                        else {
+                            return None;
+                        };
+                        context
+                            .sources?
+                            .bundled_core_file(definition.name.source_span().source_id)?
+                            .core_revision_digest()
+                    });
+                if let Some(name) = service_name
+                    && (package_owner.is_some() || core_revision.is_some())
+                {
                     use application_identity::type_identity::encoding::{
                         CoordinateTag, atom, byte_atom, compound,
                     };
                     use application_identity::type_identity::vocabulary::{NameForm, OwnerForm};
-                    let decl_str = compound(
-                        NameForm::Nominal,
-                        [
-                            byte_atom(OwnerForm::Package, &pkg.digest()),
-                            atom(CoordinateTag::Path, name),
-                        ],
-                    );
+                    let owner = match (package_owner, core_revision) {
+                        (Some(package), _) => byte_atom(OwnerForm::Package, &package.digest()),
+                        (None, Some(digest)) => byte_atom(OwnerForm::ToolchainSource, digest),
+                        (None, None) => unreachable!("checked service origin"),
+                    };
+                    let decl_str =
+                        compound(NameForm::Nominal, [owner, atom(CoordinateTag::Path, name)]);
                     let declaration_id = identities.intern(&decl_str);
                     let app_text = identities.text(identity).unwrap_or(name).to_owned();
                     if !elaboration
@@ -6938,12 +7027,12 @@ fn lower_from_side_tables_internal(
                         let app_surface_id = surface.identities.intern(&app_text);
                         let trait_name_id = surface.identities.intern(name);
                         surface.trait_name = trait_name_id;
-                        surface.trait_package_identity = Some(pkg);
+                        surface.trait_package_identity = package_owner;
                         surface.receiver_applications.push(
                             service_surface::ServiceReceiverApplication {
                                 application: app_surface_id,
                                 trait_name: trait_name_id,
-                                trait_package_identity: Some(pkg),
+                                trait_package_identity: package_owner,
                                 argument_identities: Vec::new(),
                                 lifetime_argument_identities: Vec::new(),
                                 requirement_identities: Vec::new(),
@@ -7131,7 +7220,11 @@ fn lower_from_side_tables_internal(
         })
         .collect();
 
-    let policy_machines: Vec<(u32, MachineId)> = calling_policy_specs
+    let policy_machines: Vec<(
+        u32,
+        MachineId,
+        Option<terminal_check_tables::program::CallingOrigin>,
+    )> = calling_policy_specs
         .iter()
         .filter_map(|spec| {
             let source = context.machine_source_for_symbol(spec.policy_member_symbol.raw())?;
@@ -7153,7 +7246,11 @@ fn lower_from_side_tables_internal(
                     .iter()
                     .find(|plan| plan.source == source && plan.state_index == 0)
             })?;
-            Some((spec.owner_trait_symbol, matched.machine_id))
+            Some((
+                spec.owner_trait_symbol,
+                matched.machine_id,
+                sources.and_then(|files| spec.origin(files)),
+            ))
         })
         .collect();
 
@@ -7455,6 +7552,32 @@ fn lower_from_side_tables_internal(
                 body_machine,
                 body_span,
             });
+        }
+    }
+
+    for row in &mut context.lowered_requirements {
+        if let Some(method) = context
+            .specialized_boundary_methods
+            .iter()
+            .find(|method| method.boundary_id == row.boundary)
+        {
+            row.constants.clone_from(&method.const_overrides);
+            for (slot, &argument) in method.type_args.iter().enumerate() {
+                if !row.constants.iter().any(|&(index, _)| index == slot)
+                    && let Some(ty) = typed_trees::side_table::TypeId::new(argument)
+                    && let Some(value) = context.typed.type_pool.const_u64_value(ty)
+                {
+                    row.constants.push((slot, value));
+                }
+            }
+        }
+        for callback in &native_callbacks {
+            if callback.registrar_boundary == row.boundary
+                && let Some(span) = callback.body_span
+            {
+                row.callbacks
+                    .push((callback.generic_formal_ordinal as usize, span));
+            }
         }
     }
 

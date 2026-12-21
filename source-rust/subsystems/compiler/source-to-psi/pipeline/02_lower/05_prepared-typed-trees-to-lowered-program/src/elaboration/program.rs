@@ -44,7 +44,7 @@ pub(crate) fn lower_side_table_program(
     nominal: &[qualifications::NominalApplication],
     issued_domains: &[crate::side_table_lowering::access::IssuedDomain],
     build_selections: &[terminal_check_tables::program::LoweredBuildSelection],
-    toolchain_records: &[crate::side_table_lowering::ToolchainRecordIdentity],
+    record_declarations: &[crate::side_table_lowering::RecordDeclarationIdentity],
     publication: terminal_codec::TerminalPublication,
 ) -> Checked<Elaboration> {
     lower_side_table_program_with_options(
@@ -64,7 +64,7 @@ pub(crate) fn lower_side_table_program(
         nominal,
         issued_domains,
         build_selections,
-        toolchain_records,
+        record_declarations,
         publication,
     )
 }
@@ -87,7 +87,7 @@ pub(crate) fn lower_side_table_program_with_options(
     nominal: &[qualifications::NominalApplication],
     issued_domains: &[crate::side_table_lowering::access::IssuedDomain],
     build_selections: &[terminal_check_tables::program::LoweredBuildSelection],
-    toolchain_records: &[crate::side_table_lowering::ToolchainRecordIdentity],
+    record_declarations: &[crate::side_table_lowering::RecordDeclarationIdentity],
     publication: terminal_codec::TerminalPublication,
 ) -> Checked<Elaboration> {
     let mut machine_signatures = signatures.clone();
@@ -129,7 +129,7 @@ pub(crate) fn lower_side_table_program_with_options(
         domains,
         issued_domains,
         build_selections,
-        toolchain_records,
+        record_declarations,
         worker_budget::current_workers() > 1,
     )
 }
@@ -182,7 +182,7 @@ pub(super) fn lower_program_with_parallel(
     domains: &[qualifications::ScalarApplication],
     issued_domains: &[crate::side_table_lowering::access::IssuedDomain],
     build_selections: &[terminal_check_tables::program::LoweredBuildSelection],
-    toolchain_records: &[crate::side_table_lowering::ToolchainRecordIdentity],
+    record_declarations: &[crate::side_table_lowering::RecordDeclarationIdentity],
     parallel: bool,
 ) -> Checked<Elaboration> {
     let diagnostic = entry.unwrap_or_else(|| MachineId::new(1).expect("1 is nonzero"));
@@ -325,22 +325,18 @@ pub(super) fn lower_program_with_parallel(
         declared.structural_domains,
     );
     qualifications.declare_applications(diagnostic, domains)?;
-    for entry in toolchain_records {
+    for entry in record_declarations {
         if let Some(declaration) = module
             .types
             .structural_types
             .iter_mut()
             .find(|ty| ty.id == entry.record_id)
         {
-            declaration.declaration_identity = qualifications
-                .identities
-                .intern(&format!("toolchain::{}", entry.data_name));
+            declaration.declaration_identity = qualifications.identities.intern(&entry.declaration);
             match &mut declaration.shape {
                 terminal_psi::StructuralTypeShape::Record { fields, .. } => {
                     for (field, field_name) in fields.iter_mut().zip(&entry.field_names) {
-                        field.declaration_identity = qualifications
-                            .identities
-                            .intern(&format!("toolchain::{}::{field_name}", entry.data_name));
+                        field.declaration_identity = qualifications.identities.intern(field_name);
                     }
                 }
                 terminal_psi::StructuralTypeShape::Sum { cases, .. } => {
@@ -349,14 +345,12 @@ pub(super) fn lower_program_with_parallel(
                     {
                         case.declaration_identity = qualifications
                             .identities
-                            .intern(&format!("toolchain::{}::{case_name}", entry.data_name));
+                            .intern(&format!("{}::{case_name}", entry.declaration));
                         if let Some(case_fields) = entry.case_field_names.get(case_index) {
                             for (field, field_name) in case.fields.iter_mut().zip(case_fields) {
-                                field.declaration_identity =
-                                    qualifications.identities.intern(&format!(
-                                        "toolchain::{}::{case_name}::{field_name}",
-                                        entry.data_name
-                                    ));
+                                field.declaration_identity = qualifications.identities.intern(
+                                    &format!("{}::{case_name}::{field_name}", entry.declaration),
+                                );
                             }
                         }
                     }
@@ -941,6 +935,7 @@ pub(super) fn lower_program_with_parallel(
         predicate_sources: Vec::new(),
         clause_applications,
         build_selection_calls,
+        calling_policy_requests: Vec::new(),
         callback_bound_violations: Vec::new(),
         boundary_display_names: Vec::new(),
     };

@@ -8,7 +8,7 @@ use source_text::{SourcePosition, SourceSpan};
 
 pub struct SourceInspection {
     artifact: PublishedPsi,
-    summary: std::sync::Arc<checked_program_to_psi::AcceptedTerminalSummary>,
+    summary: std::sync::Arc<crate::publication::AcceptedTerminalSummary>,
 }
 
 pub struct InspectionLocation<'source> {

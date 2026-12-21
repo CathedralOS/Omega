@@ -184,8 +184,11 @@ pub struct ClosedNativeSpecialization {
     pub const_overrides: Vec<(usize, u64)>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct LoweredRequirement {
+    /// Closed operands keyed by their formal position, independent of display identities.
+    pub constants: Vec<(usize, u64)>,
+    pub callbacks: Vec<(usize, source_text::SourceSpan)>,
     pub requirement: BoundaryRequirement,
     pub boundary: semantic_vocabulary::BoundaryMachineId,
     pub service: semantic_vocabulary::ServiceId,
@@ -410,15 +413,37 @@ impl BoundaryServiceFact {
         self.commitment
     }
 
-    pub fn with_surface(&self, surface: Arc<ServiceSurface>) -> Self {
+    /// Seal the exact applications selected by typed function-field locators
+    /// before emitting any boundary, proof header or calling signature.
+    pub fn with_applications(
+        &self,
+        applications: &[(BoundaryRequirement, String)],
+    ) -> Result<Self, &'static str> {
+        let mut surface = self.surface.as_ref().clone();
+        for (requirement, application) in applications {
+            let position = self
+                .signatures
+                .iter()
+                .position(|signature| *signature == requirement.signature)
+                .filter(|_| requirement.owner == self.owner)
+                .ok_or("native binding lost its requirement declaration")?;
+            let method = surface
+                .methods
+                .get_mut(position)
+                .ok_or("missing selected method")?;
+            method.requirement_identity = surface.identities.intern(application);
+        }
+        surface.receiver_applications.clear();
+        let surface = Arc::new(complete_receiver(surface)?);
         let commitment = surface.declaration_commitment();
-        Self {
-            owner: self.owner,
-            declaring_package: self.declaring_package,
-            signatures: self.signatures.clone(),
+        if commitment == [0; 32] {
+            return Err("empty native service commitment");
+        }
+        Ok(Self {
             surface,
             commitment,
-        }
+            ..self.clone()
+        })
     }
 
     pub fn method(&self, requirement: BoundaryRequirement) -> Option<&ServiceMethod> {
@@ -928,7 +953,7 @@ pub fn complete_receiver(mut surface: ServiceSurface) -> Result<ServiceSurface, 
 pub struct NativeServiceInput<'source> {
     pub service: &'source BoundaryServiceFact,
     pub selected: Vec<BoundaryRequirement>,
-    pub policy: Option<SymbolId>,
+    pub policy: Option<SideTableCallingPolicySpec>,
     pub custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
 }
 
@@ -936,10 +961,29 @@ pub struct NativeServiceInput<'source> {
 /// `Calling<GenericPolicy<...>>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SideTableCallingPolicySpec {
+    pub calling_trait: SymbolId,
+    pub calling_span: source_text::SourceSpan,
     pub owner_trait_symbol: u32,
     pub policy_conformance_symbol: u32,
     pub policy_member_symbol: SymbolId,
     pub policy_argument: TypeReferenceHandle,
+}
+
+impl SideTableCallingPolicySpec {
+    pub fn origin(
+        &self,
+        sources: &source_symbol_table::source_inputs::SourceMap,
+    ) -> Option<terminal_check_tables::program::CallingOrigin> {
+        let file = sources.file_at(self.calling_span)?;
+        let location = diagnostics::resolve_line_column(&file.source, self.calling_span.span.start);
+        Some(terminal_check_tables::program::CallingOrigin {
+            calling_trait: symbols::SymbolHandle::from_parts(self.calling_trait.raw(), 1),
+            span: self.calling_span,
+            path: file.logical_filename().ok()?,
+            line: location.line,
+            column: location.column,
+        })
+    }
 }
 
 /// Resolve a `Calling<Policy>` parent on a boundary trait, supporting both
@@ -965,15 +1009,19 @@ pub fn calling_policy_spec_for_trait(
         .type_references
         .type_reference_handles(definition.parents)
     {
-        let TypeReferenceNode::Generic { arguments, .. } =
-            syntax.type_references.type_reference(parent)
+        let TypeReferenceNode::Generic {
+            arguments,
+            base_name,
+            ..
+        } = syntax.type_references.type_reference(parent)
         else {
             continue;
         };
-        let declaration = resolved
+        let calling_trait = resolved
             .type_symbol(dense_index, parent)
-            .and_then(trait_declaration)
             .ok_or("native service lost its resolved parent")?;
+        let declaration =
+            trait_declaration(calling_trait).ok_or("native service lost its resolved parent")?;
         if declaration.name.as_str(syntax) != "Calling" {
             continue;
         }
@@ -993,13 +1041,18 @@ pub fn calling_policy_spec_for_trait(
                 (resolved.item_symbol(dense_index, handle) == Some(owner)).then_some(conformance)
             })
             .ok_or("native Calling needs a concrete policy conformance")?;
-        if !resolved
-            .conformance_trait(owner)
-            .and_then(trait_declaration)
-            .is_some_and(|policy| {
-                policy.name.as_str(syntax) == "CallingPolicy"
-                    && policy.name.source_span().source_id
-                        == declaration.name.source_span().source_id
+        let [parameter] = syntax.items.type_parameters(declaration.type_parameters) else {
+            return Err("native Calling requires one policy formal");
+        };
+        let syntax_trees::item::TypeParameterKind::Const { type_reference } = parameter.kind else {
+            return Err("native Calling requires a static policy");
+        };
+        let contract = resolved
+            .type_symbol(dense_index, type_reference)
+            .ok_or("native Calling lost the policy formal contract")?;
+        if resolved.conformance_trait(owner) != Some(contract)
+            || !trait_declaration(contract).is_some_and(|policy| {
+                policy.name.source_span().source_id == declaration.name.source_span().source_id
             })
         {
             return Err("native Calling requires a CallingPolicy conformance");
@@ -1016,6 +1069,8 @@ pub fn calling_policy_spec_for_trait(
             .conformance_member_symbol(owner.raw(), 0)
             .ok_or("native Calling lost its plan declaration")?;
         selected = Some(SideTableCallingPolicySpec {
+            calling_trait,
+            calling_span: base_name.source_span(),
             owner_trait_symbol,
             policy_conformance_symbol: owner.raw(),
             policy_member_symbol: member_symbol,
@@ -1424,10 +1479,7 @@ pub fn attach_native_services(
                 None
             };
             if let Some((package, owner_atom)) = owner_atom {
-                let raw_path = identities
-                    .text(declaration.source.callable)
-                    .map(|text| text.split('#').next().unwrap_or(text).to_owned())
-                    .unwrap_or_else(|| format!("{}::{}", method.requirement_owner, method.name));
+                let raw_path = format!("{}::{}", method.requirement_owner, method.name);
                 let method_nominal_text = compound(
                     NameForm::Nominal,
                     [owner_atom, atom(Label::Path, &raw_path)],
@@ -1521,26 +1573,11 @@ pub fn attach_native_services(
                     closed_callable_id,
                 );
             }
-        } else if declaration.source.specialization.is_none()
-            && (requirement_text.starts_with("named-callable(")
-                || !identities
-                    .text(declaration.source.callable)
-                    .is_some_and(|text| text.starts_with("named-callable(")))
-        {
-            // An ordinary native boundary has the exact callable in its
-            // service schema. The allocator's local #N only disambiguated
-            // short names before the declaring module was known. Preserve
-            // application ordinals on generic templates as before.
-            let suffix = identities
-                .text(declaration.source.callable)
-                .filter(|_| requirement_text.starts_with("named-callable("))
-                .and_then(|text| text.rsplit_once('#'))
-                .filter(|(_, digits)| {
-                    !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
-                })
-                .map(|(_, digits)| digits);
-            let canonical_callable = match suffix {
-                Some(digits) => std::borrow::Cow::Owned(format!("{requirement_text}#{digits}")),
+        } else if declaration.source.specialization.is_none() {
+            let canonical_callable = match roots
+                .application_ordinal(binding.requirement, boundary_id)
+            {
+                Some(ordinal) => std::borrow::Cow::Owned(format!("{requirement_text}#{ordinal}")),
                 None => std::borrow::Cow::Borrowed(requirement_text),
             };
             if identities.text(declaration.source.callable) != Some(canonical_callable.as_ref()) {
@@ -2017,11 +2054,12 @@ pub fn attach_native_services(
         };
         let signatures = policy_signatures.collect_sorted_dedup(service_index);
         let machine = roots
-            .machine_for_symbol(symbol.raw())
+            .machine_for_symbol(symbol.policy_member_symbol.raw())
             .ok_or("native Calling lost its lowered plan machine")?;
         let owner = service.service.name();
         let declaring_application = identities.intern(owner);
         pending_policy_requests.push((
+            symbol.origin(sources),
             owner,
             declaring_application,
             terminal_psi::TargetMachineCallable::Machine(machine),
@@ -2060,26 +2098,28 @@ pub fn attach_native_services(
             Some((roots, sources)),
         );
         let module = &mut elaboration.module;
-        for (owner, declaring_application, policy, signatures) in pending_policy_requests {
+        for (origin, owner, declaring_application, policy, signatures) in pending_policy_requests {
             let policy_declaration = module
                 .scalars
                 .scalar_applications
                 .proof_scope
                 .callable_declaration(policy)
                 .ok_or("native Calling lost its plan proof declaration")?;
-            module
-                .interfaces
-                .calling_policy_requests
-                .push(terminal_psi::CallingPolicyRequest {
-                    declaration: Ok(declaring_application),
-                    display_name: owner.to_owned(),
-                    instances: Ok(vec![terminal_psi::CallingPolicyInstance {
-                        declaring_application,
-                        policy_declaration: Ok(policy_declaration),
-                        policy: Ok(policy),
-                        signatures: Ok(signatures),
-                    }]),
-                });
+            elaboration.calling_policy_requests.push(
+                terminal_check_tables::program::LoweredCallingPolicyRequest {
+                    origin,
+                    request: terminal_psi::CallingPolicyRequest {
+                        declaration: Ok(declaring_application),
+                        display_name: owner.to_owned(),
+                        instances: Ok(vec![terminal_psi::CallingPolicyInstance {
+                            declaring_application,
+                            policy_declaration: Ok(policy_declaration),
+                            policy: Ok(policy),
+                            signatures: Ok(signatures),
+                        }]),
+                    },
+                },
+            );
         }
     }
     Ok(elaboration)
@@ -2112,14 +2152,7 @@ pub(super) fn ensure_default_calling_abi(
         .ok_or("default calling convention lost its requirement identity")?
         .to_owned();
     let boundary_snapshot = boundary_row.clone();
-    // Target-qualified physical entry boundaries (`targets::<target>::<Owner>::<method>`)
-    // must keep the same target prefix on `declaring_application` so physical adapter
-    // admission matches `BoundaryCallingApplication::abi`.
-    let declaring_owner = requirement_text
-        .rsplit_once("::")
-        .map(|(prefix, _)| prefix)
-        .filter(|prefix| prefix.starts_with("targets::") && prefix.ends_with(owner_name))
-        .unwrap_or(owner_name);
+    let declaring_owner = owner_name;
     let abi_id = semantic_vocabulary::CallingSignatureId::for_application(
         &requirement_text,
         declaring_owner,

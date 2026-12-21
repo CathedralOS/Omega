@@ -18,8 +18,10 @@ pub struct SideTableEntryContractSchema {
 
 #[derive(Default)]
 pub(crate) struct EntryParents {
-    pub policy: Option<SymbolId>, // Unique `CallingPolicy` conformance declared in the entry contract's own source.
-    pub arrival: Option<String>,  // Target-prefixed physical arrival requirement name, if declared.
+    pub policy: Option<
+        prepared_typed_trees_to_lowered_program::side_table_lowering::SideTableCallingPolicySpec,
+    >, // Unique `CallingPolicy` conformance declared in the entry contract's own source.
+    pub arrival: Option<String>, // Target-prefixed physical arrival requirement name, if declared.
     pub parameters: Vec<String>,
     pub result: Option<String>,
 }
@@ -34,6 +36,7 @@ impl SideTableEntryContractSchema {
         dense: &DenseSyntaxIndex,
         resolved: &ResolvedSideTable,
         schema_path: &str,
+        entry: semantic_vocabulary::ProgramEntrySourceContract,
     ) -> Result<EntryParents, &'static str> {
         use prepared_typed_trees_to_lowered_program::side_table_lowering::DeclaredBoundaryMethod;
         use syntax_trees::types::TypeReferenceNode;
@@ -49,6 +52,20 @@ impl SideTableEntryContractSchema {
             return Err("selected entry schema is not a trait");
         };
         let mut parents = EntryParents::default();
+        let policy = prepared_typed_trees_to_lowered_program::side_table_lowering::calling_policy_spec_for_trait(
+            syntax, dense, resolved, self.schema_symbol.raw(), schema,
+        )?;
+        if let Some(spec) = policy {
+            let policy = SymbolId::new(spec.policy_conformance_symbol)
+                .ok_or("invalid entry calling policy")?;
+            let Some(Item::Conformance(conformance)) = item_for(policy) else {
+                return Err("invalid entry calling policy");
+            };
+            if conformance.trait_name.source_span().source_id != self.source_id {
+                return Err("entry calling policy belongs to another source");
+            }
+            parents.policy = Some(spec);
+        }
         for &reference in syntax
             .type_references
             .type_reference_handles(schema.parents)
@@ -60,54 +77,26 @@ impl SideTableEntryContractSchema {
                 continue;
             };
             match syntax.type_references.type_reference(reference) {
-                TypeReferenceNode::Generic { arguments, .. }
-                    if parent.name.as_str(syntax) == "Calling" =>
-                {
-                    let [argument] = syntax.type_references.type_reference_handles(*arguments)
-                    else {
-                        return Err("expected one calling policy");
-                    };
-                    let policy = resolved
-                        .type_symbol(dense, *argument)
-                        .ok_or("unresolved entry calling policy")?;
-                    let Some(Item::Conformance(conformance)) = item_for(policy) else {
-                        return Err("invalid entry calling policy");
-                    };
-                    let Some(Item::Trait(contract)) =
-                        resolved.conformance_trait(policy).and_then(item_for)
-                    else {
-                        return Err("unresolved entry calling contract");
-                    };
-                    // Pin the calling-policy conformance to the entry contract's
-                    // own source file and `CallingPolicy` to `Calling`'s source
-                    // so unrelated user traits cannot spoof a target ABI.
-                    if conformance.trait_name.source_span().source_id != self.source_id
-                        || contract.name.source_span().source_id
-                            != parent.name.source_span().source_id
-                        || contract.name.as_str(syntax) != "CallingPolicy"
-                        || parents.policy.replace(policy).is_some()
-                    {
-                        return Err("invalid or ambiguous entry calling policy");
-                    }
-                }
                 TypeReferenceNode::Named(_)
                     if parent.is_boundary
                         && parent.name.source_span().source_id == self.source_id =>
                 {
-                    if parent.name.as_str(syntax).ends_with("CliEntry") {
-                        continue;
-                    }
                     let mut methods =
                         DeclaredBoundaryMethod::for_trait(syntax, symbol, parent)?.into_iter();
                     let (Some(method), None) = (methods.next(), methods.next()) else {
                         return Err("expected one physical arrival method");
                     };
-                    if parents.arrival.is_some() {
-                        return Err("ambiguous physical arrival");
-                    }
                     let prefix = semantic_vocabulary::RequirementName::parse(schema_path)
                         .map_or_else(String::new, |schema| format!("{}::", schema.owner));
-                    parents.arrival = Some(format!("{prefix}{}", method.requirement_name));
+                    let requirement = format!("{prefix}{}", method.requirement_name);
+                    if entry.schema == semantic_vocabulary::ProgramEntrySchema::LinuxCliApplication
+                        && requirement == entry.semantic_arrival_requirement
+                    {
+                        continue;
+                    }
+                    if parents.arrival.replace(requirement).is_some() {
+                        return Err("ambiguous physical arrival");
+                    }
                     parents.parameters = method.parameter_types;
                     parents.result = method.result_type;
                 }
