@@ -507,7 +507,7 @@ machine test_repository_capture_and_verify(
                     false
                 },
                 true -> {
-                    let ok: bool8 = blocks? check_repo_root(@root_storage[0..root_len]);
+                    let ok: bool8 = blocks? check_repo_root(@root_storage[0..root_len]) && blocks? test_alpha_subject(@root_storage[0..root_len]);
                     |buffer_lib|::buffer_close(move root_buffer);
                     ok
                 }
@@ -3770,6 +3770,73 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
                     false -> scan_product_edges(graph, owner_id, alias_name, edge_index + 1u64, edge_count)
                 }
             }
+        }
+    }
+}
+
+// The same alias is available in both scopes. Put the application last
+// in the hosted table and request it by name. The implicit core contributes
+// its digest but no owner row. The receiver selects the actual Build entry.
+machine test_alpha_subject(
+    root: @[u8]
+) -> bool8
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let packages: @[u8] = "system\tsource/library/system\t2\nomega_language_core\tsource/library/core\t1\nomega\tsource/application\t0\n";
+    let edges: @[u8] = "omega\tbuild\tsystem\nomega\tproduct\tsystem\n";
+    transition |hosted_graph|::hosted_graph_from_tsv(packages, edges) {
+        |hosted_graph|::HostedGraphBuildOutcome::Failed -> fail_with("Alpha subject fixture graph failed"),
+        |hosted_graph|::HostedGraphBuildOutcome::Ok { graph } -> {
+            let outcome: |capture_lib|::CapturePacketOutcome = blocks? |capture_lib|::capture_selected(
+                root,
+                "",
+                @graph,
+                "omega",
+                |capture_lib|::CaptureFormat::Alpha,
+                "",
+                "",
+                ""
+            );
+            |hosted_graph|::hosted_graph_close(move graph);
+            match outcome {
+                |capture_lib|::CapturePacketOutcome::Failed { packet, detail } -> {
+                    |buffer_lib|::buffer_close(move packet);
+                    |buffer_lib|::buffer_close(move detail);
+                    fail_with("Alpha subject capture failed")
+                },
+                |capture_lib|::CapturePacketOutcome::Ok { packet, detail } -> {
+                    let raw: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet.run);
+                    let valid: bool8 = packet.length <= raw.length && check_subject_edges(@raw[0..packet.length]);
+                    |buffer_lib|::buffer_close(move packet);
+                    |buffer_lib|::buffer_close(move detail);
+                    match valid {
+                        false -> fail_with("Alpha owner count, root or scoped edges differ"),
+                        true -> true
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_subject_edges(
+    subject: @[u8]
+) -> bool8
+    reaches none {
+    // Edge count, two 22-byte rows, then root ordinal and root role.
+    transition subject.length >= 56u64 && |buffer_lib|::read_u32_le(subject, 0u64) == 2u32 {
+        false -> false,
+        true -> {
+            let tail: @[u8] = @subject[(subject.length - 56u64)..subject.length];
+            let root: u32 = |buffer_lib|::read_u32_le(tail, 48u64);
+            let supplier: u32 = |buffer_lib|::read_u32_le(tail, 22u64);
+            root < 2u32 && supplier < 2u32 && root != supplier && |buffer_lib|::read_u32_le(tail, 52u64) == 2u32 && |buffer_lib|::read_u32_le(tail, 0u64) == 2u32
+                && |buffer_lib|::read_u32_le(tail, 4u64) == root && |buffer_lib|::read_u32_le(tail, 26u64) == root && |buffer_lib|::read_u32_le(tail, 8u64) == 1u32
+                && |buffer_lib|::read_u32_le(tail, 30u64) == 2u32 && |buffer_lib|::bytes_equal(@tail[12u64..22u64], "\x06\x00\x00\x00system")
+                && |buffer_lib|::bytes_equal(@tail[34u64..44u64], "\x06\x00\x00\x00system") && |buffer_lib|::read_u32_le(tail, 44u64) == supplier
         }
     }
 }

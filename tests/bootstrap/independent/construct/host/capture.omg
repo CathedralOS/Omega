@@ -1,3 +1,4 @@
+use alpha_subject.omg;
 use deployment_verify.omg;
 use git_ops.omg;
 use package_inventory.omg;
@@ -124,6 +125,11 @@ machine open_with_message(
     }
 }
 
+public data CaptureFormat [copy] {
+    case Deployment(purpose: u32, builds: bool8);
+    case Alpha;
+}
+
 public machine capture_deployment_packet(
     repo_root: @[u8],
     revision: @[u8],
@@ -140,12 +146,43 @@ public machine capture_deployment_packet(
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
     crashes? Trap
     crashes? Abort {
+    blocks? capture_selected(
+        repo_root,
+        revision,
+        active_graph,
+        target_package,
+        CaptureFormat::Deployment { purpose: purpose, builds: include_build_sources },
+        entry_relative_path,
+        entry_symbol,
+        imports_tsv
+    )
+}
+
+public machine capture_selected(
+    repo_root: @[u8],
+    revision: @[u8],
+    active_graph: @|hosted_graph|::HostedGraph,
+    target_package: @[u8],
+    format: CaptureFormat,
+    entry_relative_path: @[u8],
+    entry_symbol: @[u8],
+    imports_tsv: @[u8]
+) -> CapturePacketOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError
+    crashes? Trap
+    crashes? Abort {
+    let include_build_sources: bool8 = match format {
+        CaptureFormat::Alpha -> true,
+        CaptureFormat::Deployment { purpose as _, builds } -> builds
+    };
     blocks? capture_packet_core(
         repo_root,
         revision,
         active_graph,
         target_package,
-        purpose,
+        format,
         include_build_sources,
         entry_relative_path,
         entry_symbol,
@@ -174,7 +211,7 @@ public machine capture_probe_driver_packet(
         "",
         active_graph,
         subject_package,
-        0u32,
+        CaptureFormat::Deployment { purpose: 0u32, builds: false },
         false,
         "main.omg",
         "main",
@@ -190,7 +227,7 @@ machine capture_packet_core(
     revision: @[u8],
     active_graph: @|hosted_graph|::HostedGraph,
     target_package: @[u8],
-    purpose: u32,
+    format: CaptureFormat,
     include_build_sources: bool8,
     entry_relative_path: @[u8],
     entry_symbol: @[u8],
@@ -222,7 +259,7 @@ machine capture_packet_core(
                         active_graph,
                         target_index_signed as u32,
                         total_graph_packages,
-                        purpose,
+                        format,
                         include_build_sources,
                         entry_relative_path,
                         entry_symbol,
@@ -244,7 +281,7 @@ machine capture_packet_core(
         active_graph: @|hosted_graph|::HostedGraph,
         target_index: u32,
         total_graph_packages: u64,
-        purpose: u32,
+        format: CaptureFormat,
         include_build_sources: bool8,
         entry_relative_path: @[u8],
         entry_symbol: @[u8],
@@ -281,7 +318,7 @@ machine capture_packet_core(
                             repo_root,
                             revision,
                             active_graph,
-                            purpose,
+                            format,
                             include_build_sources,
                             entry_relative_path,
                             entry_symbol,
@@ -297,7 +334,7 @@ machine capture_packet_core(
                             revision,
                             active_graph,
                             target_index,
-                            purpose,
+                            format,
                             entry_relative_path,
                             entry_symbol,
                             imports_tsv,
@@ -317,7 +354,7 @@ machine capture_packet_core(
         revision: @[u8],
         active_graph: @|hosted_graph|::HostedGraph,
         target_index: u32,
-        purpose: u32,
+        format: CaptureFormat,
         entry_relative_path: @[u8],
         entry_symbol: @[u8],
         imports_tsv: @[u8],
@@ -366,7 +403,7 @@ machine capture_packet_core(
                                             repo_root,
                                             revision,
                                             active_graph,
-                                            purpose,
+                                            format,
                                             false,
                                             entry_relative_path,
                                             entry_symbol,
@@ -386,7 +423,7 @@ machine capture_packet_core(
         repo_root: @[u8],
         revision: @[u8],
         active_graph: @|hosted_graph|::HostedGraph,
-        purpose: u32,
+        format: CaptureFormat,
         include_build_sources: bool8,
         entry_relative_path: @[u8],
         entry_symbol: @[u8],
@@ -419,20 +456,45 @@ machine capture_packet_core(
                     _ -> fail_capture(move encoder, move closure_sel, move closure_rev, "closure: unexpected fail_reason (0 or other)")
                 },
             true ->
-                blocks? populate_encoder_and_emit(
-                    repo_root,
-                    revision,
-                    active_graph,
-                    purpose,
-                    include_build_sources,
-                    entry_relative_path,
-                    entry_symbol,
-                    imports_tsv,
-                    has_synthetic_driver,
-                    move encoder,
-                    move closure_sel,
-                    move closure_rev
-                )
+                match format {
+                    CaptureFormat::Deployment { purpose, builds as _ } ->
+                        blocks? populate_encoder_and_emit(
+                            repo_root,
+                            revision,
+                            active_graph,
+                            purpose,
+                            include_build_sources,
+                            entry_relative_path,
+                            entry_symbol,
+                            imports_tsv,
+                            has_synthetic_driver,
+                            move encoder,
+                            move closure_sel,
+                            move closure_rev
+                        ),
+                    CaptureFormat::Alpha ->
+                        match revision.length > 0u64 {
+                            true -> fail_capture(move encoder, move closure_sel, move closure_rev, "Alpha capture requires a working tree"),
+                            false -> {
+                                let result: |buffer_lib|::BufferOpenOutcome = blocks? |alpha_subject|::capture(
+                                    repo_root,
+                                    active_graph,
+                                    @closure_rev,
+                                    imports_tsv
+                                );
+                                match result {
+                                    |buffer_lib|::BufferOpenOutcome::Failed ->
+                                        fail_capture(move encoder, move closure_sel, move closure_rev, "failed capturing Alpha package snapshots"),
+                                    |buffer_lib|::BufferOpenOutcome::Ok { buffer } -> {
+                                        |wire_v2|::encoder_close(move encoder);
+                                        |buffer_lib|::buffer_close(move closure_sel);
+                                        |buffer_lib|::buffer_close(move closure_rev);
+                                        CapturePacketOutcome::Ok { packet: move buffer, detail: open_with_message("ok") }
+                                    }
+                                }
+                            }
+                        }
+                }
         }
     }
 

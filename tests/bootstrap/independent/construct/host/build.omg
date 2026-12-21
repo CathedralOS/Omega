@@ -33,6 +33,8 @@ machine build(
     _ = |dependency|::add(builder, system_dep, @allowed[..]);
     let cases_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../cases/compiler_cases" });
     _ = |dependency|::add(builder, cases_dep, @allowed[..]);
+    let gate_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../interpreted/gate_lib" });
+    _ = |dependency|::add(builder, gate_dep, @allowed[..]);
     let compiled_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../../lib/compiled" });
     _ = |dependency|::add(builder, compiled_dep, @allowed[..]);
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../lib" }), @allowed[..]);

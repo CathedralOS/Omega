@@ -154,6 +154,36 @@ machine record_count(
     records_len / RECORD_BYTES
 }
 
+public machine file_count(
+    tree: @LibraryTree
+) -> u64
+    reaches none {
+    let raw: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@tree.records_buffer.run);
+    count_files(raw, 0u64, record_count(tree.records_buffer.length), 0u64)
+
+    machine count_files(
+        raw: @[u8],
+        index: u64,
+        count: u64,
+        total: u64
+    ) -> u64
+        requires index <= count
+        terminates by count - index
+        reaches none {
+        transition index < count {
+            false -> total,
+            true -> {
+                let row: EntrySpan = read_record(raw, index);
+                let next: u64 = match row.kind == KIND_FILE {
+                    true -> total +| 1u64,
+                    false -> total
+                };
+                count_files(raw, index + 1u64, count, next)
+            }
+        }
+    }
+}
+
 machine read_record(
     records: @[u8],
     index: u64
@@ -1278,6 +1308,52 @@ public machine append_ocreq_snapshot(
     }
 }
 
+// Source snapshots synthesize each parent directory once. Executable
+// metadata belongs to the complete installed tree only.
+public machine append_source(
+    tree: LibraryTree,
+    relative_path: @[u8],
+    contents: @[u8]
+) -> LibraryTreeOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition add_parent_dirs(relative_path, 0u64, move tree) {
+        LibraryTreeOutcome::Failed -> LibraryTreeOutcome::Failed,
+        LibraryTreeOutcome::Ok { tree as with_parents } -> append_entry(move with_parents, KIND_FILE, 0u8, relative_path, contents)
+    }
+
+    machine add_parent_dirs(
+        rel_path: @[u8],
+        slash_scan: u64,
+        tree: LibraryTree
+    ) -> LibraryTreeOutcome
+        requires slash_scan <= rel_path.length
+        terminates by rel_path.length - slash_scan
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition slash_scan < rel_path.length {
+            false -> LibraryTreeOutcome::Ok { tree: move tree },
+            true ->
+                match rel_path[slash_scan] == 47u8 {
+                    false -> add_parent_dirs(rel_path, slash_scan + 1u64, move tree),
+                    true -> {
+                        let parent_slice: @[u8] = @rel_path[0..slash_scan];
+                        match has_entry_path(@tree, parent_slice) {
+                            true -> add_parent_dirs(rel_path, slash_scan + 1u64, move tree),
+                            false ->
+                                match append_entry(move tree, KIND_DIR, 0u8, parent_slice, "") {
+                                    LibraryTreeOutcome::Failed -> LibraryTreeOutcome::Failed,
+                                    LibraryTreeOutcome::Ok { tree as updated } -> add_parent_dirs(rel_path, slash_scan + 1u64, move updated)
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
 public machine project_prefixed_tree(
     library: @LibraryTree,
     dir_prefix: @[u8],
@@ -1310,36 +1386,6 @@ public machine project_prefixed_tree(
                         LibraryTreeOutcome::Ok { tree as unsort_tree } -> sort_library_tree(move unsort_tree)
                     }
             }
-    }
-
-    machine add_parent_dirs(
-        rel_path: @[u8],
-        slash_scan: u64,
-        tree: LibraryTree
-    ) -> LibraryTreeOutcome
-        requires slash_scan <= rel_path.length
-        terminates by rel_path.length - slash_scan
-        reaches |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition slash_scan < rel_path.length {
-            false -> LibraryTreeOutcome::Ok { tree: move tree },
-            true ->
-                match rel_path[slash_scan] == 47u8 {
-                    false -> add_parent_dirs(rel_path, slash_scan + 1u64, move tree),
-                    true -> {
-                        let parent_slice: @[u8] = @rel_path[0..slash_scan];
-                        match has_entry_path(@tree, parent_slice) {
-                            true -> add_parent_dirs(rel_path, slash_scan + 1u64, move tree),
-                            false ->
-                                match append_entry(move tree, KIND_DIR, 0u8, parent_slice, "") {
-                                    LibraryTreeOutcome::Failed -> LibraryTreeOutcome::Failed,
-                                    LibraryTreeOutcome::Ok { tree as updated } -> add_parent_dirs(rel_path, slash_scan + 1u64, move updated)
-                                }
-                        }
-                    }
-                }
-        }
     }
 
     machine populate(
@@ -1379,23 +1425,10 @@ public machine project_prefixed_tree(
                                 let rel_path: @[u8] = @path_bytes[dir_prefix.length..path_bytes.length];
                                 match only_omg_no_exec {
                                     true ->
-                                        match add_parent_dirs(rel_path, 0u64, move tree) {
+                                        match append_source(move tree, rel_path, content_bytes) {
                                             LibraryTreeOutcome::Failed -> LibraryTreeOutcome::Failed,
-                                            LibraryTreeOutcome::Ok { tree as with_parents } ->
-                                                match append_entry(move with_parents, KIND_FILE, 0u8, rel_path, content_bytes) {
-                                                    LibraryTreeOutcome::Failed -> LibraryTreeOutcome::Failed,
-                                                    LibraryTreeOutcome::Ok { tree as next_tree } ->
-                                                        populate(
-                                                            rec_slice,
-                                                            paths_slice,
-                                                            data_slice,
-                                                            dir_prefix,
-                                                            only_omg_no_exec,
-                                                            index + 1u64,
-                                                            count,
-                                                            move next_tree
-                                                        )
-                                                }
+                                            LibraryTreeOutcome::Ok { tree as next_tree } ->
+                                                populate(rec_slice, paths_slice, data_slice, dir_prefix, only_omg_no_exec, index + 1u64, count, move next_tree)
                                         },
                                     false ->
                                         match append_entry(move tree, span.kind, span.executable, rel_path, content_bytes) {

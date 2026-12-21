@@ -1,0 +1,159 @@
+use {compiler_cases}/buffer.omg as buf;
+use {construct_lib}/alpha_ocreq.omg as alpha;
+
+// Indices refer to the hosted graph until every owner has its captured
+// identity. Only the final permutation determines wire ordinals.
+public data Package [copy] {
+    name_start: u64;
+    name_end: u64;
+    member_start: u64;
+    member_end: u64;
+    role: u32;
+    build: u32;
+    tree: [u8; 32];
+    content: [u8; 32];
+    snapshot_start: u64;
+    snapshot_end: u64;
+    lineage_start: u64;
+    lineage_end: u64;
+    key: [u8; 32];
+}
+
+public data Edge [copy] {
+    owner: u64;
+    target: u64;
+    scope: u32;
+    start: u64;
+    end: u64;
+}
+
+public data Subject {
+    packages: [Package; 2048];
+    selected: [bool8; 2048];
+    order: [u64; 2048];
+    ordinal: [u64; 2048];
+    count: u64;
+    edges: [Edge; 8192];
+    edge_count: u64;
+    root: u64;
+    core: u64;
+    default_digest: [u8; 32];
+    library: [u8; 32];
+    workspace: [u8; 32];
+    files: u64;
+}
+
+// A duplicate key cannot designate two different owners.
+public machine insert_package(
+    subject: @mutable Subject,
+    index: u64
+) -> bool8
+    terminates?
+    reaches none {
+    transition subject.count < |alpha|::OCREQ_MAX_PACKAGES && index < |alpha|::OCREQ_MAX_PACKAGES {
+        false -> false,
+        true -> {
+            let position: u64 = subject.count;
+            subject.count = position + 1u64;
+            shift(subject, index, position)
+        }
+    }
+
+    machine shift(
+        subject: @mutable Subject,
+        index: u64,
+        position: u64
+    ) -> bool8
+        terminates?
+        reaches none {
+        transition position < 2048u64 && index < 2048u64 {
+            false -> false,
+            true -> {
+                let previous: u64 = match position > 0u64 {
+                    true -> subject.order[position - 1u64],
+                    false -> index
+                };
+                transition previous < 2048u64 {
+                    false -> false,
+                    true -> {
+                        let comparison: i32 = match position == 0u64 {
+                            true -> -1i32,
+                            false -> |alpha|::compare_digest32(@subject.packages[previous].key, @subject.packages[index].key)
+                        };
+                        transition comparison > 0i32 && position > 0u64 {
+                            true -> {
+                                subject.order[position] = previous;
+                                subject.ordinal[previous] = position;
+                                shift(subject, index, position - 1u64)
+                            },
+                            false -> {
+                                subject.order[position] = index;
+                                subject.ordinal[index] = position;
+                                comparison != 0i32
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Edge order is requester, alias bytes, scope. The wire places scope
+// before alias, so sorting the encoded bytes would separate the two grants.
+public machine insert_edge(
+    subject: @mutable Subject,
+    names: @[u8],
+    edge: Edge
+) -> bool8
+    terminates?
+    reaches none {
+    let position: u64 = subject.edge_count;
+    transition position < |alpha|::OCREQ_MAX_EDGES && edge.start < edge.end && edge.end <= names.length {
+        false -> false,
+        true -> {
+            subject.edge_count = position + 1u64;
+            shift(subject, names, edge, position)
+        }
+    }
+
+    machine shift(
+        subject: @mutable Subject,
+        names: @[u8],
+        edge: Edge,
+        position: u64
+    ) -> bool8
+        terminates?
+        reaches none {
+        transition position < 8192u64 && edge.start < edge.end && edge.end <= names.length {
+            false -> false,
+            true -> {
+                let prior: Edge = match position > 0u64 {
+                    true -> subject.edges[position - 1u64],
+                    false -> edge
+                };
+                transition prior.start < prior.end && prior.end <= names.length {
+                    false -> false,
+                    true -> {
+                        let alias_order: i32 = match prior.owner == edge.owner {
+                            false -> 0i32,
+                            true -> |buf|::bytes_compare(@names[prior.start..prior.end], @names[edge.start..edge.end])
+                        };
+                        let same: bool8 = prior.owner == edge.owner && alias_order == 0i32;
+                        let after: bool8 = prior.owner > edge.owner || (prior.owner == edge.owner && alias_order > 0i32) || (same && prior.scope > edge.scope);
+                        transition position > 0u64 && after {
+                            true -> {
+                                subject.edges[position] = prior;
+                                shift(subject, names, edge, position - 1u64)
+                            },
+                            false -> {
+                                subject.edges[position] = edge;
+                                position == 0u64 || !same || prior.scope != edge.scope
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
