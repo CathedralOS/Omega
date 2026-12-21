@@ -1,8 +1,29 @@
+use driver/source_batch/entry/application_values.omg as application;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use source_to_psi_envelope.omg as frontend;
 
 public trait ApplicationValueTests {
     machine run()
         crashes? Trap;
+}
+
+public machine test_policy_integer_local_carriers()
+    satisfies ApplicationValueTests::run
+    crashes? Trap {
+    mutable typed: |types|::TypedSyntaxSideTable;
+    |types|::init_typed_side_table(@mutable typed);
+    let qualified: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_I32, 7, 0);
+    let missing_domain: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_I32, 0, 0);
+    let wrong_carrier: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_F32, 7, 0);
+    transition |application|::local_scalar(@typed, qualified) && !|application|::local_scalar(@typed, missing_domain) && !|application|::local_scalar(
+            @typed,
+            wrong_carrier
+        ) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
 }
 
 machine publish(

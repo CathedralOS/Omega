@@ -26,8 +26,9 @@ machine local_scalar(
 // Stage 07. Leave declaration and transfer checks on their own widths.
 machine local_integer(
     typed: @|tside|::TypedSyntaxSideTable,
-    type_id: u32
+    declared: u32
 ) -> bool8 {
+    let type_id: u32 = |tside|::runtime_carrier(typed, declared);
     integer_scalar(type_id) || (|tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_INT && |tside|::type_data_b(@typed.pool, type_id) >= 1
         && |tside|::type_data_b(@typed.pool, type_id) <= 128 && |tside|::type_data_a(@typed.pool, type_id) <= 1)
 }
