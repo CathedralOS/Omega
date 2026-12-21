@@ -15,6 +15,7 @@
 #![forbid(unsafe_code)]
 
 pub mod capabilities;
+pub mod wasm;
 pub use build_providers::acceptance::{
     AcceptedSemanticBinding, AcceptedSemanticBindingRole, ServiceTerminalAuthorityPermission,
 };

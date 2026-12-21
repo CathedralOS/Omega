@@ -2,10 +2,9 @@
 
 use abstract_operations::{AbstractOperation, AbstractOperationPlan};
 use diagnostics::Diagnostic;
-use provider_admission::AdmittedNativeProviders;
 use semantic_vocabulary::{MachineId, ScalarType, StructuralTypeId};
 use target::{ExecutableImageEmissionRequest, NativeTarget, TargetProfile};
-use terminal_psi::{BoundaryParameterKind, TargetMachineCallable, TerminalModule};
+use terminal_psi::BoundaryParameterKind;
 
 use crate::wasm::codec::{
     BlockType, ConstExpr, DefinedFunction, ElemSegment, Export, ExportKind, FuncType, Instruction,
@@ -21,11 +20,9 @@ use crate::wasm::memory::{
 use crate::wasm::validate::{ExpectedWasmImport, ValidationContract, validate_wasm_binary};
 
 pub struct WasmEmitRequest<'a> {
-    pub plan: &'a AbstractOperationPlan,
-    pub module: &'a TerminalModule,
+    pub plan: &'a target_lowering::stack::StackBodyPlan<'a>,
     pub target_profile: TargetProfile,
     pub native_target: NativeTarget,
-    pub providers: &'a AdmittedNativeProviders<'a>,
     pub entry_machine: Option<MachineId>,
     pub image_request: &'a ExecutableImageEmissionRequest,
     pub emit_name_section: bool,
@@ -52,14 +49,14 @@ pub(crate) fn emit_wasm_module(
 ) -> Result<WasmEmittedOutput, Vec<Diagnostic>> {
     let target = &request.native_target;
     let is_memory64 = target.pointer_size == 8;
-    let is_shared = plan_uses_shared_memory(request.plan, request.providers);
+    let is_shared = plan_uses_shared_memory(request.plan);
 
     let layouts = WasmLayouts::build(&request.plan.structural_types, target);
     let mut arena = MemoryArena::new(is_memory64, is_shared, None);
     let mut types: Vec<FuncType> = Vec::new();
 
     // 1. Collect explicitly admitted Wasm imports (zero ambient imports).
-    let import_plan = WasmImportPlan::build(request.providers, request.module, target, &mut types)?;
+    let import_plan = WasmImportPlan::build(request.plan, target, &mut types)?;
 
     // Pre-intern all byte sequence literals upfront so `stack_limit` is exact before function lowering.
     pre_intern_static_constants(request.plan, &mut arena);
@@ -68,8 +65,6 @@ pub(crate) fn emit_wasm_module(
     // 2. Lower all AbstractFunctions.
     let (mut functions, fn_metas, table_entries) = lower_plan_functions(
         request.plan,
-        request.module,
-        request.providers,
         &import_plan,
         &layouts,
         &mut arena,
@@ -104,9 +99,10 @@ pub(crate) fn emit_wasm_module(
                 .find(|abstract_function| abstract_function.machine == spec.machine_id)
                 .map_or(meta.wasm_func_idx, |abstract_function| {
                     let declared_parameter_order = request
-                        .module
-                        .machine(spec.machine_id)
-                        .map(|machine| machine.contract.parameter_order.as_slice());
+                        .plan
+                        .abi()
+                        .function(spec.machine_id)
+                        .map(|(order, _)| order);
                     resolve_foreign_export_function_index(
                         &spec.export_name,
                         declared_parameter_order,
@@ -137,10 +133,7 @@ pub(crate) fn emit_wasm_module(
     let entry_machine = if is_foreign_shared_library {
         None
     } else {
-        request.entry_machine.or(match request.module.entry {
-            Some(TargetMachineCallable::Machine(mid)) => Some(mid),
-            _ => None,
-        })
+        request.entry_machine.or(Some(request.plan.entry))
     };
 
     let mut has_run_export = false;
@@ -250,7 +243,6 @@ pub(crate) fn emit_wasm_module(
         crate::wasm::component::wit::prepare_wit_exports(
             &foreign_exports,
             request.plan,
-            request.module,
             &layouts,
             &fn_metas,
             imported_count,
@@ -261,7 +253,7 @@ pub(crate) fn emit_wasm_module(
             &mut functions,
             &mut exports,
             &mut exported_names,
-        )
+        )?
     } else {
         Vec::new()
     };
@@ -375,8 +367,7 @@ pub(crate) fn emit_wasm_module(
                 .collect();
         for imp in &wasm_module.imports {
             if imp.module != crate::wasm::component::OMEGA_CABI_MEM_MODULE
-                && crate::wasm::component::wasi_p2::WasiP2Interface::from_module_name(&imp.module)
-                    .is_none()
+                && imp.provider.interface.is_none()
             {
                 allowed_component_imports.push(crate::wasm::component::wit::to_kebab_ident(
                     &imp.module,
@@ -428,20 +419,13 @@ pub(crate) fn emit_wasm_module(
     })
 }
 
-fn plan_uses_shared_memory(
-    plan: &AbstractOperationPlan,
-    providers: &AdmittedNativeProviders<'_>,
-) -> bool {
-    let uses_atomic_builtin = providers.settlements.iter().any(|settlement| {
+fn plan_uses_shared_memory(plan: &target_lowering::stack::StackBodyPlan<'_>) -> bool {
+    let uses_atomic_builtin = plan.abi().builtins().iter().any(|(_, builtin)| {
         matches!(
-            settlement.execution,
-            provider_admission::AdmittedBoundaryExecution::CompilerBuiltin(builtin)
-                if matches!(
-                    builtin.execution(),
-                    target_vocabulary::CompilerBuiltinExecution::WasmAtomicWait32
-                        | target_vocabulary::CompilerBuiltinExecution::WasmAtomicWait64
-                        | target_vocabulary::CompilerBuiltinExecution::WasmAtomicNotify
-                )
+            builtin,
+            target_vocabulary::CompilerBuiltinExecution::WasmAtomicWait32
+                | target_vocabulary::CompilerBuiltinExecution::WasmAtomicWait64
+                | target_vocabulary::CompilerBuiltinExecution::WasmAtomicNotify
         )
     });
     if uses_atomic_builtin {

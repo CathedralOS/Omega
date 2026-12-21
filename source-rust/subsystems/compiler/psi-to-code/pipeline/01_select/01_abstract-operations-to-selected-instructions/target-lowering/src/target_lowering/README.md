@@ -90,3 +90,4 @@ Rust unit tests cover [placed container geometry](structural_layout/structural_l
 Tests for borrowed storage, descriptors, boundaries, and cleanup must verify caller-visible results and include invalid origin and ownership cases—target-only fixtures do not prove native execution. Remaining native operation and replay work is tracked on [TASKS_OPTIMIZER.md](../../../../../../../../../../TASKS_OPTIMIZER.md).
 
 Structural calls receive their admitted descriptor origins when their results land. Callable analysis takes checked implementations from the same admitted input. Both facts are established during abstract lowering.
+Stack targets enter through the stack body plan. It resolves admitted run builtins with the same semantic contracts used by register lowering. Register body plans carry the ordered callable descriptor table for indirect selection.

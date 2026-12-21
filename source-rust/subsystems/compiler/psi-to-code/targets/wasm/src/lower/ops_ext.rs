@@ -23,6 +23,7 @@ use crate::wasm::lower::storage::{
 use crate::wasm::memory::{WasmLayouts, WasmTypeLayoutKind};
 
 use super::function::FnLowerCtx;
+use target_lowering::stack::{RunAction, RunPlan};
 
 pub(super) fn lower_boundary_call_inner(
     boundary: BoundaryMachineId,
@@ -164,46 +165,60 @@ pub(super) fn lower_boundary_call_inner(
                 emit_nearest_ieee_float_arithmetic(ctx, operation, format, arguments, result, out)?;
                 return Ok(());
             }
-            target_vocabulary::CompilerBuiltinExecution::ByteRun(byte_operation) => {
-                emit_wasm_byte_run(
-                    ctx,
-                    boundary,
-                    byte_operation,
-                    arguments,
-                    structural_arguments,
-                    result,
-                    out,
-                )?;
-                return Ok(());
-            }
-            target_vocabulary::CompilerBuiltinExecution::RunSlice(slice_operation) => {
-                emit_wasm_run_slice(
-                    ctx,
-                    boundary,
-                    slice_operation,
-                    arguments,
-                    structural_arguments,
-                    result,
-                    out,
-                )?;
-                return Ok(());
-            }
-            target_vocabulary::CompilerBuiltinExecution::EmptyRunRelease => {
-                emit_wasm_empty_run_release(
-                    ctx,
-                    boundary,
-                    arguments,
-                    structural_arguments,
-                    result,
-                    out,
-                )?;
-                return Ok(());
+            target_vocabulary::CompilerBuiltinExecution::ByteRun(_)
+            | target_vocabulary::CompilerBuiltinExecution::ZeroedRun
+            | target_vocabulary::CompilerBuiltinExecution::RunPartition(_)
+            | target_vocabulary::CompilerBuiltinExecution::RunSlice(_)
+            | target_vocabulary::CompilerBuiltinExecution::EmptyRunRelease => {
+                let contract = ctx
+                    .body_plan
+                    .run(boundary)
+                    .ok_or_else(|| vec![Diagnostic::error("missing lowered run contract")])?;
+                let Some(AbstractBoundaryResult::Structural(place)) = result else {
+                    return Err(vec![Diagnostic::error("missing structural run result")]);
+                };
+                if place.structural_type != contract.result.structural_type
+                    || place.multiplicity != contract.result.multiplicity
+                {
+                    return Err(vec![Diagnostic::error(
+                        "run result differs from its contract",
+                    )]);
+                }
+                return match contract.action {
+                    RunAction::Initialize(_) | RunAction::Retire => emit_wasm_byte_run(
+                        ctx,
+                        contract,
+                        arguments,
+                        structural_arguments,
+                        result,
+                        out,
+                    ),
+                    RunAction::Split(..) | RunAction::Merge => {
+                        emit_partition(ctx, contract, arguments, structural_arguments, place, out)
+                    }
+                    RunAction::Slice(access) => emit_wasm_run_slice(
+                        ctx,
+                        contract,
+                        access,
+                        arguments,
+                        structural_arguments,
+                        result,
+                        out,
+                    ),
+                    RunAction::Release(storage) => emit_wasm_empty_run_release(
+                        ctx,
+                        boundary,
+                        storage,
+                        arguments,
+                        structural_arguments,
+                        result,
+                        out,
+                    ),
+                };
             }
             target_vocabulary::CompilerBuiltinExecution::FixedActivation(_)
                 if ctx.fixed_activations.contains_key(&boundary) => {}
             other @ target_vocabulary::CompilerBuiltinExecution::FixedActivation(_)
-            | other @ target_vocabulary::CompilerBuiltinExecution::RunPartition(_)
-            | other @ target_vocabulary::CompilerBuiltinExecution::ZeroedRun
             | other @ target_vocabulary::CompilerBuiltinExecution::StaticInterrupt { .. }
             | other @ target_vocabulary::CompilerBuiltinExecution::AccessLifecycle { .. }
             | other @ target_vocabulary::CompilerBuiltinExecution::AccessorScalarAccess { .. }
@@ -297,17 +312,9 @@ pub(super) fn lower_boundary_call_inner(
             }
         }
     } else {
-        let bm = ctx.module.boundary_machine(boundary);
-        let settled = ctx
-            .providers
-            .settlements
-            .iter()
-            .rev()
-            .find(|s| s.boundary == boundary)
-            .map(|s| format!("exec={:?} real={:?}", s.execution, s.realization));
+        let bm = ctx.body_plan.boundary_machine(boundary);
         return Err(vec![Diagnostic::error(format!(
-            "wasm target cannot emit unadmitted boundary call {:?} (zero ambient imports): decl={:?} settled={:?}",
-            boundary, bm, settled
+            "wasm target cannot emit unadmitted boundary call {boundary:?} (zero ambient imports): decl={bm:?}"
         ))]);
     }
     Ok(())
@@ -396,25 +403,14 @@ fn emit_local_as_addr(
 
 fn emit_wasm_byte_run(
     ctx: &mut FnLowerCtx<'_>,
-    boundary: BoundaryMachineId,
-    byte_operation: language_core::sealed_intrinsics::ByteRunOperation,
+    contract: &RunPlan<'_>,
     arguments: &[ValueId],
     structural_arguments: &[StructuralArgument],
     result: Option<&AbstractBoundaryResult>,
     out: &mut Vec<Instruction>,
 ) -> Result<(), Vec<Diagnostic>> {
-    let declaration = ctx.module.boundary_machine(boundary).ok_or_else(|| {
-        vec![Diagnostic::error(
-            "wasm byte-run lowering missing boundary declaration",
-        )]
-    })?;
-    match byte_operation {
-        language_core::sealed_intrinsics::ByteRunOperation::InitializeZeroedBytes => {
-            let contract = terminal_semantics::byte_run_initialize_contract(
-                &ctx.module.types.structural_types,
-                declaration,
-            )
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    match contract.action {
+        RunAction::Initialize(element) => {
             let [source] = structural_arguments else {
                 return Err(vec![Diagnostic::error(
                     "wasm byte-run initialization requires one owned extent",
@@ -425,16 +421,17 @@ fn emit_wasm_byte_run(
                     "wasm byte-run initialization requires a structural run result",
                 )]);
             };
-            if !arguments.is_empty()
-                || source.access != terminal_psi::StructuralAccess::Owned
-                || result_place.structural_type != contract.result.structural_type
-                || result_place.multiplicity != contract.result.multiplicity
-            {
+            if !arguments.is_empty() || source.access != terminal_psi::StructuralAccess::Owned {
                 return Err(vec![Diagnostic::error(
                     "wasm byte-run initialization changed its admitted invocation",
                 )]);
             }
-            let fields = resolve_wasm_run_fields(ctx.layouts, contract.run)?;
+            let fields = resolve_wasm_run_fields(
+                ctx.layouts,
+                contract
+                    .run
+                    .ok_or_else(|| vec![Diagnostic::error("missing run fields")])?,
+            )?;
             let (source_offset, _, _) =
                 ctx.resolve_projection_addr(source.place, &source.path, out);
             let source_pointer = ctx.alloc_local(ctx.addr_ty);
@@ -462,23 +459,66 @@ fn emit_wasm_byte_run(
             );
             out.push(Instruction::LocalSet(length_local));
 
-            // Zero `[base, base + length)` when `length > 0`. Guarding empty
-            // extents avoids trapping on `memory.fill` with a sentinel base.
-            out.push(Instruction::LocalGet(length_local));
-            if length_val_type == ValType::I64 {
-                out.push(Instruction::I64Const(0));
-                out.push(Instruction::I64Ne);
+            let count_local = if let Some(element) = element {
+                let layout = ctx
+                    .layouts
+                    .get(element)
+                    .ok_or_else(|| vec![Diagnostic::error("missing zeroed element layout")])?;
+                let (size, align) = (layout.size, layout.align);
+                let count = ctx.alloc_local(ValType::I64);
+                out.push(Instruction::LocalGet(length_local));
+                if length_val_type == ValType::I32 {
+                    out.push(Instruction::I64ExtendI32U);
+                }
+                out.extend([
+                    Instruction::I64Const(size as i64),
+                    Instruction::I64GeU,
+                    Instruction::LocalGet(base_local),
+                ]);
+                if base_val_type == ValType::I32 {
+                    out.push(Instruction::I64ExtendI32U);
+                }
+                out.extend([
+                    Instruction::I64Const(align as i64),
+                    Instruction::I64RemU,
+                    Instruction::I64Eqz,
+                    Instruction::I32And,
+                    Instruction::I64ExtendI32U,
+                    Instruction::LocalSet(count),
+                ]);
+                if size != 0 {
+                    out.extend([
+                        Instruction::LocalGet(count),
+                        Instruction::I64Eqz,
+                        Instruction::I32Eqz,
+                        Instruction::If(BlockType::Empty),
+                    ]);
+                    emit_local_as_addr(base_local, base_val_type, ctx, out);
+                    out.push(Instruction::I32Const(0));
+                    emit_addr_const(size, ctx.is_memory64, out);
+                    out.extend([Instruction::MemoryFill(0), Instruction::End]);
+                }
+                count
             } else {
+                // Zero `[base, base + length)` when `length > 0`. Guarding empty
+                // extents avoids trapping on `memory.fill` with a sentinel base.
+                out.push(Instruction::LocalGet(length_local));
+                if length_val_type == ValType::I64 {
+                    out.push(Instruction::I64Const(0));
+                    out.push(Instruction::I64Ne);
+                } else {
+                    out.push(Instruction::I32Const(0));
+                    out.push(Instruction::I32Ne);
+                }
+                out.push(Instruction::If(BlockType::Empty));
+                emit_local_as_addr(base_local, base_val_type, ctx, out);
                 out.push(Instruction::I32Const(0));
-                out.push(Instruction::I32Ne);
-            }
-            out.push(Instruction::If(BlockType::Empty));
-            emit_local_as_addr(base_local, base_val_type, ctx, out);
-            out.push(Instruction::I32Const(0));
-            emit_local_as_addr(length_local, length_val_type, ctx, out);
-            out.push(Instruction::MemoryFill(0));
-            out.push(Instruction::End);
+                emit_local_as_addr(length_local, length_val_type, ctx, out);
+                out.push(Instruction::MemoryFill(0));
+                out.push(Instruction::End);
 
+                length_local
+            };
             ctx.place_types
                 .insert(result_place.place, result_place.structural_type);
             ctx.record_place_ptr(result_place.place, out);
@@ -504,7 +544,12 @@ fn emit_wasm_byte_run(
             );
 
             out.push(Instruction::LocalGet(destination_pointer));
-            out.push(Instruction::LocalGet(length_local));
+            out.push(Instruction::LocalGet(count_local));
+            let length_val_type = if element.is_some() {
+                ValType::I64
+            } else {
+                length_val_type
+            };
             let count_val_type = scalar_to_val_type(fields.run_count_scalar, ctx.is_memory64);
             if length_val_type == ValType::I64 && count_val_type == ValType::I32 {
                 crate::wasm::memory64::emit_checked_u64_to_i32(ctx.tmp_i64_b, out);
@@ -519,13 +564,7 @@ fn emit_wasm_byte_run(
             );
             Ok(())
         }
-        language_core::sealed_intrinsics::ByteRunOperation::RetireByteRun
-        | language_core::sealed_intrinsics::ByteRunOperation::RetirePlainRun => {
-            let contract = terminal_semantics::byte_run_retire_contract(
-                &ctx.module.types.structural_types,
-                declaration,
-            )
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        RunAction::Retire => {
             let [source] = structural_arguments else {
                 return Err(vec![Diagnostic::error(
                     "wasm byte-run retirement requires one owned run",
@@ -536,16 +575,17 @@ fn emit_wasm_byte_run(
                     "wasm byte-run retirement requires a structural extent result",
                 )]);
             };
-            if !arguments.is_empty()
-                || source.access != terminal_psi::StructuralAccess::Owned
-                || result_place.structural_type != contract.result.structural_type
-                || result_place.multiplicity != contract.result.multiplicity
-            {
+            if !arguments.is_empty() || source.access != terminal_psi::StructuralAccess::Owned {
                 return Err(vec![Diagnostic::error(
                     "wasm byte-run retirement changed its admitted invocation",
                 )]);
             }
-            let fields = resolve_wasm_run_fields(ctx.layouts, contract.run)?;
+            let fields = resolve_wasm_run_fields(
+                ctx.layouts,
+                contract
+                    .run
+                    .ok_or_else(|| vec![Diagnostic::error("missing run fields")])?,
+            )?;
             let (source_offset, _, _) =
                 ctx.resolve_projection_addr(source.place, &source.path, out);
             let source_pointer = ctx.alloc_local(ctx.addr_ty);
@@ -598,26 +638,23 @@ fn emit_wasm_byte_run(
             );
             Ok(())
         }
+        RunAction::Split(..) | RunAction::Merge | RunAction::Release(_) | RunAction::Slice(_) => {
+            Err(vec![Diagnostic::error(
+                "invalid run initialization contract",
+            )])
+        }
     }
 }
 
 fn emit_wasm_run_slice(
     ctx: &mut FnLowerCtx<'_>,
-    boundary: BoundaryMachineId,
-    _slice_operation: language_core::sealed_intrinsics::RunSliceOperation,
+    contract: &RunPlan<'_>,
+    access: terminal_psi::StructuralAccess,
     arguments: &[ValueId],
     structural_arguments: &[StructuralArgument],
     result: Option<&AbstractBoundaryResult>,
     out: &mut Vec<Instruction>,
 ) -> Result<(), Vec<Diagnostic>> {
-    let declaration = ctx.module.boundary_machine(boundary).ok_or_else(|| {
-        vec![Diagnostic::error(
-            "wasm run-slice lowering missing boundary declaration",
-        )]
-    })?;
-    let contract =
-        terminal_semantics::run_slice_contract(&ctx.module.types.structural_types, declaration)
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
     let [source] = structural_arguments else {
         return Err(vec![Diagnostic::error(
             "wasm run-slice requires one borrowed run",
@@ -628,16 +665,17 @@ fn emit_wasm_run_slice(
             "wasm run-slice requires a structural view result",
         )]);
     };
-    if !arguments.is_empty()
-        || source.access != contract.access
-        || result_place.structural_type != contract.result.structural_type
-        || result_place.multiplicity != contract.result.multiplicity
-    {
+    if !arguments.is_empty() || source.access != access {
         return Err(vec![Diagnostic::error(
             "wasm run-slice changed its admitted invocation",
         )]);
     }
-    let fields = resolve_wasm_run_fields(ctx.layouts, contract.run)?;
+    let fields = resolve_wasm_run_fields(
+        ctx.layouts,
+        contract
+            .run
+            .ok_or_else(|| vec![Diagnostic::error("missing run fields")])?,
+    )?;
     let (source_offset, _, _) = ctx.resolve_projection_addr(source.place, &source.path, out);
     let source_pointer = ctx.alloc_local(ctx.addr_ty);
     out.push(Instruction::LocalSet(source_pointer));
@@ -683,21 +721,17 @@ fn emit_wasm_run_slice(
 fn emit_wasm_empty_run_release(
     ctx: &mut FnLowerCtx<'_>,
     boundary: BoundaryMachineId,
+    storage: terminal_psi::TerminalIdentityIndex,
     arguments: &[ValueId],
     structural_arguments: &[StructuralArgument],
     result: Option<&AbstractBoundaryResult>,
     out: &mut Vec<Instruction>,
 ) -> Result<(), Vec<Diagnostic>> {
-    let declaration = ctx.module.boundary_machine(boundary).ok_or_else(|| {
+    let declaration = ctx.body_plan.boundary_machine(boundary).ok_or_else(|| {
         vec![Diagnostic::error(
             "wasm empty-run release lowering missing boundary declaration",
         )]
     })?;
-    let contract = terminal_semantics::empty_run_release_contract(
-        &ctx.module.types.structural_types,
-        declaration,
-    )
-    .map_err(|reason| vec![Diagnostic::error(reason)])?;
     let [source] = structural_arguments else {
         return Err(vec![Diagnostic::error(
             "wasm empty-run release requires one owned run",
@@ -708,19 +742,14 @@ fn emit_wasm_empty_run_release(
             "wasm empty-run release requires a structural extent result",
         )]);
     };
-    if !arguments.is_empty()
-        || source.access != terminal_psi::StructuralAccess::Owned
-        || result_place.structural_type != contract.result.structural_type
-        || result_place.multiplicity != contract.result.multiplicity
-    {
+    if !arguments.is_empty() || source.access != terminal_psi::StructuralAccess::Owned {
         return Err(vec![Diagnostic::error(
             "wasm empty-run release changed its admitted invocation",
         )]);
     }
     let run_type = declaration.structural_parameters[0].structural_type;
     let storage_field = ctx
-        .module
-        .types
+        .body_plan
         .structural_types
         .iter()
         .find(|row| row.id == run_type)
@@ -730,7 +759,7 @@ fn emit_wasm_empty_run_release(
             };
             fields
                 .iter()
-                .find(|field| field.identity == contract.storage)
+                .find(|field| field.identity == storage)
                 .map(|field| field.id)
         })
         .ok_or_else(|| {
@@ -2193,6 +2222,144 @@ pub(super) fn resolve_slice_ptr_len(
     emit_addr_load(off + ctx.layouts.pointer_size, ctx.is_memory64, out);
     out.push(Instruction::LocalSet(len_loc));
     (ptr_loc, len_loc)
+}
+
+fn emit_partition(
+    ctx: &mut FnLowerCtx<'_>,
+    contract: &RunPlan<'_>,
+    arguments: &[ValueId],
+    sources: &[StructuralArgument],
+    result: &terminal_psi::StructuralOperationResult,
+    out: &mut Vec<Instruction>,
+) -> Result<(), Vec<Diagnostic>> {
+    let invalid = || vec![Diagnostic::error("invalid Wasm run partition")];
+    let fields = resolve_wasm_run_fields(ctx.layouts, contract.run.ok_or_else(invalid)?)?;
+    let offsets = [
+        (
+            fields.run_storage_offset + fields.extent_base_offset,
+            fields.extent_base_scalar,
+        ),
+        (
+            fields.run_storage_offset + fields.extent_length_offset,
+            fields.extent_length_scalar,
+        ),
+        (fields.run_count_offset, fields.run_count_scalar),
+    ];
+    let load =
+        |ctx: &mut FnLowerCtx<'_>, source: &StructuralArgument, out: &mut Vec<Instruction>| {
+            let (offset, _, _) = ctx.resolve_projection_addr(source.place, &source.path, out);
+            let pointer = ctx.alloc_local(ctx.addr_ty);
+            out.push(Instruction::LocalSet(pointer));
+            offsets.map(|(field, scalar)| {
+                let local = ctx.alloc_local(ValType::I64);
+                out.push(Instruction::LocalGet(pointer));
+                emit_scalar_load(scalar, offset + field, ctx.is_memory64, out);
+                if scalar_to_val_type(scalar, ctx.is_memory64) == ValType::I32 {
+                    out.push(Instruction::I64ExtendI32U);
+                }
+                out.push(Instruction::LocalSet(local));
+                local
+            })
+        };
+    if sources
+        .iter()
+        .any(|source| source.access != terminal_psi::StructuralAccess::Owned)
+    {
+        return Err(invalid());
+    }
+    let destination = ctx.alloc_local(ctx.addr_ty);
+    let store =
+        |ctx: &FnLowerCtx<'_>, offset: u64, values: [u32; 3], out: &mut Vec<Instruction>| {
+            for ((field, scalar), local) in offsets.into_iter().zip(values) {
+                out.extend([
+                    Instruction::LocalGet(destination),
+                    Instruction::LocalGet(local),
+                ]);
+                if scalar_to_val_type(scalar, ctx.is_memory64) == ValType::I32 {
+                    crate::wasm::memory64::emit_checked_u64_to_i32(ctx.tmp_i64_b, out);
+                }
+                emit_scalar_store(scalar, offset + field, ctx.is_memory64, out);
+            }
+        };
+    let establish = |ctx: &mut FnLowerCtx<'_>, out: &mut Vec<Instruction>| {
+        ctx.place_types.insert(result.place, result.structural_type);
+        ctx.record_place_ptr(result.place, out);
+        out.push(Instruction::LocalSet(destination));
+    };
+    match (&contract.action, sources, arguments) {
+        (RunAction::Split(left, right), [source], [cut]) => {
+            let left_offset =
+                resolve_field_in_layout(ctx.layouts, result.structural_type, None, *left)
+                    .ok_or_else(invalid)?
+                    .0;
+            let right_offset =
+                resolve_field_in_layout(ctx.layouts, result.structural_type, None, *right)
+                    .ok_or_else(invalid)?
+                    .0;
+            let [base, length, count] = load(ctx, source, out);
+            let split = ctx.alloc_local(ValType::I64);
+            let left_length = ctx.alloc_local(ValType::I64);
+            let right_base = ctx.alloc_local(ValType::I64);
+            ctx.push_value_as_i64(*cut, out);
+            out.push(Instruction::LocalSet(split));
+            // The empty descriptor has no stride. Preserve its sentinel base.
+            out.extend([
+                Instruction::LocalGet(length),
+                Instruction::I64Const(1),
+                Instruction::LocalGet(count),
+                Instruction::LocalGet(count),
+                Instruction::I64Eqz,
+                Instruction::Select,
+                Instruction::I64DivU,
+                Instruction::LocalGet(split),
+                Instruction::I64Mul,
+                Instruction::LocalSet(left_length),
+                Instruction::LocalGet(length),
+                Instruction::LocalGet(left_length),
+                Instruction::I64Sub,
+                Instruction::LocalSet(length),
+                Instruction::LocalGet(count),
+                Instruction::LocalGet(split),
+                Instruction::I64Sub,
+                Instruction::LocalSet(count),
+                Instruction::LocalGet(base),
+                Instruction::LocalGet(base),
+                Instruction::LocalGet(left_length),
+                Instruction::I64Add,
+                Instruction::LocalGet(length),
+                Instruction::I64Eqz,
+                Instruction::Select,
+                Instruction::LocalSet(right_base),
+            ]);
+            establish(ctx, out);
+            store(ctx, left_offset, [base, left_length, split], out);
+            store(ctx, right_offset, [right_base, length, count], out);
+        }
+        (RunAction::Merge, [left, right], []) => {
+            let [base, length, count] = load(ctx, left, out);
+            let [other_base, other_length, other_count] = load(ctx, right, out);
+            out.extend([
+                Instruction::LocalGet(other_base),
+                Instruction::LocalGet(base),
+                Instruction::LocalGet(length),
+                Instruction::I64Eqz,
+                Instruction::Select,
+                Instruction::LocalSet(base),
+                Instruction::LocalGet(length),
+                Instruction::LocalGet(other_length),
+                Instruction::I64Add,
+                Instruction::LocalSet(length),
+                Instruction::LocalGet(count),
+                Instruction::LocalGet(other_count),
+                Instruction::I64Add,
+                Instruction::LocalSet(count),
+            ]);
+            establish(ctx, out);
+            store(ctx, 0, [base, length, count], out);
+        }
+        _ => return Err(invalid()),
+    }
+    Ok(())
 }
 
 #[cfg(test)]

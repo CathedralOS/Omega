@@ -309,7 +309,9 @@ struct Function {
     blocks: Vec<Block>,
 }
 
+type Publication = Option<Box<target_vocabulary::publication::SemanticEmissionFacts>>;
 pub(crate) struct Program {
+    publication: Publication,
     entry: MachineId, // Entry machine invoked by the Linux `exit_group` stub in `encoding::encode`.
     functions: Vec<Function>,
     /// Read-only byte blobs addressed by `Label::Data(index)`.
@@ -317,6 +319,7 @@ pub(crate) struct Program {
 }
 
 pub(crate) struct FramedProgram {
+    publication: Publication,
     entry: MachineId,
     code: Vec<Bound>, // Flat physical-register instruction stream across all functions.
     data: Vec<Vec<u8>>, // Emitted 8-byte-aligned immediately after `code`.
@@ -394,6 +397,7 @@ mod tests {
         let b1 = BlockId::new(1).unwrap();
         let b2 = BlockId::new(2).unwrap();
         let program = Program {
+            publication: None,
             entry: machine,
             functions: vec![Function {
                 machine,

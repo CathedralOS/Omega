@@ -99,16 +99,28 @@ fn component_wasi_p2_hello_stdout_runs_under_wasmtime() {
         Import {
             module: "wasi:cli/stdout@0.2.0".to_owned(),
             name: "get-stdout".to_owned(),
+            provider: host_provider_inputs::wasm::WasmProvider::for_import(
+                "wasi:cli/stdout@0.2.0",
+                "get-stdout",
+            ),
             desc: ImportDesc::Func(0),
         },
         Import {
             module: "wasi:io/streams@0.2.0".to_owned(),
             name: "[method]output-stream.blocking-write-and-flush".to_owned(),
+            provider: host_provider_inputs::wasm::WasmProvider::for_import(
+                "wasi:io/streams@0.2.0",
+                "[method]output-stream.blocking-write-and-flush",
+            ),
             desc: ImportDesc::Func(1),
         },
         Import {
             module: "wasi:io/streams@0.2.0".to_owned(),
             name: "[resource-drop]output-stream".to_owned(),
+            provider: host_provider_inputs::wasm::WasmProvider::for_import(
+                "wasi:io/streams@0.2.0",
+                "[resource-drop]output-stream",
+            ),
             desc: ImportDesc::Func(2),
         },
     ];
@@ -277,26 +289,46 @@ fn component_wasi_p2_env_clocks_fs_realloc_runs_under_wasmtime() {
         Import {
             module: "wasi:cli/environment@0.2.0".to_owned(),
             name: "get-arguments".to_owned(),
+            provider: host_provider_inputs::wasm::WasmProvider::for_import(
+                "wasi:cli/environment@0.2.0",
+                "get-arguments",
+            ),
             desc: ImportDesc::Func(1),
         },
         Import {
             module: "wasi:clocks/monotonic-clock@0.2.0".to_owned(),
             name: "now".to_owned(),
+            provider: host_provider_inputs::wasm::WasmProvider::for_import(
+                "wasi:clocks/monotonic-clock@0.2.0",
+                "now",
+            ),
             desc: ImportDesc::Func(2),
         },
         Import {
             module: "wasi:clocks/wall-clock@0.2.0".to_owned(),
             name: "now".to_owned(),
+            provider: host_provider_inputs::wasm::WasmProvider::for_import(
+                "wasi:clocks/wall-clock@0.2.0",
+                "now",
+            ),
             desc: ImportDesc::Func(1),
         },
         Import {
             module: "wasi:filesystem/preopens@0.2.0".to_owned(),
             name: "get-directories".to_owned(),
+            provider: host_provider_inputs::wasm::WasmProvider::for_import(
+                "wasi:filesystem/preopens@0.2.0",
+                "get-directories",
+            ),
             desc: ImportDesc::Func(1),
         },
         Import {
             module: "wasi:filesystem/types@0.2.0".to_owned(),
             name: "[resource-drop]descriptor".to_owned(),
+            provider: host_provider_inputs::wasm::WasmProvider::for_import(
+                "wasi:filesystem/types@0.2.0",
+                "[resource-drop]descriptor",
+            ),
             desc: ImportDesc::Func(1),
         },
     ];
@@ -771,6 +803,10 @@ fn component_validator_rejects_corrupt_header_truncated_and_ambient_imports() {
     let imports = vec![Import {
         module: "wasi:cli/stdout@0.2.0".to_owned(),
         name: "get-stdout".to_owned(),
+        provider: host_provider_inputs::wasm::WasmProvider::for_import(
+            "wasi:cli/stdout@0.2.0",
+            "get-stdout",
+        ),
         desc: ImportDesc::Func(0),
     }];
     let core = WasmModule {

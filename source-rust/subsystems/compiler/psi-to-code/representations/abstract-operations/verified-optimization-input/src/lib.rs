@@ -31,6 +31,7 @@ mod private_entries;
 pub use checked_call::checked_call;
 mod inline_views;
 mod native_calls;
+pub mod stack_abi;
 pub use target_bound_program::{
     NativeExecutionScope, ScopedProviderSelection, SelectedProgramEntryCall,
 };
@@ -50,6 +51,7 @@ pub struct NativeLoweringSelection {
 pub struct VerifiedPsiOptimizationInput {
     native_seed: Option<Box<optimization_unit::PsiOptimizationUnit>>,
     native_calls: native_calls::NativeCalls,
+    stack_abi: Option<Box<stack_abi::StackAbi>>,
     borrowed_storage: borrowed_storage::AdmittedBorrowedStorage,
     native_execution_scope: Option<std::sync::Arc<NativeExecutionScope>>, // When present, bounds the exact machine reach and must match `selected_provider_closure`.
     selected_provider_closure: Option<[u8; 32]>, // SHA-256 digest of the closed provider selection.
@@ -255,6 +257,7 @@ impl VerifiedPsiOptimizationInput {
             borrowed_storage,
             native_seed: None,
             native_calls: Default::default(),
+            stack_abi: None,
             native_execution_scope: None,
             selected_provider_closure: None,
             scalar_applications: None,

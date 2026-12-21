@@ -170,6 +170,16 @@ pub(crate) mod optimized {
             budget_per_pass: optimized.budget_per_pass(),
         };
         let mut facts = crate::emission_facts::project(&optimized, &lowering_facts);
+        let mut descriptors: Vec<_> = optimized
+            .plan()
+            .callables
+            .descriptors
+            .iter()
+            .map(|descriptor| (descriptor.id, descriptor.machine))
+            .collect();
+        if !descriptors.is_sorted_by_key(|row| row.0) {
+            descriptors.sort_unstable_by_key(|row| row.0);
+        }
         let replay = if retain_original {
             Some(
                 crate::target_replay::retain_target_operations(
@@ -194,6 +204,7 @@ pub(crate) mod optimized {
                 selection,
                 facts,
                 private_references,
+                descriptors,
             ),
             replay,
         })

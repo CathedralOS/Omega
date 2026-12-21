@@ -98,8 +98,7 @@ impl Array {
                 return None;
             };
             let declaration = context
-                .module
-                .types
+                .body_plan
                 .structural_types
                 .iter()
                 .find(|declaration| declaration.id == aggregate)?;

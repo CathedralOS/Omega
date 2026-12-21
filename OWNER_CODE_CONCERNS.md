@@ -75,6 +75,13 @@ framework or a list of unimplemented features.
 
 ## Entries
 
+### Run custody assumes every address occupies 64 bits
+- Category: Re-deriving
+- Where: [address_scalar](source-rust/subsystems/compiler/psi/semantics/src/storage/activation/run_custody.rs#L543) and [Extent](source/library/core/memory/extent.omg#L23)
+- Saw: The shared Psi contract recognizes an address by testing for 64 integer bits. The library uses target-sized `address` for the base and `u64` for length.
+- Cost: Adding a `wasm32_wasi` entry to `registered_run_slice` fails in both Psi and native admission before target lowering. The same test passes on `wasm64_wasi`. Check the admitted address carrier independently from the count width.
+- Reported: 2026-12-21, Codex, while verifying Wasm run lowering
+
 ### A live run can lose its element's loan on initialization
 - Category: A verdict with nothing behind it.
 - Where: source-rust/application/tests/fixtures/collections/run_cells/loan_conflict.omg:5; source/library/core/memory/run.omg:171.

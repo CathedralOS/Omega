@@ -7,13 +7,12 @@ use abstract_operations::{
     AbstractOperation, AbstractStructuralCallResult,
 };
 use diagnostics::Diagnostic;
-use provider_admission::AdmittedNativeProviders;
 use semantic_vocabulary::{
     BlockId, BoundaryMachineId, InvocationSite, MachineId, PlaceId, ScalarType, StructuralCaseId,
     StructuralTypeId, ValueId,
 };
 use target_vocabulary::{FixedActivationAction, FixedActivationCall};
-use terminal_psi::{StructuralArgument, TerminalModule};
+use terminal_psi::StructuralArgument;
 
 use crate::wasm::cfg::{
     CfgBlock, CfgBlockId, CfgEdge, CfgTerminator, emit_structured_cfg, structure_cfg,
@@ -42,8 +41,7 @@ pub(super) fn lower_worker_coroutine(
     meta: &CompiledFunctionMeta,
     step_func_idx: u32,
     step_type_idx: u32,
-    module: &TerminalModule,
-    providers: &AdmittedNativeProviders<'_>,
+    body_plan: &target_lowering::stack::StackBodyPlan<'_>,
     import_plan: &WasmImportPlan,
     fixed_activations: &FlatIdMap<BoundaryMachineId, FixedActivationCall>,
     compiler_builtins: &FlatIdMap<BoundaryMachineId, target_vocabulary::CompilerBuiltinExecution>,
@@ -86,8 +84,7 @@ pub(super) fn lower_worker_coroutine(
 
     let mut ctx = FnLowerCtx {
         meta,
-        module,
-        providers,
+        body_plan,
         import_plan,
         fixed_activations,
         compiler_builtins,
@@ -1036,7 +1033,7 @@ pub(super) fn lower_fixed_activation_boundary_call(
     let is_memory64 = ctx.is_memory64;
     let addr_ty = ctx.addr_ty;
     let decl_scalar_params: Vec<ScalarType> = ctx
-        .module
+        .body_plan
         .boundary_machine(boundary)
         .map(|d| d.scalar_parameters.clone())
         .unwrap_or_default();
@@ -1548,7 +1545,7 @@ fn wasm_sum_case_info(
         .iter()
         .find(|c| c.tag_value == case_tag as i64)
         .or_else(|| cases.get(case_tag as usize))?;
-    let decl = ctx.module.structural_type(sret_tid)?;
+    let decl = ctx.body_plan.structural_type(sret_tid)?;
     let decl_cases = decl.shape.cases();
     let decl_case = decl_cases.get(case_layout.ordinal)?;
     let fields = decl_case

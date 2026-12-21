@@ -1205,6 +1205,7 @@ dependencies = [
  "function-identity",
  "legalized-operations",
  "optimization-core",
+ "semantic-vocabulary",
  "target-vocabulary",
 ]
 
@@ -3444,6 +3445,7 @@ dependencies = [
  "build-providers",
  "calling-conventions",
  "diagnostics",
+ "host-provider-inputs",
  "language-core",
  "native-behavior-exclusions",
  "optimization-unit",

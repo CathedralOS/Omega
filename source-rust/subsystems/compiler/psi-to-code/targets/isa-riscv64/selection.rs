@@ -36,9 +36,9 @@ use calling_conventions::{
     terminal_layout::{StructuralLayoutResolver, StructuralLayouts},
 };
 use legalized_operations::{
-    LegalizedOperationPlan, LegalizedScalarFunction, LegalizedScalarInstruction,
-    LegalizedScalarInstructionKind as Kind, LegalizedScalarReturnValue as Returned,
-    LegalizedScalarSuccessor, LegalizedScalarTerminator as Terminator,
+    LegalizedScalarFunction, LegalizedScalarInstruction, LegalizedScalarInstructionKind as Kind,
+    LegalizedScalarReturnValue as Returned, LegalizedScalarSuccessor,
+    LegalizedScalarTerminator as Terminator,
 };
 use semantic_vocabulary::{ClosedScalarType, IntegerSign, PlaceId, StructuralTypeId, ValueId};
 use target_vocabulary::{
@@ -94,7 +94,9 @@ struct Selector<'a> {
     label_count: usize,         // Monotonic counter for `Label::Local(machine, id)`.
 }
 
-pub(crate) fn select(plan: &LegalizedOperationPlan) -> Result<(Program, u64), String> {
+pub(crate) fn select(body: native_body_plan::NativeBodyPlan) -> Result<(Program, u64), String> {
+    let (selection, facts, _) = body.into_selection();
+    let plan = selection.plan.plan();
     let entry = plan
         .scalar_functions
         .iter()
@@ -116,6 +118,7 @@ pub(crate) fn select(plan: &LegalizedOperationPlan) -> Result<(Program, u64), St
         .map(|function| Selector::function(function, &mut data))
         .collect::<Result<_, _>>()?;
     let program = Program {
+        publication: facts.retains_stage_inputs().then(|| Box::new(facts)),
         entry: plan.entry,
         functions,
         data,

@@ -143,6 +143,7 @@ pub enum ImportDesc {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Import {
+    pub provider: host_provider_inputs::wasm::WasmProvider,
     pub module: String,
     pub name: String,
     pub desc: ImportDesc,
@@ -1368,6 +1369,7 @@ mod tests {
         );
 
         module.imports.push(Import {
+            provider: Default::default(),
             module: "env".to_string(),
             name: "helper".to_string(),
             desc: ImportDesc::Func(import_sig),

@@ -31,22 +31,7 @@ pub(super) fn produce<'contract>(
             "Alpha cannot call native provider bodies",
         )]);
     }
-    let mut descriptors: Vec<(
-        semantic_vocabulary::MachineDescriptorId,
-        semantic_vocabulary::MachineId,
-    )> = artifact
-        .semantic_module()
-        .execution
-        .callables
-        .descriptors
-        .iter()
-        .map(|descriptor| (descriptor.id, descriptor.machine))
-        .collect();
-    if descriptors.len() > 1 && !descriptors.is_sorted_by_key(|&(id, _)| id) {
-        descriptors.sort_unstable_by_key(|&(id, _)| id);
-    }
-    let bytes =
-        lower(root, &descriptors, observation).map_err(|reason| vec![Diagnostic::error(reason)])?;
+    let bytes = lower(root, observation).map_err(|reason| vec![Diagnostic::error(reason)])?;
     let providers = NativeImageProviders::from_admission(
         planned.providers,
         planning.admission.providers.selected_provider_plans,
@@ -68,10 +53,6 @@ pub(super) fn produce<'contract>(
 
 fn lower(
     target: target_lowering::TargetLoweringOutput,
-    descriptors: &[(
-        semantic_vocabulary::MachineDescriptorId,
-        semantic_vocabulary::MachineId,
-    )],
     observation: &NativePipelineObservation,
 ) -> Result<Vec<u8>, String> {
     let count = |functions: &[SelectedFunction]| {
@@ -80,8 +61,7 @@ fn lower(
             .map(|function| function.instruction_count() as u64)
             .sum()
     };
-    let entry_machine = target.plan.execution_plan().plan().entry;
-    let (((), code), _) = prepare_register_body(
+    let ((entry_machine, code), _) = prepare_register_body(
         target,
         observation,
         String::from,
@@ -94,19 +74,21 @@ fn lower(
             let functions = plan
                 .scalar_functions
                 .iter()
-                .map(|function| isa_alpha::select_with_descriptors(function, descriptors))
+                .map(|function| {
+                    isa_alpha::select_with_descriptors(function, body.callable_descriptors())
+                })
                 .collect::<Result<Vec<_>, _>>()?;
             let size = count(&functions);
-            Ok((((), functions), size))
+            Ok(((plan.entry, functions), size))
         },
-        |((), mut functions)| {
+        |(entry, mut functions)| {
             for function in &mut functions {
                 function.optimize();
             }
             let size = count(&functions);
-            Ok((((), functions), size))
+            Ok(((entry, functions), size))
         },
-        |((), functions)| {
+        |(entry, functions)| {
             let mut uses_indirect_dispatch = false;
             let mut indirect_targets = Vec::new();
             for function in &functions {
@@ -150,7 +132,7 @@ fn lower(
             // (possibly across adjacent zero-width label markers).
             elide_fallthrough_jumps(&mut code);
             let size = code.len() as u64;
-            Ok((((), code), size))
+            Ok(((entry, code), size))
         },
     )?;
     observation.enter(NativePipelineStage::SelectedFormEncoding);
