@@ -1,14 +1,6 @@
-// Shared bridge value piece decomposition, over-aligned frame home allocation,
-// target memory access validation, and inline ReturningJobHomes packing.
-// Mirrors `entry-planning/src/{bridges/bridge_values.rs,retained_call.rs}`.
+// Bridge value decomposition, over-aligned frame homes and target memory access.
 
 use {backend_target}/target_profile.omg as tp;
-
-public const VAL_CLASS_INTEGER: u8 = 0u8;
-public const VAL_CLASS_FLOAT: u8 = 1u8;
-public const VAL_CLASS_AGGREGATE: u8 = 2u8;
-public const VAL_CLASS_BORROWED_REF: u8 = 3u8;
-public const VAL_CLASS_BORROWED_SCALAR_REF: u8 = 4u8;
 
 public const LOC_REGISTER: u8 = 0u8;
 public const LOC_STACK: u8 = 1u8;
@@ -20,13 +12,6 @@ public const BRIDGE_ERR_ENCODING: u8 = 3u8;
 
 public const MAX_ALIGNED_HOMES: u64 = 16u64;
 public const MAX_VALUE_PIECES: u64 = 32u64;
-
-public data ValueShape [copy] {
-    present: bool8;
-    class: u8;
-    byte_size: u32;
-    alignment: u16;
-}
 
 public data ValuePiece [copy] {
     loc_kind: u8;
@@ -53,14 +38,6 @@ public data AllocResult [copy] {
     offset: u32;
 }
 
-public data ReturningJobHomes [copy] {
-    status: u8;
-    argument_offset: u32;
-    result_offset: u32;
-    byte_size: u32;
-    alignment: u16;
-}
-
 public machine is_pow2_u16(
     v: u16
 ) -> bool8 {
@@ -77,12 +54,6 @@ public machine is_pow2_u64(
         true -> false,
         _ -> (v & (v - 1u64)) == 0u64
     }
-}
-
-public machine is_borrowed_class(
-    class: u8
-) -> bool8 {
-    class == VAL_CLASS_BORROWED_REF || class == VAL_CLASS_BORROWED_SCALAR_REF
 }
 
 public machine widest_word(
@@ -408,118 +379,4 @@ public machine validate_contiguous_pieces(
 ) -> u8 {
     mutable sorted: [ValuePiece; 32];
     validate_contiguous_pieces_with_scratch(pieces, expected_byte_size, @mutable sorted[..])
-}
-
-public machine pack_returning_job_homes(
-    argument: ValueShape,
-    result: ValueShape
-) -> ReturningJobHomes {
-    let err_unsup: ReturningJobHomes = ReturningJobHomes {
-        status: BRIDGE_ERR_UNSUPPORTED,
-        argument_offset: 0u32,
-        result_offset: 0u32,
-        byte_size: 0u32,
-        alignment: 0u16
-    };
-    let s1: PackStep = add_shape(8u32, 8u16, argument);
-    match s1.status != BRIDGE_OK {
-        true -> ReturningJobHomes {
-                status: s1.status,
-                argument_offset: 0u32,
-                result_offset: 0u32,
-                byte_size: 0u32,
-                alignment: 0u16
-            },
-        _ -> {
-            let s2: PackStep = add_shape(s1.end, s1.alignment, result);
-            match s2.status != BRIDGE_OK {
-                true -> ReturningJobHomes {
-                        status: s2.status,
-                        argument_offset: 0u32,
-                        result_offset: 0u32,
-                        byte_size: 0u32,
-                        alignment: 0u16
-                    },
-                _ -> ReturningJobHomes {
-                        status: BRIDGE_OK,
-                        argument_offset: s1.offset,
-                        result_offset: s2.offset,
-                        byte_size: s2.end,
-                        alignment: s2.alignment
-                    }
-            }
-        }
-    }
-
-    machine add_shape(
-        end: u32,
-        cur_align: u16,
-        shape: ValueShape
-    ) -> PackStep {
-        match !shape.present {
-            true -> PackStep {
-                    status: BRIDGE_OK,
-                    offset: end,
-                    end: end,
-                    alignment: cur_align
-                },
-            _ ->
-                match (shape.class != VAL_CLASS_INTEGER && shape.class != VAL_CLASS_FLOAT) || shape.alignment == 0u16 || !is_pow2_u16(shape.alignment)
-                        || shape.byte_size == 0u32 {
-                    true -> PackStep {
-                            status: BRIDGE_ERR_UNSUPPORTED,
-                            offset: 0u32,
-                            end: 0u32,
-                            alignment: 0u16
-                        },
-                    _ -> {
-                        let next_align: u16 = match shape.alignment > cur_align {
-                            true -> shape.alignment,
-                            _ -> cur_align
-                        };
-                        let align_u64: u64 = shape.alignment as u64;
-                        let end_u64: u64 = end as u64;
-                        let rem: u64 = end_u64 % align_u64;
-                        let off: u64 = match rem == 0u64 {
-                            true -> end_u64,
-                            _ -> end_u64 + (align_u64 - rem)
-                        };
-                        let next_end: u64 = off + (shape.byte_size as u64);
-                        match next_end <= 4294967295u64 {
-                            true -> PackStep {
-                                    status: BRIDGE_OK,
-                                    offset: off as u32,
-                                    end: next_end as u32,
-                                    alignment: next_align
-                                },
-                            _ -> PackStep {
-                                    status: BRIDGE_ERR_FRAME_OVERFLOW,
-                                    offset: 0u32,
-                                    end: 0u32,
-                                    alignment: 0u16
-                                }
-                        }
-                    }
-                }
-        }
-    }
-}
-
-data PackStep [copy] {
-    status: u8;
-    offset: u32;
-    end: u32;
-    alignment: u16;
-}
-
-public machine returning_job_homes_fit(
-    homes: ReturningJobHomes,
-    base: u64,
-    length: u64
-) -> bool8 {
-    let align_u64: u64 = homes.alignment as u64;
-    match homes.status != BRIDGE_OK || base == 0u64 || align_u64 == 0u64 || !is_pow2_u16(homes.alignment) {
-        true -> false,
-        _ -> (base % align_u64) == 0u64 && (homes.byte_size as u64) <= length && length <= 18446744073709551615u64 - base
-    }
 }

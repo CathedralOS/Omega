@@ -1,8 +1,10 @@
+use {omega}/build/dependency.omg;
 use fixed_activation_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "entry_planning_fixed_activation" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../targets/calling-conventions" }));
     _ = builder.tests.group::<|test|::FixedActivationTests::run, |test|::run_fixed_activation_test>();
 }

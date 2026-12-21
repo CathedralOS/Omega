@@ -1,3 +1,7 @@
+use {backend_calling_conventions}/vocabulary.omg as cc;
+use {backend_target}/target_profile.omg as tp;
+use {backend_calling_conventions}/plans/call_plan_evaluation.omg as cp;
+use {backend_calling_conventions}/plans/plan_identity.omg as pi;
 use retained_call.omg as rc;
 use hosted_program.omg as hp;
 use entry_dispatch.omg as entrypoints;
@@ -43,43 +47,53 @@ public machine test_returning_job_homes_packing_and_fits()
     satisfies EntryDispatchTests::run
     crashes? Trap {
     // 4B/4A integer arg at offset 8 -> end=12; 8B/8A float result aligned to 16 -> end=24.
-    let arg: |rc|::ReturningValueSpec = |rc|::ReturningValueSpec {
-        present: true,
-        value_class: |rc|::VALUE_CLASS_INTEGER,
-        byte_size: 4u32,
-        alignment: 4u16
+    let scalar: [bool8; 1] = [true];
+    let args: [|pi|::PlacementRef; 1] = [|pi|::PlacementRef { shape: |cc|::shape_integer(4, 4),.. }];
+    mutable call: |cp|::CallPlanSummary = |cp|::CallPlanSummary {
+        param_count: 1,
+        has_result: true,
+        result: |pi|::PlacementRef { shape: |cc|::shape_float(8), .. },
+        policy: |cc|::POLICY_MICROSOFT_X64,
+        ..
     };
-    let ret: |rc|::ReturningValueSpec = |rc|::ReturningValueSpec {
-        present: true,
-        value_class: |rc|::VALUE_CLASS_FLOAT,
-        byte_size: 8u32,
-        alignment: 8u16
-    };
-    let planned: |rc|::PackReturningHomesResult = |rc|::plan_returning_job_bridge(8u64, 8u64, 1u64, 1u64, true, arg, ret);
+    let target: |tp|::NativeTarget = |tp|::target_windows_x64();
+    let planned: |rc|::PackReturningHomesResult = |rc|::plan_returning_job_bridge(target, call, @args[..], @scalar[..]);
     assert_eq_u64(planned.status, |rc|::RC_STATUS_OK);
     assert_eq_u64(planned.homes.argument as u64, 8u64);
     assert_eq_u64(planned.homes.result as u64, 16u64);
     assert_eq_u64(planned.homes.bytes as u64, 24u64);
     assert_eq_u64(planned.homes.alignment as u64, 8u64);
 
-    assert_true(!|rc|::returning_job_fits(planned.homes, 0u64, 64u64));
-    assert_true(!|rc|::returning_job_fits(planned.homes, 12u64, 64u64));
-    assert_true(!|rc|::returning_job_fits(planned.homes, 16u64, 23u64));
-    assert_true(|rc|::returning_job_fits(planned.homes, 16u64, 24u64));
+    assert_true(!|rc|::returning_job_fits(planned, 0u64, 64u64));
+    assert_true(!|rc|::returning_job_fits(planned, 12u64, 64u64));
+    assert_true(!|rc|::returning_job_fits(planned, 16u64, 23u64));
+    assert_true(|rc|::returning_job_fits(planned, 16u64, 24u64));
 
-    // Non-64-bit pointer geometry refuses with RC_STATUS_INCOMPATIBLE_PLAN.
-    let bad_ptr: |rc|::PackReturningHomesResult = |rc|::plan_returning_job_bridge(4u64, 4u64, 0u64, 0u64, false, arg, ret);
+    assert_true(|rc|::returning_job_fits(planned, 4096, 24));
+    assert_true(!|rc|::returning_job_fits(planned, 4096, 20));
+    assert_true(!|rc|::returning_job_fits(planned, 4100, 32));
+    assert_true(!|rc|::returning_job_fits(planned, 18446744073709551608u64, 24));
+    mutable malformed: |rc|::PackReturningHomesResult = planned;
+    malformed.homes.alignment = 6;
+    assert_true(!|rc|::returning_job_fits(malformed, 4098, 64));
+    let bad_ptr: |rc|::PackReturningHomesResult = |rc|::plan_returning_job_bridge(|tp|::target_wasm32_wasi(), call, @args[..], @scalar[..]);
     assert_eq_u64(bad_ptr.status, |rc|::RC_STATUS_INCOMPATIBLE_PLAN);
-
-    // Non-scalar value class refuses with RC_STATUS_UNSUPPORTED_TRANSPORT.
-    let agg_arg: |rc|::ReturningValueSpec = |rc|::ReturningValueSpec {
-        present: true,
-        value_class: |rc|::VALUE_CLASS_OTHER,
-        byte_size: 16u32,
-        alignment: 8u16
-    };
-    let bad_cls: |rc|::PackReturningHomesResult = |rc|::plan_returning_job_bridge(8u64, 8u64, 1u64, 1u64, true, agg_arg, ret);
-    assert_eq_u64(bad_cls.status, |rc|::RC_STATUS_UNSUPPORTED_TRANSPORT);
+    assert_true(!|rc|::returning_job_fits(bad_ptr, 4096, 64));
+    let aggregate: [|pi|::PlacementRef; 1] = [|pi|::PlacementRef { shape: |cc|::shape_integer_aggregate(16, 8),.. }];
+    assert_eq_u64(|rc|::plan_returning_job_bridge(target, call, @aggregate[..], @scalar[..]).status, |rc|::RC_STATUS_UNSUPPORTED_TRANSPORT);
+    let missing: [bool8; 1] = [false];
+    assert_eq_u64(|rc|::plan_returning_job_bridge(target, call, @args[..], @missing[..]).status, |rc|::RC_STATUS_UNSUPPORTED_TRANSPORT);
+    assert_eq_u64(|rc|::plan_returning_job_bridge(target, call, @args[..], @scalar[..0]).status, |rc|::RC_STATUS_UNSUPPORTED_TRANSPORT);
+    call.param_count = 0;
+    assert_eq_u64(|rc|::plan_returning_job_bridge(target, call, @args[..], @scalar[..]).status, |rc|::RC_STATUS_INCOMPATIBLE_PLAN);
+    call.has_result = false;
+    let packed: |rc|::PackReturningHomesResult = |rc|::plan_returning_job_bridge(target, call, @args[..0], @scalar[..0]);
+    assert_eq_u64(packed.status, |rc|::RC_STATUS_OK);
+    assert_true(packed.homes.bytes == 8u32);
+    call.error = |cp|::PLAN_ERR_BAD_ALIGNMENT;
+    let failed: |rc|::PackReturningHomesResult = |rc|::plan_returning_job_bridge(target, call, @args[..0], @scalar[..0]);
+    assert_eq_u64(failed.status, |rc|::RC_STATUS_INCOMPATIBLE_PLAN);
+    assert_true(failed.homes.bytes == 0u32);
 }
 
 public machine test_hosted_storage_layout_and_private_ram_extents()
@@ -324,12 +338,4 @@ public machine test_wired_all_entry_dispatch_entrypoints()
     crashes? Trap {
     assert_true(|entrypoints|::entry_dispatch_check_loader_stack_supply(64u64, 16u64, true, 128u64, 16u64));
     assert_true(!|entrypoints|::entry_dispatch_check_loader_stack_supply(128u64, 16u64, true, 128u64, 16u64));
-
-    let empty_homes: |rc|::ReturningJobHomes = |entrypoints|::entry_dispatch_empty_returning_homes();
-    assert_true(empty_homes.bytes == 0u32);
-
-    let absent: |rc|::ReturningValueSpec = |rc|::absent_value_spec();
-    let packed: |rc|::PackReturningHomesResult = |entrypoints|::entry_dispatch_pack_returning_job_homes(absent, absent);
-    assert_eq_u64(packed.status, |rc|::RC_STATUS_OK);
-    assert_true(packed.homes.bytes == 8u32);
 }

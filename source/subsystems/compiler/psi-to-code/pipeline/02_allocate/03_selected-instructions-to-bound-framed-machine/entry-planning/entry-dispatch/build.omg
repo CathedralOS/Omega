@@ -7,5 +7,6 @@ machine build(
     builder.product = BuildProduct::Package { name: "entry_planning_entry_dispatch" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../targets/target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/machine-code/stack-demand" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../targets/calling-conventions" }));
     _ = builder.tests.group::<|test|::EntryDispatchTests::run, |test|::run_entry_dispatch_test>();
 }
