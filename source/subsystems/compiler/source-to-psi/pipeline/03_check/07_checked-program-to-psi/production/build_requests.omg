@@ -1,3 +1,4 @@
+use {lowered_program_names}/lowered_types.omg as lowered;
 // Source-owned companions for the installed Build requests. A boundary
 // declaration can be shared by many invocations. The host needs the emitted
 // machine and operation as well as the boundary to identify a particular call.
@@ -369,18 +370,17 @@ machine settings_loan(
 // Only the selectors follow the issued settings loan. Check their source
 // order here before the wire separates scalars and structural arguments.
 machine group_setting(
-    resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    name: u32,
+    role: |lowered|::RequestMember,
     selectors: @[u32]
 ) -> Request {
     transition {
-        selectors.length == 1 && |views|::shared_bytes(@typed.pool, selectors[0]) && |symbols|::name_equals(@resolved.names, name, "configure_test_tag") ->
+        selectors.length == 1 && |views|::shared_bytes(@typed.pool, selectors[0]) && role in |lowered|::RequestMember::ConfigureTestTag ->
             Request::ConfigureTestTag,
         selectors.length != 3 || selectors[0] != |types|::TYPE_U64 -> Request::Unsupported,
-        selectors[1] == |types|::TYPE_U64 && selectors[2] == |types|::TYPE_U64 && |symbols|::name_equals(@resolved.names, name, "configure_test_engine") ->
+        selectors[1] == |types|::TYPE_U64 && selectors[2] == |types|::TYPE_U64 && role in |lowered|::RequestMember::ConfigureTestEngine ->
             Request::ConfigureTestEngine,
-        |views|::shared_bytes(@typed.pool, selectors[1]) && |views|::shared_bytes(@typed.pool, selectors[2]) && |symbols|::name_equals(@resolved.names, name, "configure_test_fixture") ->
+        |views|::shared_bytes(@typed.pool, selectors[1]) && |views|::shared_bytes(@typed.pool, selectors[2]) && role in |lowered|::RequestMember::ConfigureTestFixture ->
             Request::ConfigureTestFixture,
         _ -> Request::Unsupported
     }
@@ -524,6 +524,7 @@ machine selection_member(
 public machine classify(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
+    role: |lowered|::RequestMember,
     member: u32,
     signature: u32
 ) -> Request {
@@ -541,16 +542,15 @@ public machine classify(
         |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE || count == 0 -> Request::Unsupported,
         first > limit || count > limit - first || first > typed.pool.args.length || count > typed.pool.args.length - first -> Request::Unsupported,
         _ -> {
-            let name: u32 = resolved.symbol_name[slot];
             let formals: @[u32] = @typed.pool.args[first..first + count];
             let plan: u32 = shared(@typed.pool, formals[0]);
             transition {
-                result == |types|::TYPE_UNIT && settings_loan(resolved, typed, formals[0]) -> group_setting(resolved, typed, name, @formals[1..]),
+                result == |types|::TYPE_UNIT && settings_loan(resolved, typed, formals[0]) -> group_setting(typed, role, @formals[1..]),
                 !installed_record(resolved, typed, plan, "BuildPlan") || |types|::type_data_a(@typed.pool, plan) != resolved.build_plan -> Request::Unsupported,
                 // Each extension returns the next options handle. The host
                 // checks the issued identities of the prior set and service.
                 formals.length == 3 ->
-                    match |symbols|::name_equals(@resolved.names, name, "extend_reach") && formals[1] == result && installed_record(
+                    match role in |lowered|::RequestMember::ExtendReach && formals[1] == result && installed_record(
                             resolved,
                             typed,
                             result,
@@ -566,9 +566,9 @@ public machine classify(
                             Request::Unsupported,
                         !installed_record(resolved, typed, formals[formals.length - 2], "DependencyOptions") || !installed_record(resolved, typed, filesystem, "ChildFilesystem") ->
                             Request::Unsupported,
-                        formals.length == 6 && |symbols|::name_equals(@resolved.names, name, "register_path_dependency") -> Request::RegisterPath,
-                        formals.length == 6 && |symbols|::name_equals(@resolved.names, name, "register_bundled_dependency") -> Request::RegisterBundled,
-                        formals.length == 9 && |symbols|::name_equals(@resolved.names, name, "register_git_dependency") && |views|::shared_bytes(@typed.pool, formals[4]) && formals[5] == |types|::TYPE_BOOL && |views|::shared_bytes(@typed.pool, formals[6]) ->
+                        formals.length == 6 && role in |lowered|::RequestMember::RegisterPathDependency -> Request::RegisterPath,
+                        formals.length == 6 && role in |lowered|::RequestMember::RegisterBundledDependency -> Request::RegisterBundled,
+                        formals.length == 9 && role in |lowered|::RequestMember::RegisterGitDependency && |views|::shared_bytes(@typed.pool, formals[4]) && formals[5] == |types|::TYPE_BOOL && |views|::shared_bytes(@typed.pool, formals[6]) ->
                             Request::RegisterGit,
                         _ -> Request::Unsupported
                     }

@@ -306,7 +306,7 @@ public machine finish_lowered_program(
     program: @mutable |lpir|::LoweredProgram
 ) {
     |service_ceilings|::finish(resolved, typed, program);
-    match |lpir|::is_ok(program) && !|freeze_types|::freeze(typed, @mutable program.types, resolved.symbol_count as u64) {
+    match |lpir|::is_ok(program) && !|freeze_types|::freeze(resolved, typed, @mutable program.types, resolved.symbol_count as u64) {
         true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
         false -> {}
     }

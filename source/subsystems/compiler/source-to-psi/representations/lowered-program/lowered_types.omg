@@ -161,6 +161,7 @@ public data DomainPredicate [copy] {
 }
 
 public data LoweredTypes {
+    declarations: [Declaration; MAX_SYMBOLS];
     symbol_count: u64;
     data_parameters: [DataParameters; MAX_SYMBOLS];
     field_applications: [FieldApplication; MAX_TYPES];
@@ -630,4 +631,23 @@ public machine valid_description(
         SelectionReceiver::Tests { .. } -> false,
         SelectionReceiver::Helper { .. } -> false
     }
+}
+
+public data RequestMember [copy] {
+    case Other;
+    case ConfigureTestTag;
+    case ConfigureTestEngine;
+    case ConfigureTestFixture;
+    case ExtendReach;
+    case RegisterPathDependency;
+    case RegisterBundledDependency;
+    case RegisterGitDependency;
+}
+
+// A named entry must be a root machine. Unbound inspection has a separate
+// preference for the default spelling and can fall back to the last row.
+public data Declaration [copy] {
+    entry_name: u32;
+    default_entry: bool;
+    request: RequestMember;
 }

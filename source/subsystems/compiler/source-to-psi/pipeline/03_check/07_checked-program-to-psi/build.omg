@@ -50,6 +50,7 @@ machine build(
     _ = builder.tests.group::<|stage07_tests|::CheckedProgramToPsiTests::run>();
     _ = builder.tests.group::<|publication_checks_test|::PublicationChecks::run>();
     _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::run>();
+    _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::callable_ids>();
     _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::capacities>();
     _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::call_arguments>();
     _ = builder.tests.group::<|canonical_tests|::PublishCanonicalPsiartTests::checked_operands>();

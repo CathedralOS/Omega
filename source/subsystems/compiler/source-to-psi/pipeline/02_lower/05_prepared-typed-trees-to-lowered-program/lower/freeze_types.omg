@@ -1,7 +1,9 @@
+use {symbol_table}/resolved_syntax_side_table.omg as declarations;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {lowered_program_names}/lowered_types.omg as frozen;
 
 public machine freeze(
+    resolved: @|declarations|::ResolvedSyntaxSideTable,
     input: @|tside|::TypedSyntaxSideTable,
     output: @mutable |frozen|::LoweredTypes,
     symbols: u64
@@ -21,7 +23,7 @@ public machine freeze(
                 false -> {}
             };
             output.symbol_count = symbols;
-            symbols_into(input, output, 0, symbols);
+            symbols_into(resolved, |declarations|::default_entry_name(@resolved.names), input, output, 0, symbols);
             types_into(input, output, 0, input.pool.count as u64);
             arguments_into(input, output, 0, input.pool.args_count as u64);
             lengths_into(input, output, 0, input.pool.length_count as u64);
@@ -34,6 +36,8 @@ public machine freeze(
 }
 
 machine symbols_into(
+    resolved: @|declarations|::ResolvedSyntaxSideTable,
+    default_name: u32,
     input: @|tside|::TypedSyntaxSideTable,
     output: @mutable |frozen|::LoweredTypes,
     index: u64,
@@ -59,6 +63,15 @@ machine symbols_into(
                 service_reach_is_explicit: input.callable_contracts[index].service_reach_is_explicit,
                 plain_closed: input.callable_contracts[index].plain_closed
             };
+            let name: u32 = resolved.symbol_name[index];
+            output.declarations[index] = |frozen|::Declaration {
+                entry_name: match resolved.symbol_kind[index] == |declarations|::KIND_MACHINE && resolved.symbol_parent[index] == |declarations|::ROOT_SYMBOL {
+                    true -> name,
+                    false -> 0
+                },
+                default_entry: name != 0 && name == default_name,
+                request: request_member(@resolved.build_names, name)
+            };
             output.sym_types[index] = input.sym_types[index];
             output.binding_domains[index] = input.binding_domains[index];
             output.byte_field_domains[index] = input.byte_field_domains[index];
@@ -67,7 +80,7 @@ machine symbols_into(
             output.variant_owner[index] = input.variant_owner[index];
             output.variant_arity[index] = input.variant_arity[index];
             output.domain_predicates[index] = |frozen|::DomainPredicate { byte_mask: input.domain_predicates[index].byte_mask };
-            symbols_into(input, output, index + 1, count)
+            symbols_into(resolved, default_name, input, output, index + 1, count)
         }
     }
 }
@@ -230,6 +243,7 @@ machine clear_tail(
             output.data_parameters[index] = |frozen|::DataParameters { .. };
             output.waiting[index] = |frozen|::WaitingContract { .. };
             output.callable_contracts[index] = |frozen|::CallableContract { .. };
+            output.declarations[index] = |frozen|::Declaration { .. };
             output.sym_types[index] = 0;
             output.binding_domains[index] = 0;
             output.byte_field_domains[index] = 0;
@@ -249,5 +263,22 @@ machine geometry(
     match layout {
         |tside|::PrimitiveGeometry::Unknown -> |frozen|::PrimitiveGeometry::Unknown,
         |tside|::PrimitiveGeometry::Known { size, align } -> |frozen|::PrimitiveGeometry::Known { size: size, align: align }
+    }
+}
+
+machine request_member(
+    names: @|declarations|::BuildNames,
+    name: u32
+) -> |frozen|::RequestMember {
+    transition {
+        name == 0 -> |frozen|::RequestMember::Other,
+        name == names.member_configure_test_tag -> |frozen|::RequestMember::ConfigureTestTag,
+        name == names.member_configure_test_engine -> |frozen|::RequestMember::ConfigureTestEngine,
+        name == names.member_configure_test_fixture -> |frozen|::RequestMember::ConfigureTestFixture,
+        name == names.member_extend_reach -> |frozen|::RequestMember::ExtendReach,
+        name == names.member_register_path_dependency -> |frozen|::RequestMember::RegisterPathDependency,
+        name == names.member_register_bundled_dependency -> |frozen|::RequestMember::RegisterBundledDependency,
+        name == names.member_register_git_dependency -> |frozen|::RequestMember::RegisterGitDependency,
+        _ -> |frozen|::RequestMember::Other
     }
 }
