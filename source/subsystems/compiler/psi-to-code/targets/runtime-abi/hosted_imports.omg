@@ -1,0 +1,32 @@
+// The hosted process exit is a single native boundary, even for multiple exits.
+public data ProcessExitNames [copy] {
+    windows_library: [u8; 12];
+    windows_symbol: [u8; 11];
+    darwin_symbol: [u8; 5];
+}
+
+public machine process_exit_names(
+) -> ProcessExitNames {
+    ProcessExitNames {
+        windows_library: "kernel32.dll",
+        windows_symbol: "ExitProcess",
+        darwin_symbol: "_exit"
+    }
+}
+
+public const SYSTEM_LIBRARY_LENGTH: u64 = 26;
+public data DarwinRuntime [copy] {
+    library: [u8; SYSTEM_LIBRARY_LENGTH];
+    loader: [u8; 14];
+    current_version: u32;
+}
+
+public machine darwin_runtime(
+) -> DarwinRuntime
+    reaches none {
+    DarwinRuntime {
+        library: "/usr/lib/libSystem.B.dylib",
+        loader: "/usr/lib/dyld\0",
+        current_version: 1351u32 << 16u32
+    }
+}

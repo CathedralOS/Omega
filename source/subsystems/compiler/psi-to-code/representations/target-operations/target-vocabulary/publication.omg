@@ -1,3 +1,4 @@
+use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 // Source identities, quoted bytes, entry custody, emission admission,
 // and v3 BLAKE3 publication sealing.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/publication/` 1:1.
@@ -966,7 +967,8 @@ public data ExternalImportEntry [copy] {
     syscall_number: u32;
 }
 
-public data ExternalImportTable {
+public data ExternalImportTable [copy] {
+    darwin: |runtime_imports|::DarwinRuntime;
     count: u64;
     entries: [ExternalImportEntry; MAX_EXTERNAL_IMPORTS];
     name_pool: [u8; MAX_EXTERNAL_IMPORT_BYTES];
@@ -1033,6 +1035,64 @@ public machine find_external_import_by_boundary(
             index >= table.count || index >= MAX_EXTERNAL_IMPORTS -> MAX_EXTERNAL_IMPORTS,
             table.entries[index].boundary_id == boundary_id -> index,
             _ -> scan(table, boundary_id, index + 1u64)
+        }
+    }
+}
+
+// Only the initialized prefixes participate in continuation identity.
+public machine same_imports(
+    left: @ExternalImportTable,
+    right: @ExternalImportTable
+) -> bool {
+    left.count == right.count && left.count <= left.entries.length && left.name_len == right.name_len && left.name_len <= left.name_pool.length
+        && left.has_process_exit == right.has_process_exit && (!left.has_process_exit || left.process_exit_import_index == right.process_exit_import_index)
+        && left.darwin.current_version == right.darwin.current_version && equal_bytes(@left.darwin.library [..], @right.darwin.library [..], 0)
+        && equal_bytes(@left.darwin.loader[..], @right.darwin.loader[..], 0) && equal_bytes(
+        @left.name_pool[..left.name_len],
+        @right.name_pool[..right.name_len],
+        0
+    ) && same_entries(left, right, 0)
+
+    machine equal_bytes(
+        first: @[u8],
+        second: @[u8],
+        index: u64
+    ) -> bool
+        requires index <= first.length
+        terminates by first.length - index {
+        transition {
+            first.length != second.length -> false,
+            index == first.length -> true,
+            first[index] != second[index] -> false,
+            _ -> equal_bytes(first, second, index + 1)
+        }
+    }
+
+    machine same_entries(
+        first: @ExternalImportTable,
+        second: @ExternalImportTable,
+        index: u64
+    ) -> bool
+        requires index <= first.entries.length
+        terminates by first.entries.length - index {
+        transition {
+            index == first.count -> true,
+            index >= first.entries.length -> false,
+            _ -> {
+                let before: ExternalImportEntry = first.entries[index];
+                let after: ExternalImportEntry = second.entries[index];
+                transition before.boundary_id == after.boundary_id && before.library_start == after.library_start && before.library_len == after.library_len
+                        && before.symbol_start == after.symbol_start && before.symbol_len == after.symbol_len && before.is_process_exit == after.is_process_exit
+                        && before.is_linux_syscall == after.is_linux_syscall && before.syscall_number == after.syscall_number && before.param_count == after.param_count
+                        && (before.param_count as u64) <= before.param_kinds.length && equal_bytes(
+                        @before.param_kinds[..before.param_count as u64],
+                        @after.param_kinds[..after.param_count as u64],
+                        0
+                    ) {
+                    false -> false,
+                    true -> same_entries(first, second, index + 1)
+                }
+            }
         }
     }
 }

@@ -1,3 +1,4 @@
+use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 use {native_image}/imports_and_thunks.omg as thk;
 use emit_pipeline.omg as pipeline;
 use {backend_target}/target_profile.omg as target_profile_mod;
@@ -39,7 +40,7 @@ machine build_pe_import_specs(
     }
 }
 
-const MACHO_LIBSYSTEM_LEN: u64 = 26u64;
+const MACHO_LIBSYSTEM_LEN: u64 = |runtime_imports|::SYSTEM_LIBRARY_LENGTH;
 const MACHO_DATA_SCRATCH_BYTES: u64 = 256u64;
 const MACHO_DATA_SEGMENT_INDEX: u8 = 2u8;
 
@@ -258,6 +259,7 @@ machine patch_macho_call_sites(
 }
 
 machine emit_container(
+    imports: @|publication|::ExternalImportTable,
     text_store: @mutable [u8],
     selected_profile: u8,
     native_target: |target_profile_mod|::NativeTarget,
@@ -308,22 +310,22 @@ machine emit_container(
                 true -> |pe_headers|::PE_ISA_X86_64,
                 false -> |pe_headers|::PE_ISA_AARCH64
             };
-            let import_count: u64 = workspace.external_imports.count;
+            let import_count: u64 = imports.count;
             let iat_count: u64 = workspace.slot_call_count;
             transition {
                 import_count > |publication|::MAX_EXTERNAL_IMPORTS || iat_count > workspace.slot_calls.length || (iat_count > 0 && import_count == 0) ->
                     |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, import_count, selected_profile),
                 import_count > 0u64 -> {
                     mutable specs: [|pe_imports|::PeImportSpec; |publication|::MAX_EXTERNAL_IMPORTS];
-                    build_pe_import_specs(@workspace.external_imports, @mutable specs[..import_count], 0u64);
+                    build_pe_import_specs(imports, @mutable specs[..import_count], 0u64);
                     let empty_thunks: [|pe_imports|::PeImportThunkRecord; 0] = [];
                     mutable scratch_groups: [|pe_imports|::PeLibraryGroup; |publication|::MAX_EXTERNAL_IMPORTS];
                     mutable scratch_next: [u64; |publication|::MAX_EXTERNAL_IMPORTS];
                     mutable scratch_hints: [u64; |publication|::MAX_EXTERNAL_IMPORTS];
                     mutable out_iat_offsets: [u64; |publication|::MAX_EXTERNAL_IMPORTS];
-                    let pool_len: u64 = match workspace.external_imports.name_len <= workspace.external_imports.name_pool.length {
-                        true -> workspace.external_imports.name_len,
-                        false -> workspace.external_imports.name_pool.length
+                    let pool_len: u64 = match imports.name_len <= imports.name_pool.length {
+                        true -> imports.name_len,
+                        false -> imports.name_pool.length
                     };
                     let emitted: |pe_emit|::PeEmitWithImportsResult = |pe_emit|::emit_pe_executable_with_imports(
                         pe_isa,
@@ -335,7 +337,7 @@ machine emit_container(
                         text_length,
                         empty_slice,
                         empty_slice,
-                        @workspace.external_imports.name_pool[..pool_len],
+                        @imports.name_pool[..pool_len],
                         @specs[..import_count],
                         @empty_thunks[..],
                         @workspace.slot_calls[..iat_count],
@@ -427,31 +429,25 @@ machine emit_container(
             |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, text_length, selected_profile),
         native_target.object_format == |target_profile_mod|::FMT_MACHO && text_slice.length <= 67108864u64 -> {
             let macho_arch: u8 = |macho_isa|::macho_isa_from_format(native_target.object_format, native_target.architecture);
-            let libsystem_path: [u8; 26] = "/usr/lib/libSystem.B.dylib";
+            let libsystem_path: [u8; MACHO_LIBSYSTEM_LEN] = imports.darwin.library;
             let signature_identifier: [u8; 17] = "omega.stage04.img";
-            let import_count: u64 = workspace.external_imports.count;
+            let import_count: u64 = imports.count;
             let call_count: u64 = workspace.slot_call_count;
             transition {
                 import_count > |publication|::MAX_EXTERNAL_IMPORTS || call_count > workspace.slot_calls.length || (call_count > 0u64 && import_count == 0u64) || (import_count > 0u64 && native_target.architecture != |target_profile_mod|::ARCH_X86_64 && native_target.architecture != |target_profile_mod|::ARCH_AARCH64) ->
                     |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, import_count, selected_profile),
                 import_count > 0u64 -> {
-                    let pool_len: u64 = workspace.external_imports.name_len;
-                    transition pool_len > workspace.external_imports.name_pool.length || import_count * 8u64 > MACHO_DATA_SCRATCH_BYTES {
+                    let pool_len: u64 = imports.name_len;
+                    transition pool_len > imports.name_pool.length || import_count * 8u64 > MACHO_DATA_SCRATCH_BYTES {
                         true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, pool_len, selected_profile),
                         false -> {
                             mutable macho_pool: [u8; MACHO_LIBSYSTEM_LEN + |publication|::MAX_EXTERNAL_IMPORT_BYTES];
                             copy_bytes_at(@libsystem_path[..], MACHO_LIBSYSTEM_LEN, @mutable macho_pool[..], 0u64, 0u64);
-                            copy_bytes_at(@workspace.external_imports.name_pool[..], pool_len, @mutable macho_pool[..], MACHO_LIBSYSTEM_LEN, 0u64);
+                            copy_bytes_at(@imports.name_pool[..], pool_len, @mutable macho_pool[..], MACHO_LIBSYSTEM_LEN, 0u64);
                             let pool_total: u64 = MACHO_LIBSYSTEM_LEN + pool_len;
                             let libsystem_span: |macho_imports|::TextSpan = |macho_imports|::TextSpan { start: 0u64, len: MACHO_LIBSYSTEM_LEN };
                             mutable import_libs: [|macho_imports|::TextSpan; |publication|::MAX_EXTERNAL_IMPORTS];
-                            let libs_ok: bool = build_macho_import_libraries(
-                                @workspace.external_imports,
-                                MACHO_LIBSYSTEM_LEN,
-                                pool_len,
-                                @mutable import_libs[..import_count],
-                                0u64
-                            );
+                            let libs_ok: bool = build_macho_import_libraries(imports, MACHO_LIBSYSTEM_LEN, pool_len, @mutable import_libs[..import_count], 0u64);
                             mutable dylib_roster: [|macho_imports|::TextSpan; 15];
                             let roster: |macho_imports|::DylibPlanResult = match libs_ok {
                                 true ->
@@ -472,7 +468,7 @@ machine emit_container(
                                     mutable thunks: [|macho_imports|::MachoImportThunkSpec; |publication|::MAX_EXTERNAL_IMPORTS];
                                     let thunks_ok: bool = build_macho_thunk_specs(
                                         @macho_pool[..pool_total],
-                                        @workspace.external_imports,
+                                        imports,
                                         MACHO_LIBSYSTEM_LEN,
                                         pool_len,
                                         @dylib_roster[..roster.dylib_count],
@@ -534,6 +530,7 @@ machine emit_container(
                                                 true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, call_count, selected_profile),
                                                 false -> {
                                                     let emitted: |macho_emit|::MachoEmitResult = |macho_emit|::emit_macho_executable_image(
+                                                        imports.darwin,
                                                         @mutable workspace.sha_state,
                                                         @mutable workspace.signature_scratch[..],
                                                         @text_store[0u64..text_length],
@@ -585,6 +582,7 @@ machine emit_container(
                 _ -> {
                     let dylib_list: [|macho_imports|::TextSpan; 1] = [|macho_imports|::TextSpan { start: 0u64, len: MACHO_LIBSYSTEM_LEN }];
                     let emitted: |macho_emit|::MachoEmitResult = |macho_emit|::emit_macho_executable_image(
+                        imports.darwin,
                         @mutable workspace.sha_state,
                         @mutable workspace.signature_scratch[..],
                         text_slice,

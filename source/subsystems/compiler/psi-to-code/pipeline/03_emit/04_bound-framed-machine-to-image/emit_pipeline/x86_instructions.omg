@@ -1,3 +1,4 @@
+use {target_vocabulary}/publication.omg;
 use emit_pipeline.omg as pipeline;
 use text_buffer.omg as text;
 use patches.omg;
@@ -51,6 +52,7 @@ machine emit_linux_syscall(
 }
 
 machine encode_x86_64_instruction(
+    imports: @|publication|::ExternalImportTable,
     layout: |bound_ir|::ScalarCallLayout,
     text_store: @mutable [u8],
     flags_dead: bool,
@@ -1642,8 +1644,8 @@ machine encode_x86_64_instruction(
             let call_site_offset: u64 = cursor.text_len;
             let iat_slot: u64 = workspace.slot_call_count;
             let import_idx: u64 = inst.call_target_id;
-            let linux: bool = import_idx < workspace.external_imports.entries.length && workspace.external_imports.entries[import_idx].is_linux_syscall;
-            transition import_idx >= workspace.external_imports.count || import_idx >= workspace.external_imports.entries.length || (!linux && iat_slot >= workspace.slot_calls.length) {
+            let linux: bool = import_idx < imports.entries.length && imports.entries[import_idx].is_linux_syscall;
+            transition import_idx >= imports.count || import_idx >= imports.entries.length || (!linux && iat_slot >= workspace.slot_calls.length) {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
                         site: site,
@@ -1655,8 +1657,8 @@ machine encode_x86_64_instruction(
                         true ->
                             emit_linux_syscall(
                                 text_store,
-                                workspace.external_imports.entries[import_idx].syscall_number,
-                                workspace.external_imports.entries[import_idx].is_process_exit,
+                                imports.entries[import_idx].syscall_number,
+                                imports.entries[import_idx].is_process_exit,
                                 inst.call_arg_count,
                                 cursor.text_len,
                                 workspace

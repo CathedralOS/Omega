@@ -468,6 +468,7 @@ public data AdmittedNativeInputProgram {
     target_arch: u8;
     entry_machine_id: u64;
     entry: EntryInput;
+    external_imports: |publication|::ExternalImportTable;
     function_count: u64;
     block_count: u64;
     operation_count: u64;
@@ -539,6 +540,7 @@ public data AbstractOperationProgram {
     target_arch: u8;
     entry_machine_id: u64;
     entry: |publication|::AdmittedEntry;
+    external_imports: |publication|::ExternalImportTable;
     function_count: u64;
     block_count: u64;
     operation_count: u64;

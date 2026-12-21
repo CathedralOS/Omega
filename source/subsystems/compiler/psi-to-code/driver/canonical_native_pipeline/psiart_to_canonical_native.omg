@@ -2,7 +2,7 @@
 // Delegates PSIART decoding and lowering to `psiart_to_admitted_input`, then
 // invokes the full hosted/Wasm `canonical_native_pipeline` driver.
 
-use {backend_target}/target_profile.omg as targets;
+use {admit_native_pipeline}/external_imports.omg as admission;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {target_vocabulary}/publication.omg;
@@ -97,7 +97,7 @@ machine append_boundary(
     transition source.id == 0 || (source.param_count as u64) > source.param_kinds.length {
         true -> false,
         false ->
-            append_import(
+            |admission|::append_import(
                 @mutable imports.table,
                 |publication|::ExternalImportEntry {
                     boundary_id: source.id,
@@ -113,100 +113,22 @@ machine append_boundary(
     }
 }
 
-// Process exit is a property of the inspected program. It occupies one slot
-// after the ordinary external boundaries, independent of the number of exits.
-machine complete_imports(
-    table: @mutable |publication|::ExternalImportTable,
-    target: u8,
-    blocks: @|scalar_body|::ScalarBlocks
+machine is_external_completion(
+    exit: |scalar_body|::ScalarExit
 ) -> bool {
-    transition {
-        table.has_process_exit || table.count > table.entries.length || table.name_len > table.name_pool.length || blocks.count > blocks.rows.length -> false,
-        !uses_exit(blocks, 0) -> true,
-        _ -> {
-            mutable entry: |publication|::ExternalImportEntry;
-            entry.is_process_exit = true;
-            entry.param_count = 1;
-            entry.param_kinds[0] = |publication|::EXTERNAL_PARAM_SCALAR;
-            transition {
-                |targets|::profile_imports_through_pe(target) -> append_import(table, entry, "kernel32.dll", "ExitProcess"),
-                |targets|::profile_platform_family(target) == |targets|::FAMILY_MACOS -> append_import(table, entry, "/usr/lib/libSystem.B.dylib", "_exit"),
-                target == |targets|::PROFILE_LINUX_X64 || target == |targets|::PROFILE_LINUX_ARM64 -> {
-                    entry.is_linux_syscall = true;
-                    append_import(table, entry, "", "")
-                },
-                _ -> false
-            }
-        }
-    }
-
-    machine is_external_completion(
-        exit: |scalar_body|::ScalarExit
-    ) -> bool {
-        exit in |scalar_body|::ScalarExit::ExternalCompletion
-    }
-
-    machine uses_exit(
-        table: @|scalar_body|::ScalarBlocks,
-        index: u64
-    ) -> bool
-        requires index <= table.rows.length
-        terminates by table.rows.length - index {
-        transition {
-            index >= table.count || index >= table.rows.length -> false,
-            is_external_completion(table.rows[index].exit) -> true,
-            _ -> uses_exit(table, index + 1)
-        }
-    }
+    exit in |scalar_body|::ScalarExit::ExternalCompletion
 }
 
-machine append_import(
-    table: @mutable |publication|::ExternalImportTable,
-    spec: |publication|::ExternalImportEntry,
-    library: @[u8],
-    symbol: @[u8]
-) -> bool {
-    let slot: u64 = table.count;
-    let start: u64 = table.name_len;
-    let capacity: u64 = table.name_pool.length;
-    mutable entry: |publication|::ExternalImportEntry = spec;
-    let syscall: bool = spec.is_linux_syscall;
-    // Reserve both names together. A refusal leaves the complete prefix intact.
-    transition slot >= table.entries.length || (!syscall && (library.length == 0 || symbol.length == 0)) || start > capacity || library.length > capacity - start
-            || symbol.length > capacity - start - library.length {
-        true -> false,
-        false -> {
-            let lib_start: u64 = match syscall {
-                true -> 0u64,
-                false -> |publication|::append_external_import_name(table, library)
-            };
-            let sym_start: u64 = match syscall {
-                true -> 0u64,
-                false -> |publication|::append_external_import_name(table, symbol)
-            };
-            transition lib_start > capacity || sym_start > capacity || library.length > capacity || symbol.length > capacity {
-                true -> {
-                    table.name_len = start;
-                    false
-                },
-                false -> {
-                    entry.library_start = lib_start as u32;
-                    entry.library_len = library.length as u32;
-                    entry.symbol_start = sym_start as u32;
-                    entry.symbol_len = symbol.length as u32;
-                    table.entries[slot] = entry;
-                    table.count = slot + 1;
-                    match entry.is_process_exit {
-                        true -> {
-                            table.has_process_exit = true;
-                            table.process_exit_import_index = slot;
-                        },
-                        false -> {}
-                    };
-                    true
-                }
-            }
-        }
+machine uses_exit(
+    table: @|scalar_body|::ScalarBlocks,
+    index: u64
+) -> bool
+    requires index <= table.rows.length
+    terminates by table.rows.length - index {
+    transition {
+        index >= table.count || index >= table.rows.length -> false,
+        is_external_completion(table.rows[index].exit) -> true,
+        _ -> uses_exit(table, index + 1)
     }
 }
 
@@ -300,14 +222,18 @@ machine emit_inspected_program(
     pipeline: @mutable |driver|::CanonicalNativeWorkspace,
     output: @mutable [u8]
 ) -> |driver|::CanonicalNativeResult {
-    pipeline.emit_workspace.state.external_imports = imports.table;
-    transition complete_imports(@mutable pipeline.emit_workspace.state.external_imports, profile, @program.blocks) {
+    mutable declarations: |publication|::ExternalImportTable = imports.table;
+    transition program.blocks.count <= program.blocks.rows.length && |admission|::complete_imports(
+            @mutable declarations,
+            profile,
+            uses_exit(@program.blocks, 0)
+        ) {
         false -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_SHAPE, 0, profile),
         true -> {
             let lowered: |admitted_bridge|::BlockTranslationStatus = |admitted_bridge|::lower_input(
                 profile,
                 program,
-                @pipeline.emit_workspace.state.external_imports,
+                declarations,
                 parameters,
                 operations,
                 arguments,

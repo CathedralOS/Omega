@@ -384,9 +384,9 @@ public machine test_arm64_process_exit_imports(
     let windows: |driver|::CanonicalNativeResult = compile(bufs, length, |profile|::PROFILE_WINDOWS_ARM64, |fixtures|::all_opt_selections());
     check_pe(@bufs.image_output[..], 43620);
     |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.slot_call_count == 1);
-    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.external_imports.has_process_exit);
-    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.external_imports.count == 1);
-    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.external_imports.name_len == 23);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.external_imports.has_process_exit);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.external_imports.count == 1);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.external_imports.name_len == 23);
 
     // The decoded program carries the same completion even without publication metadata.
     mutable repeat: [u8; 65536];
@@ -406,9 +406,9 @@ public machine test_arm64_process_exit_imports(
     |fixtures|::require_ok(same_image(@bufs.image_output[..], @repeat[..], again.image_byte_length));
     let linux: |driver|::CanonicalNativeResult = compile(bufs, length, |profile|::PROFILE_LINUX_ARM64, |fixtures|::all_opt_selections());
     check_elf(@linux, @bufs.image_output[..], 183);
-    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.external_imports.entries[0].is_linux_syscall);
-    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.external_imports.name_len == 0);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.external_imports.entries[0].is_linux_syscall);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.external_imports.name_len == 0);
     _ = compile(bufs, length, |profile|::PROFILE_MACOS_ARM64, |fixtures|::all_opt_selections());
     check_macho(@bufs.image_output[..], 16777228);
-    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.external_imports.entries[0].symbol_len == 5);
+    |fixtures|::require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.external_imports.entries[0].symbol_len == 5);
 }

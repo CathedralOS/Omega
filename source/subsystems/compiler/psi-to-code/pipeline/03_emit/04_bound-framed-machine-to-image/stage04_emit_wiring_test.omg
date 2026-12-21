@@ -1,3 +1,4 @@
+use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 use {native_artifact_abi_and_artifact_validation}/abi_and_artifact_validation.omg as abi;
 use {backend_native_artifact}/layout_and_identity/runtime_layout.omg as na_runtime;
 use {backend_image_emission}/callback_stack.omg as img_emit_cb;
@@ -137,6 +138,7 @@ machine seed_addition(
     program: @mutable |bound_ir|::BoundFramedMachineProgram
 ) {
     program.admitted = true;
+    program.external_imports.darwin = |runtime_imports|::darwin_runtime();
     program.refusal_code = |bound_ir|::ALLOC_OK;
     program.target_arch = |bound_ir|::BOUND_ARCH_AARCH64;
     program.entry_machine_id = 1u64;

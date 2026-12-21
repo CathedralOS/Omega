@@ -1,3 +1,4 @@
+use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 use {native_image}/imports_and_thunks.omg as thk;
 use arm64_instructions.omg as arm64;
 use hosted_stack.omg;
@@ -115,6 +116,7 @@ machine seed_bound_add_constants(
     bound: @mutable |bound_ir|::BoundFramedMachineProgram
 ) {
     bound.admitted = true;
+    bound.external_imports.darwin = |runtime_imports|::darwin_runtime();
     bound.refusal_code = |bound_ir|::ALLOC_OK;
     bound.target_arch = arch;
     bound.entry_machine_id = 1u64;
@@ -184,154 +186,70 @@ public machine test_pending_batches_keep_the_admitted_entry(
     bufs.bound.entry = |publication|::AdmittedEntry::Published { entry: entry };
     bufs.image_output[0] = 77;
     let all_sel: |selections|::OptimizationSelections = all_opt_selections();
-    let first: |emitter|::EmittedNativeImage = |emitter|::emit_batch(
-        @mutable bufs.workspace.text_bytes[..],
-        @bufs.bound,
-        profile,
-        all_sel,
-        @mutable bufs.workspace.state,
-        @mutable bufs.workspace.function_ids[..],
-        @mutable bufs.workspace.function_offsets[..],
-        @mutable bufs.workspace.call_patch_offsets[..],
-        @mutable bufs.workspace.call_target_machines[..],
-        @mutable bufs.workspace.alpha_symbols[..],
-        @mutable bufs.workspace.alpha_patches[..],
-        @mutable bufs.image_output[..],
-        0,
-        2
-    );
+    let first: |emitter|::EmittedNativeImage = batch(bufs, profile, all_sel, 0);
     require_ok(first.status == |emitter|::EMIT_BATCH_PENDING && bufs.image_output[0] == 77);
     bufs.bound.functions[0].machine_id = 2;
     entry.terminal.program_fingerprint[31] = 2;
     bufs.bound.entry = |publication|::AdmittedEntry::Published { entry: entry };
-    let different: |emitter|::EmittedNativeImage = |emitter|::emit_batch(
-        @mutable bufs.workspace.text_bytes[..],
-        @bufs.bound,
-        profile,
-        all_sel,
-        @mutable bufs.workspace.state,
-        @mutable bufs.workspace.function_ids[..],
-        @mutable bufs.workspace.function_offsets[..],
-        @mutable bufs.workspace.call_patch_offsets[..],
-        @mutable bufs.workspace.call_target_machines[..],
-        @mutable bufs.workspace.alpha_symbols[..],
-        @mutable bufs.workspace.alpha_patches[..],
-        @mutable bufs.image_output[..],
-        1,
-        2
-    );
+    let different: |emitter|::EmittedNativeImage = batch(bufs, profile, all_sel, 1);
     require_ok(!different.admitted && different.status == |emitter|::EMIT_REFUSAL_INVALID_SPAN && bufs.image_output[0] == 77);
 
     bufs.bound.functions[0].machine_id = 1;
-    require_ok(|emitter|::emit_batch(
-        @mutable bufs.workspace.text_bytes[..],
-        @bufs.bound,
-        profile,
-        all_sel,
-        @mutable bufs.workspace.state,
-        @mutable bufs.workspace.function_ids[..],
-        @mutable bufs.workspace.function_offsets[..],
-        @mutable bufs.workspace.call_patch_offsets[..],
-        @mutable bufs.workspace.call_target_machines[..],
-        @mutable bufs.workspace.alpha_symbols[..],
-        @mutable bufs.workspace.alpha_patches[..],
-        @mutable bufs.image_output[..],
-        0,
-        2
-    ).status == |emitter|::EMIT_BATCH_PENDING);
+    require_ok(batch(bufs, profile, all_sel, 0).status == |emitter|::EMIT_BATCH_PENDING);
     entry.physical_source_digest[31] = 10;
     bufs.bound.functions[0].machine_id = 2;
     bufs.bound.entry = |publication|::AdmittedEntry::Published { entry: entry };
-    require_ok(|emitter|::emit_batch(
-        @mutable bufs.workspace.text_bytes[..],
-        @bufs.bound,
-        profile,
-        all_sel,
-        @mutable bufs.workspace.state,
-        @mutable bufs.workspace.function_ids[..],
-        @mutable bufs.workspace.function_offsets[..],
-        @mutable bufs.workspace.call_patch_offsets[..],
-        @mutable bufs.workspace.call_target_machines[..],
-        @mutable bufs.workspace.alpha_symbols[..],
-        @mutable bufs.workspace.alpha_patches[..],
-        @mutable bufs.image_output[..],
-        1,
-        2
-    ).status == |emitter|::EMIT_REFUSAL_INVALID_SPAN);
+    require_ok(batch(bufs, profile, all_sel, 1).status == |emitter|::EMIT_REFUSAL_INVALID_SPAN);
     require_ok(bufs.image_output[0] == 77);
     bufs.bound.functions[0].machine_id = 1;
-    require_ok(|emitter|::emit_batch(
-        @mutable bufs.workspace.text_bytes[..],
-        @bufs.bound,
-        profile,
-        all_sel,
-        @mutable bufs.workspace.state,
-        @mutable bufs.workspace.function_ids[..],
-        @mutable bufs.workspace.function_offsets[..],
-        @mutable bufs.workspace.call_patch_offsets[..],
-        @mutable bufs.workspace.call_target_machines[..],
-        @mutable bufs.workspace.alpha_symbols[..],
-        @mutable bufs.workspace.alpha_patches[..],
-        @mutable bufs.image_output[..],
-        0,
-        2
-    ).status == |emitter|::EMIT_BATCH_PENDING);
+    require_ok(batch(bufs, profile, all_sel, 0).status == |emitter|::EMIT_BATCH_PENDING);
+    bufs.bound.external_imports.count = 1;
+    bufs.bound.external_imports.entries[0] = |publication|::ExternalImportEntry {
+        is_linux_syscall: true,
+        syscall_number: 39,
+        boundary_id: 1,
+        ..
+    };
+    bufs.bound.functions[0].machine_id = 2;
+    require_ok(batch(bufs, profile, all_sel, 1).status == |emitter|::EMIT_REFUSAL_INVALID_SPAN && bufs.image_output[0] == 77);
+    bufs.bound.external_imports.count = 0;
+    bufs.bound.functions[0].machine_id = 1;
+    require_ok(batch(bufs, profile, all_sel, 0).status == |emitter|::EMIT_BATCH_PENDING);
     require_ok(!emit_image(@bufs.bound, |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP, @mutable bufs.workspace, @mutable bufs.image_output[..]).admitted);
     bufs.bound.functions[0].machine_id = 2;
-    require_ok(|emitter|::emit_batch(
-        @mutable bufs.workspace.text_bytes[..],
-        @bufs.bound,
-        profile,
-        all_sel,
-        @mutable bufs.workspace.state,
-        @mutable bufs.workspace.function_ids[..],
-        @mutable bufs.workspace.function_offsets[..],
-        @mutable bufs.workspace.call_patch_offsets[..],
-        @mutable bufs.workspace.call_target_machines[..],
-        @mutable bufs.workspace.alpha_symbols[..],
-        @mutable bufs.workspace.alpha_patches[..],
-        @mutable bufs.image_output[..],
-        1,
-        2
-    ).status == |emitter|::EMIT_REFUSAL_INVALID_SPAN);
+    require_ok(batch(bufs, profile, all_sel, 1).status == |emitter|::EMIT_REFUSAL_INVALID_SPAN);
     require_ok(bufs.image_output[0] == 77);
 
     bufs.bound.functions[0].machine_id = 1;
-    require_ok(|emitter|::emit_batch(
-        @mutable bufs.workspace.text_bytes[..],
-        @bufs.bound,
-        profile,
-        all_sel,
-        @mutable bufs.workspace.state,
-        @mutable bufs.workspace.function_ids[..],
-        @mutable bufs.workspace.function_offsets[..],
-        @mutable bufs.workspace.call_patch_offsets[..],
-        @mutable bufs.workspace.call_target_machines[..],
-        @mutable bufs.workspace.alpha_symbols[..],
-        @mutable bufs.workspace.alpha_patches[..],
-        @mutable bufs.image_output[..],
-        0,
-        2
-    ).status == |emitter|::EMIT_BATCH_PENDING);
+    require_ok(batch(bufs, profile, all_sel, 0).status == |emitter|::EMIT_BATCH_PENDING);
     bufs.bound.functions[0].machine_id = 2;
-    require_ok(|emitter|::emit_batch(
-        @mutable bufs.workspace.text_bytes[..],
-        @bufs.bound,
-        profile,
-        all_sel,
-        @mutable bufs.workspace.state,
-        @mutable bufs.workspace.function_ids[..],
-        @mutable bufs.workspace.function_offsets[..],
-        @mutable bufs.workspace.call_patch_offsets[..],
-        @mutable bufs.workspace.call_target_machines[..],
-        @mutable bufs.workspace.alpha_symbols[..],
-        @mutable bufs.workspace.alpha_patches[..],
-        @mutable bufs.image_output[..],
-        1,
-        2
-    ).admitted);
+    require_ok(batch(bufs, profile, all_sel, 1).admitted);
     require_ok(bufs.image_output[0] == 127);
     require_ok(!emit_image(@bufs.bound, |target_profile_mod|::PROFILE_WINDOWS_X64, @mutable bufs.workspace, @mutable bufs.image_output[..]).admitted);
+
+    machine batch(
+        bufs: @mutable EmitTestBuffers,
+        profile: u8,
+        all_sel: |selections|::OptimizationSelections,
+        first: u64
+    ) -> |emitter|::EmittedNativeImage {
+        |emitter|::emit_batch(
+            @mutable bufs.workspace.text_bytes[..],
+            @bufs.bound,
+            profile,
+            all_sel,
+            @mutable bufs.workspace.state,
+            @mutable bufs.workspace.function_ids[..],
+            @mutable bufs.workspace.function_offsets[..],
+            @mutable bufs.workspace.call_patch_offsets[..],
+            @mutable bufs.workspace.call_target_machines[..],
+            @mutable bufs.workspace.alpha_symbols[..],
+            @mutable bufs.workspace.alpha_patches[..],
+            @mutable bufs.image_output[..],
+            first,
+            2
+        )
+    }
 }
 
 public machine test_emit_integer_word_extensions(
@@ -385,36 +303,36 @@ public machine test_arm64_external_calls(
     satisfies EmitPipelineTests::run
     crashes? Trap {
     let state: @mutable |emitter|::EmitScratch = @mutable bufs.workspace.state;
-    state.external_imports.count = 1;
-    state.external_imports.entries[0] = |publication|::ExternalImportEntry {
+    bufs.bound.external_imports.count = 1;
+    bufs.bound.external_imports.entries[0] = |publication|::ExternalImportEntry {
         is_linux_syscall: true,
         syscall_number: 64,
         param_count: 3,
         ..
     };
-    require_ok(|emitter|::imports_match_profile(@state.external_imports, |target_profile_mod|::PROFILE_LINUX_ARM64, 0));
-    require_ok(!|emitter|::imports_match_profile(@state.external_imports, |target_profile_mod|::PROFILE_MACOS_ARM64, 0));
+    require_ok(|emitter|::imports_match_profile(@bufs.bound.external_imports, |target_profile_mod|::PROFILE_LINUX_ARM64, 0));
+    require_ok(!|emitter|::imports_match_profile(@bufs.bound.external_imports, |target_profile_mod|::PROFILE_MACOS_ARM64, 0));
     mutable bytes: [u8; 20];
     mutable call: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
         opcode: |selected_ir|::SEL_OP_CALL_EXTERNAL,
         call_arg_count: 3,
         ..
     };
-    let count: u64 = |arm64|::emit_external_call(@mutable bytes[..], call, 0, state);
+    let count: u64 = |arm64|::emit_external_call(@bufs.bound.external_imports, @mutable bytes[..], call, 0, state);
     require_ok(count == 20 && read_le_u32_test(@bytes[..], 0) == 0xD2800808u32 && read_le_u32_test(@bytes[..], 16) == 0xD4000001u32);
     require_ok(state.slot_call_count == 0);
-    require_ok(|arm64|::emit_external_call(@mutable bytes[..19], call, 0, state) == |text|::INVALID_OFFSET);
+    require_ok(|arm64|::emit_external_call(@bufs.bound.external_imports, @mutable bytes[..19], call, 0, state) == |text|::INVALID_OFFSET);
     call.call_arg_count = 7;
-    require_ok(|arm64|::emit_external_call(@mutable bytes[..], call, 0, state) == |text|::INVALID_OFFSET);
-    state.external_imports.entries[0].is_process_exit = true;
-    state.external_imports.entries[0].param_count = 1;
-    state.external_imports.has_process_exit = true;
+    require_ok(|arm64|::emit_external_call(@bufs.bound.external_imports, @mutable bytes[..], call, 0, state) == |text|::INVALID_OFFSET);
+    bufs.bound.external_imports.entries[0].is_process_exit = true;
+    bufs.bound.external_imports.entries[0].param_count = 1;
+    bufs.bound.external_imports.has_process_exit = true;
     call.call_arg_count = 1;
-    let exit: u64 = |arm64|::emit_external_call(@mutable bytes[..], call, 0, state);
+    let exit: u64 = |arm64|::emit_external_call(@bufs.bound.external_imports, @mutable bytes[..], call, 0, state);
     require_ok(exit == 16 && read_le_u32_test(@bytes[..], 0) == 0x2A0003E0u32 && read_le_u32_test(@bytes[..], 4) == 0xD2800BC8u32);
     require_ok(read_le_u32_test(@bytes[..], 8) == 0xD4000001u32 && read_le_u32_test(@bytes[..], 12) == 0xD4200000u32);
     call.call_target_id = 1;
-    require_ok(|arm64|::emit_external_call(@mutable bytes[..], call, 0, state) == |text|::INVALID_OFFSET);
+    require_ok(|arm64|::emit_external_call(@bufs.bound.external_imports, @mutable bytes[..], call, 0, state) == |text|::INVALID_OFFSET);
     mutable site: [u8; 12] = |thk|::arm64_slot_call();
     require_ok(|thk|::patch_slot_call(|target_profile_mod|::ARCH_AARCH64, @mutable site[..], 0, 0, 0x100000000u64) != |thk|::THUNK_OK);
     require_ok(|thk|::patch_slot_call(|target_profile_mod|::ARCH_AARCH64, @mutable site[..11], 0, 0, 4096) != |thk|::THUNK_OK);
@@ -448,8 +366,8 @@ public machine test_arm64_external_calls(
         ..
     };
     bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry { terminator_kind: |selected_ir|::SEL_TERM_CRASH, .. };
-    state.external_imports.count = 2;
-    state.external_imports.entries[1] = |publication|::ExternalImportEntry {
+    bufs.bound.external_imports.count = 2;
+    bufs.bound.external_imports.entries[1] = |publication|::ExternalImportEntry {
         boundary_id: 1,
         is_linux_syscall: true,
         syscall_number: 172,
@@ -480,8 +398,8 @@ machine test_linux_syscall_arguments(
     bufs: @mutable EmitTestBuffers
 )
     crashes? Trap {
-    bufs.workspace.state.external_imports.count = 1;
-    bufs.workspace.state.external_imports.entries[0].is_linux_syscall = true;
+    bufs.bound.external_imports.count = 1;
+    bufs.bound.external_imports.entries[0].is_linux_syscall = true;
     mutable bytes: [u8; 12];
     let read: u64 = |x86|::emit_linux_syscall(@mutable bytes[..], 0u32, false, 3, 0, @mutable bufs.workspace.state);
     require_ok(read == 7 && bytes[0] == 184 && bytes[1] == 0 && bytes[5] == 15 && bytes[6] == 5);
@@ -495,8 +413,8 @@ machine test_linux_syscall_arguments(
     let exit: u64 = |x86|::emit_linux_syscall(@mutable bytes[..], 0u32, true, 1, 0, @mutable bufs.workspace.state);
     require_ok(exit == 12 && bytes[4] == 231 && bytes[8] == 15 && bytes[9] == 5 && bytes[10] == 15 && bytes[11] == 11);
     // A zero-argument getpid call must survive the whole ELF path without an IAT patch.
-    bufs.workspace.state.external_imports.entries[0].boundary_id = 1;
-    bufs.workspace.state.external_imports.entries[0].syscall_number = 39;
+    bufs.bound.external_imports.entries[0].boundary_id = 1;
+    bufs.bound.external_imports.entries[0].syscall_number = 39;
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
         opcode: |selected_ir|::SEL_OP_CALL_EXTERNAL,
@@ -588,6 +506,7 @@ public machine test_emit_crash_terminator_ud2_and_brk0(
         out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
     ) {
         out_prog.admitted = true;
+        out_prog.external_imports.darwin = |runtime_imports|::darwin_runtime();
         out_prog.refusal_code = |bound_ir|::ALLOC_OK;
         out_prog.refusal_site = 0u64;
         out_prog.target_arch = arch;
@@ -707,6 +626,7 @@ public machine test_unit_entry_zeroes_exit_register_and_pe_reports_buffer_too_sm
         out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
     ) {
         out_prog.admitted = true;
+        out_prog.external_imports.darwin = |runtime_imports|::darwin_runtime();
         out_prog.refusal_code = |bound_ir|::ALLOC_OK;
         out_prog.refusal_site = 0u64;
         out_prog.target_arch = arch;
@@ -776,6 +696,7 @@ public machine test_emit_sext_i8_i16_i32_x86_64_and_aarch64(
         out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
     ) {
         out_prog.admitted = true;
+        out_prog.external_imports.darwin = |runtime_imports|::darwin_runtime();
         out_prog.refusal_code = |bound_ir|::ALLOC_OK;
         out_prog.refusal_site = 0u64;
         out_prog.target_arch = arch;
@@ -885,6 +806,7 @@ public machine test_emit_refuses_unadmitted_arch_mismatch_and_bad_preg(
 
     // 2. Arch mismatch (x86-64 bound program with macOS ARM64 profile) fails closed.
     bufs.bound.admitted = true;
+    bufs.bound.external_imports.darwin = |runtime_imports|::darwin_runtime();
     let r2: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_MACOS_ARM64,
@@ -909,6 +831,7 @@ machine seed_three_block_branch_cfg(
     bound: @mutable |bound_ir|::BoundFramedMachineProgram
 ) {
     bound.admitted = true;
+    bound.external_imports.darwin = |runtime_imports|::darwin_runtime();
     bound.refusal_code = |bound_ir|::ALLOC_OK;
     bound.target_arch = arch;
     bound.entry_machine_id = 1u64;
@@ -1034,6 +957,7 @@ machine seed_rich_scalar_program(
     out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
 ) {
     out_prog.admitted = true;
+    out_prog.external_imports.darwin = |runtime_imports|::darwin_runtime();
     out_prog.refusal_code = |bound_ir|::ALLOC_OK;
     out_prog.refusal_site = 0u64;
     out_prog.target_arch = arch;
@@ -1187,6 +1111,7 @@ machine seed_two_function_call_program(
     out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
 ) {
     out_prog.admitted = true;
+    out_prog.external_imports.darwin = |runtime_imports|::darwin_runtime();
     out_prog.refusal_code = |bound_ir|::ALLOC_OK;
     out_prog.refusal_site = 0u64;
     out_prog.target_arch = arch;
@@ -1437,6 +1362,7 @@ machine seed_spill_and_mem_program(
     out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
 ) {
     out_prog.admitted = true;
+    out_prog.external_imports.darwin = |runtime_imports|::darwin_runtime();
     out_prog.refusal_code = |bound_ir|::ALLOC_OK;
     out_prog.refusal_site = 0u64;
     out_prog.target_arch = arch;
@@ -1643,6 +1569,7 @@ machine seed_nonzero_entry_spilled_return_program(
     out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
 ) {
     out_prog.admitted = true;
+    out_prog.external_imports.darwin = |runtime_imports|::darwin_runtime();
     out_prog.refusal_code = |bound_ir|::ALLOC_OK;
     out_prog.refusal_site = 0u64;
     out_prog.target_arch = arch;
@@ -1798,6 +1725,7 @@ machine seed_signed_div_rem_program(
     out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
 ) {
     out_prog.admitted = true;
+    out_prog.external_imports.darwin = |runtime_imports|::darwin_runtime();
     out_prog.refusal_code = |bound_ir|::ALLOC_OK;
     out_prog.refusal_site = 0u64;
     out_prog.target_arch = arch;
@@ -1972,6 +1900,7 @@ machine seed_saturating_arith_program(
     out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
 ) {
     out_prog.admitted = true;
+    out_prog.external_imports.darwin = |runtime_imports|::darwin_runtime();
     out_prog.refusal_code = |bound_ir|::ALLOC_OK;
     out_prog.refusal_site = 0u64;
     out_prog.target_arch = arch;
@@ -6452,6 +6381,7 @@ public machine test_emit_alpha_batched_relocatable_link(
     // Batch 0 of 2: fn 1 (main) calls forward fn 2() in Batch 1.
     bufs.bound = |bound_ir|::BoundFramedMachineProgram { .. };
     bufs.bound.admitted = true;
+    bufs.bound.external_imports.darwin = |runtime_imports|::darwin_runtime();
     bufs.bound.target_arch = |bound_ir|::BOUND_ARCH_ALPHA;
     bufs.bound.abi = |bound_ir|::BOUND_ABI_ALPHA;
     bufs.bound.frame_protocol_codec = |bound_ir|::BOUND_CODEC_ALPHA;
@@ -6505,6 +6435,7 @@ public machine test_emit_alpha_batched_relocatable_link(
     // Batch 1 of 2: fn 2 returns unit. Final batch patches the forward call and stamps the 31-byte entry stub.
     bufs.bound = |bound_ir|::BoundFramedMachineProgram { .. };
     bufs.bound.admitted = true;
+    bufs.bound.external_imports.darwin = |runtime_imports|::darwin_runtime();
     bufs.bound.target_arch = |bound_ir|::BOUND_ARCH_ALPHA;
     bufs.bound.abi = |bound_ir|::BOUND_ABI_ALPHA;
     bufs.bound.frame_protocol_codec = |bound_ir|::BOUND_CODEC_ALPHA;
@@ -6562,6 +6493,7 @@ machine seed_alpha_chain_batch(
         && first_index <= total_functions
         && batch_count <= total_functions - first_index {
     bound.admitted = true;
+    bound.external_imports.darwin = |runtime_imports|::darwin_runtime();
     bound.target_arch = |bound_ir|::BOUND_ARCH_ALPHA;
     bound.abi = |bound_ir|::BOUND_ABI_ALPHA;
     bound.frame_protocol_codec = |bound_ir|::BOUND_CODEC_ALPHA;
@@ -6915,7 +6847,7 @@ public machine test_emit_windows_import_calls(
 )
     satisfies EmitPipelineTests::run
     crashes? Trap {
-    let table: @mutable |publication|::ExternalImportTable = @mutable bufs.workspace.state.external_imports;
+    let table: @mutable |publication|::ExternalImportTable = @mutable bufs.bound.external_imports;
     let dll: @[u8] = "kernel32.dll";
     let start: u64 = |publication|::append_external_import_name(table, dll);
     require_ok(start == 0);
@@ -6929,7 +6861,7 @@ public machine test_emit_windows_import_calls(
     bufs.bound.instructions[1].call_target_id = 2;
     require_ok(!emit_image(@bufs.bound, |target_profile_mod|::PROFILE_WINDOWS_ARM64, @mutable bufs.workspace, @mutable bufs.image_output[..]).admitted);
     bufs.bound.instructions[1].call_target_id = 1;
-    bufs.workspace.state.external_imports.entries[0].library_len = 0;
+    bufs.bound.external_imports.entries[0].library_len = 0;
     require_ok(!emit_image(@bufs.bound, |target_profile_mod|::PROFILE_WINDOWS_ARM64, @mutable bufs.workspace, @mutable bufs.image_output[..]).admitted);
 
     machine add_import(
@@ -7020,7 +6952,7 @@ public machine test_emit_macho_external_imports_and_refusals(
     let lib: @[u8] = "/usr/lib/libSystem.B.dylib";
     let sym_write: @[u8] = "_write";
     let sym_exit: @[u8] = "_exit";
-    let tbl: @mutable |publication|::ExternalImportTable = @mutable bufs.workspace.state.external_imports;
+    let tbl: @mutable |publication|::ExternalImportTable = @mutable bufs.bound.external_imports;
     |publication|::reset_external_imports(tbl);
     let lib0: u64 = |publication|::append_external_import_name(tbl, lib);
     let sym0: u64 = |publication|::append_external_import_name(tbl, sym_write);
@@ -7168,7 +7100,7 @@ public machine test_emit_macho_external_imports_and_refusals(
     bufs.bound.target_arch = |bound_ir|::BOUND_ARCH_X86_64;
     bufs.bound.instruction_count = 2u64;
     bufs.bound.blocks[0].instructions_len = 2u64;
-    bufs.workspace.state.external_imports.count = |publication|::MAX_EXTERNAL_IMPORTS + 1u64;
+    bufs.bound.external_imports.count = |publication|::MAX_EXTERNAL_IMPORTS + 1u64;
     bufs.bound.instructions[0].call_target_id = 0u64;
     let bad_count: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,

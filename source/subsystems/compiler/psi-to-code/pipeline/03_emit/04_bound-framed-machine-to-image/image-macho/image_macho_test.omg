@@ -1,3 +1,4 @@
+use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 // Unit tests for image_macho mirroring Rust tests in
 // `image-macho/src/{file_layout/plan,code_signature,dyld_linking/rebases}/tests.rs`.
 
@@ -479,7 +480,7 @@ public machine test_macho_load_commands(
 
     // Mirrors Rust `dylib_command_is_self_describing_and_8_byte_aligned`.
     let libsys: @[u8] = "/usr/lib/libSystem.B.dylib";
-    let meta: |mlc|::MachoDylibMeta = |mlc|::macho_dylib_meta_for_install_name(libsys);
+    let meta: |mlc|::MachoDylibMeta = |mlc|::macho_dylib_meta_for_install_name(|runtime_imports|::darwin_runtime(), libsys);
     assert_true(meta.current_version == (1351u32 << 16u32));
     let dylib_end: u64 = |mlc|::write_macho_load_dylib_command(@mutable bufs.cmd_buf[..], 0u64, libsys, meta);
     assert_true(dylib_end == 56u64 && dylib_end % 8u64 == 0u64);
@@ -504,7 +505,7 @@ public machine test_macho_load_commands(
     assert_true(p3 == 488u64);
     let p4: u64 = |mlc|::write_macho_linkedit_segment(@mutable bufs.cmd_buf[..], p3, 0x100008000u64, 0x8000u64, 0x4000u64, 0x4000u64);
     let p5: u64 = |mlc|::write_macho_uuid_command(@mutable bufs.cmd_buf[..], p4);
-    let p6: u64 = |mlc|::write_macho_load_dylinker_command(@mutable bufs.cmd_buf[..], p5);
+    let p6: u64 = |mlc|::write_macho_load_dylinker_command(@mutable bufs.cmd_buf[..], p5, |runtime_imports|::darwin_runtime());
     let p7: u64 = |mlc|::write_macho_main_command(@mutable bufs.cmd_buf[..], p6, 0x400u64, 0u64);
     let p8: u64 = |mlc|::write_macho_executable_build_version_command(@mutable bufs.cmd_buf[..], p7);
     let p9: u64 = |mlc|::write_macho_symtab_command(@mutable bufs.cmd_buf[..], p8, 0u32, 0u32, 0u32, 0u32);
@@ -691,7 +692,7 @@ public machine test_macho_loader_fixups_validation(
     let p2: u64 = |mlc|::write_macho_executable_text_segment(@mutable bufs.fixup_img[..], p1, 0x260u64, 16u64, 0x4000u64, 0x4000u64);
     let p3: u64 = |mlc|::write_macho_executable_data_segment(@mutable bufs.fixup_img[..], p2, 0x4000u64, 16u64, 0u64, 0u64, 0x4000u64, 8u64);
     let p4: u64 = |mlc|::write_macho_linkedit_segment(@mutable bufs.fixup_img[..], p3, 0x100008000u64, reb_off as u64, 256u64, 0x4000u64);
-    let meta: |mlc|::MachoDylibMeta = |mlc|::macho_dylib_meta_for_install_name(libsys);
+    let meta: |mlc|::MachoDylibMeta = |mlc|::macho_dylib_meta_for_install_name(|runtime_imports|::darwin_runtime(), libsys);
     let p5: u64 = |mlc|::write_macho_load_dylib_command(@mutable bufs.fixup_img[..], p4, libsys, meta);
     assert_true(p5 == 536u64);
     let p6: u64 = |mlc|::write_macho_dyld_info_command(@mutable bufs.fixup_img[..], 536u64, reb_off, reb_sz, bind_off, bind_sz);
@@ -849,6 +850,7 @@ public machine test_macho_end_to_end_executable_emission_and_loader_mapping(
     copy_slice(@zero8[..], @mutable bufs.data_bytes[..], 0u64);
     copy_slice(@zero8[..], @mutable bufs.data_bytes[..], 8u64);
     let probe: |memit|::MachoEmitResult = |memit|::emit_macho_executable_image(
+        |runtime_imports|::darwin_runtime(),
         @mutable bufs.sha_state,
         @mutable bufs.sig_blob[..],
         @bufs.thunk_text[0..16],
@@ -887,6 +889,7 @@ public machine test_macho_end_to_end_executable_emission_and_loader_mapping(
     copy_slice(@pref_bytes[..], @mutable bufs.data_bytes[..], 0u64);
 
     let emitted: |memit|::MachoEmitResult = |memit|::emit_macho_executable_image(
+        |runtime_imports|::darwin_runtime(),
         @mutable bufs.sha_state,
         @mutable bufs.sig_blob[..],
         @bufs.thunk_text[0..16],
@@ -1303,6 +1306,7 @@ public machine test_macho_shared_component_dylib_emission_and_export_validation(
     assert_true(bad_dylib_isa.status == |memit|::EMIT_ERR_INVALID_INPUT);
 
     let bad_exe_nsyms: |memit|::MachoEmitResult = |memit|::emit_macho_executable_image(
+        |runtime_imports|::darwin_runtime(),
         @mutable bufs.sha_state,
         @mutable bufs.sig_blob[..],
         @bufs.thunk_text[0..16],
@@ -1484,6 +1488,7 @@ public machine test_arm64_16k_code_signature_and_emission(
     bufs.thunk_text[3] = 0xd6u8;
 
     let exe_a64: |memit|::MachoEmitResult = |memit|::emit_macho_executable_image(
+        |runtime_imports|::darwin_runtime(),
         @mutable bufs.sha_state,
         @mutable bufs.sig_blob[..],
         @bufs.thunk_text[0..4],
@@ -1852,6 +1857,7 @@ public machine test_emit_macho_and_imports_fail_closed(
 
     // entry_symbol_offset >= text_bytes.length -> EMIT_ERR_INVALID_INPUT.
     assert_true(|memit|::emit_macho_executable_image(
+        |runtime_imports|::darwin_runtime(),
         @mutable bufs.sha_state,
         @mutable bufs.sig_blob[..],
         @bufs.thunk_text[0..4],
@@ -1875,6 +1881,7 @@ public machine test_emit_macho_and_imports_fail_closed(
 
     // nsyms == 0 with non-empty strtab_bytes -> EMIT_ERR_INVALID_INPUT.
     assert_true(|memit|::emit_macho_executable_image(
+        |runtime_imports|::darwin_runtime(),
         @mutable bufs.sha_state,
         @mutable bufs.sig_blob[..],
         @bufs.thunk_text[0..4],
@@ -1898,6 +1905,7 @@ public machine test_emit_macho_and_imports_fail_closed(
 
     // nsyms == 1 with empty strtab_bytes -> EMIT_ERR_INVALID_INPUT.
     assert_true(|memit|::emit_macho_executable_image(
+        |runtime_imports|::darwin_runtime(),
         @mutable bufs.sha_state,
         @mutable bufs.sig_blob[..],
         @bufs.thunk_text[0..4],
@@ -1922,6 +1930,7 @@ public machine test_emit_macho_and_imports_fail_closed(
     // Embedded NUL in code_sig_identifier -> EMIT_ERR_INVALID_INPUT.
     let bad_ident: [u8; 4] = [0x6fu8, 0u8, 0x6du8, 0x67u8];
     assert_true(|memit|::emit_macho_executable_image(
+        |runtime_imports|::darwin_runtime(),
         @mutable bufs.sha_state,
         @mutable bufs.sig_blob[..],
         @bufs.thunk_text[0..4],
@@ -1946,6 +1955,7 @@ public machine test_emit_macho_and_imports_fail_closed(
     // Empty dylib install name -> EMIT_ERR_INVALID_INPUT.
     bufs.dylib_roster[0] = |mimp|::TextSpan { start: 0u64, len: 0u64 };
     assert_true(|memit|::emit_macho_executable_image(
+        |runtime_imports|::darwin_runtime(),
         @mutable bufs.sha_state,
         @mutable bufs.sig_blob[..],
         @bufs.thunk_text[0..4],
@@ -2627,7 +2637,7 @@ public machine test_macho_lifted_4096_path_install_and_ident_caps(
 
     // Fill a 4200-byte non-NUL path in bufs.arm64_code[0..4200].
     fill_ascii_path(@mutable bufs.arm64_code[0u64..4200u64], 0u64);
-    let long_meta: |mlc|::MachoDylibMeta = |mlc|::macho_dylib_meta_for_install_name(@bufs.arm64_code[0u64..4200u64]);
+    let long_meta: |mlc|::MachoDylibMeta = |mlc|::macho_dylib_meta_for_install_name(|runtime_imports|::darwin_runtime(), @bufs.arm64_code[0u64..4200u64]);
 
     let load_end: u64 = |m_ep|::macho_write_load_dylib_command(@mutable bufs.emit_out[..], 0u64, @bufs.arm64_code[0u64..4200u64], long_meta);
     assert_true(load_end == 4232u64);

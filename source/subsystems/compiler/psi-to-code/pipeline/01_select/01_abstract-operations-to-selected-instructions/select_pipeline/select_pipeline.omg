@@ -2529,6 +2529,7 @@ public machine select_range(
                                 true -> status,
                                 false -> {
                                     out_selected.entry = abstract_program.entry;
+                                    out_selected.external_imports = abstract_program.external_imports;
                                     out_selected.admitted = true;
                                     |selected_ir|::SELECT_OK
                                 }

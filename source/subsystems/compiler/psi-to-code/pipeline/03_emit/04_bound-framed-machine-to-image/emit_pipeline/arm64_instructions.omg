@@ -16,6 +16,7 @@ use {selected_instruction_operations}/instructions/aarch64_logical_immediate.omg
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 
 machine encode_aarch64_instruction(
+    imports: @|publication|::ExternalImportTable,
     text_store: @mutable [u8],
     inst: |bound_ir|::BoundInstructionEntry,
     site: u64,
@@ -1125,7 +1126,7 @@ machine encode_aarch64_instruction(
             let patch_off: u64 = cursor.text_len;
             let external: bool = op == |selected_ir|::SEL_OP_CALL_EXTERNAL;
             let after_call: u64 = match external {
-                true -> emit_external_call(text_store, inst, patch_off, workspace),
+                true -> emit_external_call(imports, text_store, inst, patch_off, workspace),
                 false -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_BL, patch_off, text_store)
             };
             let recorded: bool = after_call <= |text|::REL32_SPAN && (external || |patches|::record_call_patch(
@@ -1280,6 +1281,7 @@ machine encode_aarch64_instruction(
 }
 
 machine emit_external_call(
+    imports: @|publication|::ExternalImportTable,
     text_store: @mutable [u8],
     inst: |bound_ir|::BoundInstructionEntry,
     offset: u64,
@@ -1288,10 +1290,10 @@ machine emit_external_call(
     let index: u64 = inst.call_target_id;
     let slot: u64 = workspace.slot_call_count;
     transition {
-        index >= workspace.external_imports.count || index >= workspace.external_imports.entries.length || inst.result_storage_bytes != 0 || inst.high_result.present || inst.outgoing_bytes != 0 || inst.call_arg_count > 8 || (offset & 3) != 0 ->
+        index >= imports.count || index >= imports.entries.length || inst.result_storage_bytes != 0 || inst.high_result.present || inst.outgoing_bytes != 0 || inst.call_arg_count > 8 || (offset & 3) != 0 ->
             |text|::INVALID_OFFSET,
         _ -> {
-            let entry: |publication|::ExternalImportEntry = workspace.external_imports.entries[index];
+            let entry: |publication|::ExternalImportEntry = imports.entries[index];
             transition {
                 entry.is_process_exit && inst.call_arg_count != 1 -> |text|::INVALID_OFFSET,
                 entry.is_linux_syscall && inst.call_arg_count > 6 -> |text|::INVALID_OFFSET,
