@@ -7,7 +7,8 @@ use super::super::borrowed_storage::{CapturedStorage, StorageTransfer};
 use calling_conventions::{CallSignature, ValueShape};
 use runtime_abi::NativeBorrowedStorageLayout;
 use semantic_vocabulary::{
-    CanonicalStructuralPathSegment, IntegerSign, IntegerType, IntegerValue, ScalarType,
+    BoundaryMachineId, CanonicalStructuralPathSegment, IntegerSign, IntegerType, IntegerValue,
+    ScalarType,
 };
 use std::rc::Rc;
 use target_vocabulary::NormalizedForeignCallBinding;
@@ -24,6 +25,7 @@ use terminal_psi::{
 
 pub(in crate::execution::host_imports) struct CStringLengthImport {
     signature: TerminalImportSignature,
+    boundary: BoundaryMachineId,
     input_layout: Option<NativeBorrowedStorageLayout>, // None for a single-byte loan (measured via original_length); Some for a byte array.
     result_type: IntegerType,
     original_length: Option<u128>, // Measured over a byte loan's original allocation and consumed by that call.
@@ -102,6 +104,7 @@ impl CStringLengthImport {
         )?;
         Ok(Some(Self {
             signature,
+            boundary: declaration.id,
             input_layout,
             result_type,
             original_length: None,
@@ -170,9 +173,13 @@ impl TerminalEffectHandler for CStringLengthImport {
             "strlen invocation differs from its admitted storage/ABI contract",
         );
         let call = super::super::call_operands(effect, invalid)?;
-        if !call.arguments.is_empty()
+        if *call.boundary != self.boundary
+            || !call.arguments.is_empty()
             || *call.result != self.signature.result
             || call.structural_arguments.len() != 1
+            || call.structural_arguments[0].structural_type
+                != self.signature.structural_parameters[0].structural_type
+            || !matches!(call.byte_sequence_arguments, [None])
             || !byte_buffers.is_empty()
         {
             return Err(invalid());
@@ -181,7 +188,7 @@ impl TerminalEffectHandler for CStringLengthImport {
             let length = self.original_length.take().ok_or_else(|| {
                 TerminalEffectRejection::new("strlen byte loan has no original allocation")
             })?;
-            return Ok(self.length_result(length));
+            return self.length_result(length);
         }
         let captured = CapturedStorage::capture(
             0,
@@ -193,16 +200,22 @@ impl TerminalEffectHandler for CStringLengthImport {
         )?;
         // The prefix includes its NUL terminator, which `strlen` does not count.
         let length = captured.terminated_prefix()?.len() - 1;
-        Ok(self.length_result(length as u128))
+        self.length_result(length as u128)
     }
 }
 
 impl CStringLengthImport {
-    fn length_result(&self, length: u128) -> TerminalEffectResult {
-        TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
+    fn length_result(&self, length: u128) -> Result<TerminalEffectResult, TerminalEffectRejection> {
+        let value = IntegerValue::Unsigned(length);
+        if !self.result_type.admits(value) {
+            return Err(TerminalEffectRejection::new(
+                "strlen length exceeds its unsigned 64-bit carrier",
+            ));
+        }
+        Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
             scalar_type: self.result_type,
-            value: IntegerValue::Unsigned(length),
-        })
+            value,
+        }))
     }
 }
 
@@ -248,14 +261,17 @@ fn terminated_length<'cell>(
         }
         let TerminalScalarValue::Integer {
             scalar_type,
-            value: IntegerValue::Unsigned(byte),
+            value: int_value @ IntegerValue::Unsigned(byte),
         } = cell.value()
         else {
             return Err(TerminalEffectRejection::new(
                 "strlen text crosses a byte the interpreter cannot read",
             ));
         };
-        if scalar_type.bits() != Some(8) || scalar_type.sign() != IntegerSign::Unsigned {
+        if scalar_type.bits() != Some(8)
+            || scalar_type.sign() != IntegerSign::Unsigned
+            || !scalar_type.admits(int_value)
+        {
             return Err(TerminalEffectRejection::new(
                 "strlen text crosses a byte the interpreter cannot read",
             ));
@@ -289,7 +305,7 @@ fn terminated_length<'cell>(
     for (offset, (index, cell)) in bytes.into_iter().enumerate() {
         let TerminalScalarValue::Integer {
             scalar_type,
-            value: IntegerValue::Unsigned(byte),
+            value: int_value @ IntegerValue::Unsigned(byte),
         } = cell.value()
         else {
             return Err(TerminalEffectRejection::new(
@@ -299,6 +315,7 @@ fn terminated_length<'cell>(
         if first.checked_add(offset as u64) != Some(index)
             || scalar_type.bits() != Some(8)
             || scalar_type.sign() != IntegerSign::Unsigned
+            || !scalar_type.admits(int_value)
         {
             return Err(TerminalEffectRejection::new(
                 "strlen text crosses a byte the interpreter cannot read",

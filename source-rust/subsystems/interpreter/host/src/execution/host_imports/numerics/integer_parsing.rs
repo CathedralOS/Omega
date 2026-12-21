@@ -6,7 +6,7 @@ use super::super::TerminalRuntimeError;
 use super::super::borrowed_storage::{CapturedStorage, PointerOutputPlan, StorageTransfer};
 use calling_conventions::{CallSignature, ValueShape};
 use runtime_abi::NativeBorrowedStorageLayout;
-use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
+use semantic_vocabulary::{BoundaryMachineId, IntegerSign, IntegerType, IntegerValue, ScalarType};
 use target::TargetProfile;
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
@@ -22,6 +22,7 @@ use terminal_psi::{
 
 pub(in crate::execution::host_imports) struct IntegerParsingImport {
     signature: TerminalImportSignature,
+    boundary: BoundaryMachineId,
     input_layout: Option<NativeBorrowedStorageLayout>, // None for a single-byte primitive loan; Some for an array/record layout.
     output_path: Vec<StructuralPathSegment>,
     output_access: StructuralAccess,
@@ -174,6 +175,7 @@ impl IntegerParsingImport {
         )?;
         Ok(Some(Self {
             signature,
+            boundary: declaration.id,
             input_layout,
             output_path: reference_output.path.clone(),
             output_access: reference_output.access,
@@ -220,9 +222,16 @@ impl TerminalEffectHandler for IntegerParsingImport {
         else {
             return Err(invalid());
         };
-        if *scalar_type != self.base_type
+        if *call.boundary != self.boundary
+            || *scalar_type != self.base_type
+            || !self.base_type.admits(IntegerValue::Signed(*base))
             || *call.result != self.signature.result
             || call.structural_arguments.len() != 2
+            || call.structural_arguments[0].structural_type
+                != self.signature.structural_parameters[0].structural_type
+            || call.structural_arguments[1].structural_type
+                != self.signature.structural_parameters[1].structural_type
+            || !matches!(call.byte_sequence_arguments, [None, None])
             || !byte_buffers.is_empty()
             || buffers.len() != 2
         {
