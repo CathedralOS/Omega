@@ -686,163 +686,90 @@ macro_rules! non_slot_instruction_kinds {
     };
 }
 
-impl SelectedInstructionKind {
-    /// Returns the frame or local storage slot referenced by this instruction, if any.
-    ///
-    /// Matched exhaustively with no wildcard arm so adding a new instruction kind
-    /// requires classifying its slot behavior at compile time.
-    pub const fn slot_ref(&self) -> Option<InstructionSlotRef> {
-        match *self {
+// Matching a value copies just the fields needed by the const query. Matching
+// a mutable reference passes those same fields by reference to the rewriter.
+// Keep the non-slot pattern exhaustive so adding an opcode requires a decision.
+macro_rules! visit_slot {
+    ($kind:expr, $frame:ident, $local:ident, $absent:expr) => {{
+        use FrameSlotAccessKind::{Address, Load, Store};
+
+        match $kind {
             Self::Load8Frame { slot, byte_offset } => {
-                Some(InstructionSlotRef::Frame(FrameSlotAccess {
-                    slot,
-                    byte_offset,
-                    access: FrameSlotAccessKind::Load { byte_width: 1 },
-                }))
+                $frame(slot, byte_offset, Load { byte_width: 1 })
             }
             Self::Load16Frame { slot, byte_offset } => {
-                Some(InstructionSlotRef::Frame(FrameSlotAccess {
-                    slot,
-                    byte_offset,
-                    access: FrameSlotAccessKind::Load { byte_width: 2 },
-                }))
+                $frame(slot, byte_offset, Load { byte_width: 2 })
             }
             Self::Load32Frame { slot, byte_offset } => {
-                Some(InstructionSlotRef::Frame(FrameSlotAccess {
-                    slot,
-                    byte_offset,
-                    access: FrameSlotAccessKind::Load { byte_width: 4 },
-                }))
+                $frame(slot, byte_offset, Load { byte_width: 4 })
             }
-            Self::Load64Frame { slot, byte_offset } => {
-                Some(InstructionSlotRef::Frame(FrameSlotAccess {
-                    slot,
-                    byte_offset,
-                    access: FrameSlotAccessKind::Load { byte_width: 8 },
-                }))
+            Self::Load64Frame { slot, byte_offset }
+            | Self::LoadFloat64Frame { slot, byte_offset } => {
+                $frame(slot, byte_offset, Load { byte_width: 8 })
             }
-            Self::PackedLoad256Frame { slot, byte_offset } => {
-                Some(InstructionSlotRef::Frame(FrameSlotAccess {
-                    slot,
-                    byte_offset,
-                    access: FrameSlotAccessKind::Load { byte_width: 32 },
-                }))
+            Self::PackedLoad256Frame { slot, byte_offset }
+            | Self::PackedLoad128FramePair { slot, byte_offset } => {
+                $frame(slot, byte_offset, Load { byte_width: 32 })
             }
             Self::PackedLoad512Frame { slot, byte_offset } => {
-                Some(InstructionSlotRef::Frame(FrameSlotAccess {
-                    slot,
-                    byte_offset,
-                    access: FrameSlotAccessKind::Load { byte_width: 64 },
-                }))
+                $frame(slot, byte_offset, Load { byte_width: 64 })
             }
             Self::PackedLoad128Frame { slot, byte_offset } => {
-                Some(InstructionSlotRef::Frame(FrameSlotAccess {
-                    slot,
-                    byte_offset,
-                    access: FrameSlotAccessKind::Load { byte_width: 16 },
-                }))
-            }
-            Self::PackedLoad128FramePair { slot, byte_offset } => {
-                Some(InstructionSlotRef::Frame(FrameSlotAccess {
-                    slot,
-                    byte_offset,
-                    access: FrameSlotAccessKind::Load { byte_width: 32 },
-                }))
-            }
-            Self::LoadFloat64Frame { slot, byte_offset } => {
-                Some(InstructionSlotRef::Frame(FrameSlotAccess {
-                    slot,
-                    byte_offset,
-                    access: FrameSlotAccessKind::Load { byte_width: 8 },
-                }))
+                $frame(slot, byte_offset, Load { byte_width: 16 })
             }
             Self::Store8Frame { slot, byte_offset } => {
-                Some(InstructionSlotRef::Frame(FrameSlotAccess {
-                    slot,
-                    byte_offset,
-                    access: FrameSlotAccessKind::Store { byte_width: 1 },
-                }))
+                $frame(slot, byte_offset, Store { byte_width: 1 })
             }
             Self::Store16Frame { slot, byte_offset } => {
-                Some(InstructionSlotRef::Frame(FrameSlotAccess {
-                    slot,
-                    byte_offset,
-                    access: FrameSlotAccessKind::Store { byte_width: 2 },
-                }))
+                $frame(slot, byte_offset, Store { byte_width: 2 })
             }
             Self::Store32Frame { slot, byte_offset } => {
-                Some(InstructionSlotRef::Frame(FrameSlotAccess {
-                    slot,
-                    byte_offset,
-                    access: FrameSlotAccessKind::Store { byte_width: 4 },
-                }))
+                $frame(slot, byte_offset, Store { byte_width: 4 })
             }
-            Self::Store64 { slot, byte_offset } => {
-                Some(InstructionSlotRef::Frame(FrameSlotAccess {
-                    slot,
-                    byte_offset,
-                    access: FrameSlotAccessKind::Store { byte_width: 8 },
-                }))
+            Self::Store64 { slot, byte_offset } | Self::StoreFloat64Frame { slot, byte_offset } => {
+                $frame(slot, byte_offset, Store { byte_width: 8 })
             }
-            Self::PackedStore256Frame { slot, byte_offset } => {
-                Some(InstructionSlotRef::Frame(FrameSlotAccess {
-                    slot,
-                    byte_offset,
-                    access: FrameSlotAccessKind::Store { byte_width: 32 },
-                }))
+            Self::PackedStore256Frame { slot, byte_offset }
+            | Self::PackedStore128FramePair { slot, byte_offset } => {
+                $frame(slot, byte_offset, Store { byte_width: 32 })
             }
             Self::PackedStore512Frame { slot, byte_offset } => {
-                Some(InstructionSlotRef::Frame(FrameSlotAccess {
-                    slot,
-                    byte_offset,
-                    access: FrameSlotAccessKind::Store { byte_width: 64 },
-                }))
+                $frame(slot, byte_offset, Store { byte_width: 64 })
             }
             Self::PackedStore128Frame { slot, byte_offset } => {
-                Some(InstructionSlotRef::Frame(FrameSlotAccess {
-                    slot,
-                    byte_offset,
-                    access: FrameSlotAccessKind::Store { byte_width: 16 },
-                }))
+                $frame(slot, byte_offset, Store { byte_width: 16 })
             }
-            Self::PackedStore128FramePair { slot, byte_offset } => {
-                Some(InstructionSlotRef::Frame(FrameSlotAccess {
-                    slot,
-                    byte_offset,
-                    access: FrameSlotAccessKind::Store { byte_width: 32 },
-                }))
-            }
-            Self::StoreFloat64Frame { slot, byte_offset } => {
-                Some(InstructionSlotRef::Frame(FrameSlotAccess {
-                    slot,
-                    byte_offset,
-                    access: FrameSlotAccessKind::Store { byte_width: 8 },
-                }))
-            }
-            Self::FrameAddress { slot, byte_offset } => {
-                Some(InstructionSlotRef::Frame(FrameSlotAccess {
-                    slot,
-                    byte_offset,
-                    access: FrameSlotAccessKind::Address,
-                }))
-            }
-            Self::SaveFloatingControl { slot } => {
-                Some(InstructionSlotRef::DedicatedLocal { slot, writes: true })
-            }
+            Self::FrameAddress { slot, byte_offset } => $frame(slot, byte_offset, Address),
+            Self::SaveFloatingControl { slot } => $local(slot, true),
             Self::HostedWriteByteI32 { slot } | Self::RestoreFloatingControl { slot } => {
-                Some(InstructionSlotRef::DedicatedLocal {
-                    slot,
-                    writes: false,
-                })
+                $local(slot, false)
             }
-            non_slot_instruction_kinds!() => None,
+            non_slot_instruction_kinds!() => $absent,
         }
+    }};
+}
+
+impl SelectedInstructionKind {
+    /// The frame or dedicated local referenced by this instruction.
+    pub const fn slot_ref(&self) -> Option<InstructionSlotRef> {
+        const fn frame(
+            slot: FrameStorageSlotId,
+            byte_offset: u32,
+            access: FrameSlotAccessKind,
+        ) -> Option<InstructionSlotRef> {
+            Some(InstructionSlotRef::Frame(FrameSlotAccess {
+                slot,
+                byte_offset,
+                access,
+            }))
+        }
+        const fn local(slot: LocalStorageSlotId, writes: bool) -> Option<InstructionSlotRef> {
+            Some(InstructionSlotRef::DedicatedLocal { slot, writes })
+        }
+        visit_slot!(*self, frame, local, None)
     }
 
-    /// Mutably visits any `FrameStorageSlotId` or `LocalStorageSlotId` carried by
-    /// this instruction, allowing fallible remapping.
-    ///
-    /// Matched exhaustively with no wildcard arm.
+    /// Remap a frame or dedicated local in place and propagate any refusal.
     pub fn try_visit_slots_mut<E>(
         &mut self,
         mut visit_frame: impl FnMut(
@@ -852,214 +779,16 @@ impl SelectedInstructionKind {
         ) -> Result<(), E>,
         mut visit_local: impl FnMut(&mut LocalStorageSlotId, bool) -> Result<(), E>,
     ) -> Result<(), E> {
-        match self {
-            Self::Load8Frame { slot, byte_offset } => visit_frame(
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Load { byte_width: 1 },
-            ),
-            Self::Load16Frame { slot, byte_offset } => visit_frame(
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Load { byte_width: 2 },
-            ),
-            Self::Load32Frame { slot, byte_offset } => visit_frame(
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Load { byte_width: 4 },
-            ),
-            Self::Load64Frame { slot, byte_offset } => visit_frame(
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Load { byte_width: 8 },
-            ),
-            Self::PackedLoad256Frame { slot, byte_offset } => visit_frame(
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Load { byte_width: 32 },
-            ),
-            Self::PackedLoad512Frame { slot, byte_offset } => visit_frame(
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Load { byte_width: 64 },
-            ),
-            Self::PackedLoad128Frame { slot, byte_offset } => visit_frame(
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Load { byte_width: 16 },
-            ),
-            Self::PackedLoad128FramePair { slot, byte_offset } => visit_frame(
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Load { byte_width: 32 },
-            ),
-            Self::LoadFloat64Frame { slot, byte_offset } => visit_frame(
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Load { byte_width: 8 },
-            ),
-            Self::Store8Frame { slot, byte_offset } => visit_frame(
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Store { byte_width: 1 },
-            ),
-            Self::Store16Frame { slot, byte_offset } => visit_frame(
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Store { byte_width: 2 },
-            ),
-            Self::Store32Frame { slot, byte_offset } => visit_frame(
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Store { byte_width: 4 },
-            ),
-            Self::Store64 { slot, byte_offset } => visit_frame(
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Store { byte_width: 8 },
-            ),
-            Self::PackedStore256Frame { slot, byte_offset } => visit_frame(
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Store { byte_width: 32 },
-            ),
-            Self::PackedStore512Frame { slot, byte_offset } => visit_frame(
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Store { byte_width: 64 },
-            ),
-            Self::PackedStore128Frame { slot, byte_offset } => visit_frame(
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Store { byte_width: 16 },
-            ),
-            Self::PackedStore128FramePair { slot, byte_offset } => visit_frame(
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Store { byte_width: 32 },
-            ),
-            Self::StoreFloat64Frame { slot, byte_offset } => visit_frame(
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Store { byte_width: 8 },
-            ),
-            Self::FrameAddress { slot, byte_offset } => {
-                visit_frame(slot, byte_offset, FrameSlotAccessKind::Address)
-            }
-            Self::SaveFloatingControl { slot } => visit_local(slot, true),
-            Self::HostedWriteByteI32 { slot } | Self::RestoreFloatingControl { slot } => {
-                visit_local(slot, false)
-            }
-            non_slot_instruction_kinds!() => Ok(()),
-        }
+        visit_slot!(self, visit_frame, visit_local, Ok(()))
     }
 
-    /// Mutable access to the `(slot, byte_offset, access_kind)` of any instruction
-    /// carrying a `FrameStorageSlotId`.
-    ///
-    /// Matched exhaustively with no wildcard arm.
+    /// Borrow the slot and offset of a frame access for rewriting.
     pub fn frame_slot_mut(
         &mut self,
     ) -> Option<(&mut FrameStorageSlotId, &mut u32, FrameSlotAccessKind)> {
-        match self {
-            Self::Load8Frame { slot, byte_offset } => Some((
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Load { byte_width: 1 },
-            )),
-            Self::Load16Frame { slot, byte_offset } => Some((
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Load { byte_width: 2 },
-            )),
-            Self::Load32Frame { slot, byte_offset } => Some((
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Load { byte_width: 4 },
-            )),
-            Self::Load64Frame { slot, byte_offset } => Some((
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Load { byte_width: 8 },
-            )),
-            Self::PackedLoad256Frame { slot, byte_offset } => Some((
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Load { byte_width: 32 },
-            )),
-            Self::PackedLoad512Frame { slot, byte_offset } => Some((
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Load { byte_width: 64 },
-            )),
-            Self::PackedLoad128Frame { slot, byte_offset } => Some((
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Load { byte_width: 16 },
-            )),
-            Self::PackedLoad128FramePair { slot, byte_offset } => Some((
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Load { byte_width: 32 },
-            )),
-            Self::LoadFloat64Frame { slot, byte_offset } => Some((
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Load { byte_width: 8 },
-            )),
-            Self::Store8Frame { slot, byte_offset } => Some((
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Store { byte_width: 1 },
-            )),
-            Self::Store16Frame { slot, byte_offset } => Some((
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Store { byte_width: 2 },
-            )),
-            Self::Store32Frame { slot, byte_offset } => Some((
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Store { byte_width: 4 },
-            )),
-            Self::Store64 { slot, byte_offset } => Some((
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Store { byte_width: 8 },
-            )),
-            Self::PackedStore256Frame { slot, byte_offset } => Some((
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Store { byte_width: 32 },
-            )),
-            Self::PackedStore512Frame { slot, byte_offset } => Some((
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Store { byte_width: 64 },
-            )),
-            Self::PackedStore128Frame { slot, byte_offset } => Some((
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Store { byte_width: 16 },
-            )),
-            Self::PackedStore128FramePair { slot, byte_offset } => Some((
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Store { byte_width: 32 },
-            )),
-            Self::StoreFloat64Frame { slot, byte_offset } => Some((
-                slot,
-                byte_offset,
-                FrameSlotAccessKind::Store { byte_width: 8 },
-            )),
-            Self::FrameAddress { slot, byte_offset } => {
-                Some((slot, byte_offset, FrameSlotAccessKind::Address))
-            }
-            Self::HostedWriteByteI32 { .. }
-            | Self::SaveFloatingControl { .. }
-            | Self::RestoreFloatingControl { .. }
-            | non_slot_instruction_kinds!() => None,
-        }
+        let frame = |slot, offset, access| Some((slot, offset, access));
+        let local = |_, _| None;
+        visit_slot!(self, frame, local, None)
     }
 
     /// Returns the `FrameStorageSlotId` access carried by this instruction, if any.
@@ -1123,6 +852,71 @@ impl SelectedInstructionKind {
             }))
             | Some(InstructionSlotRef::DedicatedLocal { slot, .. }) => Some(slot),
             Some(InstructionSlotRef::Frame(_)) | None => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        FrameSlotAccess, FrameSlotAccessKind, FrameStorageSlotId, InstructionSlotRef,
+        LocalStorageSlotId, SelectedInstructionKind as Kind,
+    };
+    use crate::VirtualRegisterId;
+
+    #[test]
+    fn remapping_preserves_pair_width_and_changes_the_observed_slot() {
+        let mut inst = Kind::PackedStore128FramePair {
+            slot: FrameStorageSlotId::Local(LocalStorageSlotId::Spill {
+                register: VirtualRegisterId(3),
+            }),
+            byte_offset: 16,
+        };
+        let new_slot = FrameStorageSlotId::Local(LocalStorageSlotId::Spill {
+            register: VirtualRegisterId(4),
+        });
+        inst.try_visit_slots_mut(
+            |slot, offset, access| {
+                assert_eq!(access, FrameSlotAccessKind::Store { byte_width: 32 });
+                *slot = new_slot;
+                *offset = 48;
+                Ok::<_, ()>(())
+            },
+            |_, _| Err(()),
+        )
+        .unwrap();
+        let (slot, offset, access) = inst.frame_slot_mut().unwrap();
+        assert_eq!((*slot, *offset), (new_slot, 48));
+        *offset = 64;
+        assert_eq!(
+            inst.frame_slot_access(),
+            Some(FrameSlotAccess {
+                slot: new_slot,
+                byte_offset: 64,
+                access
+            })
+        );
+    }
+
+    #[test]
+    fn dedicated_locals_keep_write_direction_and_propagate_refusal() {
+        let slot = LocalStorageSlotId::Spill {
+            register: VirtualRegisterId(1),
+        };
+        for (mut inst, writes) in [
+            (Kind::SaveFloatingControl { slot }, true),
+            (Kind::RestoreFloatingControl { slot }, false),
+            (Kind::HostedWriteByteI32 { slot }, false),
+        ] {
+            assert_eq!(
+                inst.slot_ref(),
+                Some(InstructionSlotRef::DedicatedLocal { slot, writes })
+            );
+            assert!(inst.frame_slot_mut().is_none());
+            assert_eq!(
+                inst.try_visit_slots_mut(|_, _, _| Ok(()), |value, write| Err((*value, write))),
+                Err((slot, writes))
+            );
         }
     }
 }
