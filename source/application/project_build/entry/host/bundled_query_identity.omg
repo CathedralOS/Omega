@@ -9,6 +9,13 @@ use {pm_dependency_declarations_edit}/identity.omg as keys;
 use {omega}/language/core/cryptography/blake3.omg;
 use {wire}/record_views.omg as views;
 
+public machine package_receiver(
+    variant: u8,
+    name: @[u8]
+) -> bool8 {
+    variant == |project|::PRODUCT_VARIANT_PACKAGE && |declarations|::project_name_is_valid(name)
+}
+
 // The caller supplies the selected directory row and the byte prefix from
 // the same verified library snapshot that produced the acquired key.
 public machine matches(
@@ -22,7 +29,7 @@ public machine matches(
     let start: u64 = directory.start;
     let end: u64 = directory.end;
     transition {
-        variant != |project|::PRODUCT_VARIANT_PACKAGE || !|declarations|::project_name_is_valid(name) -> false,
+        !package_receiver(variant, name) -> false,
         !directory.directory || start >= end || end > bytes.length -> false,
         _ -> {
             mutable hasher: |blake3|::Hasher;

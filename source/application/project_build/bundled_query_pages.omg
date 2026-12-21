@@ -2,6 +2,8 @@
 // imports were checked. Resolve both paths within the frozen package and
 // keep the original Build file ID. Product entry IDs begin at zero again.
 use project_build/bundled_input.omg as bundled;
+use {alpha_entry}/alpha_entry.omg as request;
+use {alpha_entry}/suppliers.omg;
 use {build_entry}/host/bundled_query_identity.omg as identity;
 use project_build/local_build_imports.omg as local;
 use commands/packages/toolchain.omg;
@@ -18,9 +20,87 @@ public data Pages [copy] {
     case Joined(build: |custody|::SourceFile, member: |custody|::SourceFile, used: u64);
 }
 
-// The caller keeps one capture alive from child acquisition through the
-// final reply. A single-row capture can represent any registration slot.
-// Only Joined publishes the two files and their common byte prefix.
+// A query can read only the issuing package. Keep this view across
+// selection and checking, including retries with a larger page table.
+public data Directory<'bytes, 'members> [copy] {
+    bytes: @'bytes [u8];
+    files: @'members [|member|::Entry];
+    owner: |provenance|::PackageKeyIdentity;
+    receiver: Receiver;
+}
+
+public data Receiver [copy] {
+    case Installed(library: [u8; 32], directory: |member|::Entry);
+    case Captured(range: |request|::BuildRange);
+}
+
+public data Pinned<'bytes, 'members> [copy] {
+    case Unavailable;
+    case Verified(directory: Directory<'bytes, 'members>);
+}
+
+public machine captured<'bytes, 'members>(
+    bytes: @'bytes [u8],
+    inventory: @'members [|member|::Entry],
+    range: |request|::BuildRange
+) -> Pinned<'bytes, 'members> {
+    transition {
+        range.first >= range.end || range.end > inventory.length -> Pinned::Unavailable,
+        _ ->
+            match |suppliers|::acquire(bytes, range) {
+                |suppliers|::Acquired::Unavailable -> Pinned::Unavailable,
+                |suppliers|::Acquired::Directory { key,.. } ->
+                    Pinned::Verified {
+                        directory: Directory {
+                            bytes: bytes,
+                            files: @inventory[range.first..range.end],
+                            owner: |provenance|::PackageKeyIdentity { digest: key },
+                            receiver: Receiver::Captured { range: range }
+                        }
+                    }
+            }
+    }
+}
+
+public machine installed<'library>(
+    workspace: @'library |bundled|::Workspace,
+    index: u64,
+    slot: u64
+) -> Pinned<'library, 'library> {
+    let count: u64 = workspace.batch.count;
+    let end: u64 = workspace.batch.used;
+    transition {
+        !workspace.opened || index >= count || count > workspace.batch.sources.length || end > workspace.batch.members.length -> Pinned::Unavailable,
+        _ -> {
+            let row: |bundled|::Source = workspace.batch.sources[index];
+            let first: u64 = row.first;
+            transition {
+                row.slot != slot || first > end || row.count == 0 || row.count > end - first -> Pinned::Unavailable,
+                _ ->
+                    match workspace.library {
+                        |toolchain|::Snapshot::Verified { count as entries, used, identity as digest } ->
+                            match row.directory < entries && entries <= workspace.audit.records.length && used != 0 && used <= workspace.bytes.length {
+                                false -> Pinned::Unavailable,
+                                true ->
+                                    Pinned::Verified {
+                                        directory: Directory {
+                                            bytes: @workspace.bytes[..used],
+                                            files: @workspace.batch.members[first..first + row.count],
+                                            owner: |provenance|::PackageKeyIdentity { digest: row.package_key },
+                                            receiver: Receiver::Installed {
+                                                library: digest,
+                                                directory: workspace.audit.records[row.directory]
+                                            }
+                                        }
+                                    }
+                            },
+                        _ -> Pinned::Unavailable
+                    }
+            }
+        }
+    }
+}
+
 public machine join(
     workspace: @|bundled|::Workspace,
     index: u64,
@@ -33,49 +113,39 @@ public machine join(
     pool: @mutable [u8],
     scratch: @mutable |local|::Captured
 ) -> Pages {
+    transition installed(workspace, index, slot) {
+        Pinned::Unavailable -> {
+            scratch.used = 0;
+            Pages::Refused
+        },
+        Pinned::Verified { directory } -> join_pages(directory, variant, name, selected, author, inputs, pool, scratch)
+    }
+}
+
+public machine join_pages<'bytes, 'members>(
+    directory: Directory<'bytes, 'members>,
+    variant: u8,
+    name: @[u8],
+    selected: @|authored|::EntryImports,
+    author: |custody|::SourceFile,
+    inputs: @[u8],
+    pool: @mutable [u8],
+    scratch: @mutable |local|::Captured
+) -> Pages {
     scratch.used = 0;
-    let count: u64 = workspace.batch.count;
-    let end: u64 = workspace.batch.used;
+    let owner: |provenance|::PackageKeyIdentity = directory.owner;
+    let matches: bool8 = match directory.receiver {
+        Receiver::Installed { library, directory as row } -> |identity|::matches(@owner.digest, library, row, directory.bytes, variant, name),
+        Receiver::Captured { range } -> |identity|::package_receiver(variant, name) && |request|::matches_supplier(directory.bytes, range, name)
+    };
     transition {
-        !workspace.opened || index >= count || count > workspace.batch.sources.length || end > workspace.batch.members.length -> Pages::Refused,
+        !matches || !|provenance|::package_key_is_valid(owner) -> Pages::Refused,
         selected.local_count != 1 || selected.used > selected.paths.length -> Pages::Refused,
         author.origin != |custody|::SOURCE_ORIGIN_USER || author.dependency_scope != |provenance|::DEP_SCOPE_BUILD -> Pages::Refused,
         author.resolution_stratum != |custody|::STRATUM_BASE || author.package_root.len != 0 -> Pages::Refused,
-        _ -> {
-            let row: |bundled|::Source = workspace.batch.sources[index];
-            let first: u64 = row.first;
-            let owner: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity { digest: row.package_key };
-            transition {
-                row.slot != slot || first > end || row.count == 0 || row.count > end - first -> Pages::Refused,
-                !|provenance|::package_key_is_valid(owner) -> Pages::Refused,
-                author.has_package_identity && !|provenance|::package_key_eq(author.package_identity, owner) -> Pages::Refused,
-                !author.has_package_identity && |provenance|::package_key_is_valid(author.package_identity) -> Pages::Refused,
-                _ -> {
-                    transition workspace.library {
-                        |toolchain|::Snapshot::Verified { count as entries, used, identity as digest } -> {
-                            transition {
-                                row.directory >= entries || entries > workspace.audit.records.length || used > workspace.bytes.length -> Pages::Refused,
-                                !|identity|::matches(@row.package_key, digest, workspace.audit.records[row.directory], @workspace.bytes[..used], variant, name) ->
-                                    Pages::Refused,
-                                _ ->
-                                    select(
-                                        @workspace.bytes[..used],
-                                        @workspace.batch.members[first..first + row.count],
-                                        owner,
-                                        selected.local_paths[0],
-                                        @selected.paths[..selected.used],
-                                        author,
-                                        inputs,
-                                        pool,
-                                        scratch
-                                    )
-                            }
-                        },
-                        _ -> Pages::Refused
-                    }
-                }
-            }
-        }
+        author.has_package_identity && !|provenance|::package_key_eq(author.package_identity, owner) -> Pages::Refused,
+        !author.has_package_identity && |provenance|::package_key_is_valid(author.package_identity) -> Pages::Refused,
+        _ -> select(directory.bytes, directory.files, owner, selected.local_paths[0], @selected.paths[..selected.used], author, inputs, pool, scratch)
     }
 }
 

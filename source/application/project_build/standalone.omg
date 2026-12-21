@@ -27,6 +27,8 @@ use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use arguments/build_inputs.omg as capture;
 use project_build/activation.omg;
+use project_build/bundled_query.omg as queries;
+use project_build/bundled_query_pages.omg as query_pages;
 use project_build/bound_product.omg as bound;
 use project_build/build_sources.omg;
 use project_build/page_slabs.omg;
@@ -211,8 +213,27 @@ machine owners(
                         @mutable application.planning
                     );
                     transition result {
-                        |project|::BuildInputResult::Activation { result as invocation,.. } -> {
+                        |project|::BuildInputResult::Activation { result as started, machine_id, written } -> {
+                            let invocation: |receiver|::Invocation = match started in |receiver|::Invocation::Query {
+                                false -> started,
+                                true ->
+                                    resume_supplier(
+                                        started,
+                                        machine_id as u64,
+                                        written,
+                                        artifact,
+                                        publication,
+                                        checked,
+                                        inputs,
+                                        slabs,
+                                        bytes,
+                                        @sources.members[..subject.member_count],
+                                        range,
+                                        execution
+                                    )
+                            };
                             transition {
+                                !(invocation in |receiver|::Invocation::Completed) -> Selection::Incomplete,
                                 !|staged|::stage(bytes, sources, owner, |suppliers|::Scope::Product, returns, @execution.dependencies.host, candidates) ->
                                     Selection::Incomplete,
                                 owner == subject.root && index + 1 == order.length ->
@@ -385,6 +406,63 @@ machine evaluate_owner(
                 }
             }
         }
+    }
+}
+
+// The suspended Build still owns its publication, VM and source pages.
+// Check the requested Product in separate storage only while it is live.
+machine resume_supplier(
+    paused: |receiver|::Invocation,
+    entry: u64,
+    written: u64,
+    artifact: @[u8],
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    checked: @|frontend|::Stage06Workspace,
+    inputs: @|build_sources|::Workspace,
+    slabs: @|page_slabs|::PageSlabs,
+    bytes: @[u8],
+    inventory: @[|member|::Entry],
+    range: |request|::BuildRange,
+    execution: @mutable |activation|::InterpreterWorkspace
+) -> |receiver|::Invocation
+    terminates?
+    crashes? Trap {
+    transition {
+        entry == 0 || entry != execution.published_entry || written == 0 || written > artifact.length || written != execution.published_length ->
+            |receiver|::Invocation::InvalidPublication,
+        _ ->
+            match |query_pages|::captured(bytes, inventory, range) {
+                |query_pages|::Pinned::Unavailable -> |receiver|::Invocation::MissingQueryProduct,
+                |query_pages|::Pinned::Verified { directory } -> {
+                    mutable work: |queries|::Workspace;
+                    mutable product: |frontend|::Stage03Workspace;
+                    mutable additional: [|batch|::ParsedSource; SYNTAX_BLOCKS];
+                    mutable bindings: [|resolver|::ResolvedPage; FILES];
+                    mutable typed: [|typing|::TypedPage; SIDE_TABLE_BLOCKS];
+                    // A declaration query stops at typed headers in Stage 03.
+                    mutable prepared: [|preparation|::PreparedPage; 0];
+                    mutable pages: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
+                        additional: @mutable additional[..],
+                        additional_bindings: @mutable bindings[..],
+                        typed_pages: @mutable typed[..],
+                        prepared_pages: @mutable prepared[..]
+                    };
+                    |queries|::answer_captured(
+                        paused,
+                        entry,
+                        @artifact[..written],
+                        publication,
+                        @checked.parsed.roots,
+                        inputs,
+                        slabs,
+                        directory,
+                        execution,
+                        @mutable work,
+                        @mutable pages,
+                        @mutable product
+                    )
+                }
+            }
     }
 }
 
