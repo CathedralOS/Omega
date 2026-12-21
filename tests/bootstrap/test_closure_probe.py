@@ -29,9 +29,12 @@ class ClosureProbeTests(unittest.TestCase):
     def test_standalone_request_packet_uses_the_sealed_request_and_product_codec(self):
         case = next(case for case in probe.LADDER if case[0] == "standalone_request")
         wire, count, locations = probe.packet(*case)
-        self.assertEqual(count, 2)
+        self.assertEqual(count, 3)
         arena = wire[-struct.unpack_from("<I", wire, 32)[0]:]
-        (start, end, _), (unit_start, unit_end, path) = locations
+        (start, end, _), (unit_start, unit_end, path) = locations[:2]
+        core_path = "source/library/core/cryptography/blake3.omg"
+        [(core_start, core_end)] = [(a, b) for a, b, origin in locations if origin == core_path]
+        self.assertEqual(arena[core_start:core_end], (probe.construct.ROOT / core_path).read_bytes())
         self.assertEqual(path, "source/subsystems/compiler/facade/standalone_request/standalone_request.omg")
         self.assertEqual(arena[unit_start:unit_end], (probe.construct.ROOT / path).read_bytes())
         driver = arena[start:end]
@@ -40,6 +43,9 @@ class ClosureProbeTests(unittest.TestCase):
         self.assertEqual(bytes(int(n) for n in re.findall(rb"(\d+)u8", initializer)), request)
         self.assertEqual(driver.count(b"|subject|::check_ocreq_structure("), 2)
         self.assertIn(b"|subject|::encode_ocout_frame(", driver)
+        self.assertEqual(driver.count(b"|subject|::check_commitment("), 2)
+        self.assertIn(f"request[{len(request) - 1}] = {request[-1] ^ 1}u8;".encode(), driver)
+        self.assertIn(f"offset == {len(request) - 1}u64".encode(), driver)
 
     def test_backend_packet_includes_implicit_core_and_transitive_sources(self):
         case = next(case for case in probe.LADDER if case[0] == "backend_isa_alpha")
