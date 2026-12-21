@@ -343,7 +343,11 @@ impl DeclaredBoundaryMethod {
             }) else {
                 continue;
             };
-            if parent_definition.name.as_str(syntax) == "Calling" {
+            if resolved
+                .calling_contracts
+                .iter()
+                .any(|(calling, _)| *calling == parent_symbol)
+            {
                 continue;
             }
             let (next_slot_owner, next_slot_def) = if parent_definition.is_boundary {
@@ -996,14 +1000,6 @@ pub fn calling_policy_spec_for_trait(
     definition: &syntax_trees::item::TraitDefinition,
 ) -> Result<Option<SideTableCallingPolicySpec>, &'static str> {
     use syntax_trees::item::{ConformanceMember, Item};
-    let trait_declaration = |symbol: SymbolId| {
-        syntax.root_item_handles().iter().find_map(|&handle| {
-            let Item::Trait(declaration) = syntax.root_item(handle) else {
-                return None;
-            };
-            (resolved.item_symbol(dense_index, handle) == Some(symbol)).then_some(declaration)
-        })
-    };
     let mut selected = None;
     for &parent in syntax
         .type_references
@@ -1020,11 +1016,14 @@ pub fn calling_policy_spec_for_trait(
         let calling_trait = resolved
             .type_symbol(dense_index, parent)
             .ok_or("native service lost its resolved parent")?;
-        let declaration =
-            trait_declaration(calling_trait).ok_or("native service lost its resolved parent")?;
-        if declaration.name.as_str(syntax) != "Calling" {
+        let Some(&(_, contract)) = resolved
+            .calling_contracts
+            .iter()
+            .find(|(symbol, _)| *symbol == calling_trait)
+        else {
             continue;
-        }
+        };
+        let contract = contract.ok_or("native Calling lost the policy formal contract")?;
         let &[argument] = syntax.type_references.type_reference_handles(*arguments) else {
             return Err("native Calling requires exactly one policy");
         };
@@ -1041,20 +1040,7 @@ pub fn calling_policy_spec_for_trait(
                 (resolved.item_symbol(dense_index, handle) == Some(owner)).then_some(conformance)
             })
             .ok_or("native Calling needs a concrete policy conformance")?;
-        let [parameter] = syntax.items.type_parameters(declaration.type_parameters) else {
-            return Err("native Calling requires one policy formal");
-        };
-        let syntax_trees::item::TypeParameterKind::Const { type_reference } = parameter.kind else {
-            return Err("native Calling requires a static policy");
-        };
-        let contract = resolved
-            .type_symbol(dense_index, type_reference)
-            .ok_or("native Calling lost the policy formal contract")?;
-        if resolved.conformance_trait(owner) != Some(contract)
-            || !trait_declaration(contract).is_some_and(|policy| {
-                policy.name.source_span().source_id == declaration.name.source_span().source_id
-            })
-        {
+        if resolved.conformance_trait(owner) != Some(contract) {
             return Err("native Calling requires a CallingPolicy conformance");
         }
         let [ConformanceMember::Machine(machine)] =

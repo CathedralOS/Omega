@@ -2,6 +2,9 @@
 
 use crate::compile_product::source_targets::SourceTarget;
 use diagnostics::{Diagnostic, DriverRefusalKind};
+use prepared_typed_trees_to_lowered_program::side_table_lowering::{
+    PhysicalEntry, SideTableCallingPolicySpec, calling_policy_spec_for_trait,
+};
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use syntax_trees::item::{Item, ItemHandle};
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
@@ -18,11 +21,8 @@ pub struct SideTableEntryContractSchema {
 
 #[derive(Default)]
 pub(crate) struct EntryParents {
-    pub policy: Option<
-        prepared_typed_trees_to_lowered_program::side_table_lowering::SideTableCallingPolicySpec,
-    >, // Unique `CallingPolicy` conformance declared in the entry contract's own source.
-    pub arrival:
-        Option<prepared_typed_trees_to_lowered_program::side_table_lowering::PhysicalEntry>, // Target-prefixed physical arrival requirement name, if declared.
+    pub policy: Option<SideTableCallingPolicySpec>, // Unique `CallingPolicy` conformance declared in the entry contract's own source.
+    pub arrival: Option<PhysicalEntry>, // Target-prefixed physical arrival requirement name, if declared.
     pub parameters: Vec<String>,
     pub result: Option<String>,
 }
@@ -53,8 +53,12 @@ impl SideTableEntryContractSchema {
             return Err("selected entry schema is not a trait");
         };
         let mut parents = EntryParents::default();
-        let policy = prepared_typed_trees_to_lowered_program::side_table_lowering::calling_policy_spec_for_trait(
-            syntax, dense, resolved, self.schema_symbol.raw(), schema,
+        let policy = calling_policy_spec_for_trait(
+            syntax,
+            dense,
+            resolved,
+            self.schema_symbol.raw(),
+            schema,
         )?;
         if let Some(spec) = policy {
             let policy = SymbolId::new(spec.policy_conformance_symbol)
@@ -95,11 +99,15 @@ impl SideTableEntryContractSchema {
                     {
                         continue;
                     }
-                    if parents.arrival.replace(prepared_typed_trees_to_lowered_program::side_table_lowering::PhysicalEntry {
-                        method: method.requirement,
-                        owner: format!("{prefix}{}",method.requirement_owner),
-                        requirement,
-                    }).is_some() {
+                    if parents
+                        .arrival
+                        .replace(PhysicalEntry {
+                            method: method.requirement,
+                            owner: format!("{prefix}{}", method.requirement_owner),
+                            requirement,
+                        })
+                        .is_some()
+                    {
                         return Err("ambiguous physical arrival");
                     }
                     parents.parameters = method.parameter_types;

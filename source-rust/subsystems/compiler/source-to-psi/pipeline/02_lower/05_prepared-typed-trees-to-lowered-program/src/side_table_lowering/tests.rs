@@ -533,11 +533,18 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
         parameter_types: &[],
         result_type: Some("u64"),
     }];
+    let parent_origin = terminal_check_tables::program::CallingOrigin {
+        calling_trait: symbols::SymbolHandle::from_parts(7, 1),
+        span: SourceSpan::new(SourceId(2), source_text::Span::new(19, 26)),
+        path: "contracts/entry.omg".into(),
+        line: 2,
+        column: 8,
+    };
     super::attach_side_table_provider_selections(
         &mut elaboration,
         &[
             super::SideTableProviderSelectionInput {
-                calling_origin: None,
+                calling_origin: Some(parent_origin.clone()),
                 composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
                 target_name: "windows_x86_64",
                 schema_name: "LocalEntry",
@@ -576,6 +583,10 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
 
     // Positive: custom calling policy emits canonical ABI signature and policy request.
     assert_eq!(elaboration.calling_policy_requests.len(), 1);
+    assert_eq!(
+        elaboration.calling_policy_requests[0].origin.as_ref(),
+        Some(&parent_origin)
+    );
     assert_eq!(
         elaboration.module.interfaces.calling_abi_signatures.len(),
         1

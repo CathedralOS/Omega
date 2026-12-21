@@ -6787,7 +6787,15 @@ fn lower_from_side_tables_internal(
                                         sources.get(definition.name.source_span().source_id)
                                     })
                                     .and_then(|file| file.package_identity);
-                                Some((name, revision, parent_keys, package_owner))
+                                let core_revision = context
+                                    .sources
+                                    .and_then(|sources| {
+                                        sources.bundled_core_file(
+                                            definition.name.source_span().source_id,
+                                        )
+                                    })
+                                    .and_then(|file| file.core_revision_digest());
+                                Some((name, revision, parent_keys, package_owner, core_revision))
                             }
                             _ => None,
                         }
@@ -6829,7 +6837,7 @@ fn lower_from_side_tables_internal(
                                         sources.get(definition.name.source_span().source_id)
                                     })
                                     .and_then(|file| file.package_identity);
-                                Some((name, None, parent_keys, package_owner))
+                                Some((name, None, parent_keys, package_owner, None))
                             }
                             _ => None,
                         }
@@ -6840,13 +6848,14 @@ fn lower_from_side_tables_internal(
                             .core_revision_digest(),
                         Vec::new(),
                         None,
+                        None,
                     )),
                     context::ServiceKey::Unresolved(_) => None,
                 });
             let is_core_assembly_service = matches!(
                 service_decl_info
                     .as_ref()
-                    .map(|(n, r, _, _)| (n.as_str(), r.is_some())),
+                    .map(|(name, revision, _, _, _)| (name.as_str(), revision.is_some())),
                 Some((
                     "MachineControl"
                         | "PortIo"
@@ -6856,7 +6865,7 @@ fn lower_from_side_tables_internal(
                     false
                 ))
             );
-            if let Some((ref name, revision_opt, ref parent_keys, _)) = service_decl_info
+            if let Some((ref name, revision_opt, ref parent_keys, _, _)) = service_decl_info
                 && (revision_opt.is_some() || is_core_assembly_service)
             {
                 use application_identity::type_identity::encoding::{
@@ -6954,8 +6963,10 @@ fn lower_from_side_tables_internal(
             } else {
                 let service_name = service_decl_info
                     .as_ref()
-                    .map(|(name, _, _, _)| name.as_str());
-                let package_owner = service_decl_info.as_ref().and_then(|(_, _, _, pkg)| *pkg);
+                    .map(|(name, _, _, _, _)| name.as_str());
+                let package_owner = service_decl_info
+                    .as_ref()
+                    .and_then(|(_, _, _, pkg, _)| *pkg);
                 let identity = service_name
                     .map(|name| identities.intern(name))
                     .filter(|&candidate| {
@@ -6970,7 +6981,7 @@ fn lower_from_side_tables_internal(
                         identities.intern(&format!("side_table::service#{}", service_id.get()))
                     });
                 let mut parents = Vec::new();
-                if let Some((_, _, ref parent_keys, _)) = service_decl_info {
+                if let Some((_, _, ref parent_keys, _, _)) = service_decl_info {
                     for (_, parent_key) in parent_keys {
                         let parent_id = context.intern_service_key(parent_key.clone());
                         parents.push(parent_id);
@@ -6990,26 +7001,9 @@ fn lower_from_side_tables_internal(
                         identity,
                         parents,
                     });
-                // A bundled service can have executable methods without being
-                // a Core marker. Its application is the service's own identity.
-                let core_revision = context
-                    .service_keys
-                    .get(service_id.get() as usize - 1)
-                    .and_then(|key| {
-                        let context::ServiceKey::Declaration(owner) = key else {
-                            return None;
-                        };
-                        let item = context.item_for_symbol(owner.raw())?;
-                        let syntax_trees::item::Item::Trait(definition) =
-                            context.syntax.items.item(item)
-                        else {
-                            return None;
-                        };
-                        context
-                            .sources?
-                            .bundled_core_file(definition.name.source_span().source_id)?
-                            .core_revision_digest()
-                    });
+                let core_revision = service_decl_info
+                    .as_ref()
+                    .and_then(|(_, _, _, _, revision)| *revision);
                 if let Some(name) = service_name
                     && (package_owner.is_some() || core_revision.is_some())
                 {
