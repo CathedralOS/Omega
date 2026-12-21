@@ -1911,27 +1911,43 @@ public machine handle_virtual_memory_effect(
                                         true ->
                                             match arg_count != 2u64 {
                                                 true -> invalid_outcome,
-                                                false -> {
-                                                    let rel_err: u8 = |al|::release(allocs, ledger_state.alloc_count, addr);
-                                                    match rel_err != |al|::LEDGER_OK {
-                                                        true ->
-                                                            VirtualMemoryEffectOutcome {
-                                                                status: VM_EFF_ERR_LEDGER,
-                                                                signed_result: 0i64,
-                                                                unsigned_result: 0u64,
-                                                                ledger_err: rel_err,
-                                                                next_state: ledger_state
-                                                            },
-                                                        false ->
+                                                false ->
+                                                    match addr == 0u64 || len_or_size == 0u64 {
+                                                        true -> {
+                                                            let invalid_status: i64 = match operation == VM_OP_LINUX_MUNMAP {
+                                                                true -> -22i64,
+                                                                false -> -1i64
+                                                            };
                                                             VirtualMemoryEffectOutcome {
                                                                 status: VM_EFF_OK_SIGNED,
-                                                                signed_result: 0i64,
+                                                                signed_result: invalid_status,
                                                                 unsigned_result: 0u64,
                                                                 ledger_err: |al|::LEDGER_OK,
                                                                 next_state: ledger_state
                                                             }
+                                                        },
+                                                        false -> {
+                                                            let rel_err: u8 = |al|::release_mapping(allocs, ledger_state.alloc_count, addr, len_or_size);
+                                                            match rel_err != |al|::LEDGER_OK {
+                                                                true ->
+                                                                    VirtualMemoryEffectOutcome {
+                                                                        status: VM_EFF_ERR_LEDGER,
+                                                                        signed_result: 0i64,
+                                                                        unsigned_result: 0u64,
+                                                                        ledger_err: rel_err,
+                                                                        next_state: ledger_state
+                                                                    },
+                                                                false ->
+                                                                    VirtualMemoryEffectOutcome {
+                                                                        status: VM_EFF_OK_SIGNED,
+                                                                        signed_result: 0i64,
+                                                                        unsigned_result: 0u64,
+                                                                        ledger_err: |al|::LEDGER_OK,
+                                                                        next_state: ledger_state
+                                                                    }
+                                                            }
+                                                        }
                                                     }
-                                                }
                                             },
                                         false ->
                                             match operation == VM_OP_WINDOWS_VIRTUAL_FREE {
@@ -1939,7 +1955,7 @@ public machine handle_virtual_memory_effect(
                                                     match arg_count != 3u64 {
                                                         true -> invalid_outcome,
                                                         false ->
-                                                            match len_or_size != 0u64 || prot_or_type != 32768i64 {
+                                                            match addr == 0u64 || len_or_size != 0u64 || prot_or_type != 32768i64 {
                                                                 true ->
                                                                     VirtualMemoryEffectOutcome {
                                                                         status: VM_EFF_OK_SIGNED,
