@@ -6,7 +6,7 @@
 // - `io/`: descriptor/process I/O, filesystem/stdio, macOS/Windows GUI and
 //   network adapters, numerics I/O, launch policy, and Windows handles.
 //   The guest descriptor table belongs to ../filesystem/guest_descriptors.omg.
-// - `native_provider/`: native provider codecs, original homes, reference
+// - `native_provider/`: native provider codecs, original_home_table.omg for root lookup, reference
 //   outputs, shapes, and Linux static args.
 // - `wasm/`: WASI preview1/preview2, clocks, topology, and Wasm intrinsics.
 
@@ -22,6 +22,7 @@ use io/windows_network_and_gui.omg as wng;
 use native_provider/linux_static_args_and_owned_provider.omg as lsa;
 use native_provider/native_provider_codecs.omg as npc;
 use native_provider/native_provider_original_homes.omg as npoh;
+use native_provider/original_home_table.omg as home_table;
 use native_provider/native_provider_reference_outputs.omg as npro;
 use native_provider/native_provider_shapes.omg as nps;
 use serial_synchronization.omg as ssyn;
@@ -202,24 +203,24 @@ public machine hi_translate_wasi_errno_to_preview2(
 }
 
 public machine hi_original_home_table_get_slice(
-    hdr: |npoh|::OriginalHomeTableHeader,
-    entries: @[|npoh|::OriginalHomeEntry],
+    header: |home_table|::OriginalHomeTableHeader,
+    entries: @[|home_table|::OriginalHomeEntry],
     slots: @[u32],
     namespace_id: u64,
     allocation_id: u64
-) -> |npoh|::OriginalHomeLookup {
-    |npoh|::original_home_table_get_slice(hdr, entries, slots, namespace_id, allocation_id)
+) -> |home_table|::OriginalHomeLookup {
+    |home_table|::lookup(header, entries, slots, namespace_id, allocation_id)
 }
 
 public machine hi_original_home_table_insert_slice(
-    hdr: @mutable |npoh|::OriginalHomeTableHeader,
-    entries: @mutable [|npoh|::OriginalHomeEntry],
+    header: @mutable |home_table|::OriginalHomeTableHeader,
+    entries: @mutable [|home_table|::OriginalHomeEntry],
     slots: @mutable [u32],
     namespace_id: u64,
     allocation_id: u64,
     home_index: u64
 ) -> bool8 {
-    |npoh|::original_home_table_insert_slice(hdr, entries, slots, namespace_id, allocation_id, home_index)
+    |home_table|::insert(header, entries, slots, namespace_id, allocation_id, home_index)
 }
 
 public machine hi_completed_shape_table_get_slice(
