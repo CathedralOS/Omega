@@ -34,13 +34,6 @@ pub(super) enum StagedNativeTest {
 
 pub(super) type PreparedNativeTest = Result<StagedNativeTest, EngineError>;
 
-pub(super) fn supports_private_filesystem(target: TargetProfile) -> bool {
-    if target.is_wasm() {
-        return super::wasm::supports_private_filesystem(target);
-    }
-    cfg!(target_os = "linux") && TargetProfile::host_if_supported() == Some(target)
-}
-
 pub(super) fn stage(
     report: CompletedProduct,
     entry: Option<semantic_vocabulary::MachineId>,

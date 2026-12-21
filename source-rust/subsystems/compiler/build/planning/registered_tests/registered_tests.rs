@@ -19,6 +19,7 @@
 // observed through the same `result::assess` verdict regardless of whether it
 // ran in a cohort or solo.
 
+mod capabilities;
 mod native;
 mod observation;
 #[path = "plan/plan.rs"]
@@ -144,24 +145,25 @@ impl ProductStage<'_> {
                 singles.extend(roots.into_iter().enumerate());
             } else {
                 for (roster_index, root) in roots.into_iter().enumerate() {
+                    let engines = plan::PlannedTest::engines_for(&root, profile, execution);
                     if let Some((_, items)) = cohorts
                         .iter_mut()
-                        .find(|(existing, _)| existing.matches_root(&root, profile, execution))
+                        .find(|(existing, _)| existing.matches_root(&root, profile, engines))
                     {
                         items.push((roster_index, root));
                     } else {
-                        let key = plan::PlannedTest::cohort_key(&root, profile, execution);
+                        let key = plan::PlannedTest::cohort_key(&root, profile, engines);
                         cohorts.push((key, vec![(roster_index, root)]));
                     }
                 }
             }
             let mut keep_in_memory = true;
-            for (_, items) in cohorts {
+            for (cohort, items) in cohorts {
                 if items.len() >= 2 {
                     let planned = plan::PlannedTest::prepare_cohort(
                         self,
                         items,
-                        profile,
+                        cohort,
                         &assumptions,
                         execution,
                         &mut keep_in_memory,
@@ -943,19 +945,13 @@ fn run_test(
 /// the Build supplies no stdin bytes. Each invocation owns its own read cursor.
 fn standard_input(inputs: &TestInvocationInputs, target: TargetProfile) -> Option<&[u8]> {
     inputs.stdin.as_deref().or_else(|| {
-        matches!(
-            target,
-            TargetProfile::LinuxX64
-                | TargetProfile::LinuxArm64
-                | TargetProfile::MacosArm64
-                | TargetProfile::MacosX64
-                | TargetProfile::WindowsX64
-                | TargetProfile::WindowsArm64
-                | TargetProfile::Wasm32Wasi
-                | TargetProfile::Wasm64Wasi
-                | TargetProfile::Wasm32WasiP2
-        )
-        .then_some(&[])
+        let hosted = matches!(
+            target.platform_family(),
+            target::TargetPlatformFamily::Linux
+                | target::TargetPlatformFamily::Macos
+                | target::TargetPlatformFamily::Windows
+        ) && target::NativeTarget::hosted_targets().contains(&target.native_target());
+        (hosted || wasm::supports_private_filesystem(target)).then_some(&[])
     })
 }
 
