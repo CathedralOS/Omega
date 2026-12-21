@@ -418,3 +418,137 @@ fn missing_origins_only_allow_the_unborrowed_inline_field() {
     assert!(check(&[field(2), StructuralPathSegment::Referent]).is_err());
     assert!(check(&[field(3)]).is_err());
 }
+
+#[test]
+fn reference_backing_coordinate_resolves_borrowed_element_view_parameter() {
+    use terminal_psi::{
+        BindingRelevance, StructuralFieldDeclaration, StructuralFieldType,
+        StructuralParameterDeclaration, StructuralRecordStorage,
+    };
+    let mut function = fixture(64);
+    let record_id = StructuralTypeId::new(3).unwrap();
+    let view_id = StructuralTypeId::new(4).unwrap();
+    let reference_id = StructuralTypeId::new(5).unwrap();
+    let field_identity = TerminalIdentityIndex(10);
+    let mut types = function.structural.as_ref().unwrap().structural_types.to_vec();
+    let template = types[0].clone();
+    let push_type = |types: &mut Vec<StructuralTypeDeclaration>,
+                     id: StructuralTypeId,
+                     identity: u32,
+                     shape: StructuralTypeShape| {
+        let mut declaration = template.clone();
+        declaration.id = id;
+        declaration.identity = TerminalIdentityIndex(identity);
+        declaration.shape = shape;
+        types.push(declaration);
+    };
+    push_type(
+        &mut types,
+        record_id,
+        3,
+        StructuralTypeShape::Record {
+            fields: vec![StructuralFieldDeclaration {
+                id: semantic_vocabulary::StructuralFieldId::new(1).unwrap(),
+                declaration_identity: Default::default(),
+                identity: field_identity,
+                relevance: BindingRelevance::Relevant,
+                field_type: StructuralFieldType::Structural(StructuralTypeId::new(1).unwrap()),
+                inline_carrier: None,
+                storage: None,
+            }],
+            storage: StructuralRecordStorage::Packed,
+        },
+    );
+    push_type(
+        &mut types,
+        view_id,
+        4,
+        StructuralTypeShape::ElementView {
+            element: record_id,
+            access: None,
+        },
+    );
+    push_type(
+        &mut types,
+        reference_id,
+        5,
+        StructuralTypeShape::Reference {
+            referent: record_id,
+            access: StructuralAccess::SharedBorrow,
+        },
+    );
+    let parameter_place = PlaceId::new(2).unwrap();
+    let structural = function.structural.as_mut().unwrap();
+    structural.structural_types = types.into();
+    structural.structural_places.push(StructuralPlaceDeclaration {
+        id: parameter_place,
+        kind: StructuralPlaceKind::Parameter { position: 0 },
+    });
+    let index_segment = StructuralPathSegment::RuntimeIndex {
+        index: semantic_vocabulary::ValueId::new(1).unwrap(),
+        obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+    };
+    let field_segment = StructuralPathSegment::Field(field_identity);
+    let parent = StructuralArgument {
+        place: parameter_place,
+        path: vec![index_segment.clone()],
+        access: StructuralAccess::SharedBorrow,
+    };
+    let suffix = [field_segment.clone()];
+
+    // Positive twin: a SharedBorrow parameter formal unwraps ElementView { access: None }.
+    let param_plan = calling_conventions::evaluate_call_plan(
+        CallingPolicy::SystemVAMD64,
+        &CallSignature {
+            parameters: vec![ValueShape::integer(16, 8)],
+            result: None,
+        },
+    )
+    .unwrap();
+    structural
+        .parameters
+        .push(target_vocabulary::LegalizedCallUnitParameter {
+            semantic: StructuralParameterDeclaration {
+                position: 0,
+                place: parameter_place,
+                structural_type: view_id,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                access: StructuralAccess::SharedBorrow,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+            },
+            target: target_vocabulary::TargetStructuralParameter {
+                place: parameter_place,
+                structural_type: view_id,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                access: StructuralAccess::SharedBorrow,
+                projected_qualifications: Vec::new(),
+                shape: ValueShape::integer(16, 8),
+                placement: param_plan.parameters[0].clone(),
+            },
+        });
+    let geometry = crate::instruction_selection::native_geometry::NativeGeometry::new(
+        &function.structural.as_ref().unwrap().structural_types,
+        target::NativeTarget::macos_x64(),
+    )
+    .unwrap();
+    let input = crate::instruction_selection::native_geometry::NativeInput::new(&function, &geometry);
+    let rebased_coordinate =
+        reference_backing_coordinate(&input, reference_id, &parent, &suffix).unwrap();
+    assert_eq!(rebased_coordinate.place, parameter_place);
+    assert_eq!(rebased_coordinate.path, vec![index_segment, field_segment]);
+
+    // Negative twin: without a borrowed slice formal, ElementView { access: None } stays refused.
+    function.structural.as_mut().unwrap().parameters.clear();
+    let geometry = crate::instruction_selection::native_geometry::NativeGeometry::new(
+        &function.structural.as_ref().unwrap().structural_types,
+        target::NativeTarget::macos_x64(),
+    )
+    .unwrap();
+    let input = crate::instruction_selection::native_geometry::NativeInput::new(&function, &geometry);
+    assert!(matches!(
+        reference_backing_coordinate(&input, reference_id, &parent, &suffix),
+        Err(SelectedInstructionError::SourceCustodyMismatch { .. })
+    ));
+}
