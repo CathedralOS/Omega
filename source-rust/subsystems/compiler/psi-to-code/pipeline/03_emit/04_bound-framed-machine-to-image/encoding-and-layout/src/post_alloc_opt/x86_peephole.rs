@@ -496,12 +496,13 @@ pub(super) fn optimize_with_branch(
         i += 1;
     }
 
-    // Rule C: fold each load at its first use, including separated pairs.
+    // Rule C: regions stop at block entries. Skip only deleted instructions.
     for index in 0..len {
         if let Some(load) = match_mov_mem_to_gpr(&region[index].bytes)
             && load.dst != 4
-            && let Some((consumer, rewritten)) =
-                fold_scalar_load(region, index, load, live_gpr_at_end)
+            && let Some(consumer) = next_non_empty(region, index + 1)
+            && let Some(rewritten) =
+                try_fold_mov_into_alu_or_cmp(region, consumer, load, live_gpr_at_end)
         {
             region[index].bytes.clear();
             rewritten.write_into(&mut region[consumer].bytes);
@@ -2899,38 +2900,8 @@ fn match_mov_mem_to_gpr(bytes: &[u8]) -> Option<GprMemLoad> {
     })
 }
 
-/// Sink the read past independent register work only. Never cross a second
-/// memory access, an unknown span, a use of the value or an address change.
-fn fold_scalar_load(
-    region: &[FunctionFragmentInstructionSpan],
-    index: usize,
-    load: GprMemLoad,
-    live_gpr_at_end: u16,
-) -> Option<(usize, EncodedInsn16)> {
-    let temporary = 1u16 << load.dst;
-    let dependencies = load.addr.gpr_reads() | temporary | (1 << 4);
-    for (consumer, row) in region.iter().enumerate().skip(index + 1).take(8) {
-        if row.bytes.is_empty() {
-            continue;
-        }
-        if let Some(folded) = try_fold_mov_into_alu_or_cmp(region, consumer, load, live_gpr_at_end)
-        {
-            return Some((consumer, folded));
-        }
-        let decoded = decode_x86_64(&row.bytes);
-        if decoded.is_barrier
-            || decoded.mem != MemAccess::None
-            || decoded.reads as u16 & temporary != 0
-            || decoded.writes as u16 & dependencies != 0
-        {
-            break;
-        }
-    }
-    None
-}
-
-/// Rule C: Fold `mov mem, %tmp; cmp/add/sub/and/or/xor/imul %tmp, %dst` into
-/// `cmp/add/sub/and/or/xor/imul mem, %dst` when widths match and `%tmp` is dead afterward.
+/// Fold an adjacent reload at the same width. MemAddr rejects RIP-relative
+/// operands because the folded instruction can end at a different address.
 fn try_fold_mov_into_alu_or_cmp(
     region: &[FunctionFragmentInstructionSpan],
     j: usize,
@@ -2967,6 +2938,13 @@ fn try_fold_mov_into_alu_or_cmp(
     }
     let op = *bytes.get(idx)?;
     idx += 1;
+    // Accumulator CMP/TEST omit ModRM. Convert them to the corresponding
+    // group opcode and supply the implicit register for the same checks.
+    let (op, accumulator) = match op {
+        0x3d => (0x81, Some(0xf8)),
+        0xa9 => (0xf7, Some(0xc0)),
+        _ => (op, None),
+    };
     // Keep the original immediate bytes, including sign-extended imm8 forms.
     let immediate_len = match op {
         0x0f if *bytes.get(idx)? == 0xaf => {
@@ -2978,17 +2956,18 @@ fn try_fold_mov_into_alu_or_cmp(
         0x69 | 0x81 | 0xf7 => 4,
         _ => 0,
     };
-    if idx + 1 + immediate_len != bytes.len() {
+    let immediate_start = idx + usize::from(accumulator.is_none());
+    if immediate_start + immediate_len != bytes.len() {
         return None;
     }
-    let modrm = bytes[idx];
+    let modrm = accumulator.unwrap_or(bytes[idx]);
     if (modrm >> 6) != 3 {
         return None;
     }
     let rex_r = (rex >> 2) & 1;
     let rex_b = rex & 1;
     let reg = ((modrm >> 3) & 7) | (rex_r << 3);
-    let rm = (modrm & 7) | (rex_b << 3);
+    let rm = if accumulator.is_some() { 0 } else { (modrm & 7) | (rex_b << 3) };
 
     if copy.is_some()
         && !matches!(
@@ -3002,10 +2981,8 @@ fn try_fold_mov_into_alu_or_cmp(
     // CMP /7 and TEST /0 read the loaded value and write only flags. Their
     // ModRM.reg is an opcode extension, never a destination register.
     let comparison = match op {
-        0x81 | 0x83 if reg == 7 => Some((op, 7, &bytes[idx + 1..])),
-        0xf7 if reg == 0 => Some((op, 0, &bytes[idx + 1..])),
-        // A self-test can compare the same memory operand against zero.
-        0x85 if reg == rm => Some((0x83, 7, &[0][..])),
+        0x81 | 0x83 if (reg & 7) == 7 => Some((op, 7, &bytes[immediate_start..])),
+        0xf7 if (reg & 7) == 0 => Some((op, 0, &bytes[immediate_start..])),
         _ => None,
     };
     if let Some((opcode, extension, immediate)) = comparison {
@@ -3026,7 +3003,7 @@ fn try_fold_mov_into_alu_or_cmp(
 
     // Determine (lhs/dst, rhs/src) in `lhs OP rhs`.
     let (lhs, mut rhs) = match op {
-        0x01 | 0x09 | 0x21 | 0x29 | 0x31 | 0x39 | 0x89 => (rm, reg),
+        0x01 | 0x09 | 0x21 | 0x29 | 0x31 | 0x39 | 0x85 | 0x89 => (rm, reg),
         0x03 | 0x0b | 0x23 | 0x2b | 0x33 | 0x3b | 0x0f | 0x69 | 0x6b | 0x8b => (reg, rm),
         _ => return None,
     };
@@ -3052,7 +3029,10 @@ fn try_fold_mov_into_alu_or_cmp(
 
     let (new_op, new_reg) = match op {
         0x89 | 0x8b if rhs == load.dst && lhs != 4 => (0x8b, lhs),
-        // `cmp`: computes `lhs - rhs` and writes only RFLAGS.
+        // TEST has only r/m, reg. Either order computes the same flags.
+        0x85 if rhs == load.dst && lhs != rhs => (op, lhs),
+        0x85 if lhs == load.dst && lhs != rhs => (op, rhs),
+        // CMP computes lhs - rhs and writes only RFLAGS.
         0x39 | 0x3b => {
             if lhs == rhs {
                 return None;
