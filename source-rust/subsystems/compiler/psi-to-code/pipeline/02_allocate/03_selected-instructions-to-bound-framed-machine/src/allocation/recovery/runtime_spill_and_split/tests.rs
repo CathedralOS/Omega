@@ -10873,20 +10873,29 @@ fn check_loop_state(local: bool) {
             keys.load64.unwrap(),
             &[0, register],
         );
+        // In the local variant only the five sparse inputs and counter seed
+        // are defined in the entry block. The other loads start the loop.
+        let (block, node) = match register {
+            6..=16 if local => (2, register - 6),
+            17 if local => (1, 5),
+            _ => (1, register - 1),
+        };
         registers.push(VirtualRegister {
             origin: VirtualRegisterOrigin::InstructionResult {
                 instruction,
                 source_value: ValueId::new(u64::from(register) + 1).unwrap(),
             },
             definition_site: Some(ValueDefinitionSite::Node {
-                block: BlockId::new(1).unwrap(),
-                node: register - 1,
+                block: BlockId::new(block).unwrap(),
+                node,
             }),
             ..scratch(register, class, unsigned(64))
         });
     }
     body.push(SelectedInstructionKind::Jump, keys.jump, &[]);
-    for input in 6..=16 {
+    // Emit every store before the counter update, compare and branch.
+    let sparse_inputs = if local { 5 } else { 0 };
+    for input in (6..=16).chain(1..=sparse_inputs) {
         body.push(
             SelectedInstructionKind::Store {
                 byte_offset: input * 8,
@@ -10920,7 +10929,7 @@ fn check_loop_state(local: bool) {
         },
         definition_site: Some(ValueDefinitionSite::Node {
             block: BlockId::new(2).unwrap(),
-            node: 11,
+            node: if local { 27 } else { 11 },
         }),
         ..scratch(19, class, unsigned(64))
     });
@@ -10973,20 +10982,7 @@ fn check_loop_state(local: bool) {
     let exit = entry.instructions.split_off(exit_start);
     let mut inner = entry.instructions.split_off(18);
     if local {
-        let mut loads: Vec<_> = entry.instructions.drain(5..16).collect();
-        for register in 1..=5 {
-            inner.push(crate::allocation::rewrites::instruction(
-                SelectedInstructionId(300 + register),
-                SelectedInstructionKind::Store {
-                    byte_offset: register * 8,
-                    byte_size: 8,
-                },
-                env.constraint(keys.store.unwrap()).unwrap(),
-                &[VirtualRegisterId(0), VirtualRegisterId(register)],
-            ));
-        }
-        loads.append(&mut inner);
-        inner = loads;
+        inner.splice(0..0, entry.instructions.drain(5..16));
     }
     let ret = std::mem::replace(
         &mut entry.terminator,
