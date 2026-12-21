@@ -861,10 +861,18 @@ machine instance_type(
         _ -> {
             // The application supplies the alias binders. The expansion
             // owns the nominal identity, including its cases and fields.
-            let expansion: u32 = get_sym_type(typed, symbol);
+            // An alias that names its own parameter can be applied before
+            // its page has been typed. The parameter type is already seeded.
+            let named: u32 = resolved.alias_targets[owner - 1].named_symbol;
+            let projects_parameter: bool8 = lookup_symbol_kind(resolved, named) == |rside|::KIND_GENERIC_PARAM;
+            let expansion: u32 = match projects_parameter {
+                true -> get_sym_type(typed, named),
+                false -> get_sym_type(typed, symbol)
+            };
             let arity: u32 = resolved.type_parameters[owner - 1].count;
+            let kind: u8 = |tside|::type_kind(@typed.pool, expansion);
             transition {
-                |tside|::type_kind(@typed.pool, expansion) != |tside|::TY_KIND_GENERIC_INSTANCE -> applied,
+                kind != |tside|::TY_KIND_GENERIC_INSTANCE && !(projects_parameter && kind == |tside|::TY_KIND_GENERIC_PARAM) -> applied,
                 public_count != arity -> {
                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, 0, 0, arity, public_count);
                     |tside|::TYPE_NONE

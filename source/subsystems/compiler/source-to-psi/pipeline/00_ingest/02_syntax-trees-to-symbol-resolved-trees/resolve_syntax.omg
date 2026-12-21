@@ -5677,7 +5677,9 @@ public machine resolve_type_alias_types(
             drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
             let scope: u32 = resolve_type_reference(source, tables, signatures, parameters, definition.expansion, alias_sym, resolved);
             let expansion: u64 = definition.expansion.arena_index as u64;
-            match alias_sym > 0 && (alias_sym as u64) <= MAX_SYMBOLS && binders.count == 0 && definition.generics.lifetime_parameters.count == 0
+            let projects_parameter: bool8 = scope > 0 && (scope as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(scope - 1) as u64] == |rside|::KIND_GENERIC_PARAM
+                && resolved.symbol_parent[(scope - 1) as u64] == alias_sym && resolved.parameter_role[(scope - 1) as u64] == |rside|::PARAMETER_TYPE;
+            match alias_sym > 0 && (alias_sym as u64) <= MAX_SYMBOLS && (binders.count == 0 || projects_parameter) && definition.generics.lifetime_parameters.count == 0
                     && expansion > 0 && expansion <= tables.type_references.count && expansion <= tables.type_references.nodes.length && tables.type_references.nodes[expansion - 1] in |types|::TypeReferenceNode::Named {
                 true -> {
                     resolved.alias_targets[(alias_sym - 1) as u64].named_symbol = scope;

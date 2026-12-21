@@ -1,6 +1,5 @@
-// Mirror data_applications.rs::closed_implementation for a data type
-// with two arguments <T, const P: Trait<T>>. The subject is a closed
-// builtin type or a nominal data declaration. The selected implementation itself has no binders.
+// Match a closed subject and a named implementation against Trait<T>.
+// Aliases can project T directly, in either declaration order.
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/names/identifiers.omg as ids;
@@ -40,13 +39,14 @@ machine subject_declaration(
     }
 }
 
-// The argument of the formal must refer to this data declaration's
-// first binder. The provider's argument resolves under its own owner.
+// The formal's subject must be the other binder of this declaration.
+// The provider's argument resolves under its own owner.
 machine requirement(
     table: @|symbols|::ResolvedSyntaxSideTable,
     owner: u32,
     subject: u32,
-    provider: u32
+    provider: u32,
+    provider_first: bool8
 ) -> u32 {
     let id: u64 = owner as u64;
     let supplied: u64 = provider as u64;
@@ -59,8 +59,16 @@ machine requirement(
             transition first == 0 {
                 true -> 0,
                 false -> {
-                    let parameter: u32 = |symbols|::find_child_by_decl_and_kind(table, owner, first - 1, |symbols|::KIND_GENERIC_PARAM);
-                    let binder: u32 = |symbols|::find_child_by_decl_and_kind(table, owner, first, |symbols|::KIND_GENERIC_PARAM);
+                    let left: u32 = |symbols|::find_child_by_decl_and_kind(table, owner, first - 1, |symbols|::KIND_GENERIC_PARAM);
+                    let right: u32 = |symbols|::find_child_by_decl_and_kind(table, owner, first, |symbols|::KIND_GENERIC_PARAM);
+                    let parameter: u32 = match provider_first {
+                        true -> right,
+                        false -> left
+                    };
+                    let binder: u32 = match provider_first {
+                        true -> left,
+                        false -> right
+                    };
                     let at: u64 = binder as u64;
                     transition {
                         parameter == 0 || at == 0 || at > table.implementation_heads.length -> 0,
@@ -134,18 +142,32 @@ public machine prepare(
                 false -> {}
             }
         },
-        arguments.count != 2 || !has_kind(resolved, owner, |symbols|::KIND_DATA) -> {},
+        arguments.count != 2 || (!has_kind(resolved, owner, |symbols|::KIND_DATA) && !has_kind(resolved, owner, |symbols|::KIND_TYPE_ALIAS)) -> {},
         first >= tables.type_references.argument_count || first >= tables.type_references.arguments.length -> {},
         _ -> {
-            let handle: |spans|::PageHandle = tables.type_references.arguments[first];
+            let left: |spans|::PageHandle = tables.type_references.arguments[first - 1];
+            let right: |spans|::PageHandle = tables.type_references.arguments[first];
+            let provider_first: bool8 = has_kind(resolved, owner, |symbols|::KIND_TYPE_ALIAS) && has_kind(
+                resolved,
+                named_symbol(tables, resolved, left),
+                |symbols|::KIND_CONFORMANCE
+            );
+            let handle: |spans|::PageHandle = match provider_first {
+                true -> left,
+                false -> right
+            };
             let provider: u32 = named_symbol(tables, resolved, handle);
             transition has_kind(resolved, provider, |symbols|::KIND_CONFORMANCE) {
                 false -> {},
                 true -> {
-                    let subject: u32 = subject_declaration(resolved, named_symbol(tables, resolved, tables.type_references.arguments[first - 1]));
+                    let argument: |spans|::PageHandle = match provider_first {
+                        true -> right,
+                        false -> left
+                    };
+                    let subject: u32 = subject_declaration(resolved, named_symbol(tables, resolved, argument));
                     let index: u64 = subject as u64;
                     let at: u64 = handle.arena_index as u64;
-                    let required: u32 = requirement(resolved, owner, subject, provider);
+                    let required: u32 = requirement(resolved, owner, subject, provider, provider_first);
                     transition {
                         required == 0 || index == 0 || index > typed.sym_types.length ->
                             |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0, 0, owner, provider),
@@ -307,7 +329,7 @@ machine application_targets(
                         !installed_module(resolved, parent) -> AliasTargets { .. },
                         provider != named_symbol(tables, resolved, tables.type_references.arguments[first]) || !has_kind(resolved, provider, |symbols|::KIND_CONFORMANCE) ->
                             AliasTargets { .. },
-                        required == 0 || required != requirement(resolved, owner, nominal, provider) -> AliasTargets { .. },
+                        required == 0 || required != requirement(resolved, owner, nominal, provider, false) -> AliasTargets { .. },
                         _ -> AliasTargets { direct: target, .. }
                     }
                 }

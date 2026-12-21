@@ -235,8 +235,8 @@ public data ProviderAlias [copy] {
 // Indexed before any use is resolved. A zero module means lexical lookup
 // from the alias. A qualified expansion retains its own import visibility.
 public data AliasTarget [copy] {
-    // Filled during resolution for a binder-free, named expansion only.
-    // This symbol survives reuse of the declaring page's type slots.
+    // A binder-free named expansion or an alias's own type parameter.
+    // Keep the resolved identity when the declaring page's slots are reused.
     named_symbol: u32;
     // A<T> = D<T, P<T>> can constrain T when P supplies a fixed subject.
     fixed_subject: u32;
