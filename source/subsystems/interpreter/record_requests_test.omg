@@ -30,7 +30,8 @@ machine site(
 machine write_graph(
     bufs: @mutable |fixtures|::EngineTestBufs,
     twice: bool8,
-    access: u8
+    access: u8,
+    result_claim: u64
 ) -> u64 {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
@@ -69,9 +70,9 @@ machine write_graph(
         }
     );
     |fixtures|::write_bool_const_op(@mutable writer, @mutable bufs.semantic[..], 201, 1, true);
-    write_call(@mutable writer, @mutable bufs.semantic[..], 202, 9, access);
+    write_call(@mutable writer, @mutable bufs.semantic[..], 202, 9, access, result_claim);
     match twice {
-        true -> write_call(@mutable writer, @mutable bufs.semantic[..], 203, 10, access),
+        true -> write_call(@mutable writer, @mutable bufs.semantic[..], 203, 10, access, 0),
         false -> {}
     };
     |fixtures|::write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 902);
@@ -104,9 +105,20 @@ machine write_call(
     buffer: @mutable [u8],
     operation: u64,
     destination: u64,
-    access: u8
+    access: u8,
+    result_claim: u64
 ) {
     |fixtures|::write_op_header_struct(writer, buffer, operation, destination, 22);
+    // Replace the fixture's empty claim list with one whole-result binding.
+    match (result_claim != 0 && writer.offset >= 4) {
+        false -> {},
+        true -> {
+            writer.offset = writer.offset - 4;
+            _ = |wire|::write_u32(writer, buffer, 1);
+            _ = |wire|::write_id(writer, buffer, result_claim);
+            _ = |wire|::write_u32(writer, buffer, 0);
+        }
+    };
     _ = |wire|::write_u8(writer, buffer, 35);
     _ = |wire|::write_id(writer, buffer, 13);
     _ = |wire|::write_u32(writer, buffer, 1);
@@ -136,13 +148,26 @@ machine launch_with(
     |eng|::init_with_requests(@bufs.semantic[..], @summary, @bufs.tables, 100, @mutable input, @spans[..0], "", calls, @mutable bufs.vm) == |eng|::INIT_OK
 }
 
+public machine test_unrestricted_request_cannot_introduce_an_owned_claim(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies RecordRequestTests::run
+    terminates?
+    crashes? Trap {
+    let calls: [|requests|::Site; 1] = [site()];
+    _ = write_graph(bufs, false, |tags|::ACCESS_SHARED_BORROW, 15);
+    |fixtures|::require_ok(!launch(bufs, @calls[..]) && bufs.vm.frame_depth == 0);
+    _ = write_graph(bufs, false, |tags|::ACCESS_SHARED_BORROW, 0);
+    |fixtures|::require_ok(launch(bufs, @calls[..]));
+}
+
 public machine test_all_sites_are_checked_before_entry(
     bufs: @mutable |fixtures|::EngineTestBufs
 )
     satisfies RecordRequestTests::run
     terminates?
     crashes? Trap {
-    _ = write_graph(bufs, true, |tags|::ACCESS_SHARED_BORROW);
+    _ = write_graph(bufs, true, |tags|::ACCESS_SHARED_BORROW, 0);
     mutable calls: [|requests|::Site; 3];
     calls[0] = site();
     calls[1] = site();
@@ -168,7 +193,7 @@ public machine test_record_entry_requires_selected_services_for_its_published_re
     satisfies RecordRequestTests::run
     terminates?
     crashes? Trap {
-    let end: u64 = write_graph(bufs, false, |tags|::ACCESS_SHARED_BORROW);
+    let end: u64 = write_graph(bufs, false, |tags|::ACCESS_SHARED_BORROW, 0);
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: end, role: |wire|::ROLE_CLOSED_PUBLICATION };
     bufs.tables.structural_types[0].header.type_id = 31;
     bufs.tables.structural_types[0].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
@@ -227,7 +252,7 @@ machine prepare(
     access: u8
 ) -> |mi|::ModuleSummary
     crashes? Trap {
-    let length: u64 = write_graph(bufs, calls.length == 2, access);
+    let length: u64 = write_graph(bufs, calls.length == 2, access, 0);
     prepare_graph(bufs, calls, length, 1)
 }
 

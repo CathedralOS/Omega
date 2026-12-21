@@ -209,6 +209,38 @@ public machine test_scalar_literals_require_matching_result_types_and_complete_p
     require_true(|rows|::scalar_literal(operation, @bytes[..]).sign_tag == 0);
 }
 
+public machine test_operation_keeps_the_exact_claim_range_and_crossing()
+    satisfies ObservationOperationTests::run
+    crashes? Trap {
+    mutable bytes: [u8; 70];
+    bytes[0] = 7;
+    bytes[10] = |blocks|::TAG_OP_RESULT_STRUCTURAL;
+    bytes[11] = 21;
+    bytes[19] = 34;
+    bytes[27] = |declaration|::MULTIPLICITY_LINEAR;
+    bytes[44] = 1;
+    bytes[48] = 9;
+    // One claim on the whole result, followed by the opcode and crossing.
+    bytes[60] = |tags|::OP_ESTABLISH_ZEROED_STRUCTURAL;
+    bytes[61] = 1;
+    bytes[62] = 12;
+    mutable reader: |wire|::WireReader;
+    let row: |rows|::Operation = |rows|::read_operation(@mutable reader, @bytes[..]);
+    require_true(row.identity == 7 && row.multiplicity == |declaration|::MULTIPLICITY_LINEAR && row.crossing);
+    require_true(row.claims.start == 48 && row.claims.end == 60 && row.claims.count == 1 && reader.offset == bytes.length);
+    reader.offset = 0;
+    let truncated: |rows|::Operation = |rows|::read_operation(@mutable reader, @bytes[..69]);
+    require_true(truncated.identity == 0 && truncated.claims.count == 0 && !truncated.crossing && truncated.error == |codec|::CODEC_ERR_UNEXPECTED_END);
+    reader.offset = 0;
+    bytes[48] = 0;
+    let invalid: |rows|::Operation = |rows|::read_operation(@mutable reader, @bytes[..]);
+    require_true(invalid.identity == 0 && invalid.place == 0 && invalid.claims.count == 0 && invalid.error == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    reader.offset = 0;
+    bytes[27] = 4;
+    let unknown: |rows|::Operation = |rows|::read_operation(@mutable reader, @bytes[..]);
+    require_true(unknown.identity == 0 && unknown.multiplicity == 0 && unknown.error == |codec|::CODEC_ERR_INVALID_TAG);
+}
+
 public machine test_structural_operation_publishes_both_identities_only_when_complete()
     satisfies ObservationOperationTests::run
     crashes? Trap {

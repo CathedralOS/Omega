@@ -3,6 +3,7 @@ use {wire}/record_views.omg as views;
 // (fields 1 through 12 of `TerminalMachine` in `machine_wire.rs`, stopping
 // cleanly at field 13 `contract`).
 use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/tags.omg as wire_tags;
 use {psi_declaration_encoding}/cpu_feature.omg;
 use {psi_semantics_proof_bearing_scalar}/proof_bearing_scalar.omg as scalar;
 use codecs/values/semantic_prefix.omg as prefix;
@@ -210,14 +211,17 @@ public machine skip_block_structural_params_pub(
     decode_block_parameters(reader, bytes, @empty[..0], @mutable sites, is_entry)
 }
 
-public machine skip_operation_structural_result_pub(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    read_structural_result(reader, bytes).status
+// A validated run of claim identity and path pairs in the semantic bytes.
+// The span excludes the count and ends before the next wire field.
+public data ClaimBindings [copy] {
+    start: u64;
+    end: u64;
+    count: u64;
 }
 
 public data StructuralResult [copy] {
+    multiplicity: u8;
+    claims: ClaimBindings;
     status: u8;
     place: u64;
     structural_type: u64;
@@ -371,13 +375,6 @@ public machine skip_cleanup_actions_pub(
     mutable sites: |evidence|::SiteMatches;
     mutable empty: [|prefix|::IdentitySlot; 1];
     skip_cleanup_actions(reader, bytes, @empty[..0], @mutable sites)
-}
-
-public machine skip_claim_bindings_pub(
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) -> u8 {
-    skip_claim_bindings_no_sites(reader, bytes)
 }
 
 public machine skip_successor_edge_pub(
@@ -1008,7 +1005,7 @@ machine skip_loan_completion_rows(
                     match path_status != |codec|::CODEC_OK {
                         true -> path_status,
                         false -> {
-                            let multiplicity_status: u8 = skip_multiplicity(reader, bytes);
+                            let multiplicity_status: u8 = read_multiplicity(reader, bytes).status;
                             match multiplicity_status != |codec|::CODEC_OK {
                                 true -> multiplicity_status,
                                 false -> {
@@ -1374,7 +1371,7 @@ machine decode_block_parameter_rows(
                 false -> position_status
             };
             let multiplicity_status: u8 = match type_status == |codec|::CODEC_OK {
-                true -> skip_multiplicity(reader, bytes),
+                true -> read_multiplicity(reader, bytes).status,
                 false -> type_status
             };
             let access_status: u8 = match multiplicity_status == |codec|::CODEC_OK {
@@ -1527,13 +1524,13 @@ machine decode_structural_operation_result(
         true -> |wire|::read_id(reader, bytes),
         false -> |wire|::ReadU64Result { status: place.status, .. }
     };
-    let multiplicity_status: u8 = match structural_type.status == |codec|::CODEC_OK {
-        true -> skip_multiplicity(reader, bytes),
-        false -> structural_type.status
+    let multiplicity: |wire|::ReadU8Result = match structural_type.status == |codec|::CODEC_OK {
+        true -> read_multiplicity(reader, bytes),
+        false -> |wire|::ReadU8Result { status: structural_type.status, .. }
     };
-    let qualifications_status: u8 = match multiplicity_status == |codec|::CODEC_OK {
+    let qualifications_status: u8 = match multiplicity.status == |codec|::CODEC_OK {
         true -> skip_counted_ids(reader, bytes),
-        false -> multiplicity_status
+        false -> multiplicity.status
     };
     let projected_status: u8 = match qualifications_status == |codec|::CODEC_OK {
         true -> skip_path_qualifications(reader, bytes, keys, sites),
@@ -1548,12 +1545,16 @@ machine decode_structural_operation_result(
         true -> skip_qualification_establishments(reader, bytes),
         false -> additional_status
     };
+    mutable claims: ClaimBindings;
     let status: u8 = match establishments_status == |codec|::CODEC_OK {
-        true -> skip_claim_bindings(reader, bytes, keys, sites),
+        true -> read_claim_bindings(reader, bytes, keys, sites, @mutable claims),
         false -> establishments_status
     };
     transition status == |codec|::CODEC_OK {
-        true -> StructuralResult {
+        true ->
+            StructuralResult {
+                multiplicity: multiplicity.value,
+                claims: claims,
                 status: status,
                 place: place.value,
                 structural_type: structural_type.value,
@@ -5878,15 +5879,14 @@ machine skip_text_entries(
     }
 }
 
-machine skip_multiplicity(
+machine read_multiplicity(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
-) -> u8 {
-    let multiplicity_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
-        multiplicity_tag.status != |codec|::CODEC_OK -> multiplicity_tag.status,
-        multiplicity_tag.value >= 1u8 && multiplicity_tag.value <= 3u8 -> |codec|::CODEC_OK,
-        _ -> |codec|::CODEC_ERR_INVALID_TAG
+) -> |wire|::ReadU8Result {
+    let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    transition tag.status == |codec|::CODEC_OK {
+        true -> |wire_tags|::decode_multiplicity_tag(tag.value),
+        false -> tag
     }
 }
 
@@ -6206,10 +6206,31 @@ machine skip_claim_bindings(
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches
 ) -> u8 {
-    let binding_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 12u64);
-    match binding_count.status != |codec|::CODEC_OK {
-        true -> binding_count.status,
-        false -> skip_claim_binding_rows(reader, bytes, keys, sites, binding_count.value)
+    mutable bindings: ClaimBindings;
+    read_claim_bindings(reader, bytes, keys, sites, @mutable bindings)
+}
+
+machine read_claim_bindings(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    sites: @mutable |evidence|::SiteMatches,
+    out: @mutable ClaimBindings
+) -> u8 {
+    let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 12u64);
+    let start: u64 = reader.offset;
+    let status: u8 = match count.status == |codec|::CODEC_OK {
+        true -> skip_claim_binding_rows(reader, bytes, keys, sites, count.value),
+        false -> count.status
+    };
+    transition status == |codec|::CODEC_OK {
+        true -> {
+            out.start = start;
+            out.end = reader.offset;
+            out.count = count.value;
+            status
+        },
+        false -> status
     }
 }
 
@@ -7657,7 +7678,7 @@ machine skip_loan_completion_rows_no_sites(
                 false -> ids_status
             };
             let mult_status: u8 = match path_status == |codec|::CODEC_OK {
-                true -> skip_multiplicity(reader, bytes),
+                true -> read_multiplicity(reader, bytes).status,
                 false -> path_status
             };
             let claims_status: u8 = match mult_status == |codec|::CODEC_OK {
