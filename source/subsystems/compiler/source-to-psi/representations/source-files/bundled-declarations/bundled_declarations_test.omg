@@ -373,3 +373,27 @@ public machine test_cpu_supports_requires_the_installed_architecture_source(
         assert_true(!|bd|::classify_sealed_intrinsic(path, "cpu_supports", other, installed).found);
     }
 }
+
+public machine test_process_exit_requires_both_exact_declarations(
+    buffers: @mutable BundledTestBufs
+)
+    satisfies BundledDeclarationsTests::run
+    crashes? Trap {
+    verify(|bf|::BF_CORE_PROCESS_EXIT, "ProcessExit::exit_process", |bd|::process_exit_bytes(), |si|::SI_HOSTED_REQUIREMENT);
+    verify(|bf|::BF_CORE_PROCESS_EXIT_NATIVE, "ProcessExitPrimitive", |bd|::process_exit_native_bytes(), |si|::SI_HOSTED_PRIMITIVE);
+
+    machine verify(
+        file: u8,
+        name: @[u8],
+        installed: @[u8],
+        tag: u8
+    )
+        crashes? Trap {
+        let path: @[u8] = |bf|::bundled_file_core_relative_path(file);
+        let result: |si|::SealedIntrinsicResult = |bd|::classify_sealed_intrinsic(path, name, installed, installed);
+        assert_true(result.found && result.intrinsic.tag == tag && result.intrinsic.sub == |si|::HOSTED_OP_PROCESS_EXIT);
+        // The same declaration without its final newline is not authenticated.
+        let shortened: @[u8] = @installed[..installed.length -| 1];
+        assert_true(!|bd|::classify_sealed_intrinsic(path, name, shortened, installed).found);
+    }
+}
