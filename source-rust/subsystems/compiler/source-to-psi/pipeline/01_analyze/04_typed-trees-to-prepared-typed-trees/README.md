@@ -1,6 +1,6 @@
 # Typed preparation (Psi 04)
 
-Static arguments, type guards and extent calls consume the type IDs recorded by Stage 03.
+Static arguments, type guards and extent calls consume the type IDs recorded by Stage 03. When specializing an applied machine argument, Stage 04 looks up each nested builtin by its own source span.
 
 View policies retain the resolved field owner so imported records with the same name cannot exchange access permissions.
 

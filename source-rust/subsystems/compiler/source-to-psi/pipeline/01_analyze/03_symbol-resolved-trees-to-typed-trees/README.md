@@ -1,6 +1,6 @@
 # Stage 03 · Symbol-resolved trees to typed trees
 
-Stage 03 records builtin static operands and proof-only type references as canonical type IDs. The type pool owns integer signs, widths and sized Boolean widths.
+Stage 03 records builtin static operands and proof-only type references as canonical type IDs. This includes builtin arguments nested inside selected machine applications such as `selected<u64, 7>`. The type pool owns integer signs, widths and sized Boolean widths.
 
 The typed table stores exact numerator and denominator pairs for unlanded decimal literals by expression slot. This includes mathematical clauses with no executable type.
 
