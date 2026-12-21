@@ -603,6 +603,7 @@ public machine narrow_local_field(
     history: @History,
     root_local: u32,
     field_offset: u32,
+    is_length: bool8,
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet,
@@ -610,7 +611,7 @@ public machine narrow_local_field(
 ) -> |checks|::Interval {
     transition root_local == 0u32 {
         true -> prior,
-        false -> walk(program, facts, history, root_local, field_offset, branches, positive, negative, 0u64, prior)
+        false -> walk(program, facts, history, root_local, field_offset, is_length, branches, positive, negative, 0u64, prior)
     }
 
     machine matches_field_read(
@@ -647,6 +648,7 @@ public machine narrow_local_field(
         history: @History,
         root_local: u32,
         field_offset: u32,
+        is_length: bool8,
         branches: @[|bounds|::Branch],
         positive: @|bounds|::BlockSet,
         negative: @|bounds|::BlockSet,
@@ -664,12 +666,32 @@ public machine narrow_local_field(
                     false -> current,
                     true -> {
                         let branch: |bounds|::Branch = branches[slot];
-                        let left: bool8 = matches_field_read(program, facts, history, root_local, field_offset, branch.left_value);
-                        let right: bool8 = matches_field_read(program, facts, history, root_local, field_offset, branch.right_value);
+                        let left: bool8 = matches_field_read(
+                            program,
+                            facts,
+                            history,
+                            root_local,
+                            field_offset,
+                            match is_length {
+                                true -> branch.left_collection,
+                                false -> branch.left_value
+                            }
+                        );
+                        let right: bool8 = matches_field_read(
+                            program,
+                            facts,
+                            history,
+                            root_local,
+                            field_offset,
+                            match is_length {
+                                true -> branch.right_collection,
+                                false -> branch.right_value
+                            }
+                        );
                         |bounds|::narrow_operand(branch, yes, left, right, current)
                     }
                 };
-                walk(program, facts, history, root_local, field_offset, branches, positive, negative, slot + 1u64, next)
+                walk(program, facts, history, root_local, field_offset, is_length, branches, positive, negative, slot + 1u64, next)
             }
         }
     }

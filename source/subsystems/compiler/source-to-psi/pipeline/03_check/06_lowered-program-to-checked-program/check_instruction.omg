@@ -1035,7 +1035,7 @@ machine check_instruction(
                                         false -> {}
                                     };
                                 },
-                                inst.imm_u64 <= 4294967295u64 && (|instruction_shapes|::literal_qualification(program, facts, inst, inst_slot) || |instruction_shapes|::byte_field_qualification(program, facts, block_idx, inst, inst_slot)) -> {
+                                inst.imm_u64 <= 4294967295u64 && (|instruction_shapes|::literal_qualification(program, facts, verdict, inst, inst_slot) || |instruction_shapes|::byte_field_qualification(program, facts, block_idx, inst, inst_slot)) -> {
                                     verdict.literal_domain[inst_slot] = inst.imm_u64 as u32;
                                     let source: u64 = inst.arg_a as u64;
                                     match source > 0 && source <= workspace.collection_lengths.length {
@@ -1282,6 +1282,25 @@ machine check_instruction(
                     };
                     workspace.val_ctor_origin[inst_slot] = ctor_val;
                     let receiver_clean: bool8 = |field_restoration|::receiver_is_clean(program, @facts.pool, @workspace.pending_fields, inst.arg_a);
+                    let length: |cverdict|::Interval = workspace.collection_lengths[inst_slot];
+                    match receiver_clean && inst.imm_u64 == 0u64 && length.known {
+                        true -> {
+                            let bounded_length: |cverdict|::Interval = |field_bounds|::apply_param_field_bounds(
+                                program,
+                                facts,
+                                block_idx,
+                                machine_idx,
+                                inst_id,
+                                inst.arg_a,
+                                inst.arg_b,
+                                true,
+                                length,
+                                length
+                            );
+                            workspace.collection_lengths[inst_slot] = bounded_length;
+                        },
+                        false -> {}
+                    };
                     match case_proved && receiver_clean && ((bit_width > 0u32 && bit_width <= 64u32) || |scalar_facts|::is_float_type(inst.type_id)
                             || |lowered_types|::is_boolean_type(@facts.pool, inst.type_id)) {
                         true -> {
@@ -1321,6 +1340,7 @@ machine check_instruction(
                                         inst_id,
                                         inst.arg_a,
                                         inst.arg_b,
+                                        false,
                                         match |lowered_types|::is_boolean_type(@facts.pool, inst.type_id) {
                                             true -> |cverdict|::unsigned_interval(0, 1),
                                             false -> carrier
@@ -1860,12 +1880,26 @@ machine check_instruction(
                                     let callee_slot: u64 = (callee_id - 1u32) as u64;
                                     match |cverdict|::is_ok(verdict) && !program.residual_ensures[callee_slot] && callee.return_type == inst.type_id {
                                         true -> {
-                                            let range_from_contract: |cverdict|::Interval = match program.result_ranges[callee_slot] {
+                                            let declared_range: |cverdict|::Interval = match program.result_ranges[callee_slot] {
                                                 |lpir|::EntryRange::Bounded { minimum, maximum } ->
                                                     |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum },
                                                 _ -> |cverdict|::Interval { .. }
                                             };
                                             let actual: u32 = |result_fields|::embedded_argument(program, callee_slot, inst, inst_id as u64);
+                                            let equation: |lpir|::LoweredInst = |result_fields|::normal_binary(program, inst_id as u64, inst);
+                                            let binary_range: |cverdict|::Interval = match (equation.op == |lpir|::OP_ADD || equation.op == |lpir|::OP_SUB)
+                                                    && (equation.imm_u64 == 0 || equation.imm_u64 == 3) && bit_width > 0 && bit_width <= 64 {
+                                                true ->
+                                                    |integer_bounds|::trapping_normal_arithmetic(
+                                                        equation.op,
+                                                        |branch_bounds|::operand(program, facts, verdict, equation.arg_a).range,
+                                                        |branch_bounds|::operand(program, facts, verdict, equation.arg_b).range,
+                                                        |branch_bounds|::Order { less: true, equal: true, greater: true },
+                                                        bit_width,
+                                                        is_signed
+                                                    ),
+                                                false -> |cverdict|::Interval { .. }
+                                            };
                                             let range_from_embed: |cverdict|::Interval = match actual > 0 && (actual as u64) <= verdict.ranges.length {
                                                 true -> verdict.ranges[(actual as u64) - 1],
                                                 false -> |cverdict|::Interval { .. }
@@ -1894,6 +1928,11 @@ machine check_instruction(
                                                 inst,
                                                 verdict
                                             );
+                                            let range_from_contract: |cverdict|::Interval = match {
+                                                declared_range.known && binary_range.known -> |scalar_facts|::intersect_intervals(declared_range, binary_range),
+                                                binary_range.known -> binary_range,
+                                                _ -> declared_range
+                                            };
                                             let combined_a: |cverdict|::Interval = match {
                                                 range_from_contract.known && range_from_embed.known ->
                                                     |scalar_facts|::intersect_intervals(range_from_contract, range_from_embed),
@@ -1977,6 +2016,7 @@ machine check_instruction(
                         @workspace.history,
                         verdict,
                         @workspace.branches[..],
+                        @states.ranges,
                         @workspace.dominators[block_local_slot].negative,
                         machine_idx,
                         inst_id,

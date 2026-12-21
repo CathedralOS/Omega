@@ -144,7 +144,14 @@ machine expand_expression(
                     |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.right, 0u32, item.index, typed);
                     |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.left, 0u32, item.index, typed);
                 },
-                |exprs|::ExpressionNode::Cast { expression } -> |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.value, 0u32, 0u32, typed),
+                // Domain entries preserve the carrier through the entire cast run.
+                |exprs|::ExpressionNode::Cast { expression } -> {
+                    let carrier: u32 = match |semantics|::cast_form_has_entry(expression.form) {
+                        true -> expected,
+                        false -> |tside|::TYPE_NONE
+                    };
+                    |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, expression.value, carrier, 0u32, typed);
+                },
                 |exprs|::ExpressionNode::Call { value } -> schedule_call(tables, resolved, value, resolved.call_routes[slot], symbol, item.index, stack, typed),
                 |exprs|::ExpressionNode::Member { value } -> |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, value.receiver, 0u32, 0u32, typed),
                 |exprs|::ExpressionNode::StructLiteral { value } ->

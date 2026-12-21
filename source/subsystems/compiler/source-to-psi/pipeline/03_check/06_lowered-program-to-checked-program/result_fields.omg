@@ -408,3 +408,40 @@ machine reaching_write(
         }
     }
 }
+
+// A call's normal result can participate in the same proofs as a primitive
+// operation when every return must establish that exact result equation.
+// Substitute the argument snapshots, preserving order and arithmetic policy.
+public machine normal_binary(
+    program: @|ir|::LoweredProgram,
+    value: u64,
+    original: |ir|::LoweredInst
+) -> |ir|::LoweredInst {
+    transition original.op == |ir|::OP_CALL {
+        false -> original,
+        true -> {
+            let target: u64 = |ir|::find_machine_by_spec(program, original.arg_a) as u64;
+            transition {
+                target == 0 || target > program.machine_count || target > program.machines.length || target > program.result_binary.length -> original,
+                program.residual_ensures[target -1] -> original,
+                _ -> {
+                    let equation: |ir|::ResultBinary = program.result_binary[target -1];
+                    let row: |ir|::LoweredMachine = program.machines[target -1];
+                    let left: u32 = parameter_argument(program, row, original, value, equation.left);
+                    let right: u32 = parameter_argument(program, row, original, value, equation.right);
+                    transition left != 0 && right != 0 && equation.op >= |ir|::OP_ADD && equation.op <= |ir|::OP_GE && equation.suffix <= 3 {
+                        true -> |ir|::LoweredInst {
+                                op: equation.op,
+                                type_id: original.type_id,
+                                arg_a: left,
+                                arg_b: right,
+                                imm_u64: equation.suffix,
+                                ..
+                            },
+                        false -> original
+                    }
+                }
+            }
+        }
+    }
+}

@@ -497,28 +497,32 @@ machine valid_literal(
 // fail closed.
 machine unwrap_literal_source(
     program: @|lpir|::LoweredProgram,
+    verdict: @|cverdict|::CheckedProgramVerdict,
     source: u64,
     limit: u64
 ) -> u64 {
-    step(program, source, limit, 4u32)
+    step(program, verdict, source, limit)
 
     machine step(
         program: @|lpir|::LoweredProgram,
+        verdict: @|cverdict|::CheckedProgramVerdict,
         current: u64,
-        limit: u64,
-        remaining: u32
+        limit: u64
     ) -> u64
-        terminates by remaining {
+        terminates by current {
         transition {
-            remaining == 0u32 || current == 0u64 || current > limit || current > program.insts.length -> 0u64,
+            current == 0u64 || current > limit || current > program.insts.length -> 0u64,
             _ -> {
                 let row: |lpir|::LoweredInst = program.insts[current - 1u64];
                 transition {
                     row.op == |lpir|::OP_CONST_BYTES || row.op == |lpir|::OP_ARRAY_INIT -> current,
+                    // An earlier checked domain addition preserves these bytes. The next predicate is checked independently.
+                    row.op == |lpir|::OP_CAST && row.arg_b == 0 && row.imm_u64 != 0 && current <= verdict.literal_domain.length && (verdict.literal_domain[current - 1] as u64) == row.imm_u64 && row.arg_a > 0 && (row.arg_a as u64) < current && program.insts[(row.arg_a as u64) - 1].type_id == row.type_id ->
+                        step(program, verdict, row.arg_a as u64, current - 1),
                     row.op == |lpir|::OP_BORROW && row.arg_b == |lowered_types|::REF_ACCESS_SHARED && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
-                        step(program, row.arg_a as u64, current - 1u64, remaining - 1u32),
+                        step(program, verdict, row.arg_a as u64, current - 1u64),
                     row.op == |lpir|::OP_COLLECTION_WINDOW && row.arg_b == 0u32 && row.imm_u64 == 0u64 && (row.arg_a as u64) > 0u64 && (row.arg_a as u64) < current ->
-                        step(program, row.arg_a as u64, current - 1u64, remaining - 1u32),
+                        step(program, verdict, row.arg_a as u64, current - 1u64),
                     _ -> 0u64
                 }
             }
@@ -676,6 +680,7 @@ machine byte_field_qualification(
 machine literal_qualification(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
     inst: |lpir|::LoweredInst,
     slot: u64
 ) -> bool8 {
@@ -687,7 +692,7 @@ machine literal_qualification(
         program.insts[source - 1].type_id != inst.type_id -> false,
         facts.sym_types[domain - 1] != |lowered_types|::reference_carrier(@facts.pool, inst.type_id) -> false,
         _ -> {
-            let unwrapped: u64 = unwrap_literal_source(program, source, slot);
+            let unwrapped: u64 = unwrap_literal_source(program, verdict, source, slot);
             transition unwrapped == 0 || unwrapped > slot || unwrapped > program.insts.length {
                 true -> false,
                 false -> {

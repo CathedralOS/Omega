@@ -974,7 +974,7 @@ machine retain_parameters(
         transition {
             handle.generation != generation || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length -> |ir|::LOCAL_NONE,
             _ -> {
-                let recv: u64 = length_receiver(tables, typed, index - 1);
+                let recv: u64 = length_receiver(tables, typed, index - 1, false);
                 transition recv == 0 || recv > resolved.expr_syms.length || recv > typed.expr_types.length {
                     true -> |ir|::LOCAL_NONE,
                     false -> {
@@ -1222,7 +1222,23 @@ machine collect(
                         id <= typed.call_targets.length && typed.call_targets[id - 1] == 0 && (expression.operator in |exprs|::BinaryOperator::LessOrEqual || expression.operator in |exprs|::BinaryOperator::GreaterOrEqual || expression.operator in |exprs|::BinaryOperator::Equal) && a <= typed.expr_types.length && |tside|::type_kind(@typed.pool, typed.expr_types[a - 1]) == |tside|::TY_KIND_MATHEMATICAL_INTEGER ->
                             match target {
                                 Target::Machine { machine_index, postcondition } ->
-                                    postcondition && retain_embedding(tables, resolved, typed, machine_index, generation, a - 1, b - 1, program),
+                                    match postcondition {
+                                        true ->
+                                            retain_embedding(tables, resolved, typed, machine_index, generation, a - 1, b - 1, program) || (expression.operator in |exprs|::BinaryOperator::Equal
+                                                && retain_embedded_arithmetic(tables, resolved, typed, machine_index, generation, a - 1, b - 1, program)),
+                                        false ->
+                                            expression.operator in |exprs|::BinaryOperator::LessOrEqual && binary_pair(tables, typed, id - 1).valid
+                                                && embedded_sum(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                target,
+                                                binary_pair(tables, typed, a - 1),
+                                                natural(prepared, b - 1),
+                                                program
+                                            )
+                                    },
                                 _ -> false
                             },
                         expression.operator in |exprs|::BinaryOperator::Or ->
@@ -1336,7 +1352,7 @@ machine collect(
                                                         generation,
                                                         // The length keeps its own u64 representation. The
                                                         // comparison records the scalar formal's carrier.
-                                                        match rhs < typed.expr_types.length && length_receiver(tables, typed, lhs) != 0 {
+                                                        match rhs < typed.expr_types.length && length_receiver(tables, typed, lhs, false) != 0 {
                                                             true -> typed.expr_types[rhs],
                                                             false -> typed.expr_types[lhs]
                                                         },
@@ -1542,7 +1558,8 @@ machine result_field_identity(
 machine length_receiver(
     tables: @|trees|::SyntaxTreeTables,
     typed: @|tside|::TypedSyntaxSideTable,
-    member: u64
+    member: u64,
+    field: bool8
 ) -> u64 {
     transition {
         member >= tables.expressions.count || member >= tables.expressions.nodes.length || member >= typed.member_fields.length || member >= typed.expr_types.length ->
@@ -1564,6 +1581,11 @@ machine length_receiver(
                                 |tside|::type_kind(@typed.pool, inner) != |tside|::TY_KIND_SLICE -> 0,
                                 _ ->
                                     match tables.expressions.nodes[id - 1] {
+                                        |exprs|::ExpressionNode::Member { .. } ->
+                                            match field {
+                                                true -> id,
+                                                false -> 0
+                                            },
                                         |exprs|::ExpressionNode::Name { members, application,.. } ->
                                             match members.count == 1 && application.member.arena_index == 0 && !|exprs|::has_application(application) {
                                                 true -> id,
@@ -1597,8 +1619,11 @@ machine retain_disjunction(
     // Commit only a completely understood disjunction with a live case.
     let start: u64 = program.field_bound_count;
     let complete: bool8 = drain(tables, resolved, typed, prepared, @mutable stack[..], 1u64, generation, owner, subject, program, 64u64);
-    transition complete && program.field_bound_count > start {
-        true -> true,
+    transition complete && start < program.field_bound_count && start < program.field_bounds.length {
+        true -> {
+            program.field_bounds[start].case_group_count = program.field_bound_count - start;
+            true
+        },
         false -> {
             program.field_bound_count = start;
             false
@@ -3096,7 +3121,7 @@ machine compare(
     program: @mutable |ir|::LoweredProgram
 ) -> bool8 {
     let receiver: u64 = match target in Target::Machine && comparison > 0 && comparison <= typed.call_targets.length && typed.call_targets[comparison - 1] == 0 {
-        true -> length_receiver(tables, typed, variable),
+        true -> length_receiver(tables, typed, variable, true),
         false -> 0
     };
     transition {
@@ -3321,12 +3346,13 @@ machine compare(
                                         true -> prepared.expr_const[constant].i64_val as u64,
                                         false -> prepared.expr_const[constant].u64_val
                                     };
-                                    transition !scalar_ne && !postcondition && receiver == 0 && machine_index < (program.machine_count as u64)
-                                            && machine_index < program.machines.length && nonneg_const && (tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member
-                                            || tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Indexed) {
+                                    transition !scalar_ne && !postcondition && (receiver == 0 || subject < tables.expressions.nodes.length && tables.expressions.nodes[subject] in |exprs|::ExpressionNode::Member)
+                                            && machine_index < (program.machine_count as u64) && machine_index < program.machines.length && nonneg_const
+                                            && (tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member || tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Indexed) {
                                         true -> {
                                             let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
                                             mutable param_bound: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {
+                                                is_length: receiver != 0,
                                                 owner: machine_index,
                                                 lower: lower,
                                                 upper: upper,
@@ -3339,11 +3365,14 @@ machine compare(
                                                     resolved,
                                                     typed,
                                                     prepared,
-                                                    variable,
+                                                    match receiver == 0 {
+                                                        true -> variable,
+                                                        false -> subject
+                                                    },
                                                     machine_row,
                                                     program,
                                                     @mutable param_bound
-                                                ) {
+                                                ) && !(param_bound.is_length && param_bound.has_index) {
                                                 true -> {
                                                     |data_bounds|::retain_param_field(program, param_bound);
                                                     true
@@ -4402,13 +4431,10 @@ machine subject(
                                     let id: u64 = local as u64;
                                     match members.count == 1 && !|exprs|::has_application(application) && application.member.arena_index == 0
                                             && id > 0 && id <= program.locals.length && program.locals[id - 1].is_param && program.locals[id - 1].type_id != |tside|::TYPE_NONE
-                                            && program.locals[id - 1].type_id == |integer_carrier|::substitute(
-                                            resolved,
+                                            && program.locals[id - 1].type_id == |policies|::lower_type(
                                             typed,
-                                            @prepared.specs,
-                                            row,
-                                            typed.expr_types[slot]
-                                        ) {
+                                            |integer_carrier|::substitute(resolved, typed, @prepared.specs, row, typed.expr_types[slot])
+                                        ).carrier {
                                         true -> |ir|::GuardSubject { local: local, .. },
                                         false -> |ir|::GuardSubject { .. }
                                     }
@@ -4592,6 +4618,58 @@ machine natural(
         prepared.expr_const[slot].kind == |pside|::CONST_UINT -> prepared.expr_const[slot].u64_val as i128,
         prepared.expr_const[slot].kind == |pside|::CONST_INT -> prepared.expr_const[slot].i64_val as i128,
         _ -> -1
+    }
+}
+
+// Only the built-in embedding erases the word policy. Retain the two
+// immutable parameter identities, without synthesizing runtime arithmetic.
+machine embedded_sum(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    target: Target,
+    sum: Pair,
+    endpoint: i128,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    let product: Pair = binary_pair(tables, typed, sum.right);
+    let scale: i128 = natural(prepared, product.right);
+    transition {
+        !sum.valid || !(sum.operator in |exprs|::BinaryOperator::Add) || !product.valid || !(product.operator in |exprs|::BinaryOperator::Multiply) -> false,
+        scale <= 0 || scale > 18446744073709551615i128 || endpoint < 0 || endpoint > 18446744073709551615i128 -> false,
+        _ -> {
+            let symbol: u32 = |rside|::find_direct_child_in_namespace(
+                resolved,
+                |rside|::ROOT_SYMBOL,
+                |rside|::lookup_name_id(@resolved.names, "embed"),
+                |rside|::NS_BUILTIN_FUNCTION
+            );
+            let generation: u32 = tables.text.sources[0].generation;
+            let left: u64 = embedded_name(tables, resolved, typed, generation, symbol, sum.left);
+            let right: u64 = embedded_name(tables, resolved, typed, generation, symbol, product.left);
+            transition left > 0 && left <= typed.expr_types.length && right > 0 && right <= typed.expr_types.length {
+                false -> false,
+                true -> {
+                    let carrier: u32 = |tside|::runtime_carrier(typed, typed.expr_types[left - 1]);
+                    let factor: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, right - 1);
+                    let addend: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, left - 1);
+                    carrier == |tside|::runtime_carrier(typed, typed.expr_types[right - 1]) && |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT
+                        && |tside|::type_data_a(@typed.pool, carrier) == 0 && |tside|::type_data_b(@typed.pool, carrier) <= 64 && factor.local > 0
+                        && addend.local > 0 && factor.local != addend.local && retain_guard(
+                        program,
+                        target,
+                        carrier,
+                        |ir|::ScalarGuard::EmbeddedSum {
+                            factor: factor,
+                            scale: scale as u64,
+                            addend: addend,
+                            endpoint: endpoint as u64
+                        }
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -5563,5 +5641,61 @@ machine retain_ensures_field_bound_param(
             }
         },
         _ -> false
+    }
+}
+
+// A mathematical sum or difference describes only normal returns.
+// The result checker must prove the matching trapping operation with
+// these exact immutable inputs. A wrapping result cannot establish it.
+machine retain_embedded_arithmetic(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    owner: u64,
+    generation: u32,
+    result: u64,
+    expression: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    let pair: Pair = binary_pair(tables, typed, expression);
+    let op: u8 = |binary|::opcode(pair.operator);
+    transition {
+        !pair.valid || (op != |ir|::OP_ADD && op != |ir|::OP_SUB) || owner >= program.machines.length || owner >= program.machine_count -> false,
+        program.result_binary[owner].left != 0 -> false,
+        _ -> {
+            let symbol: u32 = |rside|::find_direct_child_in_namespace(
+                resolved,
+                |rside|::ROOT_SYMBOL,
+                |rside|::lookup_name_id(@resolved.names, "embed"),
+                |rside|::NS_BUILTIN_FUNCTION
+            );
+            let output: u64 = embedded_name(tables, resolved, typed, generation, symbol, result);
+            let first: u64 = embedded_name(tables, resolved, typed, generation, symbol, pair.left);
+            let second: u64 = embedded_name(tables, resolved, typed, generation, symbol, pair.right);
+            let row: |ir|::LoweredMachine = program.machines[owner];
+            transition {
+                output == 0 || output > resolved.result_owner.length || row.sym_id == 0 || resolved.result_owner[output - 1] != row.sym_id -> false,
+                first == 0 || second == 0 || first > resolved.expr_syms.length || second > resolved.expr_syms.length -> false,
+                _ -> {
+                    let left: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, resolved.expr_syms[first - 1]);
+                    let right: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, resolved.expr_syms[second - 1]);
+                    transition left > 0 && right > 0 && (left as u64) <= program.locals.length && (right as u64) <= program.locals.length {
+                        false -> false,
+                        true -> {
+                            let lhs: |ir|::LoweredLocal = program.locals[(left as u64) - 1];
+                            let rhs: |ir|::LoweredLocal = program.locals[(right as u64) - 1];
+                            transition lhs.is_param && rhs.is_param && !lhs.is_mutable && !rhs.is_mutable && lhs.type_id == row.return_type && rhs.type_id == row.return_type {
+                                false -> false,
+                                true -> {
+                                    program.result_binary[owner] = |ir|::ResultBinary { left: left, right: right, op: op, suffix: 3 };
+                                    program.guarantees[owner] = |ir|::ScalarGuarantee::Other;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

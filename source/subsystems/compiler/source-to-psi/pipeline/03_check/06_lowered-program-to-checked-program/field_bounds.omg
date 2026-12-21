@@ -358,7 +358,7 @@ machine param_field_bound_holds(
         false -> {
             let ctor_leaf: u32 = walk_ctor_leaf(program, block_idx, workspace, arg_val, @bound.offsets, bound.depth);
             let leaf_slot: u64 = (ctor_leaf as u64) -| 1u64;
-            let via_ctor: bool8 = match ctor_leaf != |lpir|::VALUE_NONE && leaf_slot < verdict.ranges.length && verdict.ranges[leaf_slot].known {
+            let via_ctor: bool8 = match !bound.is_length && ctor_leaf != |lpir|::VALUE_NONE && leaf_slot < verdict.ranges.length && verdict.ranges[leaf_slot].known {
                 true -> {
                     let r: |cverdict|::Interval = verdict.ranges[leaf_slot];
                     let fb: |lpir|::FieldBound = |lpir|::FieldBound {
@@ -377,7 +377,8 @@ machine param_field_bound_holds(
                 false -> false
             };
             let arg_slot: u64 = (arg_val as u64) -| 1u64;
-            let via_type_inv: bool8 = match !via_ctor && !via_caller_param && arg_val > 0u32 && arg_slot < program.insts.length && program.field_bound_count <= program.field_bounds.length {
+            let via_type_inv: bool8 = match !bound.is_length && !via_ctor && !via_caller_param && arg_val > 0u32 && arg_slot < program.insts.length
+                    && program.field_bound_count <= program.field_bounds.length {
                 true -> {
                     let owner_ty: u32 = |lowered_types|::reference_carrier(@facts.pool, program.insts[arg_slot].type_id);
                     let owner_kind: u8 = |lowered_types|::type_kind(@facts.pool, owner_ty);
@@ -404,6 +405,7 @@ machine param_field_bound_holds(
                                 @workspace.history,
                                 arg_local,
                                 bound.offsets[0],
+                                bound.is_length,
                                 @workspace.branches[..],
                                 @workspace.dominators[block_slot].positive,
                                 @workspace.dominators[block_slot].negative,
@@ -435,7 +437,7 @@ machine param_field_bound_holds(
                     }
                 }
             };
-            let via_call_ensures: bool8 = match !via_ctor && !via_caller_param && !via_type_inv && !via_branch_guard {
+            let via_call_ensures: bool8 = match !bound.is_length && !via_ctor && !via_caller_param && !via_type_inv && !via_branch_guard {
                 true -> |call_guarantees|::param_field_bound_via_call_ensures(program, block_idx, arg_val, bound, verdict),
                 false -> false
             };
@@ -555,8 +557,8 @@ machine param_field_bound_holds(
                 true -> false,
                 false -> {
                     let cand: |lpir|::ParameterFieldBound = program.param_field_bounds[slot_one_based - 1u64];
-                    let ok: bool8 = !cand.has_index && cand.owner == caller_owner && cand.param_local == caller_param && cand.depth == req.depth
-                        && same_field_offsets(@cand.offsets, @req.offsets, req.depth) && field_bound_implies(
+                    let ok: bool8 = !cand.has_index && cand.is_length == req.is_length && cand.owner == caller_owner && cand.param_local == caller_param
+                        && cand.depth == req.depth && same_field_offsets(@cand.offsets, @req.offsets, req.depth) && field_bound_implies(
                         cand.lower,
                         cand.upper,
                         cand.strict,
@@ -595,8 +597,8 @@ machine param_field_bound_holds(
                 true -> false,
                 false -> {
                     let cand: |lpir|::ParameterFieldBound = program.param_field_bounds[remaining - 1u64];
-                    let ok: bool8 = !cand.has_index && cand.owner == caller_owner && cand.param_local == caller_param && cand.depth == req.depth
-                        && same_field_offsets(@cand.offsets, @req.offsets, req.depth) && field_bound_implies(
+                    let ok: bool8 = !cand.has_index && cand.is_length == req.is_length && cand.owner == caller_owner && cand.param_local == caller_param
+                        && cand.depth == req.depth && same_field_offsets(@cand.offsets, @req.offsets, req.depth) && field_bound_implies(
                         cand.lower,
                         cand.upper,
                         cand.strict,
@@ -687,6 +689,7 @@ machine apply_param_field_bounds(
     read_inst: u32,
     receiver_val: u32,
     field_offset: u32,
+    is_length: bool8,
     carrier: |cverdict|::Interval,
     current: |cverdict|::Interval
 ) -> |cverdict|::Interval {
@@ -704,13 +707,28 @@ machine apply_param_field_bounds(
                 owner,
                 receiver_val,
                 field_offset,
+                is_length,
                 carrier,
                 current,
                 |lpir|::first_param_field_bound_for_owner(program, owner),
                 program.param_field_bound_count
             )
         },
-        _ -> scan_bounds(program, facts, block_idx, machine_idx, read_inst, (machine_idx as u64) - 1u64, receiver_val, field_offset, carrier, current, 0u64)
+        _ ->
+            scan_bounds(
+                program,
+                facts,
+                block_idx,
+                machine_idx,
+                read_inst,
+                (machine_idx as u64) - 1u64,
+                receiver_val,
+                field_offset,
+                is_length,
+                carrier,
+                current,
+                0u64
+            )
     }
 
     machine step_parent(
@@ -775,12 +793,22 @@ machine apply_param_field_bounds(
         owner: u64,
         receiver_val: u32,
         field_offset: u32,
+        is_length: bool8,
         carrier: |cverdict|::Interval,
         acc: |cverdict|::Interval,
         bound: |lpir|::ParameterFieldBound
     ) -> |cverdict|::Interval {
-        let matches_field: bool8 = !bound.has_index && bound.owner == owner && bound.depth >= 1u64 && bound.depth <= bound.offsets.length && bound.offsets[0] == field_offset
-            && (bound.lower || bound.upper) && walk_to_param(program, facts, block_idx, machine_idx, read_inst, receiver_val, bound, 1u64);
+        let matches_field: bool8 = !bound.has_index && bound.is_length == is_length && bound.owner == owner && bound.depth >= 1u64 && bound.depth <= bound.offsets.length
+            && bound.offsets[0] == field_offset && (bound.lower || bound.upper) && walk_to_param(
+            program,
+            facts,
+            block_idx,
+            machine_idx,
+            read_inst,
+            receiver_val,
+            bound,
+            1u64
+        );
         match matches_field {
             false -> acc,
             true -> {
@@ -822,6 +850,7 @@ machine apply_param_field_bounds(
         owner: u64,
         receiver_val: u32,
         field_offset: u32,
+        is_length: bool8,
         carrier: |cverdict|::Interval,
         acc: |cverdict|::Interval,
         slot_one_based: u64,
@@ -841,6 +870,7 @@ machine apply_param_field_bounds(
                     owner,
                     receiver_val,
                     field_offset,
+                    is_length,
                     carrier,
                     acc,
                     bound
@@ -854,6 +884,7 @@ machine apply_param_field_bounds(
                     owner,
                     receiver_val,
                     field_offset,
+                    is_length,
                     carrier,
                     next,
                     |lpir|::next_param_field_bound_for_owner(program, slot_one_based),
@@ -872,6 +903,7 @@ machine apply_param_field_bounds(
         owner: u64,
         receiver_val: u32,
         field_offset: u32,
+        is_length: bool8,
         carrier: |cverdict|::Interval,
         acc: |cverdict|::Interval,
         index: u64
@@ -891,11 +923,12 @@ machine apply_param_field_bounds(
                     owner,
                     receiver_val,
                     field_offset,
+                    is_length,
                     carrier,
                     acc,
                     bound
                 );
-                scan_bounds(program, facts, block_idx, machine_idx, read_inst, owner, receiver_val, field_offset, carrier, next, index + 1u64)
+                scan_bounds(program, facts, block_idx, machine_idx, read_inst, owner, receiver_val, field_offset, is_length, carrier, next, index + 1u64)
             }
         }
     }
