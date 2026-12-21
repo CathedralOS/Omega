@@ -3,6 +3,7 @@
 //! Selection needs this contract, not the earlier body's operations. The input
 //! has already been admitted; independent correspondence checks remain in stage 03.
 
+use super::dense_id_map::DenseIdMap;
 use crate::target_lowering::LoweringError;
 use abstract_operations::AbstractOperationPlan;
 use optimization_unit::PsiOptimizationUnit;
@@ -77,6 +78,14 @@ pub(crate) fn retain(
     source: &AbstractOperationPlan,
     unit: &PsiOptimizationUnit,
     target: &mut TargetOperationPlan,
+    mut scalar_abis: DenseIdMap<
+        semantic_vocabulary::MachineId,
+        target_operations::ScalarFunctionAbi,
+    >,
+    mut mixed_abis: DenseIdMap<
+        semantic_vocabulary::MachineId,
+        target_operations::MixedStructuralScalarFunctionAbi,
+    >,
 ) -> Result<(), LoweringError> {
     let invalid = |machine, reason| LoweringError::FunctionContract { machine, reason };
     if source.functions.len() != unit.functions.len()
@@ -96,6 +105,10 @@ pub(crate) fn retain(
                 "function contract identity differs",
             ));
         }
+        // Calls have finished reading the ABI tables. Each unique machine
+        // takes ownership of its placements during the contract walk.
+        target.scalar_abi = scalar_abis.remove(&target.machine);
+        target.mixed_structural_scalar_abi = mixed_abis.remove(&target.machine);
         let has_storage = target.mixed_structural_scalar_abi.is_some()
             || !target.graph.parameters.is_empty()
             || !optimized.declared_places.is_empty()

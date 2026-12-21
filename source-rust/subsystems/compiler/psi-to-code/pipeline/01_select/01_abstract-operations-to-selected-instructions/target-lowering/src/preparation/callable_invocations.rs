@@ -51,6 +51,13 @@ impl PreparedCallableInvocations {
                 )?;
             entry_invocations.push((entry, std::sync::Arc::new(summary)));
         }
+        // The summaries own their results. Release each machine's temporary
+        // descriptor flow and SSA rows on the pool that built them.
+        if worker_budget::current_workers() > 1 && program.graph.len() >= 2 {
+            use worker_budget::prelude::*;
+            program.graph.into_par_iter().for_each(drop);
+            program.bodies.into_par_iter().for_each(drop);
+        }
         Ok(Self {
             psi: unit.psi,
             optimization_unit: unit.identity,

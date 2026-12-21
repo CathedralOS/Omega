@@ -9,11 +9,10 @@
 // `coordination` binds boundary settlements and provider evidence once across
 // the plan and lowers every function through a dominating-definition control
 // graph (`control_flow`, `function_signature`, `structural_layout`, `scalar`,
-// and `unit`). In parallel, we compute callable reach from the same admitted
-// unit. Finally, `prepare` joins the lowered `TargetOperationPlan` to
-// closed module types, callable bindings, and obligation facts into a
-// `PreparedExecutionPlan` so instruction selection receives a single sealed
-// input.
+// and `unit`). Each lowered plan can proceed to roster projection while
+// callable reach and emission facts are computed from the same admitted unit.
+// `seal_execution_plan` joins these rosters with callable reach before
+// instruction selection receives its sealed input.
 
 // We deliberately separate target-wide ABI, calling-convention, and structural
 // byte-layout resolution from ISA-specific instruction selection. Nothing here
@@ -64,7 +63,6 @@ pub(crate) mod optimized {
     use provider_admission::AdmittedProviderInstallation;
     use std::sync::Arc;
     use target::NativeTarget;
-    use target_operations::TargetOperationPlan;
     use verified_optimization_input::AdmittedLoweringFacts;
 
     use crate::preparation::{NativeCallableBindings, PreparedCallableInvocations};
@@ -146,42 +144,85 @@ pub(crate) mod optimized {
         let allow_scalar_cleanup = target_rules
             .selections()
             .contains(optimization_core::Optimization::TargetScalarCleanup);
-        // Provider admission has already fixed the roots and checked bodies.
-        // Callable reach depends on the abstract unit, not on target operations.
-        // Consume the results in stage order to preserve refusal precedence.
+        let unit = optimized.unit();
+        let evidence = crate::preparation::PreparationEvidence {
+            optimization_unit: unit.identity,
+            work_schedule: unit.work_schedule,
+            accepted_obligation_facts: &unit.accepted_obligation_facts,
+        };
+        let parallel = worker_budget::current_workers() > 1 && unit.functions.len() >= 2;
         let lower = || {
-            super::coordination::lower_to_target_operations_with_settlements_and_installation(
-                optimized.plan(),
-                optimized.unit(),
-                target,
-                &bindings,
-                installation.as_ref(),
-                lowering_facts.native_callbacks().callbacks(),
-                Some(&lowering_facts),
-                allow_scalar_cleanup,
+            let program =
+                super::coordination::lower_to_target_operations_with_settlements_and_installation(
+                    optimized.plan(),
+                    unit,
+                    target,
+                    &bindings,
+                    installation.as_ref(),
+                    lowering_facts.native_callbacks().callbacks(),
+                    Some(&lowering_facts),
+                    allow_scalar_cleanup,
+                )
+                .map_err(|error| error.with_boundary_context(optimized.plan()))?;
+            let types = crate::preparation::accepted_types(
+                lowering_facts.closed_module(),
+                program.psi,
+                lowering_facts.module(),
             )
-            .map_err(|error| error.with_boundary_context(optimized.plan()))
+            .ok_or_else(|| {
+                preparation_error(crate::preparation::TargetOperationAuditError::custody())
+            })?;
+            NativeCallableBindings::require_target(&lowering_facts, &program).map_err(
+                |reason| {
+                    preparation_error(
+                        crate::preparation::TargetOperationAuditError::CallableBindings { reason },
+                    )
+                },
+            )?;
+            // Keep projection errors pending until callable admission succeeds.
+            let rosters = crate::preparation::prepare_function_rosters(
+                &program,
+                evidence,
+                boundary_origins(&lowering_facts, installation.as_ref()),
+                lowering_facts.installed_interrupts(),
+                &types,
+                optimized
+                    .selections()
+                    .contains(optimization_core::Optimization::InvariantBlockParameterElimination),
+            );
+            Ok::<_, LoweringError>((program, types, rosters))
         };
         let reach = || {
             PreparedCallableInvocations::new(
-                optimized.unit(),
+                unit,
                 &NativeCallableBindings::from_admission(&lowering_facts),
             )
         };
-        let (program, invocations) =
-            if worker_budget::current_workers() > 1 && optimized.unit().functions.len() >= 2 {
-                let (program, invocations) = worker_budget::join(lower, reach);
-                (program?, invocations)
-            } else {
-                (lower()?, reach())
-            };
-        let prepared = Arc::new(prepare(
-            &optimized,
-            &lowering_facts,
-            installation.as_ref(),
-            &program,
-            invocations,
-        )?);
+        let emit = || crate::emission_facts::project(&optimized, &lowering_facts);
+        let ((program, types, rosters), invocations, mut facts) = if parallel {
+            let ((lowered, invocations), facts) =
+                worker_budget::join(|| worker_budget::join(lower, reach), emit);
+            (lowered?, invocations, facts)
+        } else {
+            (lower()?, reach(), emit())
+        };
+        let invocations = invocations.map_err(|reason| {
+            preparation_error(
+                crate::preparation::TargetOperationAuditError::CallableValueProvenance { reason },
+            )
+        })?;
+        let prepared = Arc::new(
+            crate::preparation::seal_execution_plan(
+                &program,
+                evidence,
+                rosters.map_err(preparation_error)?,
+                &invocations,
+                &types,
+                optimized.selections().identity(),
+                optimized.budget_per_pass(),
+            )
+            .map_err(preparation_error)?,
+        );
         let private_references = retained_private_references(&prepared, &lowering_facts);
         let selection = legalized_operations::PreparedInstructionSelection {
             plan: Arc::clone(&prepared),
@@ -189,7 +230,6 @@ pub(crate) mod optimized {
             selections: optimized.selections().clone(),
             budget_per_pass: optimized.budget_per_pass(),
         };
-        let mut facts = crate::emission_facts::project(&optimized, &lowering_facts);
         let mut descriptors: Vec<_> = optimized
             .plan()
             .callables
@@ -216,6 +256,15 @@ pub(crate) mod optimized {
                 })?,
             )
         } else {
+            // With no audit archive, release the temporary target graphs
+            // alongside the abstract unit as soon as their last readers finish.
+            if parallel {
+                use worker_budget::prelude::*;
+                worker_budget::join(
+                    || program.functions.into_par_iter().for_each(drop),
+                    || drop(optimized),
+                );
+            }
             None
         };
         Ok(crate::TargetLoweringOutput {
@@ -230,57 +279,8 @@ pub(crate) mod optimized {
         })
     }
 
-    /// Finish the stage: join the lowered target operations to the optimized
-    /// program's facts, the admitted origins and installations, and the sealed
-    /// module's retained types. Everything read here is this stage's own input
-    /// or output, so nothing has to reach instruction selection separately.
-    fn prepare(
-        optimized: &OptimizedAbstractProgram,
-        lowering_facts: &AdmittedLoweringFacts,
-        installation: Option<&AdmittedProviderInstallation>,
-        program: &TargetOperationPlan,
-        invocations: Result<PreparedCallableInvocations, &'static str>,
-    ) -> Result<legalized_operations::PreparedExecutionPlan, LoweringError> {
-        let custody = || {
-            LoweringError::Preparation(Box::new(
-                crate::preparation::TargetOperationAuditError::custody(),
-            ))
-        };
-        let unit = optimized.unit();
-        let types = crate::preparation::accepted_types(
-            lowering_facts.closed_module(),
-            program.psi,
-            lowering_facts.module(),
-        )
-        .ok_or_else(custody)?;
-        NativeCallableBindings::require_target(lowering_facts, program).map_err(|reason| {
-            LoweringError::Preparation(Box::new(
-                crate::preparation::TargetOperationAuditError::CallableBindings { reason },
-            ))
-        })?;
-        let callable_invocations = invocations.map_err(|reason| {
-            LoweringError::Preparation(Box::new(
-                crate::preparation::TargetOperationAuditError::CallableValueProvenance { reason },
-            ))
-        })?;
-        crate::preparation::prepare_execution_plan(
-            program,
-            crate::preparation::PreparationEvidence {
-                optimization_unit: unit.identity,
-                work_schedule: unit.work_schedule,
-                accepted_obligation_facts: &unit.accepted_obligation_facts,
-            },
-            boundary_origins(lowering_facts, installation),
-            &callable_invocations,
-            lowering_facts.installed_interrupts(),
-            &types,
-            optimized.selections().identity(),
-            optimized.budget_per_pass(),
-            optimized
-                .selections()
-                .contains(optimization_core::Optimization::InvariantBlockParameterElimination),
-        )
-        .map_err(|error| LoweringError::Preparation(Box::new(error)))
+    fn preparation_error(error: crate::preparation::TargetOperationAuditError) -> LoweringError {
+        LoweringError::Preparation(Box::new(error))
     }
 
     pub fn require_lowering_context(
