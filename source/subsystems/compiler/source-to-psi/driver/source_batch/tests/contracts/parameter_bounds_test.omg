@@ -627,6 +627,115 @@ machine identity(
     }
 }
 
+public machine test_record_span_keeps_each_guarded_field()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let call: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
+    expect(
+        "data Path { start: u64; len: u64; } machine run(s: @[u8], p: Path, depth: u64) -> u8 requires p.start <= s.length { 0 } machine start(s: @[u8], p: Path) -> u8 { transition { p.start > s.length -> 0, _ -> run(s, p, 0) } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Path { start: u64; len: u64; } machine run(s: @[u8], p: Path, depth: u64) -> u8 requires p.start <= s.length { 0 } machine start(s: @[u8], p: Path) -> u8 { transition { p.len > s.length -> 0, _ -> run(s, p, 0) } }",
+        call,
+        @mutable workspace
+    );
+    expect(
+        "data Path { start: u64; len: u64; } machine run(s: @[u8], p: Path, depth: u64) -> u8 requires p.start <= s.length && p.len <= s.length - p.start { 0 } machine start(s: @[u8], p: Path) -> u8 { transition { p.start > s.length -> 0, p.len > s.length - p.start -> 0, _ -> run(s, p, 0) } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Path { start: u64; len: u64; } machine run(s: @[u8], p: Path, depth: u64) -> u8 requires p.start <= s.length && p.len <= s.length - p.start { 0 } machine start(s: @[u8], p: Path) -> u8 { transition { p.start > s.length -> 0, _ -> run(s, p, 0) } }",
+        call,
+        @mutable workspace
+    );
+    expect(
+        "data Path { start: u64; len: u64; } machine run(s: @[u8], p: Path, depth: u64) -> u8 requires depth <= p.len { 0 } machine start(s: @[u8], p: Path) -> u8 { transition { p.start > s.length -> 0, _ -> run(s, p, 0) } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Path { start: u64; len: u64; } machine run(s: @[u8], p: Path, depth: u64) -> u8 requires p.start <= s.length && p.len <= s.length - p.start && depth <= p.len { 0 } machine start(s: @[u8], p: Path) -> u8 { transition { p.start > s.length -> 0, p.len > s.length - p.start -> 0, _ -> run(s, p, 0) } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Path { start: u64; len: u64; } machine run(s: @[u8], p: Path, depth: u64) -> u8 requires p.start <= s.length && p.len <= s.length - p.start && depth <= p.len { transition depth < p.len { true -> s[p.start + depth], false -> 0 } } machine start(s: @[u8], p: Path) -> u8 { transition { p.start > s.length -> 0, p.len > s.length - p.start -> 0, _ -> run(s, p, 0) } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Path { start: u64; len: u64; } machine run(s: @[u8], p: Path, depth: u64) -> u8 requires p.start <= s.length { 0 } machine start(s: @[u8], p: Path, other: Path) -> u8 { transition { p.start > s.length -> 0, _ -> run(s, other, 0) } }",
+        call,
+        @mutable workspace
+    );
+    expect(
+        "data Path { start: u64; len: u64; } machine run(s: @[u8], p: Path, depth: u64) -> u8 requires p.start <= s.length { 0 } machine start(s: @[u8], p: Path, other: @[u8]) -> u8 { transition { p.start > s.length -> 0, _ -> run(other, p, 0) } }",
+        call,
+        @mutable workspace
+    );
+    expect(
+        "data Path { start: u64; len: u64; } machine run(s: @[u8], p: Path, depth: u64) -> u8 requires p.start <= s.length { 0 } machine start(s: @[u8], p: Path) -> u8 { transition { s.length < p.start -> 0, _ -> run(s, p, 0) } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Path { start: u64; len: u64; } machine run(s: @[u8], p: Path, depth: u64) -> u8 requires p.start <= s.length { 0 } machine start(s: @[u8], p: Path) -> u8 { transition { p.start <= s.length -> 0, _ -> run(s, p, 0) } }",
+        call,
+        @mutable workspace
+    );
+    expect(
+        "data Path { start: u64; len: u64; } machine run(s: @[u8], p: Path, depth: u64) -> u8 requires p.start <= s.length { 0 } machine forward(s: @[u8], p: Path) -> u8 requires p.start <= s.length { run(s,p,0) }",
+        ok,
+        @mutable workspace
+    );
+}
+
+public machine test_record_span_requires_a_strict_cursor_and_the_same_endpoint()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data Path { start: u64; len: u64; } machine run(s: @[u8], p: Path, depth: u64) -> u8 requires p.start <= s.length && p.len <= s.length - p.start && depth <= p.len terminates by p.start - depth { transition depth < p.len { true -> { let a: u8 = s[p.start + depth]; transition a == 0 { true -> run(s,p,depth+1), _ -> a } }, false -> 0 } } machine start(s: @[u8], p: Path) -> u8 { transition { p.start > s.length -> 0, p.len > s.length - p.start -> 0, _ -> run(s, p, 0) } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data Path { start: u64; len: u64; } machine run(s: @[u8], p: Path, depth: u64) -> u8 requires p.start <= s.length && p.len <= s.length - p.start && depth <= p.len terminates by p.len - depth { transition depth < p.len { true -> { let a: u8 = s[p.start + depth]; transition a == 0 { true -> run(s,p,depth+1), _ -> a } }, false -> 0 } } machine start(s: @[u8], p: Path) -> u8 { transition { p.start > s.length -> 0, p.len > s.length - p.start -> 0, _ -> run(s, p, 0) } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Path { start: u64; len: u64; } machine run(s: @[u8], p: Path, depth: u64) -> u8 requires p.start <= s.length && p.len <= s.length - p.start && depth <= p.len terminates by p.len - depth { transition depth < p.len { true -> { let a: u8 = s[p.start + depth]; transition a == 0 { true -> run(s,p,depth), _ -> a } }, false -> 0 } } machine start(s: @[u8], p: Path) -> u8 { transition { p.start > s.length -> 0, p.len > s.length - p.start -> 0, _ -> run(s, p, 0) } }",
+        |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE,
+        @mutable workspace
+    );
+    expect(
+        "data Path { start: u64; len: u64; } machine run(s: @[u8], p: Path, q: Path, depth: u64) -> u8 requires q.start <= s.length && q.len <= s.length - q.start && p.start <= s.length && p.len <= s.length - p.start && depth <= p.len terminates by p.len - depth { transition depth < p.len && depth < q.len { true -> { let a: u8 = s[p.start + depth]; transition a == 0 { true -> run(s,q,p,depth+1), _ -> a } }, false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE,
+        @mutable workspace
+    );
+    expect(
+        "data Path { start: u64; len: u64; } machine run(s: @[u8], p: Path, depth: u64) -> u8 requires p.start <= s.length && p.len <= s.length - p.start && depth <= p.len { transition depth <= p.len { true -> s[p.start + depth], false -> 0 } } machine start(s: @[u8], p: Path) -> u8 { transition { p.start > s.length -> 0, p.len > s.length - p.start -> 0, _ -> run(s, p, 0) } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Path { start: u64; len: u64; } machine run(s: @[u8], other: @[u8], p: Path, depth: u64) -> u8 requires p.start <= s.length && p.len <= s.length - p.start && depth <= p.len { transition depth < p.len { true -> other[p.start + depth], false -> 0 } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Path { start: u64; len: u64; } machine run(s: @[u8], p: Path, depth: u64) -> u8 requires p.start <= s.length { 0 } machine start(s: @[u8], other: Path) -> u8 { mutable p: Path = other; transition { p.start > s.length -> 0, _ -> { p.start = 18446744073709551615; run(s, p, 0) } } }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+}
+
 public machine test_count_limited_calls_use_the_same_bound_as_reads()
     satisfies ParameterBoundsTests::run
     crashes? Trap {

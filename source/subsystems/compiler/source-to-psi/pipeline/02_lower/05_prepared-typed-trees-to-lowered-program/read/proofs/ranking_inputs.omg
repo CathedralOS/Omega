@@ -229,7 +229,7 @@ public machine progress(
                     |exprs|::ExpressionNode::Binary { expression } ->
                         match expression.operator {
                             |exprs|::BinaryOperator::Subtract -> {
-                                distance_progress(
+                                let distance: |lpir|::MachineProgress = distance_progress(
                                     tables,
                                     resolved,
                                     typed,
@@ -241,7 +241,12 @@ public machine progress(
                                     false,
                                     scl.scale_val,
                                     off.offset_val
-                                )
+                                );
+                                // A field endpoint currently supports only the plain exact difference.
+                                match distance.rank_upper_field_symbol != 0 && (scl.inner_id != root_id || expression.policy != |numeric|::ARITH_EXACT) {
+                                    true -> |lpir|::MachineProgress { .. },
+                                    false -> distance
+                                }
                             },
                             _ -> |lpir|::MachineProgress { .. }
                         },
@@ -266,12 +271,24 @@ public machine progress(
         let left_id: u64 = upper.arena_index as u64;
         let right_id: u64 = cursor.arena_index as u64;
         let left_slot: u64 = left_id -| 1u64;
-        let upper_is_length: bool8 = left_id > 0u64 && left_slot < tables.expressions.nodes.length && left_slot < typed.member_fields.length && left_slot < typed.expr_types.length
-            && typed.member_fields[left_slot] == 0 && typed.expr_types[left_slot] == |tside|::TYPE_U64 && (tables.expressions.nodes[left_slot] in |exprs|::ExpressionNode::Member);
-        let upper_name_id: u64 = match upper_is_length && left_id > 0u64 && left_slot < tables.expressions.nodes.length {
+        let member: bool8 = left_id > 0u64 && left_slot < tables.expressions.nodes.length && left_slot < typed.member_fields.length && left_slot < typed.expr_types.length
+            && typed.expr_types[left_slot] == |tside|::TYPE_U64 && (tables.expressions.nodes[left_slot] in |exprs|::ExpressionNode::Member);
+        let field: u32 = match member {
+            true -> typed.member_fields[left_slot],
+            false -> 0
+        };
+        let upper_name_id: u64 = match member && left_slot < tables.expressions.nodes.length {
             true ->
                 match tables.expressions.nodes[left_slot] {
-                    |exprs|::ExpressionNode::Member { value } -> value.receiver.arena_index as u64,
+                    |exprs|::ExpressionNode::Member { value } -> {
+                        let receiver: u64 = value.receiver.arena_index as u64;
+                        let generation: u32 = tables.text.sources[0].generation;
+                        match field == 0 || (!bounded && receiver <= left_slot && generation != 0 && value.receiver.generation == generation && upper.generation == generation
+                                && cursor.generation == generation) {
+                            true -> receiver,
+                            false -> 0
+                        }
+                    },
                     _ -> 0u64
                 },
             false -> left_id
@@ -285,7 +302,8 @@ public machine progress(
                     bounded_distance: bounded,
                     fixed_limit: integer_literal_u64(tables, upper),
                     rank_upper_local: upper_local,
-                    rank_upper_is_length: upper_is_length,
+                    rank_upper_is_length: member && field == 0,
+                    rank_upper_field_symbol: field,
                     rank_scale: scale,
                     rank_offset: offset,
                     ..

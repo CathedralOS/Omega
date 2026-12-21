@@ -1,4 +1,5 @@
 use proofs/bounds/branch_bounds.omg;
+use proofs/bounds/record_index.omg;
 use proofs/bounds/collection_bounds.omg;
 use proofs/bounds/projection_bounds.omg;
 use proofs/bounds/integer_bounds.omg;
@@ -749,13 +750,16 @@ machine guarded_index_below_length(
                 true -> affine_index,
                 false -> |branch_bounds|::Operand { local: count_local(program, facts, index), .. }
             };
+            let sum: |lpir|::LoweredInst = exact_sum(program, verdict, index);
             let field_index: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, index);
             transition {
                 receiver == 0 -> false,
                 |lowered_types|::type_kind(@facts.pool, ty) != |lowered_types|::TY_KIND_REFERENCE || (access != |lowered_types|::REF_ACCESS_SHARED && access != |lowered_types|::REF_ACCESS_MUTABLE) ->
                     false,
                 |lowered_types|::type_kind(@facts.pool, slice) != |lowered_types|::TY_KIND_SLICE -> false,
-                below_limit(program, facts, workspace, verdict, block, index, index_op, field_index, receiver, true) -> true,
+                below_limit(program, facts, workspace, verdict, block, sum, index_op, field_index, receiver, true) -> true,
+                |record_index|::bounded_sum(program, facts, machine_idx, sum, |record_index|::Use::Index { receiver: receiver }, @workspace.branches[..], @workspace.dominators[block]) ->
+                    true,
                 machine_idx == 0u32 || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length -> false,
                 _ -> {
                     let owner: u64 = (machine_idx - 1u32) as u64;
@@ -771,7 +775,7 @@ machine guarded_index_below_length(
                         verdict,
                         owner,
                         block,
-                        index,
+                        sum,
                         index_op,
                         field_index,
                         receiver,
@@ -784,13 +788,34 @@ machine guarded_index_below_length(
         }
     }
 
+    // Resolve the producer once, before considering any intermediate limits.
+    // A syntactic addition alone does not establish a word-sized index.
+    machine exact_sum(
+        program: @|lpir|::LoweredProgram,
+        verdict: @|cverdict|::CheckedProgramVerdict,
+        index: u32
+    ) -> |lpir|::LoweredInst {
+        let id: u64 = |branch_bounds|::unique_immutable_init(program, index) as u64;
+        transition {
+            id == 0 || id >(program.inst_count as u64) || id > program.insts.length || id > verdict.exact_arithmetic_proved.length -> |lpir|::LoweredInst { .. },
+            !verdict.exact_arithmetic_proved[id - 1] -> |lpir|::LoweredInst { .. },
+            _ -> {
+                let row: |lpir|::LoweredInst = program.insts[id - 1];
+                match row.op == |lpir|::OP_ADD && row.imm_u64 == 0 && row.type_id == |lowered_types|::TYPE_U64 {
+                    true -> row,
+                    false -> |lpir|::LoweredInst { .. }
+                }
+            }
+        }
+    }
+
     machine below_limit(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         verdict: @|cverdict|::CheckedProgramVerdict,
         block: u64,
-        raw_index: u32,
+        sum: |lpir|::LoweredInst,
         index_op: |branch_bounds|::Operand,
         field_index: u32,
         target_receiver: u32,
@@ -810,32 +835,20 @@ machine guarded_index_below_length(
                 order.less && !order.equal && !order.greater
             }
         };
-        let add_init: u64 = |branch_bounds|::unique_immutable_init(program, raw_index) as u64;
-        let by_sum_diff: bool8 = match add_init > 0u64 && add_init <= program.insts.length && (add_init - 1u64) < verdict.exact_arithmetic_proved.length
-                && verdict.exact_arithmetic_proved[add_init - 1u64] {
-            false -> false,
-            true -> {
-                let add_row: |lpir|::LoweredInst = program.insts[add_init - 1u64];
-                match add_row.op == |lpir|::OP_ADD && add_row.imm_u64 == 0u64 && add_row.type_id == |lowered_types|::TYPE_U64 {
-                    false -> false,
-                    true ->
-                        |branch_bounds|::branch_difference_bound(
-                            program,
-                            facts,
-                            verdict,
-                            |lowered_types|::TYPE_U64,
-                            @workspace.branches[..],
-                            @workspace.dominators[block].positive,
-                            @workspace.dominators[block].negative,
-                            add_row.arg_a,
-                            add_row.arg_b,
-                            true,
-                            target_receiver,
-                            is_length
-                        ).proved
-                }
-            }
-        };
+        let by_sum_diff: bool8 = sum.op == |lpir|::OP_ADD && |branch_bounds|::branch_difference_bound(
+            program,
+            facts,
+            verdict,
+            |lowered_types|::TYPE_U64,
+            @workspace.branches[..],
+            @workspace.dominators[block].positive,
+            @workspace.dominators[block].negative,
+            sum.arg_a,
+            sum.arg_b,
+            true,
+            target_receiver,
+            is_length
+        ).proved;
         by_local || by_sum_diff || |projection_bounds|::guarded_field_length(
             program,
             facts,
@@ -873,7 +886,7 @@ machine guarded_index_below_length(
         verdict: @|cverdict|::CheckedProgramVerdict,
         owner: u64,
         block: u64,
-        raw_index: u32,
+        sum: |lpir|::LoweredInst,
         index_op: |branch_bounds|::Operand,
         field_index: u32,
         receiver: u32,
@@ -908,7 +921,7 @@ machine guarded_index_below_length(
                         workspace,
                         verdict,
                         block,
-                        raw_index,
+                        sum,
                         index_op,
                         field_index,
                         peer,
@@ -916,21 +929,7 @@ machine guarded_index_below_length(
                     ) {
                     true -> true,
                     false ->
-                        guarded_via_limit(
-                            program,
-                            facts,
-                            workspace,
-                            verdict,
-                            owner,
-                            block,
-                            raw_index,
-                            index_op,
-                            field_index,
-                            receiver,
-                            indexed,
-                            next,
-                            remaining - 1
-                        )
+                        guarded_via_limit(program, facts, workspace, verdict, owner, block, sum, index_op, field_index, receiver, indexed, next, remaining - 1)
                 }
             }
         }

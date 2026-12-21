@@ -3,6 +3,7 @@ use result_fields.omg;
 // of each projected place. No algebraic reassociation across word operations.
 use proofs/bounds/branch_bounds.omg as bounds;
 use proofs/bounds/value_origins.omg;
+use proofs/bounds/record_limits.omg;
 use proofs/bounds/projection_bounds.omg as projections;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -402,6 +403,42 @@ machine ordered_arguments(
         && instruction(program, right).type_id == carrier && verdict.ranges[first].known && verdict.ranges[second].known && verdict.ranges[first].maximum <= verdict.ranges[second].minimum
 }
 
+// Zero starts a traversal of an unsigned field. A successor stays
+// within that field only on a strict edge for the same cursor.
+machine cursor_argument(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    call: |ir|::LoweredInst,
+    lower: |ir|::GuardSubject,
+    upper: |ir|::GuardSubject,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let owner: u32 = |record_limits|::stable_record(program, facts, actual(program, call, upper));
+    let cursor: u32 = actual(program, call, lower);
+    let id: u64 = cursor as u64;
+    let row: |ir|::LoweredInst = instruction(program, cursor);
+    transition {
+        lower.field != 0 || lower.is_length || upper.is_length || owner == 0 || cursor == 0 || row.type_id != |types|::TYPE_U64 -> false,
+        literal(program, verdict, cursor, |types|::TYPE_U64, 0) -> |record_limits|::u64_field(program, facts, owner, upper.field),
+        // Forwarding the same cursor needs no strict step. The separate
+        // termination check still has to prove progress on a recursive cycle.
+        row.op != |ir|::OP_ADD ->
+            |record_limits|::bounded_cursor(program, owner, upper.field, |bounds|::stable_local(program, cursor), branches, positive, negative, false),
+        (row.imm_u64 != 0 && row.imm_u64 != 3) || id > verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[id - 1] -> false,
+        _ -> {
+            let base: u32 = match {
+                literal(program, verdict, row.arg_b, |types|::TYPE_U64, 1) -> row.arg_a,
+                literal(program, verdict, row.arg_a, |types|::TYPE_U64, 1) -> row.arg_b,
+                _ -> 0
+            };
+            |record_limits|::strict_cursor(program, owner, upper.field, |bounds|::stable_local(program, base), branches, positive, negative)
+        }
+    }
+}
+
 machine entry_operand(
     program: @|ir|::LoweredProgram,
     history: @|projections|::History,
@@ -526,7 +563,38 @@ public machine admits(
         guard.machine_id != call.arg_a || match guard.predicate {
             |ir|::ScalarGuard::EmbeddedSum { factor, scale, addend, endpoint } ->
                 embedded_sum_holds(program, verdict, caller_machine_idx, call, factor, addend, scale, endpoint),
-            |ir|::ScalarGuard::Ordered { lower, upper } -> ordered_arguments(program, history, verdict, block, call, guard.carrier, lower, upper),
+            |ir|::ScalarGuard::Ordered { lower, upper } ->
+                ordered_arguments(program, history, verdict, block, call, guard.carrier, lower, upper) || (guard.carrier == |types|::TYPE_U64
+                    && cursor_argument(program, facts, verdict, call, lower, upper, branches, positive, negative)),
+            |ir|::ScalarGuard::LengthBound { value, collection } if collection.field == 0 ->
+                guard.carrier == |types|::TYPE_U64 && !value.is_length && !collection.is_length && |record_limits|::proves(
+                    program,
+                    facts,
+                    verdict,
+                    caller_machine_idx,
+                    actual(program, call, value),
+                    value.field,
+                    0,
+                    actual(program, call, collection),
+                    branches,
+                    positive,
+                    negative
+                ),
+            |ir|::ScalarGuard::DifferenceBound { value, lower, upper } if value.field != 0 ->
+                guard.carrier == |types|::TYPE_U64 && value.local == lower.local && lower.field != 0 && !value.is_length && !lower.is_length && upper.is_length
+                    && upper.field == 0 && |record_limits|::proves(
+                    program,
+                    facts,
+                    verdict,
+                    caller_machine_idx,
+                    actual(program, call, value),
+                    value.field,
+                    lower.field,
+                    actual(program, call, upper),
+                    branches,
+                    positive,
+                    negative
+                ),
             |ir|::ScalarGuard::DifferenceBound { value, lower, upper } -> {
                 let v_arg: u32 = actual(program, call, value);
                 let l_arg: u32 = actual(program, call, lower);

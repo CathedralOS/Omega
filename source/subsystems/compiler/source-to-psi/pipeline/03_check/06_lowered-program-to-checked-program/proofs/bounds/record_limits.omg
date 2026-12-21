@@ -1,0 +1,261 @@
+// Entry guards can follow a record passed by value. Match each field on
+// the same immutable owner, never just its ordinal or its inferred range.
+use proofs/bounds/branch_bounds.omg as bounds;
+use {lowered_program_names}/lowered_types.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {checked_program}/checked_program_verdict.omg as checks;
+
+public machine stable_record(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    value: u32
+) -> u32 {
+    let local: u32 = |bounds|::stable_local(program, value);
+    let id: u64 = local as u64;
+    match id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && |types|::type_kind(@facts.pool, program.locals[id - 1].type_id) == |types|::TY_KIND_DATA {
+        true -> local,
+        false -> 0
+    }
+}
+
+// Guard fields are one-based. Check the declaration even when the
+// argument is forwarded and there is no field read in this block.
+public machine u64_field(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    owner_local: u32,
+    field: u32
+) -> bool8 {
+    let id: u64 = owner_local as u64;
+    transition {
+        field == 0 || id == 0 || id >(program.local_count as u64) || id > program.locals.length || program.locals[id - 1].is_mutable -> false,
+        _ -> {
+            let ty: u32 = program.locals[id - 1].type_id;
+            match |ir|::record_for(program, |types|::type_data_a(@facts.pool, ty)) {
+                |ir|::SourceRecord::Fields { first, count } -> {
+                    let slot: u64 = (first as u64) + ((field - 1) as u64);
+                    transition |types|::type_kind(@facts.pool, ty) == |types|::TY_KIND_DATA && field <= count && slot < program.field_count && slot < program.fields.length {
+                        false -> false,
+                        true -> {
+                            let row: |ir|::SourceField = program.fields[slot];
+                            let symbol: u64 = row.symbol as u64;
+                            !row.erased && row.type_id == |types|::TYPE_U64 && symbol > 0 && symbol <= facts.sym_types.length && facts.sym_types[symbol - 1] == row.type_id
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine instruction(
+    program: @|ir|::LoweredProgram,
+    value: u32
+) -> |ir|::LoweredInst {
+    let id: u64 = value as u64;
+    match id > 0 && id <= (program.inst_count as u64) && id <= program.insts.length {
+        true -> program.insts[id - 1],
+        false -> |ir|::LoweredInst { .. }
+    }
+}
+
+machine reads_field(
+    program: @|ir|::LoweredProgram,
+    value: u32,
+    owner_local: u32,
+    field: u32
+) -> bool8 {
+    let row: |ir|::LoweredInst = instruction(program, value);
+    field != 0 && row.op == |ir|::OP_FIELD_READ && row.imm_u64 == 0 && row.type_id == |types|::TYPE_U64 && row.arg_b == field - 1 && |bounds|::stable_local(
+        program,
+        row.arg_a
+    ) == owner_local
+}
+
+data Comparison [copy] {
+    low: u32;
+    high: u32;
+}
+
+// Normalize the comparison on the one edge that dominates the use.
+// In particular, a failed ">" establishes "<=" but never "<".
+machine comparison(
+    branch: |bounds|::Branch,
+    yes: bool8,
+    no: bool8,
+    strict: bool8
+) -> Comparison {
+    let edge: |bounds|::Order = |bounds|::order(branch.op, yes, true);
+    transition {
+        yes == no || edge.less == edge.greater || (strict && edge.equal) -> Comparison { .. },
+        edge.less -> Comparison { low: branch.left_value, high: branch.right_value },
+        _ -> Comparison { low: branch.right_value, high: branch.left_value }
+    }
+}
+
+public machine strict_cursor(
+    program: @|ir|::LoweredProgram,
+    owner_local: u32,
+    field: u32,
+    cursor_local: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    bounded_cursor(program, owner_local, field, cursor_local, branches, positive, negative, true)
+}
+
+// A non-strict bound suffices for a sum that may reach the end of
+// a slice. An index or a cursor increment needs the strict form.
+public machine bounded_cursor(
+    program: @|ir|::LoweredProgram,
+    owner_local: u32,
+    field: u32,
+    cursor_local: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet,
+    strict: bool8
+) -> bool8 {
+    cursor_local != 0 && u64_field(program, @program.types, owner_local, field) && scan(
+        program,
+        owner_local,
+        field,
+        cursor_local,
+        branches,
+        positive,
+        negative,
+        strict,
+        0
+    )
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        owner_local: u32,
+        field: u32,
+        cursor_local: u32,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet,
+        strict: bool8,
+        slot: u64
+    ) -> bool8
+        requires slot <= branches.length
+        terminates by branches.length - slot {
+        transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
+            false -> false,
+            true -> {
+                let edge: Comparison = comparison(branches[slot], |bounds|::has_block(positive, slot), |bounds|::has_block(negative, slot), strict);
+                transition edge.low != 0 && instruction(program, edge.low).type_id == |types|::TYPE_U64 && |bounds|::stable_local(program, edge.low) == cursor_local
+                        && reads_field(program, edge.high, owner_local, field) {
+                    true -> true,
+                    false -> scan(program, owner_local, field, cursor_local, branches, positive, negative, strict, slot + 1)
+                }
+            }
+        }
+    }
+}
+
+// value <= slice.length, or value <= slice.length - offset when a
+// second field is present. All identities here are in the caller.
+data Limit [copy] {
+    record: u32;
+    value: u32;
+    offset: u32;
+    slice: u32;
+}
+
+machine inherited(
+    program: @|ir|::LoweredProgram,
+    caller: u32,
+    limit: Limit,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    transition remaining > 0 && remaining <= program.guards.length {
+        false -> false,
+        true -> {
+            let guard: |ir|::EntryGuard = program.guards[remaining - 1];
+            let same: bool8 = guard.machine_id == caller && guard.carrier == |types|::TYPE_U64 && match guard.predicate {
+                |ir|::ScalarGuard::LengthBound { value, collection } ->
+                    limit.offset == 0 && value.local == limit.record && value.field == limit.value && !value.is_length && collection.local == limit.slice
+                        && collection.field == 0 && !collection.is_length,
+                |ir|::ScalarGuard::DifferenceBound { value, lower, upper } ->
+                    limit.offset != 0 && value.local == limit.record && value.field == limit.value && !value.is_length && lower.local == limit.record
+                        && lower.field == limit.offset && !lower.is_length && upper.local == limit.slice && upper.field == 0 && upper.is_length,
+                _ -> false
+            };
+            transition same {
+                true -> true,
+                false -> inherited(program, caller, limit, remaining - 1)
+            }
+        }
+    }
+}
+
+machine measured(
+    program: @|ir|::LoweredProgram,
+    verdict: @|checks|::CheckedProgramVerdict,
+    limit: Limit,
+    high: u32
+) -> bool8 {
+    let row: |ir|::LoweredInst = instruction(program, high);
+    let length: |ir|::LoweredInst = match limit.offset == 0 {
+        true -> row,
+        false -> instruction(program, row.arg_a)
+    };
+    let id: u64 = high as u64;
+    length.op == |ir|::OP_COLLECTION_LENGTH && length.type_id == |types|::TYPE_U64 && |bounds|::stable_local(program, length.arg_a) == limit.slice
+        && (limit.offset == 0 || (id > 0 && id <= verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[id - 1] && row.op == |ir|::OP_SUB
+        && row.type_id == |types|::TYPE_U64 && (row.imm_u64 == 0 || row.imm_u64 == 3) && reads_field(program, row.arg_b, limit.record, limit.offset)))
+}
+
+public machine proves(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    caller: u32,
+    record_arg: u32,
+    field: u32,
+    offset: u32,
+    slice_arg: u32,
+    branches: @[|bounds|::Branch],
+    positive: @|bounds|::BlockSet,
+    negative: @|bounds|::BlockSet
+) -> bool8 {
+    let owner: u32 = stable_record(program, facts, record_arg);
+    let slice: u32 = |bounds|::stable_local(program, slice_arg);
+    let ty: u32 = instruction(program, slice_arg).type_id;
+    let limit: Limit = Limit { record: owner, value: field, offset: offset, slice: slice };
+    transition {
+        caller == 0 || caller > program.machine_count || slice == 0 || owner == 0 || field == offset -> false,
+        |types|::type_kind(@facts.pool, ty) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(@facts.pool, ty) != |types|::REF_ACCESS_SHARED || |types|::type_kind(@facts.pool, |types|::type_data_a(@facts.pool, ty)) != |types|::TY_KIND_SLICE ->
+            false,
+        !u64_field(program, facts, owner, field) || (offset != 0 && !u64_field(program, facts, owner, offset)) -> false,
+        _ -> scan(program, verdict, limit, branches, positive, negative, 0) || inherited(program, caller, limit, program.guard_count)
+    }
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        limit: Limit,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet,
+        slot: u64
+    ) -> bool8
+        requires slot <= branches.length
+        terminates by branches.length - slot {
+        transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
+            false -> false,
+            true -> {
+                let edge: Comparison = comparison(branches[slot], |bounds|::has_block(positive, slot), |bounds|::has_block(negative, slot), false);
+                transition reads_field(program, edge.low, limit.record, limit.value) && measured(program, verdict, limit, edge.high) {
+                    true -> true,
+                    false -> scan(program, verdict, limit, branches, positive, negative, slot + 1)
+                }
+            }
+        }
+    }
+}

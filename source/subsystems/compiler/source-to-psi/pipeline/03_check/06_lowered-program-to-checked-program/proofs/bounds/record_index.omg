@@ -1,0 +1,165 @@
+// If span.len <= rows.length - span.start, a cursor <= span.len gives
+// span.start + cursor <= rows.length. Equality is safe for addition.
+// Indexing requires a strict cursor bound and the same measured slice.
+use proofs/bounds/branch_bounds.omg as bounds;
+use proofs/bounds/record_limits.omg as limits;
+use check_workspace.omg;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_names}/lowered_types.omg as types;
+
+public data Use [copy] {
+    case Addition;
+    case Index(receiver: u32);
+}
+
+data Terms [copy] {
+    root: u32;
+    start: u32;
+    cursor: u32;
+}
+
+// Only a plain field load and a stable cursor qualify. In particular,
+// an affine operand's local alone would discard an offset such as +1.
+machine terms(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    field: |ir|::LoweredInst,
+    cursor_id: u32
+) -> Terms {
+    transition {
+        field.op != |ir|::OP_FIELD_READ || field.imm_u64 != 0 || field.arg_b >= 4294967295u32 -> Terms { .. },
+        _ -> Terms {
+                root: |limits|::stable_record(program, facts, field.arg_a),
+                start: field.arg_b + 1,
+                cursor: |bounds|::stable_local(program, cursor_id)
+            }
+    }
+}
+
+machine parameter(
+    program: @|ir|::LoweredProgram,
+    owner: |ir|::LoweredMachine,
+    local: u32
+) -> bool8 {
+    let id: u64 = local as u64;
+    let start: u64 = owner.param_start as u64;
+    id > 0 && id > start && id <= (program.local_count as u64) && id <= program.locals.length && id - start <= (owner.param_count as u64) && program.locals[id - 1].is_param
+}
+
+machine measured_slice(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    owner: |ir|::LoweredMachine,
+    upper: |ir|::GuardSubject,
+    purpose: Use
+) -> bool8 {
+    let id: u64 = upper.local as u64;
+    let matches: bool8 = match purpose {
+        Use::Addition -> true,
+        Use::Index { receiver } -> upper.local == receiver
+    };
+    transition matches && upper.is_length && upper.field == 0 && parameter(program, owner, upper.local) && id > 0 && id <= program.locals.length {
+        false -> false,
+        true -> {
+            let ty: u32 = program.locals[id - 1].type_id;
+            let access: u32 = |types|::type_data_b(@facts.pool, ty);
+            |types|::type_kind(@facts.pool, ty) == |types|::TY_KIND_REFERENCE && (access == |types|::REF_ACCESS_SHARED || access == |types|::REF_ACCESS_MUTABLE)
+                && |types|::type_kind(@facts.pool, |types|::type_data_a(@facts.pool, ty)) == |types|::TY_KIND_SLICE
+        }
+    }
+}
+
+machine bounded_sum(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    machine_idx: u32,
+    sum: |ir|::LoweredInst,
+    purpose: Use,
+    branches: @[|bounds|::Branch],
+    dominators: @|check_workspace|::Dominators
+) -> bool8 {
+    let owner: u64 = machine_idx as u64;
+    let a: u64 = sum.arg_a as u64;
+    let b: u64 = sum.arg_b as u64;
+    transition {
+        sum.op != |ir|::OP_ADD || sum.type_id != |types|::TYPE_U64 || sum.imm_u64 != 0 -> false,
+        machine_idx == 0 || machine_idx > program.machine_count || owner > program.machines.length -> false,
+        program.guard_count == 0 || program.guard_count > program.guards.length -> false,
+        a == 0 || b == 0 || sum.arg_a > program.inst_count || sum.arg_b > program.inst_count || a > program.insts.length || b > program.insts.length -> false,
+        _ -> {
+            let left: |ir|::LoweredInst = program.insts[a - 1];
+            let right: |ir|::LoweredInst = program.insts[b - 1];
+            let pair: Terms = match left.op == |ir|::OP_FIELD_READ {
+                true -> terms(program, facts, left, sum.arg_b),
+                false -> terms(program, facts, right, sum.arg_a)
+            };
+            let indexed: bool8 = |ir|::guard_index_ready(program);
+            let first: u64 = match indexed {
+                true -> |ir|::first_guard_for_machine(program, machine_idx),
+                false -> program.guard_count
+            };
+            left.type_id == |types|::TYPE_U64 && right.type_id == |types|::TYPE_U64 && pair.cursor != 0 && parameter(
+                program,
+                program.machines[owner - 1],
+                pair.root
+            ) && |limits|::u64_field(program, facts, pair.root, pair.start) && scan(
+                program,
+                facts,
+                machine_idx,
+                pair,
+                purpose,
+                branches,
+                dominators,
+                indexed,
+                first,
+                program.guard_count
+            )
+        }
+    }
+}
+
+machine scan(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    machine_idx: u32,
+    pair: Terms,
+    purpose: Use,
+    branches: @[|bounds|::Branch],
+    dominators: @|check_workspace|::Dominators,
+    indexed: bool8,
+    slot: u64,
+    remaining: u64
+) -> bool8
+    terminates by remaining {
+    let owner: u64 = machine_idx as u64;
+    transition {
+        remaining == 0 || slot == 0 || slot > program.guard_count || slot > program.guards.length || owner == 0 || owner > program.machines.length -> false,
+        _ -> {
+            let guard: |ir|::EntryGuard = program.guards[slot - 1];
+            let found: bool8 = guard.machine_id == machine_idx && guard.carrier == |types|::TYPE_U64 && match guard.predicate {
+                |ir|::ScalarGuard::DifferenceBound { value, lower, upper } ->
+                    !lower.is_length && lower.local == pair.root && lower.field == pair.start && !value.is_length && value.local == pair.root
+                        && value.field != 0 && value.field != pair.start && measured_slice(program, facts, program.machines[owner - 1], upper, purpose)
+                        && |limits|::bounded_cursor(
+                        program,
+                        pair.root,
+                        value.field,
+                        pair.cursor,
+                        branches,
+                        @dominators.positive,
+                        @dominators.negative,
+                        purpose in Use::Index
+                    ),
+                _ -> false
+            };
+            let next: u64 = match indexed {
+                true -> |ir|::next_guard_for_machine(program, slot),
+                false -> slot - 1
+            };
+            transition found {
+                true -> true,
+                false -> scan(program, facts, machine_idx, pair, purpose, branches, dominators, indexed, next, remaining - 1)
+            }
+        }
+    }
+}
