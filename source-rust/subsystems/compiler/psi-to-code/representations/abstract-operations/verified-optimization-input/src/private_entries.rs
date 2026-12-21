@@ -1,26 +1,15 @@
-// Support module collecting private callback, worker, and installed-interrupt entry roots for `AdmittedLoweringFacts`.
-use super::AdmittedLoweringFacts;
+//! Bind private callback, worker and interrupt roots during abstract admission.
+use super::VerifiedPsiOptimizationInput;
 use terminal_semantics::callable_values::{CallableInvocationRoot, CallableInvocationRoots};
 
-impl AdmittedLoweringFacts {
-    /// Collect the private callback, worker, and interrupt entry roots installed by each boundary call.
-    pub fn private_entry_roots(&self) -> Result<CallableInvocationRoots, String> {
-        self.private_entry_roots_for_machines(
-            self.module().machines.iter().map(|machine| machine.id),
-        )
-    }
-
-    /// Collect the private callback, worker, and interrupt entry roots installed by
-    /// boundary calls in `machines` (matching a lowered plan's function scope).
-    pub fn private_entry_roots_for_machines(
-        &self,
-        machines: impl IntoIterator<Item = semantic_vocabulary::MachineId>,
-    ) -> Result<CallableInvocationRoots, String> {
-        let module = self.module();
+impl VerifiedPsiOptimizationInput {
+    pub(super) fn collect_private_entries(&self) -> Result<CallableInvocationRoots, String> {
+        let module = self.context().module();
+        let machines = self.plan.functions.iter().map(|function| function.machine);
         let selected = select_root_machines(module, machines)?;
-        let helpers = self.installed_interrupts().helpers();
-        let callbacks = self.native_callbacks().callbacks();
-        let interrupt_entries = self.installed_interrupts().entries();
+        let helpers = self.admitted_installed_interrupts.helpers();
+        let callbacks = self.admitted_native_callbacks.callbacks();
+        let interrupt_entries = self.admitted_installed_interrupts.entries();
         if self.native_execution_scope.is_none()
             && helpers.is_empty()
             && callbacks.is_empty()

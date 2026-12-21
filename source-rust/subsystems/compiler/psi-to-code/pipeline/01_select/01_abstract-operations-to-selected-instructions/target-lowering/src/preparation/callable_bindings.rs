@@ -42,71 +42,8 @@ impl NativeCallableBindings {
         }
         Ok(Self {
             additional_exports: lowering.additional_exports().to_vec(),
-            private_entries: lowering.private_entry_roots_for_machines(
-                target.functions.iter().map(|function| function.machine),
-            )?,
-            checked_bodies: checked_boundary_bodies(lowering.module(), target)?,
+            private_entries: lowering.private_entry_roots().clone(),
+            checked_bodies: lowering.checked_bodies().to_vec(),
         })
     }
-}
-
-fn checked_boundary_bodies(
-    module: &terminal_psi::TerminalModule,
-    target: &TargetOperationPlan,
-) -> Result<Vec<CallableBoundaryImplementation>, String> {
-    let mut checked_bodies = Vec::new();
-    for function in &target.functions {
-        for operation in function.graph.operations() {
-            let target_operations::TargetUnitOperation::Call {
-                origin,
-                psi_operation,
-                target: callee,
-                ..
-            } = operation
-            else {
-                continue;
-            };
-            let (boundary, selected) = match origin {
-                target_operations::NativeCallOrigin::Authored => continue,
-                target_operations::NativeCallOrigin::ProgramEntry {
-                    boundary, entry, ..
-                } => (*boundary, *entry),
-                target_operations::NativeCallOrigin::InstalledProvider {
-                    boundary,
-                    provider,
-                    ..
-                } => (*boundary, provider.candidate),
-            };
-            if callee.machine() != Some(selected) {
-                return Err("selected native boundary call differs from its admitted body".into());
-            }
-            let owner = module
-                .machine(function.machine)
-                .ok_or("selected native boundary caller is absent from the retained module")?;
-            let mut sources = owner
-                .operations()
-                .filter(|source| source.id == *psi_operation);
-            let (Some(source), None) = (sources.next(), sources.next()) else {
-                return Err("selected native boundary call has no exact source occurrence".into());
-            };
-            if !matches!(source.kind, terminal_psi::OperationKind::BoundaryCall { boundary: found, .. } if found == boundary)
-                || module.machine(selected).is_none()
-            {
-                return Err(
-                    "selected native boundary body does not rejoin its admitted source call".into(),
-                );
-            }
-            checked_bodies.push(CallableBoundaryImplementation {
-                boundary,
-                machine: selected,
-            });
-        }
-    }
-    if checked_bodies.len() > 1 {
-        if !checked_bodies.is_sorted() {
-            checked_bodies.sort_unstable();
-        }
-        checked_bodies.dedup();
-    }
-    Ok(checked_bodies)
 }

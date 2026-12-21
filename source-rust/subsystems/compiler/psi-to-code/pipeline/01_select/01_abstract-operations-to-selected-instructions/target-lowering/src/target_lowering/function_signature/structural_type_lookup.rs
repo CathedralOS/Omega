@@ -193,6 +193,30 @@ impl<'a> StructuralTypeLookup<'a> {
     }
 
     #[inline]
+    pub(crate) fn call_origins(
+        &self,
+        machine: semantic_vocabulary::MachineId,
+        operation: semantic_vocabulary::OperationId,
+        result: semantic_vocabulary::PlaceId,
+    ) -> Result<Vec<target_operations::TargetDescriptorOrigin>, crate::LoweringError> {
+        let Some(facts) = self.verified else {
+            return Ok(Vec::new());
+        };
+        facts
+            .call_origins(machine, operation, result)
+            .ok_or(crate::LoweringError::DescriptorCallOrigins {
+                machine,
+                result,
+                reason: "missing admitted structural call",
+            })?
+            .iter()
+            .cloned()
+            .map(|origin| {
+                crate::target_lowering::call_result_origins::project(machine, result, origin)
+            })
+            .collect()
+    }
+
     pub(crate) fn contains_reference(&self, root: StructuralTypeId) -> bool {
         self.reference_bearing_types.contains(&root)
     }

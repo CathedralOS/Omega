@@ -499,7 +499,11 @@ fn land_result(
                 callee_result,
                 result_home: Some(result_home),
                 reference_results,
-                descriptor_origins: Vec::new(),
+                descriptor_origins: types.call_origins(
+                    function.machine,
+                    call.psi_operation,
+                    result.place,
+                )?,
             }
         }
     })
