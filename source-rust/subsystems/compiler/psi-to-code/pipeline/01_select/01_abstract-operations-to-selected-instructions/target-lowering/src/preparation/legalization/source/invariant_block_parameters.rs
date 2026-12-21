@@ -1406,12 +1406,17 @@ fn audit_instruction_places(
             reject_if_candidate(source.place, rejected);
         }
         Kind::CoreResidentStore {
-            value: target_operations::CoreResidentValueSource::Scalar { .. },
+            value:
+                target_operations::CoreResidentValueSource::Scalar { .. }
+                | target_operations::CoreResidentValueSource::ZeroBytes { .. }
+                | target_operations::CoreResidentValueSource::CopyBytes { .. },
             ..
         }
         | Kind::CoreResidentLoad { .. }
         | Kind::CoreResidentProject {
-            address_source: target_operations::CoreResidentAddressSource::ScalarAddress(_),
+            address_source:
+                target_operations::CoreResidentAddressSource::ScalarAddress(_)
+                | target_operations::CoreResidentAddressSource::Slice { .. },
             ..
         } => {}
         Kind::MergeActivationClaim { lower, upper, .. } => {
@@ -2520,12 +2525,17 @@ fn audit_unsupported_scalar_uses(
             reject_path(&source.path, rejected);
         }
         Kind::CoreResidentStore {
-            value: target_operations::CoreResidentValueSource::Scalar { .. },
+            value:
+                target_operations::CoreResidentValueSource::Scalar { .. }
+                | target_operations::CoreResidentValueSource::ZeroBytes { .. }
+                | target_operations::CoreResidentValueSource::CopyBytes { .. },
             ..
         }
         | Kind::CoreResidentLoad { .. }
         | Kind::CoreResidentProject {
-            address_source: target_operations::CoreResidentAddressSource::ScalarAddress(_),
+            address_source:
+                target_operations::CoreResidentAddressSource::ScalarAddress(_)
+                | target_operations::CoreResidentAddressSource::Slice { .. },
             ..
         } => {}
         Kind::MergeActivationClaim { lower, upper, .. } => {
@@ -3187,20 +3197,37 @@ fn rewrite_block_scalars(block: &mut LegalizedScalarBlock, map: &DenseIdMap<Valu
             | Kind::EstablishRunSlice { .. } => {}
             Kind::CoreResidentStore { address, value, .. } => {
                 remap_val(address, map);
-                if let target_operations::CoreResidentValueSource::Scalar { value, .. } = value {
-                    remap_val(value, map);
+                match value {
+                    target_operations::CoreResidentValueSource::Scalar { value, .. } => {
+                        remap_val(value, map);
+                    }
+                    target_operations::CoreResidentValueSource::ZeroBytes { byte_length } => {
+                        remap_val(byte_length, map);
+                    }
+                    target_operations::CoreResidentValueSource::CopyBytes {
+                        source_address,
+                        byte_length,
+                    } => {
+                        remap_val(source_address, map);
+                        remap_val(byte_length, map);
+                    }
+                    target_operations::CoreResidentValueSource::Structural { .. } => {}
                 }
             }
             Kind::CoreResidentLoad { address, .. } => {
                 remap_val(address, map);
             }
-            Kind::CoreResidentProject { address_source, .. } => {
-                if let target_operations::CoreResidentAddressSource::ScalarAddress(address) =
-                    address_source
-                {
+            Kind::CoreResidentProject { address_source, .. } => match address_source {
+                target_operations::CoreResidentAddressSource::ScalarAddress(address) => {
                     remap_val(address, map);
                 }
-            }
+                target_operations::CoreResidentAddressSource::Slice { base, count } => {
+                    remap_val(base, map);
+                    remap_val(count, map);
+                }
+                target_operations::CoreResidentAddressSource::PinnedField { .. }
+                | target_operations::CoreResidentAddressSource::PlaceAddress { .. } => {}
+            },
         }
     }
 

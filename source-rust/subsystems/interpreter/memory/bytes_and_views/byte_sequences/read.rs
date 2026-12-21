@@ -31,19 +31,7 @@ impl RepresentationByteReader for crate::engine::execution::TerminalExecution<'_
         view: &crate::storage::element_views::ElementView,
         index: usize,
     ) -> Result<u8, TerminalInterpretError> {
-        let scalar = self.read_element_view_scalar(
-            view,
-            index,
-            &[],
-            semantic_vocabulary::ScalarType::Integer(
-                semantic_vocabulary::IntegerType::new(
-                    semantic_vocabulary::IntegerSign::Unsigned,
-                    8,
-                )
-                .map_err(|_| malformed())?,
-            ),
-        )?;
-        crate::boundary::structural_inputs::byte_arrays::storage::scalar_byte(&scalar)
+        self.read_raw_representation_byte(view, index)
     }
 }
 

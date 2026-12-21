@@ -270,7 +270,8 @@ pub(super) fn check_node(
                     | ProofRule::IntegerCorrelatedForbiddenRoots { .. }
                     | ProofRule::IntegerPowerOfTwoOrder { .. }
                     | ProofRule::IeeeFloatOrderChain(_)
-                    | ProofRule::FloatMeaningNormalization(_) => {}
+                    | ProofRule::FloatMeaningNormalization(_)
+                    | ProofRule::IntegerMathRemainderZero(_) => {}
                 }
                 *uses_local_stack.last_mut().expect("parent frame") |= node_uses_local;
                 let key_scope = if node_uses_local {
@@ -344,7 +345,8 @@ fn schedule_children<'proof>(
             pending.push(Action::Enter(premise));
         }
         ProofRule::IeeeFloatOrderChain(children)
-        | ProofRule::FloatMeaningNormalization(children) => {
+        | ProofRule::FloatMeaningNormalization(children)
+        | ProofRule::IntegerMathRemainderZero(children) => {
             pending.push(Action::Children(children));
         }
         ProofRule::ConjunctionIntroduction(children) => {

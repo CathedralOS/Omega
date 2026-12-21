@@ -33,7 +33,7 @@ pub(crate) mod admission {
         }
 
         pub const fn get(self) -> u16 {
-            11 // @Volatile: must match the proof-system version expected by the wire codec and checker.
+            12 // @Volatile: must match the proof-system version expected by the wire codec and checker.
         }
     }
 
@@ -249,6 +249,9 @@ pub(crate) mod nodes {
         /// Normalize meaning equations from independently checked cited
         /// equations, closed catalog evaluation and exact widening reversal.
         FloatMeaningNormalization(Vec<std::sync::Arc<ProofNode>>),
+        /// Mathematical-integer polynomial remainder divisibility (`dividend % d == 0`)
+        /// derived from equality substitution and factor divisibility premises.
+        IntegerMathRemainderZero(Vec<std::sync::Arc<ProofNode>>),
     }
 }
 pub(crate) mod witnesses {

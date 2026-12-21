@@ -467,14 +467,18 @@ impl PlaceAliasingFacts {
                     }
                     Kind::CoreResidentStore {
                         result,
-                        value: target_vocabulary::CoreResidentValueSource::Scalar { .. },
+                        value:
+                            target_vocabulary::CoreResidentValueSource::Scalar { .. }
+                            | target_vocabulary::CoreResidentValueSource::ZeroBytes { .. }
+                            | target_vocabulary::CoreResidentValueSource::CopyBytes { .. },
                         ..
                     }
                     | Kind::CoreResidentLoad { result, .. }
                     | Kind::CoreResidentProject {
                         result,
                         address_source:
-                            target_vocabulary::CoreResidentAddressSource::ScalarAddress(_),
+                            target_vocabulary::CoreResidentAddressSource::ScalarAddress(_)
+                            | target_vocabulary::CoreResidentAddressSource::Slice { .. },
                         ..
                     } => {
                         mutated.push(result.place);

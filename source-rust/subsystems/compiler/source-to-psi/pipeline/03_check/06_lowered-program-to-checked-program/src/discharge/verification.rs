@@ -368,6 +368,9 @@ fn collect_referenced_indices(
             }
             visit(root_bound, assumptions, axioms, seen)
         }
+        ProofRule::IntegerMathRemainderZero(premises) => premises
+            .iter()
+            .all(|premise| visit(premise, assumptions, axioms, seen)),
         ProofRule::IntegerCorrelatedForbiddenRoots { .. } => false,
     };
     seen.insert(ptr, ok);
@@ -501,7 +504,8 @@ fn remap_proof_indices(
         | ProofRule::IntegerPowerOfTwoOrder { order: premise } => remap(premise),
         ProofRule::ConjunctionIntroduction(nodes)
         | ProofRule::IeeeFloatOrderChain(nodes)
-        | ProofRule::FloatMeaningNormalization(nodes) => {
+        | ProofRule::FloatMeaningNormalization(nodes)
+        | ProofRule::IntegerMathRemainderZero(nodes) => {
             for n in nodes {
                 remap(n);
             }

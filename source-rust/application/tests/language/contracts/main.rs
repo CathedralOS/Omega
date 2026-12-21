@@ -38,6 +38,8 @@ mod constant_domain_qualifications;
 mod content_projection_domains;
 #[path = "domains/core_each.rs"]
 mod core_each;
+#[path = "domains/core_memory_bulk.rs"]
+mod core_memory_bulk;
 #[path = "domains/core_memory_regions.rs"]
 mod core_memory_regions;
 #[path = "domains/core_memory_resident.rs"]

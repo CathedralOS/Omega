@@ -103,6 +103,7 @@ pub(crate) struct ResolvedStructuralProjection {
     endpoint_field: Option<semantic_vocabulary::StructuralFieldId>, // Terminal inline field id when the path ends on a direct field.
     pub(crate) primitive_storage: Option<crate::storage::primitive_storage::PrimitiveStorage>, // Concrete scalar storage endpoint when the tip is a primitive scalar.
     pub(crate) collection_home: Option<crate::storage::element_views::ElementViewHome>, // Captured storage home when the tip is a fixed array inside a view.
+    pub(crate) byte_region: Option<ReferenceByteRegion>, // Byte-backed element region when projecting through a RepresentationView.
 }
 
 #[derive(Clone)]

@@ -430,7 +430,12 @@ fn reference_backing_coordinate_resolves_borrowed_element_view_parameter() {
     let view_id = StructuralTypeId::new(4).unwrap();
     let reference_id = StructuralTypeId::new(5).unwrap();
     let field_identity = TerminalIdentityIndex(10);
-    let mut types = function.structural.as_ref().unwrap().structural_types.to_vec();
+    let mut types = function
+        .structural
+        .as_ref()
+        .unwrap()
+        .structural_types
+        .to_vec();
     let template = types[0].clone();
     let push_type = |types: &mut Vec<StructuralTypeDeclaration>,
                      id: StructuralTypeId,
@@ -480,10 +485,12 @@ fn reference_backing_coordinate_resolves_borrowed_element_view_parameter() {
     let parameter_place = PlaceId::new(2).unwrap();
     let structural = function.structural.as_mut().unwrap();
     structural.structural_types = types.into();
-    structural.structural_places.push(StructuralPlaceDeclaration {
-        id: parameter_place,
-        kind: StructuralPlaceKind::Parameter { position: 0 },
-    });
+    structural
+        .structural_places
+        .push(StructuralPlaceDeclaration {
+            id: parameter_place,
+            kind: StructuralPlaceKind::Parameter { position: 0 },
+        });
     let index_segment = StructuralPathSegment::RuntimeIndex {
         index: semantic_vocabulary::ValueId::new(1).unwrap(),
         obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
@@ -533,7 +540,8 @@ fn reference_backing_coordinate_resolves_borrowed_element_view_parameter() {
         target::NativeTarget::macos_x64(),
     )
     .unwrap();
-    let input = crate::instruction_selection::native_geometry::NativeInput::new(&function, &geometry);
+    let input =
+        crate::instruction_selection::native_geometry::NativeInput::new(&function, &geometry);
     let rebased_coordinate =
         reference_backing_coordinate(&input, reference_id, &parent, &suffix).unwrap();
     assert_eq!(rebased_coordinate.place, parameter_place);
@@ -546,7 +554,8 @@ fn reference_backing_coordinate_resolves_borrowed_element_view_parameter() {
         target::NativeTarget::macos_x64(),
     )
     .unwrap();
-    let input = crate::instruction_selection::native_geometry::NativeInput::new(&function, &geometry);
+    let input =
+        crate::instruction_selection::native_geometry::NativeInput::new(&function, &geometry);
     assert!(matches!(
         reference_backing_coordinate(&input, reference_id, &parent, &suffix),
         Err(SelectedInstructionError::SourceCustodyMismatch { .. })

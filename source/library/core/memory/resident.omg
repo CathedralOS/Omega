@@ -1,4 +1,5 @@
 use memory/access.omg;
+use memory/each.omg;
 use memory/layout.omg;
 use memory/region.omg;
 use types/reflect.omg;
@@ -362,3 +363,131 @@ public machine with_stack_region<const Words: u64, const Length: u64, Context, O
     stack_backing_close::<base, Length>(returned);
     output
 }
+
+// ---------------------------------------------------------------------------
+// Bulk transitions over `Region` and `EachAt<..., Resident<...> in Live<...>>`
+// ---------------------------------------------------------------------------
+
+// Result of `relocate` / `relocate_in`: pairs the newly established destination
+// `EachAt` custody with the vacated source `Region in Backed & Vacant` carrying
+// exact `SrcSpace`, `SrcAccess`, and `UnknownFill`.
+public data Relocated<SrcSpace, SrcAccess, DstSpace, Value, src: address, dst: address, stride: u64, count: u64, byte_length: u64> [linear, erased] {
+    destination [erased]: |each|::EachAt<DstSpace, Resident<DstSpace, |region|::ReadWrite, Value, dst> in Live<Movable>, dst, stride, 0u64, count> in |each|::EachAt::Custody;
+    vacated_source [erased]: |region|::Region<SrcSpace, SrcAccess, |region|::UnknownFill, src, byte_length> in |region|::Region::Backed & |region|::Region::Vacant;
+}
+
+// Zero-instruction shared slice projection over contiguous live residents in
+// `ActiveVirtual` (`ReadOnly` or `ReadWrite`, `Pinned` or `Movable`; rejects
+// `Unmapped`).
+public boundary machine borrow_slice<'view, Access, Mobility, Value, base: address, stride: u64, count: u64>(
+    runtime_base: address,
+    runtime_count: u64,
+    residents: @'view |each|::EachAt<|region|::ActiveVirtual, Resident<|region|::ActiveVirtual, Access, Value, base> in Live<Mobility>, base, stride, 0u64, count> in |each|::EachAt::Custody
+) -> @'view [Value]
+    requires runtime_base == base, runtime_count == count, embed(stride) == embed(size_of::<Value>()), embed(base) % embed(align_of::<Value>()) == 0
+    ensures result.length == runtime_count
+    reaches none;
+
+// Multi-address-space shared slice projection binding `'view` to both
+// `residents` and `active`.
+public boundary machine borrow_slice_in<'view, AddressSpace, Access, Mobility, Value, base: address, stride: u64, count: u64>(
+    runtime_base: address,
+    runtime_count: u64,
+    residents: @'view |each|::EachAt<AddressSpace, Resident<AddressSpace, Access, Value, base> in Live<Mobility>, base, stride, 0u64, count> in |each|::EachAt::Custody,
+    active: @'view |region|::ActiveAddressSpace<AddressSpace> in |region|::ActiveAddressSpace::Active
+) -> @'view [Value]
+    requires runtime_base == base, runtime_count == count, embed(stride) == embed(size_of::<Value>()), embed(base) % embed(align_of::<Value>()) == 0
+    ensures result.length == runtime_count
+    reaches none;
+
+// Zero-instruction exclusive mutable slice projection over contiguous movable
+// `ReadWrite` residents in `ActiveVirtual`. Rejects `Pinned`, `ReadOnly`, and
+// `Unmapped`.
+public boundary machine borrow_slice_mut<'view, Value, base: address, stride: u64, count: u64>(
+    runtime_base: address,
+    runtime_count: u64,
+    residents: @'view mutable |each|::EachAt<|region|::ActiveVirtual, Resident<|region|::ActiveVirtual, |region|::ReadWrite, Value, base> in Live<Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody
+) -> @'view mutable [Value]
+    requires runtime_base == base, runtime_count == count, embed(stride) == embed(size_of::<Value>()), embed(base) % embed(align_of::<Value>()) == 0
+    ensures result.length == runtime_count
+    reaches none;
+
+// Multi-address-space exclusive mutable slice projection binding `'view` to
+// both `residents` (exclusive) and `active` (shared).
+public boundary machine borrow_slice_mut_in<'view, AddressSpace, Value, base: address, stride: u64, count: u64>(
+    runtime_base: address,
+    runtime_count: u64,
+    residents: @'view mutable |each|::EachAt<AddressSpace, Resident<AddressSpace, |region|::ReadWrite, Value, base> in Live<Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody,
+    active: @'view |region|::ActiveAddressSpace<AddressSpace> in |region|::ActiveAddressSpace::Active
+) -> @'view mutable [Value]
+    requires runtime_base == base, runtime_count == count, embed(stride) == embed(size_of::<Value>()), embed(base) % embed(align_of::<Value>()) == 0
+    ensures result.length == runtime_count
+    reaches none;
+
+// Pure zero-instruction proof transition: adopts aligned `ZeroFilled`
+// addressable (`ReadOnly` or `ReadWrite`) backing for zero-valid plain `Value`,
+// preserving exact `AddressSpace` and `Access`. Touches no CPU memory.
+public boundary machine adopt_zeroed<AddressSpace, Access, Value, base: address, stride: u64, count: u64, byte_length: u64>(
+    region: |region|::Region<AddressSpace, Access, |region|::ZeroFilled, base, byte_length> in |region|::Region::Backed & |region|::Region::Vacant
+) -> |each|::EachAt<AddressSpace, Resident<AddressSpace, Access, Value, base> in Live<Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody
+    requires embed(stride) == embed(size_of::<Value>()), embed(byte_length) == embed(count) * embed(stride), embed(base) % embed(align_of::<Value>()) == 0
+    reaches none;
+
+// Zero-fill aligned `ReadWrite` vacant backing in `ActiveVirtual` for
+// zero-valid plain `Value` and establish contiguous `EachAt` custody.
+public boundary machine zero_initialize<Fill, Value, base: address, stride: u64, count: u64, byte_length: u64>(
+    runtime_base: address,
+    runtime_byte_length: u64,
+    region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, Fill, base, byte_length> in |region|::Region::Backed & |region|::Region::Vacant
+) -> |each|::EachAt<|region|::ActiveVirtual, Resident<|region|::ActiveVirtual, |region|::ReadWrite, Value, base> in Live<Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody
+    requires runtime_base == base, runtime_byte_length == byte_length, embed(stride) == embed(size_of::<Value>()), embed(byte_length) == embed(count) * embed(stride), embed(base) % embed(align_of::<Value>()) == 0
+    reaches none;
+
+// Multi-address-space zero-initialization requiring a live `ActiveAddressSpace`
+// witness.
+public boundary machine zero_initialize_in<AddressSpace, Fill, Value, base: address, stride: u64, count: u64, byte_length: u64>(
+    runtime_base: address,
+    runtime_byte_length: u64,
+    region: |region|::Region<AddressSpace, |region|::ReadWrite, Fill, base, byte_length> in |region|::Region::Backed & |region|::Region::Vacant,
+    active: @|region|::ActiveAddressSpace<AddressSpace> in |region|::ActiveAddressSpace::Active
+) -> |each|::EachAt<AddressSpace, Resident<AddressSpace, |region|::ReadWrite, Value, base> in Live<Movable>, base, stride, 0u64, count> in |each|::EachAt::Custody
+    requires runtime_base == base, runtime_byte_length == byte_length, embed(stride) == embed(size_of::<Value>()), embed(byte_length) == embed(count) * embed(stride), embed(base) % embed(align_of::<Value>()) == 0
+    reaches none;
+
+// Pure O(1) zero-instruction proof transition: retires contiguous plain
+// non-linear `Value` residents (with no cleanup obligation) back to `Backed &
+// Vacant` storage carrying `UnknownFill`, preserving exact `AddressSpace` and
+// `Access`. Touches no CPU memory.
+public boundary machine retire_plain<AddressSpace, Access, Mobility, Value, base: address, stride: u64, count: u64, byte_length: u64>(
+    residents: |each|::EachAt<AddressSpace, Resident<AddressSpace, Access, Value, base> in Live<Mobility>, base, stride, 0u64, count> in |each|::EachAt::Custody
+) -> |region|::Region<AddressSpace, Access, |region|::UnknownFill, base, byte_length> in |region|::Region::Backed & |region|::Region::Vacant
+    requires embed(stride) == embed(size_of::<Value>()), embed(byte_length) == embed(count) * embed(stride), |region|::no_wrap(base, byte_length)
+    reaches none;
+
+// Bulk semantic relocation of contiguous `Movable` residents from `SrcAccess`
+// (`ReadOnly` or `ReadWrite`) into disjoint `ReadWrite` destination backing in
+// `ActiveVirtual`, returning destination `EachAt` custody and vacated source
+// `Region in Backed & Vacant` with exact `SrcAccess` and `UnknownFill`.
+public boundary machine relocate<SrcAccess, DstFill, Value, src: address, dst: address, stride: u64, count: u64, byte_length: u64>(
+    runtime_src: address,
+    runtime_dst: address,
+    runtime_byte_length: u64,
+    residents: |each|::EachAt<|region|::ActiveVirtual, Resident<|region|::ActiveVirtual, SrcAccess, Value, src> in Live<Movable>, src, stride, 0u64, count> in |each|::EachAt::Custody,
+    destination: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, DstFill, dst, byte_length> in |region|::Region::Backed & |region|::Region::Vacant
+) -> Relocated<|region|::ActiveVirtual, SrcAccess, |region|::ActiveVirtual, Value, src, dst, stride, count, byte_length>
+    requires runtime_src == src, runtime_dst == dst, runtime_byte_length == byte_length, embed(stride) == embed(size_of::<Value>()), embed(byte_length) == embed(count) * embed(stride), embed(src) % embed(align_of::<Value>()) == 0, embed(dst) % embed(align_of::<Value>()) == 0, |region|::no_wrap(src, byte_length)
+    reaches none;
+
+// Multi-address-space bulk semantic relocation requiring active witnesses for
+// both `SrcSpace` and `DstSpace`.
+public boundary machine relocate_in<SrcSpace, SrcAccess, DstSpace, DstFill, Value, src: address, dst: address, stride: u64, count: u64, byte_length: u64>(
+    runtime_src: address,
+    runtime_dst: address,
+    runtime_byte_length: u64,
+    residents: |each|::EachAt<SrcSpace, Resident<SrcSpace, SrcAccess, Value, src> in Live<Movable>, src, stride, 0u64, count> in |each|::EachAt::Custody,
+    destination: |region|::Region<DstSpace, |region|::ReadWrite, DstFill, dst, byte_length> in |region|::Region::Backed & |region|::Region::Vacant,
+    src_active: @|region|::ActiveAddressSpace<SrcSpace> in |region|::ActiveAddressSpace::Active,
+    dst_active: @|region|::ActiveAddressSpace<DstSpace> in |region|::ActiveAddressSpace::Active
+) -> Relocated<SrcSpace, SrcAccess, DstSpace, Value, src, dst, stride, count, byte_length>
+    requires runtime_src == src, runtime_dst == dst, runtime_byte_length == byte_length, embed(stride) == embed(size_of::<Value>()), embed(byte_length) == embed(count) * embed(stride), embed(src) % embed(align_of::<Value>()) == 0, embed(dst) % embed(align_of::<Value>()) == 0, |region|::no_wrap(src, byte_length)
+    reaches none;

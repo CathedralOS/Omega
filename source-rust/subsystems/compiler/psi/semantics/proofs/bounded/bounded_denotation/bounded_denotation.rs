@@ -1030,6 +1030,10 @@ fn required_integer_theory_tier(
                 needs.need(IntegerTheoryTier::IeeeArith);
                 nodes.extend(items.iter().map(std::sync::Arc::as_ref));
             }
+            ProofRule::IntegerMathRemainderZero(items) => {
+                needs.need(IntegerTheoryTier::Standard);
+                nodes.extend(items.iter().map(std::sync::Arc::as_ref));
+            }
             ProofRule::DisjunctionElimination {
                 disjunction,
                 branches,

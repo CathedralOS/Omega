@@ -701,6 +701,9 @@ impl Transport<'_> {
             ProofRule::FloatMeaningNormalization(parts) => {
                 ProofRule::FloatMeaningNormalization(self.shared_nodes(parts, shared)?)
             }
+            ProofRule::IntegerMathRemainderZero(parts) => {
+                ProofRule::IntegerMathRemainderZero(self.shared_nodes(parts, shared)?)
+            }
             ProofRule::ConjunctionElimination {
                 conjunction,
                 conjunct,

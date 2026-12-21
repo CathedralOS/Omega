@@ -743,6 +743,7 @@ impl<'a> Prover<'a> {
                     .or_else(|| self.closed_ref(goal))
                     .or_else(|| self.by_transport(goal))
                     .or_else(|| self.lifted_scalar_math_relation(goal))
+                    .or_else(|| self.math_remainder_zero(goal))
                     .or_else(|| {
                         (!self.floor_only())
                             .then(|| self.linear_equality(goal))

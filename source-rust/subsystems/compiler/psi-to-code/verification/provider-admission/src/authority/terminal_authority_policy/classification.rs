@@ -13,10 +13,10 @@ use semantic_vocabulary::{TerminalAuthorityClass, TerminalAuthorityDisposition};
 
 use super::UnclassifiedTerminalMechanism;
 
-// 109 fixed non-builtin intrinsics plus every runtime `BuiltinFunction`
+// 115 fixed non-builtin intrinsics plus every runtime `BuiltinFunction`
 // (excluding source special forms); asserted against `closed_policy_mechanisms().len()`.
 pub(super) const CLOSED_POLICY_ROW_COUNT: u32 = {
-    let mut count = 109;
+    let mut count = 115;
     let mut ordinal = 0;
     while ordinal < BuiltinFunction::COUNT {
         if !BuiltinFunction::ALL[ordinal].0.is_source_special_form() {
@@ -82,6 +82,12 @@ pub(super) fn closed_policy_mechanisms() -> Vec<CompilerIntrinsicExecutionIdenti
             CoreResOp::PinnedAsRef,
             CoreResOp::StackBackingOpen,
             CoreResOp::StackBackingClose,
+            CoreResOp::BorrowSlice,
+            CoreResOp::BorrowSliceMut,
+            CoreResOp::AdoptZeroed,
+            CoreResOp::ZeroInitialize,
+            CoreResOp::RetirePlain,
+            CoreResOp::Relocate,
         ]
         .map(CompilerIntrinsicExecutionIdentity::CoreResident),
     );

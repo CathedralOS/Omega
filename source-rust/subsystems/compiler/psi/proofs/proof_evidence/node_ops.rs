@@ -220,7 +220,8 @@ fn drain_rule_children(
         }
         ProofRule::ConjunctionIntroduction(nodes)
         | ProofRule::IeeeFloatOrderChain(nodes)
-        | ProofRule::FloatMeaningNormalization(nodes) => {
+        | ProofRule::FloatMeaningNormalization(nodes)
+        | ProofRule::IntegerMathRemainderZero(nodes) => {
             for node in nodes.drain(..) {
                 push_owned_arc_node_rule(node, stack);
             }
@@ -459,7 +460,9 @@ fn compare_rules_step<'a>(
         | (
             ProofRule::FloatMeaningNormalization(left),
             ProofRule::FloatMeaningNormalization(right),
-        ) => {
+        )
+        | (ProofRule::IntegerMathRemainderZero(left), ProofRule::IntegerMathRemainderZero(right)) =>
+        {
             if left.len() != right.len() {
                 return false;
             }

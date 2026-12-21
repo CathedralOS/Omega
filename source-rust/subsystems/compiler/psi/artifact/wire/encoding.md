@@ -2263,8 +2263,10 @@ scalar stream primitives (`0x11 READ` and `0x12 WRITE`) admitted only on
 Tag 21 names CoreResident and carries a `u8` operation byte (0 for `initialize`,
 1 for `initialize_pinned`, 2 for `move_out`, 3 for `destroy_take`, 4 for
 `borrow_shared`, 5 for `borrow_mut`, 6 for `borrow_pinned_mut`, 7 for
-`pinned_as_ref`, 8 for `stack_backing_open`, 9 for `stack_backing_close`); other
-values reject.
+`pinned_as_ref`, 8 for `stack_backing_open`, 9 for `stack_backing_close`, 10 for
+`borrow_slice`, 11 for `borrow_slice_mut`, 12 for `adopt_zeroed`, 13 for
+`zero_initialize`, 14 for `retire_plain`, 15 for `relocate`); other values
+reject.
 Tag 22 names CoreResidentPinnedFieldMut and carries an owner `StructuralTypeId`
 followed by a `StructuralFieldId` designating the checked in-place mutable field
 projection of a `PinnedMut` view.
@@ -2353,6 +2355,11 @@ Proof-system marker 11 adds proof evidence tag 34, `IntegerMultiplyOrder`:
 two child nodes (`nonnegative`, `relation`) concluding `a * b <= a * c` or
 `b * a <= c * a` over mathematical integers from `0 <= a` and `b <= c`.
 Readers reject a proof evidence record under marker 10 or earlier; the semantic format
+marker is unchanged.
+Proof-system marker 12 adds proof evidence tag 35, `IntegerMathRemainderZero`:
+a counted list of child nodes (equality substitutions and divisibility premises)
+concluding `dividend % d == 0` (or `0 == dividend % d`) over mathematical integers.
+Readers reject a proof evidence record under marker 11 or earlier; the semantic format
 marker is unchanged.
 
 Native record `OMGNTI39` also retains the classified `IntegerAggregate` ABI

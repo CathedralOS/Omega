@@ -100,6 +100,8 @@ pub enum AcceptedProofRule {
     IntegerFloatExact,
     /// A sum input is in one of its cases, derived through its recursor.
     StructuralCaseExhaustion,
+    /// Mathematical-integer polynomial remainder divisibility (`dividend % d == 0`).
+    IntegerMathRemainderZero,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,7 +139,7 @@ pub(crate) struct AcceptedRuleSet(u64);
 impl AcceptedRuleSet {
     // @Volatile: `ALL` and `bit_index` must stay in exact 1:1 declaration order with
     // `AcceptedProofRule` so `into_vec` yields the same order as `BTreeSet<AcceptedProofRule>`.
-    const ALL: [AcceptedProofRule; 39] = [
+    const ALL: [AcceptedProofRule; 40] = [
         AcceptedProofRule::Primitive,
         AcceptedProofRule::SemanticAxiom,
         AcceptedProofRule::Assumption,
@@ -177,6 +179,7 @@ impl AcceptedRuleSet {
         AcceptedProofRule::FloatIntegerConversion,
         AcceptedProofRule::IntegerFloatExact,
         AcceptedProofRule::StructuralCaseExhaustion,
+        AcceptedProofRule::IntegerMathRemainderZero,
     ];
 
     #[inline]
@@ -221,6 +224,7 @@ impl AcceptedRuleSet {
             AcceptedProofRule::FloatIntegerConversion => 36,
             AcceptedProofRule::IntegerFloatExact => 37,
             AcceptedProofRule::StructuralCaseExhaustion => 38,
+            AcceptedProofRule::IntegerMathRemainderZero => 39,
         }
     }
 
@@ -534,6 +538,8 @@ mod propositional_rules;
 //
 // The mathematical core derives this row directly from the checked inductive
 // `int_pow2_mono` theorem and checked binary power-of-two evaluation.
+#[path = "integer_order/math_remainder_zero.rs"]
+pub(crate) mod math_remainder_zero;
 #[path = "integer_order/power_of_two.rs"]
 pub(crate) mod power_of_two_order;
 #[path = "integer_order/strict_transitivity.rs"]
@@ -593,7 +599,8 @@ pub(crate) fn cites_validated_premise_split(
         | ProofRule::IntegerCorrelatedForbiddenRoots { .. }
         | ProofRule::IntegerPowerOfTwoOrder { .. }
         | ProofRule::IeeeFloatOrderChain(_)
-        | ProofRule::FloatMeaningNormalization(_) => None,
+        | ProofRule::FloatMeaningNormalization(_)
+        | ProofRule::IntegerMathRemainderZero(_) => None,
     };
     retained.is_some_and(|retained| *retained == proof.conclusion)
 }
@@ -649,7 +656,8 @@ impl<'a> AssumptionScope<'a> {
             | ProofRule::IntegerCorrelatedForbiddenRoots { .. }
             | ProofRule::IntegerPowerOfTwoOrder { .. }
             | ProofRule::IeeeFloatOrderChain(_)
-            | ProofRule::FloatMeaningNormalization(_) => None,
+            | ProofRule::FloatMeaningNormalization(_)
+            | ProofRule::IntegerMathRemainderZero(_) => None,
         };
         retained.is_some_and(|retained| *retained == proof.conclusion)
     }
@@ -846,6 +854,16 @@ fn check_node_locally(
             acceptance
                 .rules
                 .insert(AcceptedProofRule::IeeeFloatOrderChain);
+            Ok(())
+        }
+        ProofRule::IntegerMathRemainderZero(premises) => {
+            math_remainder_zero::check(
+                &proof.conclusion,
+                premises.iter().map(|premise| &premise.conclusion),
+            )?;
+            acceptance
+                .rules
+                .insert(AcceptedProofRule::IntegerMathRemainderZero);
             Ok(())
         }
         ProofRule::Primitive(_) => propositional_rules::check_primitive(&scope, proof, acceptance),

@@ -342,10 +342,10 @@ impl<'artifact> TerminalExecution<'artifact> {
                     return Ok(OperationFlow::Advance);
                 }
                 terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut {
-                    owner: _,
+                    owner,
                     field,
                 } => {
-                    self.execute_core_resident_pinned_field_mut(operation, field)?;
+                    self.execute_core_resident_pinned_field_mut(operation, owner, field)?;
                     let loan_completions = self.loan_completions_for_operation(operation.id)?;
                     self.complete_loan_custody(&loan_completions)?;
                     return Ok(OperationFlow::Advance);

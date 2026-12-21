@@ -661,6 +661,12 @@ pub enum SealedBoundaryIntrinsic {
     CoreResidentPinnedFieldMut,
     CoreResidentStackBackingOpen,
     CoreResidentStackBackingClose,
+    CoreResidentBorrowSlice,
+    CoreResidentBorrowSliceMut,
+    CoreResidentAdoptZeroed,
+    CoreResidentZeroInitialize,
+    CoreResidentRetirePlain,
+    CoreResidentRelocate,
     CoreEach(language_core::sealed_intrinsics::CoreEachOperation),
 }
 

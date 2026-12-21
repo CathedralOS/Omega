@@ -450,6 +450,16 @@ impl LegalizedScalarInstruction {
                     target_vocabulary::CoreResidentValueSource::Structural { source, .. } => {
                         Self::try_visit_path_indices(&source.path, &mut visit)?;
                     }
+                    target_vocabulary::CoreResidentValueSource::ZeroBytes { byte_length } => {
+                        visit(*byte_length)?;
+                    }
+                    target_vocabulary::CoreResidentValueSource::CopyBytes {
+                        source_address,
+                        byte_length,
+                    } => {
+                        visit(*source_address)?;
+                        visit(*byte_length)?;
+                    }
                 }
             }
             LegalizedScalarInstructionKind::CoreResidentLoad { address, .. } => {
@@ -459,6 +469,10 @@ impl LegalizedScalarInstruction {
                 match address_source {
                     target_vocabulary::CoreResidentAddressSource::ScalarAddress(address) => {
                         visit(*address)?;
+                    }
+                    target_vocabulary::CoreResidentAddressSource::Slice { base, count } => {
+                        visit(*base)?;
+                        visit(*count)?;
                     }
                     target_vocabulary::CoreResidentAddressSource::PinnedField {
                         source, ..

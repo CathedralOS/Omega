@@ -397,17 +397,30 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                     if !local.type_reference.is_valid()
                         && let Some(actual) = init_expr.result
-                        && ((!actual.qualification().domains.is_empty()
-                            && value_type.qualified(actual.qualification()) == Some(actual))
+                    {
+                        let specializes_qualified_record = match (value_type, actual) {
+                            (
+                                ValueType::Record(base_record, _, _),
+                                ValueType::Record(actual_record, _, _),
+                            ) => {
+                                actual_record != base_record
+                                    && self.context.specializes_literal(base_record, actual_record)
+                            }
+                            _ => false,
+                        };
+                        if specializes_qualified_record
+                            || (!actual.qualification().domains.is_empty()
+                                && value_type.qualified(actual.qualification()) == Some(actual))
                             || (matches!(init_expr.kind, ExpressionKind::Field { .. })
                                 && self
                                     .context
                                     .field_openings
                                     .get(self.machine_id, init_expr.source)
-                                    .is_some()))
-                    {
-                        value_type = actual;
-                        self.scope.slots[slot] = actual;
+                                    .is_some())
+                        {
+                            value_type = actual;
+                            self.scope.slots[slot] = actual;
+                        }
                     }
                     let init_is_ref_descriptor_early = matches!(
                         init_expr.result,

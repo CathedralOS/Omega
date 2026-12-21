@@ -193,6 +193,12 @@ wire_enum! {
         7 => PinnedAsRef,
         8 => StackBackingOpen,
         9 => StackBackingClose,
+        10 => BorrowSlice,
+        11 => BorrowSliceMut,
+        12 => AdoptZeroed,
+        13 => ZeroInitialize,
+        14 => RetirePlain,
+        15 => Relocate,
     }
     CoreEachOp: CoreEachOperation, "core each operation" {
         0 => EmptyQuantity,
@@ -436,6 +442,30 @@ mod execution_tag_tests {
                 CheckedBoundaryExecution::CoreResident(CoreResidentOperation::StackBackingClose),
                 [21_u8, 9],
             ),
+            (
+                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::BorrowSlice),
+                [21_u8, 10],
+            ),
+            (
+                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::BorrowSliceMut),
+                [21_u8, 11],
+            ),
+            (
+                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::AdoptZeroed),
+                [21_u8, 12],
+            ),
+            (
+                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::ZeroInitialize),
+                [21_u8, 13],
+            ),
+            (
+                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::RetirePlain),
+                [21_u8, 14],
+            ),
+            (
+                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::Relocate),
+                [21_u8, 15],
+            ),
         ] {
             let mut writer = Writer::default();
             Execution::write(&mut writer, &value).unwrap();
@@ -463,7 +493,7 @@ mod execution_tag_tests {
         assert!(Execution::read(&mut Reader::new(&[16])).is_err());
         assert!(Execution::read(&mut Reader::new(&[16, 3])).is_err());
         assert!(Execution::read(&mut Reader::new(&[21])).is_err());
-        assert!(Execution::read(&mut Reader::new(&[21, 10])).is_err());
+        assert!(Execution::read(&mut Reader::new(&[21, 16])).is_err());
         assert!(Execution::read(&mut Reader::new(&[22])).is_err());
         for (tag, op) in CoreEachOperation::ALL.into_iter().enumerate() {
             let value = CheckedBoundaryExecution::CoreEach(op);

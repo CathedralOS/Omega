@@ -453,8 +453,22 @@ impl PrimitiveStorageWrites {
                     return Err(malformed());
                 }
             }
-            PrimitiveStorageEndpoint::RepresentationByte(_)
-            | PrimitiveStorageEndpoint::ViewByte { .. }
+            PrimitiveStorageEndpoint::RepresentationByte(byte) => {
+                let TerminalScalarValue::Integer {
+                    value: IntegerValue::Unsigned(byte_val),
+                    ..
+                } = value
+                else {
+                    return Err(malformed());
+                };
+                u8::try_from(byte_val).map_err(|_| malformed())?;
+                if byte.view.access() != StructuralAccess::MutableBorrow
+                    || byte.index >= byte.view.len()
+                {
+                    return Err(malformed());
+                }
+            }
+            PrimitiveStorageEndpoint::ViewByte { .. }
             | PrimitiveStorageEndpoint::CaseTagByte { .. }
             | PrimitiveStorageEndpoint::Projection { .. } => return Err(malformed()),
         }

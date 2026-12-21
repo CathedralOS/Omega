@@ -876,16 +876,28 @@ fn core_resident_returns_memberships(
     let Some(callable) = &boundary.declaration else {
         return false;
     };
-    if !matches!(
-        callable.execution,
-        terminal_psi::CheckedBoundaryExecution::CoreResident(
-            language_core::sealed_intrinsics::CoreResidentOperation::Initialize
-                | language_core::sealed_intrinsics::CoreResidentOperation::InitializePinned
-                | language_core::sealed_intrinsics::CoreResidentOperation::BorrowPinnedMut
-        )
-    ) {
+    let terminal_psi::CheckedBoundaryExecution::CoreResident(resident_op) = callable.execution
+    else {
         return false;
-    }
+    };
+    let allow_contract_predicate = match resident_op {
+        language_core::sealed_intrinsics::CoreResidentOperation::Initialize
+        | language_core::sealed_intrinsics::CoreResidentOperation::InitializePinned
+        | language_core::sealed_intrinsics::CoreResidentOperation::BorrowPinnedMut => false,
+        language_core::sealed_intrinsics::CoreResidentOperation::AdoptZeroed
+        | language_core::sealed_intrinsics::CoreResidentOperation::ZeroInitialize
+        | language_core::sealed_intrinsics::CoreResidentOperation::RetirePlain => true,
+        language_core::sealed_intrinsics::CoreResidentOperation::MoveOut
+        | language_core::sealed_intrinsics::CoreResidentOperation::DestroyTake
+        | language_core::sealed_intrinsics::CoreResidentOperation::BorrowShared
+        | language_core::sealed_intrinsics::CoreResidentOperation::BorrowMut
+        | language_core::sealed_intrinsics::CoreResidentOperation::PinnedAsRef
+        | language_core::sealed_intrinsics::CoreResidentOperation::StackBackingOpen
+        | language_core::sealed_intrinsics::CoreResidentOperation::StackBackingClose
+        | language_core::sealed_intrinsics::CoreResidentOperation::BorrowSlice
+        | language_core::sealed_intrinsics::CoreResidentOperation::BorrowSliceMut
+        | language_core::sealed_intrinsics::CoreResidentOperation::Relocate => return false,
+    };
     let declaration = &callable.source;
     let (issuer, identity) = declaration.specialization.as_ref().map_or(
         (declaration.semantic_declaration, declaration.callable),
@@ -900,15 +912,15 @@ fn core_resident_returns_memberships(
         let Some(domain) = module.structural_domain(*id) else {
             return false;
         };
-        if domain.carrier != result.structural_type {
+        if domain.carrier != result.structural_type || domain.byte_predicate.is_some() {
             return false;
         }
-        let unconditional = domain.complete_predicate_theory
-            && domain
-                .predicate
-                .as_ref()
-                .is_some_and(|predicate| predicate.proposition == Proposition::Truth)
-            && domain.byte_predicate.is_none();
+        let predicate_ok = allow_contract_predicate
+            || (domain.complete_predicate_theory
+                && domain
+                    .predicate
+                    .as_ref()
+                    .is_some_and(|predicate| predicate.proposition == Proposition::Truth));
         let prerequisites = domain.missing_membership_requirements(
             &module.types.structural_domains,
             &result.qualifications,
@@ -932,7 +944,7 @@ fn core_resident_returns_memberships(
                 terminal_psi::StructuralEstablishmentRoute::CheckedRequirement { .. } => false,
             })
         });
-        unconditional && authorized && prerequisites.is_some_and(|missing| missing.is_empty())
+        predicate_ok && authorized && prerequisites.is_some_and(|missing| missing.is_empty())
     })
 }
 

@@ -726,6 +726,37 @@ impl<'a> SideTableContext<'a> {
             }
             other => other,
         };
+        let mut has_phantom_qualification = false;
+        if has_constrained_arg {
+            for (tp_idx, (&resolved_ref, lowered_opt)) in resolved_arg_refs
+                .iter()
+                .zip(lowered_args.iter())
+                .enumerate()
+            {
+                if !self.type_reference_has_constrained_descendant(resolved_ref) {
+                    continue;
+                }
+                let Some(qual_ty) = *lowered_opt else {
+                    continue;
+                };
+                let carries_qualification = !qual_ty.qualification().is_none()
+                    || matches!(
+                        qual_ty,
+                        ValueType::Record(record_id, ..)
+                            if self
+                                .qualified_record_bases
+                                .iter()
+                                .any(|&(_, qualified)| qualified == record_id)
+                    );
+                if carries_qualification
+                    && !changed_keys.iter().any(|&(key_idx, _)| key_idx == tp_idx)
+                {
+                    changed = true;
+                    has_phantom_qualification = true;
+                    changed_keys.push((tp_idx, qual_ty));
+                }
+            }
+        }
         if !changed {
             return Ok(base_id);
         }
@@ -757,6 +788,7 @@ impl<'a> SideTableContext<'a> {
             _ => false,
         };
         if has_only_type_params
+            && !has_phantom_qualification
             && let Some(owner) = declaration
             && let Some((existing_id, _)) = self.records.iter().find(|(record_id, row)| {
                 row.multiplicity == base.multiplicity
@@ -956,6 +988,107 @@ impl<'a> SideTableContext<'a> {
             }
             other => other,
         };
+        let mut erased = base.erased;
+        for erased_field in &mut erased {
+            let old_field_id = erased_field.id;
+            let new_field_id = self.allocate_field_id();
+            erased_field.id = new_field_id;
+            id_map.insert_field(old_field_id, new_field_id);
+        }
+        let mut pending_inner_records: Vec<(StructuralTypeId, StructuralTypeId)> = Vec::new();
+        let enqueue_value_pair =
+            |old_type: ValueType,
+             new_type: ValueType,
+             queue: &mut Vec<(StructuralTypeId, StructuralTypeId)>| {
+                if let (ValueType::Record(old_record, ..), ValueType::Record(new_record, ..)) =
+                    (old_type, new_type)
+                    && old_record != new_record
+                {
+                    queue.push((old_record, new_record));
+                }
+            };
+        match (&base.shape, &shape) {
+            (StorageShape::Record(old_fields), StorageShape::Record(new_fields)) => {
+                for (old_field, new_field) in old_fields.iter().zip(new_fields.iter()) {
+                    enqueue_value_pair(
+                        old_field.value_type,
+                        new_field.value_type,
+                        &mut pending_inner_records,
+                    );
+                }
+            }
+            (StorageShape::Sum(old_cases), StorageShape::Sum(new_cases)) => {
+                for (old_case, new_case) in old_cases.iter().zip(new_cases.iter()) {
+                    for (old_field, new_field) in old_case.fields.iter().zip(new_case.fields.iter())
+                    {
+                        enqueue_value_pair(
+                            old_field.value_type,
+                            new_field.value_type,
+                            &mut pending_inner_records,
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+        let mut visited_inner_records: Vec<(StructuralTypeId, StructuralTypeId)> = Vec::new();
+        while let Some(pair @ (old_record_id, new_record_id)) = pending_inner_records.pop() {
+            if visited_inner_records.contains(&pair) {
+                continue;
+            }
+            visited_inner_records.push(pair);
+            let (Some(old_record), Some(new_record)) = (
+                self.records.get(old_record_id),
+                self.records.get(new_record_id),
+            ) else {
+                continue;
+            };
+            for (old_erased, new_erased) in old_record.erased.iter().zip(new_record.erased.iter()) {
+                if old_erased.identity == new_erased.identity && old_erased.id != new_erased.id {
+                    id_map.insert_field(old_erased.id, new_erased.id);
+                }
+            }
+            match (&old_record.shape, &new_record.shape) {
+                (StorageShape::Record(old_fields), StorageShape::Record(new_fields)) => {
+                    for (old_field, new_field) in old_fields.iter().zip(new_fields.iter()) {
+                        if old_field.identity == new_field.identity {
+                            if old_field.id != new_field.id {
+                                id_map.insert_field(old_field.id, new_field.id);
+                            }
+                            enqueue_value_pair(
+                                old_field.value_type,
+                                new_field.value_type,
+                                &mut pending_inner_records,
+                            );
+                        }
+                    }
+                }
+                (StorageShape::Sum(old_cases), StorageShape::Sum(new_cases)) => {
+                    for (old_case, new_case) in old_cases.iter().zip(new_cases.iter()) {
+                        if old_case.identity == new_case.identity {
+                            if old_case.id != new_case.id {
+                                id_map.insert_case(old_case.id, new_case.id);
+                            }
+                            for (old_field, new_field) in
+                                old_case.fields.iter().zip(new_case.fields.iter())
+                            {
+                                if old_field.identity == new_field.identity {
+                                    if old_field.id != new_field.id {
+                                        id_map.insert_field(old_field.id, new_field.id);
+                                    }
+                                    enqueue_value_pair(
+                                        old_field.value_type,
+                                        new_field.value_type,
+                                        &mut pending_inner_records,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
         let mut requires = base.requires;
         for clause in &mut requires {
             id_map.rebind_proposition(clause);
@@ -965,8 +1098,18 @@ impl<'a> SideTableContext<'a> {
             identity: qualified_identity,
             shape,
             requires,
+            erased,
             ..base
         });
+        if let Some(old_erased_structural) =
+            self.erased_structural_fields.get(base_id.get()).cloned()
+        {
+            let remapped = old_erased_structural
+                .into_iter()
+                .map(|field_id| id_map.field(field_id))
+                .collect();
+            self.erased_structural_fields.insert(id.get(), remapped);
+        }
         let meta = self
             .record_metadata
             .get(base_id)
@@ -2415,7 +2558,18 @@ impl<'a> SideTableContext<'a> {
         }
         let base = match prelowered_slice_base {
             Some(base) => Some(base),
-            None => self.lower_type(machine_id, type_id, spec_type_args)?,
+            None => {
+                if constraint_ref == type_reference
+                    && let syntax_trees::types::TypeReferenceNode::Constrained { base_type, .. } =
+                        *self.syntax.type_references.type_reference(constraint_ref)
+                    && base_type.is_valid()
+                    && base_type != type_reference
+                {
+                    self.lower_type_for_reference(machine_id, base_type, type_id, spec_type_args)?
+                } else {
+                    self.lower_type(machine_id, type_id, spec_type_args)?
+                }
+            }
         };
         let mut base = base
             .map(|ty| {

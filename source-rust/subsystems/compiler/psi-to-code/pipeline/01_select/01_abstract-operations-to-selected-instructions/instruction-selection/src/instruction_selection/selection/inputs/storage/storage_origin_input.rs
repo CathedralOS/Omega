@@ -7,8 +7,7 @@ use crate::instruction_selection::selection::reference_input::{establishment, ro
 use crate::instruction_selection::structural_inputs::structural_reference_input::{
     descriptor_source_geometry, primitive_read_geometry, projected_scalar_codec,
     reference_formation_geometry, reference_formation_geometry_at, reference_source_geometry,
-    runtime_indices_match,
-    storage_address_geometry, storage_address_geometry_at,
+    runtime_indices_match, storage_address_geometry, storage_address_geometry_at,
 };
 use legalized_operations::{LegalizedScalarInstructionKind as I, LegalizedScalarTerminator as T};
 use selected_instructions::{
@@ -846,6 +845,31 @@ fn collect_calls(
                         .is_ok_and(|ty| ty.shape.is_view_descriptor()) =>
                 {
                     collect_calls(geometry, &rebased(source, &coordinate.path), visited, calls)?;
+                }
+                I::CoreResidentProject {
+                    address_source:
+                        target_vocabulary::CoreResidentAddressSource::ScalarAddress(_)
+                        | target_vocabulary::CoreResidentAddressSource::Slice { .. },
+                    scalar_codec,
+                    ..
+                } => {
+                    let width = scalar_codec
+                        .and_then(runtime_abi::ScalarStorageCodec::decode)
+                        .filter(|_| {
+                            coordinate.path.is_empty()
+                                || coordinate.path
+                                    == [terminal_psi::StructuralPathSegment::Referent]
+                        });
+                    visited.returned_origin(width.is_some());
+                    if let Some(codec) = width {
+                        let owner = *visited
+                            .active
+                            .last()
+                            .ok_or_else(SelectedInstructionError::custody)?;
+                        visited
+                            .scalar_widths
+                            .push((owner, u32::from(codec.byte_size())));
+                    }
                 }
                 I::BorrowAt { .. } => {
                     let (result, _, _, codec) =

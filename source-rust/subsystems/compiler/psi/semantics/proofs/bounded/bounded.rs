@@ -266,3 +266,4 @@ macro_rules! checked_axiom {
 pub(crate) use checked_axiom;
 
 pub use proof::equality_rules::closed_projection_comparison;
+pub use proof::math_remainder_zero::check as check_math_remainder_zero;

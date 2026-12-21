@@ -279,12 +279,17 @@ LegalizedScalarInstructionKind::ReloadSegmentDescriptors { gdt, scratch, .. } =>
                 | LegalizedScalarInstructionKind::BitOp { .. }
                 | LegalizedScalarInstructionKind::Compare { .. }
                 | LegalizedScalarInstructionKind::CoreResidentStore {
-                    value: target_vocabulary::CoreResidentValueSource::Scalar { .. },
+                    value:
+                        target_vocabulary::CoreResidentValueSource::Scalar { .. }
+                        | target_vocabulary::CoreResidentValueSource::ZeroBytes { .. }
+                        | target_vocabulary::CoreResidentValueSource::CopyBytes { .. },
                     ..
                 }
                 | LegalizedScalarInstructionKind::CoreResidentLoad { .. }
                 | LegalizedScalarInstructionKind::CoreResidentProject {
-                    address_source: target_vocabulary::CoreResidentAddressSource::ScalarAddress(_),
+                    address_source:
+                        target_vocabulary::CoreResidentAddressSource::ScalarAddress(_)
+                        | target_vocabulary::CoreResidentAddressSource::Slice { .. },
                     ..
                 } => false,
             })

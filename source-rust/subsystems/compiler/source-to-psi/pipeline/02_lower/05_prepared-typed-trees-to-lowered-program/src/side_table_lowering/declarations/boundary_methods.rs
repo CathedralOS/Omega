@@ -1784,6 +1784,24 @@ pub(super) fn checked_boundary_execution_from_intrinsic(
         Intrinsic::CoreResidentStackBackingClose => {
             CheckedBoundaryExecution::CoreResident(CoreResidentOperation::StackBackingClose)
         }
+        Intrinsic::CoreResidentBorrowSlice => {
+            CheckedBoundaryExecution::CoreResident(CoreResidentOperation::BorrowSlice)
+        }
+        Intrinsic::CoreResidentBorrowSliceMut => {
+            CheckedBoundaryExecution::CoreResident(CoreResidentOperation::BorrowSliceMut)
+        }
+        Intrinsic::CoreResidentAdoptZeroed => {
+            CheckedBoundaryExecution::CoreResident(CoreResidentOperation::AdoptZeroed)
+        }
+        Intrinsic::CoreResidentZeroInitialize => {
+            CheckedBoundaryExecution::CoreResident(CoreResidentOperation::ZeroInitialize)
+        }
+        Intrinsic::CoreResidentRetirePlain => {
+            CheckedBoundaryExecution::CoreResident(CoreResidentOperation::RetirePlain)
+        }
+        Intrinsic::CoreResidentRelocate => {
+            CheckedBoundaryExecution::CoreResident(CoreResidentOperation::Relocate)
+        }
         Intrinsic::CoreEach(operation) => CheckedBoundaryExecution::CoreEach(operation),
         Intrinsic::LayoutTargetFacts => CheckedBoundaryExecution::LayoutTargetFacts,
         Intrinsic::StaticInterruptInstall => CheckedBoundaryExecution::StaticInterruptInstall,
