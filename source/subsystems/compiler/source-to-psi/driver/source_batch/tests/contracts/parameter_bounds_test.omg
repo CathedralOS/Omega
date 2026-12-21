@@ -269,6 +269,114 @@ public machine test_boolean_predicate_selection()
     );
 }
 
+public machine test_boolean_predicate_negation()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "machine ready(x: bool8) -> bool8 { x } machine need(flag: bool8) requires !ready(flag) {} machine main() { need(true); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "machine ready(x: bool8) -> bool8 { x } machine need(flag: bool8) requires !ready(flag) {} machine main() { need(false); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine off(x: bool8) -> bool8 { !x } machine need(flag: bool8) requires !off(flag) {} machine main() { need(true); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine off(x: bool8) -> bool8 { !x } machine need(flag: bool8) requires !off(flag) {} machine main() { need(false); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "machine ready(x: bool8) -> bool8 { x } machine need(flag: bool8) requires ready(flag) == false {} machine main() { need(true); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "machine ready(x: bool8) -> bool8 { x } machine need(flag: bool8) requires ready(flag) == false {} machine main() { need(false); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine ready(x: bool8) -> bool8 { x } machine need(flag: bool8) requires ready(flag) != true {} machine main() { need(true); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "machine ready(x: bool8) -> bool8 { x } machine need(flag: bool8) requires ready(flag) != true {} machine main() { need(false); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+}
+
+public machine test_boolean_predicate_arguments()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "machine ready(x: bool8) -> bool8 { x } machine off(x: bool8) -> bool8 { !x } machine need(flag: bool8) requires ready(off(flag)) {} machine main() { need(true); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "machine ready(x: bool8) -> bool8 { x } machine off(x: bool8) -> bool8 { !x } machine need(flag: bool8) requires ready(off(flag)) {} machine main() { need(false); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine ready(x: bool8) -> bool8 { x } machine need(flag: bool8) requires ready(!flag) {} machine main() { need(true); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+    expect(
+        "machine ready(x: bool8) -> bool8 { x } machine need(flag: bool8) requires ready(!flag) {} machine main() { need(false); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+}
+
+public machine test_record_predicate_calls()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "machine ready(x: bool8) -> bool8 { x } data Guard requires ready(self.flag) { flag: bool8; } machine main() { let g: Guard = Guard { flag: true }; }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine ready(x: bool8) -> bool8 { x } data Guard requires ready(self.flag) { flag: bool8; } machine main() { let g: Guard = Guard { flag: false }; }",
+        |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
+        @mutable workspace
+    );
+    expect(
+        "machine ready(x: bool8) -> bool8 { x } data Guard requires !ready(self.flag) { flag: bool8; } machine main() { let g: Guard = Guard { flag: true }; }",
+        |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
+        @mutable workspace
+    );
+    expect(
+        "machine ready(x: bool8) -> bool8 { x } data Guard requires !ready(self.flag) { flag: bool8; } machine main() { let g: Guard = Guard { flag: false }; }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "machine off(x: bool8) -> bool8 { !x } data Guard requires off(self.flag) { flag: bool8; } machine main() { let g: Guard = Guard { flag: true }; }",
+        |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
+        @mutable workspace
+    );
+    expect(
+        "machine off(x: bool8) -> bool8 { !x } data Guard requires off(self.flag) { flag: bool8; } machine main() { let g: Guard = Guard { flag: false }; }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+}
+
 public machine test_boolean_parameter_fields()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
