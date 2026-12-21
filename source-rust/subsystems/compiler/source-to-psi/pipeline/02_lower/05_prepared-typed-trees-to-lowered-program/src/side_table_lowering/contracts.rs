@@ -46,7 +46,9 @@ pub(crate) use machine_contracts::{
 pub(super) use math_and_types::{
     callback_result_relation_declaration, callback_subject_record_type, static_callback,
 };
-pub(super) use propositions::{is_identity, lookup_record_or_sum_field, scalar_type_from_type_id};
+pub(super) use propositions::{
+    is_identity, is_mere_call, lookup_record_or_sum_field, scalar_type_from_type_id,
+};
 
 use domains::*;
 pub(super) use domains::{
@@ -845,22 +847,23 @@ pub(crate) fn resolve_theorem_contract_signature(
                 );
             is_unit_return.then_some(*signature)
         }
-        syntax_trees::types::TypeReferenceNode::Named(ident) => {
-            let target_name = ident.as_str(context.syntax);
-            let leaf = target_name.rsplit("::").next().unwrap_or(target_name);
-            for item in context.syntax.root_items() {
-                if let syntax_trees::item::Item::TypeAlias(alias) = item
-                    && alias.name.as_str(context.syntax) == leaf
-                {
-                    let target = if alias.authored_expansion.is_valid() {
-                        alias.authored_expansion
-                    } else {
-                        alias.expansion
-                    };
-                    return resolve_theorem_contract_signature(context, target);
-                }
-            }
-            None
+        syntax_trees::types::TypeReferenceNode::Named(_) => {
+            let symbol = context
+                .resolved
+                .type_symbol(context.dense_index, type_reference)?;
+            let syntax_trees::item::Item::TypeAlias(alias) = context
+                .syntax
+                .items
+                .item(context.item_for_symbol(symbol.raw())?)
+            else {
+                return None;
+            };
+            let target = if alias.authored_expansion.is_valid() {
+                alias.authored_expansion
+            } else {
+                alias.expansion
+            };
+            resolve_theorem_contract_signature(context, target)
         }
         _ => None,
     }
@@ -1077,43 +1080,6 @@ pub(crate) fn collect_theorem_parameters(context: &mut SideTableContext<'_>) -> 
     Ok(())
 }
 
-pub(super) fn lower_primitive_layout_name(spelling: &str) -> Option<Option<ValueType>> {
-    match spelling {
-        "unit" | "Unit" => Some(None),
-        "bool" => Some(Some(ValueType::plain(ScalarType::Boolean))),
-        "char" => Some(Some(ValueType::plain(ScalarType::Integer(
-            IntegerType::new(IntegerSign::Unsigned, 32).expect("u32"),
-        )))),
-        "f32" => Some(Some(ValueType::plain(ScalarType::IeeeFloat(
-            IeeeFloatFormat::Binary32,
-        )))),
-        "f64" => Some(Some(ValueType::plain(ScalarType::IeeeFloat(
-            IeeeFloatFormat::Binary64,
-        )))),
-        "address" => Some(Some(ValueType::plain(ScalarType::Integer(
-            IntegerType::address(64).expect("64-bit address type"),
-        )))),
-        "usize" => Some(Some(ValueType::plain(ScalarType::Integer(
-            IntegerType::new(IntegerSign::Unsigned, 64).expect("usize"),
-        )))),
-        "isize" => Some(Some(ValueType::plain(ScalarType::Integer(
-            IntegerType::new(IntegerSign::Signed, 64).expect("isize"),
-        )))),
-        other => {
-            let fixed = numerics::integer_carrier::FixedInteger::from_decimal_spelling(other)?;
-            let sign = if fixed.is_signed() {
-                IntegerSign::Signed
-            } else {
-                IntegerSign::Unsigned
-            };
-            let width = u16::try_from(fixed.width())
-                .ok()
-                .and_then(|bits| IntegerType::new(sign, bits).ok())?;
-            Some(Some(ValueType::plain(ScalarType::Integer(width))))
-        }
-    }
-}
-
 fn lower_contract_layout_type_reference(
     context: &mut SideTableContext<'_>,
     machine_id: MachineId,
@@ -1147,7 +1113,7 @@ fn lower_contract_layout_type_reference(
                 base_type,
             )
         }
-        syntax_trees::types::TypeReferenceNode::Named(identifier) => {
+        syntax_trees::types::TypeReferenceNode::Named(_) => {
             if let Some(symbol) = context.resolved.type_symbol(context.dense_index, handle) {
                 if let Some(&(_, concrete_ty)) = type_param_bindings
                     .iter()
@@ -1161,8 +1127,7 @@ fn lower_contract_layout_type_reference(
                     None,
                 )?));
             }
-            let spelling = identifier.as_str(context.syntax);
-            Ok(lower_primitive_layout_name(spelling))
+            Ok(None)
         }
         syntax_trees::types::TypeReferenceNode::FixedArray {
             element_type,
@@ -1412,10 +1377,10 @@ pub(super) fn collect_contract_layout_queries(
                     lowered
                 } else if !operand.path.is_empty() && operand.application.is_none() {
                     if operand.path.len() == 1
-                        && let Some(lowered) =
-                            lower_primitive_layout_name(operand.path[0].as_str(context.syntax))
+                        && let Some(ty) =
+                            context.typed.builtin_operand(operand.path[0].source_span())
                     {
-                        lowered
+                        context.lower_type(machine_id, ty, spec_type_args)?
                     } else if let Some(symbol) = context
                         .resolved
                         .static_argument_symbol(context.dense_index, operand)

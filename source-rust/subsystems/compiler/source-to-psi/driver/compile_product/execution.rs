@@ -747,9 +747,6 @@ pub(super) fn compile_product_for_extent_target(
             let excluded_test_helpers = unselected_test_only_helper_symbols(
                 &typed,
                 &prepared_side_table,
-                &source.parsed.files,
-                &source.parsed.imports,
-                &source.product,
                 entry_specialization,
                 &extra_root_symbols,
                 &user_product_sources,
@@ -819,14 +816,11 @@ pub(super) fn compile_product_for_extent_target(
         }) else {
             continue;
         };
-        let selected_operator_member: Option<&str> = selection
-            .subject
-            .path
-            .rsplit_once("::")
-            .and_then(|(owner, member)| {
-                let owner_leaf = owner.rsplit("::").next().unwrap_or(owner);
-                (owner_leaf == trait_def.name.as_str(&typed.ast)).then_some(member)
-            });
+        let selected_operator_member = typed.resolved.operator_family(
+            &typed.ast,
+            selection.subject.symbol,
+            &selection.subject.path,
+        );
         let Some(provider_item_handle) =
             typed
                 .ast
@@ -1076,15 +1070,12 @@ pub(super) fn compile_product_for_extent_target(
             trait_def,
         )
         .map_err(|reason| vec![Diagnostic::error(reason)])?;
-        if let Some(member_name) = selected_operator_member {
+        if let Some(members) = selected_operator_member {
             methods.retain(|method| {
-                method.method_name == member_name
-                    && typed
-                        .ast
-                        .items
-                        .state_signature(method.requirement.signature)
-                        .spelling
-                        .is_some()
+                typed
+                    .resolved
+                    .boundary_member(method.requirement.signature)
+                    .is_some_and(|symbol| members.contains(&symbol))
             });
         }
         if methods.is_empty() {

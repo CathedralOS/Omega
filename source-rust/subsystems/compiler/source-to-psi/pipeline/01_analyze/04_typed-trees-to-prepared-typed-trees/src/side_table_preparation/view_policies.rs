@@ -104,8 +104,12 @@ pub(super) fn settle(
                 .type_symbol(input.dense_index, domain.target_type)
             && let [(_, data_handle)] = index.data_items_for_symbol(schema.raw())
             && let Item::Data(data) = syntax.items.item(*data_handle)
-            && let Some(observations) =
-                bind_fields(syntax, data, &prepared.access_policies[position])
+            && let Some(observations) = bind_fields(
+                syntax,
+                schema.raw(),
+                data,
+                &prepared.access_policies[position],
+            )
         {
             prepared.view_access.push(PreparedViewAccess {
                 domain_symbol: symbol.raw(),
@@ -123,6 +127,7 @@ pub(super) fn settle(
 // needs the declaration slot even when admission sorts its keys by name.
 fn bind_fields(
     syntax: &SyntaxTrees,
+    schema: u32,
     data: &DataDefinition,
     policy: &PreparedPolicy,
 ) -> Option<Vec<PreparedObservation>> {
@@ -136,7 +141,7 @@ fn bind_fields(
         let PolicyRegion::Field { owner, field } = region else {
             return None;
         };
-        if owner != data.name.as_str(syntax) {
+        if *owner != schema {
             return None;
         }
         let slot = members.iter().position(|member| {
@@ -169,32 +174,35 @@ impl<'ctx> Plan<'ctx> {
         };
         let path = self.name(*field_arg)?;
         let syntax = self.0.syntax;
-        let (owner, field) = match path {
-            [owner, member] => (owner.as_str(syntax), member.as_str(syntax)),
-            [alias, owner, member]
+        let symbol = self
+            .0
+            .resolved
+            .expression_symbol(self.0.dense_index, *field_arg)?;
+        let owner = self
+            .0
+            .resolved
+            .field_owners
+            .iter()
+            .find_map(|&(field, owner)| (field == symbol).then_some(owner.raw()))?;
+        let field = match path {
+            [_, member] => member.as_str(syntax).to_owned(),
+            [alias, _, member]
                 if semantic_vocabulary::SourceLocator::alias_component(alias.as_str(syntax))
                     .is_some() =>
             {
-                return Some(PolicyRegion::Field {
-                    owner: format!("{}::{}", alias.as_str(syntax), owner.as_str(syntax)),
-                    field: member.as_str(syntax).to_owned(),
-                });
+                member.as_str(syntax).to_owned()
             }
-            [owner, case_name, member] => {
-                return Some(PolicyRegion::Field {
-                    owner: owner.as_str(syntax).to_owned(),
-                    field: format!("{}::{}", case_name.as_str(syntax), member.as_str(syntax)),
-                });
+            [_, case_name, member] => {
+                format!("{}::{}", case_name.as_str(syntax), member.as_str(syntax))
             }
             [qualified] => {
                 semantic_vocabulary::SourceLocator::qualified_member(qualified.as_str(syntax))?
+                    .1
+                    .to_owned()
             }
             _ => return None,
         };
-        Some(PolicyRegion::Field {
-            owner: owner.to_owned(),
-            field: field.to_owned(),
-        })
+        Some(PolicyRegion::Field { owner, field })
     }
 
     fn parse_exposure(&self, exposure: ExpressionHandle) -> Option<AccessExposure> {
@@ -835,9 +843,10 @@ fn observations_keep_declaration_order_and_reject_ambiguous_placements() {
         cleanup_selection: None,
         requires_facts: Default::default(),
     };
-    let bind = |owner: &str, fields: &[&str]| {
+    let bind = |owner: u32, fields: &[&str]| {
         bind_fields(
             &syntax,
+            1,
             &data,
             &PreparedPolicy {
                 placed: true,
@@ -851,7 +860,7 @@ fn observations_keep_declaration_order_and_reject_ambiguous_placements() {
                         .map(|field| {
                             (
                                 PolicyRegion::Field {
-                                    owner: owner.to_owned(),
+                                    owner,
                                     field: (*field).to_owned(),
                                 },
                                 None,
@@ -862,9 +871,9 @@ fn observations_keep_declaration_order_and_reject_ambiguous_placements() {
             },
         )
     };
-    let bound = bind("Subject", &["alpha", "zeta"]).unwrap();
+    let bound = bind(1, &["alpha", "zeta"]).unwrap();
     assert_eq!((bound[0].slot, bound[1].slot), (1, 0));
-    assert!(bind("Subject", &["alpha", "alpha"]).is_none());
-    assert!(bind("Subject", &["absent"]).is_none());
-    assert!(bind("Other", &["alpha"]).is_none());
+    assert!(bind(1, &["alpha", "alpha"]).is_none());
+    assert!(bind(1, &["absent"]).is_none());
+    assert!(bind(2, &["alpha"]).is_none());
 }

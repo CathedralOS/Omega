@@ -377,6 +377,8 @@ pub(crate) struct SideTableSymbolIndex {
     core_service_modules: Vec<SymbolId>,
     /// Selected modules whose complete source matches the installed core reflection library.
     pub(super) build_reflection_modules: Vec<SymbolId>,
+    // Arbitrary-width builtins can first appear after the declaration pass.
+    transient_builtin_types: Vec<SymbolId>,
     pub(super) builtin_modules: Vec<(SymbolId, language_core::bundled_files::BundledFile)>,
     /// Selected modules authenticated against the installed core layout library.
     pub(super) layout_modules: Vec<SymbolId>,
@@ -490,6 +492,7 @@ impl SideTableSymbolIndex {
             build_package_product_modules: Vec::new(),
             core_service_modules: Vec::new(),
             build_reflection_modules: Vec::new(),
+            transient_builtin_types: Vec::new(),
             builtin_modules: Vec::new(),
             layout_modules: Vec::new(),
             code_layout_modules: Vec::new(),
@@ -869,6 +872,10 @@ impl SideTableSymbolIndex {
         let slot_index = self.next_transient_symbol_index;
         self.next_transient_symbol_index += 1;
         let local_offset = slot_index - self.transient_base_index;
+        if kind == SideTableSymbolKind::BuiltinType {
+            self.transient_builtin_types
+                .push(SymbolId::from_zero_based(slot_index));
+        }
         self.transient_records.push(record);
         self.transient_parent_name_prev.push(0);
         if let Some(parent_id) = parent
@@ -961,6 +968,12 @@ impl SideTableSymbolIndex {
         }
         for (index, record) in self.records.iter().enumerate().skip(first) {
             let symbol = SymbolId::from_zero_based(index);
+            if matches!(
+                record.kind,
+                SideTableSymbolKind::BuiltinType | SideTableSymbolKind::FixedCore
+            ) {
+                resolved.builtin_types.push(symbol);
+            }
             let Some(name) = self.names.spelling(record.name_id) else {
                 continue;
             };
@@ -974,7 +987,47 @@ impl SideTableSymbolIndex {
             {
                 resolved.natural_order_lemmas.push((lemma_kind, symbol));
             }
+            if record.kind == SideTableSymbolKind::Machine
+                && record.parameter_count == 2
+                && record
+                    .parent
+                    .and_then(|parent| self.record(parent))
+                    .is_some_and(|owner| owner.kind == SideTableSymbolKind::Module)
+            {
+                resolved.binary_machines.push(symbol);
+            }
             let intrinsic = match record.kind {
+                SideTableSymbolKind::Trait if module == Some(BundledFile::CoreUnsafe) => {
+                    let Some(atom) = language_core::core_vocabulary::UnsafeAtom::ALL
+                        .into_iter()
+                        .find(|atom| atom.name() == name)
+                    else {
+                        continue;
+                    };
+                    Intrinsic::UnsafeAtom(atom)
+                }
+                SideTableSymbolKind::Trait
+                    if module == Some(BundledFile::CoreRelation) && name == "MereEquivalence" =>
+                {
+                    Intrinsic::MereEquivalence
+                }
+                SideTableSymbolKind::MathematicalDefinition
+                    if module == Some(BundledFile::CoreRelation) && name == "IsMere" =>
+                {
+                    Intrinsic::IsMere
+                }
+                SideTableSymbolKind::BuiltinFunction
+                    if name == "lift"
+                        && record
+                            .parent
+                            .and_then(|parent| self.record(parent))
+                            .is_some_and(|owner| {
+                                owner.kind == SideTableSymbolKind::BuiltinType
+                                    && self.names.spelling(owner.name_id) == Some("Quotient")
+                            }) =>
+                {
+                    Intrinsic::QuotientLift
+                }
                 SideTableSymbolKind::MathematicalDefinition
                     if name == "Bound"
                         && record
@@ -1274,6 +1327,9 @@ impl SideTableSymbolIndex {
             resolved.intrinsics.push((symbol, intrinsic));
         }
         resolved.intrinsics.sort_unstable_by_key(|row| row.0.raw());
+        resolved
+            .builtin_types
+            .extend_from_slice(&self.transient_builtin_types);
     }
 
     #[inline]

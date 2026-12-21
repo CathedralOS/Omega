@@ -661,18 +661,20 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if self.context.scalar_applications.is_empty() {
             return None;
         }
-        let name = self
+        let path = self
             .context
             .syntax
             .expressions
-            .identifier_path_members(cast.semantic_domain)
-            .last()?
-            .as_str(self.context.syntax);
+            .identifier_path_members(cast.semantic_domain);
+        let symbol = self
+            .context
+            .resolved
+            .cast_domain(path.last()?.source_span())?;
         let arguments = self
             .context
             .literal_arguments(cast.semantic_domain_arguments)?;
         self.context.scalar_applications.iter().find(|application| {
-            (application.name == name || application.name.rsplit("::").next() == Some(name))
+            application.declaration_symbol() == symbol
                 && application.carrier == scalar
                 && application.arguments == arguments
         })

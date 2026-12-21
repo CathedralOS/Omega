@@ -75,6 +75,7 @@ fn record(
         case_field_names: Default::default(),
     });
     context.records.push(RecordType {
+        declaration_identity: crate::body::RecordIdentity::Structural,
         identity,
         shape: StorageShape::Record(fields),
         multiplicity: StructuralMultiplicity::Affine,
@@ -275,6 +276,7 @@ pub(super) fn placed(
                     case_field_names: Default::default(),
                 });
                 let arr = context.records.push(RecordType {
+                    declaration_identity: crate::body::RecordIdentity::Structural,
                     identity: format!("{view_identity}::accessor::{}", field.identity),
                     shape: StorageShape::FixedArray {
                         element: leaf,
@@ -829,53 +831,12 @@ impl BodyLowerer<'_, '_> {
                         self.context
                             .typed
                             .symbol_type(sym.zero_based_index() as u32)
+                            .or_else(|| self.context.data_type_for_symbol(sym))
                     })
-                    .or_else(|| match source_label.as_str() {
-                        "u8" => Some(typed_trees::side_table::TypeId::U8),
-                        "u16" => Some(typed_trees::side_table::TypeId::U16),
-                        "u32" => Some(typed_trees::side_table::TypeId::U32),
-                        "u64" => Some(typed_trees::side_table::TypeId::U64),
-                        "i8" => Some(typed_trees::side_table::TypeId::I8),
-                        "i16" => Some(typed_trees::side_table::TypeId::I16),
-                        "i32" => Some(typed_trees::side_table::TypeId::I32),
-                        "i64" => Some(typed_trees::side_table::TypeId::I64),
-                        "bool" => Some(typed_trees::side_table::TypeId::BOOL),
-                        "f32" => Some(typed_trees::side_table::TypeId::F32),
-                        "f64" => Some(typed_trees::side_table::TypeId::F64),
-                        "address" | "usize" => Some(typed_trees::side_table::TypeId::ADDRESS),
-                        "isize" => Some(typed_trees::side_table::TypeId::ISIZE),
-                        _ => {
-                            let [single] = source_argument.path.as_ref() else {
-                                return None;
-                            };
-                            let source_id = single.source_span().source_id;
-                            let name = single.as_str(self.context.syntax);
-                            self.context
-                                .syntax
-                                .roots
-                                .items
-                                .iter()
-                                .find_map(|&item_handle| {
-                                    let Item::Data(data) =
-                                        self.context.syntax.items.item(item_handle)
-                                    else {
-                                        return None;
-                                    };
-                                    if data.name.source_span().source_id != source_id
-                                        || data.name.as_str(self.context.syntax) != name
-                                    {
-                                        return None;
-                                    }
-                                    let sym = self
-                                        .context
-                                        .resolved
-                                        .item_symbol(self.context.dense_index, item_handle)?;
-                                    self.context
-                                        .typed
-                                        .symbol_type(sym.zero_based_index() as u32)
-                                        .or_else(|| self.context.data_type_for_symbol(sym))
-                                })
-                        }
+                    .or_else(|| {
+                        self.context
+                            .typed
+                            .builtin_operand(source_argument.path.first()?.source_span())
                     })
             };
             if let (Some(p_base), Some(s_ty)) = (placement_base_ty, source_arg_ty)

@@ -912,6 +912,7 @@ fn lowers_const_generic_literal_and_type_param_equality_fail_closed() {
             .parameter_symbols
             .push((ident("Kind", 16).source_span(), parameter));
         resolved.bind_expression_symbol(&dense_index, kind_ref, parameter);
+        typed.set_builtin_operands(vec![(ident("u64", 46).source_span(), TypeId::U64)]);
         typed.bind_type_reference_type(
             dense_index.type_reference_slot(u64_ty).unwrap(),
             TypeId::U64,

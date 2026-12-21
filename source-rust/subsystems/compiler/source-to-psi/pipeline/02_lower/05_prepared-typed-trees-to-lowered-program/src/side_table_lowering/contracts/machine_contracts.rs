@@ -659,7 +659,9 @@ pub(crate) fn format_domain_membership_statement(
         {
             format!(
                 "{carrier}::{}",
-                domain_name.rsplit("::").next().unwrap_or(domain_name)
+                super::super::access::domain_symbol(context, definition)
+                    .and_then(|symbol| context.resolved.domain_name(symbol))
+                    .unwrap_or(domain_name)
             )
         }
         Some(carrier) if !domain_name.contains("::") => format!("{carrier}::{domain_name}"),

@@ -545,13 +545,20 @@ impl Reader<'_, '_> {
                     .map(|row| row.data_first)
                     .or_else(|| {
                         let field_name = member.member.as_str(syntax);
-                        syntax.roots.items.iter().find_map(|&item_h| {
-                            let sym = context.resolved.item_symbol(context.dense_index, item_h)?;
-                            (record_carrier(context, sym.raw()) == Some(self.carrier.symbol)
-                                && record_field_names(context, sym.raw())
-                                    .is_some_and(|names| names.contains(&field_name)))
-                            .then_some(sym.raw())
-                        })
+                        let mut candidates =
+                            context
+                                .resolved
+                                .data_declarations
+                                .iter()
+                                .filter_map(|&(_, sym)| {
+                                    (record_carrier(context, sym.raw())
+                                        == Some(self.carrier.symbol)
+                                        && record_field_names(context, sym.raw())
+                                            .is_some_and(|names| names.contains(&field_name)))
+                                    .then_some(sym.raw())
+                                });
+                        let symbol = candidates.next()?;
+                        candidates.next().is_none().then_some(symbol)
                     });
                 if let Some(record_sym) = record_sym {
                     let field_names = record_field_names(context, record_sym)?;
@@ -1429,14 +1436,11 @@ pub(super) fn law_carrier(context: &SideTableContext<'_>, machine: &Machine) -> 
 
 fn is_stored_integer_quotient_carrier(context: &SideTableContext<'_>, symbol: u32) -> bool {
     let syntax = context.syntax;
-    let is_quotient_carrier = syntax.root_items().any(|item| {
-        let Item::Data(data) = item else {
-            return false;
-        };
-        data.quotient
-            .as_ref()
-            .is_some_and(|quotient| data_symbol(context, quotient.carrier) == Some(symbol))
-    });
+    let is_quotient_carrier = context
+        .resolved
+        .quotient_carriers
+        .iter()
+        .any(|row| row.1.raw() == symbol);
     if !is_quotient_carrier {
         return false;
     }
@@ -1516,8 +1520,7 @@ fn stored_quotient_equivalence_carrier(
         let ExpressionNode::Call(call) = syntax.expressions.expression(expr) else {
             return false;
         };
-        let leaf = call_leaf_name(syntax, call);
-        if leaf == "IsMere" {
+        if super::contracts::is_mere_call(context, expr, call) {
             let [inner] = syntax.expressions.expression_handles(call.arguments) else {
                 return false;
             };
@@ -1553,9 +1556,10 @@ fn stored_quotient_equivalence_carrier(
 }
 
 fn quotient_lift_call<'syntax>(
-    syntax: &'syntax syntax_trees::SyntaxTrees,
+    context: &SideTableContext<'syntax>,
     machine: &Machine,
-) -> Option<(&'syntax str, &'syntax str)> {
+) -> Option<(u32, u32)> {
+    let syntax = context.syntax;
     let state = entry(syntax, machine)?;
     let [stmt_h] = syntax.items.statements(state.statements) else {
         return None;
@@ -1581,7 +1585,11 @@ fn quotient_lift_call<'syntax>(
     let ExpressionNode::Call(call) = syntax.expressions.expression(expr_h) else {
         return None;
     };
-    if call_leaf_name(syntax, call) != "lift" {
+    if context
+        .resolved
+        .intrinsic(call_target_machine_symbol(context, expr_h, call)?)
+        != Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::QuotientLift)
+    {
         return None;
     }
     let static_args = if !call.machine_arguments.is_empty() {
@@ -1596,23 +1604,19 @@ fn quotient_lift_call<'syntax>(
     } else {
         &[]
     };
-    let op_name = static_args
-        .first()?
-        .selected_members(syntax)
-        .last()?
-        .as_str(syntax);
-    let respects_name = static_args
-        .get(1)?
-        .selected_members(syntax)
-        .last()?
-        .as_str(syntax);
-    Some((op_name, respects_name))
+    let operation = context
+        .resolved
+        .static_argument_symbol(context.dense_index, static_args.first()?)?;
+    let respects = context
+        .resolved
+        .static_argument_symbol(context.dense_index, static_args.get(1)?)?;
+    Some((operation.raw(), respects.raw()))
 }
 
 fn quotient_recursive_carrier<'syntax>(
     context: &SideTableContext<'syntax>,
     reference: TypeReferenceHandle,
-) -> Option<(&'syntax str, u32)> {
+) -> Option<(u32, u32)> {
     let sym = data_symbol(context, reference)?;
     let item_h = context.item_for_symbol(sym)?;
     let Item::Data(data) = context.syntax.items.item(item_h) else {
@@ -1620,7 +1624,7 @@ fn quotient_recursive_carrier<'syntax>(
     };
     let quotient = data.quotient.as_ref()?;
     let carrier_sym = data_symbol(context, quotient.carrier)?;
-    is_recursive(context, carrier_sym).then_some((data.name.as_str(context.syntax), carrier_sym))
+    is_recursive(context, carrier_sym).then_some((sym, carrier_sym))
 }
 
 pub(super) fn lower<'syntax>(
@@ -1646,7 +1650,7 @@ pub(super) fn lower<'syntax>(
     if has_proof_signature(machine)
         && !machine.boundary
         && machine.nested_machines.is_empty()
-        && quotient_lift_call(context.syntax, machine).is_some()
+        && quotient_lift_call(context, machine).is_some()
         && let Some(state) = entry(context.syntax, machine)
         && let Some((_, carrier_sym)) = quotient_recursive_carrier(context, state.return_type)
     {
@@ -1693,17 +1697,14 @@ pub(super) fn append(
     sources: Option<&source_symbol_table::source_inputs::SourceMap>,
     signature: &mut MathematicalSignature,
 ) -> Checked<()> {
-    let has_quotient = context.syntax.root_items().any(|item| {
-        let Item::Data(data) = item else {
-            return false;
-        };
-        let Some(quotient) = &data.quotient else {
-            return false;
-        };
-        data_symbol(context, quotient.carrier).is_some_and(|sym| {
-            is_recursive(context, sym) || is_stored_integer_quotient_carrier(context, sym)
-        })
-    });
+    let has_quotient = context
+        .resolved
+        .quotient_carriers
+        .iter()
+        .any(|&(_, carrier)| {
+            is_recursive(context, carrier.raw())
+                || is_stored_integer_quotient_carrier(context, carrier.raw())
+        });
     if has_quotient && signature.declarations.is_empty() {
         for decl in quotient_scheme(&mut signature.arena) {
             signature.entries.push(SignatureEntry {
@@ -1743,7 +1744,7 @@ pub(super) fn has_mathematical_obligation(
     if has_proof_signature(machine)
         && !machine.boundary
         && machine.nested_machines.is_empty()
-        && quotient_lift_call(context.syntax, machine).is_some()
+        && quotient_lift_call(context, machine).is_some()
         && let Some(state) = entry(context.syntax, machine)
         && quotient_recursive_carrier(context, state.return_type).is_some()
     {
@@ -1782,27 +1783,10 @@ enum LawClause {
     Equality(u32, Operand, Operand),
     IsMereEquality(Operand, Operand),
     QuotientEquality {
-        quotient_name: String,
+        quotient_symbol: u32,
         left: Operand,
         right: Operand,
     },
-}
-
-fn call_leaf_name<'a>(
-    syntax: &'a syntax_trees::SyntaxTrees,
-    call: &'a syntax_trees::expression::TableCallExpression,
-) -> &'a str {
-    let target = call.target.as_str(syntax);
-    if !target.is_empty() {
-        return target.rsplit("::").next().unwrap_or(target);
-    }
-    if call.callee.is_valid()
-        && let ExpressionNode::Name { members, .. } = syntax.expressions.expression(call.callee)
-        && let Some(last) = syntax.expressions.identifier_path_members(*members).last()
-    {
-        return last.as_str(syntax);
-    }
-    ""
 }
 
 fn operator_target_machine_symbol(
@@ -1845,7 +1829,8 @@ fn operator_target_machine_symbol(
     let left = data_symbol_of_expression(context, binary.left)?;
     let right = data_symbol_of_expression(context, binary.right)?;
     let mut selected = None;
-    for &item_handle in syntax.root_item_handles() {
+    for &symbol in &context.resolved.binary_machines {
+        let item_handle = context.item_for_symbol(symbol.raw())?;
         let Item::Machine(candidate) = syntax.items.item(item_handle) else {
             continue;
         };
@@ -1867,10 +1852,7 @@ fn operator_target_machine_symbol(
         {
             continue;
         }
-        let symbol = context
-            .resolved
-            .item_symbol(context.dense_index, item_handle)?
-            .raw();
+        let symbol = symbol.raw();
         if selected.replace(symbol).is_some() {
             return None;
         }
@@ -1982,23 +1964,20 @@ fn expand_math_relation_call_operands(
     let ExpressionNode::Call(call) = syntax.expressions.expression(expression) else {
         return None;
     };
-    let leaf = call_leaf_name(syntax, call);
-    let math_def = syntax
-        .roots
+    let symbol = call_target_machine_symbol(context, expression, call)?;
+    let (_, handle) = context
+        .resolved
         .mathematical_definitions
         .iter()
-        .find_map(|&handle| {
-            let def = syntax.root_mathematical_definition(handle);
-            (def.name.as_str(syntax) == leaf).then_some(def)
-        })?;
+        .find(|row| row.0.raw() == symbol)?;
+    let math_def = syntax.root_mathematical_definition(*handle);
     let syntax_trees::item::MathematicalDefinitionBody::Definition(body_expr) = math_def.body
     else {
         return None;
     };
     let (body_left, body_right) = match syntax.expressions.expression(body_expr) {
         ExpressionNode::Call(inner_call)
-            if super::contracts::is_identity(context, body_expr, inner_call)
-                || call_leaf_name(syntax, inner_call) == "Identity" =>
+            if super::contracts::is_identity(context, body_expr, inner_call) =>
         {
             let [l, r] = syntax.expressions.expression_handles(inner_call.arguments) else {
                 return None;
@@ -2038,23 +2017,20 @@ fn expand_math_relation_call(
     let ExpressionNode::Call(call) = syntax.expressions.expression(expression) else {
         return None;
     };
-    let leaf = call_leaf_name(syntax, call);
-    let math_def = syntax
-        .roots
+    let symbol = call_target_machine_symbol(context, expression, call)?;
+    let (_, handle) = context
+        .resolved
         .mathematical_definitions
         .iter()
-        .find_map(|&handle| {
-            let def = syntax.root_mathematical_definition(handle);
-            (def.name.as_str(syntax) == leaf).then_some(def)
-        })?;
+        .find(|row| row.0.raw() == symbol)?;
+    let math_def = syntax.root_mathematical_definition(*handle);
     let syntax_trees::item::MathematicalDefinitionBody::Definition(body_expr) = math_def.body
     else {
         return None;
     };
     let (body_left, body_right) = match syntax.expressions.expression(body_expr) {
         ExpressionNode::Call(inner_call)
-            if super::contracts::is_identity(context, body_expr, inner_call)
-                || call_leaf_name(syntax, inner_call) == "Identity" =>
+            if super::contracts::is_identity(context, body_expr, inner_call) =>
         {
             let [l, r] = syntax.expressions.expression_handles(inner_call.arguments) else {
                 return None;
@@ -2091,37 +2067,28 @@ fn expand_math_relation_call(
     Some((resolve_param(body_left)?, resolve_param(body_right)?))
 }
 
-fn strip_quotient_cast<'a>(
-    context: &'a SideTableContext<'_>,
+fn strip_quotient_cast(
+    context: &SideTableContext<'_>,
     expression: ExpressionHandle,
-) -> Option<(&'a str, ExpressionHandle)> {
+) -> Option<(u32, ExpressionHandle)> {
     let syntax = context.syntax;
     let ExpressionNode::Cast(cast) = syntax.expressions.expression(expression) else {
         return None;
     };
-    let target_name = match syntax.type_references.type_reference(cast.target_type) {
-        syntax_trees::types::TypeReferenceNode::Named(ident) => ident.as_str(syntax),
-        syntax_trees::types::TypeReferenceNode::Generic { base_name, .. } => {
-            base_name.as_str(syntax)
-        }
-        syntax_trees::types::TypeReferenceNode::StaticSelection(sel)
-        | syntax_trees::types::TypeReferenceNode::ConstructorCarrier(sel) => {
-            sel.selected_members(syntax).last()?.as_str(syntax)
-        }
-        _ => return None,
-    };
-    let leaf = target_name.rsplit("::").next().unwrap_or(target_name);
-    let is_quotient = syntax.root_items().any(|item| {
-        matches!(item, Item::Data(data) if data.name.as_str(syntax) == leaf && data.quotient.is_some())
-    });
-    is_quotient.then_some((leaf, cast.value))
+    let symbol = data_symbol(context, cast.target_type)?;
+    context
+        .resolved
+        .quotient_carriers
+        .iter()
+        .any(|row| row.0.raw() == symbol)
+        .then_some((symbol, cast.value))
 }
 
 fn ensure_quotient_declaration(
     context: &SideTableContext<'_>,
     carrier: &Inductive<'_>,
     signature: &mut MathematicalSignature,
-    quotient_name: &str,
+    data_sym_raw: u32,
 ) -> Option<(u32, QuotientFamily)> {
     let carrier_ty = signature.arena.insert(Term::Constant {
         declaration: carrier.data,
@@ -2134,12 +2101,13 @@ fn ensure_quotient_declaration(
             .enumerate()
             .find_map(|(idx, entry)| {
                 if let SignatureEntryKind::Quotient {
+                    declaration,
                     carrier: entry_carrier,
                     relation,
                     ..
                 } = entry.kind
                     && entry_carrier == carrier.data
-                    && entry.name == quotient_name
+                    && declaration.arena_index() == data_sym_raw
                 {
                     Some((idx as u32, relation))
                 } else {
@@ -2162,19 +2130,10 @@ fn ensure_quotient_declaration(
     }
 
     let syntax = context.syntax;
-    let (data_sym_raw, data_def) = syntax.roots.items.iter().find_map(|&item_handle| {
-        let Item::Data(data) = syntax.items.item(item_handle) else {
-            return None;
-        };
-        if data.name.as_str(syntax) == quotient_name && data.quotient.is_some() {
-            let sym = context
-                .resolved
-                .item_symbol(context.dense_index, item_handle)?;
-            Some((sym.raw(), data))
-        } else {
-            None
-        }
-    })?;
+    let Item::Data(data_def) = syntax.items.item(context.item_for_symbol(data_sym_raw)?) else {
+        return None;
+    };
+    let quotient_name = data_def.name.as_str(syntax);
     let quotient = data_def.quotient.as_ref()?;
     let rel_name = syntax
         .items
@@ -2185,20 +2144,20 @@ fn ensure_quotient_declaration(
 
     let (rel_left_op, rel_right_op) = {
         let mut custom = None;
-        if let Some(math_def) = syntax
-            .roots
-            .mathematical_definitions
-            .iter()
-            .find_map(|&handle| {
-                let def = syntax.root_mathematical_definition(handle);
-                (def.name.as_str(syntax) == rel_name).then_some(def)
-            })
+        if let Some(relation) = context.resolved.quotient_relation(data_sym_raw)
+            && let Some(math_def) =
+                context
+                    .resolved
+                    .mathematical_definitions
+                    .iter()
+                    .find_map(|&(symbol, handle)| {
+                        (symbol == relation).then(|| syntax.root_mathematical_definition(handle))
+                    })
             && let syntax_trees::item::MathematicalDefinitionBody::Definition(body_expr) =
                 math_def.body
             && let Some((body_left, body_right)) = match syntax.expressions.expression(body_expr) {
                 ExpressionNode::Call(inner_call)
-                    if super::contracts::is_identity(context, body_expr, inner_call)
-                        || call_leaf_name(syntax, inner_call) == "Identity" =>
+                    if super::contracts::is_identity(context, body_expr, inner_call) =>
                 {
                     let [l, r] = syntax.expressions.expression_handles(inner_call.arguments) else {
                         return None;
@@ -2299,20 +2258,11 @@ fn ensure_quotient_declaration(
                 .then_some(idx as u32)
             })
     };
-    if let Some(equivalence) = &quotient.equivalence {
-        let conf_raw = equivalence.conformance_name.as_str(syntax);
-        let conf_name = conf_raw.rsplit("::").next().unwrap_or(conf_raw);
-        if let Some((conf_handle, conformance)) =
-            syntax.roots.items.iter().find_map(|&item_handle| {
-                let Item::Conformance(conf) = syntax.items.item(item_handle) else {
-                    return None;
-                };
-                conf.alias
-                    .as_ref()
-                    .is_some_and(|alias| alias.as_str(syntax) == conf_name)
-                    .then_some((item_handle, conf))
-            })
-        {
+    if quotient.equivalence.is_some() {
+        let selected = context.resolved.quotient_equivalence(data_sym_raw)?;
+        let conf_handle = context.item_for_symbol(selected.raw())?;
+        if let Item::Conformance(conformance) = syntax.items.item(conf_handle) {
+            let conf_name = conformance.alias.as_ref()?.as_str(syntax);
             let dummy_id = MachineId::new(1).expect("1 is nonzero");
             fn subst_operand(op: &Operand, first: usize, second: usize) -> Operand {
                 match op {
@@ -2600,26 +2550,14 @@ fn append_law(
         return pointwise::append(context, &carrier, signature, machine, owner, state, &facts)
             .ok_or_else(invalid);
     }
-    if let Some((op_name, respects_name)) = quotient_lift_call(syntax, machine)
-        && let Some((quotient_name, _)) = quotient_recursive_carrier(context, state.return_type)
+    if let Some((op_sym, respects_sym)) = quotient_lift_call(context, machine)
+        && let Some((quotient_symbol, _)) = quotient_recursive_carrier(context, state.return_type)
     {
-        ensure_quotient_declaration(context, &carrier, signature, quotient_name)
+        ensure_quotient_declaration(context, &carrier, signature, quotient_symbol)
             .ok_or_else(invalid)?;
-        let (op_sym, op_machine) = syntax
-            .roots
-            .items
-            .iter()
-            .find_map(|&item_h| {
-                let Item::Machine(m) = syntax.items.item(item_h) else {
-                    return None;
-                };
-                if m.name.as_str(syntax) == op_name {
-                    let sym = context.resolved.item_symbol(context.dense_index, item_h)?;
-                    Some((sym.raw(), m))
-                } else {
-                    None
-                }
-            })
+        let op_machine = context
+            .item_for_symbol(op_sym)
+            .and_then(|handle| syntax.items.item(handle).as_machine())
             .ok_or_else(invalid)?;
         let op_decl = declare_carrier_function(
             context,
@@ -2630,21 +2568,9 @@ fn append_law(
             &mut Vec::new(),
         )
         .ok_or_else(invalid)?;
-        let (respects_sym, respects_machine) = syntax
-            .roots
-            .items
-            .iter()
-            .find_map(|&item_h| {
-                let Item::Machine(m) = syntax.items.item(item_h) else {
-                    return None;
-                };
-                if m.name.as_str(syntax) == respects_name {
-                    let sym = context.resolved.item_symbol(context.dense_index, item_h)?;
-                    Some((sym.raw(), m))
-                } else {
-                    None
-                }
-            })
+        let respects_machine = context
+            .item_for_symbol(respects_sym)
+            .and_then(|handle| syntax.items.item(handle).as_machine())
             .ok_or_else(invalid)?;
         if find_existing_law_statement(signature, respects_sym).is_none() {
             append_law(
@@ -2661,46 +2587,20 @@ fn append_law(
             find_existing_law_statement(signature, respects_sym).ok_or_else(invalid)?;
         // Build expected congruence statement: requires rel(left, right) + op's requires,
         // ensures rel(op(left), op(right)).
-        let rel_name = syntax
-            .roots
-            .items
-            .iter()
-            .find_map(|&item_h| {
-                let Item::Data(d) = syntax.items.item(item_h) else {
-                    return None;
-                };
-                if d.name.as_str(syntax) == quotient_name {
-                    let q = d.quotient.as_ref()?;
-                    Some(
-                        syntax
-                            .items
-                            .identifier_path_members(q.relation)
-                            .last()?
-                            .as_str(syntax),
-                    )
-                } else {
-                    None
-                }
-            })
-            .ok_or_else(invalid)?;
         let (rel_left_op, rel_right_op) = {
             let mut custom = None;
-            if let Some(math_def) =
-                syntax
-                    .roots
-                    .mathematical_definitions
-                    .iter()
-                    .find_map(|&handle| {
-                        let def = syntax.root_mathematical_definition(handle);
-                        (def.name.as_str(syntax) == rel_name).then_some(def)
-                    })
+            if let Some(relation) = context.resolved.quotient_relation(quotient_symbol)
+                && let Some(math_def) = context.resolved.mathematical_definitions.iter().find_map(
+                    |&(symbol, handle)| {
+                        (symbol == relation).then(|| syntax.root_mathematical_definition(handle))
+                    },
+                )
                 && let syntax_trees::item::MathematicalDefinitionBody::Definition(body_expr) =
                     math_def.body
                 && let Some((body_left, body_right)) =
                     match syntax.expressions.expression(body_expr) {
                         ExpressionNode::Call(inner_call)
-                            if super::contracts::is_identity(context, body_expr, inner_call)
-                                || call_leaf_name(syntax, inner_call) == "Identity" =>
+                            if super::contracts::is_identity(context, body_expr, inner_call) =>
                         {
                             let [l, r] =
                                 syntax.expressions.expression_handles(inner_call.arguments)
@@ -3119,7 +3019,7 @@ fn append_law(
                         return Err(invalid());
                     };
                     LawClause::QuotientEquality {
-                        quotient_name: left_q.to_owned(),
+                        quotient_symbol: left_q,
                         left,
                         right,
                     }
@@ -3143,7 +3043,9 @@ fn append_law(
                     LawClause::Equality(eq_decl, left, right)
                 }
             }
-            ExpressionNode::Call(call) if call_leaf_name(syntax, call) == "IsMere" => {
+            ExpressionNode::Call(call)
+                if super::contracts::is_mere_call(context, expression, call) =>
+            {
                 let [inner_h] = syntax.expressions.expression_handles(call.arguments) else {
                     return Err(invalid());
                 };
@@ -3381,12 +3283,12 @@ fn append_law(
                     }))
                 }
                 LawClause::QuotientEquality {
-                    quotient_name,
+                    quotient_symbol,
                     left,
                     right,
                 } => {
                     let (quotient_decl, family) =
-                        ensure_quotient_declaration(context, &carrier, signature, quotient_name)
+                        ensure_quotient_declaration(context, &carrier, signature, *quotient_symbol)
                             .ok_or_else(invalid)?;
                     let left_term = carrier.term(signature, left, count);
                     let right_term = carrier.term(signature, right, count);
@@ -5002,8 +4904,7 @@ fn lower_function_expr<'syntax>(
 
 #[derive(Clone, PartialEq, Eq)]
 struct ConformanceKey {
-    trait_source: Option<source_text::SourceId>,
-    trait_name: String,
+    trait_symbol: symbol_resolved_trees::side_table::SymbolId,
     carrier_symbol: u32,
 }
 
@@ -5021,15 +4922,14 @@ fn machine_conformance_keys(
         if type_args.len() != 1 || data_symbol(context, type_args[0]) != Some(carrier_symbol) {
             continue;
         }
-        let raw_name = clause.trait_name.as_str(syntax);
-        let source_id = clause.trait_name.source_span().source_id;
-        let (trait_source, trait_name) = match context.resolved.product_path(source_id, raw_name) {
-            Some(locator) => (locator.source, locator.declaration.to_owned()),
-            None => (None, raw_name.to_owned()),
+        let Some(trait_symbol) = context
+            .resolved
+            .satisfied_trait(clause.trait_name.source_span())
+        else {
+            continue;
         };
         keys.push(ConformanceKey {
-            trait_source,
-            trait_name,
+            trait_symbol,
             carrier_symbol,
         });
     }
@@ -5067,13 +4967,10 @@ fn ensure_conformance_licenses<'syntax>(
 
     // Collect all operations in the same conformance(s) so `Distributes { over, .. }`
     // can also verify that `over` satisfies the same conformance.
-    for &item_handle in &syntax.roots.items {
-        let Item::Machine(candidate) = syntax.items.item(item_handle) else {
-            continue;
-        };
-        let Some(symbol) = context
-            .resolved
-            .item_symbol(context.dense_index, item_handle)
+    for &symbol in &context.resolved.satisfying_machines {
+        let Some(candidate) = context
+            .item_for_symbol(symbol.raw())
+            .and_then(|handle| syntax.items.item(handle).as_machine())
         else {
             continue;
         };
@@ -5128,13 +5025,10 @@ fn ensure_conformance_licenses<'syntax>(
     });
     let max_pass = if caller_is_base_law { 1 } else { 2 };
     for pass in 0..max_pass {
-        for &item_handle in &syntax.roots.items {
-            let Item::Machine(law_machine) = syntax.items.item(item_handle) else {
-                continue;
-            };
-            let Some(symbol) = context
-                .resolved
-                .item_symbol(context.dense_index, item_handle)
+        for &symbol in &context.resolved.satisfying_machines {
+            let Some(law_machine) = context
+                .item_for_symbol(symbol.raw())
+                .and_then(|handle| syntax.items.item(handle).as_machine())
             else {
                 continue;
             };
@@ -6841,7 +6735,10 @@ fn find_natural_order<'syntax>(
     }
     let syntax = context.syntax;
     let mut candidates = Vec::new();
-    for &item_h in syntax.root_item_handles() {
+    for &sym in &context.resolved.binary_machines {
+        let Some(item_h) = context.item_for_symbol(sym.raw()) else {
+            return Err(refused());
+        };
         let Item::Machine(m) = syntax.items.item(item_h) else {
             continue;
         };
@@ -6863,9 +6760,6 @@ fn find_natural_order<'syntax>(
         {
             continue;
         }
-        let Some(sym) = context.resolved.item_symbol(context.dense_index, item_h) else {
-            continue;
-        };
         if m.name.as_str(syntax) == "saturating_sub" {
             candidates.insert(0, (sym.raw(), m));
         } else {

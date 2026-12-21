@@ -1433,12 +1433,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     break;
                                 }
                             } else {
-                                let leaf_name = current.name.as_str(self.context.syntax);
-                                let leaf_short = leaf_name.rsplit("::").next().unwrap_or(leaf_name);
+                                let selected =
+                                    super::super::access::domain_symbol(self.context, current);
                                 if let Some(app) =
                                     self.context.scalar_applications.iter().find(|app| {
-                                        (app.name == leaf_name
-                                            || app.name.rsplit("::").next() == Some(leaf_short))
+                                        Some(app.declaration_symbol().raw()) == selected
                                             && app.carrier == scalar
                                             && app.arguments.is_empty()
                                     })

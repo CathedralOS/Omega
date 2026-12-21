@@ -921,9 +921,7 @@ impl<'a> SideTableContext<'a> {
             .domain_items
             .iter()
             .filter_map(|(symbol, declared, handle)| {
-                let short = declared.rsplit("::").next().unwrap_or(declared);
-                if *declared != name && short != name && !self.resolved.domain_named(*symbol, name)
-                {
+                if *declared != name && !self.resolved.domain_named(*symbol, name) {
                     return None;
                 }
                 let Item::Domain(definition) = self.syntax.items.item(*handle) else {
@@ -1592,6 +1590,17 @@ impl<'a> SideTableContext<'a> {
             self.scalar_identity(scalar_type, qualification)
         };
         let record_id = self.records.push(RecordType {
+            declaration_identity: if qualification.is_none()
+                && !matches!(scalar_type, ScalarType::Callable(_))
+                && !matches!(scalar_type, ScalarType::Integer(integer) if integer.is_address())
+            {
+                crate::body::RecordIdentity::Named(
+                    super::super::contracts::format_scalar_carrier_name(scalar_type)
+                        .into_boxed_str(),
+                )
+            } else {
+                crate::body::RecordIdentity::Structural
+            },
             multiplicity: StructuralMultiplicity::Unrestricted,
             cleanup: None,
             identity,

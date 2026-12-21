@@ -872,72 +872,9 @@ pub(super) fn lookup_const_item_scalar(
     };
     let expected = Some(const_def.type_reference)
         .filter(|handle| handle.is_valid())
-        .and_then(
-            |handle| match context.syntax.type_references.type_reference(handle) {
-                syntax_trees::types::TypeReferenceNode::Named(ty_ident) => {
-                    match ty_ident.as_str(context.syntax) {
-                        "i8" => Some(ScalarType::Integer(
-                            semantic_vocabulary::IntegerType::new(
-                                semantic_vocabulary::IntegerSign::Signed,
-                                8,
-                            )
-                            .ok()?,
-                        )),
-                        "i16" => Some(ScalarType::Integer(
-                            semantic_vocabulary::IntegerType::new(
-                                semantic_vocabulary::IntegerSign::Signed,
-                                16,
-                            )
-                            .ok()?,
-                        )),
-                        "i32" => Some(ScalarType::Integer(
-                            semantic_vocabulary::IntegerType::new(
-                                semantic_vocabulary::IntegerSign::Signed,
-                                32,
-                            )
-                            .ok()?,
-                        )),
-                        "i64" => Some(ScalarType::Integer(
-                            semantic_vocabulary::IntegerType::new(
-                                semantic_vocabulary::IntegerSign::Signed,
-                                64,
-                            )
-                            .ok()?,
-                        )),
-                        "u8" => Some(ScalarType::Integer(
-                            semantic_vocabulary::IntegerType::new(
-                                semantic_vocabulary::IntegerSign::Unsigned,
-                                8,
-                            )
-                            .ok()?,
-                        )),
-                        "u16" => Some(ScalarType::Integer(
-                            semantic_vocabulary::IntegerType::new(
-                                semantic_vocabulary::IntegerSign::Unsigned,
-                                16,
-                            )
-                            .ok()?,
-                        )),
-                        "u32" => Some(ScalarType::Integer(
-                            semantic_vocabulary::IntegerType::new(
-                                semantic_vocabulary::IntegerSign::Unsigned,
-                                32,
-                            )
-                            .ok()?,
-                        )),
-                        "u64" => Some(ScalarType::Integer(
-                            semantic_vocabulary::IntegerType::new(
-                                semantic_vocabulary::IntegerSign::Unsigned,
-                                64,
-                            )
-                            .ok()?,
-                        )),
-                        _ => None,
-                    }
-                }
-                _ => None,
-            },
-        );
+        .and_then(|handle| context.type_reference_type(handle))
+        .and_then(|ty| context.integer_type(ty))
+        .map(ScalarType::Integer);
     lower_scalar_term(context, scope, const_def.value(), expected).ok()
 }
 

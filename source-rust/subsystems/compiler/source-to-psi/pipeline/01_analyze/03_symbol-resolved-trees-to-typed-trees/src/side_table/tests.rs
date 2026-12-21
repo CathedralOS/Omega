@@ -1073,6 +1073,37 @@ fn layout_queries_follow_the_selected_declaration() {
         let builtin =
             parse_resolve_and_type(&format!("machine read() -> u64 {{ {name}::<u24>() }}"));
         assert!(builtin.is_ok(), "{:?}", builtin.refusals());
+        let width = builtin
+            .dense_index
+            .expressions
+            .handles()
+            .find_map(|(_, handle)| {
+                let ExpressionNode::Call(call) = builtin.ast.expressions.expression(handle) else {
+                    return None;
+                };
+                let arguments = if call.machine_arguments.is_empty() {
+                    let ExpressionNode::Name {
+                        application: Some(application),
+                        ..
+                    } = builtin.ast.expressions.expression(call.callee)
+                    else {
+                        return None;
+                    };
+                    &application.arguments[..]
+                } else {
+                    &call.machine_arguments[..]
+                };
+                let argument = arguments.first()?;
+                let operand = if argument.type_reference.is_valid() {
+                    builtin.type_reference_type(argument.type_reference)?
+                } else {
+                    builtin
+                        .typed
+                        .builtin_operand(argument.path.first()?.source_span())?
+                };
+                Some(builtin.typed.type_pool.row(operand)?.data_second)
+            });
+        assert_eq!(width, Some(24));
         assert!(
             builtin
                 .resolved

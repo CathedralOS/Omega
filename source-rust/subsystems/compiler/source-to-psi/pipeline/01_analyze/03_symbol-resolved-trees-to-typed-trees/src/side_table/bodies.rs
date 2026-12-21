@@ -108,6 +108,7 @@ impl<'input> SideTableTyper<'input> {
     }
 
     pub(super) fn type_bodies(&mut self) {
+        let mut operands = Vec::new();
         // Include contract operands that never receive an executable type.
         for (slot, handle) in self.dense_index.expressions.handles() {
             if let ExpressionNode::Float(spelling) = self.ast.expressions.expression(handle)
@@ -115,7 +116,44 @@ impl<'input> SideTableTyper<'input> {
             {
                 self.typed.record_decimal(slot as u32, &literal);
             }
+            let node = self.ast.expressions.expression(handle);
+            if let ExpressionNode::Name {
+                members,
+                application: None,
+            } = node
+                && let [name] = self.ast.expressions.identifier_path_members(*members)
+                && let Some(ty) = self.builtin_operand_type(
+                    name,
+                    self.resolved.expression_symbol(self.dense_index, handle),
+                )
+            {
+                operands.push((name.source_span(), ty));
+            }
+            let arguments = if let ExpressionNode::Call(call) = node {
+                &call.machine_arguments[..]
+            } else if let ExpressionNode::Name {
+                application: Some(application),
+                ..
+            } = node
+            {
+                &application.arguments[..]
+            } else {
+                &[]
+            };
+            for argument in arguments {
+                if argument.application.is_none()
+                    && let [name] = argument.path.as_ref()
+                    && let Some(ty) = self.builtin_operand_type(
+                        name,
+                        self.resolved
+                            .static_argument_symbol(self.dense_index, argument),
+                    )
+                {
+                    operands.push((name.source_span(), ty));
+                }
+            }
         }
+        self.typed.set_builtin_operands(operands);
         self.inferred_constants
             .sort_unstable_by_key(|entry| entry.0.raw());
         for index in 0..self.inferred_constants.len() {
@@ -535,6 +573,33 @@ impl<'input> SideTableTyper<'input> {
             self.local_bindings.truncate(saved_locals);
             self.active_generic_params.truncate(saved_generics);
         }
+        // Proof-only type operands may have no executable use.
+        for (slot, handle) in self.dense_index.type_references.handles() {
+            if self.typed.type_reference_type(slot as u32).is_none()
+                && let TypeReferenceNode::Named(name) =
+                    self.ast.type_references.type_reference(handle)
+                && let Some(ty) = self
+                    .builtin_operand_type(name, self.resolved.type_symbol(self.dense_index, handle))
+            {
+                self.typed.bind_type_reference_type(slot as u32, ty);
+            }
+        }
+    }
+
+    fn builtin_operand_type(
+        &mut self,
+        name: &syntax_trees::identifier::Identifier,
+        selected: Option<SymbolId>,
+    ) -> Option<TypeId> {
+        if selected.is_some_and(|symbol| {
+            self.resolved
+                .builtin_types
+                .binary_search_by_key(&symbol.raw(), |candidate| candidate.raw())
+                .is_err()
+        }) {
+            return None;
+        }
+        builtin_type_from_name(&mut self.typed.type_pool, name.as_str(self.ast))
     }
 
     pub(super) fn type_machine_body(&mut self, machine: &'input Machine, symbol: Option<SymbolId>) {

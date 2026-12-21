@@ -1407,6 +1407,7 @@ pub(crate) fn lower_declarations_and_signatures(
                     }
                 };
                 let witness_id = context.records.push(crate::body::RecordType {
+                    declaration_identity: crate::body::RecordIdentity::Structural,
                     multiplicity,
                     cleanup: None,
                     identity: format!(

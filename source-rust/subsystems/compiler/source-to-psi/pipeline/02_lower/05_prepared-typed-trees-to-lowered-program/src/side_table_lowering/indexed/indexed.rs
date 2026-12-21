@@ -282,6 +282,7 @@ pub(super) fn declare(
     // projections are proof variables, never members of the executable graph.
     let identity = data.name.as_str(syntax).to_owned();
     let subject = context.records.push(RecordType {
+        declaration_identity: crate::body::RecordIdentity::Structural,
         identity: identity.clone(),
         shape: StorageShape::Sum(shape),
         erased: Vec::new(),

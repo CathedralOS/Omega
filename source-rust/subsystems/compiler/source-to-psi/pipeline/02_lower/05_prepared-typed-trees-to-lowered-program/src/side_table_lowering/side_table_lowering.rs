@@ -4759,8 +4759,11 @@ fn lower_from_side_tables_internal(
                 slots: Vec::new(),
                 statements: Vec::new(),
             });
-            let full_name = domain_def.name.as_str(input.syntax);
-            let short_name = full_name.rsplit("::").next().unwrap_or(full_name);
+            let short_name = input
+                .resolved
+                .item_symbol(input.dense_index, item_handle)
+                .and_then(|symbol| input.resolved.domain_name(symbol.raw()))
+                .unwrap_or_else(|| domain_def.name.as_str(input.syntax));
             names.push(crate::MachineNames {
                 machine: short_name.to_owned(),
                 state: String::from("entry"),
@@ -9599,13 +9602,8 @@ pub fn lower_side_table_declaration_forms_for_sources(
             // (a) Single-expression `u64` machine returning a const param (e.g. `width<T, const W> -> u64 ensures result == 13u64 { W }`).
             if !ensures_facts.is_empty()
                 && entry_state.return_type.is_valid()
-                && matches!(
-                    input
-                        .syntax
-                        .type_references
-                        .type_reference(entry_state.return_type),
-                    TypeReferenceNode::Named(id) if id.as_str(input.syntax) == "u64"
-                )
+                && context.type_reference_type(entry_state.return_type)
+                    == Some(typed_trees::side_table::TypeId::U64)
                 && let [stmt_handle] = stmts
             {
                 let tail_expr = match input.syntax.statements.statement(*stmt_handle) {
@@ -9797,20 +9795,12 @@ pub fn lower_side_table_declaration_forms_for_sources(
                         language_core::cast_form::CastForm::Entry(entry_form)
                             if entry_form.kind == language_core::cast_form::CastEntryKind::Add
                     )
-                    && let Some(domain_name) = input
-                        .syntax
-                        .expressions
-                        .identifier_path_members(cast.semantic_domain)
-                        .last()
-                        .map(|id| id.as_str(input.syntax))
-                    && let Some(domain_def) = root_items.iter().find_map(|&item_handle| {
-                        let Item::Domain(def) = input.syntax.items.item(item_handle) else {
-                            return None;
-                        };
-                        let full = def.name.as_str(input.syntax);
-                        let short = full.rsplit("::").next().unwrap_or(full);
-                        (short == domain_name || full == domain_name).then_some(def)
-                    })
+                    && let Some(symbol) = input
+                        .resolved
+                        .expression_symbol(input.dense_index, cast_expr)
+                    && let Some(domain_name) = input.resolved.domain_name(symbol.raw())
+                    && let Some(item_handle) = context.item_for_symbol(symbol.raw())
+                    && let Item::Domain(domain_def) = input.syntax.items.item(item_handle)
                     && let Some(width_param_name) =
                         contracts::domain_width_param_name(&context, domain_def)
                     && const_params.len() == 1

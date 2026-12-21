@@ -35,7 +35,7 @@ impl<'a> SideTableContext<'a> {
                     && let Some(rec_id) = self.record_for_symbol(row.data_first)
                     && let Some(rec) = self.records.get(rec_id)
                 {
-                    if rec.identity.starts_with("named(") || rec.identity.starts_with("generic(") {
+                    if rec.declaration_identity.is_type_application() {
                         return rec.identity.clone();
                     }
                     return compound(TypeForm::Named, [atom(Label::Name, &rec.identity)]);
@@ -161,9 +161,7 @@ impl<'a> SideTableContext<'a> {
                                 if let Some(rec_id) = self.record_for_symbol(arg_row.data_first)
                                     && let Some(rec) = self.records.get(rec_id)
                                 {
-                                    if rec.identity.starts_with("named(")
-                                        || rec.identity.starts_with("generic(")
-                                    {
+                                    if rec.declaration_identity.is_type_application() {
                                         return rec.identity.clone();
                                     }
                                     return compound(
@@ -175,8 +173,7 @@ impl<'a> SideTableContext<'a> {
                             TypeKind::GenericInstance => {
                                 if let Some(rec_id) = self.record_for_type(arg_ty)
                                     && let Some(rec) = self.records.get(rec_id)
-                                    && (rec.identity.starts_with("generic(")
-                                        || rec.identity.starts_with("named("))
+                                    && rec.declaration_identity.is_type_application()
                                 {
                                     return rec.identity.clone();
                                 }
@@ -311,6 +308,11 @@ impl<'a> SideTableContext<'a> {
             });
             let is_overlay = layouts.any(|entry| entry.is_overlay);
             let record_id = self.records.push(RecordType {
+                declaration_identity: if type_args.is_empty() {
+                    crate::body::RecordIdentity::Structural
+                } else {
+                    crate::body::RecordIdentity::Generic(base_name.clone().into_boxed_str())
+                },
                 multiplicity,
                 cleanup: None,
                 identity: record_name,
@@ -354,14 +356,13 @@ impl<'a> SideTableContext<'a> {
             if matches!(param.kind, syntax_trees::item::TypeParameterKind::SomeType) {
                 use application_identity::type_identity::encoding::{atom, compound};
                 use application_identity::type_identity::vocabulary::{Label, TypeForm};
-                let witness_identity = compound(
-                    TypeForm::Named,
-                    [atom(
-                        Label::Name,
-                        &format!("{base_name}::{}", param.name.as_str(self.syntax)),
-                    )],
-                );
+                let witness_name = format!("{base_name}::{}", param.name.as_str(self.syntax));
+                let witness_identity =
+                    compound(TypeForm::Named, [atom(Label::Name, &witness_name)]);
                 let witness_id = self.records.push(RecordType {
+                    declaration_identity: crate::body::RecordIdentity::Named(
+                        witness_name.into_boxed_str(),
+                    ),
                     multiplicity: StructuralMultiplicity::Linear,
                     cleanup: None,
                     identity: witness_identity,
@@ -516,6 +517,11 @@ impl<'a> SideTableContext<'a> {
                         spec_type_args,
                     )?));
         let record_id = self.records.push(RecordType {
+            declaration_identity: if type_args.is_empty() {
+                crate::body::RecordIdentity::Structural
+            } else {
+                crate::body::RecordIdentity::Generic(base_name.clone().into_boxed_str())
+            },
             multiplicity,
             cleanup: None,
             identity: record_name,
@@ -1280,6 +1286,7 @@ impl<'a> SideTableContext<'a> {
         }
 
         let record_id = self.records.push(RecordType {
+            declaration_identity: crate::body::RecordIdentity::Structural,
             multiplicity: StructuralMultiplicity::Unrestricted,
             cleanup: None,
             identity: trait_name.clone(),

@@ -1,5 +1,7 @@
 # Stage 03 · Symbol-resolved trees to typed trees
 
+Stage 03 records builtin static operands and proof-only type references as canonical type IDs. The type pool owns integer signs, widths and sized Boolean widths.
+
 The typed table stores exact numerator and denominator pairs for unlanded decimal literals by expression slot. This includes mathematical clauses with no executable type.
 
 Stage 03 records bare layout operands in `TypedSideTable::applied_call_argument` by call slot and ordinal. Explicit references retain their type-reference slots.

@@ -1602,20 +1602,19 @@ pub fn attach_native_services(
         if let Some(existing) = module.interfaces.service_schemas.iter().find(|schema| {
             schema.declaration == owner_declaration && schema.application == service_identity
         }) {
-            let qualified_same_trait = qualified_provider_schemas
-                .contains(&(owner_declaration, service_identity))
-                && existing.surface.methods.len() == surface.methods.len()
-                && existing.surface.methods.iter().all(|left| {
-                    let left_name = existing.surface.identity_text(left.requirement_identity);
-                    let left_short = left_name.rsplit("::").next().unwrap_or(left_name);
-                    surface.methods.iter().any(|right| {
-                        let right_name = surface.identity_text(right.requirement_identity);
-                        let right_short = right_name.rsplit("::").next().unwrap_or(right_name);
-                        left_short == right_short
-                            && left.parameter_count == right.parameter_count
-                            && left.has_result == right.has_result
-                    })
-                });
+            let qualified_same_trait =
+                qualified_provider_schemas.contains(&(owner_declaration, service_identity))
+                    && existing.surface.methods.len() == surface.methods.len()
+                    && existing.surface.methods.iter().zip(&surface.methods).all(
+                        |(left, right)| {
+                            left.name == right.name
+                                && left.requirement_owner_package_identity
+                                    == right.requirement_owner_package_identity
+                                && left.parameter_count == right.parameter_count
+                                && left.has_result == right.has_result
+                                && left.declared_type_signature == right.declared_type_signature
+                        },
+                    );
             if !Arc::ptr_eq(&existing.surface, surface) && !qualified_same_trait {
                 return Err("competing native service declarations");
             }

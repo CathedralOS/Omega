@@ -1656,6 +1656,8 @@ const fn hash_field_application_key(key: (TypeId, u32)) -> u32 {
 pub struct TypedSideTable {
     /// Unlanded finite decimal operands, sorted by dense expression slot.
     exact_decimals: Vec<(u32, (bignum::BigInt, bignum::BigInt))>,
+    /// Primitive type operands in static paths and proof expressions without a type-reference slot.
+    builtin_operands: Vec<(SourceSpan, TypeId)>,
     pub qualifications: Qualifications,
     pub type_pool: TypePool,
     pub expr_types: DenseU32Table,
@@ -1711,6 +1713,7 @@ impl PartialEq for TypedSideTable {
             && self.sym_storage_usage == other.sym_storage_usage
             && self.expr_meaning_kinds == other.expr_meaning_kinds
             && self.exact_decimals == other.exact_decimals
+            && self.builtin_operands == other.builtin_operands
             && self.expr_result_routes == other.expr_result_routes
             && self.coercions == other.coercions
             && self.member_fields == other.member_fields
@@ -1735,6 +1738,24 @@ impl PartialEq for TypedSideTable {
 impl Eq for TypedSideTable {}
 
 impl TypedSideTable {
+    pub fn set_builtin_operands(&mut self, mut operands: Vec<(SourceSpan, TypeId)>) {
+        operands
+            .sort_unstable_by_key(|(span, _)| (span.source_id.0, span.span.start, span.span.end));
+        operands.dedup();
+        self.builtin_operands = operands;
+    }
+
+    pub fn builtin_operand(&self, span: SourceSpan) -> Option<TypeId> {
+        let key = (span.source_id.0, span.span.start, span.span.end);
+        let index = self
+            .builtin_operands
+            .binary_search_by_key(&key, |(source, _)| {
+                (source.source_id.0, source.span.start, source.span.end)
+            })
+            .ok()?;
+        Some(self.builtin_operands[index].1)
+    }
+
     /// Called in dense expression order, including untyped mathematical clauses.
     pub fn record_decimal(&mut self, slot: u32, literal: &numeric_literals::FloatLiteral) {
         if literal.landing().is_none()
@@ -1772,6 +1793,7 @@ impl TypedSideTable {
             sym_storage_usage: vec![0; counts.symbol_count],
             expr_meaning_kinds: vec![0; counts.expression_count],
             exact_decimals: Vec::new(),
+            builtin_operands: Vec::new(),
             expr_result_routes: vec![0; counts.expression_count],
             coercions: Vec::new(),
             member_fields: Vec::new(),
