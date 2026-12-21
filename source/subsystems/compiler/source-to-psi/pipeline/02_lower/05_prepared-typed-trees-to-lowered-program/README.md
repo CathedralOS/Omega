@@ -51,6 +51,13 @@ Computed rankings and custom views do not supply a direct parameter identity.
 
 ## Scalar entry conditions
 
+Before lowering clauses, the batch driver collects
+[predicate summaries](read/proofs/predicate_summaries.omg) from single-parameter
+machines. A Boolean parameter returned directly or negated records the value
+the caller must supply. Contract lowering looks up that summary by the resolved
+callee and applies it to the actual argument. Guarded exits and overloaded
+operators leave the obligation for the checker.
+
 [Contract lowering](read/proofs/parameter_bounds.omg) keeps the parameter
 locals, field ordinals and comparison for each supported compound guard.
 For a product plus an addend it also keeps the coefficient and the numeric
