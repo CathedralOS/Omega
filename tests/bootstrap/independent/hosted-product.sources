@@ -444,6 +444,12 @@ edge	cleanup	cleanup_passes	cleanup_passes
 edge	cleanup	external_coalescing	external_coalescing
 edge	cleanup	licm	licm
 edge	cleanup	licm_and_slot_analysis	licm_and_slot_analysis
+edge	cli_analysis_geometry	backend_calling_conventions	backend_calling_conventions
+edge	cli_analysis_geometry	psi_artifact_wire	psi_artifact_wire
+edge	cli_analysis_geometry	psi_declaration_encoding	psi_declaration_encoding
+edge	cli_analysis_geometry	psi_wire_structural_field_wire	psi_wire_structural_field_wire
+edge	cli_analysis_geometry	psi_wire_structural_type_wire	psi_wire_structural_type_wire
+edge	cli_analysis_geometry	source_analysis	source_analysis
 edge	cli_execution	backend_target	backend_target
 edge	cli_execution	compiler_foundation	compiler_foundation
 edge	cli_execution	host_cpu	host_cpu
@@ -881,6 +887,7 @@ edge	omega	build_planning	build_planning
 edge	omega	build_registered_tests_observations	build_registered_tests_observations
 edge	omega	checked_program	checked_program
 edge	omega	checked_program_to_psi	checked_program_to_psi
+edge	omega	cli_analysis_geometry	cli_analysis_geometry
 edge	omega	cli_command_policies	cli_command_policies
 edge	omega	cli_execution	cli_execution
 edge	omega	cli_inspection	cli_inspection
@@ -1878,6 +1885,7 @@ package	checked_program	source/subsystems/compiler/source-to-psi/representations
 package	checked_program_to_psi	source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi
 package	cleanup	source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/cleanup
 package	cleanup_passes	source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites/vector_promotion/cleanup/cleanup-passes
+package	cli_analysis_geometry	source/application/commands/analyze/geometry
 package	cli_command_policies	source/application/commands/policy
 package	cli_execution	source/application/execution
 package	cli_inspection	source/application/inspection
