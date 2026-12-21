@@ -10,6 +10,7 @@ use {syntax_trees_text}/types/types.omg as references;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use lower/lower_syntax.omg as lowerer;
 use read/proofs/parameter_bounds.omg as pbounds;
+use read/proofs/predicate_summaries.omg;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
@@ -5775,21 +5776,26 @@ public machine test_boolean_predicate_requires_a_live_parameter_name()
 
     // The operand still resolves in storage after the page rolls back.
     tables.expressions.count = 1;
-    |pbounds|::record_predicate_summary(@tables, @resolved, @typed, @prepared, declaration, predicate, @mutable program);
+    |predicate_summaries|::record_predicate_summary(@tables, @resolved, @typed, @prepared, declaration, predicate, @mutable program);
     require_ok(program.predicate_summary_count == 0);
 
     tables.expressions.count = 2;
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { members: make_span(0, 2), .. };
-    |pbounds|::record_predicate_summary(@tables, @resolved, @typed, @prepared, declaration, predicate, @mutable program);
+    |predicate_summaries|::record_predicate_summary(@tables, @resolved, @typed, @prepared, declaration, predicate, @mutable program);
     require_ok(program.predicate_summary_count == 0);
 
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { members: make_span(0, 1), .. };
     typed.expr_types[1] = |tside|::TYPE_U8;
-    |pbounds|::record_predicate_summary(@tables, @resolved, @typed, @prepared, declaration, predicate, @mutable program);
+    |predicate_summaries|::record_predicate_summary(@tables, @resolved, @typed, @prepared, declaration, predicate, @mutable program);
     require_ok(program.predicate_summary_count == 0);
 
     typed.expr_types[1] = |tside|::TYPE_BOOL;
-    |pbounds|::record_predicate_summary(@tables, @resolved, @typed, @prepared, declaration, predicate, @mutable program);
+    typed.call_targets[0] = predicate;
+    |predicate_summaries|::record_predicate_summary(@tables, @resolved, @typed, @prepared, declaration, predicate, @mutable program);
+    require_ok(program.predicate_summary_count == 0);
+
+    typed.call_targets[0] = 0;
+    |predicate_summaries|::record_predicate_summary(@tables, @resolved, @typed, @prepared, declaration, predicate, @mutable program);
     require_ok(program.predicate_summary_count == 1 && program.predicate_summaries[0].kind == |lpir|::PRED_KIND_BOOL_PARAM);
     require_ok(!program.predicate_summaries[0].expected_bool);
 }
@@ -5972,7 +5978,9 @@ public machine test_ensures_param_comparison_and_domain_element_bounds_twins()
     typed.expr_types[9] = |tside|::TYPE_BOOL;
     typed.expr_types[10] = |tside|::TYPE_BOOL;
     typed.expr_types[11] = |tside|::TYPE_BOOL;
-    typed.call_targets[11] = pred_sym;
+    let predicate_spec: u32 = |pside|::register_monomorphic_spec(@mutable prepared, pred_sym, 1, false);
+    require_ok(predicate_spec != |pside|::SPEC_NONE);
+    prepared.calls[11].target = |pside|::CallTarget::Machine { spec: predicate_spec };
     prepared.expr_const[4] = |pside|::ConstValue { kind: |pside|::CONST_UINT, u64_val: 3u64, .. };
     prepared.expr_const[6] = |pside|::ConstValue { kind: |pside|::CONST_UINT, u64_val: 0u64, .. };
     prepared.expr_const[9] = |pside|::ConstValue { kind: |pside|::CONST_BOOL, bool_val: false, .. };
@@ -6053,7 +6061,7 @@ public machine test_ensures_param_comparison_and_domain_element_bounds_twins()
     tables.statements.count = 1u32;
     tables.statements.handle_count = 1u32;
     let pred_decl: |machines|::Machine = |machines|::Machine { parameters: make_span(0, 1), statements: make_span(0, 1), .. };
-    |pbounds|::record_predicate_summary(@tables, @resolved, @typed, @prepared, pred_decl, pred_sym, @mutable program);
+    |predicate_summaries|::record_predicate_summary(@tables, @resolved, @typed, @prepared, pred_decl, pred_sym, @mutable program);
     require_ok(program.predicate_summary_count == 1u64 && program.predicate_summaries[0].kind == |lpir|::PRED_KIND_BOOL_PARAM);
     require_ok(held_sym > 0u32 && (held_sym as u64) <= |lpir|::MAX_RECORD_SYMBOLS);
     |lpir|::set_domain_bounds(
@@ -6085,7 +6093,7 @@ public machine test_ensures_param_comparison_and_domain_element_bounds_twins()
     // Negative twin: `premise(kept) { false }` marks `Held` incomplete (fail-closed).
     program.predicate_summary_count = 0u64;
     tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(9) };
-    |pbounds|::record_predicate_summary(@tables, @resolved, @typed, @prepared, pred_decl, pred_sym, @mutable program);
+    |predicate_summaries|::record_predicate_summary(@tables, @resolved, @typed, @prepared, pred_decl, pred_sym, @mutable program);
     require_ok(program.predicate_summary_count == 1u64 && program.predicate_summaries[0].kind == |lpir|::PRED_KIND_ALWAYS_FALSE);
     |lpir|::set_domain_bounds(
         @mutable program,

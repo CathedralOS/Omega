@@ -5,6 +5,7 @@ use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use {prepared_typed_trees_to_lowered_program}/read/proofs/parameter_bounds.omg;
+use {prepared_typed_trees_to_lowered_program}/read/proofs/predicate_summaries.omg;
 use {prepared_typed_trees_to_lowered_program}/read/proofs/numeric_policy.omg;
 use {prepared_typed_trees_to_lowered_program}/read/proofs/callable_bounds.omg;
 use {syntax_trees_text}/names/identifiers.omg;
@@ -128,7 +129,7 @@ machine collect_predicate_summaries(
                 |parser|::Root::Machine { declaration } -> {
                     let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_MACHINE);
                     match symbol != |rside|::SYMBOL_NONE {
-                        true -> |parameter_bounds|::record_predicate_summary(@roots.tables, resolved, typed, prepared, declaration, symbol, program),
+                        true -> |predicate_summaries|::record_predicate_summary(@roots.tables, resolved, typed, prepared, declaration, symbol, program),
                         false -> {}
                     };
                 },
