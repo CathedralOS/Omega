@@ -722,7 +722,7 @@ machine array_init_element_range(
 // Comparing independent endpoints loses the correlation in i < rows.length.
 // Use only the same immutable bindings on a dominating branch. In the
 // branch table a collection local denotes its length, never an element.
-machine guarded_read(
+machine guarded_index_below_length(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     workspace: @|check_workspace|::MachineCheckWorkspace,
@@ -755,27 +755,36 @@ machine guarded_read(
                 |lowered_types|::type_kind(@facts.pool, ty) != |lowered_types|::TY_KIND_REFERENCE || (access != |lowered_types|::REF_ACCESS_SHARED && access != |lowered_types|::REF_ACCESS_MUTABLE) ->
                     false,
                 |lowered_types|::type_kind(@facts.pool, slice) != |lowered_types|::TY_KIND_SLICE -> false,
-                receiver_guarded(program, facts, workspace, verdict, block, index, index_op, field_index, receiver) -> true,
+                below_limit(program, facts, workspace, verdict, block, index, index_op, field_index, receiver, true) -> true,
                 machine_idx == 0u32 || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length -> false,
-                _ ->
-                    peer_receiver_guarded(
+                _ -> {
+                    let owner: u64 = (machine_idx - 1u32) as u64;
+                    let indexed: bool8 = |lpir|::comparison_index_ready(program);
+                    let first: u64 = match indexed {
+                        true -> |lpir|::first_comparison_for_owner(program, owner),
+                        false -> program.comparison_count
+                    };
+                    guarded_via_limit(
                         program,
                         facts,
                         workspace,
                         verdict,
-                        (machine_idx - 1u32) as u64,
+                        owner,
                         block,
                         index,
                         index_op,
                         field_index,
                         receiver,
+                        indexed,
+                        first,
                         program.comparison_count
                     )
+                }
             }
         }
     }
 
-    machine receiver_guarded(
+    machine below_limit(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
@@ -784,7 +793,8 @@ machine guarded_read(
         raw_index: u32,
         index_op: |branch_bounds|::Operand,
         field_index: u32,
-        target_receiver: u32
+        target_receiver: u32,
+        is_length: bool8
     ) -> bool8
         requires block < |check_workspace|::MAX_MACHINE_BLOCKS {
         let by_local: bool8 = match index_op.local != 0u32 {
@@ -821,7 +831,7 @@ machine guarded_read(
                             add_row.arg_b,
                             true,
                             target_receiver,
-                            true
+                            is_length
                         ).proved
                 }
             }
@@ -839,7 +849,24 @@ machine guarded_read(
         )
     }
 
-    machine peer_receiver_guarded(
+    // i < limit and limit <= collection.length prove the same strict
+    // bound whether the next use is an index or a call precondition.
+    // The entry fact is about the original argument. A reassigned count
+    // cannot serve as the intermediate limit.
+    machine eligible_limit(
+        program: @|lpir|::LoweredProgram,
+        local: u32,
+        length: bool8
+    ) -> bool8 {
+        let id: u64 = local as u64;
+        transition {
+            id == 0 || id > program.locals.length || id >(program.local_count as u64) -> false,
+            length -> true,
+            _ -> program.locals[id - 1].is_param && !program.locals[id - 1].is_mutable && program.locals[id - 1].type_id == |lowered_types|::TYPE_U64
+        }
+    }
+
+    machine guarded_via_limit(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
@@ -850,22 +877,32 @@ machine guarded_read(
         index_op: |branch_bounds|::Operand,
         field_index: u32,
         receiver: u32,
+        indexed: bool8,
+        slot: u64,
         remaining: u64
     ) -> bool8
         requires block < |check_workspace|::MAX_MACHINE_BLOCKS && remaining <= program.comparisons.length
         terminates by remaining {
-        transition remaining == 0u64 {
+        transition remaining == 0 || slot == 0 || slot > program.comparison_count || slot > program.comparisons.length {
             true -> false,
             false -> {
-                let pair: |lpir|::ParameterComparison = program.comparisons[remaining - 1u64];
-                let peer: u32 = match {
-                    pair.owner == owner && pair.carrier == |lowered_types|::TYPE_U64 && pair.left_length && pair.right_length && pair.left == receiver && pair.relation in |lpir|::ParameterRelation::Equal ->
-                        pair.right,
-                    pair.owner == owner && pair.carrier == |lowered_types|::TYPE_U64 && pair.left_length && pair.right_length && pair.right == receiver && (pair.relation in |lpir|::ParameterRelation::Equal || pair.relation in |lpir|::ParameterRelation::Less || pair.relation in |lpir|::ParameterRelation::LessOrEqual) ->
-                        pair.left,
-                    _ -> 0u32
+                let pair: |lpir|::ParameterComparison = program.comparisons[slot - 1];
+                let next: u64 = match indexed {
+                    true -> |lpir|::next_comparison_for_owner(program, slot),
+                    false -> slot - 1
                 };
-                transition peer != 0u32 && peer != receiver && receiver_guarded(
+                let reversed: bool8 = pair.left_length && pair.left == receiver && pair.relation in |lpir|::ParameterRelation::Equal;
+                let peer: u32 = match {
+                    pair.owner != owner || pair.carrier != |lowered_types|::TYPE_U64 -> 0,
+                    reversed -> pair.right,
+                    pair.right_length && pair.right == receiver -> pair.left,
+                    _ -> 0
+                };
+                let length: bool8 = match reversed {
+                    true -> pair.right_length,
+                    false -> pair.left_length
+                };
+                transition peer != receiver && eligible_limit(program, peer, length) && below_limit(
                         program,
                         facts,
                         workspace,
@@ -874,11 +911,26 @@ machine guarded_read(
                         raw_index,
                         index_op,
                         field_index,
-                        peer
+                        peer,
+                        length
                     ) {
                     true -> true,
                     false ->
-                        peer_receiver_guarded(program, facts, workspace, verdict, owner, block, raw_index, index_op, field_index, receiver, remaining - 1u64)
+                        guarded_via_limit(
+                            program,
+                            facts,
+                            workspace,
+                            verdict,
+                            owner,
+                            block,
+                            raw_index,
+                            index_op,
+                            field_index,
+                            receiver,
+                            indexed,
+                            next,
+                            remaining - 1
+                        )
                 }
             }
         }
@@ -924,7 +976,7 @@ machine check_index_bounds(
                     let in_bounds: bool8 = bounded || relative;
                     let site: u64 = inst_id as u64;
                     let guarded: bool8 = !in_bounds && length.minimum >= 0 && length.minimum <= 18446744073709551615i128 && site > 0 && site <= program.insts.length
-                        && (program.insts[site - 1].op == |lpir|::OP_INDEX_READ || program.insts[site - 1].op == |lpir|::OP_INDEX_WRITE) && guarded_read(
+                        && (program.insts[site - 1].op == |lpir|::OP_INDEX_READ || program.insts[site - 1].op == |lpir|::OP_INDEX_WRITE) && guarded_index_below_length(
                         program,
                         facts,
                         workspace,

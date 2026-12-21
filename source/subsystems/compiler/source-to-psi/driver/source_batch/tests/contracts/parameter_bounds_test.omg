@@ -627,6 +627,65 @@ machine identity(
     }
 }
 
+public machine test_count_limited_calls_use_the_same_bound_as_reads()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let call: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
+    let index: u8 = |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS;
+    expect(
+        "machine read(bytes: @[u8], i: u64) -> u8 requires i < bytes.length { bytes[i] } machine take(bytes: @[u8], n: u64, i: u64) -> u8 requires n <= bytes.length { transition i < n { true -> read(bytes, i), false -> 0 } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "machine read(bytes: @[u8], i: u64) -> u8 requires i < bytes.length { bytes[i] } machine take(bytes: @[u8], n: u64, i: u64) -> u8 requires n <= bytes.length { transition i <= n { true -> read(bytes, i), false -> 0 } }",
+        call,
+        @mutable workspace
+    );
+    expect(
+        "machine read(bytes: @[u8], i: u64) -> u8 requires i < bytes.length { bytes[i] } machine take(bytes: @[u8], n: u64, i: u64, other: @[u8]) -> u8 requires n <= other.length { transition i < n { true -> read(bytes, i), false -> 0 } }",
+        call,
+        @mutable workspace
+    );
+    expect(
+        "machine read(bytes: @[u8], i: u64) -> u8 requires i < bytes.length { bytes[i] } machine take(bytes: @[u8], n: u64, i: u64, other: u64) -> u8 requires n <= bytes.length { transition i < other { true -> read(bytes, i), false -> 0 } }",
+        call,
+        @mutable workspace
+    );
+    expect(
+        "machine take(bytes: @[u8], n: u64, i: u64) -> u8 requires n <= bytes.length { transition i < n { true -> bytes[i], false -> 0 } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "machine take(bytes: @[u8], n: u64, i: u64) -> u8 requires n <= bytes.length { transition i <= n { true -> bytes[i], false -> 0 } }",
+        index,
+        @mutable workspace
+    );
+    expect(
+        "machine read(bytes: @[u8], i: u64) -> u8 requires i < bytes.length { bytes[i] } machine take(bytes: @[u8], n: u64, skip: u64, j: u64) -> u8 requires n <= bytes.length { transition j < skip { true -> 0, false -> { let i: u64 = j - skip; transition i < n { true -> read(bytes, i), false -> 0 } } } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "machine read(bytes: @[u8], i: u64) -> u8 requires i < bytes.length { bytes[i] } machine take(bytes: @[u8], n: u64, i: u64) -> u8 requires n <= bytes.length { transition i >= n { true -> 0, false -> read(bytes, i) } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "machine read(bytes: @[u8], i: u64) -> u8 requires i < bytes.length { bytes[i] } machine take(bytes: @[u8], n: u64, i: u64) -> u8 requires n <= bytes.length { transition i < n { true -> read(bytes, i + 1), false -> 0 } }",
+        call,
+        @mutable workspace
+    );
+    expect(
+        "data Path { start: u64; } machine read(bytes: @[u8], i: u64) -> u8 requires i < bytes.length { bytes[i] } machine take(bytes: @[u8], n: u64, p: Path) -> u8 requires n <= bytes.length { transition p.start < n { true -> read(bytes, p.start), false -> 0 } }",
+        ok,
+        @mutable workspace
+    );
+}
+
 public machine test_guarded_field_length_subtraction()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
