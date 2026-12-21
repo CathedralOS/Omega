@@ -1,13 +1,6 @@
-/*
-Semantics/payload-reachability/entry_reachability_and_homes.omg:
-1:1 Omega port of:
-- `descriptors/descriptor_results/payload/reachability.rs::reaches_entry_with_incoming`
-  using a dense boolean table `known_reaches_entry` indexed by position id
-  (replacing `HashSet<DescriptorPosition>`),
-- `descriptors/dataflow/analysis/storage_queries.rs::match_reference_initializer`
-  sorted pending home elimination (replacing `BTreeSet` in `borrowed_call_frame.rs`
-  and `supply/packages/restoration.rs`).
-*/
+// Entry membership consumes the same checked predecessor set as frontier
+// extraction. Previously known intermediate nodes cannot bypass a predicate.
+use flat_reachability_merge.omg as incoming;
 
 use payload_reachability.omg as pr;
 
@@ -23,173 +16,20 @@ public data PendingHomesRemoveResult [copy] {
     new_len: u64;
 }
 
-data ScanIncomingStep [copy] {
-    hit_entry: bool8;
-    tail: u64;
-}
-
-machine clear_visited_prefix(
-    visited: @mutable [bool8],
-    count: u64,
-    idx: u64
-)
-    requires count <= visited.length && idx <= count
-    reaches none
-    terminates by count - idx {
-    transition idx < count {
-        false -> {},
-        true -> {
-            visited[idx] = false;
-            clear_visited_prefix(visited, count, idx + 1u64)
-        }
-    }
-}
-
-machine scan_incoming_edges_slice(
-    edges: @[|pr|::FlowEdgeDesc],
-    edge_idx: u64,
-    dst: u64,
-    entry: u64,
-    pos_count: u64,
-    known: @[bool8],
-    visited: @mutable [bool8],
-    queue: @mutable [u64],
-    tail: u64
-) -> ScanIncomingStep
-    requires edge_idx <= edges.length
-    requires pos_count <= known.length && pos_count <= visited.length && pos_count <= queue.length
-    requires tail <= queue.length
-    ensures result.tail <= queue.length
-    reaches none
-    terminates by edges.length - edge_idx {
-    match edge_idx < edges.length {
-        false -> ScanIncomingStep { hit_entry: false, tail: tail },
-        true -> {
-            let e: |pr|::FlowEdgeDesc = edges[edge_idx];
-            match e.dst == dst && e.src < pos_count {
-                false -> scan_incoming_edges_slice(edges, edge_idx + 1u64, dst, entry, pos_count, known, visited, queue, tail),
-                true ->
-                    match e.src == entry || known[e.src] {
-                        true -> ScanIncomingStep { hit_entry: true, tail: tail },
-                        false -> {
-                            let next_tail: u64 = match !visited[e.src] {
-                                true -> {
-                                    visited[e.src] = true;
-                                    match tail < queue.length {
-                                        true -> {
-                                            queue[tail] = e.src;
-                                            tail + 1u64
-                                        },
-                                        false -> tail
-                                    }
-                                },
-                                false -> tail
-                            };
-                            scan_incoming_edges_slice(edges, edge_idx + 1u64, dst, entry, pos_count, known, visited, queue, next_tail)
-                        }
-                    }
-            }
-        }
-    }
-}
-
-machine bfs_reaches_entry_slice(
-    edges: @[|pr|::FlowEdgeDesc],
-    entry: u64,
-    pos_count: u64,
-    known: @[bool8],
-    visited: @mutable [bool8],
-    queue: @mutable [u64],
-    head: u64,
-    tail: u64
-) -> EntryReachOutcome
-    requires pos_count <= known.length && pos_count <= visited.length && pos_count <= queue.length
-    requires head <= tail && tail <= queue.length
-    reaches none
-    terminates by queue.length - head {
-    match head < tail {
-        false -> EntryReachOutcome { valid: true, reaches: false },
-        true -> {
-            let dst: u64 = queue[head];
-            let step: ScanIncomingStep = scan_incoming_edges_slice(edges, 0u64, dst, entry, pos_count, known, visited, queue, tail);
-            match step.hit_entry {
-                true -> EntryReachOutcome { valid: true, reaches: true },
-                false ->
-                    match head + 1u64 <= step.tail {
-                        true -> bfs_reaches_entry_slice(edges, entry, pos_count, known, visited, queue, head + 1u64, step.tail),
-                        false -> EntryReachOutcome { valid: false, reaches: false }
-                    }
-            }
-        }
-    }
-}
-
-machine all_edges_in_bounds(
-    edges: @[|pr|::FlowEdgeDesc],
-    pos_count: u64,
-    edge_idx: u64
-) -> bool8
-    requires edge_idx <= edges.length
-    reaches none
-    terminates by edges.length - edge_idx {
-    match edge_idx < edges.length {
-        false -> true,
-        true -> {
-            let e: |pr|::FlowEdgeDesc = edges[edge_idx];
-            match e.src < pos_count && e.dst < pos_count {
-                true -> all_edges_in_bounds(edges, pos_count, edge_idx + 1u64),
-                false -> false
-            }
-        }
-    }
-}
-
-// Unbounded slice-backed `reaches_entry_dense` using caller-owned `visited_scratch`
-// and `queue_scratch` (`>= pos_count`). Fails closed (`valid == false`) on undersized
-// scratch slices or out-of-range endpoints.
 public machine reaches_entry_dense(
-    edges: @[|pr|::FlowEdgeDesc],
-    pos_count: u64,
+    reached: |pr|::Reachability,
+    position_bits: @[u64],
     entry: u64,
-    query: u64,
-    known: @mutable [bool8],
-    visited_scratch: @mutable [bool8],
-    queue_scratch: @mutable [u64]
-) -> EntryReachOutcome
-    reaches none {
-    match pos_count == 0u64 || known.length != pos_count || visited_scratch.length < pos_count || queue_scratch.length < pos_count || entry >= pos_count
-            || query >= pos_count || !all_edges_in_bounds(edges, pos_count, 0u64) {
-        true -> EntryReachOutcome { valid: false, reaches: false },
-        false ->
-            match query == entry || known[query] {
-                true -> EntryReachOutcome { valid: true, reaches: true },
-                false ->
-                    match edges.length == 0u64 {
-                        true -> EntryReachOutcome { valid: true, reaches: false },
-                        false -> {
-                            clear_visited_prefix(visited_scratch, pos_count, 0u64);
-                            visited_scratch[query] = true;
-                            queue_scratch[0u64] = query;
-                            let outcome: EntryReachOutcome = bfs_reaches_entry_slice(
-                                edges,
-                                entry,
-                                pos_count,
-                                @known[0u64..pos_count],
-                                visited_scratch,
-                                queue_scratch,
-                                0u64,
-                                1u64
-                            );
-                            match outcome.valid && outcome.reaches {
-                                true -> {
-                                    known[query] = true;
-                                    outcome
-                                },
-                                false -> outcome
-                            }
-                        }
-                    }
-            }
+    known: @mutable [bool8]
+) -> EntryReachOutcome {
+    transition {
+        !reached.valid || reached.position_count != known.length || reached.query >= known.length || entry >= known.length || position_bits.length < |pr|::bitset_words_needed(known.length) ->
+            EntryReachOutcome { valid: false, reaches: false },
+        _ -> {
+            let found: bool8 = |incoming|::bitset_test_bit(position_bits, entry);
+            known[reached.query] = found;
+            EntryReachOutcome { valid: true, reaches: found }
+        }
     }
 }
 
