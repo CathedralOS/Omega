@@ -98,11 +98,7 @@ impl PreparedAffinities {
         for affinity in affinities {
             let source_domain = lookup(affinity.source);
             let destination_domain = lookup(affinity.destination);
-            let depth = block_depths
-                .get(affinity.block.0 as usize)
-                .copied()
-                .unwrap_or(0);
-            let weight = 1u16 << depth.min(4);
+            let weight = copy_weight(affinity, block_depths);
             if source_domain != NO_DOMAIN {
                 let write_pos = self.offsets[source_domain as usize] as usize;
                 self.entries[write_pos] = DomainAffinity {
@@ -214,6 +210,11 @@ impl PreparedAffinities {
         let end = self.offsets[domain + 1] as usize;
         &self.entries[start..end]
     }
+}
+
+pub(super) fn copy_weight(affinity: &CopyAffinity, depths: &[u32]) -> u16 {
+    let depth = depths.get(affinity.block.0 as usize).copied().unwrap_or(0);
+    1 << depth.min(4)
 }
 
 #[cfg(test)]

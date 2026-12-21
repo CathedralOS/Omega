@@ -3592,6 +3592,17 @@ mod tests {
             preferred_view(2, &viable, &read_state, &prepared, ViewChoice::neutral());
         assert_eq!(mask_choice, Some(view_inner));
         assert_eq!(fallback_choice, Some(view_inner));
+
+        // Start from a completed cold-biased coloring. A single hot match
+        // must win even at the expense of two more static misses.
+        let mut colored = [Some(view_outer), Some(view_inner), Some(view_outer)];
+        let preference =
+            PreservationPreference::with_avoided_views(env.physical(), RegisterMask::EMPTY, &[]);
+        recolor::exchange::improve(&domains, &conflicts, &mut colored, &affinities, &preference);
+        assert_eq!(
+            colored,
+            [Some(view_outer), Some(view_inner), Some(view_inner)]
+        );
     }
 
     fn build_synthetic_function(

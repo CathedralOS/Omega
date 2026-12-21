@@ -139,6 +139,35 @@ The [native evidence ledger](../../../../../../../wiki/development/fact_preserva
 separately records emitted bytes, executions and the scope of live accounting.
 A complete provenance record alone cannot show that the graph used a bound.
 
+## Reducing scalar GPR pressure before allocation
+
+On x86-64, `SelectedPressureAwareScheduling` spends the remaining call
+reduction budget on scalar windows of up to 64 rows. It considers functions
+with up to 128 GPR values, 32 blocks and 1,024 combined rows, blocks and
+registers. It computes live sets across loop edges and compares the window
+peak with the function’s available GPR count. Below or at capacity, it
+preserves the order.
+
+The [scheduler](src/pressure_order/scalar.rs) prefers ready last uses,
+then avoids splitting a copy from its source’s last use. Sethi–Ullman
+demand orders independent subtrees. Loads retain their relative order.
+Stores, calls, trapping operations and implicit flag accesses end a window.
+The last clobber of each unit stays last. A candidate must lower peak
+pressure without increasing copies whose sources survive the move.
+
+Allocation rebuilds interference on the selected order. A legal exchange
+can trade two cold moves for one depth-two move removed. The research
+solver represents each copy by up to 16 identical unit penalties, using
+the same depth weights as placement. It remains an independent check.
+
+On Linux x86-64 with GNU objdump, run the [loop comparison](tests/scalar_pressure.rs)
+against a freshly built CLI.
+
+```sh
+timeout 1200 mbx build --release -p omega </dev/null
+timeout 600 mbx test --release -p selected-instructions-to-selected-instructions --test scalar_pressure </dev/null
+```
+
 ## Measuring arithmetic scheduling before allocation
 
 Issuing an independent multiply early can hide a dependency delay while

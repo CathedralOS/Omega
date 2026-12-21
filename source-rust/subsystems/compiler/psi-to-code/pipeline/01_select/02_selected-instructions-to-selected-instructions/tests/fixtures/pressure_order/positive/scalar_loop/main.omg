@@ -1,0 +1,94 @@
+public trait FeedbackTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine check()
+    satisfies FeedbackTests::run
+    crashes? Trap {
+    run_case(17, 16);
+}
+
+public machine main()
+    crashes? Trap {
+    run_case(17, 16);
+}
+
+machine run_case(
+    count: u64,
+    expected: u64
+)
+    crashes? Trap {
+    transition {
+        _ -> iterate(0, count, 0, expected)
+    }
+
+    machine iterate(
+        cursor: u64,
+        limit: u64,
+        previous: u64,
+        target: u64
+    )
+        crashes? Trap
+        requires cursor <= limit
+        terminates by (cursor, limit) -> Nat::BoundedDistance {
+        transition cursor < limit {
+            true -> step(cursor, limit, previous, target),
+            false -> finish(previous, target)
+        }
+    }
+
+    machine step(
+        cursor: u64,
+        limit: u64,
+        previous: u64,
+        target: u64
+    )
+        crashes? Trap
+        requires cursor < limit
+        terminates by (cursor, limit) -> Nat::BoundedDistance {
+        let word_1: u64 = cursor ^ 1u64;
+        let word_2: u64 = cursor ^ 2u64;
+        let word_3: u64 = cursor ^ 3u64;
+        let word_4: u64 = cursor ^ 4u64;
+        let word_5: u64 = cursor ^ 5u64;
+        let word_6: u64 = cursor ^ 6u64;
+        let word_7: u64 = cursor ^ 7u64;
+        let word_8: u64 = cursor ^ 8u64;
+        let word_9: u64 = cursor ^ 9u64;
+        let word_10: u64 = cursor ^ 10u64;
+        let word_11: u64 = cursor ^ 11u64;
+        let word_12: u64 = cursor ^ 12u64;
+        let word_13: u64 = cursor ^ 13u64;
+        let word_14: u64 = cursor ^ 14u64;
+        let word_15: u64 = cursor ^ 15u64;
+        let word_16: u64 = cursor ^ 16u64;
+        let word_17: u64 = cursor ^ 17u64;
+        let word_18: u64 = cursor ^ 18u64;
+        let word_19: u64 = cursor ^ 19u64;
+        let next_value: u64 = previous ^ word_1 ^ word_2 ^ word_3 ^ word_4 ^ word_5 ^ word_6 ^ word_7 ^ word_8 ^ word_9 ^ word_10 ^ word_11 ^ word_12 ^ word_13 ^ word_14 ^ word_15 ^ word_16 ^ word_17 ^ word_18 ^ word_19;
+
+        transition {
+            _ -> iterate(cursor + 1, limit, next_value, target)
+        }
+    }
+
+    machine finish(
+        previous: u64,
+        target: u64
+    )
+        crashes? Trap {
+        transition previous == target {
+            true -> done(),
+            false -> wrong()
+        }
+    }
+
+    machine done() {
+    }
+
+    machine wrong()
+        crashes Trap {
+        crash Trap;
+    }
+}
