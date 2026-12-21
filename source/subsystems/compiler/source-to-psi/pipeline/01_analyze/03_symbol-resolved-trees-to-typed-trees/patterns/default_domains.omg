@@ -1,0 +1,119 @@
+// ClauseNode kind codes: 0 = Bool, 1 = And, 2 = Or, 3 = EqType, 4 = NeqType, 5 = SelfInCase, 6 = Unknown
+// ClauseVal codes: 0 = Unknown, 1 = False, 2 = True
+public data ClauseNode [copy] {
+    kind: u8;
+    left: u64;
+    right: u64;
+    bool_val: bool8;
+    case_id: u32;
+    type_a: u32;
+    type_b: u32;
+}
+
+// 3-valued bottom-up default-domain clause evaluation over a topological node array.
+// Returns: 0 = Unknown, 1 = False, 2 = True
+public machine eval_clauses_for_case(
+    nodes: @[ClauseNode],
+    vals: @mutable [u8],
+    root: u64,
+    variant_case_id: u32
+) -> u8 {
+    match nodes.length > vals.length || root >= nodes.length {
+        true -> 0u8,
+        false -> walk(nodes, vals, root, variant_case_id, nodes.length)
+    }
+
+    machine walk(
+        nodes: @[ClauseNode],
+        vals: @mutable [u8],
+        root: u64,
+        variant_case_id: u32,
+        remaining: u64
+    ) -> u8
+        requires nodes.length <= vals.length
+        requires root < nodes.length
+        requires remaining <= nodes.length
+        terminates by remaining {
+        transition remaining > 0u64 {
+            false -> vals[root],
+            true -> {
+                let idx: u64 = nodes.length - remaining;
+                let n: ClauseNode = nodes[idx];
+                let v: u8 = match n.kind == 0u8 {
+                    true ->
+                        match n.bool_val {
+                            true -> 2u8,
+                            false -> 1u8
+                        },
+                    false ->
+                        match n.kind == 5u8 {
+                            true ->
+                                match n.case_id == variant_case_id {
+                                    true -> 2u8,
+                                    false -> 1u8
+                                },
+                            false ->
+                                match n.kind == 3u8 {
+                                    true ->
+                                        match n.type_a == n.type_b {
+                                            true -> 2u8,
+                                            false -> 1u8
+                                        },
+                                    false ->
+                                        match n.kind == 4u8 {
+                                            true ->
+                                                match n.type_a != n.type_b {
+                                                    true -> 2u8,
+                                                    false -> 1u8
+                                                },
+                                            false ->
+                                                match n.kind == 1u8 && n.left < idx && n.right < idx {
+                                                    true -> {
+                                                        let lv: u8 = vals[n.left];
+                                                        match lv == 1u8 {
+                                                            true -> 1u8,
+                                                            false -> {
+                                                                let rv: u8 = vals[n.right];
+                                                                match rv == 1u8 {
+                                                                    true -> 1u8,
+                                                                    false ->
+                                                                        match lv == 2u8 && rv == 2u8 {
+                                                                            true -> 2u8,
+                                                                            false -> 0u8
+                                                                        }
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    false ->
+                                                        match n.kind == 2u8 && n.left < idx && n.right < idx {
+                                                            true -> {
+                                                                let lv: u8 = vals[n.left];
+                                                                match lv == 2u8 {
+                                                                    true -> 2u8,
+                                                                    false -> {
+                                                                        let rv: u8 = vals[n.right];
+                                                                        match rv == 2u8 {
+                                                                            true -> 2u8,
+                                                                            false ->
+                                                                                match lv == 1u8 && rv == 1u8 {
+                                                                                    true -> 1u8,
+                                                                                    false -> 0u8
+                                                                                }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            },
+                                                            false -> 0u8
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                };
+                vals[idx] = v;
+                walk(nodes, vals, root, variant_case_id, remaining - 1u64)
+            }
+        }
+    }
+}

@@ -1,14 +1,17 @@
-// patterns/equality_and_exhaustiveness/exhaustiveness/matrix.rs.
 // A row is a conjunction of tests on captured subjects. Search only
 // undecided axes. A satisfied row covers every extension of the prefix.
 use read/coverage/coverage_subjects.omg as guards;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
-const MAX_MATRIX_WORK: u64 = 65536;
-const IMPOSSIBLE: u8 = 0;
-const PENDING: u8 = 1;
-const SATISFIED: u8 = 2;
+data Prefix [copy] {
+    case Impossible;
+    case Pending;
+    case Satisfied;
+    case Exhausted;
+    case Invalid;
+}
 
 public data Constraint [copy] {
     subject: u32;
@@ -36,14 +39,15 @@ public machine constrain(
     subject: u32,
     owner: u32,
     expected: u32
-) -> bool8 {
+) -> u8 {
     let at: u64 = subject as u64;
     let next: u64 = matrix.count;
     let axis: u64 = matrix.axes;
     transition {
-        at >= |exprs|::SUBJECT_CAPTURE_CAPACITY || next >= matrix.terms.length || expected == 0 -> false,
-        matrix.used[at] && matrix.owners[at] != owner -> false,
-        !matrix.used[at] && axis >= matrix.order.length -> false,
+        at >= |exprs|::SUBJECT_CAPTURE_CAPACITY || expected == 0 -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
+        next >= matrix.terms.length -> |ir|::LOWER_REFUSAL_CAPACITY,
+        matrix.used[at] && matrix.owners[at] != owner -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
+        !matrix.used[at] && axis >= matrix.order.length -> |ir|::LOWER_REFUSAL_CAPACITY,
         _ -> {
             match !matrix.used[at] && axis < matrix.order.length {
                 true -> {
@@ -56,7 +60,7 @@ public machine constrain(
             };
             matrix.terms[next] = Constraint { subject: subject, expected: expected, last: false };
             matrix.count = next + 1;
-            true
+            |ir|::LOWER_REFUSAL_NONE
         }
     }
 }
@@ -97,32 +101,35 @@ machine next_value(
 machine classify(
     matrix: @Matrix,
     index: u64,
-    state: u8,
+    state: Prefix,
     pending: bool8,
     work: @mutable u64
-) -> u8
+) -> Prefix
     requires index <= matrix.count
     terminates by matrix.count - index {
     transition {
         index >= matrix.count ->
             match pending {
-                true -> PENDING,
-                false -> IMPOSSIBLE
+                true -> Prefix::Pending,
+                false -> Prefix::Impossible
             },
-        $work == 0 || index >= matrix.terms.length -> IMPOSSIBLE,
+        $work == 0 -> Prefix::Exhausted,
+        index >= matrix.terms.length -> Prefix::Invalid,
         _ -> {
             $work = $work - 1;
             let term: Constraint = matrix.terms[index];
             let at: u64 = term.subject as u64;
-            let result: u8 = match {
-                state == IMPOSSIBLE || at >= matrix.assignment.length -> IMPOSSIBLE,
-                matrix.assignment[at] == 0 -> PENDING,
+            let result: Prefix = match {
+                at >= matrix.assignment.length -> Prefix::Invalid,
+                state in Prefix::Impossible -> Prefix::Impossible,
+                matrix.assignment[at] == 0 -> Prefix::Pending,
                 matrix.assignment[at] == term.expected -> state,
-                _ -> IMPOSSIBLE
+                _ -> Prefix::Impossible
             };
             transition {
-                term.last && result == SATISFIED -> SATISFIED,
-                term.last -> classify(matrix, index + 1, SATISFIED, pending || result == PENDING, work),
+                result in Prefix::Invalid -> result,
+                term.last && result in Prefix::Satisfied -> Prefix::Satisfied,
+                term.last -> classify(matrix, index + 1, Prefix::Satisfied, pending || result in Prefix::Pending, work),
                 _ -> classify(matrix, index + 1, result, pending, work)
             }
         }
@@ -132,12 +139,13 @@ machine classify(
 public machine complete(
     matrix: @mutable Matrix,
     typed: @|types|::TypedSyntaxSideTable,
-    symbols: u64
-) -> bool8 {
-    mutable work: u64 = MAX_MATRIX_WORK;
+    symbols: u64,
+    budget: u64
+) -> u8 {
+    mutable work: u64 = budget;
     transition symbols <= typed.variant_owner.length && matrix.count <= matrix.terms.length {
-        true -> search(matrix, @typed.variant_owner[..symbols], 0, false, @mutable work, MAX_MATRIX_WORK),
-        false -> false
+        true -> search(matrix, @typed.variant_owner[..symbols], 0, false, @mutable work, budget),
+        false -> |ir|::LOWER_REFUSAL_INVALID_HANDLE
     }
 }
 
@@ -150,37 +158,40 @@ machine search(
     advancing: bool8,
     work: @mutable u64,
     fuel: u64
-) -> bool8
+) -> u8
     terminates by fuel {
     let count: u64 = matrix.count;
     transition {
-        fuel == 0 || $work == 0 || count > matrix.terms.length -> false,
+        fuel == 0 || $work == 0 -> |ir|::LOWER_REFUSAL_CAPACITY,
+        count > matrix.terms.length -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
         _ -> {
             $work = $work - 1;
-            let result: u8 = match advancing {
-                true -> SATISFIED,
-                false -> classify(matrix, 0, SATISFIED, false, work)
+            let result: Prefix = match advancing {
+                true -> Prefix::Satisfied,
+                false -> classify(matrix, 0, Prefix::Satisfied, false, work)
             };
-            let back: bool8 = result == SATISFIED;
+            let back: bool8 = result in Prefix::Satisfied;
             let index: u64 = match back && depth > 0 {
                 true -> depth - 1,
                 false -> depth
             };
             transition {
-                result == IMPOSSIBLE -> false,
-                back && depth == 0 -> true,
-                index >= matrix.axes || index >= matrix.order.length -> false,
+                result in Prefix::Exhausted -> |ir|::LOWER_REFUSAL_CAPACITY,
+                result in Prefix::Invalid -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
+                result in Prefix::Impossible -> |ir|::LOWER_REFUSAL_INVALID_TRANSITION,
+                back && depth == 0 -> |ir|::LOWER_REFUSAL_NONE,
+                index >= matrix.axes || index >= matrix.order.length -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
                 _ -> {
                     let at: u64 = matrix.order[index] as u64;
                     transition at < |exprs|::SUBJECT_CAPTURE_CAPACITY {
-                        false -> false,
+                        false -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
                         true -> {
                             let owner: u32 = matrix.owners[at];
                             let previous: u64 = matrix.assignment[at] as u64;
                             let value: u32 = next_value(owners, owner, previous);
                             matrix.assignment[at] = value;
                             transition {
-                                value == 0 && !back -> false,
+                                value == 0 && !back -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
                                 value == 0 -> search(matrix, owners, index, true, work, fuel - 1),
                                 _ -> search(matrix, owners, index + 1, false, work, fuel - 1)
                             }

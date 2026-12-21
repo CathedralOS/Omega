@@ -1,14 +1,5 @@
-// Stage 03 canonical domain constraints/aliases, domain casts/queries,
-// exhaustiveness, and data/equality/proposition pattern checks.
-//
-// Wires four canonical Stage 03 subpackages directly into live Stage 03 checking:
-// - `domain_constraints_and_aliases` (`domain_aliases`, `carrier_qualifications`,
-//   `domain_constraints_and_qualifications`)
-// - `domain_casts_and_queries` (`cast_operand_and_view_accounting`,
-//   `domain_cast_accounting`, `owner_and_step_accounting`, `typing_queries`)
-// - `exhaustiveness` (`arm_dispatch`, `matrix_search`, `subjects_and_stability`)
-// - `patterns` (`data_patterns`, `equality_and_propositions`)
-
+// Domain checks, casts and pattern typing. Dispatch coverage is checked
+// against resolved selectors in Stage 05.
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {domain_constraints_and_aliases}/carrier_qualifications.omg as dom_qual;
 use {domain_constraints_and_aliases}/domain_aliases.omg as dom_alias;
@@ -18,17 +9,12 @@ use {domain_casts_and_queries}/domain_cast_accounting.omg as cast_acct;
 use {domain_casts_and_queries}/owner_and_step_accounting.omg as cast_step;
 use {domain_casts_and_queries}/typing_queries.omg as dom_queries;
 use {stage03_typing_queries}/call_and_field_queries.omg as call_queries;
-use {exhaustiveness}/arm_dispatch.omg as exh_arm;
-use {exhaustiveness}/matrix_search.omg as exh_mat;
-use {exhaustiveness}/subjects_and_stability.omg as exh_subj;
 use {stage03_patterns}/data_patterns.omg as pat_data;
 use {stage03_patterns}/equality_and_propositions.omg as pat_eq;
 
 const DOMAIN_ALIAS_FRAME_CAPACITY: u64 = 64u64;
 const DOMAIN_ALIAS_OUTPUT_CAPACITY: u64 = 64u64;
 const CAST_ATOM_CAPACITY: u64 = 64u64;
-const COMPARE_SCRATCH_CAPACITY: u64 = 64u64;
-const MATRIX_AXIS_CAPACITY: u64 = 16u64;
 const PATTERN_FIELD_OUTPUT_CAPACITY: u64 = 32u64;
 
 machine bump_metric_u32(
@@ -278,123 +264,6 @@ public machine resolve_arithmetic_binary_canonical(
     right_info: |dom_queries|::BinaryOperandInfo
 ) -> |dom_queries|::TypeJoinResult {
     |dom_queries|::resolve_arithmetic_binary_type(is_shift, is_bitwise_or_non_exact, left_info, right_info)
-}
-
-// Checks single-subject match/dispatch exhaustiveness via `exhaustiveness/arm_dispatch`.
-// Fails closed with `TYPE_REFUSAL_NON_EXHAUSTIVE` on uncovered cases or fallthrough.
-public machine check_single_subject_exhaustiveness(
-    guard_arms: @[|exh_arm|::GuardArm],
-    possible_variant_mask: u64,
-    span_start: u64,
-    span_end: u64,
-    typed: @mutable |tside|::TypedSyntaxSideTable
-) -> bool8 {
-    typed.metrics.exhaustiveness_checks = bump_metric_u32(typed.metrics.exhaustiveness_checks);
-    mutable compare_scratch: [|exh_arm|::CompareRecord; COMPARE_SCRATCH_CAPACITY];
-    let verdict: |exh_arm|::DispatchVerdict = |exh_arm|::check_single_subject_dispatch(guard_arms, possible_variant_mask, @mutable compare_scratch[..]);
-    transition verdict.status == 0u8 {
-        true -> true,
-        false -> {
-            |tside|::record_refusal(
-                typed,
-                |tside|::TYPE_REFUSAL_NON_EXHAUSTIVE,
-                span_start,
-                span_end,
-                verdict.status as u32,
-                clamp_u64_to_u32(verdict.missing_mask)
-            );
-            false
-        }
-    }
-}
-
-// Checks multi-axis finite pattern-matrix exhaustiveness and guard mutation stability
-// via `exhaustiveness/matrix_search` and `exhaustiveness/subjects_and_stability` using
-// legacy 64-entry guard worklist / 64-step / 16-axis stack buffers.
-public machine check_matrix_exhaustiveness(
-    axes: @[|exh_mat|::FiniteAxis],
-    arm_ranges: @[|exh_mat|::ArmRange],
-    constraints: @[|exh_mat|::ArmConstraint],
-    guard_expr_nodes: @[|exh_subj|::GuardExprNode],
-    guard_root_index: u32,
-    work_budget: u64,
-    span_start: u64,
-    span_end: u64,
-    typed: @mutable |tside|::TypedSyntaxSideTable
-) -> bool8 {
-    mutable mutation_worklist: [u32; 64];
-    mutable assignment: [u64; MATRIX_AXIS_CAPACITY];
-    check_matrix_exhaustiveness_with_scratch(
-        axes,
-        arm_ranges,
-        constraints,
-        guard_expr_nodes,
-        guard_root_index,
-        @mutable mutation_worklist[..],
-        64u64,
-        @mutable assignment[..],
-        work_budget,
-        span_start,
-        span_end,
-        typed
-    )
-}
-
-// Checks multi-axis finite pattern-matrix exhaustiveness and guard mutation stability
-// with caller-supplied guard worklist, guard step budget, and axis assignment scratch,
-// lifting the legacy 64-node guard and 16-axis caps while failing closed on undersized
-// or out-of-range guard inputs.
-public machine check_matrix_exhaustiveness_with_scratch(
-    axes: @[|exh_mat|::FiniteAxis],
-    arm_ranges: @[|exh_mat|::ArmRange],
-    constraints: @[|exh_mat|::ArmConstraint],
-    guard_expr_nodes: @[|exh_subj|::GuardExprNode],
-    guard_root_index: u32,
-    mutation_worklist: @mutable [u32],
-    guard_step_budget: u64,
-    assignment: @mutable [u64],
-    work_budget: u64,
-    span_start: u64,
-    span_end: u64,
-    typed: @mutable |tside|::TypedSyntaxSideTable
-) -> bool8 {
-    typed.metrics.exhaustiveness_checks = bump_metric_u32(typed.metrics.exhaustiveness_checks);
-    let pass_plan: |exh_subj|::CoveragePassPlan = |exh_subj|::plan_coverage_binding_passes(axes.length);
-    match pass_plan.needs_extra_passes {
-        true -> {},
-        false -> {}
-    };
-    let guard_mutates: bool8 = match guard_expr_nodes.length > 0u64 {
-        true ->
-            match guard_expr_nodes.length <= 1048576u64 && mutation_worklist.length >= 1u64 && mutation_worklist.length <= 1048576u64 && guard_step_budget <= 1048576u64 {
-                true -> |exh_subj|::check_guard_storage_mutation_risk(guard_expr_nodes, guard_root_index, mutation_worklist, guard_step_budget),
-                false -> true
-            },
-        false -> false
-    };
-    transition guard_mutates {
-        true -> {
-            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_NON_EXHAUSTIVE, span_start, span_end, 1u32, 0u32);
-            false
-        },
-        false -> {
-            let matrix_result: |exh_mat|::MatrixResult = |exh_mat|::first_uncovered_assignment(axes, arm_ranges, constraints, assignment, work_budget);
-            transition matrix_result.status == 0u8 {
-                true -> true,
-                false -> {
-                    |tside|::record_refusal(
-                        typed,
-                        |tside|::TYPE_REFUSAL_NON_EXHAUSTIVE,
-                        span_start,
-                        span_end,
-                        matrix_result.status as u32,
-                        clamp_u64_to_u32(matrix_result.work_used)
-                    );
-                    false
-                }
-            }
-        }
-    }
 }
 
 // Validates data pattern heads, record/case field rows, value match arms, and

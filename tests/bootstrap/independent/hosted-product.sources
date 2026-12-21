@@ -1438,7 +1438,6 @@ edge	stage02_selections	stage02_service_reaches_and_requirements	stage02_service
 edge	stage02_type_reference_resolution	symbol_table	symbol_table
 edge	stage03_declarations_and_progress	compiler_foundation	compiler_foundation
 edge	stage03_local_types	wire	wire
-edge	stage03_patterns	exhaustiveness	exhaustiveness
 edge	stage03_selections	compiler_foundation	compiler_foundation
 edge	stage04_applied_conformances	compiler_checked_output	compiler_checked_output
 edge	stage04_applied_implementation_args	compiler_checked_output	compiler_checked_output
@@ -1487,7 +1486,6 @@ edge	symbol_resolved_trees_source_inputs	source_admission	source_admission
 edge	symbol_resolved_trees_to_typed_trees	compiler_foundation	compiler_foundation
 edge	symbol_resolved_trees_to_typed_trees	domain_casts_and_queries	domain_casts_and_queries
 edge	symbol_resolved_trees_to_typed_trees	domain_constraints_and_aliases	domain_constraints_and_aliases
-edge	symbol_resolved_trees_to_typed_trees	exhaustiveness	exhaustiveness
 edge	symbol_resolved_trees_to_typed_trees	source_declarations	source_declarations
 edge	symbol_resolved_trees_to_typed_trees	stage03_access_borrow_factory	stage03_access_borrow_factory
 edge	symbol_resolved_trees_to_typed_trees	stage03_applied_callable_signatures	stage03_applied_callable_signatures
@@ -1747,7 +1745,6 @@ package	encoding_and_layout_fixed_activations	source/subsystems/compiler/psi-to-
 package	encoding_and_layout_import_and_internet_entries	source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/encoding/import_and_internet_entries
 package	encoding_and_layout_text_section_and_imports	source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/layout/text_section_and_imports
 package	encoding_and_layout_x86_peephole	source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/post_alloc_opt/x86_peephole
-package	exhaustiveness	source/subsystems/compiler/source-to-psi/pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees/patterns/exhaustiveness
 package	exit_contract	source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/functions/exit-contract
 package	fixed_activation_entries	source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/encoding/fixed_activation_entries
 package	fragment_emission	source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/objects/fragment-emission

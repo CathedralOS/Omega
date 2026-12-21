@@ -1,9 +1,4 @@
-// Stage 03 exhaustiveness subject typing and storage-stability classification:
-// shared-read path safety, scalar snapshot type peeling, builtin index element
-// resolution, in-place unique coverage-binding compaction, and guard storage
-// mutation checking.
-// Mirrors `patterns/equality_and_exhaustiveness/exhaustiveness/{subjects.rs, storage_stability.rs}`.
-
+// Shared reads, scalar and index types, and coverage binding identities.
 public const SUBJ_ABSENT: u32 = 4294967295u32;
 
 public const TYPE_KIND_OTHER: u32 = 0u32;
@@ -17,14 +12,6 @@ public const TYPE_KIND_GENERIC_ORDINARY_DATA: u32 = 7u32;
 public const TYPE_KIND_FIXED_ARRAY: u32 = 8u32;
 public const TYPE_KIND_SLICE: u32 = 9u32;
 
-public const GUARD_EXPR_PURE_LEAF: u32 = 0u32;
-public const GUARD_EXPR_MAY_MUTATE: u32 = 1u32;
-public const GUARD_EXPR_UNARY: u32 = 2u32;
-public const GUARD_EXPR_BINARY_BUILTIN: u32 = 3u32;
-public const GUARD_EXPR_CAST_BUILTIN: u32 = 4u32;
-public const GUARD_EXPR_MEMBER_LIVE: u32 = 5u32;
-public const GUARD_EXPR_INDEXED_BUILTIN: u32 = 6u32;
-
 public data SubjectTypeNode [copy] {
     node_kind: u32;
     inner_type_index: u32;
@@ -37,13 +24,7 @@ public data CoverageBindingRow [copy] {
     is_shared: bool8;
 }
 
-public data GuardExprNode [copy] {
-    node_kind: u32;
-    first_child: u32;
-    second_child: u32;
-}
-
-// Mirrors `shared_read_type`: preserves a shared path through ordinary inline
+// Preserve a shared path through ordinary inline
 // storage and shared references, rejecting exclusive references and opaque or
 // non-ordinary data carriers.
 public machine classify_shared_read_type(
@@ -89,7 +70,7 @@ public machine classify_shared_read_type(
     }
 }
 
-// Mirrors `scalar_value_type`: peels `Constrained` and `AliasUse` (never
+// Peel `Constrained` and `AliasUse` (never
 // `Reference`) to determine whether a value is a primitive scalar snapshot.
 public machine classify_scalar_value_type(
     types: @[SubjectTypeNode],
@@ -119,7 +100,7 @@ public machine classify_scalar_value_type(
     }
 }
 
-// Mirrors `builtin_index_element_type`: peels `Reference` and `AliasUse` around
+// Peel `Reference` and `AliasUse` around
 // a collection type to locate a `FixedArray` or `Slice` with a primitive element.
 public machine resolve_builtin_index_element_type(
     types: @[SubjectTypeNode],
@@ -168,8 +149,8 @@ public machine resolve_builtin_index_element_type(
     }
 }
 
-// Mirrors in-place unique compaction in `coverage_bindings`: given bindings
-// sorted by `symbol_key`, retains only entries whose `symbol_key` appears
+// Given bindings
+// sorted by `symbol_key`, retain only entries whose `symbol_key` appears
 // exactly once (dropping every duplicated symbol group) without allocating.
 public machine compact_unique_coverage_bindings_in_place(
     bindings: @mutable [CoverageBindingRow]
@@ -228,96 +209,9 @@ public machine compact_unique_coverage_bindings_in_place(
     }
 }
 
-// Mirrors `guard_may_change_storage`: iteratively walks a guard expression
-// using caller-supplied worklist storage, returning true if any reachable
-// node may mutate storage or fails builtin/live-member purity checks.
-public machine check_guard_storage_mutation_risk(
-    exprs: @[GuardExprNode],
-    root_index: u32,
-    worklist: @mutable [u32],
-    step_budget: u64
-) -> bool8
-    requires exprs.length <= 1048576u64
-    requires worklist.length >= 1u64 && worklist.length <= 1048576u64
-    requires step_budget <= 1048576u64 {
-    worklist[0u64] = root_index;
-    walk(exprs, worklist, 1u64, step_budget)
-
-    machine walk(
-        exprs: @[GuardExprNode],
-        worklist: @mutable [u32],
-        top: u64,
-        remaining: u64
-    ) -> bool8
-        requires exprs.length <= 1048576u64
-        requires worklist.length >= 1u64 && worklist.length <= 1048576u64
-        requires top <= worklist.length
-        requires remaining <= 1048576u64
-        terminates by remaining {
-        transition top == 0u64 {
-            true -> false,
-            false -> {
-                transition remaining == 0u64 {
-                    true -> true,
-                    false -> {
-                        let next_top: u64 = top - 1u64;
-                        let current: u32 = worklist[next_top];
-                        transition (current as u64) >= exprs.length {
-                            true -> true,
-                            false -> {
-                                let node: GuardExprNode = exprs[current as u64];
-                                match node.node_kind == GUARD_EXPR_PURE_LEAF {
-                                    true -> walk(exprs, worklist, next_top, remaining - 1u64),
-                                    false ->
-                                        match node.node_kind == GUARD_EXPR_MAY_MUTATE {
-                                            true -> true,
-                                            false -> {
-                                                let single_child: bool8 = node.node_kind == GUARD_EXPR_UNARY || node.node_kind == GUARD_EXPR_CAST_BUILTIN
-                                                    || node.node_kind == GUARD_EXPR_MEMBER_LIVE;
-                                                match single_child {
-                                                    true -> {
-                                                        worklist[next_top] = node.first_child;
-                                                        walk(exprs, worklist, next_top + 1u64, remaining - 1u64)
-                                                    },
-                                                    false ->
-                                                        match node.node_kind == GUARD_EXPR_BINARY_BUILTIN || node.node_kind == GUARD_EXPR_INDEXED_BUILTIN {
-                                                            false -> true,
-                                                            true -> {
-                                                                transition next_top + 2u64 > worklist.length {
-                                                                    true -> true,
-                                                                    false -> {
-                                                                        worklist[next_top] = node.first_child;
-                                                                        worklist[next_top + 1u64] = node.second_child;
-                                                                        walk(exprs, worklist, next_top + 2u64, remaining - 1u64)
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                }
-                                            }
-                                        }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// --- O(1) data-definition position lookup & binding-pass convergence ---
-// Mirrors `exhaustiveness/arms.rs` (`position_by_symbol`) and
-// `exhaustiveness/exhaustiveness.rs` (`ensure_coverage_bindings`).
-
 public data DataPositionSlot [copy] {
     present: bool8;
     data_index: u32;
-}
-
-public data CoveragePassPlan [copy] {
-    needs_extra_passes: bool8;
-    max_extra_passes: u64;
 }
 
 // O(1) dense symbol-position lookup replacing linear `data_definitions.iter().position(...)`.
@@ -336,20 +230,5 @@ public machine lookup_data_definition_position(
                 false -> SUBJ_ABSENT
             }
         }
-    }
-}
-
-// Mirrors `ensure_coverage_bindings`: stops after the initial pass when every
-// inferred or captured local already resolved its type, capping extra passes
-// to the count of unresolved inferred locals rather than all state locals.
-public machine plan_coverage_binding_passes(
-    unresolved_inferred_locals: u64
-) -> CoveragePassPlan {
-    match unresolved_inferred_locals == 0u64 {
-        true -> CoveragePassPlan { needs_extra_passes: false, max_extra_passes: 0u64 },
-        false -> CoveragePassPlan {
-                needs_extra_passes: true,
-                max_extra_passes: unresolved_inferred_locals
-            }
     }
 }

@@ -33,7 +33,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lowerer" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "types/domain_casts_and_queries" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "types/domain_constraints_and_aliases" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "patterns/exhaustiveness" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "declarations/items_and_atomics" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "statements" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "expressions/package_escapes" }));

@@ -1,4 +1,4 @@
-// read/bodies/dispatch.rs::read_match_rows. Keep the value comparison
+// Keep the value comparison
 // separate from the guard so a failed comparison skips the guard entirely.
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
@@ -384,7 +384,7 @@ machine arm_at(
     }
 }
 
-// exhaustiveness/arms.rs::classify_arm ignores literal true
+// Ignore literal true
 // conjuncts. Keep the pattern test and all other guards.
 machine true_guard(
     tables: @|trees|::SyntaxTreeTables,
@@ -496,15 +496,18 @@ public machine negative_first(
     first_boolean(row) == 1
 }
 
-public machine covered(
+public const MAX_MATRIX_WORK: u64 = 65536;
+
+public machine check_coverage(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    dispatch: Dispatch
-) -> bool8 {
+    dispatch: Dispatch,
+    budget: u64
+) -> u8 {
     mutable matrix: |coverage|::Matrix = zero_value::<|coverage|::Matrix>();
     mutable row: Row;
-    collect(tables, resolved, typed, dispatch, dispatch.arms.count, @mutable row, @mutable matrix)
+    collect(tables, resolved, typed, dispatch, dispatch.arms.count, @mutable row, @mutable matrix, budget)
 }
 
 // classify_single_conjunct counts a closed Boolean equality as
@@ -535,11 +538,12 @@ machine collect(
     dispatch: Dispatch,
     remaining: u32,
     row: @mutable Row,
-    matrix: @mutable |coverage|::Matrix
-) -> bool8
+    matrix: @mutable |coverage|::Matrix,
+    budget: u64
+) -> u8
     terminates by remaining {
     transition remaining == 0 {
-        true -> |coverage|::complete(matrix, typed, resolved.symbol_count as u64),
+        true -> |coverage|::complete(matrix, typed, resolved.symbol_count as u64, budget),
         false -> {
             read(tables, resolved, typed, dispatch, remaining - 1, row);
             // A guard outside the stable subset may change storage. Keep
@@ -552,12 +556,19 @@ machine collect(
             };
             let literal: u8 = closed_subject(tables, dispatch, remaining - 1, row);
             let first_stable: u64 = matrix.first_stable;
+            let refusal: u8 = match {
+                row.refusal != 0 -> row.refusal,
+                first_stable > |exprs|::SUBJECT_CAPTURE_CAPACITY -> |ir|::LOWER_REFUSAL_CAPACITY,
+                literal != 0 -> |ir|::LOWER_REFUSAL_NONE,
+                row.guard.expected != 0 -> bind_guard(@tables.expressions, resolved, typed, row.guard, matrix, first_stable),
+                row.finite && row.count > 0 -> bind(typed, row, row.count, matrix),
+                _ -> |ir|::LOWER_REFUSAL_NONE
+            };
             transition {
-                row.refusal != 0 || first_stable > |exprs|::SUBJECT_CAPTURE_CAPACITY -> false,
-                literal != 0 && literal == first_boolean(row) -> true,
-                row.guard.expected != 0 && !bind_guard(@tables.expressions, resolved, typed, row.guard, matrix, first_stable) -> false,
-                row.guard.expected == 0 && literal == 0 && row.finite && !bind(typed, row, row.count, matrix) -> false,
-                _ -> collect(tables, resolved, typed, dispatch, remaining - 1, row, matrix)
+                refusal != 0 -> refusal,
+                literal != 0 && literal == first_boolean(row) -> |ir|::LOWER_REFUSAL_NONE,
+                literal == 0 && row.count == 0 -> |ir|::LOWER_REFUSAL_NONE,
+                _ -> collect(tables, resolved, typed, dispatch, remaining - 1, row, matrix, budget)
             }
         }
     }
@@ -572,21 +583,20 @@ machine bind_guard(
     test: |guards|::Test,
     matrix: @mutable |coverage|::Matrix,
     axis: u64
-) -> bool8
+) -> u8
     requires axis <= |exprs|::SUBJECT_CAPTURE_CAPACITY
     terminates by |exprs|::SUBJECT_CAPTURE_CAPACITY - axis {
     transition {
-        axis >= |exprs|::SUBJECT_CAPTURE_CAPACITY -> false,
+        axis >= |exprs|::SUBJECT_CAPTURE_CAPACITY -> |ir|::LOWER_REFUSAL_CAPACITY,
         axis < matrix.axes && !|guards|::same(table, resolved, typed, test, matrix.guards[axis]) -> bind_guard(table, resolved, typed, test, matrix, axis + 1),
         _ -> {
             matrix.guards[axis] = test;
-            transition |coverage|::constrain(matrix, axis as u32, 0, test.expected) {
-                true -> {
-                    |coverage|::end_row(matrix);
-                    true
-                },
-                false -> false
-            }
+            let refusal: u8 = |coverage|::constrain(matrix, axis as u32, 0, test.expected);
+            match refusal == 0 {
+                true -> |coverage|::end_row(matrix),
+                false -> {}
+            };
+            refusal
         }
     }
 }
@@ -596,27 +606,30 @@ machine bind(
     row: @Row,
     remaining: u64,
     matrix: @mutable |coverage|::Matrix
-) -> bool8
+) -> u8
     terminates by remaining {
     transition {
         remaining == 0 -> {
             |coverage|::end_row(matrix);
-            true
+            |ir|::LOWER_REFUSAL_NONE
         },
-        remaining > row.selectors.length -> false,
+        remaining > row.selectors.length -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
         _ -> {
             let selector: Selector = row.selectors[remaining - 1];
-            let ok: bool8 = match selector {
+            let refusal: u8 = match selector {
                 Selector::Boolean { axis, tag,.. } -> |coverage|::constrain(matrix, axis, 0, tag as u32),
                 Selector::Variant { axis, symbol,.. } -> {
                     let id: u64 = symbol as u64;
-                    id > 0 && id <= typed.variant_owner.length && |coverage|::constrain(matrix, axis, typed.variant_owner[id - 1], symbol)
+                    match id > 0 && id <= typed.variant_owner.length {
+                        true -> |coverage|::constrain(matrix, axis, typed.variant_owner[id - 1], symbol),
+                        false -> |ir|::LOWER_REFUSAL_INVALID_HANDLE
+                    }
                 },
-                _ -> false
+                _ -> |ir|::LOWER_REFUSAL_INVALID_TRANSITION
             };
-            transition ok {
+            transition refusal == 0 {
                 true -> bind(typed, row, remaining - 1, matrix),
-                false -> false
+                false -> refusal
             }
         }
     }
