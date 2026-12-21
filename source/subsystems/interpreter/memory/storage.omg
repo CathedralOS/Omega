@@ -34,8 +34,8 @@ public const MAX_BYTE_ARENA: u64 = 524288u64;
 public const MAX_OUT_BUF: u64 = 16384u64;
 public const MAX_PATH_DEPTH: u64 = 8u64;
 public const MAX_TMP_ARGS: u64 = 64u64;
-public const MAX_FIELD_MAP: u64 = 2048u64;
-public const MAX_ARRAY_MAP: u64 = 512u64;
+public const MAX_FIELD_MAP: u64 = 3072u64;
+public const MAX_ARRAY_MAP: u64 = 768u64;
 
 public const PLACE_EMPTY: u8 = 0u8;
 public const PLACE_HOME: u8 = 1u8;
@@ -214,20 +214,20 @@ public data InterpreterState {
     block_total: u64;
 
     zero_shapes: [ZeroShape; |catalog|::MAX_STRUCTURAL_TYPES];
-    field_owner_types: [u64; 2048];
-    field_case_ids: [u64; 2048];
-    field_zeros: [|vals|::ScalarVal; 2048];
-    field_shared_byte_types: [u64; 2048];
-    field_ids: [u64; 2048];
-    field_identities: [u32; 2048];
-    field_target_types: [u64; 2048];
-    field_widths: [u64; 2048];
-    field_layouts: [ScalarViewLayout; 2048];
+    field_owner_types: [u64; MAX_FIELD_MAP];
+    field_case_ids: [u64; MAX_FIELD_MAP];
+    field_zeros: [|vals|::ScalarVal; MAX_FIELD_MAP];
+    field_shared_byte_types: [u64; MAX_FIELD_MAP];
+    field_ids: [u64; MAX_FIELD_MAP];
+    field_identities: [u32; MAX_FIELD_MAP];
+    field_target_types: [u64; MAX_FIELD_MAP];
+    field_widths: [u64; MAX_FIELD_MAP];
+    field_layouts: [ScalarViewLayout; MAX_FIELD_MAP];
     fields_resolved: bool;
     field_map_count: u64;
 
-    array_type_ids: [u64; 512];
-    array_shapes: [ArrayShape; 512];
+    array_type_ids: [u64; MAX_ARRAY_MAP];
+    array_shapes: [ArrayShape; MAX_ARRAY_MAP];
     array_map_count: u64;
 
     frames: [CallFrame; 128];
