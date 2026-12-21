@@ -12,6 +12,12 @@ use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 
+machine clock_build(
+) -> @[u8]
+    ensures result.length >= 2 {
+    "/puse {omega}/language/core/process/external_binding.omg as native;\nuse time/platforms/linux/x86_64/clock_native.omg as linux_x86_64_wait;\nmachine configure_time_host(builder: @mutable BuildPlan) {}\nmachine configure_clock(\n    builder: @mutable BuildPlan\n) {\n    Build::bind_native::<|linux_x86_64_wait|::LinuxClockWait::poll>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 7 });\n}"
+}
+
 machine select(
     session: @|installed|::Session,
     build: @|custody|::SourceFile,
@@ -21,7 +27,7 @@ machine select(
     page: @|fixtures|::Page,
     definition: |machines|::TraitDefinition
 ) -> |declarations|::Selection {
-    let build_pool: @[u8] = "/puse {omega}/language/core/process/external_binding.omg as native;\nuse time/platforms/linux/x86_64/clock_native.omg as linux_x86_64_wait;\nmachine configure_time_host(builder: @mutable BuildPlan) {}\nmachine configure_clock(\n    builder: @mutable BuildPlan\n) {\n    Build::bind_native::<|linux_x86_64_wait|::LinuxClockWait::poll>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 7 });\n}";
+    let build_pool: @[u8] = clock_build();
     let product_pool: @[u8] = "/p/time/platforms/linux/x86_64/clock_native.omguse calling.omg as abi;\nuse clock.omg as clock;\nuse calling/platforms/posix/byte_view_calling.omg as byte_views;\n\n// Linux x86-64 timed waiting uses `poll(NULL, 0, timeout_ms)`.\n// Unlike libc's `nfds_t`, the raw kernel syscall (`fs/select.c`) takes an\n// `unsigned int` descriptor count and a signed `int` timeout in milliseconds.\n// https://man7.org/linux/man-pages/man2/poll.2.html\n\n// Raw `poll` syscall trait bound in `system/build.omg`.\nboundary trait LinuxClockWait: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {\n    machine poll(descriptors: u64, descriptor_count: u32, timeout_milliseconds: i32)\n    reaches\n        |clock|::Clock\n    blocks?\n;\n}\n";
     |declarations|::select(
         session,
@@ -60,8 +66,9 @@ machine verify(
     build.has_package_identity = true;
     build.package_identity.digest[0] = 1;
     mutable page: |fixtures|::Page;
-    |fixtures|::setup(@mutable page, 7, 666, "time/platforms/linux/x86_64/clock_native.omg");
     page.file = build;
+    |fixtures|::setup(@mutable page, 7, 666, "time/platforms/linux/x86_64/clock_native.omg");
+    |fixtures|::check(|provenance|::package_key_eq(page.product.product_package, build.package_identity));
     page.file.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
     page.file.source_id.index = 4;
     page.file.path = |custody|::TextSpan { start: 0, len: 47 };
