@@ -61,6 +61,17 @@ pub mod test_support {
         NativePipelineInvocation, NativePipelineUnit, native_pipeline_invocations,
     };
     pub use crate::driver::runtime::foreign_adapters::compile_runtime_foreign_adapter;
+
+    /// Inspect the same stage inputs retained for validators during native emission.
+    pub fn emit_retaining_stages(
+        program: super::NativeProgram,
+    ) -> Result<published_object_verification::RetainedStageInputs, Vec<diagnostics::Diagnostic>>
+    {
+        program.finish(&[], &mut Vec::new(), true, |terminal, request| {
+            super::driver::compile(&terminal, request, &Default::default())
+                .map(|(_, originals)| originals)
+        })
+    }
 }
 
 /// The emitted image and the checks requested against its stage inputs.
