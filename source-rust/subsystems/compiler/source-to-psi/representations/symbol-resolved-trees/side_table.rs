@@ -650,6 +650,17 @@ pub enum SealedBoundaryIntrinsic {
     NativeBorrowSharedSliceAt,
     NativeBorrowMutableSliceAt,
     NativeBorrowUpgrade,
+    CoreResidentInitialize,
+    CoreResidentInitializePinned,
+    CoreResidentMoveOut,
+    CoreResidentDestroyTake,
+    CoreResidentBorrowShared,
+    CoreResidentBorrowMut,
+    CoreResidentBorrowPinnedMut,
+    CoreResidentPinnedAsRef,
+    CoreResidentPinnedFieldMut,
+    CoreResidentStackBackingOpen,
+    CoreResidentStackBackingClose,
 }
 
 /// Natural-order proof-law machine role resolved by Stage 02 so Stage 05 never

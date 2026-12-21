@@ -812,6 +812,9 @@ mod incoming_calls {
                         | TargetUnitOperation::MergeRun { .. }
                         | TargetUnitOperation::InitializeByteRun { .. }
                         | TargetUnitOperation::EstablishRunSlice { .. }
+                        | TargetUnitOperation::CoreResidentStore { .. }
+                        | TargetUnitOperation::CoreResidentLoad { .. }
+                        | TargetUnitOperation::CoreResidentProject { .. }
                         | TargetUnitOperation::EstablishNativeCodeLayout { .. }
                         | TargetUnitOperation::AccessorScalarAccess { .. }
                         | TargetUnitOperation::AtomicFence { .. }

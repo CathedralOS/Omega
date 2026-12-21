@@ -60,6 +60,7 @@ macro_rules! bundled_library_files {
             CoreRelation => "core/proof/relation.omg",
             CoreReply => "core/concurrency/reply.omg",
             CoreRepresentation => "core/memory/representation.omg",
+            CoreResident => "core/memory/resident.omg",
             CoreRun => "core/memory/run.omg",
             CoreStaticInterrupt => "core/hardware/static_interrupt.omg",
             CoreSynchronization => "core/concurrency/synchronization.omg",
@@ -149,7 +150,7 @@ macro_rules! define_files {
             }
 
             // @Volatile: keep the `Some(...)` arms in sync with the file table
-            // in `build.rs`, which generates `core_revision::*`.
+            // in `build.rs`, which generates `core_revisions.rs`.
             /// Exact toolchain-source identity digest for files pinned by `build.rs`.
             pub const fn core_revision_digest(self) -> Option<&'static [u8; 32]> {
                 match self {
@@ -169,6 +170,7 @@ macro_rules! define_files {
                     Self::CoreProgramLaunch => Some(&core_revision::PROGRAM_LAUNCH),
                     Self::CoreRegion => Some(&core_revision::REGION),
                     Self::CoreReply => Some(&core_revision::REPLY),
+                    Self::CoreResident => Some(&core_revision::RESIDENT),
                     Self::CoreSynchronization => Some(&core_revision::SYNCHRONIZATION),
                     Self::CoreUefiHandoffTermination => Some(&core_revision::UEFI_HANDOFF_TERMINATION),
                     Self::CoreUnsafe => Some(&core_revision::UNSAFE),

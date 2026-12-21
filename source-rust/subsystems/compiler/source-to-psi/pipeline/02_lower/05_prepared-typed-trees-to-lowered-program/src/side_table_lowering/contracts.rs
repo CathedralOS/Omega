@@ -627,6 +627,33 @@ fn bind_signature_indices(
             && let Some(place) = requires_scope.formal_places.get(slot).copied().flatten()
         {
             bind_value_indices(context, requires_scope, place, *record, reference, requires)?;
+            let mut cursor = reference;
+            let mut is_mutable_ref = false;
+            while cursor.is_valid() {
+                match context.syntax.type_references.type_reference(cursor) {
+                    syntax_trees::types::TypeReferenceNode::Constrained { base_type, .. } => {
+                        cursor = *base_type;
+                    }
+                    syntax_trees::types::TypeReferenceNode::Reference { access, .. } => {
+                        is_mutable_ref = !matches!(access, language_core::ReferenceAccess::Shared);
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+            if is_mutable_ref
+                && let Some(ensures_place) =
+                    ensures_scope.formal_places.get(slot).copied().flatten()
+            {
+                bind_value_indices(
+                    context,
+                    ensures_scope,
+                    ensures_place,
+                    *record,
+                    reference,
+                    ensures,
+                )?;
+            }
         }
     }
     if let Some((place, record)) = ensures_scope.result_place {
@@ -654,12 +681,11 @@ fn bind_value_indices(
     let syntax = context.syntax;
     let mut reference = reference;
     while reference.is_valid() {
-        let TypeReferenceNode::Constrained { base_type, .. } =
-            syntax.type_references.type_reference(reference)
-        else {
-            break;
-        };
-        reference = *base_type;
+        match syntax.type_references.type_reference(reference) {
+            TypeReferenceNode::Constrained { base_type, .. } => reference = *base_type,
+            TypeReferenceNode::Reference { referee, .. } => reference = *referee,
+            _ => break,
+        }
     }
     let definition = context.records.get(record).ok_or_else(invalid)?;
     for field in definition
@@ -690,6 +716,35 @@ fn bind_value_indices(
         let ValueType::Scalar(scalar, ..) = field.value_type else {
             return Err(invalid());
         };
+        let resolve_named = |spelling: &str| -> Checked<ScalarTerm> {
+            if let Some(slot) = scope
+                .formal_names
+                .iter()
+                .position(|formal| formal == spelling)
+            {
+                if scope.formal_types.get(slot) != Some(&field.value_type) {
+                    return Err(invalid());
+                }
+                return Ok(ScalarTerm::value(
+                    scope
+                        .formal_values
+                        .get(slot)
+                        .copied()
+                        .flatten()
+                        .ok_or_else(invalid)?,
+                    scalar,
+                ));
+            }
+            if let Some((_, bound_term, bound_scalar)) = scope
+                .const_bindings
+                .iter()
+                .find(|(bound, _, _)| bound == spelling)
+                && *bound_scalar == scalar
+            {
+                return Ok(bound_term.clone());
+            }
+            Err(invalid())
+        };
         let expected = match syntax.type_references.type_reference(reference) {
             TypeReferenceNode::Generic { arguments, .. } => {
                 let argument = *syntax
@@ -698,25 +753,7 @@ fn bind_value_indices(
                     .get(position)
                     .ok_or_else(invalid)?;
                 match syntax.type_references.type_reference(argument) {
-                    TypeReferenceNode::Named(name) => {
-                        let slot = scope
-                            .formal_names
-                            .iter()
-                            .position(|formal| formal == name.as_str(syntax))
-                            .ok_or_else(invalid)?;
-                        if scope.formal_types.get(slot) != Some(&field.value_type) {
-                            return Err(invalid());
-                        }
-                        ScalarTerm::value(
-                            scope
-                                .formal_values
-                                .get(slot)
-                                .copied()
-                                .flatten()
-                                .ok_or_else(invalid)?,
-                            scalar,
-                        )
-                    }
+                    TypeReferenceNode::Named(name) => resolve_named(name.as_str(syntax))?,
                     TypeReferenceNode::ConstExpression(handle) => {
                         lower_scalar_term(context, scope, *handle, Some(scalar))?.0
                     }
@@ -753,45 +790,11 @@ fn bind_value_indices(
                         TypeReferenceNode::ConstExpression(handle) => {
                             lower_scalar_term(context, scope, *handle, Some(scalar))?.0
                         }
-                        TypeReferenceNode::Named(name) => {
-                            let slot = scope
-                                .formal_names
-                                .iter()
-                                .position(|formal| formal == name.as_str(syntax))
-                                .ok_or_else(invalid)?;
-                            if scope.formal_types.get(slot) != Some(&field.value_type) {
-                                return Err(invalid());
-                            }
-                            ScalarTerm::value(
-                                scope
-                                    .formal_values
-                                    .get(slot)
-                                    .copied()
-                                    .flatten()
-                                    .ok_or_else(invalid)?,
-                                scalar,
-                            )
-                        }
+                        TypeReferenceNode::Named(name) => resolve_named(name.as_str(syntax))?,
                         _ => return Err(invalid()),
                     }
                 } else if let Some(name) = static_arg.path.last() {
-                    let slot = scope
-                        .formal_names
-                        .iter()
-                        .position(|formal| formal == name.as_str(syntax))
-                        .ok_or_else(invalid)?;
-                    if scope.formal_types.get(slot) != Some(&field.value_type) {
-                        return Err(invalid());
-                    }
-                    ScalarTerm::value(
-                        scope
-                            .formal_values
-                            .get(slot)
-                            .copied()
-                            .flatten()
-                            .ok_or_else(invalid)?,
-                        scalar,
-                    )
+                    resolve_named(name.as_str(syntax))?
                 } else {
                     return Err(invalid());
                 }
@@ -1465,11 +1468,20 @@ pub(super) fn collect_contract_layout_queries(
                             scalar_type,
                             crate::body::Qualification::NONE,
                         );
-                        let application =
-                            context.intern_layout_observation(machine_id, subject, measurement)?;
-                        ScalarTerm::Application {
-                            application,
-                            scalar_type: u64_scalar,
+                        if let Some(bytes) = context.closed_layout_query_bytes(subject, measurement)
+                        {
+                            ScalarTerm::integer(u64_int, IntegerValue::Unsigned(u128::from(bytes)))
+                                .expect("u64 fits in u64")
+                        } else {
+                            let application = context.intern_layout_observation(
+                                machine_id,
+                                subject,
+                                measurement,
+                            )?;
+                            ScalarTerm::Application {
+                                application,
+                                scalar_type: u64_scalar,
+                            }
                         }
                     }
                     Some(ValueType::Rigid(_)) => return Ok(()),

@@ -272,6 +272,477 @@ fn infer_boundary_argument_refs(
     }
 }
 
+fn validate_core_resident_access(
+    context: &SideTableContext<'_>,
+    bootstrap_machine: MachineId,
+    call_source: crate::SourceOrigin,
+    machine_decl: &syntax_trees::item::Machine,
+    type_args: &[u32],
+) -> Checked<()> {
+    let type_params = context
+        .syntax
+        .items
+        .type_parameters(machine_decl.type_parameters);
+    let Some(access_idx) = type_params
+        .iter()
+        .position(|param| param.name.as_str(context.syntax) == "Access")
+    else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "borrow_resident declaration lost its Access type parameter",
+        ));
+    };
+    let Some(access_type_id) = type_args.get(access_idx).copied().and_then(TypeId::new) else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "borrow_resident requires a closed Access type argument",
+        ));
+    };
+    let Some(row) = context.typed.type_pool.row(access_type_id) else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "borrow_resident Access type argument has no concrete type row",
+        ));
+    };
+    if row.kind != typed_trees::side_table::TypeKind::Data {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "borrow_resident requires ReadOnly or ReadWrite access",
+        ));
+    }
+    let Some(item_handle) = context.item_for_symbol(row.data_first) else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "borrow_resident Access type argument has no declaration",
+        ));
+    };
+    let Item::Data(data_def) = context.syntax.items.item(item_handle) else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "borrow_resident requires ReadOnly or ReadWrite access",
+        ));
+    };
+    let is_core_region = context
+        .sources
+        .and_then(|sources| sources.bundled_core_file(data_def.name.source_span().source_id))
+        == Some(language_core::bundled_files::BundledFile::CoreRegion);
+    let name = data_def.name.as_str(context.syntax);
+    if !is_core_region || !matches!(name, "ReadOnly" | "ReadWrite") {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "borrow_resident requires ReadOnly or ReadWrite access; Unmapped or foreign access cannot be dereferenced",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_core_resident_destroy_context(
+    context: &mut SideTableContext<'_>,
+    bootstrap_machine: MachineId,
+    call_source: crate::SourceOrigin,
+    machine_decl: &syntax_trees::item::Machine,
+    type_args: &[u32],
+) -> Checked<()> {
+    let type_params = context
+        .syntax
+        .items
+        .type_parameters(machine_decl.type_parameters);
+    let Some(context_idx) = type_params
+        .iter()
+        .position(|param| param.name.as_str(context.syntax) == "Context")
+    else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "destroy_take_raw declaration lost its Context type parameter",
+        ));
+    };
+    let Some(context_type_id) = type_args.get(context_idx).copied().and_then(TypeId::new) else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "destroy_in_place requires a closed Context type argument",
+        ));
+    };
+    let Some(lowered_context) =
+        context.lower_type(bootstrap_machine, context_type_id, type_args)?
+    else {
+        // Unit `()` context has no writable escape channels.
+        return Ok(());
+    };
+    let crate::body::ValueType::Record(root_id, _, _) = lowered_context else {
+        // Scalar context has no mutable/write references.
+        return Ok(());
+    };
+    let mut stack = vec![root_id];
+    let mut visited = Vec::new();
+    while let Some(structural_id) = stack.pop() {
+        if visited.contains(&structural_id) {
+            continue;
+        }
+        visited.push(structural_id);
+        let Some(record) = context.records.get(structural_id) else {
+            return Err(crate::reject(
+                bootstrap_machine,
+                call_source,
+                "destroy_in_place Context structural type is missing a closed declaration",
+            ));
+        };
+        if record.has_erased_lifetimes {
+            return Err(crate::reject(
+                bootstrap_machine,
+                call_source,
+                "destroy_in_place Context cannot carry lifetime-bearing handles or mutable views",
+            ));
+        }
+        match &record.shape {
+            crate::body::StorageShape::BorrowingOpaque { .. } => {
+                return Err(crate::reject(
+                    bootstrap_machine,
+                    call_source,
+                    "destroy_in_place Context cannot carry borrowing opaque handles",
+                ));
+            }
+            crate::body::StorageShape::Reference { access, .. } => {
+                if *access != terminal_psi::StructuralAccess::SharedBorrow {
+                    return Err(crate::reject(
+                        bootstrap_machine,
+                        call_source,
+                        "destroy_in_place Context cannot contain mutable or write references",
+                    ));
+                }
+            }
+            crate::body::StorageShape::ElementView { access, .. } => {
+                if *access != Some(terminal_psi::StructuralAccess::SharedBorrow) {
+                    return Err(crate::reject(
+                        bootstrap_machine,
+                        call_source,
+                        "destroy_in_place Context cannot contain mutable slice views",
+                    ));
+                }
+            }
+            crate::body::StorageShape::ByteSequence(
+                terminal_psi::ByteSequenceCarrier::BorrowedView { access },
+            ) => {
+                if *access == Some(terminal_psi::StructuralAccess::MutableBorrow)
+                    || *access == Some(terminal_psi::StructuralAccess::WriteOnlyBorrow)
+                {
+                    return Err(crate::reject(
+                        bootstrap_machine,
+                        call_source,
+                        "destroy_in_place Context cannot contain writable byte views",
+                    ));
+                }
+            }
+            crate::body::StorageShape::Record(fields) => {
+                for field in fields {
+                    if let crate::body::ValueType::Record(child, _, _) = field.value_type {
+                        stack.push(child);
+                    }
+                }
+            }
+            crate::body::StorageShape::Sum(cases) => {
+                for case in cases {
+                    for field in &case.fields {
+                        if let crate::body::ValueType::Record(child, _, _) = field.value_type {
+                            stack.push(child);
+                        }
+                    }
+                }
+            }
+            crate::body::StorageShape::FixedArray { element, .. } => {
+                stack.push(*element);
+            }
+            crate::body::StorageShape::ByteSequence(_)
+            | crate::body::StorageShape::Opaque
+            | crate::body::StorageShape::TypeParameter(_)
+            | crate::body::StorageShape::AtomicCell(_, _)
+            | crate::body::StorageShape::PrimitiveScalar { .. } => {}
+        }
+    }
+    Ok(())
+}
+
+fn resolve_pinned_field_mut_field(
+    context: &mut SideTableContext<'_>,
+    bootstrap_machine: MachineId,
+    call_source: crate::SourceOrigin,
+    machine_decl: &syntax_trees::item::Machine,
+    type_args: &[u32],
+    arg_handles: &[syntax_trees::expression::ExpressionHandle],
+    spec_opt: Option<prepared_source::side_table::SpecId>,
+) -> Checked<(
+    semantic_vocabulary::StructuralTypeId,
+    semantic_vocabulary::StructuralFieldId,
+)> {
+    let type_params = context
+        .syntax
+        .items
+        .type_parameters(machine_decl.type_parameters);
+    let Some(value_idx) = type_params
+        .iter()
+        .position(|param| param.name.as_str(context.syntax) == "Value")
+    else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "pinned_field_mut declaration lost its Value type parameter",
+        ));
+    };
+    let Some(field_idx) = type_params
+        .iter()
+        .position(|param| param.name.as_str(context.syntax) == "Field")
+    else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "pinned_field_mut declaration lost its Field type parameter",
+        ));
+    };
+    let Some(value_type_id) = type_args.get(value_idx).copied().and_then(TypeId::new) else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "pinned_field_mut requires a closed Value type argument",
+        ));
+    };
+    let Some(field_type_id) = type_args.get(field_idx).copied().and_then(TypeId::new) else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "pinned_field_mut requires a closed Field type argument",
+        ));
+    };
+    let Some(crate::body::ValueType::Record(value_record_id, _, _)) =
+        context.lower_type(bootstrap_machine, value_type_id, type_args)?
+    else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "pinned_field_mut requires a structural record Value type",
+        ));
+    };
+    let Some(expected_field_type) =
+        context.lower_type(bootstrap_machine, field_type_id, type_args)?
+    else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "pinned_field_mut requires a concrete non-unit Field type",
+        ));
+    };
+    let value_owner_symbol = context
+        .typed
+        .type_pool
+        .row(value_type_id)
+        .filter(|row| {
+            matches!(
+                row.kind,
+                typed_trees::side_table::TypeKind::Data
+                    | typed_trees::side_table::TypeKind::GenericInstance
+            )
+        })
+        .map(|row| row.data_first)
+        .ok_or_else(|| {
+            crate::reject(
+                bootstrap_machine,
+                call_source,
+                "pinned_field_mut Value type has no nominal data declaration",
+            )
+        })?;
+    let Some(Item::Data(value_data_def)) = context
+        .item_for_symbol(value_owner_symbol)
+        .map(|handle| context.syntax.items.item(handle))
+    else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "pinned_field_mut Value type must name a data record",
+        ));
+    };
+    let value_data_name = value_data_def.name.as_str(context.syntax).to_owned();
+    let value_data_source = value_data_def.name.source_span().source_id;
+
+    let Some(&field_arg) = arg_handles.get(1) else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "pinned_field_mut requires a compile-time `|reflect|::field(Owner::member)` argument",
+        ));
+    };
+    let syntax_trees::expression::ExpressionNode::Call(reflect_call) =
+        context.syntax.expressions.expression(field_arg)
+    else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "pinned_field_mut field argument must be a compile-time `|reflect|::field(Owner::member)` call",
+        ));
+    };
+    let reflect_callee_sym = context
+        .effective_expression_symbol(spec_opt, reflect_call.callee)
+        .or_else(|| {
+            context
+                .resolved
+                .expression_symbol(context.dense_index, reflect_call.callee)
+        });
+    let is_reflect_field = reflect_callee_sym
+        .and_then(|sym| context.item_for_symbol(sym.raw()))
+        .is_some_and(|handle| {
+            let Item::Machine(decl) = context.syntax.items.item(handle) else {
+                return false;
+            };
+            decl.name.as_str(context.syntax) == "field"
+                && context
+                    .sources
+                    .and_then(|s| s.bundled_core_file(decl.name.source_span().source_id))
+                    == Some(language_core::bundled_files::BundledFile::CoreReflect)
+        });
+    if !is_reflect_field {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "pinned_field_mut field argument must call `|reflect|::field(Owner::member)`",
+        ));
+    }
+    let reflect_args = context
+        .syntax
+        .expressions
+        .expression_handles(reflect_call.arguments);
+    let [selector_expr] = reflect_args else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "pinned_field_mut `|reflect|::field(...)` expects one field selector",
+        ));
+    };
+    let syntax_trees::expression::ExpressionNode::Name {
+        members,
+        application,
+        ..
+    } = context.syntax.expressions.expression(*selector_expr)
+    else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "pinned_field_mut `|reflect|::field(...)` expects `Owner::member`",
+        ));
+    };
+    let caller_source_id = context
+        .syntax
+        .expressions
+        .source_span(*selector_expr)
+        .source_id;
+    let base: Vec<&str> = context
+        .syntax
+        .expressions
+        .identifier_path_members(*members)
+        .iter()
+        .map(|seg| seg.as_str(context.syntax))
+        .collect();
+    let (selector_owner_source, rest) = if let [qualifier, tail @ ..] = base.as_slice()
+        && let Some(alias) = semantic_vocabulary::SourceLocator::alias_component(qualifier)
+    {
+        let mut targets = context
+            .resolved
+            .file_alias_spellings
+            .iter()
+            .filter(|(importer, name, _)| *importer == caller_source_id && name == alias)
+            .map(|(_, _, target)| *target);
+        let Some(target) = targets.next() else {
+            return Err(crate::reject(
+                bootstrap_machine,
+                call_source,
+                "pinned_field_mut selector names an unknown module alias",
+            ));
+        };
+        if targets.any(|other| other != target) {
+            return Err(crate::reject(
+                bootstrap_machine,
+                call_source,
+                "pinned_field_mut selector names an ambiguous module alias",
+            ));
+        }
+        (target, tail)
+    } else {
+        (caller_source_id, base.as_slice())
+    };
+    let mut member_segments: Vec<&str> = Vec::new();
+    let owner_name = match rest {
+        [owner, members @ ..] => {
+            member_segments.extend_from_slice(members);
+            *owner
+        }
+        _ => {
+            return Err(crate::reject(
+                bootstrap_machine,
+                call_source,
+                "pinned_field_mut selector must name `Owner::member`",
+            ));
+        }
+    };
+    if let Some(app) = application {
+        let mut next = app.member;
+        while let Some(member) = context.syntax.expressions.static_member(next) {
+            member_segments.extend(member.path.iter().map(|seg| seg.as_str(context.syntax)));
+            next = member
+                .application
+                .as_ref()
+                .map_or(Default::default(), |nested| nested.member);
+        }
+    }
+    let [member_name] = member_segments.as_slice() else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "pinned_field_mut requires a direct record field selector `Owner::member`",
+        ));
+    };
+    if owner_name != value_data_name || selector_owner_source != value_data_source {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "pinned_field_mut field selector owner does not match PinnedMut Value type",
+        ));
+    }
+    let Some(record) = context.records.get(value_record_id) else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "pinned_field_mut lost its lowered Value record",
+        ));
+    };
+    let crate::body::StorageShape::Record(fields) = &record.shape else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "pinned_field_mut requires a record Value type with named fields",
+        ));
+    };
+    let Some(field) = fields.iter().find(|field| field.identity == *member_name) else {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "pinned_field_mut selector does not name a runtime field of Value",
+        ));
+    };
+    if field.value_type.erased() != expected_field_type.erased() {
+        return Err(crate::reject(
+            bootstrap_machine,
+            call_source,
+            "pinned_field_mut Field type argument does not match the selected field's type",
+        ));
+    }
+    Ok((value_record_id, field.id))
+}
+
 pub(super) fn register_specialized_generic_boundary_machines(
     context: &mut SideTableContext<'_>,
     bootstrap_machine: MachineId,
@@ -365,6 +836,10 @@ pub(super) fn register_specialized_generic_boundary_machines(
         Vec<u32>,
         Vec<syntax_trees::types::TypeReferenceHandle>,
         Vec<(usize, u64)>,
+        Option<(
+            semantic_vocabulary::StructuralTypeId,
+            semantic_vocabulary::StructuralFieldId,
+        )>,
         semantic_vocabulary::BoundaryMachineId,
     )> = Vec::new();
 
@@ -458,6 +933,10 @@ pub(super) fn register_specialized_generic_boundary_machines(
             .iter()
             .map(|tp| matches!(tp.kind, syntax_trees::item::TypeParameterKind::Const { .. }))
             .collect();
+        let machine_value_params: Vec<bool> = machine_tparam_nodes
+            .iter()
+            .map(|tp| matches!(tp.kind, syntax_trees::item::TypeParameterKind::Value { .. }))
+            .collect();
         let machine_type_param_symbols: Vec<u32> = machine_tparam_nodes
             .iter()
             .map(|tp| {
@@ -543,6 +1022,10 @@ pub(super) fn register_specialized_generic_boundary_machines(
             for (idx, static_arg) in explicit_static_args.iter().enumerate() {
                 if idx >= total_params {
                     break;
+                }
+                if machine_value_params.get(idx).copied().unwrap_or(false) {
+                    satisfied_erased_const[idx] = true;
+                    continue;
                 }
                 let is_const_param = machine_type_params.get(idx).copied().unwrap_or(false);
                 if let Some(lit) = &static_arg.const_literal
@@ -666,6 +1149,40 @@ pub(super) fn register_specialized_generic_boundary_machines(
                         continue;
                     }
                 }
+                if !is_const_param
+                    && static_arg.application.is_none()
+                    && let Some(symbol) = context
+                        .resolved
+                        .static_argument_symbol(context.dense_index, static_arg)
+                {
+                    if let Some(concrete) =
+                        context.typed.symbol_type(symbol.zero_based_index() as u32)
+                        && !matches!(
+                            context.typed.type_pool.kind(concrete),
+                            Some(typed_trees::side_table::TypeKind::GenericParam)
+                        )
+                    {
+                        type_args[idx] = concrete.raw();
+                        continue;
+                    }
+                    if let Some(handle) = context.item_for_symbol(symbol.raw())
+                        && let Item::TypeAlias(alias) = context.syntax.items.item(handle)
+                        && alias.type_parameters.is_empty()
+                    {
+                        let target = if alias.expansion.is_valid() {
+                            alias.expansion
+                        } else {
+                            alias.authored_expansion
+                        };
+                        if let Some(concrete) = context.type_reference_type(target) {
+                            type_args[idx] = concrete.raw();
+                            if context.type_reference_has_constrained_descendant(target) {
+                                type_arg_refs[idx] = target;
+                            }
+                            continue;
+                        }
+                    }
+                }
                 if !is_const_param && let [name] = static_arg.path.as_ref() {
                     let mut declarations = root_items.iter().filter_map(|&handle| {
                         let Item::Data(data) = context.syntax.items.item(handle) else {
@@ -782,6 +1299,16 @@ pub(super) fn register_specialized_generic_boundary_machines(
                 );
             }
 
+            // Value parameters (`addr: address`, `length: u64`) are lowered as
+            // erased runtime formals rather than compile-time specialization keys.
+            for (idx, &is_value_param) in machine_value_params.iter().enumerate() {
+                if is_value_param {
+                    type_args[idx] = 0;
+                    const_overrides.retain(|&(ci, _)| ci != idx);
+                    satisfied_erased_const[idx] = true;
+                }
+            }
+
             // Fail closed: every generic parameter must be concretely resolved.
             let all_resolved = (0..total_params).all(|idx| {
                 type_args[idx] != 0
@@ -835,20 +1362,54 @@ pub(super) fn register_specialized_generic_boundary_machines(
                 }
             }
 
-            let boundary_id = if let Some(&(_, _, _, _, existing)) = registered_specializations
-                .iter()
-                .find(|(entry_sym, entry_args, entry_refs, entry_consts, _)| {
-                    *entry_sym == symbol_id
-                        && *entry_args == type_args
-                        && *entry_refs == type_arg_refs
-                        && *entry_consts == const_overrides
-                }) {
+            let pinned_field = if matches!(intrinsic, Some(Intrinsic::CoreResidentPinnedFieldMut)) {
+                Some(resolve_pinned_field_mut_field(
+                    context,
+                    bootstrap_machine,
+                    call_source,
+                    &machine_decl,
+                    &type_args,
+                    &arg_handles,
+                    spec_opt,
+                )?)
+            } else {
+                None
+            };
+
+            let boundary_id = if let Some(&(_, _, _, _, _, existing)) =
+                registered_specializations.iter().find(
+                    |(entry_sym, entry_args, entry_refs, entry_consts, entry_field, _)| {
+                        *entry_sym == symbol_id
+                            && *entry_args == type_args
+                            && *entry_refs == type_arg_refs
+                            && *entry_consts == const_overrides
+                            && *entry_field == pinned_field
+                    },
+                ) {
                 existing
             } else {
-                // Validate compiler-owned Run custody soundness before publishing.
+                // Validate compiler-owned Run and CoreResident custody soundness before publishing.
                 let mut zeroed_element: Option<semantic_vocabulary::StructuralTypeId> = None;
                 if let Some(intrinsic_kind) = intrinsic {
                     match intrinsic_kind {
+                        Intrinsic::CoreResidentBorrowShared => {
+                            validate_core_resident_access(
+                                context,
+                                bootstrap_machine,
+                                call_source,
+                                &machine_decl,
+                                &type_args,
+                            )?;
+                        }
+                        Intrinsic::CoreResidentDestroyTake => {
+                            validate_core_resident_destroy_context(
+                                context,
+                                bootstrap_machine,
+                                call_source,
+                                &machine_decl,
+                                &type_args,
+                            )?;
+                        }
                         Intrinsic::ZeroedRun => {
                             let Some(element_type_id) =
                                 type_args.get(1).copied().and_then(TypeId::new)
@@ -1272,8 +1833,11 @@ pub(super) fn register_specialized_generic_boundary_machines(
                     }
                 }
                 if let Some(intrinsic_kind) = intrinsic
-                    && let Some(execution) =
-                        checked_boundary_execution_from_intrinsic(intrinsic_kind, zeroed_element)
+                    && let Some(execution) = checked_boundary_execution_from_intrinsic(
+                        intrinsic_kind,
+                        zeroed_element,
+                        pinned_field,
+                    )
                     && (has_lifecycle_plan || execution.placement_operation().is_none())
                     && let Some(boundary) = context.boundaries.rows.get_mut(boundary_id)
                 {
@@ -1314,6 +1878,7 @@ pub(super) fn register_specialized_generic_boundary_machines(
                     type_args,
                     type_arg_refs,
                     const_overrides,
+                    pinned_field,
                     boundary_id,
                 ));
                 boundary_id

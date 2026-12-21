@@ -385,15 +385,21 @@ pub fn validate_declared_boundary_reference_outputs(
     boundary: &BoundaryMachineDeclaration,
 ) -> Result<(), &'static str> {
     if boundary.declaration.as_ref().is_some_and(|decl| {
-        decl.execution
-            == terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+        matches!(
+            decl.execution,
+            terminal_psi::CheckedBoundaryExecution::OwnedActivation(
                 language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable,
-            )
+            ) | terminal_psi::CheckedBoundaryExecution::CoreResident(
+                language_core::sealed_intrinsics::CoreResidentOperation::BorrowMut
+                    | language_core::sealed_intrinsics::CoreResidentOperation::BorrowPinnedMut
+                    | language_core::sealed_intrinsics::CoreResidentOperation::StackBackingOpen,
+            ) | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
+        )
     }) {
         return if boundary.reference_outputs.is_empty() {
             Ok(())
         } else {
-            Err("lease_get_mutable cannot declare writable reference outputs")
+            Err("sealed borrow view cannot declare writable reference outputs")
         };
     }
     if !crate::descriptor_results::provider_outputs_cover_writable_slots(types, boundary) {
@@ -539,6 +545,12 @@ pub fn boundary_result_slots(
                     language_core::sealed_intrinsics::ActivationOperation::LeaseGet
                         | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
                 )
+                | terminal_psi::CheckedBoundaryExecution::CoreResident(
+                    language_core::sealed_intrinsics::CoreResidentOperation::BorrowShared
+                        | language_core::sealed_intrinsics::CoreResidentOperation::BorrowMut
+                        | language_core::sealed_intrinsics::CoreResidentOperation::PinnedAsRef
+                )
+                | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
         )
     });
     for group in groups {

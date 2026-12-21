@@ -470,6 +470,22 @@ impl ClauseBindings for Scope<'_, '_> {
         if let IntegerMathTerm::Quotient(_, divisor) | IntegerMathTerm::Remainder(_, divisor) =
             &term
         {
+            let mut stack = vec![divisor.as_ref()];
+            while let Some(node) = stack.pop() {
+                if let IntegerMathTerm::Embed(embedded) = node {
+                    embedded.visit_terms(|subject: &ScalarTerm| {
+                        if let Some(bound) = terminal_semantics::layout_observation_bound(
+                            &self.module.scalars.scalar_applications,
+                            subject,
+                        ) && !self.facts.equations.contains(&bound)
+                        {
+                            self.facts.equations.push(bound);
+                        }
+                    });
+                } else {
+                    stack.extend(node.operands());
+                }
+            }
             let zero = IntegerMathTerm::literal(IntegerValue::Unsigned(0));
             let nonzero = Proposition::Disjunction(vec![
                 Proposition::IntegerMathLessThan((**divisor).clone(), zero.clone()),

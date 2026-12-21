@@ -1536,6 +1536,9 @@ impl Selector<'_> {
             | Kind::MergeRun { .. }
             | Kind::InitializeByteRun { .. }
             | Kind::EstablishRunSlice { .. }
+            | Kind::CoreResidentStore { .. }
+            | Kind::CoreResidentLoad { .. }
+            | Kind::CoreResidentProject { .. }
             | Kind::EstablishNativeCodeLayout { .. }
             | Kind::ProgramImageAddress { .. }
             | Kind::MachineAddress { .. }

@@ -478,6 +478,10 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
             Some(CheckedBoundaryExecution::RunPartition(
                 language_core::sealed_intrinsics::RunPartitionOperation::Merge,
             )) => terminal_semantics::run_merge_contract(types, boundary).is_ok(),
+            Some(
+                CheckedBoundaryExecution::CoreResident(_)
+                | CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. },
+            ) => true,
             _ => false,
         }
     }

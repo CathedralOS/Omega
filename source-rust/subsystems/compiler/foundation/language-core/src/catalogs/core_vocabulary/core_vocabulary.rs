@@ -1408,6 +1408,7 @@ impl CoreVocabularyCatalog {
             | BundledFile::CoreRegion
             | BundledFile::CoreReply
             | BundledFile::CoreRepresentation
+            | BundledFile::CoreResident
             | BundledFile::CoreStaticInterrupt
             | BundledFile::CoreSynchronization
             | BundledFile::CoreTask

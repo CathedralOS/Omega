@@ -2256,6 +2256,14 @@ Tag 19 names AlphaConsoleReadByte and tag 20 names AlphaConsoleWriteByte, each
 with no additional tag payload; they designate the target-sealed AlphaBootstrapV5
 scalar stream primitives (`0x11 READ` and `0x12 WRITE`) admitted only on
 `alpha_bootstrap`.
+Tag 21 names CoreResident and carries a `u8` operation byte (0 for `initialize`,
+1 for `initialize_pinned`, 2 for `move_out`, 3 for `destroy_take`, 4 for
+`borrow_shared`, 5 for `borrow_mut`, 6 for `borrow_pinned_mut`, 7 for
+`pinned_as_ref`, 8 for `stack_backing_open`, 9 for `stack_backing_close`); other
+values reject.
+Tag 22 names CoreResidentPinnedFieldMut and carries an owner `StructuralTypeId`
+followed by a `StructuralFieldId` designating the checked in-place mutable field
+projection of a `PinnedMut` view.
 Other tags reject. Earlier formats reject at the header, before any table is
 decoded. Marker 275 retained the structural qualification rows and marker 273's
 machine-contract account of public result lifetimes. It refused formats 271,

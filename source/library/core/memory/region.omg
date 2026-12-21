@@ -2,6 +2,7 @@ use math/nat.omg;
 use memory/backing.omg;
 use memory/layout.omg;
 use memory/measure.omg;
+use memory/resident.omg;
 use proof/foundation.omg as proof;
 use types/reflect.omg;
 
@@ -44,12 +45,17 @@ public data Region<AddressSpace, Access, Fill, base: address, length: u64> [line
 // Proof predicate ensuring `base + length` does not wrap past `address::Bound`.
 public let no_wrap(base: address, length: u64): |proof|::Strict<0> = embed(base) + embed(length) <= address::Bound;
 
-public domain<AddressSpace, Access, Fill, base: address, length: u64> Region<AddressSpace, Access, Fill, base, length>::Backed requires no_wrap(base, length) access |layout|::IssuedByAny<5, [
+public domain<AddressSpace, Access, Fill, base: address, length: u64> Region<AddressSpace, Access, Fill, base, length>::Backed requires no_wrap(base, length) access |layout|::IssuedByAny<10, [
     |reflect|::callable(|backing|::BackingAcquisition::acquire),
     |reflect|::callable(|backing|::InitialBackingEntry::enter),
     |reflect|::callable(|backing|::VirtualMapping::activate),
     |reflect|::callable(attenuate_read_only),
-    |reflect|::callable(forget_zeroed)
+    |reflect|::callable(forget_zeroed),
+    |reflect|::callable(|resident|::move_out),
+    |reflect|::callable(|resident|::move_out_in),
+    |reflect|::callable(|resident|::destroy_take_raw),
+    |reflect|::callable(|resident|::destroy_take_in_raw),
+    |reflect|::callable(|resident|::stack_backing_open)
 ]>;
 
 public machine Backed::measure<AddressSpace, Access, Fill, base: address, length: u64>(
@@ -61,11 +67,16 @@ public machine Backed::measure<AddressSpace, Access, Fill, base: address, length
     }
 }
 
-public domain<AddressSpace, Access, Fill, base: address, length: u64> Region<AddressSpace, Access, Fill, base, length>::Vacant access |layout|::IssuedByAny<4, [
+public domain<AddressSpace, Access, Fill, base: address, length: u64> Region<AddressSpace, Access, Fill, base, length>::Vacant access |layout|::IssuedByAny<9, [
     |reflect|::callable(|backing|::BackingAcquisition::acquire),
     |reflect|::callable(|backing|::InitialBackingEntry::enter),
     |reflect|::callable(attenuate_read_only),
-    |reflect|::callable(forget_zeroed)
+    |reflect|::callable(forget_zeroed),
+    |reflect|::callable(|resident|::move_out),
+    |reflect|::callable(|resident|::move_out_in),
+    |reflect|::callable(|resident|::destroy_take_raw),
+    |reflect|::callable(|resident|::destroy_take_in_raw),
+    |reflect|::callable(|resident|::stack_backing_open)
 ]>;
 
 public machine Vacant::measure<AddressSpace, Access, Fill, base: address, length: u64>(
@@ -92,7 +103,7 @@ public machine split_vacant<AddressSpace, Access, Fill, base: address, length: u
 ) -> VacantRegionParts<AddressSpace, Access, Fill, base, left_length, right_base, right_length>
     requires embed(left_length) + embed(right_length) == embed(length), (right_length == 0u64 && right_base == base)
         || (right_length > 0u64 && embed(right_base) == embed(base) + embed(left_length))
-    ensures |proof|::Identity::<|measure|::IntervalSet<AddressSpace>>(Backed::measure(old(@region)), separate(Backed::measure(@result.left), Backed::measure(@result.right))), |proof|::Identity::<|measure|::IntervalSet<AddressSpace>>(Vacant::measure(old(@region)), separate(Vacant::measure(@result.left), Vacant::measure(@result.right))) {
+    ensures no_wrap(base, left_length), no_wrap(right_base, right_length), |proof|::Identity::<|measure|::IntervalSet<AddressSpace>>(Backed::measure(old(@region)), separate(Backed::measure(@result.left), Backed::measure(@result.right))), |proof|::Identity::<|measure|::IntervalSet<AddressSpace>>(Vacant::measure(old(@region)), separate(Vacant::measure(@result.left), Vacant::measure(@result.right))) {
     let {} = region;
     let left_raw: Region<AddressSpace, Access, Fill, base, left_length> = Region {};
     let right_raw: Region<AddressSpace, Access, Fill, right_base, right_length> = Region {};

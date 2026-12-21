@@ -5029,6 +5029,8 @@ fn lower_from_side_tables_internal(
                         | CheckedBoundaryExecution::RunSlice(_)
                         | CheckedBoundaryExecution::ByteRun(_)
                         | CheckedBoundaryExecution::ZeroedRun { .. }
+                        | CheckedBoundaryExecution::CoreResident(_)
+                        | CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
                         | CheckedBoundaryExecution::AccessInitialize
                         | CheckedBoundaryExecution::AccessMoveOut
                         | CheckedBoundaryExecution::AccessRelocate

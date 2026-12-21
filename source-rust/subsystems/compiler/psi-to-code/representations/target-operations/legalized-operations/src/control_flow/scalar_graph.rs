@@ -161,6 +161,9 @@ impl LegalizedScalarFunction {
                     | LegalizedScalarInstructionKind::MergeRun { .. }
                     | LegalizedScalarInstructionKind::InitializeByteRun { .. }
                     | LegalizedScalarInstructionKind::EstablishRunSlice { .. }
+                    | LegalizedScalarInstructionKind::CoreResidentStore { .. }
+                    | LegalizedScalarInstructionKind::CoreResidentLoad { .. }
+                    | LegalizedScalarInstructionKind::CoreResidentProject { .. }
                     | LegalizedScalarInstructionKind::EstablishNativeCodeLayout { .. }
                     | LegalizedScalarInstructionKind::ProgramImageAddress { .. }
                     | LegalizedScalarInstructionKind::MachineAddress { .. }
@@ -437,6 +440,35 @@ impl LegalizedScalarInstruction {
             | LegalizedScalarInstructionKind::PackedFloatUnary { source, .. }
             | LegalizedScalarInstructionKind::StructuralScalarFieldRead { source, .. } => {
                 Self::try_visit_path_indices(&source.path, &mut visit)?;
+            }
+            LegalizedScalarInstructionKind::CoreResidentStore { address, value, .. } => {
+                visit(*address)?;
+                match value {
+                    target_vocabulary::CoreResidentValueSource::Scalar { value, .. } => {
+                        visit(*value)?;
+                    }
+                    target_vocabulary::CoreResidentValueSource::Structural { source, .. } => {
+                        Self::try_visit_path_indices(&source.path, &mut visit)?;
+                    }
+                }
+            }
+            LegalizedScalarInstructionKind::CoreResidentLoad { address, .. } => {
+                visit(*address)?;
+            }
+            LegalizedScalarInstructionKind::CoreResidentProject { address_source, .. } => {
+                match address_source {
+                    target_vocabulary::CoreResidentAddressSource::ScalarAddress(address) => {
+                        visit(*address)?;
+                    }
+                    target_vocabulary::CoreResidentAddressSource::PinnedField {
+                        source, ..
+                    }
+                    | target_vocabulary::CoreResidentAddressSource::PlaceAddress {
+                        source, ..
+                    } => {
+                        Self::try_visit_path_indices(&source.path, &mut visit)?;
+                    }
+                }
             }
             LegalizedScalarInstructionKind::MergeActivationClaim { lower, upper, .. } => {
                 Self::try_visit_path_indices(&lower.path, &mut visit)?;
@@ -950,6 +982,26 @@ pub enum LegalizedScalarInstructionKind {
         source_count_offset: u32,
         result_byte_size: u32,
         result_alignment: u32,
+    },
+    CoreResidentStore {
+        result: terminal_psi::StructuralOperationResult,
+        address: ValueId,
+        value: target_vocabulary::CoreResidentValueSource,
+        result_byte_size: u32,
+        result_alignment: u32,
+    },
+    CoreResidentLoad {
+        result: terminal_psi::StructuralOperationResult,
+        address: ValueId,
+        value_offset: u32,
+        value_byte_size: u32,
+        result_byte_size: u32,
+        result_alignment: u32,
+    },
+    CoreResidentProject {
+        result: terminal_psi::StructuralOperationResult,
+        address_source: target_vocabulary::CoreResidentAddressSource,
+        scalar_codec: Option<u64>,
     },
     EstablishNativeCodeLayout {
         result: terminal_psi::StructuralOperationResult,
@@ -1536,6 +1588,9 @@ impl LegalizedScalarInstructionKind {
             | Self::MergeRun { result, .. }
             | Self::InitializeByteRun { result, .. }
             | Self::EstablishRunSlice { result, .. }
+            | Self::CoreResidentStore { result, .. }
+            | Self::CoreResidentLoad { result, .. }
+            | Self::CoreResidentProject { result, .. }
             | Self::AccessLifecycle { result, .. }
             | Self::EstablishNativeCodeLayout { result, .. }
             | Self::EstablishRecord { result, .. }

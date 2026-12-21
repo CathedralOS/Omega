@@ -436,6 +436,9 @@ impl<'a> Selector<'a> {
                 | Kind::MergeRun { .. }
                 | Kind::InitializeByteRun { .. }
                 | Kind::EstablishRunSlice { .. }
+                | Kind::CoreResidentStore { .. }
+                | Kind::CoreResidentLoad { .. }
+                | Kind::CoreResidentProject { .. }
                 | Kind::EstablishNativeCodeLayout { .. }
                 | Kind::ProgramImageAddress { .. }
                 | Kind::MachineAddress { .. }
@@ -894,6 +897,9 @@ impl<'a> Selector<'a> {
             | kind @ Kind::MergeRun { .. }
             | kind @ Kind::InitializeByteRun { .. }
             | kind @ Kind::EstablishRunSlice { .. }
+            | kind @ Kind::CoreResidentStore { .. }
+            | kind @ Kind::CoreResidentLoad { .. }
+            | kind @ Kind::CoreResidentProject { .. }
             | kind @ Kind::EstablishNativeCodeLayout { .. }
             | kind @ Kind::ProgramImageAddress { .. }
             | kind @ Kind::MachineAddress { .. }

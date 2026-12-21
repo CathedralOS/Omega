@@ -350,7 +350,12 @@ pub(crate) fn boundary_call_write_effect_for_row(
             terminal_psi::CheckedBoundaryExecution::OwnedActivation(
                 language_core::sealed_intrinsics::ActivationOperation::LeaseGet
                     | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
-            )
+            ) | terminal_psi::CheckedBoundaryExecution::CoreResident(
+                language_core::sealed_intrinsics::CoreResidentOperation::BorrowShared
+                    | language_core::sealed_intrinsics::CoreResidentOperation::BorrowMut
+                    | language_core::sealed_intrinsics::CoreResidentOperation::BorrowPinnedMut
+                    | language_core::sealed_intrinsics::CoreResidentOperation::PinnedAsRef
+            ) | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
         )
     }) {
         return ProviderWriteEffect::None;

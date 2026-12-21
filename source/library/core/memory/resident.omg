@@ -1,0 +1,364 @@
+use memory/access.omg;
+use memory/layout.omg;
+use memory/region.omg;
+use types/reflect.omg;
+
+// Primitive core memory single-cell residency, pinned in-place lifecycle,
+// non-moving exclusive views, and scoped stack backing (memory.md).
+//
+// `Resident` is a zero-byte `[linear, erased]` carrier that holds zero
+// authority on its own. Live, Movable, and Pinned authority exist only through
+// the sealed domains below.
+
+// Mobility markers for `Resident::Live<Mobility>`:
+// - `Movable`: value may be borrowed via `@mutable Value`, moved out via
+//   `move_out`, or transitioned one-way to `Pinned` via `pin_resident`.
+// - `Pinned`: value is address-pinned in place; forbids `@mutable Value` and
+//   `move_out`, allowing shared observation (`borrow_resident`), non-moving
+//   exclusive views (`borrow_pinned_mut`), and in-place teardown
+//   (`destroy_in_place`).
+public data Movable {}
+
+public data Pinned {}
+
+public data Resident<AddressSpace, Access, Value, addr: address> [linear, erased] {}
+
+public domain<AddressSpace, Access, Value, addr: address, Mobility> Resident<AddressSpace, Access, Value, addr>::Live<Mobility> access |layout|::IssuedByAny<5, [
+    |reflect|::callable(initialize),
+    |reflect|::callable(initialize_in),
+    |reflect|::callable(initialize_in_place_raw),
+    |reflect|::callable(initialize_in_place_in_raw),
+    |reflect|::callable(pin_resident)
+]>;
+
+// Pure one-way pinning transition (`Live<Movable> -> Live<Pinned>`) in zero
+// runtime instructions. Touches no CPU memory, so it requires no active-space
+// witness.
+public machine pin_resident<AddressSpace, Access, Value, addr: address>(
+    resident: Resident<AddressSpace, Access, Value, addr> in Live<Movable>
+) -> Resident<AddressSpace, Access, Value, addr> in Live<Pinned>
+    reaches none {
+    resident as - Live<Movable> + Live<Pinned>
+}
+
+// Result of `move_out` / `move_out_in`: returns the extracted `Value` paired
+// with its vacated `Backed & Vacant` region carrying `UnknownFill`.
+public data MovedOut<AddressSpace, Value, addr: address, length: u64> [linear] {
+    value: Value;
+    vacated [erased]: |region|::Region<AddressSpace, |region|::ReadWrite, |region|::UnknownFill, addr, length> in |region|::Region::Backed & |region|::Region::Vacant;
+}
+
+// Non-moving exclusive view over a pinned `Resident`. Carries only the runtime
+// address (8 bytes) plus erased borrow lifetime `'view`. Forbids whole-value
+// move windows (`take`/`swap`/replacement) and provides no unwrap to
+// `@mutable Value`.
+public data PinnedMut<'view, Value> {
+    addr: address;
+}
+
+public PinnedMutAccess satisfies |layout|::AccessPolicy {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> |layout|::AccessPlan
+        reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(
+            @schema,
+            |layout|::Issuance::Only {
+                routes: [
+                    |reflect|::callable(borrow_pinned_mut),
+                    |reflect|::callable(borrow_pinned_mut_in)
+                ]
+            }
+        );
+        |access|::allow_writers(@mutable plan, schema, []);
+        plan
+    }
+}
+
+public domain<Value> PinnedMut<Value>::Valid access PinnedMutAccess;
+
+// Observe the pinned address of a `PinnedMut` view without moving or exposing
+// `@mutable Value`.
+public machine pinned_address<'view, Value>(
+    pinned: @PinnedMut<'view, Value> in PinnedMut::Valid
+) -> address
+    reaches none {
+    pinned.addr
+}
+
+// Shared read-only observation of a pinned resident through `PinnedMut`.
+public boundary machine pinned_as_ref<'p, 'view, Value>(
+    pinned: @'p PinnedMut<'view, Value> in PinnedMut::Valid
+) -> @'p Value
+    reaches none;
+
+// Checked in-place mutable projection of a single runtime field of a pinned
+// resident without ever exposing whole-value `@mutable Value`.
+public boundary machine pinned_field_mut<'p, 'view, 'text, Value, Field>(
+    pinned: @'p mutable PinnedMut<'view, Value> in PinnedMut::Valid,
+    field: |reflect|::FieldInfo<'text>
+) -> @'p mutable Field
+    reaches none;
+
+// Single-cell initialization into the ambient `ActiveVirtual` address space.
+// Consumes aligned `ReadWrite` vacant backing of exact `size_of::<Value>()`
+// bytes and produces `Resident in Live<Movable>` (invalidating `ZeroFilled`).
+public boundary machine initialize<Fill, Value, addr: address, length: u64>(
+    runtime_addr: address,
+    region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, Fill, addr, length> in |region|::Region::Backed & |region|::Region::Vacant,
+    value: Value
+) -> Resident<|region|::ActiveVirtual, |region|::ReadWrite, Value, addr> in Live<Movable>
+    requires runtime_addr == addr, embed(length) == embed(size_of::<Value>()), embed(addr) % embed(align_of::<Value>()) == 0
+    reaches none;
+
+// Multi-address-space single-cell initialization requiring a live
+// `ActiveAddressSpace<AddressSpace>` witness.
+public boundary machine initialize_in<AddressSpace, Fill, Value, addr: address, length: u64>(
+    runtime_addr: address,
+    region: |region|::Region<AddressSpace, |region|::ReadWrite, Fill, addr, length> in |region|::Region::Backed & |region|::Region::Vacant,
+    value: Value,
+    active: @|region|::ActiveAddressSpace<AddressSpace> in |region|::ActiveAddressSpace::Active
+) -> Resident<AddressSpace, |region|::ReadWrite, Value, addr> in Live<Movable>
+    requires runtime_addr == addr, embed(length) == embed(size_of::<Value>()), embed(addr) % embed(align_of::<Value>()) == 0
+    reaches none;
+
+// Checked in-place constructor trait for `initialize_in_place` /
+// `initialize_in_place_in`. Receives the exact destination `slot_address` so
+// self-referential or address-sensitive values construct directly for `addr`.
+public trait InPlaceInitializer<Value, Context> {
+    machine construct(
+        slot_address: address,
+        context: Context
+    ) -> Value
+        reaches none;
+}
+
+boundary machine initialize_in_place_raw<Fill, Value, addr: address, length: u64>(
+    runtime_addr: address,
+    region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, Fill, addr, length> in |region|::Region::Backed & |region|::Region::Vacant,
+    value: Value
+) -> Resident<|region|::ActiveVirtual, |region|::ReadWrite, Value, addr> in Live<Pinned>
+    requires runtime_addr == addr, embed(length) == embed(size_of::<Value>()), embed(addr) % embed(align_of::<Value>()) == 0
+    reaches none;
+
+boundary machine initialize_in_place_in_raw<AddressSpace, Fill, Value, addr: address, length: u64>(
+    runtime_addr: address,
+    region: |region|::Region<AddressSpace, |region|::ReadWrite, Fill, addr, length> in |region|::Region::Backed & |region|::Region::Vacant,
+    value: Value,
+    active: @|region|::ActiveAddressSpace<AddressSpace> in |region|::ActiveAddressSpace::Active
+) -> Resident<AddressSpace, |region|::ReadWrite, Value, addr> in Live<Pinned>
+    requires runtime_addr == addr, embed(length) == embed(size_of::<Value>()), embed(addr) % embed(align_of::<Value>()) == 0
+    reaches none;
+
+// Construct a pinned `Value` directly at `addr` in `ActiveVirtual`.
+public machine initialize_in_place<Fill, Value, Context, const Init: InPlaceInitializer<Value, Context>, addr: address, length: u64>(
+    runtime_addr: address,
+    region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, Fill, addr, length> in |region|::Region::Backed & |region|::Region::Vacant,
+    context: Context
+) -> Resident<|region|::ActiveVirtual, |region|::ReadWrite, Value, addr> in Live<Pinned>
+    requires runtime_addr == addr, embed(length) == embed(size_of::<Value>()), embed(addr) % embed(align_of::<Value>()) == 0
+    reaches none {
+    let value: Value = Init::construct(runtime_addr, context);
+    initialize_in_place_raw::<Fill, Value, addr, length>(runtime_addr, region, value)
+}
+
+// Multi-address-space pinned in-place construction.
+public machine initialize_in_place_in<AddressSpace, Fill, Value, Context, const Init: InPlaceInitializer<Value, Context>, addr: address, length: u64>(
+    runtime_addr: address,
+    region: |region|::Region<AddressSpace, |region|::ReadWrite, Fill, addr, length> in |region|::Region::Backed & |region|::Region::Vacant,
+    context: Context,
+    active: @|region|::ActiveAddressSpace<AddressSpace> in |region|::ActiveAddressSpace::Active
+) -> Resident<AddressSpace, |region|::ReadWrite, Value, addr> in Live<Pinned>
+    requires runtime_addr == addr, embed(length) == embed(size_of::<Value>()), embed(addr) % embed(align_of::<Value>()) == 0
+    reaches none {
+    let value: Value = Init::construct(runtime_addr, context);
+    initialize_in_place_in_raw::<AddressSpace, Fill, Value, addr, length>(runtime_addr, region, value, active)
+}
+
+// Move a non-pinned (`Movable`) `Value` out of `ActiveVirtual` storage,
+// returning `MovedOut` with vacated `Region in Backed & Vacant` (`UnknownFill`).
+public boundary machine move_out<Value, addr: address, length: u64>(
+    runtime_addr: address,
+    resident: Resident<|region|::ActiveVirtual, |region|::ReadWrite, Value, addr> in Live<Movable>
+) -> MovedOut<|region|::ActiveVirtual, Value, addr, length>
+    requires runtime_addr == addr, embed(length) == embed(size_of::<Value>()), |region|::no_wrap(addr, length)
+    reaches none;
+
+// Multi-address-space `move_out` requiring a live `ActiveAddressSpace` witness.
+public boundary machine move_out_in<AddressSpace, Value, addr: address, length: u64>(
+    runtime_addr: address,
+    resident: Resident<AddressSpace, |region|::ReadWrite, Value, addr> in Live<Movable>,
+    active: @|region|::ActiveAddressSpace<AddressSpace> in |region|::ActiveAddressSpace::Active
+) -> MovedOut<AddressSpace, Value, addr, length>
+    requires runtime_addr == addr, embed(length) == embed(size_of::<Value>()), |region|::no_wrap(addr, length)
+    reaches none;
+
+// Checked in-place destructor trait for `destroy_in_place` /
+// `destroy_in_place_in`. Returns unit (`()`) and reaches none, so a pinned
+// value can never escape through its destructor while linear fields are
+// explicitly discharged.
+public trait InPlaceDestructor<Value, Context> {
+    machine destroy(
+        slot_address: address,
+        value: Value,
+        context: Context
+    )
+        reaches none;
+}
+
+boundary machine destroy_take_raw<Mobility, Value, Context, addr: address, length: u64>(
+    runtime_addr: address,
+    resident: Resident<|region|::ActiveVirtual, |region|::ReadWrite, Value, addr> in Live<Mobility>
+) -> MovedOut<|region|::ActiveVirtual, Value, addr, length>
+    requires runtime_addr == addr, embed(length) == embed(size_of::<Value>()), |region|::no_wrap(addr, length)
+    reaches none;
+
+boundary machine destroy_take_in_raw<AddressSpace, Mobility, Value, Context, addr: address, length: u64>(
+    runtime_addr: address,
+    resident: Resident<AddressSpace, |region|::ReadWrite, Value, addr> in Live<Mobility>,
+    active: @|region|::ActiveAddressSpace<AddressSpace> in |region|::ActiveAddressSpace::Active
+) -> MovedOut<AddressSpace, Value, addr, length>
+    requires runtime_addr == addr, embed(length) == embed(size_of::<Value>()), |region|::no_wrap(addr, length)
+    reaches none;
+
+// Tear down any `Live` resident (`Pinned` or `Movable`, linear or affine) in
+// `ActiveVirtual` and recover vacant `ReadWrite` `UnknownFill` backing.
+public machine destroy_in_place<Mobility, Value, Context, const Destructor: InPlaceDestructor<Value, Context>, addr: address, length: u64>(
+    runtime_addr: address,
+    resident: Resident<|region|::ActiveVirtual, |region|::ReadWrite, Value, addr> in Live<Mobility>,
+    context: Context
+) -> |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, addr, length> in |region|::Region::Backed & |region|::Region::Vacant
+    requires runtime_addr == addr, embed(length) == embed(size_of::<Value>()), |region|::no_wrap(addr, length)
+    reaches none {
+    let taken: MovedOut<|region|::ActiveVirtual, Value, addr, length> = destroy_take_raw::<Mobility, Value, Context, addr, length>(runtime_addr, resident);
+    let { value, vacated } = taken;
+    Destructor::destroy(runtime_addr, value, context);
+    vacated
+}
+
+// Multi-address-space in-place teardown.
+public machine destroy_in_place_in<AddressSpace, Mobility, Value, Context, const Destructor: InPlaceDestructor<Value, Context>, addr: address, length: u64>(
+    runtime_addr: address,
+    resident: Resident<AddressSpace, |region|::ReadWrite, Value, addr> in Live<Mobility>,
+    context: Context,
+    active: @|region|::ActiveAddressSpace<AddressSpace> in |region|::ActiveAddressSpace::Active
+) -> |region|::Region<AddressSpace, |region|::ReadWrite, |region|::UnknownFill, addr, length> in |region|::Region::Backed & |region|::Region::Vacant
+    requires runtime_addr == addr, embed(length) == embed(size_of::<Value>()), |region|::no_wrap(addr, length)
+    reaches none {
+    let taken: MovedOut<AddressSpace, Value, addr, length> = destroy_take_in_raw::<AddressSpace, Mobility, Value, Context, addr, length>(
+        runtime_addr,
+        resident,
+        active
+    );
+    let { value, vacated } = taken;
+    Destructor::destroy(runtime_addr, value, context);
+    vacated
+}
+
+// Zero-instruction shared borrow of a live resident (`ReadOnly` or `ReadWrite`,
+// `Pinned` or `Movable`; rejects `Unmapped`).
+public boundary machine borrow_resident<'view, Access, Mobility, Value, addr: address>(
+    runtime_addr: address,
+    resident: @'view Resident<|region|::ActiveVirtual, Access, Value, addr> in Live<Mobility>
+) -> @'view Value
+    requires runtime_addr == addr
+    reaches none;
+
+// Multi-address-space shared borrow binding `'view` to both `resident` and
+// `active`.
+public boundary machine borrow_resident_in<'view, AddressSpace, Access, Mobility, Value, addr: address>(
+    runtime_addr: address,
+    resident: @'view Resident<AddressSpace, Access, Value, addr> in Live<Mobility>,
+    active: @'view |region|::ActiveAddressSpace<AddressSpace> in |region|::ActiveAddressSpace::Active
+) -> @'view Value
+    requires runtime_addr == addr
+    reaches none;
+
+// Zero-instruction exclusive mutable borrow of a movable `ReadWrite` resident.
+// Rejects `Pinned`, `ReadOnly`, and `Unmapped`.
+public boundary machine borrow_resident_mut<'view, Value, addr: address>(
+    runtime_addr: address,
+    resident: @'view mutable Resident<|region|::ActiveVirtual, |region|::ReadWrite, Value, addr> in Live<Movable>
+) -> @'view mutable Value
+    requires runtime_addr == addr
+    reaches none;
+
+// Multi-address-space exclusive mutable borrow of a movable `ReadWrite`
+// resident, binding `'view` to both `resident` (exclusive) and `active`
+// (shared).
+public boundary machine borrow_resident_mut_in<'view, AddressSpace, Value, addr: address>(
+    runtime_addr: address,
+    resident: @'view mutable Resident<AddressSpace, |region|::ReadWrite, Value, addr> in Live<Movable>,
+    active: @'view |region|::ActiveAddressSpace<AddressSpace> in |region|::ActiveAddressSpace::Active
+) -> @'view mutable Value
+    requires runtime_addr == addr
+    reaches none;
+
+// Zero-instruction non-moving exclusive view over a live `ReadWrite` resident
+// (valid for `Pinned` and `Movable` values). Never unwraps to `@mutable Value`.
+public boundary machine borrow_pinned_mut<'view, Mobility, Value, addr: address>(
+    runtime_addr: address,
+    resident: @'view mutable Resident<|region|::ActiveVirtual, |region|::ReadWrite, Value, addr> in Live<Mobility>
+) -> PinnedMut<'view, Value> in PinnedMut::Valid
+    requires runtime_addr == addr
+    reaches none;
+
+// Multi-address-space non-moving exclusive view binding `'view` to both
+// `resident` (exclusive) and `active` (shared).
+public boundary machine borrow_pinned_mut_in<'view, AddressSpace, Mobility, Value, addr: address>(
+    runtime_addr: address,
+    resident: @'view mutable Resident<AddressSpace, |region|::ReadWrite, Value, addr> in Live<Mobility>,
+    active: @'view |region|::ActiveAddressSpace<AddressSpace> in |region|::ActiveAddressSpace::Active
+) -> PinnedMut<'view, Value> in PinnedMut::Valid
+    requires runtime_addr == addr
+    reaches none;
+
+// Scoped stack backing: exposes an aligned stack buffer `[u64; Words]` as a
+// checked `Region<ActiveVirtual, ReadWrite, UnknownFill, base, Length> in
+// Backed & Vacant` for the duration of `Scope::run`, requiring the full vacant
+// region to be returned before `buffer`'s exclusive borrow ends.
+public data StackRegionReturn<base: address, length: u64, Output> [linear] {
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
+    output: Output;
+}
+
+public trait StackRegionScope<const Length: u64, Context, Output> {
+    machine run<base: address>(
+        runtime_base: address,
+        region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, Length> in |region|::Region::Backed & |region|::Region::Vacant,
+        context: Context
+    ) -> StackRegionReturn<base, Length, Output>
+        requires runtime_base == base, embed(base) % 8 == 0
+        reaches none;
+}
+
+data OpenedStackRegion<'buf, length: u64> [linear] {
+    base: address;
+    region [erased]: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant;
+}
+
+boundary machine stack_backing_open<'buf, const Words: u64, const Length: u64>(
+    buffer: @'buf mutable [u64; Words]
+) -> OpenedStackRegion<'buf, Length>
+    requires embed(Words) >= 1, embed(Words) * 8 == embed(Length)
+    ensures embed(result.base) % 8 == 0
+    reaches none;
+
+boundary machine stack_backing_close<base: address, length: u64>(
+    region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant
+)
+    reaches none;
+
+public machine with_stack_region<const Words: u64, const Length: u64, Context, Output, const Scope: StackRegionScope<Length, Context, Output>>(
+    buffer: @mutable [u64; Words],
+    context: Context
+) -> Output
+    requires embed(Words) >= 1, embed(Words) * 8 == embed(Length)
+    reaches none {
+    let opened: OpenedStackRegion<'_, Length> = stack_backing_open::<Words, Length>(buffer);
+    let { base, region } = opened;
+    let finished: StackRegionReturn<base, Length, Output> = Scope::run::<base>(base, region, context);
+    let { region as returned, output } = finished;
+    stack_backing_close::<base, Length>(returned);
+    output
+}

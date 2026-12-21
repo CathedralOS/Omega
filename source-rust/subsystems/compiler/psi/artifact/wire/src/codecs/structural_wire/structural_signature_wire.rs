@@ -156,7 +156,8 @@ impl Field<language_core::sealed_intrinsics::HostedOperation> for HostedOperatio
 }
 
 use language_core::sealed_intrinsics::{
-    ActivationOperation, ByteRunOperation, RunPartitionOperation, RunSliceOperation,
+    ActivationOperation, ByteRunOperation, CoreResidentOperation, RunPartitionOperation,
+    RunSliceOperation,
 };
 wire_enum! {
     ActivationOp: ActivationOperation, "activation control operation" {
@@ -181,6 +182,18 @@ wire_enum! {
         1 => RetireByteRun,
         2 => RetirePlainRun,
     }
+    CoreResidentOp: CoreResidentOperation, "core resident operation" {
+        0 => Initialize,
+        1 => InitializePinned,
+        2 => MoveOut,
+        3 => DestroyTake,
+        4 => BorrowShared,
+        5 => BorrowMut,
+        6 => BorrowPinnedMut,
+        7 => PinnedAsRef,
+        8 => StackBackingOpen,
+        9 => StackBackingClose,
+    }
     Execution: CheckedBoundaryExecution, "checked boundary execution" {
         0 => Provider,
         1 => AccessInitialize,
@@ -203,6 +216,11 @@ wire_enum! {
         18 => ZeroedRun { element: Id },
         19 => AlphaConsoleReadByte,
         20 => AlphaConsoleWriteByte,
+        21 => CoreResident(operation: CoreResidentOp),
+        22 => CoreResidentPinnedFieldMut {
+            owner: Id,
+            field: Id,
+        },
     }
     Role: BoundaryDeclarationRole, "BoundaryDeclarationRole" { 0 => Callable, 1 => ContractEvidence }
     RequirementKind: BoundaryRequirementKind, "BoundaryRequirementKind" {
@@ -350,6 +368,46 @@ mod execution_tag_tests {
                 CheckedBoundaryExecution::ByteRun(ByteRunOperation::RetirePlainRun),
                 [16_u8, 2],
             ),
+            (
+                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::Initialize),
+                [21_u8, 0],
+            ),
+            (
+                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::InitializePinned),
+                [21_u8, 1],
+            ),
+            (
+                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::MoveOut),
+                [21_u8, 2],
+            ),
+            (
+                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::DestroyTake),
+                [21_u8, 3],
+            ),
+            (
+                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::BorrowShared),
+                [21_u8, 4],
+            ),
+            (
+                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::BorrowMut),
+                [21_u8, 5],
+            ),
+            (
+                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::BorrowPinnedMut),
+                [21_u8, 6],
+            ),
+            (
+                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::PinnedAsRef),
+                [21_u8, 7],
+            ),
+            (
+                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::StackBackingOpen),
+                [21_u8, 8],
+            ),
+            (
+                CheckedBoundaryExecution::CoreResident(CoreResidentOperation::StackBackingClose),
+                [21_u8, 9],
+            ),
         ] {
             let mut writer = Writer::default();
             Execution::write(&mut writer, &value).unwrap();
@@ -359,6 +417,16 @@ mod execution_tag_tests {
             assert_eq!(Execution::read(&mut reader).unwrap(), value);
             assert_eq!(reader.remaining(), 0);
         }
+        let field_mut = CheckedBoundaryExecution::CoreResidentPinnedFieldMut {
+            owner: semantic_vocabulary::StructuralTypeId::new(7).expect("7"),
+            field: semantic_vocabulary::StructuralFieldId::new(3).expect("3"),
+        };
+        let mut writer = Writer::default();
+        Execution::write(&mut writer, &field_mut).unwrap();
+        let field_bytes = writer.finish();
+        let mut reader = Reader::new(&field_bytes);
+        assert_eq!(Execution::read(&mut reader).unwrap(), field_mut);
+        assert_eq!(reader.remaining(), 0);
         assert!(Execution::read(&mut Reader::new(&[])).is_err());
         assert!(Execution::read(&mut Reader::new(&[14])).is_err());
         assert!(Execution::read(&mut Reader::new(&[14, 2])).is_err());
@@ -366,6 +434,9 @@ mod execution_tag_tests {
         assert!(Execution::read(&mut Reader::new(&[15, 2])).is_err());
         assert!(Execution::read(&mut Reader::new(&[16])).is_err());
         assert!(Execution::read(&mut Reader::new(&[16, 3])).is_err());
+        assert!(Execution::read(&mut Reader::new(&[21])).is_err());
+        assert!(Execution::read(&mut Reader::new(&[21, 10])).is_err());
+        assert!(Execution::read(&mut Reader::new(&[22])).is_err());
         assert!(Execution::read(&mut Reader::new(&[255])).is_err());
     }
 }

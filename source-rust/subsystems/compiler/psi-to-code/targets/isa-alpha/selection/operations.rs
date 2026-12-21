@@ -815,6 +815,14 @@ impl Selector<'_> {
                     *source_count_offset,
                 )?;
             }
+            Operation::CoreResidentStore { .. }
+            | Operation::CoreResidentLoad { .. }
+            | Operation::CoreResidentProject { .. } => {
+                return Err(
+                    "Alpha bootstrap ISA does not yet select core::memory::resident operations"
+                        .to_string(),
+                );
+            }
             Operation::EstablishActivationClaim {
                 result,
                 bound,
@@ -1109,6 +1117,9 @@ impl Selector<'_> {
                     | Operation::MergeRun { .. }
                     | Operation::InitializeByteRun { .. }
                     | Operation::EstablishRunSlice { .. }
+                    | Operation::CoreResidentStore { .. }
+                    | Operation::CoreResidentLoad { .. }
+                    | Operation::CoreResidentProject { .. }
                     | Operation::EstablishNativeCodeLayout { .. }
                     | Operation::ProgramImageAddress { .. }
                     | Operation::MachineAddress { .. }

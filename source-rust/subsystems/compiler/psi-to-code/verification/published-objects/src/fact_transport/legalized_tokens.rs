@@ -149,6 +149,9 @@ pub(super) fn collect_legalized_exact_tokens(
                 | LegalizedScalarInstructionKind::MergeRun { .. }
                 | LegalizedScalarInstructionKind::InitializeByteRun { .. }
                 | LegalizedScalarInstructionKind::EstablishRunSlice { .. }
+                | LegalizedScalarInstructionKind::CoreResidentStore { .. }
+                | LegalizedScalarInstructionKind::CoreResidentLoad { .. }
+                | LegalizedScalarInstructionKind::CoreResidentProject { .. }
                 | LegalizedScalarInstructionKind::EstablishNativeCodeLayout { .. }
                 | LegalizedScalarInstructionKind::ProgramImageAddress { .. }
                 | LegalizedScalarInstructionKind::MachineAddress { .. }

@@ -299,6 +299,8 @@ pub(crate) fn settle_compiler_builtins<'request>(
             | CompilerBuiltinExecution::RunSlice(_)
             | CompilerBuiltinExecution::ByteRun(_)
             | CompilerBuiltinExecution::ZeroedRun
+            | CompilerBuiltinExecution::CoreResident(_)
+            | CompilerBuiltinExecution::CoreResidentPinnedFieldMut
             | CompilerBuiltinExecution::AlphaConsoleReadByte
             | CompilerBuiltinExecution::AlphaConsoleWriteByte => {
                 return Err(vec![
@@ -521,6 +523,8 @@ impl<'a> ResolvedBuiltin<'a> {
             | Intrinsic::RunPartition(_)
             | Intrinsic::RunSlice(_)
             | Intrinsic::ByteRun(_)
+            | Intrinsic::CoreResident(_)
+            | Intrinsic::CoreResidentPinnedFieldMut
             | Intrinsic::StaticInterrupt(_)
             | Intrinsic::AlphaConsoleReadByte
             | Intrinsic::AlphaConsoleWriteByte => None,
@@ -616,6 +620,8 @@ fn compiler_builtin_completion(execution: CompilerBuiltinExecution) -> BoundaryC
         | CompilerBuiltinExecution::RunSlice(_)
         | CompilerBuiltinExecution::ByteRun(_)
         | CompilerBuiltinExecution::ZeroedRun
+        | CompilerBuiltinExecution::CoreResident(_)
+        | CompilerBuiltinExecution::CoreResidentPinnedFieldMut
         | CompilerBuiltinExecution::NearestIeeeFloatArithmetic { .. }
         | CompilerBuiltinExecution::AccessorScalarAccess { .. }
         | CompilerBuiltinExecution::WasmMemoryGrow

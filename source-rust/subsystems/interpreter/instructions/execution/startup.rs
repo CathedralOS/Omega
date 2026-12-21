@@ -214,6 +214,7 @@ impl<'artifact> TerminalExecution<'artifact> {
             component_lent_host_atoms: RuntimeRows::new(account.as_ref()),
             component_borrowed_addresses: RuntimeRows::new(account.as_ref()),
             guest_address_table: Default::default(),
+            core_residents: Default::default(),
             mem_arena: crate::memory::mem_arena::LeafPsiMemArena::new(),
             next_host_atom_collection_size: 1024,
             scalar_array_values: crate::storage::scalar_array::ScalarArrayBindings::new(

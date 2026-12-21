@@ -523,6 +523,9 @@ fn try_analyze_header(
             | Kind::MergeRun { .. }
             | Kind::InitializeByteRun { .. }
             | Kind::EstablishRunSlice { .. }
+            | Kind::CoreResidentStore { .. }
+            | Kind::CoreResidentLoad { .. }
+            | Kind::CoreResidentProject { .. }
             | Kind::EstablishNativeCodeLayout { .. }
             | Kind::ProgramImageAddress { .. }
             | Kind::MachineAddress { .. }
@@ -697,6 +700,9 @@ fn try_analyze_header(
                 | Kind::MergeRun { .. }
                 | Kind::InitializeByteRun { .. }
                 | Kind::EstablishRunSlice { .. }
+                | Kind::CoreResidentStore { .. }
+                | Kind::CoreResidentLoad { .. }
+                | Kind::CoreResidentProject { .. }
                 | Kind::EstablishNativeCodeLayout { .. }
                 | Kind::ProgramImageAddress { .. }
                 | Kind::MachineAddress { .. }
@@ -808,6 +814,9 @@ fn try_analyze_header(
         | Kind::MergeRun { .. }
         | Kind::InitializeByteRun { .. }
         | Kind::EstablishRunSlice { .. }
+        | Kind::CoreResidentStore { .. }
+        | Kind::CoreResidentLoad { .. }
+        | Kind::CoreResidentProject { .. }
         | Kind::EstablishNativeCodeLayout { .. }
         | Kind::ProgramImageAddress { .. }
         | Kind::MachineAddress { .. }
@@ -1034,6 +1043,9 @@ fn try_analyze_header(
             | Kind::MergeRun { .. }
             | Kind::InitializeByteRun { .. }
             | Kind::EstablishRunSlice { .. }
+            | Kind::CoreResidentStore { .. }
+            | Kind::CoreResidentLoad { .. }
+            | Kind::CoreResidentProject { .. }
             | Kind::EstablishNativeCodeLayout { .. }
             | Kind::ProgramImageAddress { .. }
             | Kind::MachineAddress { .. }
@@ -1339,6 +1351,9 @@ fn try_analyze_header(
                     | Kind::MergeRun { .. }
                     | Kind::InitializeByteRun { .. }
                     | Kind::EstablishRunSlice { .. }
+                    | Kind::CoreResidentStore { .. }
+                    | Kind::CoreResidentLoad { .. }
+                    | Kind::CoreResidentProject { .. }
                     | Kind::EstablishNativeCodeLayout { .. }
                     | Kind::ProgramImageAddress { .. }
                     | Kind::MachineAddress { .. }
@@ -1552,6 +1567,9 @@ fn try_analyze_header(
             | Kind::MergeRun { .. }
             | Kind::InitializeByteRun { .. }
             | Kind::EstablishRunSlice { .. }
+            | Kind::CoreResidentStore { .. }
+            | Kind::CoreResidentLoad { .. }
+            | Kind::CoreResidentProject { .. }
             | Kind::EstablishNativeCodeLayout { .. }
             | Kind::ProgramImageAddress { .. }
             | Kind::MachineAddress { .. }

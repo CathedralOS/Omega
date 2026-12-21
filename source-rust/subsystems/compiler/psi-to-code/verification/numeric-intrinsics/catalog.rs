@@ -439,6 +439,8 @@ pub const fn catalog_realization(
         | CompilerIntrinsicExecutionIdentity::RunSlice(_)
         | CompilerIntrinsicExecutionIdentity::ByteRun(_)
         | CompilerIntrinsicExecutionIdentity::ZeroedRun
+        | CompilerIntrinsicExecutionIdentity::CoreResident(_)
+        | CompilerIntrinsicExecutionIdentity::CoreResidentPinnedFieldMut
         | CompilerIntrinsicExecutionIdentity::AccessorScalarAccess { .. }
         | CompilerIntrinsicExecutionIdentity::PrimitiveIntegerComparison { .. } => return None,
     };

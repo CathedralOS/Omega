@@ -1024,12 +1024,11 @@ fn lower_nested_field_value_indices(
     let syntax = context.syntax;
     let mut unwrapped_ref = field_type_ref;
     while unwrapped_ref.is_valid() {
-        let TypeReferenceNode::Constrained { base_type, .. } =
-            syntax.type_references.type_reference(unwrapped_ref)
-        else {
-            break;
-        };
-        unwrapped_ref = *base_type;
+        match syntax.type_references.type_reference(unwrapped_ref) {
+            TypeReferenceNode::Constrained { base_type, .. } => unwrapped_ref = *base_type,
+            TypeReferenceNode::Reference { referee, .. } => unwrapped_ref = *referee,
+            _ => break,
+        }
     }
     if !unwrapped_ref.is_valid() {
         return Ok(());
@@ -1071,6 +1070,20 @@ fn lower_nested_field_value_indices(
             _ => None,
         }
     };
+    let resolve_named = |spelling: &str, scalar: ScalarType| -> Checked<ScalarTerm> {
+        if let Some(term) = sibling_term(spelling, scalar) {
+            return Ok(term);
+        }
+        if let Some((_, bound_term, bound_scalar)) = scope
+            .const_bindings
+            .iter()
+            .find(|(bound, _, _)| bound == spelling)
+            && *bound_scalar == scalar
+        {
+            return Ok(bound_term.clone());
+        }
+        Err(invalid())
+    };
     for erased_field in inner_record
         .erased
         .iter()
@@ -1088,21 +1101,7 @@ fn lower_nested_field_value_indices(
                     .get(position)
                     .ok_or_else(invalid)?;
                 match syntax.type_references.type_reference(argument) {
-                    TypeReferenceNode::Named(name) => {
-                        let spelling = name.as_str(syntax);
-                        if let Some(term) = sibling_term(spelling, scalar) {
-                            term
-                        } else if let Some((_, bound_term, bound_scalar)) = scope
-                            .const_bindings
-                            .iter()
-                            .find(|(bound, _, _)| bound == spelling)
-                            && *bound_scalar == scalar
-                        {
-                            bound_term.clone()
-                        } else {
-                            return Err(invalid());
-                        }
-                    }
+                    TypeReferenceNode::Named(name) => resolve_named(name.as_str(syntax), scalar)?,
                     TypeReferenceNode::ConstExpression(handle) => {
                         lower_scalar_term(context, scope, *handle, Some(scalar))?.0
                     }
@@ -1139,12 +1138,12 @@ fn lower_nested_field_value_indices(
                             lower_scalar_term(context, scope, *handle, Some(scalar))?.0
                         }
                         TypeReferenceNode::Named(name) => {
-                            sibling_term(name.as_str(syntax), scalar).ok_or_else(invalid)?
+                            resolve_named(name.as_str(syntax), scalar)?
                         }
                         _ => return Err(invalid()),
                     }
                 } else if let Some(name) = static_arg.path.last() {
-                    sibling_term(name.as_str(syntax), scalar).ok_or_else(invalid)?
+                    resolve_named(name.as_str(syntax), scalar)?
                 } else {
                     return Err(invalid());
                 }

@@ -943,6 +943,11 @@ pub enum BoundaryRealization {
     ZeroedRun {
         element: semantic_vocabulary::StructuralTypeId,
     },
+    CoreResident(language_core::sealed_intrinsics::CoreResidentOperation),
+    CoreResidentPinnedFieldMut {
+        owner: semantic_vocabulary::StructuralTypeId,
+        field: semantic_vocabulary::StructuralFieldId,
+    },
     StaticInterrupt {
         boundary: semantic_vocabulary::BoundaryMachineId,
         operation: language_core::static_interrupts::StaticInterruptOperation,

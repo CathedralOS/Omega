@@ -1059,6 +1059,14 @@ pub(crate) fn select_with_descriptors(
                     &mut byte_locals,
                 )?;
             }
+            Operation::CoreResidentStore { .. }
+            | Operation::CoreResidentLoad { .. }
+            | Operation::CoreResidentProject { .. } => {
+                return Err(
+                    "Alpha bootstrap ISA does not yet select core::memory::resident operations"
+                        .to_string(),
+                );
+            }
             Operation::EstablishActivationClaim {
                 result,
                 bound,

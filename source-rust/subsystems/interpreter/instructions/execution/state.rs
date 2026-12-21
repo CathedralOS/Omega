@@ -122,6 +122,7 @@ pub struct TerminalExecution<'artifact> {
         crate::storage::storage_addresses::ScalarStorageAddress,
     >,
     pub(crate) guest_address_table: crate::storage_primitives::guest_memory::GuestAddressTable,
+    pub(crate) core_residents: crate::storage::provider_storage::core_resident::CoreResidentStorage,
     pub(crate) mem_arena: crate::memory::mem_arena::LeafPsiMemArena,
     pub(crate) next_host_atom_collection_size: usize,
     pub(crate) scalar_array_values: crate::storage::scalar_array::ScalarArrayBindings,

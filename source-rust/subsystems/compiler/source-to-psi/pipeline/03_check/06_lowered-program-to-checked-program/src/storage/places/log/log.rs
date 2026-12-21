@@ -1706,25 +1706,38 @@ impl<'a> Storage<'a> {
         let OperationKind::BoundaryCall { boundary, .. } = &operation.kind else {
             return false;
         };
-        let (preserves_extent_descriptor, is_run_slice) = self
+        let (preserves_extent_descriptor, is_run_slice, is_core_resident_view) = self
             .module
             .boundary_machine(*boundary)
             .and_then(|decl| decl.declaration.as_ref())
-            .map_or((false, false), |decl| {
+            .map_or((false, false, false), |decl| {
+                let core_resident_view = matches!(
+                    decl.execution,
+                    terminal_psi::CheckedBoundaryExecution::CoreResident(
+                        language_core::sealed_intrinsics::CoreResidentOperation::BorrowShared
+                            | language_core::sealed_intrinsics::CoreResidentOperation::BorrowMut
+                            | language_core::sealed_intrinsics::CoreResidentOperation::BorrowPinnedMut
+                            | language_core::sealed_intrinsics::CoreResidentOperation::PinnedAsRef
+                    ) | terminal_psi::CheckedBoundaryExecution::CoreResidentPinnedFieldMut { .. }
+                );
                 (
                     matches!(
                         decl.execution,
                         terminal_psi::CheckedBoundaryExecution::AccessView
                             | terminal_psi::CheckedBoundaryExecution::RunSlice(_)
-                    ),
+                    ) || core_resident_view,
                     matches!(
                         decl.execution,
                         terminal_psi::CheckedBoundaryExecution::RunSlice(_)
                     ),
+                    core_resident_view,
                 )
             });
         if !preserves_extent_descriptor || roots.len() == 0 {
             return false;
+        }
+        if is_core_resident_view {
+            return true;
         }
         let mut roots = roots;
         roots.all(|root| self.is_borrowed_descriptor_root(root, is_run_slice))

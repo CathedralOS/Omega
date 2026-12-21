@@ -592,6 +592,46 @@ pub(crate) fn project(
             result_byte_size: *result_byte_size,
             result_alignment: *result_alignment,
         },
+        Operation::CoreResidentStore {
+            result_home,
+            address,
+            value,
+            result_byte_size,
+            result_alignment,
+            ..
+        } => Kind::CoreResidentStore {
+            result: result(result_home)?,
+            address: *address,
+            value: value.clone(),
+            result_byte_size: *result_byte_size,
+            result_alignment: *result_alignment,
+        },
+        Operation::CoreResidentLoad {
+            result_home,
+            address,
+            value_offset,
+            value_byte_size,
+            result_byte_size,
+            result_alignment,
+            ..
+        } => Kind::CoreResidentLoad {
+            result: result(result_home)?,
+            address: *address,
+            value_offset: *value_offset,
+            value_byte_size: *value_byte_size,
+            result_byte_size: *result_byte_size,
+            result_alignment: *result_alignment,
+        },
+        Operation::CoreResidentProject {
+            result_home,
+            address_source,
+            scalar_codec,
+            ..
+        } => Kind::CoreResidentProject {
+            result: result(result_home)?,
+            address_source: address_source.clone(),
+            scalar_codec: *scalar_codec,
+        },
         Operation::EstablishNativeCodeLayout {
             result_home,
             machine,
@@ -818,6 +858,8 @@ pub(crate) fn project(
             | target_operations::BoundaryRealization::RunSlice(_)
             | target_operations::BoundaryRealization::ByteRun(_)
             | target_operations::BoundaryRealization::ZeroedRun { .. }
+            | target_operations::BoundaryRealization::CoreResident(_)
+            | target_operations::BoundaryRealization::CoreResidentPinnedFieldMut { .. }
             | target_operations::BoundaryRealization::StaticInterrupt { .. }
             | target_operations::BoundaryRealization::AccessLifecycle { .. }
             | target_operations::BoundaryRealization::ProgramImageRetainedSuffixStart

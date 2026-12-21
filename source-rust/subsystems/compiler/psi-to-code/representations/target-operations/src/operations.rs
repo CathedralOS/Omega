@@ -159,6 +159,29 @@ pub enum TargetUnitOperation {
         result_byte_size: u32,
         result_alignment: u32,
     },
+    CoreResidentStore {
+        psi_operation: OperationId,
+        result_home: TargetStructuralHomeRequirement,
+        address: ValueId,
+        value: crate::CoreResidentValueSource,
+        result_byte_size: u32,
+        result_alignment: u32,
+    },
+    CoreResidentLoad {
+        psi_operation: OperationId,
+        result_home: TargetStructuralHomeRequirement,
+        address: ValueId,
+        value_offset: u32,
+        value_byte_size: u32,
+        result_byte_size: u32,
+        result_alignment: u32,
+    },
+    CoreResidentProject {
+        psi_operation: OperationId,
+        result_home: TargetStructuralHomeRequirement,
+        address_source: crate::CoreResidentAddressSource,
+        scalar_codec: Option<u64>,
+    },
     EstablishNativeCodeLayout {
         psi_operation: OperationId,
         result_home: crate::TargetStructuralHomeRequirement,
@@ -758,6 +781,9 @@ impl TargetUnitOperation {
             | Self::MergeRun { .. }
             | Self::InitializeByteRun { .. }
             | Self::EstablishRunSlice { .. }
+            | Self::CoreResidentStore { .. }
+            | Self::CoreResidentLoad { .. }
+            | Self::CoreResidentProject { .. }
             | Self::EstablishNativeCodeLayout { .. }
             | Self::AccessorScalarAccess { .. }
             | Self::AtomicFence { .. }
@@ -943,6 +969,21 @@ impl TargetUnitOperation {
                 ..
             }
             | Self::EstablishRunSlice {
+                psi_operation,
+                result_home,
+                ..
+            }
+            | Self::CoreResidentStore {
+                psi_operation,
+                result_home,
+                ..
+            }
+            | Self::CoreResidentLoad {
+                psi_operation,
+                result_home,
+                ..
+            }
+            | Self::CoreResidentProject {
                 psi_operation,
                 result_home,
                 ..

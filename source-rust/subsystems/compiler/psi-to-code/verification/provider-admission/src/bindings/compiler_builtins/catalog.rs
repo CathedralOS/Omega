@@ -67,6 +67,12 @@ fn compiler_builtin_execution(
             Some(CompilerBuiltinExecution::ByteRun(operation))
         }
         CompilerIntrinsicExecutionIdentity::ZeroedRun => Some(CompilerBuiltinExecution::ZeroedRun),
+        CompilerIntrinsicExecutionIdentity::CoreResident(operation) => {
+            Some(CompilerBuiltinExecution::CoreResident(operation))
+        }
+        CompilerIntrinsicExecutionIdentity::CoreResidentPinnedFieldMut => {
+            Some(CompilerBuiltinExecution::CoreResidentPinnedFieldMut)
+        }
         CompilerIntrinsicExecutionIdentity::ProgramImageRetainedSuffixStart => {
             Some(CompilerBuiltinExecution::ProgramImageRetainedSuffixStart)
         }

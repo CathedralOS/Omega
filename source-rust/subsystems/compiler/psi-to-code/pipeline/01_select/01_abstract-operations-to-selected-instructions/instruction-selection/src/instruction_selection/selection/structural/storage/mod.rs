@@ -24,6 +24,7 @@
 // aggregate record/sum construction live in sibling modules under `structural/`.
 
 pub(crate) mod activation_storage;
+pub(crate) mod core_resident;
 pub(crate) mod local_storage;
 pub(crate) mod native_code_layout;
 pub(crate) mod primitive_locals;

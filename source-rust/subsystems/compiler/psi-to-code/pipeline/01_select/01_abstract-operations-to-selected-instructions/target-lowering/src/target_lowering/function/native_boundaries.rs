@@ -41,6 +41,8 @@ pub(super) fn unsupported_scalar_call(
                         | BoundaryRealization::RunSlice(_)
                         | BoundaryRealization::ByteRun(_)
                         | BoundaryRealization::ZeroedRun { .. }
+                        | BoundaryRealization::CoreResident(_)
+                        | BoundaryRealization::CoreResidentPinnedFieldMut { .. }
                 )) | Some(
                     target_operations::BoundarySettlementRealization::NormalizedForeignCall(_)
                 )

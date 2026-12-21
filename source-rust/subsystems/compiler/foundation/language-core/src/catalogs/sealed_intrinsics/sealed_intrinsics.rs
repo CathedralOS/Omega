@@ -103,6 +103,8 @@ impl SealedIntrinsic {
                         | CompilerPrimitive::RunSlice(_)
                         | CompilerPrimitive::ByteRun(_)
                         | CompilerPrimitive::ZeroedRun
+                        | CompilerPrimitive::CoreResident(_)
+                        | CompilerPrimitive::CoreResidentPinnedFieldMut
                         | CompilerPrimitive::Collection(_)
                 )
         )
@@ -125,6 +127,8 @@ pub enum CompilerPrimitive {
     RunSlice(RunSliceOperation),
     ByteRun(ByteRunOperation),
     ZeroedRun,
+    CoreResident(CoreResidentOperation),
+    CoreResidentPinnedFieldMut,
     NativeBorrow(NativeBorrow),
     ScalarBit(ScalarBitPrimitive),
     ByteWordAccess(ByteWordAccessPrimitive),
@@ -252,6 +256,22 @@ pub enum ByteRunOperation {
     InitializeZeroedBytes,
     RetireByteRun,
     RetirePlainRun,
+}
+
+/// Core memory single-cell residency, pinned in-place lifecycle, and scoped
+/// stack backing primitives in `core/memory/resident.omg`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CoreResidentOperation {
+    Initialize,
+    InitializePinned,
+    MoveOut,
+    DestroyTake,
+    BorrowShared,
+    BorrowMut,
+    BorrowPinnedMut,
+    PinnedAsRef,
+    StackBackingOpen,
+    StackBackingClose,
 }
 
 /// Free placed scalar primitives in `layout.omg`.
@@ -1026,6 +1046,148 @@ const ROWS: &[SealedIntrinsicRow] = &[
         BundledFile::CoreRun,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::ByteRun(
             ByteRunOperation::RetirePlainRun,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "initialize",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::Initialize,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "initialize_in",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::Initialize,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "initialize_in_place_raw",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::InitializePinned,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "initialize_in_place_in_raw",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::InitializePinned,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "move_out",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::MoveOut,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "move_out_in",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::MoveOut,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "destroy_take_raw",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::DestroyTake,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "destroy_take_in_raw",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::DestroyTake,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "borrow_resident",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::BorrowShared,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "borrow_resident_in",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::BorrowShared,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "borrow_resident_mut",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::BorrowMut,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "borrow_resident_mut_in",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::BorrowMut,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "borrow_pinned_mut",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::BorrowPinnedMut,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "borrow_pinned_mut_in",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::BorrowPinnedMut,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "pinned_as_ref",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::PinnedAsRef,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "pinned_field_mut",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResidentPinnedFieldMut),
+    ),
+    row(
+        "memory/resident.omg",
+        "stack_backing_open",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::StackBackingOpen,
+        )),
+    ),
+    row(
+        "memory/resident.omg",
+        "stack_backing_close",
+        BundledFile::CoreResident,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CoreResident(
+            CoreResidentOperation::StackBackingClose,
         )),
     ),
     row(
