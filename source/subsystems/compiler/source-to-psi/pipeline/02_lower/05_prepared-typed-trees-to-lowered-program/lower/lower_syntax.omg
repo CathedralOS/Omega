@@ -2810,37 +2810,20 @@ machine finish_lower_expr(
                                 },
                                 |exprs|::ExpressionNode::StructLiteral { value } -> {
                                     let constructor: u32 = resolved.expr_syms[slot];
-                                    match |prelude_lower|::is_synthetic_prelude_variant(resolved, typed, constructor) {
-                                        true ->
-                                            |prelude_lower|::emit_prelude_variant_literal(
-                                                source,
-                                                tables,
-                                                resolved,
-                                                typed,
-                                                block_id,
-                                                constructor,
-                                                expr_ty,
-                                                value.fields,
-                                                value.zero_omitted_fields,
-                                                @val_map.values,
-                                                program
-                                            ),
-                                        false ->
-                                            emit_literal(
-                                                source,
-                                                tables,
-                                                resolved,
-                                                typed,
-                                                prepared,
-                                                block_id,
-                                                constructor,
-                                                expr_ty,
-                                                value.fields,
-                                                value.zero_omitted_fields,
-                                                val_map,
-                                                program
-                                            )
-                                    }
+                                    emit_literal(
+                                        source,
+                                        tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        block_id,
+                                        constructor,
+                                        expr_ty,
+                                        value.fields,
+                                        value.zero_omitted_fields,
+                                        val_map,
+                                        program
+                                    )
                                 },
                                 |exprs|::ExpressionNode::ArrayLiteral { elements } -> {
                                     let args_start: u32 = append_call_args_from_span(tables, typed, prepared, expr_ty, 0, elements, val_map, program);

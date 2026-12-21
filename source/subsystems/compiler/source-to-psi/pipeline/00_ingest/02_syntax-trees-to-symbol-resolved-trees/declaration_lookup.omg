@@ -3,7 +3,6 @@
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as catalog;
-use {psi_tokens}/keywords.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/storage/relocation.omg as rel;
@@ -711,7 +710,7 @@ machine refinement_path_matches(
                         true -> {
                             let start: u64 = end - length;
                             transition {
-                                !|keywords|::lexeme_equals(@source[left..right], @spelling[start..end]) -> false,
+                                !|rside|::spelling_equals(@source[left..right], @spelling[start..end]) -> false,
                                 start == 0 -> remaining == 1,
                                 start <= 2 || spelling[start - 2] != 58u8 || spelling[start - 1] != 58u8 -> false,
                                 _ -> refinement_path_matches(source, members, spelling, remaining - 1, start - 2)

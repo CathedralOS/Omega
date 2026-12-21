@@ -3942,6 +3942,63 @@ public machine test_build_prelude_variant_constant_and_machine_lowering_twins()
         && app_variant_sym > 0u32 && (app_variant_sym as u64) <= |rside|::MAX_SYMBOLS && source_data_sym > 0u32 && (source_data_sym as u64) <= |rside|::MAX_SYMBOLS
         && git_variant_sym > 0u32 && (git_variant_sym as u64) <= |rside|::MAX_SYMBOLS && target_data_sym > 0u32 && (target_data_sym as u64) <= |rside|::MAX_SYMBOLS);
     resolved.build_plan = build_plan_sym;
+    resolved.build_target = target_data_sym;
+    let case_name: u32 = |rside|::intern_name(@mutable resolved.names, "WindowsX86_64");
+    let target_case: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_VARIANT,
+        target_data_sym,
+        case_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0,
+        0
+    );
+    resolved.build_targets[0] = |rside|::BuildTargetBinding { constant_symbol: win_target_sym, variant_symbol: target_case };
+    let name_label: u32 = |rside|::intern_name(@mutable resolved.names, "name");
+    let name_field: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_FIELD,
+        app_variant_sym,
+        name_label,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0,
+        0
+    );
+    let repository_label: u32 = |rside|::intern_name(@mutable resolved.names, "repository");
+    let repository_field: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_FIELD,
+        git_variant_sym,
+        repository_label,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0,
+        0
+    );
+    let revision_label: u32 = |rside|::intern_name(@mutable resolved.names, "revision");
+    let revision_field: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_FIELD,
+        git_variant_sym,
+        revision_label,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0,
+        0
+    );
+    let selection_label: u32 = |rside|::intern_name(@mutable resolved.names, "selection");
+    let selection_field: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_FIELD,
+        git_variant_sym,
+        selection_label,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0,
+        0
+    );
     resolved.build_prelude_data[(build_plan_sym - 1u32) as u64] = true;
     resolved.build_prelude_data[(build_product_sym - 1u32) as u64] = true;
     resolved.build_prelude_data[(source_data_sym - 1u32) as u64] = true;
@@ -3972,6 +4029,13 @@ public machine test_build_prelude_variant_constant_and_machine_lowering_twins()
     set_sym_type(@mutable typed, target_field_sym, target_ty);
     set_sym_type(@mutable typed, win_target_sym, target_ty);
     set_sym_type(@mutable typed, artifact_only_sym, artifact_fn_ty);
+    require_ok(target_case > 0 && (target_case as u64) <= |tside|::MAX_TYPED_SYMBOLS);
+    typed.variant_owner[target_case - 1] = target_data_sym;
+    set_sym_type(@mutable typed, target_case, target_ty);
+    set_sym_type(@mutable typed, name_field, byte_slice_ty);
+    set_sym_type(@mutable typed, repository_field, byte_slice_ty);
+    set_sym_type(@mutable typed, revision_field, byte_slice_ty);
+    set_sym_type(@mutable typed, selection_field, target_ty);
     typed.variant_owner[(app_variant_sym - 1u32) as u64] = build_product_sym;
     typed.variant_owner[(git_variant_sym - 1u32) as u64] = source_data_sym;
 
@@ -4118,7 +4182,7 @@ public machine test_build_prelude_variant_constant_and_machine_lowering_twins()
     require_ok(program.machines[1].sym_id == artifact_only_sym && program.machines[1].param_count == 2u32 && program.machines[1].return_type == |tside|::TYPE_UNIT);
     require_ok(program.machines[1].block_count == 1u32);
 
-    // Verify BuildProduct::Application emitted OP_CASE_INIT, windows_x86_64 emitted non-zero OP_STRUCT_INIT,
+    // Verify BuildProduct::Application emitted OP_CASE_INIT, windows_x86_64 emitted its resolved OP_CASE_INIT,
     // and Source::Git reordered repository ("https://x", 9 bytes) before revision ("abc", 3 bytes).
     mutable saw_app_case: bool = false;
     mutable saw_target_const: bool = false;
@@ -4128,7 +4192,7 @@ public machine test_build_prelude_variant_constant_and_machine_lowering_twins()
         @program,
         0u64,
         app_variant_sym,
-        win_target_sym,
+        target_case,
         git_variant_sym,
         artifact_spec,
         @mutable saw_app_case,
@@ -4200,7 +4264,7 @@ public machine test_build_prelude_variant_constant_and_machine_lowering_twins()
                     inst.op == |lpir|::OP_CASE_INIT && inst.imm_u64 == (app_sym as u64) && inst.arg_b == 1u32 -> {
                         $saw_app = true;
                     },
-                    inst.op == |lpir|::OP_STRUCT_INIT && inst.imm_u64 == (win_sym as u64) && inst.arg_b == 0u32 -> {
+                    inst.op == |lpir|::OP_CASE_INIT && inst.imm_u64 == (win_sym as u64) && inst.arg_b == 0u32 -> {
                         $saw_target = true;
                     },
                     inst.op == |lpir|::OP_CASE_INIT && inst.imm_u64 == (git_sym as u64) && inst.arg_b == 3u32 -> {

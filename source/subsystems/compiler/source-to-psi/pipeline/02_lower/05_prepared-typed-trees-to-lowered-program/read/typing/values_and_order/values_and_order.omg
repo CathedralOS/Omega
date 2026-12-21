@@ -20,13 +20,6 @@ public machine natural_terms(
     |no|::natural_terms(entries, shapes, data_entry, order_entry)
 }
 
-public machine match_qualified_suffix(
-    name: @[u8],
-    target: @[u8]
-) -> bool {
-    |no|::match_qualified_suffix(name, target)
-}
-
 public machine canonical_pred_fingerprint(
     data_entry: u64,
     zero_case: u64,

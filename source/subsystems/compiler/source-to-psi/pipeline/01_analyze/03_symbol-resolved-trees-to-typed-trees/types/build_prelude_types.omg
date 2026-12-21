@@ -11,12 +11,6 @@
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 
-public data PreludeVariantField [copy] {
-    found: bool;
-    slot: u8;
-    type_id: u32;
-}
-
 public machine seed_build_prelude_types(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable
@@ -37,151 +31,6 @@ public machine seed_build_prelude_types(
             seed_prelude_helpers(resolved, typed);
             seed_prelude_protocol_requirements(resolved, typed);
             seed_prelude_namespace_machines(resolved, typed, byte_slice_ty);
-        }
-    }
-}
-
-public machine is_synthetic_prelude_variant(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    variant_sym: u32
-) -> bool {
-    let slot: u64 = (variant_sym -| 1u32) as u64;
-    transition {
-        !resolved.module_in_build_scope[0] || variant_sym == |rside|::SYMBOL_NONE || slot >= |rside|::MAX_SYMBOLS || slot >= |tside|::MAX_TYPED_SYMBOLS -> false,
-        resolved.symbol_kind[slot] != |rside|::KIND_VARIANT || resolved.symbol_decl_index[slot] != |rside|::NO_ROOT_DECLARATION -> false,
-        _ -> {
-            let owner: u32 = typed.variant_owner[slot];
-            let owner_slot: u64 = (owner -| 1u32) as u64;
-            owner != |rside|::SYMBOL_NONE && owner_slot < resolved.build_prelude_data.length && resolved.build_prelude_data[owner_slot] && !has_any_field_child(
-                resolved,
-                variant_sym,
-                0u64
-            )
-        }
-    }
-}
-
-machine has_any_field_child(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    parent: u32,
-    index: u64
-) -> bool
-    requires index <= |rside|::MAX_SYMBOLS
-    terminates by |rside|::MAX_SYMBOLS - index {
-    let limit: u64 = resolved.symbol_count as u64;
-    transition index < limit && index < |rside|::MAX_SYMBOLS {
-        false -> false,
-        true -> {
-            transition resolved.symbol_parent[index] == parent && resolved.symbol_kind[index] == |rside|::KIND_FIELD {
-                true -> true,
-                false -> has_any_field_child(resolved, parent, index + 1u64)
-            }
-        }
-    }
-}
-
-public machine lookup_prelude_variant_field(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    variant_sym: u32,
-    field_name: @[u8]
-) -> PreludeVariantField {
-    let slot: u64 = (variant_sym -| 1u32) as u64;
-    transition !is_synthetic_prelude_variant(resolved, typed, variant_sym) || slot >= |rside|::MAX_SYMBOLS {
-        true -> PreludeVariantField { found: false, slot: 0u8, type_id: |tside|::TYPE_NONE },
-        false -> {
-            let owner_sym: u32 = typed.variant_owner[slot];
-            let owner_slot: u64 = (owner_sym -| 1u32) as u64;
-            transition owner_sym == |rside|::SYMBOL_NONE || owner_slot >= |rside|::MAX_SYMBOLS {
-                true -> PreludeVariantField { found: false, slot: 0u8, type_id: |tside|::TYPE_NONE },
-                false -> {
-                    let owner_name: u32 = resolved.symbol_name[owner_slot];
-                    let variant_name: u32 = resolved.symbol_name[slot];
-                    let byte_slice_ty: u32 = intern_byte_slice(typed);
-                    let ws_members_ty: u32 = lookup_root_type(resolved, typed, "WorkspaceMembers");
-                    let build_path_ty: u32 = lookup_root_type(resolved, typed, "BuildPath");
-                    let pkg_sel_ty: u32 = lookup_root_type(resolved, typed, "PackageSelection");
-                    let receipt_ty: u32 = lookup_root_type(resolved, typed, "OutputReceipt");
-                    let req_out_ty: u32 = lookup_root_type(resolved, typed, "RequiredOutput");
-                    match {
-                        |rside|::name_equals(@resolved.names, owner_name, "BuildProduct") ->
-                            match {
-                                (|rside|::name_equals(@resolved.names, variant_name, "Package") || |rside|::name_equals(@resolved.names, variant_name, "Application") || |rside|::name_equals(@resolved.names, variant_name, "SharedLibrary")) && bytes_equal(field_name, "name") ->
-                                    PreludeVariantField { found: true, slot: 0u8, type_id: byte_slice_ty },
-                                |rside|::name_equals(@resolved.names, variant_name, "Workspace") && bytes_equal(field_name, "members") ->
-                                    PreludeVariantField { found: true, slot: 0u8, type_id: ws_members_ty },
-                                |rside|::name_equals(@resolved.names, variant_name, "InterpretedBuild") && bytes_equal(field_name, "entry") ->
-                                    PreludeVariantField { found: true, slot: 0u8, type_id: byte_slice_ty },
-                                _ -> PreludeVariantField { found: false, slot: 0u8, type_id: |tside|::TYPE_NONE }
-                            },
-                        |rside|::name_equals(@resolved.names, owner_name, "BuildPackageRoot") ->
-                            match |rside|::name_equals(@resolved.names, variant_name, "Directory") && bytes_equal(field_name, "path") {
-                                true -> PreludeVariantField { found: true, slot: 0u8, type_id: build_path_ty },
-                                false -> PreludeVariantField { found: false, slot: 0u8, type_id: |tside|::TYPE_NONE }
-                            },
-                        |rside|::name_equals(@resolved.names, owner_name, "PackageSelection") ->
-                            match |rside|::name_equals(@resolved.names, variant_name, "Named") && bytes_equal(field_name, "package") {
-                                true -> PreludeVariantField { found: true, slot: 0u8, type_id: byte_slice_ty },
-                                false -> PreludeVariantField { found: false, slot: 0u8, type_id: |tside|::TYPE_NONE }
-                            },
-                        |rside|::name_equals(@resolved.names, owner_name, "Source") ->
-                            match {
-                                |rside|::name_equals(@resolved.names, variant_name, "Path") && bytes_equal(field_name, "location") ->
-                                    PreludeVariantField { found: true, slot: 0u8, type_id: byte_slice_ty },
-                                |rside|::name_equals(@resolved.names, variant_name, "Bundled") && bytes_equal(field_name, "name") ->
-                                    PreludeVariantField { found: true, slot: 0u8, type_id: byte_slice_ty },
-                                |rside|::name_equals(@resolved.names, variant_name, "Git") && bytes_equal(field_name, "repository") ->
-                                    PreludeVariantField { found: true, slot: 0u8, type_id: byte_slice_ty },
-                                |rside|::name_equals(@resolved.names, variant_name, "Git") && bytes_equal(field_name, "revision") ->
-                                    PreludeVariantField { found: true, slot: 1u8, type_id: byte_slice_ty },
-                                |rside|::name_equals(@resolved.names, variant_name, "Git") && bytes_equal(field_name, "selection") ->
-                                    PreludeVariantField { found: true, slot: 2u8, type_id: pkg_sel_ty },
-                                _ -> PreludeVariantField { found: false, slot: 0u8, type_id: |tside|::TYPE_NONE }
-                            },
-                        |rside|::name_equals(@resolved.names, owner_name, "Subsystem") ->
-                            match |rside|::name_equals(@resolved.names, variant_name, "Unspecified") && bytes_equal(field_name, "value") {
-                                true -> PreludeVariantField { found: true, slot: 0u8, type_id: |tside|::TYPE_U16 },
-                                false -> PreludeVariantField { found: false, slot: 0u8, type_id: |tside|::TYPE_NONE }
-                            },
-                        |rside|::name_equals(@resolved.names, owner_name, "OutputCompletion") ->
-                            match {
-                                |rside|::name_equals(@resolved.names, variant_name, "Sealed") && bytes_equal(field_name, "receipt") ->
-                                    PreludeVariantField { found: true, slot: 0u8, type_id: receipt_ty },
-                                |rside|::name_equals(@resolved.names, variant_name, "Retry") && bytes_equal(field_name, "obligation") ->
-                                    PreludeVariantField { found: true, slot: 0u8, type_id: req_out_ty },
-                                |rside|::name_equals(@resolved.names, variant_name, "Retry") && bytes_equal(field_name, "file") ->
-                                    PreludeVariantField { found: true, slot: 1u8, type_id: build_path_ty },
-                                _ -> PreludeVariantField { found: false, slot: 0u8, type_id: |tside|::TYPE_NONE }
-                            },
-                        _ -> PreludeVariantField { found: false, slot: 0u8, type_id: |tside|::TYPE_NONE }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine bytes_equal(
-    left: @[u8],
-    right: @[u8]
-) -> bool {
-    transition left.length != right.length {
-        true -> false,
-        false -> compare(left, right, 0u64)
-    }
-
-    machine compare(
-        left: @[u8],
-        right: @[u8],
-        index: u64
-    ) -> bool
-        requires left.length == right.length && index <= left.length
-        terminates by left.length - index {
-        transition {
-            index >= left.length -> true,
-            left[index] != right[index] -> false,
-            _ -> compare(left, right, index + 1u64)
         }
     }
 }
@@ -438,51 +287,6 @@ machine seed_prelude_struct_fields(
     seed_named_field(resolved, typed, borrowed_reg, "filesystem", "ChildFilesystem");
 }
 
-machine prelude_variant_arity(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    owner_name: u32,
-    variant_name: u32
-) -> u32 {
-    match {
-        |rside|::name_equals(@resolved.names, owner_name, "BuildProduct") ->
-            match |rside|::name_equals(@resolved.names, variant_name, "Unselected") {
-                true -> 0u32,
-                false -> 1u32
-            },
-        |rside|::name_equals(@resolved.names, owner_name, "BuildPackageRoot") ->
-            match |rside|::name_equals(@resolved.names, variant_name, "Directory") {
-                true -> 1u32,
-                false -> 0u32
-            },
-        |rside|::name_equals(@resolved.names, owner_name, "PackageSelection") ->
-            match |rside|::name_equals(@resolved.names, variant_name, "Named") {
-                true -> 1u32,
-                false -> 0u32
-            },
-        |rside|::name_equals(@resolved.names, owner_name, "Source") ->
-            match |rside|::name_equals(@resolved.names, variant_name, "Git") {
-                true -> 3u32,
-                false -> 1u32
-            },
-        |rside|::name_equals(@resolved.names, owner_name, "Subsystem") ->
-            match |rside|::name_equals(@resolved.names, variant_name, "Unspecified") {
-                true -> 1u32,
-                false -> 0u32
-            },
-        |rside|::name_equals(@resolved.names, owner_name, "CpuFeatureSetting") ->
-            match |rside|::name_equals(@resolved.names, variant_name, "Set") {
-                true -> 2u32,
-                false -> 0u32
-            },
-        |rside|::name_equals(@resolved.names, owner_name, "OutputCompletion") ->
-            match |rside|::name_equals(@resolved.names, variant_name, "Retry") {
-                true -> 2u32,
-                false -> 1u32
-            },
-        _ -> 0u32
-    }
-}
-
 machine seed_prelude_data_lifetimes(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable
@@ -550,11 +354,10 @@ machine seed_prelude_variants(
                                 match typed.variant_owner[slot] == |rside|::SYMBOL_NONE {
                                     true -> {
                                         typed.variant_owner[slot] = owner;
-                                        typed.variant_arity[slot] = prelude_variant_arity(
-                                            resolved,
-                                            resolved.symbol_name[owner_slot],
-                                            resolved.symbol_name[slot]
-                                        );
+                                        typed.variant_arity[slot] = match variant_sym == resolved.build_payloads.setting_set {
+                                            true -> 2u32,
+                                            false -> 0u32
+                                        };
                                     },
                                     false -> {}
                                 };
@@ -570,18 +373,6 @@ machine seed_prelude_variants(
     }
 }
 
-machine seed_variant_field(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    owner: u32,
-    variant_name: @[u8],
-    field_name: @[u8],
-    field_ty: u32
-) {
-    let variant_sym: u32 = lookup_child_sym(resolved, owner, |rside|::KIND_VARIANT, variant_name);
-    seed_field_type(resolved, typed, variant_sym, field_name, field_ty);
-}
-
 machine seed_prelude_variant_fields(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
@@ -593,67 +384,58 @@ machine seed_prelude_variant_fields(
     let receipt_ty: u32 = lookup_root_type(resolved, typed, "OutputReceipt");
     let req_out_ty: u32 = lookup_root_type(resolved, typed, "RequiredOutput");
 
-    let build_product: u32 = lookup_root_symbol(resolved, "BuildProduct", |rside|::NS_TYPE);
-    seed_variant_field(resolved, typed, build_product, "Package", "name", byte_slice_ty);
-    seed_variant_field(resolved, typed, build_product, "Application", "name", byte_slice_ty);
-    seed_variant_field(resolved, typed, build_product, "SharedLibrary", "name", byte_slice_ty);
-    seed_variant_field(resolved, typed, build_product, "Workspace", "members", ws_members_ty);
-    seed_variant_field(resolved, typed, build_product, "InterpretedBuild", "entry", byte_slice_ty);
-
-    let package_root: u32 = lookup_root_symbol(resolved, "BuildPackageRoot", |rside|::NS_TYPE);
-    seed_variant_field(resolved, typed, package_root, "Directory", "path", build_path_ty);
-
-    let pkg_sel: u32 = lookup_root_symbol(resolved, "PackageSelection", |rside|::NS_TYPE);
-    seed_variant_field(resolved, typed, pkg_sel, "Named", "package", byte_slice_ty);
-
-    let source_data: u32 = lookup_root_symbol(resolved, "Source", |rside|::NS_TYPE);
-    seed_variant_field(resolved, typed, source_data, "Path", "location", byte_slice_ty);
-    seed_variant_field(resolved, typed, source_data, "Bundled", "name", byte_slice_ty);
-    seed_variant_field(resolved, typed, source_data, "Git", "repository", byte_slice_ty);
-    seed_variant_field(resolved, typed, source_data, "Git", "revision", byte_slice_ty);
-    seed_variant_field(resolved, typed, source_data, "Git", "selection", pkg_sel_ty);
-
-    let subsystem: u32 = lookup_root_symbol(resolved, "Subsystem", |rside|::NS_TYPE);
-    seed_variant_field(resolved, typed, subsystem, "Unspecified", "value", |tside|::TYPE_U16);
-
-    let output_completion: u32 = lookup_root_symbol(resolved, "OutputCompletion", |rside|::NS_TYPE);
-    seed_variant_field(resolved, typed, output_completion, "Sealed", "receipt", receipt_ty);
-    seed_variant_field(resolved, typed, output_completion, "Retry", "obligation", req_out_ty);
-    seed_variant_field(resolved, typed, output_completion, "Retry", "file", build_path_ty);
+    seed_payload_type(resolved, typed, resolved.build_payloads.subsystem_value, |tside|::TYPE_U16);
+    seed_payload_type(resolved, typed, resolved.build_payloads.sealed_receipt, receipt_ty);
+    seed_payload_type(resolved, typed, resolved.build_payloads.retry_obligation, req_out_ty);
+    seed_payload_type(resolved, typed, resolved.build_payloads.retry_file, build_path_ty);
+    seed_payload_type(resolved, typed, resolved.build_payloads.package_name, byte_slice_ty);
+    seed_payload_type(resolved, typed, resolved.build_payloads.application_name, byte_slice_ty);
+    seed_payload_type(resolved, typed, resolved.build_payloads.library_name, byte_slice_ty);
+    seed_payload_type(resolved, typed, resolved.build_payloads.workspace_members, ws_members_ty);
+    seed_payload_type(resolved, typed, resolved.build_payloads.interpreted_entry, byte_slice_ty);
+    seed_payload_type(resolved, typed, resolved.build_payloads.directory_path, build_path_ty);
+    seed_payload_type(resolved, typed, resolved.build_payloads.named_package, byte_slice_ty);
+    seed_payload_type(resolved, typed, resolved.build_payloads.path_location, byte_slice_ty);
+    seed_payload_type(resolved, typed, resolved.build_payloads.git_repository, byte_slice_ty);
+    seed_payload_type(resolved, typed, resolved.build_payloads.git_revision, byte_slice_ty);
+    seed_payload_type(resolved, typed, resolved.build_payloads.git_selection, pkg_sel_ty);
+    seed_payload_type(resolved, typed, resolved.build_payloads.bundled_name, byte_slice_ty);
 }
 
-machine seed_target_const(
+machine target_type(
     resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    name_text: @[u8],
-    target_ty: u32
-) {
-    let sym: u32 = lookup_root_symbol(resolved, name_text, |rside|::NS_VALUE);
-    set_type_if_absent(typed, sym, target_ty);
+    typed: @|tside|::TypedSyntaxSideTable
+) -> u32 {
+    let slot: u64 = (resolved.build_target -| 1u32) as u64;
+    transition resolved.build_target != |rside|::SYMBOL_NONE && slot < |tside|::MAX_TYPED_SYMBOLS {
+        true -> typed.sym_types[slot],
+        false -> |tside|::TYPE_NONE
+    }
 }
 
 machine seed_prelude_target_constants(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    let target_ty: u32 = lookup_root_type(resolved, typed, "BuildTarget");
-    seed_target_const(resolved, typed, "linux_arm64", target_ty);
-    seed_target_const(resolved, typed, "linux_x86_64", target_ty);
-    seed_target_const(resolved, typed, "macos_arm64", target_ty);
-    seed_target_const(resolved, typed, "macos_x86_64", target_ty);
-    seed_target_const(resolved, typed, "windows_x86_64", target_ty);
-    seed_target_const(resolved, typed, "uefi_x86_64", target_ty);
-    seed_target_const(resolved, typed, "cross_platform_cli", target_ty);
-    seed_target_const(resolved, typed, "local_unchecked", target_ty);
-    seed_target_const(resolved, typed, "alpha_bootstrap", target_ty);
-    seed_target_const(resolved, typed, "windows_arm64", target_ty);
-    seed_target_const(resolved, typed, "interpreter", target_ty);
-    seed_target_const(resolved, typed, "wasm32_wasi", target_ty);
-    seed_target_const(resolved, typed, "wasm32_freestanding", target_ty);
-    seed_target_const(resolved, typed, "wasm32_wasi_p2", target_ty);
-    seed_target_const(resolved, typed, "wasm64_wasi", target_ty);
-    seed_target_const(resolved, typed, "wasm64_freestanding", target_ty);
-    seed_target_const(resolved, typed, "linux_riscv64", target_ty);
+    let target_ty: u32 = target_type(resolved, typed);
+    seed(resolved, typed, target_ty, 0u64);
+
+    machine seed(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        target_ty: u32,
+        index: u64
+    )
+        requires index <= |rside|::BUILD_TARGET_COUNT
+        terminates by |rside|::BUILD_TARGET_COUNT - index {
+        transition index < |rside|::BUILD_TARGET_COUNT {
+            false -> {},
+            true -> {
+                set_type_if_absent(typed, resolved.build_targets[index].constant_symbol, target_ty);
+                seed(resolved, typed, target_ty, index + 1u64);
+            }
+        }
+    }
 }
 
 machine seed_prelude_helpers(
@@ -662,7 +444,7 @@ machine seed_prelude_helpers(
 ) {
     let plan_ty: u32 = lookup_root_type(resolved, typed, "BuildPlan");
     let plan_mut_ty: u32 = intern_ref_mutable(typed, plan_ty);
-    let target_ty: u32 = lookup_root_type(resolved, typed, "BuildTarget");
+    let target_ty: u32 = target_type(resolved, typed);
     let crash_ty: u32 = lookup_root_type(resolved, typed, "CrashCause");
     let auth_ty: u32 = lookup_root_type(resolved, typed, "PhysicalAuthorityClass");
     let mode_ty: u32 = lookup_root_type(resolved, typed, "CompositionMode");
@@ -828,7 +610,7 @@ machine seed_prelude_namespace_machines(
     let test_group_mod: u32 = lookup_child_sym(resolved, |rside|::ROOT_SYMBOL, |rside|::KIND_MODULE, "TestGroup");
     let settings_ty: u32 = lookup_root_type(resolved, typed, "TestGroupSettings");
     let group_ty: u32 = intern_ref_mutable(typed, settings_ty);
-    let target_ty: u32 = lookup_root_type(resolved, typed, "BuildTarget");
+    let target_ty: u32 = target_type(resolved, typed);
     let test_out_ty: u32 = lookup_root_type(resolved, typed, "TestOutput");
     let engine_ty: u32 = lookup_root_type(resolved, typed, "TestEngine");
     let policy_ty: u32 = lookup_root_type(resolved, typed, "TestEnginePolicy");
@@ -881,4 +663,38 @@ machine seed_prelude_namespace_machines(
     set_fn_3(typed, lookup_child_sym(resolved, decl_mod, |rside|::KIND_MACHINE, "entry"), decl_ref_ty, byte_slice_ty, byte_slice_ty, entry_ref_ty);
     set_fn_2(typed, lookup_child_sym(resolved, decl_mod, |rside|::KIND_MACHINE, "schema"), decl_ref_ty, byte_slice_ty, schema_ty);
     set_fn_2(typed, lookup_child_sym(resolved, decl_mod, |rside|::KIND_MACHINE, "provider"), decl_ref_ty, byte_slice_ty, provider_ty);
+}
+
+// Named payloads have ordinary field symbols. Count each once while
+// installing its type. Positional payloads have no named children.
+machine seed_payload_type(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    field: u32,
+    field_type: u32
+) {
+    let slot: u64 = (field -| 1u32) as u64;
+    transition {
+        field == |rside|::SYMBOL_NONE -> {},
+        slot >= |rside|::MAX_SYMBOLS || slot >= |tside|::MAX_TYPED_SYMBOLS ->
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, field, 0),
+        _ -> {
+            let parent: u32 = resolved.symbol_parent[slot];
+            let variant_slot: u64 = (parent -| 1u32) as u64;
+            match parent != |rside|::SYMBOL_NONE && variant_slot < |tside|::MAX_TYPED_SYMBOLS {
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, field, 0),
+                true -> {
+                    let arity: u32 = typed.variant_arity[variant_slot];
+                    transition {
+                        typed.sym_types[slot] != |tside|::TYPE_NONE -> {},
+                        arity < 4294967295u32 -> {
+                            typed.variant_arity[variant_slot] = arity + 1u32;
+                            set_type_if_absent(typed, field, field_type);
+                        },
+                        _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, field, 0)
+                    }
+                }
+            }
+        }
+    }
 }

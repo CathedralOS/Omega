@@ -300,6 +300,32 @@ public data BoundaryParent [copy] {
     parent: u32;
 }
 
+public data BuildPayloadSymbols [copy] {
+    setting_set: u32;
+    subsystem_value: u32;
+    sealed_receipt: u32;
+    retry_obligation: u32;
+    retry_file: u32;
+    package_name: u32;
+    application_name: u32;
+    library_name: u32;
+    workspace_members: u32;
+    interpreted_entry: u32;
+    directory_path: u32;
+    named_package: u32;
+    path_location: u32;
+    git_repository: u32;
+    git_revision: u32;
+    git_selection: u32;
+    bundled_name: u32;
+}
+
+public const BUILD_TARGET_COUNT: u64 = 17u64;
+public data BuildTargetBinding [copy] {
+    constant_symbol: u32;
+    variant_symbol: u32;
+}
+
 public data ResolvedSyntaxSideTable {
     // Page-local occurrences share a dense module arena. Only the active
     // page uses the full parser limit during resolution.
@@ -327,6 +353,9 @@ public data ResolvedSyntaxSideTable {
     // Only the authenticated layout module supplies atomic result declarations.
     atomic_outcomes: [u32; |atomic_ops|::OUTCOME_IDENTITY_COUNT];
     build_plan: u32;
+    build_target: u32;
+    build_payloads: BuildPayloadSymbols;
+    build_targets: [BuildTargetBinding; BUILD_TARGET_COUNT];
     request_protocol: u32;
     selection_protocol: u32;
     selection_receiver: u32;
@@ -2140,6 +2169,9 @@ public machine init_side_table(
     resolved.shared_end = 0;
     resolved.atomic_outcomes = zero_value::<[u32; |atomic_ops|::OUTCOME_IDENTITY_COUNT]>();
     resolved.build_plan = SYMBOL_NONE;
+    resolved.build_target = SYMBOL_NONE;
+    resolved.build_payloads = BuildPayloadSymbols { .. };
+    resolved.build_targets = zero_value::<[BuildTargetBinding; BUILD_TARGET_COUNT]>();
     resolved.request_protocol = SYMBOL_NONE;
     resolved.selection_protocol = SYMBOL_NONE;
     resolved.selection_receiver = SYMBOL_NONE;
@@ -2253,7 +2285,7 @@ public data CoreObservation [copy] {
     byte_predicate: u8;
 }
 
-machine member_bytes_equal(
+public machine spelling_equals(
     left: @[u8],
     right: @[u8]
 ) -> bool
@@ -2288,21 +2320,21 @@ public machine build_call_from_member(
 ) -> BuildCallResult
     reaches none {
     transition {
-        member_bytes_equal(member_name, "bind") -> BuildCallResult { found: true, call_kind: BUILD_CALL_BIND },
-        member_bytes_equal(member_name, "service") -> BuildCallResult { found: true, call_kind: BUILD_CALL_SERVICE },
-        member_bytes_equal(member_name, "select_provider") -> BuildCallResult { found: true, call_kind: BUILD_CALL_SELECT_PROVIDER },
-        member_bytes_equal(member_name, "bind_native") -> BuildCallResult { found: true, call_kind: BUILD_CALL_BIND_NATIVE },
-        member_bytes_equal(member_name, "export_native") -> BuildCallResult { found: true, call_kind: BUILD_CALL_EXPORT_NATIVE },
-        member_bytes_equal(member_name, "select_representation") -> BuildCallResult { found: true, call_kind: BUILD_CALL_SELECT_REPRESENTATION },
-        member_bytes_equal(member_name, "accept_boundary") -> BuildCallResult { found: true, call_kind: BUILD_CALL_ACCEPT_BOUNDARY },
-        member_bytes_equal(member_name, "exclude_service") -> BuildCallResult { found: true, call_kind: BUILD_CALL_EXCLUDE_SERVICE },
-        member_bytes_equal(member_name, "enable_unsafe") -> BuildCallResult { found: true, call_kind: BUILD_CALL_ENABLE_UNSAFE },
-        member_bytes_equal(member_name, "require_wire_compatibility") -> BuildCallResult {
+        spelling_equals(member_name, "bind") -> BuildCallResult { found: true, call_kind: BUILD_CALL_BIND },
+        spelling_equals(member_name, "service") -> BuildCallResult { found: true, call_kind: BUILD_CALL_SERVICE },
+        spelling_equals(member_name, "select_provider") -> BuildCallResult { found: true, call_kind: BUILD_CALL_SELECT_PROVIDER },
+        spelling_equals(member_name, "bind_native") -> BuildCallResult { found: true, call_kind: BUILD_CALL_BIND_NATIVE },
+        spelling_equals(member_name, "export_native") -> BuildCallResult { found: true, call_kind: BUILD_CALL_EXPORT_NATIVE },
+        spelling_equals(member_name, "select_representation") -> BuildCallResult { found: true, call_kind: BUILD_CALL_SELECT_REPRESENTATION },
+        spelling_equals(member_name, "accept_boundary") -> BuildCallResult { found: true, call_kind: BUILD_CALL_ACCEPT_BOUNDARY },
+        spelling_equals(member_name, "exclude_service") -> BuildCallResult { found: true, call_kind: BUILD_CALL_EXCLUDE_SERVICE },
+        spelling_equals(member_name, "enable_unsafe") -> BuildCallResult { found: true, call_kind: BUILD_CALL_ENABLE_UNSAFE },
+        spelling_equals(member_name, "require_wire_compatibility") -> BuildCallResult {
                 found: true,
                 call_kind: BUILD_CALL_REQUIRE_WIRE_COMPATIBILITY
             },
-        member_bytes_equal(member_name, "audit_service") -> BuildCallResult { found: true, call_kind: BUILD_CALL_AUDIT_SERVICE },
-        member_bytes_equal(member_name, "await_provider") || member_bytes_equal(member_name, "export_provider") ->
+        spelling_equals(member_name, "audit_service") -> BuildCallResult { found: true, call_kind: BUILD_CALL_AUDIT_SERVICE },
+        spelling_equals(member_name, "await_provider") || spelling_equals(member_name, "export_provider") ->
             BuildCallResult { found: true, call_kind: BUILD_CALL_UNSUPPORTED },
         _ -> BuildCallResult { found: false, call_kind: 0u8 }
     }

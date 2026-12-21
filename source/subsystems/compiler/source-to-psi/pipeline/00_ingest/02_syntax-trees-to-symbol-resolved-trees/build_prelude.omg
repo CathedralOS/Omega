@@ -17,7 +17,6 @@ public machine install_build_prelude(
             resolved.has_file_selection = true;
             resolved.module_in_build_scope[0] = true;
             seed_prelude_data_types(resolved);
-            seed_prelude_target_constants(resolved);
             seed_prelude_protocols(resolved);
             seed_prelude_helper_machines(resolved);
             seed_prelude_namespaces(resolved);
@@ -90,8 +89,8 @@ machine seed_field(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     owner: u32,
     name_text: @[u8]
-) {
-    _ = seed_child_symbol(resolved, owner, |rside|::KIND_FIELD, name_text);
+) -> u32 {
+    seed_child_symbol(resolved, owner, |rside|::KIND_FIELD, name_text)
 }
 
 machine seed_view_field(
@@ -99,7 +98,7 @@ machine seed_view_field(
     parent: u32,
     lifetime_owner: u32,
     name_text: @[u8]
-) {
+) -> u32 {
     let field_sym: u32 = seed_child_symbol(resolved, parent, |rside|::KIND_FIELD, name_text);
     let slot: u64 = (field_sym -| 1u32) as u64;
     match field_sym != |rside|::SYMBOL_NONE && slot < resolved.stored_view_owner.length {
@@ -108,6 +107,7 @@ machine seed_view_field(
         },
         false -> {}
     };
+    field_sym
 }
 
 machine seed_prelude_data_types(
@@ -121,14 +121,14 @@ machine seed_prelude_data_types(
     let cpu_setting: u32 = seed_prelude_data(resolved, "CpuFeatureSetting", 0u32);
     _ = seed_child_symbol(resolved, cpu_setting, |rside|::KIND_GENERIC_PARAM, "Extension");
     seed_variant(resolved, cpu_setting, "Unset");
-    seed_variant(resolved, cpu_setting, "Set");
+    resolved.build_payloads.setting_set = seed_child_symbol(resolved, cpu_setting, |rside|::KIND_VARIANT, "Set");
 
     let subsystem: u32 = seed_prelude_data(resolved, "Subsystem", 0u32);
     seed_variant(resolved, subsystem, "Console");
     seed_variant(resolved, subsystem, "Gui");
     seed_variant(resolved, subsystem, "EfiApplication");
     let subsystem_unspec: u32 = seed_child_symbol(resolved, subsystem, |rside|::KIND_VARIANT, "Unspecified");
-    seed_field(resolved, subsystem_unspec, "value");
+    resolved.build_payloads.subsystem_value = seed_field(resolved, subsystem_unspec, "value");
 
     let composition_mode: u32 = seed_prelude_data(resolved, "CompositionMode", 0u32);
     seed_variant(resolved, composition_mode, "Fused");
@@ -169,38 +169,39 @@ machine seed_prelude_data_types(
     seed_variant(resolved, x86_features, "Avx512F");
 
     let build_target: u32 = seed_prelude_data(resolved, "BuildTarget", 0u32);
-    seed_variant(resolved, build_target, "LinuxArm64");
-    seed_variant(resolved, build_target, "LinuxX86_64");
-    seed_variant(resolved, build_target, "MacosArm64");
-    seed_variant(resolved, build_target, "MacosX86_64");
-    seed_variant(resolved, build_target, "WindowsX86_64");
-    seed_variant(resolved, build_target, "UefiX86_64");
-    seed_variant(resolved, build_target, "CrossPlatformCli");
-    seed_variant(resolved, build_target, "LocalUnchecked");
-    seed_variant(resolved, build_target, "AlphaBootstrap");
-    seed_variant(resolved, build_target, "WindowsArm64");
-    seed_variant(resolved, build_target, "Interpreter");
-    seed_variant(resolved, build_target, "Wasm32Wasi");
-    seed_variant(resolved, build_target, "Wasm32Freestanding");
-    seed_variant(resolved, build_target, "Wasm32WasiP2");
-    seed_variant(resolved, build_target, "Wasm64Wasi");
-    seed_variant(resolved, build_target, "Wasm64Freestanding");
-    seed_variant(resolved, build_target, "LinuxRiscv64");
+    resolved.build_target = build_target;
+    seed_target(resolved, 0u64, "linux_arm64", "LinuxArm64");
+    seed_target(resolved, 1u64, "linux_x86_64", "LinuxX86_64");
+    seed_target(resolved, 2u64, "macos_arm64", "MacosArm64");
+    seed_target(resolved, 3u64, "macos_x86_64", "MacosX86_64");
+    seed_target(resolved, 4u64, "windows_x86_64", "WindowsX86_64");
+    seed_target(resolved, 5u64, "uefi_x86_64", "UefiX86_64");
+    seed_target(resolved, 6u64, "cross_platform_cli", "CrossPlatformCli");
+    seed_target(resolved, 7u64, "local_unchecked", "LocalUnchecked");
+    seed_target(resolved, 8u64, "alpha_bootstrap", "AlphaBootstrap");
+    seed_target(resolved, 9u64, "windows_arm64", "WindowsArm64");
+    seed_target(resolved, 10u64, "interpreter", "Interpreter");
+    seed_target(resolved, 11u64, "wasm32_wasi", "Wasm32Wasi");
+    seed_target(resolved, 12u64, "wasm32_freestanding", "Wasm32Freestanding");
+    seed_target(resolved, 13u64, "wasm32_wasi_p2", "Wasm32WasiP2");
+    seed_target(resolved, 14u64, "wasm64_wasi", "Wasm64Wasi");
+    seed_target(resolved, 15u64, "wasm64_freestanding", "Wasm64Freestanding");
+    seed_target(resolved, 16u64, "linux_riscv64", "LinuxRiscv64");
 
     let cpu_policies: u32 = seed_prelude_data(resolved, "CpuFeaturePolicies", 0u32);
-    seed_field(resolved, cpu_policies, "linux_arm64");
-    seed_field(resolved, cpu_policies, "linux_x86_64");
-    seed_field(resolved, cpu_policies, "macos_arm64");
-    seed_field(resolved, cpu_policies, "macos_x86_64");
-    seed_field(resolved, cpu_policies, "windows_x86_64");
-    seed_field(resolved, cpu_policies, "windows_arm64");
-    seed_field(resolved, cpu_policies, "uefi_x86_64");
+    _ = seed_field(resolved, cpu_policies, "linux_arm64");
+    _ = seed_field(resolved, cpu_policies, "linux_x86_64");
+    _ = seed_field(resolved, cpu_policies, "macos_arm64");
+    _ = seed_field(resolved, cpu_policies, "macos_x86_64");
+    _ = seed_field(resolved, cpu_policies, "windows_x86_64");
+    _ = seed_field(resolved, cpu_policies, "windows_arm64");
+    _ = seed_field(resolved, cpu_policies, "uefi_x86_64");
 
     seed_optimization_enum(resolved);
 
     let optimizations: u32 = seed_prelude_data(resolved, "Optimizations", 0u32);
-    seed_field(resolved, optimizations, "human_report");
-    seed_field(resolved, optimizations, "selected");
+    _ = seed_field(resolved, optimizations, "human_report");
+    _ = seed_field(resolved, optimizations, "selected");
 
     _ = seed_prelude_data(resolved, "BuildPath", 0u32);
     _ = seed_prelude_data(resolved, "BuildLog", 0u32);
@@ -213,23 +214,23 @@ machine seed_prelude_data_types(
 
     let output_completion: u32 = seed_prelude_data(resolved, "OutputCompletion", 0u32);
     let out_sealed: u32 = seed_child_symbol(resolved, output_completion, |rside|::KIND_VARIANT, "Sealed");
-    seed_field(resolved, out_sealed, "receipt");
+    resolved.build_payloads.sealed_receipt = seed_field(resolved, out_sealed, "receipt");
     let out_retry: u32 = seed_child_symbol(resolved, output_completion, |rside|::KIND_VARIANT, "Retry");
-    seed_field(resolved, out_retry, "obligation");
-    seed_field(resolved, out_retry, "file");
+    resolved.build_payloads.retry_obligation = seed_field(resolved, out_retry, "obligation");
+    resolved.build_payloads.retry_file = seed_field(resolved, out_retry, "file");
 
     let elf_interp: u32 = seed_prelude_data(resolved, "ElfInterpreterSelection", 1u32);
-    seed_view_field(resolved, elf_interp, elf_interp, "linux_arm64");
-    seed_view_field(resolved, elf_interp, elf_interp, "linux_x86_64");
+    _ = seed_view_field(resolved, elf_interp, elf_interp, "linux_arm64");
+    _ = seed_view_field(resolved, elf_interp, elf_interp, "linux_x86_64");
 
     let build_tests: u32 = seed_prelude_data(resolved, "BuildTests", 0u32);
-    seed_field(resolved, build_tests, "disabled");
+    _ = seed_field(resolved, build_tests, "disabled");
 
     _ = seed_root_symbol(resolved, |rside|::KIND_TYPE_ALIAS, |rside|::NS_TYPE, "TestGroup");
 
     let test_group_settings: u32 = seed_prelude_data(resolved, "TestGroupSettings", 0u32);
-    seed_field(resolved, test_group_settings, "disabled");
-    seed_field(resolved, test_group_settings, "inputs");
+    _ = seed_field(resolved, test_group_settings, "disabled");
+    _ = seed_field(resolved, test_group_settings, "inputs");
 
     let test_engine: u32 = seed_prelude_data(resolved, "TestEngine", 0u32);
     seed_variant(resolved, test_engine, "Psi");
@@ -245,7 +246,7 @@ machine seed_prelude_data_types(
     seed_variant(resolved, test_output, "Stderr");
 
     let test_inputs: u32 = seed_prelude_data(resolved, "TestInvocationInputs", 0u32);
-    seed_field(resolved, test_inputs, "private_filesystem");
+    _ = seed_field(resolved, test_inputs, "private_filesystem");
 
     let build_seal: u32 = seed_prelude_data(resolved, "BuildSeal", 0u32);
     _ = seed_child_symbol(resolved, build_seal, |rside|::KIND_DOMAIN, "Issued");
@@ -256,72 +257,72 @@ machine seed_prelude_data_types(
     let build_product: u32 = seed_prelude_data(resolved, "BuildProduct", 1u32);
     seed_variant(resolved, build_product, "Unselected");
     let bp_pkg: u32 = seed_child_symbol(resolved, build_product, |rside|::KIND_VARIANT, "Package");
-    seed_view_field(resolved, bp_pkg, build_product, "name");
+    resolved.build_payloads.package_name = seed_view_field(resolved, bp_pkg, build_product, "name");
     let bp_app: u32 = seed_child_symbol(resolved, build_product, |rside|::KIND_VARIANT, "Application");
-    seed_view_field(resolved, bp_app, build_product, "name");
+    resolved.build_payloads.application_name = seed_view_field(resolved, bp_app, build_product, "name");
     let bp_shlib: u32 = seed_child_symbol(resolved, build_product, |rside|::KIND_VARIANT, "SharedLibrary");
-    seed_view_field(resolved, bp_shlib, build_product, "name");
+    resolved.build_payloads.library_name = seed_view_field(resolved, bp_shlib, build_product, "name");
     let bp_ws: u32 = seed_child_symbol(resolved, build_product, |rside|::KIND_VARIANT, "Workspace");
-    seed_field(resolved, bp_ws, "members");
+    resolved.build_payloads.workspace_members = seed_field(resolved, bp_ws, "members");
     let bp_interp: u32 = seed_child_symbol(resolved, build_product, |rside|::KIND_VARIANT, "InterpretedBuild");
-    seed_view_field(resolved, bp_interp, build_product, "entry");
+    resolved.build_payloads.interpreted_entry = seed_view_field(resolved, bp_interp, build_product, "entry");
 
     let package_root: u32 = seed_prelude_data(resolved, "BuildPackageRoot", 0u32);
     seed_variant(resolved, package_root, "Current");
     let pkg_root_dir: u32 = seed_child_symbol(resolved, package_root, |rside|::KIND_VARIANT, "Directory");
-    seed_field(resolved, pkg_root_dir, "path");
+    resolved.build_payloads.directory_path = seed_field(resolved, pkg_root_dir, "path");
 
     _ = seed_prelude_data(resolved, "BuildDirectories", 0u32);
 
     let proof_policy: u32 = seed_prelude_data(resolved, "ProofWorkPolicy", 0u32);
-    seed_field(resolved, proof_policy, "index_expansion_terms");
+    _ = seed_field(resolved, proof_policy, "index_expansion_terms");
 
     let build_plan: u32 = seed_prelude_data(resolved, "BuildPlan", 1u32);
     resolved.build_plan = build_plan;
-    seed_view_field(resolved, build_plan, build_plan, "arguments");
-    seed_view_field(resolved, build_plan, build_plan, "product");
-    seed_field(resolved, build_plan, "package_root");
-    seed_field(resolved, build_plan, "directories");
-    seed_field(resolved, build_plan, "seal");
-    seed_field(resolved, build_plan, "x86_deployment_features");
-    seed_field(resolved, build_plan, "cpu_features");
-    seed_field(resolved, build_plan, "subsystem");
-    seed_view_field(resolved, build_plan, build_plan, "identifier");
-    seed_view_field(resolved, build_plan, build_plan, "elf_interpreter");
-    seed_field(resolved, build_plan, "optimizations");
-    seed_field(resolved, build_plan, "proof");
-    seed_field(resolved, build_plan, "log");
-    seed_field(resolved, build_plan, "declarations");
-    seed_field(resolved, build_plan, "tests");
+    _ = seed_view_field(resolved, build_plan, build_plan, "arguments");
+    _ = seed_view_field(resolved, build_plan, build_plan, "product");
+    _ = seed_field(resolved, build_plan, "package_root");
+    _ = seed_field(resolved, build_plan, "directories");
+    _ = seed_field(resolved, build_plan, "seal");
+    _ = seed_field(resolved, build_plan, "x86_deployment_features");
+    _ = seed_field(resolved, build_plan, "cpu_features");
+    _ = seed_field(resolved, build_plan, "subsystem");
+    _ = seed_view_field(resolved, build_plan, build_plan, "identifier");
+    _ = seed_view_field(resolved, build_plan, build_plan, "elf_interpreter");
+    _ = seed_field(resolved, build_plan, "optimizations");
+    _ = seed_field(resolved, build_plan, "proof");
+    _ = seed_field(resolved, build_plan, "log");
+    _ = seed_field(resolved, build_plan, "declarations");
+    _ = seed_field(resolved, build_plan, "tests");
 
     let package_selection: u32 = seed_prelude_data(resolved, "PackageSelection", 1u32);
     seed_variant(resolved, package_selection, "Root");
     let pkg_sel_named: u32 = seed_child_symbol(resolved, package_selection, |rside|::KIND_VARIANT, "Named");
-    seed_view_field(resolved, pkg_sel_named, package_selection, "package");
+    resolved.build_payloads.named_package = seed_view_field(resolved, pkg_sel_named, package_selection, "package");
 
     let source_data: u32 = seed_prelude_data(resolved, "Source", 1u32);
     let src_path: u32 = seed_child_symbol(resolved, source_data, |rside|::KIND_VARIANT, "Path");
-    seed_view_field(resolved, src_path, source_data, "location");
+    resolved.build_payloads.path_location = seed_view_field(resolved, src_path, source_data, "location");
     let src_git: u32 = seed_child_symbol(resolved, source_data, |rside|::KIND_VARIANT, "Git");
-    seed_view_field(resolved, src_git, source_data, "repository");
-    seed_view_field(resolved, src_git, source_data, "revision");
-    seed_view_field(resolved, src_git, source_data, "selection");
+    resolved.build_payloads.git_repository = seed_view_field(resolved, src_git, source_data, "repository");
+    resolved.build_payloads.git_revision = seed_view_field(resolved, src_git, source_data, "revision");
+    resolved.build_payloads.git_selection = seed_view_field(resolved, src_git, source_data, "selection");
     let src_bundled: u32 = seed_child_symbol(resolved, source_data, |rside|::KIND_VARIANT, "Bundled");
-    seed_view_field(resolved, src_bundled, source_data, "name");
+    resolved.build_payloads.bundled_name = seed_view_field(resolved, src_bundled, source_data, "name");
 
     _ = seed_prelude_data(resolved, "ChildFilesystem", 1u32);
 
     let dep_desc: u32 = seed_prelude_data(resolved, "DependencyDescription", 1u32);
-    seed_view_field(resolved, dep_desc, dep_desc, "source");
-    seed_field(resolved, dep_desc, "explicit_alias");
-    seed_view_field(resolved, dep_desc, dep_desc, "alias");
-    seed_view_field(resolved, dep_desc, dep_desc, "filesystem");
+    _ = seed_view_field(resolved, dep_desc, dep_desc, "source");
+    _ = seed_field(resolved, dep_desc, "explicit_alias");
+    _ = seed_view_field(resolved, dep_desc, dep_desc, "alias");
+    _ = seed_view_field(resolved, dep_desc, dep_desc, "filesystem");
 
     _ = seed_prelude_data(resolved, "DependencyRegistration", 0u32);
 
     let borrowed_reg: u32 = seed_prelude_data(resolved, "BorrowedRegistration", 1u32);
-    seed_field(resolved, borrowed_reg, "registration");
-    seed_view_field(resolved, borrowed_reg, borrowed_reg, "filesystem");
+    _ = seed_field(resolved, borrowed_reg, "registration");
+    _ = seed_view_field(resolved, borrowed_reg, borrowed_reg, "filesystem");
 
     _ = seed_prelude_data(resolved, "PackageBinding", 0u32);
     _ = seed_prelude_data(resolved, "BoundaryServiceReference", 0u32);
@@ -413,28 +414,6 @@ machine seed_optimization_enum(
     seed_variant(resolved, optimization, "PostColoringCoalescing");
     seed_variant(resolved, optimization, "TailCallTrampolineBypass");
     seed_variant(resolved, optimization, "SelectedLoopOptimization");
-}
-
-machine seed_prelude_target_constants(
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable
-) {
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "linux_arm64");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "linux_x86_64");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "macos_arm64");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "macos_x86_64");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "windows_x86_64");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "uefi_x86_64");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "cross_platform_cli");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "local_unchecked");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "alpha_bootstrap");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "windows_arm64");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "interpreter");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "wasm32_wasi");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "wasm32_freestanding");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "wasm32_wasi_p2");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "wasm64_wasi");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "wasm64_freestanding");
-    _ = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, "linux_riscv64");
 }
 
 machine seed_boundary_trait(
@@ -614,4 +593,20 @@ machine seed_prelude_namespaces(
     let optimizations_mod: u32 = seed_namespace_module(resolved, "Optimizations");
     _ = seed_child_symbol(resolved, optimizations_mod, |rside|::KIND_MACHINE, "enable");
     _ = seed_child_symbol(resolved, optimizations_mod, |rside|::KIND_MACHINE, "emit_report");
+}
+
+machine seed_target(
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    index: u64,
+    constant_name: @[u8],
+    variant_name: @[u8]
+)
+    requires index < |rside|::BUILD_TARGET_COUNT {
+    let owner: u32 = resolved.build_target;
+    let variant_symbol: u32 = seed_child_symbol(resolved, owner, |rside|::KIND_VARIANT, variant_name);
+    let constant_symbol: u32 = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, constant_name);
+    resolved.build_targets[index] = |rside|::BuildTargetBinding {
+        constant_symbol: constant_symbol,
+        variant_symbol: variant_symbol
+    };
 }

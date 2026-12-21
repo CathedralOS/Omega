@@ -2,7 +2,6 @@
 // before declaration indexing. Value names alone
 // never request a type. The root namespace deduplicates across pages.
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
-use {psi_tokens}/keywords.omg;
 use {compiler_foundation}/semantic-records/scalars/scalars.omg;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {syntax_trees_text}/expressions/values.omg;
@@ -34,7 +33,7 @@ machine record(
 ) {
     // The fixed integer root roster is present on every page. Boolean
     // widths have no fixed slots, including those used by the roster.
-    let additional: bool = match spelling.length > 4 && |keywords|::lexeme_equals(@spelling[..4], "bool") {
+    let additional: bool = match spelling.length > 4 && |side|::spelling_equals(@spelling[..4], "bool") {
         true -> |carrier|::positive_decimal_width(@spelling[4..]) != 0,
         false -> {
             let parsed: |carrier|::OptFixedInteger = |carrier|::fixed_int_from_decimal_spelling(spelling);
@@ -190,7 +189,7 @@ public machine literal_application(
                     let argument: |rel|::PageHandle = tables.type_references.arguments[at - 1];
                     let width: u64 = literal_width(tables, argument);
                     transition {
-                        width == 0 || (!integer && !|keywords|::lexeme_equals(family, "bool")) -> 0,
+                        width == 0 || (!integer && !|side|::spelling_equals(family, "bool")) -> 0,
                         integer && width >(|scalars|::MAX_CLOSED_FIXED_WIDTH as u64) -> {
                             |side|::record_refusal(resolved, |side|::REFUSAL_CAPACITY, start, end, 0, 0);
                             0

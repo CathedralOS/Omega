@@ -2690,13 +2690,34 @@ machine seed_minimal_build_prelude_resolved(
     );
     mark_prelude_data(resolved, product_sym);
     let app_name: u32 = |rside|::intern_name(@mutable resolved.names, "Application");
-    _ = |rside|::insert_symbol_raw(resolved, |rside|::KIND_VARIANT, product_sym, app_name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
+    let application: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_VARIANT, product_sym, app_name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
+    let field_name: u32 = |rside|::intern_name(@mutable resolved.names, "name");
+    resolved.build_payloads.application_name = |rside|::insert_symbol_raw(
+        resolved,
+        |rside|::KIND_FIELD,
+        application,
+        field_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0,
+        0
+    );
 
     let target_name: u32 = |rside|::intern_name(@mutable resolved.names, "BuildTarget");
     let target_sym: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, target_name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
     mark_prelude_data(resolved, target_sym);
+    resolved.build_target = target_sym;
     let win_name: u32 = |rside|::intern_name(@mutable resolved.names, "windows_x86_64");
-    _ = |rside|::insert_symbol_raw(resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, win_name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
+    resolved.build_targets[0].constant_symbol = |rside|::insert_symbol_raw(
+        resolved,
+        |rside|::KIND_CONSTANT,
+        |rside|::ROOT_SYMBOL,
+        win_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0,
+        0
+    );
 
     let proto_name: u32 = |rside|::intern_name(@mutable resolved.names, "BuildBindingOperations");
     let proto_sym: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_TRAIT, |rside|::ROOT_SYMBOL, proto_name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
