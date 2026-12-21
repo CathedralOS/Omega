@@ -1,7 +1,6 @@
 // Validates authenticated core boundary contracts for linear `Run` custody operations (empty-run release, split, merge, shared/mutable slice, byte-run init/retire, and zeroed-run init).
 
 use crate::descriptor_lifetimes::StructuralTypeIndex;
-use arena::IdSet;
 use language_core::sealed_intrinsics::{
     ByteRunOperation, RunPartitionOperation, RunSliceOperation,
 };
@@ -346,43 +345,59 @@ fn validate_zero_initializable_type_indexed(
             _ => Err("zeroed-run element contains a non-zero-initializable scalar"),
         }
     }
-    fn visit_field(
-        type_index: &StructuralTypeIndex<'_>,
-        field: &terminal_psi::StructuralFieldDeclaration,
-        active: &mut IdSet<StructuralTypeId>,
-        verified: &mut IdSet<StructuralTypeId>,
-    ) -> Result<(), &'static str> {
-        if field.relevance.is_erased() {
-            return Err("zeroed-run element cannot synthesize erased fields from zero bytes");
-        }
-        match &field.field_type {
-            StructuralFieldType::Scalar(scalar) => visit_scalar(*scalar),
-            StructuralFieldType::Atomic(scalar) => {
-                if semantic_vocabulary::AtomicCellType::from_scalar(*scalar).is_none() {
-                    return Err("zeroed-run element contains an unsupported atomic field");
-                }
-                visit_scalar(*scalar)
-            }
-            StructuralFieldType::IeeeFloat(_) => Ok(()),
-            StructuralFieldType::Structural(child) => visit(type_index, *child, active, verified),
-            _ => Err("zeroed-run element contains a non-zero-initializable field"),
-        }
+    #[derive(Clone, Copy)]
+    enum Visit {
+        New,
+        Active,
+        Verified,
     }
-    fn visit(
-        type_index: &StructuralTypeIndex<'_>,
-        identity: StructuralTypeId,
-        active: &mut IdSet<StructuralTypeId>,
-        verified: &mut IdSet<StructuralTypeId>,
-    ) -> Result<(), &'static str> {
-        if verified.contains(identity) {
-            return Ok(());
-        }
-        if !active.insert(identity) {
-            return Err("zeroed-run element cannot contain cyclic inline storage");
-        }
-        let declaration = type_index
-            .find(identity)
+    enum Frame<'a> {
+        Enter(StructuralTypeId),
+        Fields(usize, &'a [terminal_psi::StructuralFieldDeclaration]),
+    }
+
+    // Each active composite retains only its unvisited field suffix. A fixed
+    // array resumes with an empty suffix after its element has been checked.
+    let mut visits = vec![Visit::New; type_index.len()];
+    let mut stack = vec![Frame::Enter(element)];
+    while let Some(frame) = stack.pop() {
+        let identity = match frame {
+            Frame::Enter(id) => id,
+            Frame::Fields(slot, fields) => {
+                let Some((field, tail)) = fields.split_first() else {
+                    visits[slot] = Visit::Verified;
+                    continue;
+                };
+                if field.relevance.is_erased() {
+                    return Err(
+                        "zeroed-run element cannot synthesize erased fields from zero bytes",
+                    );
+                }
+                stack.push(Frame::Fields(slot, tail));
+                match &field.field_type {
+                    StructuralFieldType::Scalar(scalar) => visit_scalar(*scalar)?,
+                    StructuralFieldType::Atomic(scalar) => {
+                        if semantic_vocabulary::AtomicCellType::from_scalar(*scalar).is_none() {
+                            return Err("zeroed-run element contains an unsupported atomic field");
+                        }
+                        visit_scalar(*scalar)?;
+                    }
+                    StructuralFieldType::IeeeFloat(_) => {}
+                    StructuralFieldType::Structural(child) => stack.push(Frame::Enter(*child)),
+                    _ => return Err("zeroed-run element contains a non-zero-initializable field"),
+                }
+                continue;
+            }
+        };
+        let slot = type_index
+            .unique_position(identity)
             .ok_or("zeroed-run element lost its structural declaration")?;
+        match visits[slot] {
+            Visit::Verified => continue,
+            Visit::Active => return Err("zeroed-run element cannot contain cyclic inline storage"),
+            Visit::New => visits[slot] = Visit::Active,
+        }
+        let declaration = &type_index.types()[slot];
         if declaration.multiplicity == StructuralMultiplicity::Linear
             || declaration.owns_linear_claim
             || declaration.nominal_cleanup.is_some()
@@ -392,51 +407,44 @@ fn validate_zero_initializable_type_indexed(
             || declaration.quotient_carrier.is_some()
             || declaration.scalar_restriction.is_some()
         {
-            active.remove(identity);
             return Err("zeroed-run element must be plain, non-linear, and unrestricted");
         }
-        let outcome = match &declaration.shape {
-            StructuralTypeShape::PrimitiveScalar(scalar) => visit_scalar(*scalar),
+        match &declaration.shape {
+            StructuralTypeShape::PrimitiveScalar(scalar) => visit_scalar(*scalar)?,
             StructuralTypeShape::AtomicCell(cell)
                 if cell.is_supported()
                     && !matches!(cell, semantic_vocabulary::AtomicCellType::BoundedInteger(_)) =>
             {
-                visit_scalar(cell.scalar_type())
+                visit_scalar(cell.scalar_type())?;
             }
             StructuralTypeShape::FixedArray { element, .. } => {
-                visit(type_index, *element, active, verified)
+                stack.push(Frame::Fields(slot, &[]));
+                stack.push(Frame::Enter(*element));
+                continue;
             }
             StructuralTypeShape::Record {
                 storage:
                     terminal_psi::StructuralRecordStorage::AccessView(_)
                     | terminal_psi::StructuralRecordStorage::Accessor(_),
                 ..
-            } => Err("zeroed-run element cannot be an access view or accessor record"),
-            StructuralTypeShape::Record { fields, .. } => fields
-                .iter()
-                .try_for_each(|field| visit_field(type_index, field, active, verified)),
+            } => return Err("zeroed-run element cannot be an access view or accessor record"),
+            StructuralTypeShape::Record { fields, .. } => {
+                stack.push(Frame::Fields(slot, fields));
+                continue;
+            }
             StructuralTypeShape::Sum { cases, .. } => {
-                // Zeroed initialization writes all-zero bytes, so the zero-tag (first) variant
-                // must exist and every field of its payload must itself be zero-initializable.
+                // Only the first variant has the all-zero tag.
                 let first = cases
                     .first()
                     .ok_or("zeroed-run sum element has no initial zero-tag variant")?;
-                first
-                    .fields
-                    .iter()
-                    .try_for_each(|field| visit_field(type_index, field, active, verified))
+                stack.push(Frame::Fields(slot, &first.fields));
+                continue;
             }
-            _ => Err("zeroed-run element type cannot be zero-initialized"),
-        };
-        active.remove(identity);
-        if outcome.is_ok() {
-            verified.insert(identity);
+            _ => return Err("zeroed-run element type cannot be zero-initialized"),
         }
-        outcome
+        visits[slot] = Visit::Verified;
     }
-    let mut active = IdSet::new();
-    let mut verified = IdSet::new();
-    visit(type_index, element, &mut active, &mut verified)
+    Ok(())
 }
 
 pub fn byte_run_retire_contract<'module>(
@@ -569,6 +577,56 @@ mod tests {
             requires: Vec::new(),
             shape,
         }
+    }
+
+    #[test]
+    fn zero_initializable_checks_deep_storage_without_recursion() {
+        let root = StructuralTypeId::new(1).unwrap();
+        let mut types: Vec<_> = (1..=16_384)
+            .map(|id| {
+                plain_type(
+                    id,
+                    StructuralTypeShape::FixedArray {
+                        element: StructuralTypeId::new(id + 1).unwrap(),
+                        length: ArrayExtent::Literal(1),
+                    },
+                )
+            })
+            .collect();
+        types.push(plain_type(
+            16_385,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+        ));
+        assert_eq!(validate_zero_initializable_type(&types, root), Ok(()));
+        types.last_mut().unwrap().shape = StructuralTypeShape::FixedArray {
+            element: root,
+            length: ArrayExtent::Literal(1),
+        };
+        assert_eq!(
+            validate_zero_initializable_type(&types, root),
+            Err("zeroed-run element cannot contain cyclic inline storage")
+        );
+        types.pop();
+        assert_eq!(
+            validate_zero_initializable_type(&types, root),
+            Err("zeroed-run element lost its structural declaration")
+        );
+    }
+
+    #[test]
+    fn zero_initializable_rejects_ambiguous_storage() {
+        let root = StructuralTypeId::new(1).unwrap();
+        let types = [
+            plain_type(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)),
+            plain_type(
+                1,
+                StructuralTypeShape::FixedArray {
+                    element: root,
+                    length: ArrayExtent::Literal(1),
+                },
+            ),
+        ];
+        assert!(validate_zero_initializable_type(&types, root).is_err());
     }
 
     #[test]
