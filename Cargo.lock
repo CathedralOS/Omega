@@ -3441,8 +3441,10 @@ dependencies = [
  "build-providers",
  "calling-conventions",
  "diagnostics",
+ "language-core",
  "native-behavior-exclusions",
  "optimization-unit",
+ "optimization-unit-semantics",
  "provider-admission",
  "provider-correspondence",
  "psi-authorization",
@@ -3457,6 +3459,7 @@ dependencies = [
  "terminal-codec",
  "terminal-psi",
  "terminal-semantics",
+ "terminal-work",
 ]
 
 [[package]]

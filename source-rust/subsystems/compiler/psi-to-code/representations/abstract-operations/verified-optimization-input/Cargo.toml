@@ -8,7 +8,12 @@ version.workspace = true
 name = "verified_optimization_input"
 path = "src/lib.rs"
 
+[dev-dependencies]
+language-core = { path = "../../../../foundation/language-core" }
+
 [dependencies]
+optimization-unit-semantics = { path = "../optimization-unit-semantics" }
+terminal-work = { path = "../../../../psi/semantics/work" }
 abstract-operations = { path = ".." }
 build-providers = { path = "../../../../build/providers" }
 calling-conventions = { path = "../../../targets/calling-conventions" }

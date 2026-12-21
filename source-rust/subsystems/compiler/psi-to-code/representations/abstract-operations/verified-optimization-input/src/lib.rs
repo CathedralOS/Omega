@@ -26,7 +26,11 @@ mod emission_admission;
 pub use emission_admission::EmissionAdmission;
 pub mod publication;
 
+mod checked_call;
 mod private_entries;
+pub use checked_call::checked_call;
+mod inline_views;
+mod native_calls;
 pub use target_bound_program::{
     NativeExecutionScope, ScopedProviderSelection, SelectedProgramEntryCall,
 };
@@ -44,6 +48,8 @@ pub struct NativeLoweringSelection {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedPsiOptimizationInput {
+    native_seed: Option<Box<optimization_unit::PsiOptimizationUnit>>,
+    native_calls: native_calls::NativeCalls,
     borrowed_storage: borrowed_storage::AdmittedBorrowedStorage,
     native_execution_scope: Option<std::sync::Arc<NativeExecutionScope>>, // When present, bounds the exact machine reach and must match `selected_provider_closure`.
     selected_provider_closure: Option<[u8; 32]>, // SHA-256 digest of the closed provider selection.
@@ -247,6 +253,8 @@ impl VerifiedPsiOptimizationInput {
         let borrowed_storage = borrowed_storage::AdmittedBorrowedStorage::from_plan(&plan)?;
         let mut input = Self {
             borrowed_storage,
+            native_seed: None,
+            native_calls: Default::default(),
             native_execution_scope: None,
             selected_provider_closure: None,
             scalar_applications: None,
@@ -475,6 +483,7 @@ impl VerifiedPsiOptimizationInput {
     pub fn into_plan_and_lowering_facts(self) -> (AbstractOperationPlan, AdmittedLoweringFacts) {
         let facts = AdmittedLoweringFacts {
             borrowed_storage: self.borrowed_storage,
+            native_calls: self.native_calls,
             terminal: self.plan.psi,
             entry: self.plan.entry,
             native_execution_scope: self.native_execution_scope,
@@ -561,6 +570,7 @@ impl VerifiedPsiOptimizationContext {
 // its verified input; later stages borrow the sealed association.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdmittedLoweringFacts {
+    native_calls: native_calls::NativeCalls,
     borrowed_storage: borrowed_storage::AdmittedBorrowedStorage,
     terminal: terminal_psi::TerminalPsiIdentity,
     entry: semantic_vocabulary::MachineId,

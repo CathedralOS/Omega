@@ -431,6 +431,13 @@ impl VerifiedNativeArtifactInput {
         self.optimization_input.context()
     }
 
+    pub(crate) fn seal_native_calls(
+        &mut self,
+        installation: Option<&provider_admission::AdmittedProviderInstallation>,
+    ) -> Result<(), String> {
+        self.optimization_input.seal_native_calls(installation)
+    }
+
     pub(crate) fn retain_admitted_native_callbacks(
         &mut self,
         callbacks: provider_admission::AdmittedNativeCallbackCohort,

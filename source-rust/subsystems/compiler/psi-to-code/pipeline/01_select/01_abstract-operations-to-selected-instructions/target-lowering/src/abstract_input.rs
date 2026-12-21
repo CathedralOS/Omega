@@ -20,6 +20,7 @@ mod error {
         },
         PropositionCodec(CodecError),
         FactIndex(optimization_unit::AcceptedObligationFactIndexError),
+        MissingNativeSeed,
         MissingStructuralCatalogMachine(MachineId),
         /// Input came from Psi accepted only for sandboxed interpretation;
         /// optimization and native lowering require producer trust.
@@ -170,7 +171,7 @@ fn mix_obligation_coordinate((owner, obligation): ObligationCoordinate) -> u64 {
 // and issues `OptimizedAbstractProgram::unoptimized` so the receiving native
 // lowerer runs no Psi passes (`wiki/spec/terminal-psi/product.md#optimization-ordering`).
 pub(crate) fn admit_abstract_body(
-    input: VerifiedPsiOptimizationInput,
+    mut input: VerifiedPsiOptimizationInput,
     target: target::NativeTarget,
     selections: &optimization_core::OptimizationSelections,
     budget_per_pass: optimization_core::OptimizationWorkBudget,
@@ -187,11 +188,7 @@ pub(crate) fn admit_abstract_body(
         .authorization()
         .authorized()
         .map_err(|_| AbstractInputError::ProducerTrustRequired)?;
-    let (mut unit, index_orders) = build_unit(
-        &input,
-        target,
-        terminal_work::WorkSchedule::CURRENT.identity(),
-    )?;
+    let (mut unit, index_orders) = build_unit(&mut input, target)?;
     let (mut plan, lowering_facts) = input.into_plan_and_lowering_facts();
     plan.proved_value_ranges
         .set_sealed_index_orders(index_orders);
@@ -349,14 +346,13 @@ fn retain_obligation_origins(
 }
 
 fn build_unit(
-    input: &VerifiedPsiOptimizationInput,
+    input: &mut VerifiedPsiOptimizationInput,
     target: target::NativeTarget,
-    work_schedule: semantic_vocabulary::WorkScheduleIdentity,
 ) -> Result<(PsiOptimizationUnit, Vec<SealedIndexOrder>), AbstractInputError> {
-    let mut seed = input.reconstruct_unit(work_schedule)?;
+    let seed = input
+        .take_native_seed()
+        .ok_or(AbstractInputError::MissingNativeSeed)?;
     let context = input.context();
-    optimization_unit::attach_verified_module_context(&mut seed, context.module())
-        .map_err(AbstractInputError::MissingStructuralCatalogMachine)?;
     let seals = input.evidence_seals();
     let machine_scope = input.evidence_machine_scope();
     let module = context.module();
