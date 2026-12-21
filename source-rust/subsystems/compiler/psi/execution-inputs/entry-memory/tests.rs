@@ -318,3 +318,116 @@ fn padding_zero_check_spans_bitset_word_boundaries() {
         "private entry RAM padding must be initialized to canonical zero"
     );
 }
+
+#[test]
+fn stored_boolean_carrier_cannot_masquerade_for_integer_field() {
+    use semantic_vocabulary::{AuthoredFieldStorage, AuthoredRecordStorage, IntegerType};
+    let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let mut module = record(
+        &[StructuralFieldType::Scalar(ScalarType::Integer(u8_type))],
+        vec![],
+    );
+    if let StructuralTypeShape::Record { fields, storage } =
+        &mut module.types.structural_types[0].shape
+    {
+        *storage = StructuralRecordStorage::Authored(AuthoredRecordStorage {
+            byte_size: 1,
+            byte_alignment: 1,
+        });
+        fields[0].storage = Some(AuthoredFieldStorage::Scalar {
+            byte_offset: 0,
+            stored_scalar: Some(ScalarType::Boolean),
+        });
+    }
+    let closed = terminal_codec::ClosedTerminalModule::new(module).unwrap();
+    let module = closed.module();
+    let err = initialize_record(
+        module,
+        closed.closed_types(),
+        &module.types.structural_types,
+        &module.types.structural_types[0],
+        &[],
+        &[1],
+    )
+    .expect_err("stored boolean carrier must not decode an integer logical field");
+    assert_eq!(err, "private entry RAM codec changes scalar class");
+}
+
+#[test]
+fn stored_integer_and_boolean_width_mismatch_rejected() {
+    use semantic_vocabulary::{
+        AuthoredFieldStorage, AuthoredRecordStorage, BooleanWidth, IntegerType,
+    };
+    let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let mut module = record(&[StructuralFieldType::Scalar(ScalarType::Boolean)], vec![]);
+    if let StructuralTypeShape::Record { fields, storage } =
+        &mut module.types.structural_types[0].shape
+    {
+        *storage = StructuralRecordStorage::Authored(AuthoredRecordStorage {
+            byte_size: 4,
+            byte_alignment: 4,
+        });
+        fields[0].storage = Some(AuthoredFieldStorage::Scalar {
+            byte_offset: 0,
+            stored_scalar: Some(ScalarType::BooleanBits(BooleanWidth::new(32).unwrap())),
+        });
+    }
+    let closed = terminal_codec::ClosedTerminalModule::new(module).unwrap();
+    let module = closed.module();
+    // Logical Boolean is 1-byte while stored BooleanBits is U32 (4 bytes): rejected cleanly.
+    assert!(
+        initialize_record(
+            module,
+            closed.closed_types(),
+            &module.types.structural_types,
+            &module.types.structural_types[0],
+            &[],
+            &[1, 0, 0, 0],
+        )
+        .is_err()
+    );
+
+    // Logical u8 stored in u16 (widened integer carrier) decodes validly when value fits u8,
+    // and rejects out-of-range values cleanly.
+    let u16_type = IntegerType::new(IntegerSign::Unsigned, 16).unwrap();
+    let mut widened = record(
+        &[StructuralFieldType::Scalar(ScalarType::Integer(u8_type))],
+        vec![],
+    );
+    if let StructuralTypeShape::Record { fields, storage } =
+        &mut widened.types.structural_types[0].shape
+    {
+        *storage = StructuralRecordStorage::Authored(AuthoredRecordStorage {
+            byte_size: 2,
+            byte_alignment: 2,
+        });
+        fields[0].storage = Some(AuthoredFieldStorage::Scalar {
+            byte_offset: 0,
+            stored_scalar: Some(ScalarType::Integer(u16_type)),
+        });
+    }
+    let closed_widened = terminal_codec::ClosedTerminalModule::new(widened).unwrap();
+    let widened = closed_widened.module();
+    assert!(
+        initialize_record(
+            widened,
+            closed_widened.closed_types(),
+            &widened.types.structural_types,
+            &widened.types.structural_types[0],
+            &[],
+            &[42, 0],
+        )
+        .is_ok()
+    );
+    assert!(
+        initialize_record(
+            widened,
+            closed_widened.closed_types(),
+            &widened.types.structural_types,
+            &widened.types.structural_types[0],
+            &[],
+            &[0, 1],
+        )
+        .is_err()
+    );
+}
