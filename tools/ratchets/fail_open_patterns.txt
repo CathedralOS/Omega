@@ -454,7 +454,6 @@
 2 source/subsystems/compiler/psi-to-code/verification/native-bindings/provenance.omg
 2 source/subsystems/compiler/psi-to-code/verification/numeric-intrinsics/admission.omg
 2 source/subsystems/compiler/psi-to-code/verification/numeric-intrinsics/selection.omg
-4 source/subsystems/compiler/psi-to-code/verification/provider-admission/admission_and_handles.omg
 1 source/subsystems/compiler/psi-to-code/verification/provider-admission/authority/external_mechanisms/external_mechanisms.omg
 2 source/subsystems/compiler/psi-to-code/verification/provider-admission/authority/isolated_execution/isolated_execution.omg
 2 source/subsystems/compiler/psi-to-code/verification/provider-admission/authority/receipts/mechanisms.omg

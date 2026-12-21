@@ -256,7 +256,7 @@ machine check_boundaries_loop(
                 _ -> false
             }
         },
-        _ -> true
+        false -> true
     }
 }
 
@@ -279,37 +279,25 @@ machine u32_in_prefix(
     }
 }
 
-machine u32_all_unique(
+// An empty identity outranks a duplicate, even when the duplicate comes first.
+machine check_mechanisms(
     values: @[u32],
-    idx: u64
-) -> bool8
+    idx: u64,
+    duplicate: bool8
+) -> u32
     requires idx <= values.length
     terminates by values.length - idx {
     transition idx < values.length {
-        true -> {
-            match u32_in_prefix(values, values[idx], idx, 0u64) {
-                true -> false,
-                _ -> u32_all_unique(values, idx + 1u64)
-            }
-        },
-        _ -> true
-    }
-}
-
-machine u32_has_zero(
-    values: @[u32],
-    idx: u64
-) -> bool8
-    requires idx <= values.length
-    terminates by values.length - idx {
-    transition idx < values.length {
-        true -> {
+        true ->
             match values[idx] == 0u32 {
-                true -> true,
-                _ -> u32_has_zero(values, idx + 1u64)
+                true -> CTX_DUP_OR_EMPTY_BOUNDARY,
+                false -> check_mechanisms(values, idx + 1u64, duplicate || u32_in_prefix(values, values[idx], idx, 0u64))
+            },
+        false ->
+            match duplicate {
+                true -> CTX_DUP_MECHANISM,
+                false -> CTX_OK
             }
-        },
-        _ -> false
     }
 }
 
@@ -333,7 +321,7 @@ machine check_bindings_loop(
                 }
             }
         },
-        _ -> CTX_OK
+        false -> CTX_OK
     }
 }
 
@@ -344,12 +332,13 @@ public machine validate_review_context_tables(
     mechanism_boundaries: @[u32],
     native_binding_boundaries: @[u32]
 ) -> u32 {
-    match !check_boundaries_loop(boundaries, 0u64) || u32_has_zero(mechanism_boundaries, 0u64) {
-        true -> CTX_DUP_OR_EMPTY_BOUNDARY,
-        _ -> {
-            match !u32_all_unique(mechanism_boundaries, 0u64) {
-                true -> CTX_DUP_MECHANISM,
-                _ -> check_bindings_loop(mechanism_boundaries, native_binding_boundaries, 0u64)
+    match check_boundaries_loop(boundaries, 0u64) {
+        false -> CTX_DUP_OR_EMPTY_BOUNDARY,
+        true -> {
+            let status: u32 = check_mechanisms(mechanism_boundaries, 0u64, false);
+            match status == CTX_OK {
+                true -> check_bindings_loop(mechanism_boundaries, native_binding_boundaries, 0u64),
+                false -> status
             }
         }
     }
@@ -402,21 +391,29 @@ machine reg_key_seen_earlier(
     }
 }
 
-machine regs_unique_loop(
+// Keep looking for malformed identities after a duplicate. They take priority
+// over a duplicate key, and no more prefix searches are needed.
+machine check_registrations(
     regs: @[InterruptRegRow],
-    idx: u64
-) -> bool8
+    idx: u64,
+    duplicate: bool8
+) -> u32
     requires idx <= regs.length
     terminates by regs.length - idx {
     transition idx < regs.length {
         true -> {
             let r: InterruptRegRow = regs[idx];
-            match reg_key_seen_earlier(regs, r.machine_id, r.operation_id, r.application_index, idx, 0u64) {
-                true -> false,
-                _ -> regs_unique_loop(regs, idx + 1u64)
+            match r.machine_id == 0u32 || r.operation_id == 0u32 {
+                true -> INT_UNKNOWN_REGISTRATION,
+                false ->
+                    check_registrations(regs, idx + 1u64, duplicate || reg_key_seen_earlier(regs, r.machine_id, r.operation_id, r.application_index, idx, 0u64))
             }
         },
-        _ -> true
+        false ->
+            match duplicate {
+                true -> INT_DUP_REGISTRATION,
+                false -> INT_OK
+            }
     }
 }
 
@@ -479,7 +476,7 @@ machine check_proposals_loop(
                 }
             }
         },
-        _ -> INT_OK
+        false -> INT_OK
     }
 }
 
@@ -517,25 +514,7 @@ machine check_reached_coverage_loop(
                 _ -> check_reached_coverage_loop(regs, props, idx + 1u64)
             }
         },
-        _ -> true
-    }
-}
-
-machine regs_nonzero_loop(
-    regs: @[InterruptRegRow],
-    idx: u64
-) -> bool8
-    requires idx <= regs.length
-    terminates by regs.length - idx {
-    transition idx < regs.length {
-        true -> {
-            let r: InterruptRegRow = regs[idx];
-            match r.machine_id == 0u32 || r.operation_id == 0u32 {
-                true -> false,
-                _ -> regs_nonzero_loop(regs, idx + 1u64)
-            }
-        },
-        _ -> true
+        false -> true
     }
 }
 
@@ -548,24 +527,16 @@ public machine validate_static_interrupt_admission(
 ) -> u32 {
     match is_wasm {
         true -> INT_WASM_UNSUPPORTED,
-        _ -> {
-            match !regs_nonzero_loop(regs, 0u64) {
-                true -> INT_UNKNOWN_REGISTRATION,
-                _ -> {
-                    match !regs_unique_loop(regs, 0u64) {
-                        true -> INT_DUP_REGISTRATION,
-                        _ -> {
-                            let p_status: u32 = check_proposals_loop(regs, props, 0u64);
-                            match p_status != INT_OK {
-                                true -> p_status,
-                                _ -> {
-                                    match check_reached_coverage_loop(regs, props, 0u64) {
-                                        true -> INT_OK,
-                                        _ -> INT_MISSING_REACHED_HANDLER
-                                    }
-                                }
-                            }
-                        }
+        false -> {
+            let roster: u32 = check_registrations(regs, 0u64, false);
+            match roster == INT_OK {
+                false -> roster,
+                true -> {
+                    let proposals: u32 = check_proposals_loop(regs, props, 0u64);
+                    transition {
+                        proposals != INT_OK -> proposals,
+                        check_reached_coverage_loop(regs, props, 0u64) -> INT_OK,
+                        _ -> INT_MISSING_REACHED_HANDLER
                     }
                 }
             }

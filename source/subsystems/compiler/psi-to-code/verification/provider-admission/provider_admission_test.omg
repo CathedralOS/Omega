@@ -154,6 +154,9 @@ public machine test_review_context_table_validation(
     require_ok(|ah|::validate_review_context_tables(@bounds_zero_id[..], @mechs_ok[..], @binds_ok[..]) == |ah|::CTX_DUP_OR_EMPTY_BOUNDARY);
     require_ok(|ah|::validate_review_context_tables(@bounds_ok[..], @mechs_zero[..], @binds_zero[..]) == |ah|::CTX_DUP_OR_EMPTY_BOUNDARY);
     require_ok(|ah|::validate_review_context_tables(@bounds_ok[..], @mechs_ok[..], @binds_zero[..]) == |ah|::CTX_MISSING_MECHANISM);
+    let mixed: [u32; 3] = [7u32, 7u32, 0u32];
+    require_ok(|ah|::validate_review_context_tables(@bounds_ok[..], @mixed[..2u64], @binds_ok[..]) == |ah|::CTX_DUP_MECHANISM);
+    require_ok(|ah|::validate_review_context_tables(@bounds_ok[..], @mixed[..], @binds_ok[..]) == |ah|::CTX_DUP_OR_EMPTY_BOUNDARY);
 }
 
 public machine test_static_interrupt_admission_validation(
@@ -221,6 +224,10 @@ public machine test_static_interrupt_admission_validation(
     let zero_op_reg: [|ah|::InterruptRegRow; 1] = [|ah|::InterruptRegRow { machine_id: 1u32, operation_id: 0u32, application_index: 0u32, is_reached: false }];
     require_ok(|ah|::validate_static_interrupt_admission(false, @zero_machine_reg[..], @props_empty[..]) == |ah|::INT_UNKNOWN_REGISTRATION);
     require_ok(|ah|::validate_static_interrupt_admission(false, @zero_op_reg[..], @props_empty[..]) == |ah|::INT_UNKNOWN_REGISTRATION);
+    let mixed: [|ah|::InterruptRegRow; 3] = [regs[0u64], regs[0u64], zero_op_reg[0u64]];
+    require_ok(|ah|::validate_static_interrupt_admission(false, @mixed[..2u64], @props_empty[..]) == |ah|::INT_DUP_REGISTRATION);
+    require_ok(|ah|::validate_static_interrupt_admission(false, @mixed[..], @props_empty[..]) == |ah|::INT_UNKNOWN_REGISTRATION);
+    require_ok(|ah|::validate_static_interrupt_admission(true, @mixed[..], @props_empty[..]) == |ah|::INT_WASM_UNSUPPORTED);
 }
 
 public machine test_task_wcsu_stack_composition(
