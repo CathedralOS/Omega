@@ -45,6 +45,33 @@ pub struct BodyCpuEffects {
     opaque_control: bool,   // True if an opaque callee ceiling cannot exclude floating control.
 }
 
+/// Stage 09 measures the entry closure once. An ordinary body may be unsuitable
+/// for a masked handler or for callable transport without preventing hosted use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntryCpu {
+    pub entry: MachineId,
+    pub effects: Result<BodyCpuEffects, String>,
+    pub masked_refusal: Option<&'static str>,
+}
+
+impl EntryCpu {
+    pub fn require(
+        &self,
+        entry: MachineId,
+        preemption: Preemption,
+    ) -> Result<&BodyCpuEffects, String> {
+        if self.entry != entry {
+            return Err("CPU measurement belongs to another entry".into());
+        }
+        if preemption == Preemption::Masked
+            && let Some(reason) = self.masked_refusal
+        {
+            return Err(reason.into());
+        }
+        self.effects.as_ref().map_err(Clone::clone)
+    }
+}
+
 impl BodyCpuEffects {
     /// Include the frame, calls, and transitive state observed in this body.
     pub fn with_generated_effects(

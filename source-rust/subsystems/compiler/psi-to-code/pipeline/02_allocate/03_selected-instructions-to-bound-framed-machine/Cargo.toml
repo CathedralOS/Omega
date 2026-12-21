@@ -13,6 +13,7 @@ home-probes = []
 test-support = []
 
 [dependencies]
+arena = { path = "../../../../../../foundation/arena" }
 worker-budget = { path = "../../../../foundation/worker-budget" }
 selected-body = { path = "../../../representations/selected-instructions/published" }
 post-allocation-machine = { path = "../../../representations/post-allocation-machine" }

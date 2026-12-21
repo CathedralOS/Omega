@@ -89,6 +89,8 @@ pub struct FrameRecipeOrigin(());
 mod allocation;
 #[path = "src/frame_planning/assembly_returns.rs"]
 mod assembly_returns;
+#[path = "src/frame_planning/body_cpu.rs"]
+pub mod body_cpu;
 #[path = "src/frame_planning/origins/boundary_settlements/boundary_settlements.rs"]
 mod boundary_settlements;
 #[path = "src/frame_planning/origins/call_origins/call_origins.rs"]
@@ -337,7 +339,14 @@ fn frame_instructions(
         TargetFrameProtocolEncodingPolicy::CanonicalFixedFrameV1,
     )
     .map_err(PhysicalFrameError::FrameProtocol)?;
+    let entry_cpu = std::sync::Arc::new(body_cpu::measure(
+        &program,
+        layout.plan(),
+        &protocols,
+        program.entry,
+    ));
     Ok(PhysicalFrameProgram {
+        entry_cpu,
         instructions: program,
         storage: storage.into_plan(),
         frame: layout,

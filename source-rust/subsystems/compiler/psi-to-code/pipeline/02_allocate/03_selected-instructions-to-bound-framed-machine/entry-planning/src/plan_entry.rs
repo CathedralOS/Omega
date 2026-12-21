@@ -70,6 +70,8 @@
 #![deny(clippy::wildcard_enum_match_arm)]
 
 mod body_cpu;
+mod callback_stack;
+pub use callback_stack::{CallbackStackEntry, CallbackStackError, derive_callback_stack};
 #[path = "bridges/bridge_values.rs"]
 mod bridge_values;
 mod callable_entry;

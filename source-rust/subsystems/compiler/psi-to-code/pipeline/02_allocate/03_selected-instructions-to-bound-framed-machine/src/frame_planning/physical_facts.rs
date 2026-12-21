@@ -16,6 +16,7 @@ pub fn for_emission(
         )
         .map_err(|error| error.to_string()),
         faults: installation_admission::selected::fault_origins::capture(program),
+        entry_cpu: std::sync::Arc::clone(&frame.entry_cpu),
         cpu: installation_admission::selected::cpu_origins::capture(program),
         internal_calls: crate::internal_call_plans::capture(program, layout, semantic),
         boundary_settlements: crate::boundary_settlements::capture(program),

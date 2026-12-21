@@ -144,11 +144,14 @@ pub(super) fn derive(body: &ObjectArtifact) -> Result<Option<InstalledBodyFaultP
         execution,
         &machines,
     )?;
-    crate::observe_native_body_cpu_state(
-        body,
-        execution.entry().entry().inbound().state.preemption,
-    )?
-    .require_without_floating_state()?;
+    body.physical_facts()
+        .entry_cpu
+        .require(
+            body.entry(),
+            execution.entry().entry().inbound().state.preemption,
+        )
+        .map_err(Error::PhysicalSourceObservation)?
+        .require_without_floating_state()?;
     let placed_lookup = UniqueMachineLookup::new(body.functions(), placed_function_machine);
     let layout_lookup =
         UniqueMachineLookup::new(&current.layout.functions, |laid_out| laid_out.machine);

@@ -89,6 +89,7 @@ impl PlannedFrameFunction {
 #[derive(Debug)]
 pub struct PhysicalFrameProgram<Origin> {
     pub instructions: PostAllocationMachineProgram,
+    pub entry_cpu: std::sync::Arc<installation_admission::cpu::EntryCpu>,
     pub storage: Arc<machine_code::NonAuthoritativeCalleeSaveStoragePlan>,
     pub frame: ValidatedTargetFrameLayout,
     pub protocols: PlannedTargetFrameProtocols<Origin>,

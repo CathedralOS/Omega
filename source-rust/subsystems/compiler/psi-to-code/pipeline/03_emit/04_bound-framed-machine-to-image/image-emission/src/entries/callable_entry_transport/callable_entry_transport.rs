@@ -1,6 +1,6 @@
 // We validate and bind callable entry transports against sealed `ObjectArtifact` bodies.
-// Given a body and an inbound `BoundaryEntryPlan` (plus parameter ordinals), we collect the
-// body's transitive native CPU footprint via `body_footprint::collect`, build the expected
+// Default binding uses the frame planner’s measured effects. Explicit CPU observation
+// independently checks the encoded body. We verify that
 // `NativeEntryBridgeRequest` from the body's entry ABI and observed effects, and verify that
 // the attached transport either carries the exact verified bridge bytes (when a bridge or
 // installed interrupt wrapper is required) or omits the bridge when identity transport suffices
@@ -138,7 +138,12 @@ pub(crate) fn native_entry_request(
     native_entry_request_from_abi(
         body.target,
         abi,
-        body_footprint::collect(body, inbound.state.preemption)?.into_effects(),
+        body.physical_facts()
+            .entry_cpu
+            .require(body.entry, inbound.state.preemption)
+            .map_err(Error::PhysicalSourceObservation)?
+            .effects()
+            .clone(),
         inbound,
         inbound_ordinals,
     )

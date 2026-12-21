@@ -117,8 +117,7 @@ fn plan_entry_transport(
         .contracts
         .function_abi(machine)
         .ok_or(Error::Mismatch("callable body entry plan missing"))?;
-    let cpu = crate::body_cpu::plan(body, machine, inbound.state.preemption)
-        .map_err(|error| Error::Cpu(error.to_string()))?;
+    let cpu = crate::body_cpu::plan(body, machine, inbound.state.preemption).map_err(Error::Cpu)?;
     let request = native_entry_request_from_abi(
         source.machine.target,
         abi,
