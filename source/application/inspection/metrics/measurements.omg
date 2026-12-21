@@ -1,6 +1,6 @@
 // External benchmark summaries for `omega source complexity --compare --measurements`.
 //
-// 1:1 Omega port of `source-rust/application/src/commands/inspect/measurements.rs`:
+// 1:1 Omega port of `source-rust/application/src/commands/complexity/measurements.rs`:
 // - Enforces `omega-complexity-measurements-v2` identity headers (`format`,
 //   `target`, `compiler`, `selection`, `psi`, `optimizations`), rejecting legacy
 //   `pair\t` headers and any identity mismatch.

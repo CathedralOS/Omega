@@ -27,7 +27,7 @@ pub(crate) fn run(request: Request, output: DiagnosticOutput) {
 
 fn report(request: Request, output: DiagnosticOutput) -> Result<(), String> {
     let refuse = |error: InspectTerminalError| -> ! {
-        std::process::exit(super::inspect::inspection_error_exit_status(&error, output))
+        std::process::exit(super::inspection_error_exit_status(&error, output))
     };
     let target = target::TargetProfile::from_omega_target_name(request.target.as_deref())
         .unwrap_or_else(|error| refuse(InspectTerminalError::Diagnostics(vec![error])));

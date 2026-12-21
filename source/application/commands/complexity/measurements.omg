@@ -1,0 +1,267 @@
+// External inputs to `omega source complexity --compare --measurements`.
+// The caller owns the identity and report storage. Reuse the report buffer
+// for sequential binary reads before the TSV comparison writes its summary.
+use read_file.omg as pages;
+use {cli_inspection}/metrics/measurements.omg as measure;
+use {cli_inspection}/summary.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/memory/run.omg;
+use {system}/arguments/arguments.omg as argv;
+use {system}/console/stderr.omg as err;
+use {system}/filesystem/filesystem.omg as fs;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {wire}/hashes/blake3.omg;
+
+public data BinaryInputs [copy] {
+    case Declared;
+    case Verify(baseline: u64, candidate: u64);
+}
+
+public data Outcome [copy] {
+    ok: bool8;
+    written: u64;
+    review: bool8;
+}
+
+machine refuse(
+    reason: @[u8]
+) -> Outcome
+    ensures result.written == 0u64
+    reaches |process|::StandardError {
+    |err|::ErrorConsole::write("cannot compare measurements: ");
+    |err|::ErrorConsole::write_line(reason);
+    Outcome { ok: false, written: 0u64, review: false }
+}
+
+data BinaryError [copy] {
+    case Read;
+    case TooLarge;
+    case InvalidLength;
+    case Metadata;
+    case NotRegular;
+    case NoStorage;
+    case InvalidPath;
+    case Open;
+    case Argument;
+}
+
+machine binary_error(
+    side: @[u8],
+    reason: BinaryError
+) -> Outcome
+    ensures result.written == 0u64
+    reaches |process|::StandardError {
+    |err|::ErrorConsole::write("cannot compare measurements: ");
+    |err|::ErrorConsole::write(side);
+    |err|::ErrorConsole::write(" ");
+    |err|::ErrorConsole::write_line(
+        match reason {
+            BinaryError::Read -> "native binary read failed",
+            BinaryError::TooLarge -> "native binary exceeds 512 MiB",
+            BinaryError::InvalidLength -> "native binary returned an invalid length",
+            BinaryError::Metadata -> "native binary metadata query failed",
+            BinaryError::NotRegular -> "native binary is not a regular file",
+            BinaryError::NoStorage -> "native binary read buffer is empty",
+            BinaryError::InvalidPath -> "native binary path is invalid",
+            BinaryError::Open -> "native binary could not be opened",
+            BinaryError::Argument -> "native binary argument could not be read"
+        }
+    );
+    Outcome { ok: false, written: 0u64, review: false }
+}
+
+data BinaryResult [copy] {
+    case Hashed(digest: |blake3|::HexDigest);
+    case Failed(reason: BinaryError);
+}
+
+// Metadata rejects oversized regular files early. Probe one byte beyond
+// the limit on the same descriptor in case a file grows during the read.
+machine hash_chunks(
+    file: |fs|::File,
+    chunk: @mutable [u8],
+    remaining: u64,
+    hasher: @mutable |blake3|::Hasher
+) -> BinaryResult
+    requires remaining <= |measure|::MAX_BINARY_BYTES
+    reaches |auth|::FilesystemContentRead
+    blocks?
+    terminates? {
+    transition blocks? |pages|::read_chunk(file, chunk, remaining + 1u64) {
+        |fs|::IoResult::Error { kind as _ } -> BinaryResult::Failed { reason: BinaryError::Read },
+        |fs|::IoResult::Ok { count } -> {
+            transition {
+                count > remaining -> BinaryResult::Failed { reason: BinaryError::TooLarge },
+                count > chunk.length -> BinaryResult::Failed { reason: BinaryError::InvalidLength },
+                count == 0u64 -> {
+                    let digest: |blake3|::Hash = |blake3|::hasher_finalize(hasher);
+                    BinaryResult::Hashed { digest: |blake3|::hash_to_hex(@digest) }
+                },
+                _ -> {
+                    |blake3|::hasher_update(hasher, @chunk[..count]);
+                    blocks? hash_chunks(file, chunk, remaining - count, hasher)
+                }
+            }
+        }
+    }
+}
+
+machine hash_open_binary(
+    file: |fs|::File,
+    chunk: @mutable [u8]
+) -> BinaryResult
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates? {
+    transition blocks? |fs|::Filesystem::metadata(file) {
+        |fs|::MetadataResult::Error { kind as _ } -> BinaryResult::Failed { reason: BinaryError::Metadata },
+        |fs|::MetadataResult::Ok { meta } -> {
+            transition {
+                !|fs|::metadata_is_file(@meta) -> BinaryResult::Failed { reason: BinaryError::NotRegular },
+                meta.length > 0 && meta.length as u64 > |measure|::MAX_BINARY_BYTES -> BinaryResult::Failed { reason: BinaryError::TooLarge },
+                chunk.length == 0u64 -> BinaryResult::Failed { reason: BinaryError::NoStorage },
+                _ -> {
+                    mutable hasher: |blake3|::Hasher;
+                    |blake3|::hasher_init(@mutable hasher);
+                    blocks? hash_chunks(file, chunk, |measure|::MAX_BINARY_BYTES, @mutable hasher)
+                }
+            }
+        }
+    }
+}
+
+machine hash_argument(
+    argument_index: u64,
+    chunk: @mutable [u8]
+) -> BinaryResult
+    reaches |process|::ProcessArguments + |auth|::FilesystemContentRead + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    mutable path: [u8; 4096];
+    transition |argv|::ProcessArgumentReader::read_argument(argument_index, @mutable path[..]) {
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length <= path.length {
+                false -> BinaryResult::Failed { reason: BinaryError::InvalidPath },
+                true -> {
+                    transition blocks? |pages|::open(@path[..length]) {
+                        |fs|::OpenResult::Error { kind as _ } -> BinaryResult::Failed { reason: BinaryError::Open },
+                        |fs|::OpenResult::Ok { file } -> {
+                            let result: BinaryResult = blocks? hash_open_binary(file, chunk);
+                            _ = blocks? |fs|::Filesystem::close(file);
+                            result
+                        }
+                    }
+                }
+            }
+        },
+        _ -> BinaryResult::Failed { reason: BinaryError::Argument }
+    }
+}
+
+machine compare(
+    text: @[u8],
+    binaries: BinaryInputs,
+    identity_pool: @[u8],
+    identity: |measure|::MeasurementIdentity,
+    output: @mutable [u8],
+    seen_cases: @mutable [|summary|::TextSpan]
+) -> Outcome
+    ensures result.written <= output.length
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    transition binaries {
+        BinaryInputs::Declared -> summarize(text, identity_pool, identity, false, "", "", output, seen_cases),
+        BinaryInputs::Verify { baseline, candidate } -> {
+            transition blocks? hash_argument(baseline, output) {
+                BinaryResult::Failed { reason } -> binary_error("baseline", reason),
+                BinaryResult::Hashed { digest as previous } -> {
+                    transition blocks? hash_argument(candidate, output) {
+                        BinaryResult::Failed { reason } -> binary_error("candidate", reason),
+                        BinaryResult::Hashed { digest as current } ->
+                            summarize(text, identity_pool, identity, true, @previous.bytes[..], @current.bytes[..], output, seen_cases)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine summarize(
+    text: @[u8],
+    identity_pool: @[u8],
+    identity: |measure|::MeasurementIdentity,
+    verified: bool8,
+    baseline_digest: @[u8],
+    candidate_digest: @[u8],
+    output: @mutable [u8],
+    seen_cases: @mutable [|summary|::TextSpan]
+) -> Outcome
+    ensures result.written <= output.length
+    reaches |process|::StandardError {
+    let comparison: |measure|::MeasurementCompareResult = |measure|::compare_measurements(
+        text,
+        identity_pool,
+        identity,
+        verified,
+        baseline_digest,
+        candidate_digest,
+        output,
+        seen_cases
+    );
+    transition comparison.ok {
+        true -> Outcome {
+                ok: true,
+                written: comparison.written,
+                review: comparison.review
+            },
+        false -> {
+            transition comparison.error {
+                |measure|::MeasurementErrorKind::BaselineBinaryDigestMismatch -> refuse("baseline native binary BLAKE3 digest differs"),
+                |measure|::MeasurementErrorKind::CandidateBinaryDigestMismatch -> refuse("candidate native binary BLAKE3 digest differs"),
+                _ -> refuse("header or data mismatch")
+            }
+        }
+    }
+}
+
+public machine read(
+    argument_index: u64,
+    binaries: BinaryInputs,
+    identity_pool: @[u8],
+    identity: |measure|::MeasurementIdentity,
+    output: @mutable [u8],
+    seen_cases: @mutable [|summary|::TextSpan]
+) -> Outcome
+    ensures result.written <= output.length
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    mutable path: [u8; 4096];
+    let path_length: u64 = match |argv|::ProcessArgumentReader::read_argument(argument_index, @mutable path[..]) {
+        |argv|::ArgumentRead::Ok { length } -> length,
+        _ -> path.length + 1u64
+    };
+    transition {
+        path_length == 0u64 || path_length > path.length -> refuse("invalid measurements path"),
+        _ -> {
+            transition blocks? |pages|::read_prefix(@path[..path_length], |measure|::MAX_MEASUREMENT_BYTES + 1u64) {
+                |pages|::Result::Loaded { buffer, length } -> {
+                    let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
+                    let result: Outcome = match {
+                        length > |measure|::MAX_MEASUREMENT_BYTES -> refuse("measurement file exceeds 4 MiB"),
+                        length > storage.length -> refuse("invalid measurement file length"),
+                        _ -> blocks? compare(@storage[..length], binaries, identity_pool, identity, output, seen_cases)
+                    };
+                    |pages|::release(move buffer);
+                    result
+                },
+                |pages|::Result::Failed { kind as _ } -> refuse("cannot read measurements file"),
+                |pages|::Result::OutOfMemory -> refuse("insufficient memory for measurements file")
+            }
+        }
+    }
+}

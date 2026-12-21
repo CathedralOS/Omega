@@ -71,6 +71,19 @@ public machine allocate(
 }
 
 // A short read does not imply EOF. Keep one descriptor across buffer growth.
+// Fill one reusable chunk, retrying interrupted and short reads until EOF
+// or the smaller of stop and the available capacity.
+public machine read_chunk(
+    file: |fs|::File,
+    output: @mutable [u8],
+    stop: u64
+) -> |fs|::IoResult
+    reaches |auth|::FilesystemContentRead
+    blocks?
+    terminates? {
+    blocks? fill(file, output, 0u64, stop)
+}
+
 machine fill(
     file: |fs|::File,
     output: @mutable [u8],
@@ -250,7 +263,7 @@ public machine read_to_end(
     }
 }
 
-machine open(
+public machine open(
     path: @[u8]
 ) -> |fs|::OpenResult
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
@@ -273,7 +286,8 @@ machine open(
 }
 
 machine read_open(
-    file: |fs|::File
+    file: |fs|::File,
+    stop: u64
 ) -> Result
     reaches |auth|::FilesystemContentRead + |vm|::OsPageMemory
     blocks?
@@ -281,20 +295,21 @@ machine read_open(
     crashes? Trap
     crashes? Abort {
     transition allocate(8192) {
-        Allocation::Ready { buffer } -> blocks? read_to_end(file, move buffer, 0, 18446744073709551615u64),
+        Allocation::Ready { buffer } -> blocks? read_to_end(file, move buffer, 0, stop),
         Allocation::Failed -> Result::OutOfMemory
     }
 }
 
 machine read_and_close(
-    file: |fs|::File
+    file: |fs|::File,
+    stop: u64
 ) -> Result
     reaches |auth|::FilesystemContentRead + |vm|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort {
-    let result: Result = blocks? read_open(file);
+    let result: Result = blocks? read_open(file, stop);
     _ = blocks? |fs|::Filesystem::close(file);
     result
 }
@@ -307,9 +322,23 @@ public machine read(
     terminates?
     crashes? Trap
     crashes? Abort {
+    blocks? read_prefix(path, 18446744073709551615u64)
+}
+
+// Read at most stop bytes. Callers that must detect overflow ask for one
+// extra byte and reject that length, even on streams without a size hint.
+public machine read_prefix(
+    path: @[u8],
+    stop: u64
+) -> Result
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
     transition blocks? open(path) {
         |fs|::OpenResult::Error { kind } -> Result::Failed { kind: kind },
-        |fs|::OpenResult::Ok { file } -> blocks? read_and_close(file)
+        |fs|::OpenResult::Ok { file } -> blocks? read_and_close(file, stop)
     }
 }
 
@@ -337,7 +366,7 @@ public machine read_source(
                         |fs|::Permissions::Posix { mode } -> (mode & 73u32) != 0u32,
                         _ -> false
                     };
-                    blocks? read_and_close(file)
+                    blocks? read_and_close(file, 18446744073709551615u64)
                 }
             }
         }

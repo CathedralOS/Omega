@@ -118,7 +118,7 @@ fn run_on_execution_budget(
             Invocation::ListProfiles(path) => commands::compile::list_profiles(&path),
             Invocation::Compile(request) => commands::compile::run(request, output),
             Invocation::Analyze(request) => commands::analyze::run(request, output),
-            Invocation::Complexity(request) => commands::inspect::complexity(request, output),
+            Invocation::Complexity(request) => commands::complexity::run(request, output),
             Invocation::RewriteSource(request) => commands::rewrite::run(request, output),
             Invocation::InspectTerminal(request @ InspectTerminalArguments::Source { .. }) => {
                 commands::inspect::run(request, output);
