@@ -106,6 +106,18 @@ pub(crate) fn issuer_route_authorizes(
     if route.identity().is_absent()
         || route.declaration().identity().is_absent()
         || declaration.callable.is_absent()
+        || module
+            .identities
+            .text(route.identity())
+            .is_none_or(str::is_empty)
+        || module
+            .identities
+            .text(route.declaration().identity())
+            .is_none_or(str::is_empty)
+        || module
+            .identities
+            .text(declaration.callable)
+            .is_none_or(str::is_empty)
     {
         return false;
     }
@@ -146,10 +158,16 @@ pub(crate) fn issuer_route_authorizes(
                                 .is_some_and(|boundary_decl| {
                                     let same_direct = boundary_decl.source.state == *issuer
                                         && boundary_decl.source.callable == *requirement_identity;
-                                    let same_specialized =
-                                        boundary_decl.source.specialization.as_ref().is_some_and(
-                                            |spec| spec.template_callable == *requirement_identity,
-                                        );
+                                    let same_specialized = boundary_decl
+                                        .source
+                                        .specialization
+                                        .as_ref()
+                                        .is_some_and(|spec| {
+                                            (spec.template_entry == *issuer
+                                                || spec.template_semantic_declaration
+                                                    == issuer.identity())
+                                                && spec.template_callable == *requirement_identity
+                                        });
                                     same_direct || same_specialized
                                 }))
                 })
@@ -286,5 +304,120 @@ mod tests {
         assert!(!denied(template, template_callable));
         assert!(denied(issuer, callable));
         assert!(denied(issuer, template_callable));
+    }
+
+    #[test]
+    fn specialized_boundary_requirement_route_checks_template_issuer() {
+        use semantic_vocabulary::{BoundaryCompletion, BoundaryMachineId, BoundaryRequirementKind};
+        use terminal_psi::{
+            BoundaryDeclarationRole, BoundaryMachineDeclaration, BoundaryMachineResult,
+            CheckedBoundaryCallable, CheckedBoundaryExecution, ProviderCandidateConformance,
+            ProviderRefinement, ProviderSignature,
+        };
+
+        let mut identities = TerminalIdentityTableBuilder::default();
+        let right_issuer = identities.intern("right-template");
+        let wrong_issuer = identities.intern("wrong-template");
+        let template_callable = identities.intern("shared-template-callable");
+        let spec_callable = identities.intern("spec-callable");
+        let machine_decl_id = identities.intern("candidate-machine");
+        let machine_callable = identities.intern("candidate-callable");
+        let other_req = identities.intern("other-req");
+
+        let machine = declared_machine(machine_decl_id, machine_callable);
+        let boundary_id = BoundaryMachineId::new(1).unwrap();
+        let mut module = TerminalModule::for_entry(machine.id);
+        module.identities = identities.build();
+        module
+            .interfaces
+            .boundary_machines
+            .push(BoundaryMachineDeclaration {
+                id: boundary_id,
+                declaration: Some(CheckedBoundaryCallable {
+                    service_declaration: [1; 32],
+                    source: CheckedMachineDeclaration {
+                        crypto_round: None,
+                        machine: NominalDeclarationIdentity::new(right_issuer),
+                        state: NominalDeclarationIdentity::new(right_issuer),
+                        semantic_declaration: right_issuer,
+                        parameter_types: Vec::new(),
+                        callable: spec_callable,
+                        result_type: TerminalIdentityIndex::ABSENT,
+                        contract: [2; 32],
+                        published_may_suspend: false,
+                        published_may_block: false,
+                        specialization: Some(CheckedMachineSpecialization {
+                            capture: None,
+                            template: NominalDeclarationIdentity::new(right_issuer),
+                            template_entry: NominalDeclarationIdentity::new(right_issuer),
+                            template_callable,
+                            template_semantic_declaration: right_issuer,
+                            commitment: [3; 32],
+                        }),
+                    },
+                    execution: CheckedBoundaryExecution::Provider,
+                    method_arguments: Vec::new(),
+                }),
+                numeric_intrinsic: None,
+                role: BoundaryDeclarationRole::Callable,
+                kind: BoundaryRequirementKind::Machine,
+                completion: BoundaryCompletion::NormalReturn,
+                unconditional_termination: false,
+                identity: spec_callable,
+                owner: NominalDeclarationIdentity::new(right_issuer),
+                attachment: None,
+                parameter_order: Vec::new(),
+                scalar_parameters: Vec::new(),
+                crash_routes: Vec::new(),
+                structural_parameters: Vec::new(),
+                result: BoundaryMachineResult::Unit,
+                result_reference_regions: Vec::new(),
+                result_lifetimes: None,
+                requires: Vec::new(),
+                normal_qualifications: Vec::new(),
+                scalar_domain_requirements: Vec::new(),
+                membership_requires: Vec::new(),
+                membership_ensures: Vec::new(),
+                scalar_requires: Vec::new(),
+                scalar_ensures: Vec::new(),
+                reference_outputs: Vec::new(),
+                program_local_root_introductions: Vec::new(),
+                content_guarantees: Vec::new(),
+                fixed_service_reach: Vec::new(),
+                service_reach_is_installation_bound: false,
+                owning_service: None,
+                published_service_ceiling: Vec::new(),
+                published_synchronous_entries: Vec::new(),
+            });
+        module
+            .interfaces
+            .provider_candidates
+            .push(ProviderCandidateConformance {
+                boundary: boundary_id,
+                requirement_identity: other_req,
+                source_requirement_identity: other_req,
+                declaration_application: TerminalIdentityIndex::ABSENT,
+                receiving_application: TerminalIdentityIndex::ABSENT,
+                receiving_region_arguments: Vec::new(),
+                provider_identity: machine_decl_id,
+                provider_declaration: NominalDeclarationIdentity::new(machine_decl_id),
+                candidate_identity: machine_callable,
+                source_candidate_identity: machine_callable,
+                source_candidate_package_identity: None,
+                candidate: machine.id,
+                signature: ProviderSignature::empty(),
+                refinement: ProviderRefinement::empty(),
+            });
+
+        let right_route = StructuralEstablishmentRoute::BoundaryRequirement {
+            declaration: NominalDeclarationIdentity::new(right_issuer),
+            requirement_identity: template_callable,
+        };
+        let wrong_route = StructuralEstablishmentRoute::BoundaryRequirement {
+            declaration: NominalDeclarationIdentity::new(wrong_issuer),
+            requirement_identity: template_callable,
+        };
+        assert!(!excludes_machine(&module, &machine, &[right_route]));
+        assert!(excludes_machine(&module, &machine, &[wrong_route]));
     }
 }

@@ -130,21 +130,26 @@ pub fn access_view_input_parameter<'module>(
     if declaration.machine.identity() != row.source_machine_identity {
         return Err(AccessViewInputError::MachineIdentityMismatch);
     }
+    if row.carrier_identity.is_absent() {
+        return Err(AccessViewInputError::CarrierIdentityMissing);
+    }
     let parameter = machine
         .structural_parameters
         .get(row.runtime_position as usize);
     let target_type = parameter.map(|param| param.structural_type);
     let mut has_carrier_identity = false;
     let mut carrier_for_param = None;
+    let mut duplicate_target_type = false;
     for carrier in &module.types.structural_types {
         if carrier.identity == row.carrier_identity {
             has_carrier_identity = true;
         }
-        if carrier_for_param.is_none() && target_type == Some(carrier.id) {
-            carrier_for_param = Some(carrier);
-        }
-        if has_carrier_identity && (target_type.is_none() || carrier_for_param.is_some()) {
-            break;
+        if target_type == Some(carrier.id) {
+            if carrier_for_param.is_some() {
+                duplicate_target_type = true;
+            } else {
+                carrier_for_param = Some(carrier);
+            }
         }
     }
     if !has_carrier_identity {
@@ -154,6 +159,9 @@ pub fn access_view_input_parameter<'module>(
         return Err(AccessViewInputError::StateIdentityMismatch);
     }
     let parameter = parameter.ok_or(AccessViewInputError::ParameterMissing)?;
+    if duplicate_target_type {
+        return Err(AccessViewInputError::CarrierIdentityMissing);
+    }
     let carrier = carrier_for_param.ok_or(AccessViewInputError::CarrierIdentityMissing)?;
     if carrier.identity != row.carrier_identity {
         return Err(AccessViewInputError::CarrierMismatch);
@@ -162,4 +170,116 @@ pub fn access_view_input_parameter<'module>(
         return Err(AccessViewInputError::AccessMismatch);
     }
     Ok(parameter)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{MachineId, PlaceId};
+    use terminal_psi::{
+        CheckedMachineDeclaration, NominalDeclarationIdentity, StructuralAccess,
+        StructuralMultiplicity, StructuralParameterDeclaration, StructuralRecordStorage,
+        TerminalAccessViewInput, TerminalIdentityIndex, TerminalIdentityTableBuilder,
+    };
+
+    #[test]
+    fn access_view_input_parameter_rejects_absent_carrier_and_duplicate_structural_types() {
+        let mut identities = TerminalIdentityTableBuilder::default();
+        let machine_id_text = identities.intern("pkg::Machine");
+        let state_id_text = identities.intern("pkg::Machine::entry");
+        let carrier_id_text = identities.intern("pkg::Carrier");
+        let callable_id_text = identities.intern("pkg::Machine::entry()");
+
+        let machine_id = MachineId::new(1).unwrap();
+        let carrier_type_id = StructuralTypeId::new(1).unwrap();
+        let mut machine = crate::module_analyses::tests::machine(1, Vec::new());
+        machine.declaration = Some(CheckedMachineDeclaration {
+            crypto_round: None,
+            machine: NominalDeclarationIdentity::new(machine_id_text),
+            state: NominalDeclarationIdentity::new(state_id_text),
+            semantic_declaration: machine_id_text,
+            parameter_types: Vec::new(),
+            callable: callable_id_text,
+            result_type: TerminalIdentityIndex::ABSENT,
+            contract: [1; 32],
+            published_may_suspend: false,
+            published_may_block: false,
+            specialization: None,
+        });
+        machine
+            .structural_parameters
+            .push(StructuralParameterDeclaration {
+                place: PlaceId::new(1).unwrap(),
+                position: 0,
+                structural_type: carrier_type_id,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                access: StructuralAccess::SharedBorrow,
+                qualifications: Default::default(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+            });
+
+        let carrier_decl = StructuralTypeDeclaration {
+            id: carrier_type_id,
+            identity: carrier_id_text,
+            declaration_identity: carrier_id_text,
+            shape: StructuralTypeShape::Record {
+                fields: Vec::new(),
+                storage: StructuralRecordStorage::Packed,
+            },
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            quotient_carrier: None,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        };
+
+        let mut module = TerminalModule::for_entry(machine_id);
+        module.identities = identities.build();
+        module.machines = vec![machine];
+        module.types.structural_types = vec![carrier_decl.clone()];
+
+        let mut row = TerminalAccessViewInput {
+            machine: machine_id,
+            position: 0,
+            runtime_position: 0,
+            carrier_identity: carrier_id_text,
+            source_machine_identity: machine_id_text,
+            source_state_identity: state_id_text,
+            source_parameter_identity: TerminalIdentityIndex::ABSENT,
+            access: StructuralAccess::SharedBorrow,
+            binding_is_const: false,
+            binding_is_mutable: false,
+            view_identity: TerminalIdentityIndex::ABSENT,
+            policy_identity: TerminalIdentityIndex::ABSENT,
+            policy_plan_machine_identity: TerminalIdentityIndex::ABSENT,
+            schema_identity: TerminalIdentityIndex::ABSENT,
+            placement_report_fingerprint: 1,
+            placement_commitment: [1; 32],
+        };
+        assert!(access_view_input_parameter(&module, &row).is_ok());
+
+        // Absent carrier identity is refused even if a type has ABSENT identity.
+        let mut absent_decl = carrier_decl.clone();
+        absent_decl.id = StructuralTypeId::new(2).unwrap();
+        absent_decl.identity = TerminalIdentityIndex::ABSENT;
+        module.types.structural_types.push(absent_decl);
+        row.carrier_identity = TerminalIdentityIndex::ABSENT;
+        assert_eq!(
+            access_view_input_parameter(&module, &row),
+            Err(AccessViewInputError::CarrierIdentityMissing)
+        );
+
+        // Duplicate StructuralTypeId rows for the parameter type are refused.
+        row.carrier_identity = carrier_id_text;
+        module.types.structural_types = vec![carrier_decl.clone(), carrier_decl];
+        assert_eq!(
+            access_view_input_parameter(&module, &row),
+            Err(AccessViewInputError::CarrierIdentityMissing)
+        );
+    }
 }
