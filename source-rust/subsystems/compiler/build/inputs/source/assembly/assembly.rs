@@ -59,6 +59,7 @@ pub struct ProjectCore {
     pub handoff_writes: Arc<HandoffWrites>,
     capture: Option<crate::CapturedLocalSource>, // Lazily captured bundled core tree, shared across one project walk.
     pub(crate) snapshot_identity: CoreSnapshotIdentity, // Memoized content digest of `capture`.
+    pub(crate) core_files: crate::source::source_imports::SharedCoreFiles,
     pub(crate) build_library_capture: SharedInstalledCapture, // Memoized capture of the installed Build library.
     pub(crate) logical_inventories: SharedLogicalInventories, // Shared parsed inventories per captured package root.
 }

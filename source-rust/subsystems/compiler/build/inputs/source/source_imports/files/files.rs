@@ -21,6 +21,8 @@
 // `capture_tests.rs` and `generated_tests.rs`.
 
 mod admitted;
+mod core_files;
+pub(crate) use core_files::{CoreFiles, SharedCoreFiles};
 mod product_operand;
 pub(crate) use admitted::build_product_file_imports;
 pub(crate) use product_operand::product_file_sources;
@@ -42,6 +44,7 @@ pub(super) struct FileImport<'a> {
     pub alias: &'a str,        // Local binding name introduced in the importing source.
     import: &'a SourceImport,
     source: &'a ParsedSourceSummary,
+    core_files: Option<&'a core_files::CoreFiles>,
 }
 
 pub(super) enum FileSelection {
@@ -58,7 +61,13 @@ impl<'a> FileImport<'a> {
             alias: &import.target.alias,
             import,
             source,
+            core_files: None,
         }
+    }
+
+    pub(super) fn with_core_files(mut self, files: Option<&'a core_files::CoreFiles>) -> Self {
+        self.core_files = files;
+        self
     }
 
     fn occurrence(&self) -> ImportOccurrence {
@@ -92,7 +101,14 @@ impl<'a> FileImport<'a> {
         relative: &str,
         filesystem: &SourceFileSystem,
     ) -> Result<FileSelection, Vec<Diagnostic>> {
-        let Some(path) = captured_file(root, Path::new(relative), filesystem)? else {
+        let selected = match self
+            .core_files
+            .and_then(|files| files.resolve(root, relative))
+        {
+            Some(path) => Some(path),
+            None => captured_file(root, Path::new(relative), filesystem)?,
+        };
+        let Some(path) = selected else {
             if self.source.scope == DependencyScope::Build {
                 return Ok(FileSelection::Unbound);
             }
