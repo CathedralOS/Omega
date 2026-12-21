@@ -64,6 +64,14 @@ pub(super) struct StageTimingStats {
     pub(super) native_exec: Duration,
 }
 
+// Shared while preparing one target. Only the first retained Psi image
+// stays resident, including when a shared compile falls back to single tests.
+struct TestPreparation<'a> {
+    keep_in_memory: bool,
+    stats: &'a mut StageTimingStats,
+    timings: &'a mut source_compiler::CompileTimings,
+}
+
 impl StageTimingStats {
     fn report_if_enabled(&self, target: &str) {
         if std::env::var_os("OMEGA_TEST_TIMINGS").is_none() {
@@ -117,6 +125,7 @@ impl ProductStage<'_> {
         assumptions: &[InstallationEnvironmentAssumption],
         execution: TestExecution,
         selection: &TestSelection,
+        timings: &mut source_compiler::CompileTimings,
     ) -> Result<RegisteredTestPlan, Vec<Diagnostic>> {
         let target = profile.target_name();
         let disabled = self
@@ -131,7 +140,8 @@ impl ProductStage<'_> {
             ..Default::default()
         };
         let t_discover = Instant::now();
-        let discovered = discover_registered_test_roots(self, profile, disabled, selection)?;
+        let discovered =
+            discover_registered_test_roots(self, profile, disabled, selection, timings)?;
         plan.stats.discover = t_discover.elapsed();
         if let Some((roots, notes)) = discovered {
             let assumptions: Vec<_> = assumptions
@@ -157,7 +167,11 @@ impl ProductStage<'_> {
                     }
                 }
             }
-            let mut keep_in_memory = true;
+            let mut preparation = TestPreparation {
+                keep_in_memory: true,
+                stats: &mut plan.stats,
+                timings,
+            };
             for (cohort, items) in cohorts {
                 if items.len() >= 2 {
                     let planned = plan::PlannedTest::prepare_cohort(
@@ -166,8 +180,7 @@ impl ProductStage<'_> {
                         cohort,
                         &assumptions,
                         execution,
-                        &mut keep_in_memory,
-                        &mut plan.stats,
+                        &mut preparation,
                     );
                     plan.batches.extend(planned);
                 } else {
@@ -175,7 +188,7 @@ impl ProductStage<'_> {
                 }
             }
             if !singles.is_empty() {
-                plan.stats.single_tests += singles.len();
+                preparation.stats.single_tests += singles.len();
                 for (roster_index, root) in singles {
                     plan.batches.push(plan::PlannedTest::prepare_single(
                         self,
@@ -184,8 +197,7 @@ impl ProductStage<'_> {
                         profile,
                         &assumptions,
                         execution,
-                        &mut keep_in_memory,
-                        &mut plan.stats,
+                        &mut preparation,
                     ));
                 }
             }
@@ -544,6 +556,7 @@ fn discover_registered_test_roots(
     profile: TargetProfile,
     disabled: bool,
     selection: &TestSelection,
+    timings: &mut source_compiler::CompileTimings,
 ) -> Result<Option<(Vec<plan::PlannedTestRoot>, Vec<String>)>, Vec<Diagnostic>> {
     let configuration = &stage.product.evaluated().configuration;
     if !configuration.entry_schema.has_registered_tests {
@@ -616,9 +629,8 @@ fn discover_registered_test_roots(
     validate_test_selection(selection, &group_names, &group_configs)?;
 
     let stage_source = stage.source();
-    let mut timings = source_compiler::CompileTimings::default();
     let indexed =
-        source_compiler::registered_tests::index_test_declarations(&stage_source, &mut timings)?;
+        source_compiler::registered_tests::index_test_declarations(&stage_source, timings)?;
     let syntax = &indexed.ast;
     let files = &stage_source.parsed.files;
     let names = source_compiler::compile_product::ProductNames {

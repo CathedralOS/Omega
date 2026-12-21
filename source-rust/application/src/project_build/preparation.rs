@@ -52,6 +52,7 @@ impl<'a> SharedNativePublication<'a> {
         assumptions: &[installation_conditions::InstallationEnvironmentAssumption],
         execution: TestExecution,
         selection: &compiler::TestSelection,
+        timings: &mut CompileTimings,
     ) -> Result<RegisteredTestPlan, Vec<Diagnostic>> {
         let state = self.state.borrow();
         let NativePublicationState::Pending {
@@ -60,7 +61,7 @@ impl<'a> SharedNativePublication<'a> {
         else {
             unreachable!("test planning runs before native publication")
         };
-        stage.plan_registered_tests(profile, assumptions, execution, selection)
+        stage.plan_registered_tests(profile, assumptions, execution, selection, timings)
     }
 
     pub(super) fn take_deployment(
@@ -195,18 +196,21 @@ impl<'a> PreparedProduct<'a> {
         assumptions: &[installation_conditions::InstallationEnvironmentAssumption],
         execution: TestExecution,
         selection: &compiler::TestSelection,
+        timings: &mut CompileTimings,
     ) -> Result<RegisteredTestPlan, Vec<Diagnostic>> {
         match self {
             Self::BuildOutputs(stage) | Self::Psi(stage) => {
-                stage.plan_registered_tests(profile, assumptions, execution, selection)
+                stage.plan_registered_tests(profile, assumptions, execution, selection, timings)
             }
-            Self::Check(shared) => {
-                shared
-                    .stage
-                    .plan_registered_tests(profile, assumptions, execution, selection)
-            }
+            Self::Check(shared) => shared.stage.plan_registered_tests(
+                profile,
+                assumptions,
+                execution,
+                selection,
+                timings,
+            ),
             Self::Native(shared) => {
-                shared.plan_registered_tests(profile, assumptions, execution, selection)
+                shared.plan_registered_tests(profile, assumptions, execution, selection, timings)
             }
         }
     }
@@ -235,6 +239,7 @@ pub(super) fn prepare_targets<'a>(
     request: &ProjectBuildRequest,
     plans: Option<&'a OpenedProduct>,
     targets: &CompilationTargets<'a>,
+    test_timings: &mut CompileTimings,
 ) -> Vec<TargetResult<'a>> {
     let all_tests = compiler::TestSelection::default();
     let test_selection = request
@@ -317,6 +322,7 @@ pub(super) fn prepare_targets<'a>(
                             &request.installation_assumptions,
                             execution,
                             selection,
+                            test_timings,
                         )?
                         .with_psi_work_budget(request.test_psi_work_budget)
                 } else {
