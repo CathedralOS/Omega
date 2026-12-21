@@ -8792,8 +8792,7 @@ fn x86_crypto_deployments_select_only_the_declared_instructions() {
             sha_instructions.as_slice(),
         ),
     ] {
-        let deployed_project = |deployment: &str| {
-            let scratch = project_source(source);
+        let set_deployment = |scratch: &TemporaryDirectory, deployment: &str| {
             let build_path = scratch.path().join("build.omg");
             let build = fs::read_to_string(&build_path).unwrap().replacen(
                 "    Build::bind(",
@@ -8803,6 +8802,10 @@ fn x86_crypto_deployments_select_only_the_declared_instructions() {
                 1,
             );
             fs::write(build_path, build).unwrap();
+        };
+        let deployed_project = |deployment: &str| {
+            let scratch = project_source(source);
+            set_deployment(&scratch, deployment);
             scratch
         };
 
@@ -8825,20 +8828,27 @@ fn x86_crypto_deployments_select_only_the_declared_instructions() {
             .unwrap()
             .replace(&hardware.to_string_lossy().replace('\\', "/"), "hardware");
         fs::write(path, build).unwrap();
-        for (scratch, expected, compare_baseline) in [
-            (project_source(source), &[][..], true),
-            (deployed_project(unrelated_deployment), &[][..], true),
-            (unrecognized, &[][..], false),
-            (deployed_project(deployment), expected_instructions, false),
+        // Hold the source path fixed for the byte comparison. Different
+        // project roots can change function order and relative call offsets.
+        let baseline = project_source(source);
+        let accelerated = deployed_project(deployment);
+        for (scratch, expected, change_deployment) in [
+            (&baseline, &[][..], None),
+            (&baseline, &[][..], Some(unrelated_deployment)),
+            (&unrecognized, &[][..], None),
+            (&accelerated, expected_instructions, None),
         ] {
+            if let Some(feature) = change_deployment {
+                set_deployment(scratch, feature);
+            }
             let (output, report) = observations::run(
-                &scratch,
+                scratch,
                 &["build", "--target", "linux_x86_64"],
                 &["build.omg"],
             );
             assert!(output.status.success(), "{report}");
             let disassembly = disassemble_linux_x86_64(&scratch.path().join("build/omega-program"));
-            if compare_baseline {
+            if scratch.path() == baseline.path() {
                 let code = disassembly
                     .split_once("Disassembly of section .data:")
                     .unwrap()
