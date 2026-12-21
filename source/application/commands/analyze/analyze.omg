@@ -3738,6 +3738,10 @@ machine run_analysis_on_module(
                     |err|::ErrorConsole::write_line(target_name);
                     1i32
                 },
+                layouts.status == |layout|::LAYOUT_ERR_TYPE_IDS -> {
+                    |err|::ErrorConsole::write_line("cannot analyze program: native geometry requires dense structural type identities");
+                    1i32
+                },
                 layouts.status != |layout|::LAYOUT_OK || layouts.records.record_count > MAX_TYPES || layouts.records.type_count > MAX_TYPES -> {
                     |err|::ErrorConsole::write_line("cannot analyze program: record layout exceeds hosted analysis capacity");
                     1i32

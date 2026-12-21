@@ -231,6 +231,14 @@ fn constraints_handle_sparse_unsorted_ids_and_out_of_range_identities_without_pa
     assert!(constrained[outer_id_text.0 as usize]);
     assert!(constrained[inner_id_text.0 as usize]);
     assert!(!constrained[unconstrained_text.0 as usize]);
+
+    // Constraint propagation tolerates these IDs. Record and field sizes
+    // share a dense table, so layout analysis must reject the same input.
+    let result = super::super::analyze(&module, TargetProfile::LinuxX64, &(), Config::default());
+    assert_eq!(
+        result.err().as_deref(),
+        Some("native geometry requires dense structural type identities")
+    );
 }
 
 #[test]
