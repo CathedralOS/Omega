@@ -1,7 +1,9 @@
 // Traces loaded scalar values back through borrowed-storage writes and whole-aggregate copies for `scalar_target_ranges`.
 
-use semantic_vocabulary::{MachineId, ScalarTerm, ScalarType, ValueId};
-use terminal_psi::{TerminalMachine, TerminalModule};
+use std::cell::{OnceCell, RefCell};
+
+use semantic_vocabulary::{ScalarTerm, ScalarType, ValueId};
+use terminal_psi::TerminalMachine;
 
 use crate::descriptor_lifetimes::{DescriptorLocation, DescriptorPosition};
 use crate::descriptor_results::{
@@ -216,13 +218,21 @@ impl<'r> StorageValues<'r> {
         rows: &'r DescriptorRowSource<'_, '_>,
         machine: &TerminalMachine,
     ) -> Option<Self> {
+        let scalar_writes = TerminalScalarCaptures::new_indexed(rows.type_index(), machine)
+            .ok()?
+            .writes;
+        // Copies can only forward an existing scalar write. Without one,
+        // every source walk ends in None, even through a cycle of copies.
+        if !scalar_writes
+            .iter()
+            .any(|(_, write)| write.as_ref().is_ok_and(|values| !values.is_empty()))
+        {
+            return None;
+        }
         let graph = rows
             .closure(DescriptorSlotKind::BorrowedStorage, [machine.id])
             .ok()?;
         let row = graph.machine(machine.id)?;
-        let scalar_writes = TerminalScalarCaptures::new_indexed(rows.type_index(), machine)
-            .ok()?
-            .writes;
         let mut writes = StorageWriteTable::with_capacity(scalar_writes.len());
         for (at, captured) in scalar_writes {
             if let Ok(values) = captured {
@@ -246,16 +256,37 @@ impl<'r> StorageValues<'r> {
         }
         Some(Self { graph, writes })
     }
+}
+
+// Each pass owns the rows separately so the analysis can borrow them for
+// every read of this machine. Only descriptor states are shared. Each read
+// still starts at its own cut with a fresh path set and traversal budget.
+pub(super) struct StorageQueries<'rows> {
+    values: &'rows OnceCell<Option<StorageValues<'rows>>>,
+    analysis: OnceCell<RefCell<DescriptorAnalysis<'rows>>>,
+}
+
+impl<'rows> StorageQueries<'rows> {
+    pub(super) fn new(values: &'rows OnceCell<Option<StorageValues<'rows>>>) -> Self {
+        Self {
+            values,
+            analysis: OnceCell::new(),
+        }
+    }
 
     pub(super) fn sources(
         &self,
-        module: &TerminalModule,
-        machine: MachineId,
+        rows: &'rows DescriptorRowSource<'_, '_>,
+        machine: &TerminalMachine,
         at: DescriptorPosition,
         value: ValueId,
         ty: ScalarType,
     ) -> Option<Vec<(DescriptorPosition, ScalarTerm)>> {
-        let row = self.graph.machine(machine)?;
+        let storage = self
+            .values
+            .get_or_init(|| StorageValues::new(rows, machine))
+            .as_ref()?;
+        let row = storage.graph.machine(machine.id)?;
         let mut reads = row
             .scalar_payload_reads
             .get(&at)?
@@ -265,8 +296,17 @@ impl<'r> StorageValues<'r> {
         if reads.next().is_some() {
             return None;
         }
-        let types = &module.types.structural_types;
-        let mut analysis = DescriptorAnalysis::with_borrowed_storage_slots(types, &self.graph);
+        let types = &rows.module().types.structural_types;
+        let mut analysis = self
+            .analysis
+            .get_or_init(|| {
+                RefCell::new(DescriptorAnalysis::with_borrowed_storage_slots_indexed(
+                    types,
+                    rows.type_index(),
+                    &storage.graph,
+                ))
+            })
+            .borrow_mut();
         let mut pending = vec![(at, location.clone())];
         let mut visited = VisitedReadSet::default();
         let mut values = Vec::new();
@@ -280,12 +320,18 @@ impl<'r> StorageValues<'r> {
             }
             let sources = projected_stored_sources_in(
                 types,
-                &self.graph,
+                &storage.graph,
                 &mut analysis,
-                machine,
+                machine.id,
                 at,
                 &location,
-                |at| self.writes.get(at).map(<[_]>::to_vec).unwrap_or_default(),
+                |at| {
+                    storage
+                        .writes
+                        .get(at)
+                        .map(<[_]>::to_vec)
+                        .unwrap_or_default()
+                },
                 |source, suffix| match source {
                     Stored::Copy(at, mut from) => {
                         from.path.extend_from_slice(suffix);

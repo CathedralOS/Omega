@@ -34,7 +34,8 @@ fn layout_call_conditions_from(
         .callable_declaration(TargetMachineCallable::Machine(machine.id));
     let index = OnceCell::new();
     let dominators = OnceCell::new();
-    let storage = OnceCell::new();
+    let values = OnceCell::new();
+    let storage = storage::StorageQueries::new(&values);
     let branches = OnceCell::new();
     let mut conditions = Vec::new();
     for block in &machine.blocks {
@@ -221,7 +222,8 @@ fn layout_return_conditions_from(
         .callable_declaration(TargetMachineCallable::Machine(machine.id));
     let index = OnceCell::new();
     let dominators = OnceCell::new();
-    let storage = OnceCell::new();
+    let values = OnceCell::new();
+    let storage = storage::StorageQueries::new(&values);
     let branches = OnceCell::new();
     let mut conditions = Vec::new();
     for block in &machine.blocks {
@@ -411,7 +413,8 @@ fn array_extent_literal_conditions_from(
         .callable_declaration(TargetMachineCallable::Machine(machine.id));
     let index = OnceCell::new();
     let dominators = OnceCell::new();
-    let storage = OnceCell::new();
+    let values = OnceCell::new();
+    let storage = storage::StorageQueries::new(&values);
     let branches = OnceCell::new();
     let mut conditions = Vec::new();
     for block in &machine.blocks {

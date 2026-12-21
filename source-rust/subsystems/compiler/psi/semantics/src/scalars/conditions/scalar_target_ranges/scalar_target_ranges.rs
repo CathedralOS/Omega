@@ -132,7 +132,8 @@ fn target_scalar_ranges_from(
         .callable_declaration(TargetMachineCallable::Machine(machine.id));
     let mut ranges = Vec::new();
     let index = MachineScalarIndex::new(machine);
-    let storage = OnceCell::new();
+    let values = OnceCell::new();
+    let storage = storage::StorageQueries::new(&values);
     let dominators = OnceCell::new();
     let branches = OnceCell::new();
     for block in &machine.blocks {
@@ -305,9 +306,9 @@ struct GroundRange<'a, 'machine, 'm> {
     module: &'machine TerminalModule,
     /// Where the machine's borrowed-storage rows come from when a read
     /// needs them.
-    rows: &'a DescriptorRowSource<'a, 'm>,
+    rows: &'machine DescriptorRowSource<'machine, 'm>,
     index: &'a MachineScalarIndex<'machine>,
-    storage: &'a OnceCell<Option<storage::StorageValues<'a>>>,
+    storage: &'a storage::StorageQueries<'machine>,
     dominators: &'a OnceCell<Option<crate::control_graph::DominatorTree>>,
     branches: &'a OnceCell<Vec<guards::Branch>>,
     allow_interval_bounds: bool, // False when exact term equality is required without widening to carrier intervals.
@@ -798,14 +799,10 @@ impl<'machine> GroundRange<'_, 'machine, '_> {
             OperationKind::PrimitiveScalarRead { .. }
             | OperationKind::ScalarStructuralField { .. } => {
                 let machine = self.index.machine();
-                let storage = self
-                    .storage
-                    .get_or_init(|| storage::StorageValues::new(self.rows, machine))
-                    .as_ref()?;
                 let at = (block.id, u32::try_from(position).ok()?);
-                let sources = storage.sources(
-                    self.module,
-                    machine.id,
+                let sources = self.storage.sources(
+                    self.rows,
+                    machine,
                     at,
                     operation.result.scalar_ref()?.id,
                     ty,
