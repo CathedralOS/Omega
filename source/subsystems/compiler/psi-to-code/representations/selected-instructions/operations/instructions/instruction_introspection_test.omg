@@ -49,7 +49,8 @@ machine mk_desc(
         slot: |ii|::FrameStorageSlotId {
             kind: |ii|::FRAME_SLOT_NONE,
             local_kind: 0u8,
-            slot_index: 0u32
+            slot_index: 0u32,
+            abi_stack_byte_offset: 0
         },
         byte_offset: 0u32,
         byte_size: 0u8,
@@ -116,7 +117,8 @@ public machine test_effect_introspection_barriers_writes_pure_and_terminators(
         slot: |ii|::FrameStorageSlotId {
             kind: |ii|::FRAME_SLOT_LOCAL,
             local_kind: |ii|::LOCAL_SLOT_ORDINARY,
-            slot_index: 1u32
+            slot_index: 1u32,
+            abi_stack_byte_offset: 0
         },
         byte_offset: 8u32,
         byte_size: 0u8,
@@ -128,7 +130,8 @@ public machine test_effect_introspection_barriers_writes_pure_and_terminators(
         slot: |ii|::FrameStorageSlotId {
             kind: |ii|::FRAME_SLOT_LOCAL,
             local_kind: |ii|::LOCAL_SLOT_SPILL,
-            slot_index: 1u32
+            slot_index: 1u32,
+            abi_stack_byte_offset: 0
         },
         byte_offset: 0u32,
         byte_size: 0u8,
@@ -140,7 +143,8 @@ public machine test_effect_introspection_barriers_writes_pure_and_terminators(
         slot: |ii|::FrameStorageSlotId {
             kind: |ii|::FRAME_SLOT_INCOMING,
             local_kind: 0u8,
-            slot_index: 0u32
+            slot_index: 0u32,
+            abi_stack_byte_offset: 0
         },
         byte_offset: 0u32,
         byte_size: 0u8,
@@ -217,7 +221,8 @@ public machine test_slot_and_pointer_access_introspection_and_remapping(
         slot: |ii|::FrameStorageSlotId {
             kind: |ii|::FRAME_SLOT_NONE,
             local_kind: 0u8,
-            slot_index: 0u32
+            slot_index: 0u32,
+            abi_stack_byte_offset: 0
         },
         byte_offset: 12u32,
         byte_size: 4u8,
@@ -232,7 +237,8 @@ public machine test_slot_and_pointer_access_introspection_and_remapping(
         slot: |ii|::FrameStorageSlotId {
             kind: |ii|::FRAME_SLOT_NONE,
             local_kind: 0u8,
-            slot_index: 0u32
+            slot_index: 0u32,
+            abi_stack_byte_offset: 0
         },
         byte_offset: 32u32,
         byte_size: 0u8,
@@ -249,7 +255,8 @@ public machine test_slot_and_pointer_access_introspection_and_remapping(
         slot: |ii|::FrameStorageSlotId {
             kind: |ii|::FRAME_SLOT_INCOMING,
             local_kind: 0u8,
-            slot_index: 2u32
+            slot_index: 2u32,
+            abi_stack_byte_offset: 0
         },
         byte_offset: 16u32,
         byte_size: 0u8,
@@ -266,7 +273,8 @@ public machine test_slot_and_pointer_access_introspection_and_remapping(
     let new_local_frame: |ii|::FrameStorageSlotId = |ii|::FrameStorageSlotId {
         kind: |ii|::FRAME_SLOT_LOCAL,
         local_kind: |ii|::LOCAL_SLOT_ORDINARY,
-        slot_index: 7u32
+        slot_index: 7u32,
+        abi_stack_byte_offset: 0
     };
     require_true(|ii|::remap_frame_slot_mut(@mutable bufs.desc, new_local_frame, 24u32));
     require_true(bufs.desc.byte_offset == 24u32 && |ii|::local_slot(bufs.desc).some && |ii|::local_slot(bufs.desc).slot.slot_index == 7u32);
@@ -278,7 +286,8 @@ public machine test_slot_and_pointer_access_introspection_and_remapping(
         slot: |ii|::FrameStorageSlotId {
             kind: |ii|::FRAME_SLOT_LOCAL,
             local_kind: |ii|::LOCAL_SLOT_BOUNDARY,
-            slot_index: 5u32
+            slot_index: 5u32,
+            abi_stack_byte_offset: 0
         },
         byte_offset: 0u32,
         byte_size: 0u8,

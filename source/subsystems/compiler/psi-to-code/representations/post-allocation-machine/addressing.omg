@@ -20,11 +20,7 @@ public data AddressKind [copy] {
     case CompareMemI64;
     case CompareMemI64Immediate;
     case AddMemI64;
-    case Load64;
-    case Load8;
-    case Load16;
-    case Load32;
-    case Store64;
+    case Load;
     case LoadFrame;
     case StoreFrame;
     case FrameAddress;
@@ -56,12 +52,12 @@ public machine resolve(
     let slot: |ii|::InstructionSlotRef = |ii|::slot_ref(desc);
     transition {
         !|ii|::known_instruction_tag(tag) -> Resolution::Invalid,
-        slot.kind == |ii|::SLOT_REF_FRAME -> frame(tag, slot.frame_access),
+        slot.kind == |ii|::SLOT_REF_FRAME -> frame(slot.frame_access),
         slot.kind == |ii|::SLOT_REF_DEDICATED_LOCAL -> dedicated(tag, desc.slot),
-        tag == |ii|::SIK_LOAD8 -> pointer(AddressKind::Load8, desc.byte_offset, 1),
-        tag == |ii|::SIK_LOAD16 -> pointer(AddressKind::Load16, desc.byte_offset, 2),
-        tag == |ii|::SIK_LOAD32 -> pointer(AddressKind::Load32, desc.byte_offset, 4),
-        tag == |ii|::SIK_LOAD64 -> pointer(AddressKind::Load64, desc.byte_offset, 8),
+        tag == |ii|::SIK_LOAD8 -> pointer(AddressKind::Load, desc.byte_offset, 1),
+        tag == |ii|::SIK_LOAD16 -> pointer(AddressKind::Load, desc.byte_offset, 2),
+        tag == |ii|::SIK_LOAD32 -> pointer(AddressKind::Load, desc.byte_offset, 4),
+        tag == |ii|::SIK_LOAD64 -> pointer(AddressKind::Load, desc.byte_offset, 8),
         tag == |ii|::SIK_ADDRESS_OFFSET -> pointer(AddressKind::AddressOffset, desc.byte_offset, 0),
         tag == |ii|::SIK_STORE ->
             match |indexed|::scalar_width(desc.byte_size) {
@@ -146,16 +142,14 @@ machine pointer(
 }
 
 machine frame(
-    tag: u16,
     access: |ii|::FrameSlotAccess
 ) -> Resolution {
     let kind: AddressKind = match {
-        tag == |ii|::SIK_STORE64 -> AddressKind::Store64,
         access.access.kind == |ii|::SLOT_ACCESS_ADDRESS -> AddressKind::FrameAddress,
         access.access.kind == |ii|::SLOT_ACCESS_STORE -> AddressKind::StoreFrame,
         _ -> AddressKind::LoadFrame
     };
-    match access.slot.kind == |ii|::FRAME_SLOT_LOCAL || access.slot.kind == |ii|::FRAME_SLOT_INCOMING {
+    match |ii|::valid_frame_access(access) {
         true ->
             valid(PhysicalAddressOperation { kind: kind, slot: access.slot, byte_offset: access.byte_offset as i64, byte_size: access.access.byte_width,.. }),
         false -> Resolution::Invalid

@@ -1,3 +1,5 @@
+use {backend_target}/target_profile.omg as tp;
+use {selected_instruction_operations}/instructions/instruction_introspection.omg as ii;
 use constraints/constraints_model.omg as sci;
 use ranges/caller_ranges.omg as cr;
 use ranges/caller_ranges_forwarding.omg as fwd;
@@ -1741,13 +1743,11 @@ machine default_sg_keys(
 }
 
 machine default_sg_config(
-    arch: u64
+    target: |tp|::NativeTarget
 ) -> |sgb|::SgBuilderConfig {
     |sgb|::SgBuilderConfig {
-        arch: arch,
-        target_id: 1u64,
-        has_installed_entry: false,
-        installed_entry_target: 1u64,
+        target: target,
+        entry: |sgb|::InstalledEntry::None,
         gpr_class: 0u64,
         float64_class: 1u64,
         vec128_class: 2u64,
@@ -1756,7 +1756,7 @@ machine default_sg_config(
         exec_owner_class: 0u64,
         exec_owner_callee_saved: true,
         allow_vector128_copy: true,
-        aarch64_neon_baseline: arch == |sgb|::ARCH_AARCH64,
+        aarch64_neon_baseline: target.architecture == |tp|::ARCH_AARCH64,
         normalize_entry_integers: true,
         keys: default_sg_keys()
     }
@@ -1831,7 +1831,7 @@ public machine test_scalar_graph_builder_emit_cse_sequence_and_constraints()
     mutable catalog: [|sgb|::SgConstraintRow; 24];
     build_default_sg_catalog(@mutable catalog[..]);
 
-    mutable st: |sgb|::SgBuilderState = |sgb|::init_builder_state(default_sg_config(|sgb|::ARCH_X86_64));
+    mutable st: |sgb|::SgBuilderState = |sgb|::init_builder_state(default_sg_config(|tp|::target_linux_x64()));
     mutable regs: [|sgb|::SgReg; 64];
     mutable insts: [|sgb|::SgInst; 64];
     mutable calls: [|sgb|::SgCallRecord; 8];
@@ -1854,13 +1854,15 @@ public machine test_scalar_graph_builder_emit_cse_sequence_and_constraints()
     let cf_norm: |sgb|::SgCrashForm = |sgb|::crash_form(st.cfg);
     assert_true(cf_norm.ok && cf_norm.key == 19u64);
     mutable priv_cfg: |sgb|::SgBuilderConfig = st.cfg;
-    priv_cfg.has_installed_entry = true;
-    priv_cfg.installed_entry_target = 1u64;
+    priv_cfg.entry = |sgb|::InstalledEntry::Installed { target: st.cfg.target };
     let cf_priv: |sgb|::SgCrashForm = |sgb|::crash_form(priv_cfg);
     assert_true(cf_priv.ok && cf_priv.key == 20u64);
-    priv_cfg.installed_entry_target = 2u64;
+    mutable foreign_target: |tp|::NativeTarget = st.cfg.target;
+    foreign_target.pointer_alignment = 4;
+    priv_cfg.entry = |sgb|::InstalledEntry::Installed { target: foreign_target };
     assert_true(!|sgb|::crash_form(priv_cfg).ok);
-    assert_true(|sgb|::max_add_shifted_left(|sgb|::ARCH_X86_64) == 3u64 && |sgb|::max_add_shifted_left(|sgb|::ARCH_AARCH64) == 4u64);
+    assert_true(|sgb|::max_add_shifted_left(|tp|::target_linux_x64()) == 3u8 && |sgb|::max_add_shifted_left(|tp|::target_linux_arm64()) == 63u8
+        && |sgb|::max_add_shifted_left(|tp|::target_linux_riscv64()) == 0u8);
     let ew0: u64 = |sgb|::edge_work_at(@mutable st, @mutable edge_works[..], 42u64);
     let ew0_again: u64 = |sgb|::edge_work_at(@mutable st, @mutable edge_works[..], 42u64);
     assert_true(ew0 == 0u64 && ew0_again == 0u64 && st.edge_work_len == 1u64);
@@ -2186,7 +2188,7 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
             needs_carrier_norm: false
         }
     ];
-    mutable st_sys: |sgb|::SgBuilderState = |sgb|::init_builder_state(default_sg_config(|sgb|::ARCH_X86_64));
+    mutable st_sys: |sgb|::SgBuilderState = |sgb|::init_builder_state(default_sg_config(|tp|::target_linux_x64()));
     mutable regs: [|sgb|::SgReg; 32];
     mutable insts: [|sgb|::SgInst; 32];
     mutable calls: [|sgb|::SgCallRecord; 4];
@@ -2214,11 +2216,22 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
         @mutable f64_defs[..],
         @mutable live_floats[..]
     ));
-    assert_true(st_sys.inst_len == 3u64 && insts[0u64].key == 1u64 && insts[1u64].key == 1u64 && insts[2u64].key == 14u64 && insts[2u64].imm0 == |sgb|::FRAME_SLOT_ACTIVATION_BASE);
+    assert_true(st_sys.inst_len == 3u64 && insts[0u64].key == 1u64 && insts[1u64].key == 1u64 && insts[2u64].key == 14u64);
+    match insts[2u64].kind {
+        |sgb|::SgInstKind::FrameAddress { slot } -> {
+            let selected: |ii|::SelectedInstructionKindDesc = |ii|::SelectedInstructionKindDesc { tag: |ii|::SIK_FRAME_ADDRESS, slot: slot, .. };
+            let access: |ii|::InstructionSlotRef = |ii|::slot_ref(selected);
+            assert_true(access.kind == |ii|::SLOT_REF_FRAME && access.frame_access.slot.kind == |ii|::FRAME_SLOT_ACTIVATION_BASE);
+            assert_true(|ii|::valid_frame_access(access.frame_access));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
     assert_true(|sgb|::get_scalar_def(@gpr_defs[..], 0u64).present && |sgb|::get_scalar_def(@gpr_defs[..], 2u64).present);
 
     // Non-x86_64 hardware entry fails closed.
-    mutable st_arm_hw: |sgb|::SgBuilderState = |sgb|::init_builder_state(default_sg_config(|sgb|::ARCH_AARCH64));
+    mutable st_arm_hw: |sgb|::SgBuilderState = |sgb|::init_builder_state(default_sg_config(|tp|::target_linux_arm64()));
     assert_true(!|sgb|::select_entry_parameters(
         @mutable st_arm_hw,
         7u64,
@@ -2239,7 +2252,7 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
     ));
 
     // 3. Normal ABI entry: Vec128 bridge + CopyFloat64 + IntegerCarrierTransfer, plus block params (wide/f64/gpr) & elision provenance.
-    mutable st_abi: |sgb|::SgBuilderState = |sgb|::init_builder_state(default_sg_config(|sgb|::ARCH_AARCH64));
+    mutable st_abi: |sgb|::SgBuilderState = |sgb|::init_builder_state(default_sg_config(|tp|::target_linux_arm64()));
     mutable gpr_defs2: [|sgb|::SgScalarDef; 16];
     mutable f64_defs2: [|sgb|::SgScalarDef; 16];
     mutable wide_defs2: [|sgb|::SgWideDef; 16];
@@ -2393,8 +2406,8 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
     assert_true(|sgb|::validate_structural_block_param_ids(@ok_ids[..]) && !|sgb|::validate_structural_block_param_ids(@dup_ids[..]));
 
     mutable passes: [u64; 14];
-    assert_true(|sgb|::plan_post_selection_passes(default_sg_config(|sgb|::ARCH_AARCH64), @mutable passes[..]) == 13u64 && passes[11u64] == |sgb|::PASS_SLP_VECTORIZE);
-    assert_true(|sgb|::plan_post_selection_passes(default_sg_config(|sgb|::ARCH_X86_64), @mutable passes[..]) == 12u64 && passes[11u64] == |sgb|::PASS_AUTO_VECTORIZE);
+    assert_true(|sgb|::plan_post_selection_passes(default_sg_config(|tp|::target_linux_arm64()), @mutable passes[..]) == 13u64 && passes[11u64] == |sgb|::PASS_SLP_VECTORIZE);
+    assert_true(|sgb|::plan_post_selection_passes(default_sg_config(|tp|::target_linux_x64()), @mutable passes[..]) == 12u64 && passes[11u64] == |sgb|::PASS_AUTO_VECTORIZE);
 }
 
 public machine test_wired_all_selection_constraints_and_inputs_entrypoints()

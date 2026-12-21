@@ -1,8 +1,10 @@
+use {omega}/build/dependency.omg;
 use call_inlining_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "call_inlining" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/selected-instructions/operations" }));
     _ = builder.tests.group::<|test|::CallInliningTests::run, |test|::run_call_inlining_test>();
 }

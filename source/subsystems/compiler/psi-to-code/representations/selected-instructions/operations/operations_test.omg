@@ -276,7 +276,8 @@ public machine test_wired_all_selected_operations_entrypoints(
         slot: |ii|::FrameStorageSlotId {
             kind: |ii|::FRAME_SLOT_NONE,
             local_kind: 0u8,
-            slot_index: 0u32
+            slot_index: 0u32,
+            abi_stack_byte_offset: 0
         },
         byte_offset: 0u32,
         byte_size: 0u8,
@@ -288,7 +289,8 @@ public machine test_wired_all_selected_operations_entrypoints(
         slot: |ii|::FrameStorageSlotId {
             kind: |ii|::FRAME_SLOT_NONE,
             local_kind: 0u8,
-            slot_index: 0u32
+            slot_index: 0u32,
+            abi_stack_byte_offset: 0
         },
         byte_offset: 0u32,
         byte_size: 0u8,
@@ -304,7 +306,8 @@ public machine test_wired_all_selected_operations_entrypoints(
         slot: |ii|::FrameStorageSlotId {
             kind: |ii|::FRAME_SLOT_NONE,
             local_kind: 0u8,
-            slot_index: 0u32
+            slot_index: 0u32,
+            abi_stack_byte_offset: 0
         },
         byte_offset: 0u32,
         byte_size: 4u8,
