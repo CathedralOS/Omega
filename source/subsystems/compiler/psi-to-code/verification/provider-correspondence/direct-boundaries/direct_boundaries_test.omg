@@ -1202,3 +1202,156 @@ public machine test_zero_identity_and_custody_tag_rejection(
     );
     require_true(reached_zero_rcpt.status == |sc|::SCOPED_ERR_EMPTY_BOUNDARY_ID);
 }
+
+public machine test_duplicate_lookup_and_zero_service_rejection(
+    bufs: @mutable DirectBoundariesTestBufs
+)
+    satisfies DirectBoundariesTests::run
+    crashes? Trap {
+    let empty_u64: [u64; 0] = [];
+    let one_boundary: [|sch|::BoundaryDeclInput; 1] = [|sch|::BoundaryDeclInput { id: 1u64, kind: |sch|::BKIND_TRAIT, role: |sch|::BROLE_CALLABLE, identity_id: 3001u64, owner_id: 500u64, has_declaration: true, execution_kind: |sch|::EXEC_PROVIDER, hosted_op: 0u8, hosted_requirement_id: 0u64, has_numeric_intrinsic: false, numeric_intrinsic_id: 0u64, numeric_owner_id: 0u64, numeric_method_id: 0u64, numeric_valid: false, source_semantic_decl_id: 4001u64, source_machine_id: 4002u64, source_callable_id: 4003u64, has_owning_service: true, owning_service_id: 1u64, has_contract_obligations: false, unconditional_termination: true, has_method_arguments: false, method_argument_count: 0u64, has_specialization: false, parameter_order_len: 0u64, param_types_start: 0u64, param_types_len: 0u64, result_type_id: 601u64, result_is_unit: true, completion_tag: 0u8, may_suspend: false, may_block: false, service_ceiling_start: 0u64, service_ceiling_len: 0u64, has_envelope: true, sync_inv_start: 0u64, sync_inv_len: 0u64, memberships_valid: true }];
+    let dup_abis: [|bnd|::CallingAbiSpec; 2] = [
+        |bnd|::CallingAbiSpec {
+            boundary_id: 1u64,
+            abi_id: 88u64,
+            requirement_identity: 3001u64,
+            matches_declaration: true,
+            operands_start: 0u64,
+            operands_len: 0u64,
+            callback_formals_start: 0u64,
+            callback_formals_len: 0u64
+        },
+        |bnd|::CallingAbiSpec {
+            boundary_id: 1u64,
+            abi_id: 89u64,
+            requirement_identity: 3001u64,
+            matches_declaration: true,
+            operands_start: 0u64,
+            operands_len: 0u64,
+            callback_formals_start: 0u64,
+            callback_formals_len: 0u64
+        }
+    ];
+    // Competing duplicate CallingAbiSpec for boundary 1 must fail closed.
+    require_true(|bnd|::declared_calling_abi(@one_boundary[..], @dup_abis[..], @empty_u64[..], @empty_u64[..], 1u64).status == |bnd|::DB_ERR_ABI_MISMATCH);
+    require_true(|bnd|::declared_calling_abi(@one_boundary[..], @dup_abis[0u64..1u64], @empty_u64[..], @empty_u64[..], 0u64).status == |bnd|::DB_ERR_NO_CALLABLE_DECL);
+
+    // Competing duplicate TerminalServiceSchemaSpec for (owner_id, service_identity_id) must fail closed.
+    let one_svc: [|sch|::ServiceDeclInput; 1] = [|sch|::ServiceDeclInput { id: 1u64, identity_id: 500u64, parents_len: 0u64 }];
+    let dup_schemas: [|bnd|::TerminalServiceSchemaSpec; 2] = [
+        |bnd|::TerminalServiceSchemaSpec {
+            owner_id: 500u64,
+            service_identity_id: 500u64,
+            surface_digest: 777u64,
+            methods_start: 0u64,
+            methods_len: 1u64
+        },
+        |bnd|::TerminalServiceSchemaSpec {
+            owner_id: 500u64,
+            service_identity_id: 500u64,
+            surface_digest: 778u64,
+            methods_start: 0u64,
+            methods_len: 1u64
+        }
+    ];
+    let one_method: [|bnd|::SchemaMethodEntry; 1] = [|bnd|::SchemaMethodEntry { requirement_identity: 3001u64, contract_digest: 8888u64 }];
+    require_true(|bnd|::declared_schema(
+        @one_boundary[..],
+        @one_svc[..],
+        @dup_schemas[..],
+        @one_method[..],
+        @dup_abis[0u64..1u64],
+        @empty_u64[..],
+        @empty_u64[..],
+        1u64
+    ).status == |bnd|::DB_ERR_NO_SCHEMA);
+    require_true(|bnd|::declared_schema(
+        @one_boundary[..],
+        @one_svc[..],
+        @dup_schemas[0u64..1u64],
+        @one_method[..],
+        @dup_abis[0u64..1u64],
+        @empty_u64[..],
+        @empty_u64[..],
+        1u64
+    ).status == |bnd|::DB_OK);
+
+    // Duplicate satisfied calling app (conflicting commitment on same abi_id) and wrong-requirement app must fail closed.
+    let dup_satisfied_apps: [|bnd|::CallingAppEntry; 3] = [
+        |bnd|::CallingAppEntry {
+            abi_id: 77u64,
+            requirement_identity: 3001u64,
+            report_fingerprint: 999u64,
+            commitment: 12345u64,
+            recomputed_commitment: 12345u64
+        },
+        |bnd|::CallingAppEntry {
+            abi_id: 77u64,
+            requirement_identity: 3001u64,
+            report_fingerprint: 999u64,
+            commitment: 12345u64,
+            recomputed_commitment: 12345u64
+        },
+        |bnd|::CallingAppEntry {
+            abi_id: 77u64,
+            requirement_identity: 3001u64,
+            report_fingerprint: 999u64,
+            commitment: 54321u64,
+            recomputed_commitment: 54321u64
+        }
+    ];
+    mutable leaf: |bnd|::DirectBoundaryLeafSpec;
+    leaf.satisfied_schema_valid = true;
+    leaf.satisfied_requirement_identity = 3001u64;
+    leaf.satisfied_methods_start = 0u64;
+    leaf.satisfied_methods_len = 1u64;
+    leaf.satisfied_calling_start = 1u64;
+    leaf.satisfied_calling_len = 2u64;
+    leaf.row_count = 1u64;
+    leaf.row_requirement_identity = 3001u64;
+    leaf.row_declared_requirement_identity = 3001u64;
+    leaf.has_row_calling_signature = true;
+    leaf.row_calling_signature = 77u64;
+    leaf.plan_method_count = 1u64;
+    leaf.plan_method_req_id = 3001u64;
+    leaf.plan_method_contract_digest = 8888u64;
+    leaf.plan_trait_name_id = 3001u64;
+    leaf.plan_has_original_coord = true;
+    leaf.execution_kind = |bnd|::LEAF_EXEC_FOREIGN_OK;
+    leaf.foreign_requirement_id = 3001u64;
+    leaf.foreign_calling_start = 0u64;
+    leaf.foreign_calling_len = 1u64;
+    require_true(|bnd|::validate_calling_custody(leaf, @one_method[..], @dup_satisfied_apps[..]) == |bnd|::DB_ERR_CALLING_ROSTER_INVALID);
+    leaf.satisfied_calling_len = 1u64;
+    require_true(|bnd|::validate_calling_custody(leaf, @one_method[..], @dup_satisfied_apps[..]) == |bnd|::DB_OK);
+
+    // Duplicate ServiceDeclInput IDs and zero service ceiling IDs must fail closed in hosted_requirement_schema.
+    let dup_svcs: [|sch|::ServiceDeclInput; 2] = [
+        |sch|::ServiceDeclInput { id: 1u64, identity_id: 500u64, parents_len: 0u64 },
+        |sch|::ServiceDeclInput { id: 1u64, identity_id: 501u64, parents_len: 0u64 }
+    ];
+    let zero_ceiling: [u64; 1] = [0u64];
+    let hosted_b: [|sch|::BoundaryDeclInput; 1] = [|sch|::BoundaryDeclInput { id: 10u64, kind: |sch|::BKIND_TRAIT, role: |sch|::BROLE_CALLABLE, identity_id: 700u64, owner_id: 500u64, has_declaration: true, execution_kind: |sch|::EXEC_HOSTED_PRIMITIVE, hosted_op: |sch|::HOSTED_OP_PROCESS_EXIT, hosted_requirement_id: 10u64, has_numeric_intrinsic: false, numeric_intrinsic_id: 0u64, numeric_owner_id: 0u64, numeric_method_id: 0u64, numeric_valid: false, source_semantic_decl_id: 800u64, source_machine_id: 801u64, source_callable_id: 802u64, has_owning_service: true, owning_service_id: 1u64, has_contract_obligations: false, unconditional_termination: true, has_method_arguments: false, method_argument_count: 0u64, has_specialization: false, parameter_order_len: 0u64, param_types_start: 0u64, param_types_len: 0u64, result_type_id: 602u64, result_is_unit: true, completion_tag: 1u8, may_suspend: false, may_block: false, service_ceiling_start: 0u64, service_ceiling_len: 1u64, has_envelope: true, sync_inv_start: 0u64, sync_inv_len: 0u64, memberships_valid: true }];
+    let dup_svc_res: |sch|::SchemaProjectResult = |sch|::hosted_requirement_schema(
+        @hosted_b[..],
+        @dup_svcs[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        |sch|::HOSTED_OP_PROCESS_EXIT,
+        10u64,
+        @mutable bufs.scoped_scratch.sch_scratch
+    );
+    require_true(dup_svc_res.status == |sch|::SCH_ERR_NO_OWNING_SERVICE);
+    let zero_ceil_res: |sch|::SchemaProjectResult = |sch|::hosted_requirement_schema(
+        @hosted_b[..],
+        @one_svc[..],
+        @empty_u64[..],
+        @zero_ceiling[..],
+        @empty_u64[..],
+        |sch|::HOSTED_OP_PROCESS_EXIT,
+        10u64,
+        @mutable bufs.scoped_scratch.sch_scratch
+    );
+    require_true(zero_ceil_res.status == |sch|::SCH_ERR_MISSING_SERVICE);
+}

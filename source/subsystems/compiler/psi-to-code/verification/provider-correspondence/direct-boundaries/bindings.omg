@@ -223,36 +223,68 @@ public machine leaf_matches_any_sorted_requirement(
 machine find_boundary_by_id_loop(
     boundaries: @[|sch|::BoundaryDeclInput],
     id: u64,
-    i: u64
+    i: u64,
+    count: u64,
+    first_idx: u64
 ) -> u64
     requires i <= boundaries.length
     terminates by boundaries.length - i {
-    transition i < boundaries.length {
-        true -> {
-            transition boundaries[i].id == id {
-                true -> i,
-                _ -> find_boundary_by_id_loop(boundaries, id, i + 1u64)
+    transition id == 0u64 {
+        true -> boundaries.length,
+        _ -> {
+            transition i < boundaries.length {
+                true -> {
+                    transition boundaries[i].id == id {
+                        true -> {
+                            transition count == 0u64 {
+                                true -> find_boundary_by_id_loop(boundaries, id, i + 1u64, 1u64, i),
+                                _ -> boundaries.length
+                            }
+                        },
+                        _ -> find_boundary_by_id_loop(boundaries, id, i + 1u64, count, first_idx)
+                    }
+                },
+                _ ->
+                    match count == 1u64 {
+                        true -> first_idx,
+                        _ -> boundaries.length
+                    }
             }
-        },
-        _ -> boundaries.length
+        }
     }
 }
 
 machine find_abi_by_boundary_loop(
     abis: @[CallingAbiSpec],
     boundary_id: u64,
-    i: u64
+    i: u64,
+    count: u64,
+    first_idx: u64
 ) -> u64
     requires i <= abis.length
     terminates by abis.length - i {
-    transition i < abis.length {
-        true -> {
-            transition abis[i].boundary_id == boundary_id {
-                true -> i,
-                _ -> find_abi_by_boundary_loop(abis, boundary_id, i + 1u64)
+    transition boundary_id == 0u64 {
+        true -> abis.length,
+        _ -> {
+            transition i < abis.length {
+                true -> {
+                    transition abis[i].boundary_id == boundary_id {
+                        true -> {
+                            transition count == 0u64 {
+                                true -> find_abi_by_boundary_loop(abis, boundary_id, i + 1u64, 1u64, i),
+                                _ -> abis.length
+                            }
+                        },
+                        _ -> find_abi_by_boundary_loop(abis, boundary_id, i + 1u64, count, first_idx)
+                    }
+                },
+                _ ->
+                    match count == 1u64 {
+                        true -> first_idx,
+                        _ -> abis.length
+                    }
             }
-        },
-        _ -> abis.length
+        }
     }
 }
 
@@ -318,7 +350,7 @@ public machine declared_calling_abi(
     abi_cb_formals: @[u64],
     boundary_id: u64
 ) -> LookupResult {
-    let bidx: u64 = find_boundary_by_id_loop(boundaries, boundary_id, 0u64);
+    let bidx: u64 = find_boundary_by_id_loop(boundaries, boundary_id, 0u64, 0u64, 0u64);
     transition bidx >= boundaries.length {
         true -> LookupResult { status: DB_ERR_NO_CALLABLE_DECL, index: 0u64 },
         _ -> {
@@ -326,7 +358,7 @@ public machine declared_calling_abi(
             transition !b.has_declaration {
                 true -> LookupResult { status: DB_ERR_NO_CALLABLE_DECL, index: 0u64 },
                 _ -> {
-                    let aidx: u64 = find_abi_by_boundary_loop(abis, boundary_id, 0u64);
+                    let aidx: u64 = find_abi_by_boundary_loop(abis, boundary_id, 0u64, 0u64, 0u64);
                     transition aidx >= abis.length {
                         true -> LookupResult { status: DB_ERR_ABI_MISMATCH, index: 0u64 },
                         _ -> {
@@ -432,19 +464,35 @@ machine find_terminal_schema_loop(
     schemas: @[TerminalServiceSchemaSpec],
     owner_id: u64,
     svc_ident_id: u64,
-    i: u64
+    i: u64,
+    count: u64,
+    first_idx: u64
 ) -> u64
     requires i <= schemas.length
     terminates by schemas.length - i {
-    transition i < schemas.length {
-        true -> {
-            let s: TerminalServiceSchemaSpec = schemas[i];
-            transition s.owner_id == owner_id && s.service_identity_id == svc_ident_id {
-                true -> i,
-                _ -> find_terminal_schema_loop(schemas, owner_id, svc_ident_id, i + 1u64)
+    transition owner_id == 0u64 || svc_ident_id == 0u64 {
+        true -> schemas.length,
+        _ -> {
+            transition i < schemas.length {
+                true -> {
+                    let s: TerminalServiceSchemaSpec = schemas[i];
+                    transition s.owner_id == owner_id && s.service_identity_id == svc_ident_id {
+                        true -> {
+                            transition count == 0u64 {
+                                true -> find_terminal_schema_loop(schemas, owner_id, svc_ident_id, i + 1u64, 1u64, i),
+                                _ -> schemas.length
+                            }
+                        },
+                        _ -> find_terminal_schema_loop(schemas, owner_id, svc_ident_id, i + 1u64, count, first_idx)
+                    }
+                },
+                _ ->
+                    match count == 1u64 {
+                        true -> first_idx,
+                        _ -> schemas.length
+                    }
             }
-        },
-        _ -> schemas.length
+        }
     }
 }
 
@@ -489,7 +537,7 @@ public machine declared_schema(
     abi_cb_formals: @[u64],
     boundary_id: u64
 ) -> LookupResult {
-    let bidx: u64 = find_boundary_by_id_loop(boundaries, boundary_id, 0u64);
+    let bidx: u64 = find_boundary_by_id_loop(boundaries, boundary_id, 0u64, 0u64, 0u64);
     transition bidx >= boundaries.length {
         true -> LookupResult { status: DB_ERR_ABSENT_BOUNDARY, index: 0u64 },
         _ -> {
@@ -507,7 +555,7 @@ public machine declared_schema(
                                 true -> LookupResult { status: DB_ERR_NO_UNIQUE_SERVICE, index: 0u64 },
                                 _ -> {
                                     let svc: |sch|::ServiceDeclInput = services[sres.index];
-                                    let sch_idx: u64 = find_terminal_schema_loop(terminal_schemas, b.owner_id, svc.identity_id, 0u64);
+                                    let sch_idx: u64 = find_terminal_schema_loop(terminal_schemas, b.owner_id, svc.identity_id, 0u64, 0u64, 0u64);
                                     transition sch_idx >= terminal_schemas.length {
                                         true -> LookupResult { status: DB_ERR_NO_SCHEMA, index: 0u64 },
                                         _ -> {
@@ -643,21 +691,37 @@ machine find_calling_by_abi_loop(
     apps: @[CallingAppEntry],
     start: u64,
     len: u64,
+    req_id: u64,
     abi_id: u64,
-    i: u64
+    i: u64,
+    count: u64,
+    first_idx: u64
 ) -> u64
     requires start <= apps.length && len <= apps.length - start && i <= len
     terminates by len - i {
-    transition i < len {
-        true -> {
-            transition apps[start + i].abi_id == abi_id {
+    transition req_id == 0u64 || abi_id == 0u64 {
+        true -> apps.length,
+        _ -> {
+            transition i < len {
                 true -> {
-                    start + i
+                    let row: CallingAppEntry = apps[start + i];
+                    transition row.requirement_identity == req_id && row.abi_id == abi_id {
+                        true -> {
+                            transition count == 0u64 {
+                                true -> find_calling_by_abi_loop(apps, start, len, req_id, abi_id, i + 1u64, 1u64, start + i),
+                                _ -> apps.length
+                            }
+                        },
+                        _ -> find_calling_by_abi_loop(apps, start, len, req_id, abi_id, i + 1u64, count, first_idx)
+                    }
                 },
-                _ -> find_calling_by_abi_loop(apps, start, len, abi_id, i + 1u64)
+                _ ->
+                    match count == 1u64 {
+                        true -> first_idx,
+                        _ -> apps.length
+                    }
             }
-        },
-        _ -> apps.length
+        }
     }
 }
 
@@ -709,7 +773,16 @@ machine validate_foreign_calling_apps_loop(
                             transition expected_count == 0u64 {
                                 true -> validate_foreign_calling_apps_loop(leaf, calling_apps, f_start, f_len, s_start, s_len, expected_count, i + 1u64),
                                 _ -> {
-                                    let sel_idx: u64 = find_calling_by_abi_loop(calling_apps, s_start, s_len, app.abi_id, 0u64);
+                                    let sel_idx: u64 = find_calling_by_abi_loop(
+                                        calling_apps,
+                                        s_start,
+                                        s_len,
+                                        leaf.satisfied_requirement_identity,
+                                        app.abi_id,
+                                        0u64,
+                                        0u64,
+                                        0u64
+                                    );
                                     transition sel_idx >= calling_apps.length {
                                         true -> DB_ERR_CALLING_ROSTER_INVALID,
                                         _ -> {
@@ -855,19 +928,35 @@ machine find_float_entry_loop(
     entries: @[FloatTargetEntry],
     target_id: u64,
     route_id: u64,
-    i: u64
+    i: u64,
+    count: u64,
+    first_idx: u64
 ) -> u64
     requires i <= entries.length
     terminates by entries.length - i {
-    transition i < entries.length {
-        true -> {
-            let e: FloatTargetEntry = entries[i];
-            transition target_id != 0u64 && route_id != 0u64 && e.target_id == target_id && e.route_id == route_id {
-                true -> i,
-                _ -> find_float_entry_loop(entries, target_id, route_id, i + 1u64)
+    transition target_id == 0u64 || route_id == 0u64 {
+        true -> entries.length,
+        _ -> {
+            transition i < entries.length {
+                true -> {
+                    let e: FloatTargetEntry = entries[i];
+                    transition e.target_id == target_id && e.route_id == route_id {
+                        true -> {
+                            transition count == 0u64 {
+                                true -> find_float_entry_loop(entries, target_id, route_id, i + 1u64, 1u64, i),
+                                _ -> entries.length
+                            }
+                        },
+                        _ -> find_float_entry_loop(entries, target_id, route_id, i + 1u64, count, first_idx)
+                    }
+                },
+                _ ->
+                    match count == 1u64 {
+                        true -> first_idx,
+                        _ -> entries.length
+                    }
             }
-        },
-        _ -> entries.length
+        }
     }
 }
 
@@ -914,7 +1003,14 @@ public machine bound_calling_declaration(
                                             || !b.has_numeric_intrinsic {
                                         true -> LookupResult { status: DB_ERR_NUMERIC_DRIFT, index: 0u64 },
                                         _ -> {
-                                            let fidx: u64 = find_float_entry_loop(float_entries, leaf.target_id, leaf.row_requirement_identity, 0u64);
+                                            let fidx: u64 = find_float_entry_loop(
+                                                float_entries,
+                                                leaf.target_id,
+                                                leaf.row_requirement_identity,
+                                                0u64,
+                                                0u64,
+                                                0u64
+                                            );
                                             transition fidx >= float_entries.length {
                                                 true -> LookupResult { status: DB_ERR_NUMERIC_DRIFT, index: 0u64 },
                                                 _ -> {
