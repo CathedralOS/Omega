@@ -160,6 +160,14 @@ public Win32WindowHost satisfies |api|::WindowHost {
         }
     }
 
+    machine resize_surface(
+        window: @mutable |api|::Window,
+        width: u32,
+        height: u32
+    ) -> bool8 {
+        window.backend == 3 && |api|::resize_borrowed_surface(window, width, height)
+    }
+
     machine present(
         window: @mutable |api|::Window,
         pixels: @[u32]

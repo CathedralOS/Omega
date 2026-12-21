@@ -66,6 +66,7 @@ public data Window {
     delete_window: u64;
     descriptor: i32;
     pool: i32;
+    buffers: [u32; 2];
     compositor: u32;
     shell: u32;
     shared_memory: u32;
@@ -74,7 +75,7 @@ public data Window {
     // Only inspect the native message when this poll dispatched one.
     win32_dispatched: bool;
     win32_message: |win32|::WindowsMessage;
-    // Win32 client size last reported to the caller. The surface stays fixed.
+    // Win32 client size last reported to the caller. Independent of the pixel surface.
     client_width: u32;
     client_height: u32;
 }
@@ -127,6 +128,15 @@ public boundary trait WindowHost {
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |process|::ProcessExit
         blocks?;
 
+    // Change the dimensions accepted by present, leaving the native
+    // window and its event queue alone. RESIZED never does this implicitly.
+    machine resize_surface(
+        window: @mutable Window,
+        width: u32,
+        height: u32
+    ) -> bool8
+        reaches |presentation|::SurfacePresentation + |presentation|::WindowManagement;
+
     machine present(
         window: @mutable Window,
         pixels: @[u32]
@@ -139,6 +149,23 @@ public boundary trait WindowHost {
     )
         reaches |native_exec|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
         terminates?;
+}
+
+// Win32, X11 and AppKit borrow a fresh pixel span on every presentation.
+// Wayland owns shared storage and must replace its buffers first.
+public machine resize_borrowed_surface(
+    window: @mutable Window,
+    width: u32,
+    height: u32
+) -> bool8 {
+    transition window.backend >= 2 && window.backend <= 4 && width > 0 && width <= 8192 && height > 0 && height <= 8192 {
+        true -> {
+            window.width = width;
+            window.height = height;
+            true
+        },
+        false -> false
+    }
 }
 
 // Begin while handling a button press. Release after the drag ends or is
