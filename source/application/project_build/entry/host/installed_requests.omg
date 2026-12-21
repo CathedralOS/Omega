@@ -91,6 +91,29 @@ machine same_fingerprint(
     }
 }
 
+machine without_sites(
+    companion: @|source|::Companions
+) -> bool {
+    companion.count == 0 && companion.roots.count == 0 && companion.providers.count == 0 && companion.groups.count == 0
+}
+
+// A Build that never needs the host has no ticket owner. Its publication
+// and receiver still belong to the launch. The activation counter can
+// describe a previous Build on the same workspace.
+public machine request_free_receiver(
+    companion: @|source|::Companions,
+    session: @Session,
+    receiver: u64
+) -> bool {
+    let roots: @|tickets|::Activation = @session.host.roots;
+    !companion.refused && companion.entry_id != 0 && without_sites(companion) && session.call_count == 0 && session.host.receiver_type == receiver
+        && roots.original.root == 0 && roots.original.record_type == 0 && roots.root_count == 0 && roots.issued == 0 && roots.committed == 0 && same_fingerprint(
+        @companion.fingerprint,
+        @session.program.program_fingerprint,
+        0
+    )
+}
+
 public machine install(
     companion: @|source|::Companions,
     entry: u64,
@@ -114,7 +137,7 @@ public machine install(
         group_count > session.host.roots.pairs.length - roots - providers || group_count > session.host.roots.groups.length || group_count > companion.groups.rows.length ->
             false,
         roots + providers + group_count >(session.calls.length - count) / 2 -> false,
-        count == 0 && roots == 0 && providers == 0 && group_count == 0 -> true,
+        without_sites(companion) -> true,
         last >= |handles|::ACTIVATION_ID_LIMIT - 1 -> false,
         !collect(@companion.calls[..count], @mutable session.calls[..count], @mutable session.host.sites[..], @mutable rows, 0) -> false,
         rows.services != rows.descriptions || rows.product_services != rows.product_descriptions -> false,
