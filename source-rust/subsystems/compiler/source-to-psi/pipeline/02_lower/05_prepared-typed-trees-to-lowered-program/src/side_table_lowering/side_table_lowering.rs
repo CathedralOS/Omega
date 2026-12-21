@@ -1919,6 +1919,13 @@ pub struct SideTableLoweredConformanceMember {
     pub boundary_id: Option<semantic_vocabulary::BoundaryMachineId>, // Set when planned for a specific specialized boundary instance.
 }
 
+#[derive(Clone)]
+pub struct PhysicalEntry {
+    pub method: BoundaryRequirement,
+    pub owner: String,
+    pub requirement: String,
+}
+
 pub struct PreparedProviderSelection {
     pub composition_mode: semantic_vocabulary::source_selections::CompositionMode,
     pub target_name: String, // Target profile name when `selected` is true.
@@ -1935,14 +1942,15 @@ pub struct PreparedProviderSelection {
     pub package: Option<semantic_vocabulary::PackageKeyIdentity>, // Owning package identity, or `None` for toolchain/local items.
     pub custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody, // Custody attached to the published provider selection.
     pub selected: bool, // True for Build-selected providers; false for unselected conformances checked statically.
-    pub trait_is_toolchain: bool, // True only when the boundary trait is declared in a toolchain/system source.
-    pub exported: bool,           // True when the supplier publishes this closed provider record.
+    pub physical_entry: Option<PhysicalEntry>,
+    pub exported: bool, // True when the supplier publishes this closed provider record.
     pub methods: Vec<DeclaredBoundaryMethod>, // Declared trait methods paired against lowered conformance members.
     pub member_overrides: Vec<(String, u32)>, // Computed provider-constant `(method_name, target_machine_symbol)` bindings.
 }
 
 /// One boundary trait method realized by a side-table provider conformance.
 pub struct SideTableProviderMethodInput<'a> {
+    pub physical_entry: Option<&'a PhysicalEntry>,
     pub method_name: &'a str, // Unqualified method name on the provider conformance.
     pub requirement_owner: &'a str, // Qualified owning boundary trait identity.
     pub requirement_name: &'a str, // Qualified requirement identity (`Owner::method`).
@@ -1971,7 +1979,6 @@ pub struct SideTableProviderSelectionInput<'a> {
     pub custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody, // Provider declaration custody.
     pub calling_policy: Option<MachineId>, // Specialized calling-policy machine for this schema, when selected.
     pub selected: bool, // When false, only queues static conformance checks without publishing a selection.
-    pub trait_is_toolchain: bool, // True only when the boundary trait is declared in a toolchain/system source.
     pub exported: bool, // Publish the checked operation record independently of a static slot.
     pub methods: &'a [SideTableProviderMethodInput<'a>], // Lowered method realizations for this conformance.
 }
@@ -2089,6 +2096,10 @@ fn attach_prepared_providers(
                                 method.requirement_name.as_str()
                             };
                             SideTableProviderMethodInput {
+                                physical_entry: sel
+                                    .physical_entry
+                                    .as_ref()
+                                    .filter(|entry| entry.method == method.requirement),
                                 method_name: method.method_name.as_str(),
                                 requirement_owner: method.requirement_owner.as_str(),
                                 requirement_name,
@@ -2118,7 +2129,6 @@ fn attach_prepared_providers(
             package: sel.package,
             custody: sel.custody,
             selected: sel.selected,
-            trait_is_toolchain: sel.trait_is_toolchain,
             exported: sel.exported,
             calling_policy: sel
                 .selected
@@ -3071,14 +3081,9 @@ fn attach_provider_contracts(
         for method in selection.methods {
             let boundary_id = if let Some(boundary_id) = method.boundary_id {
                 if selection.selected
-                    && selection.trait_is_toolchain
-                    && method.requirement_name == "UefiPhysicalEntry::enter"
+                    && let Some(entry) = method.physical_entry
                 {
-                    let qualified_req = format!(
-                        "targets::{}::{}",
-                        selection.target_name, method.requirement_name
-                    );
-                    let req_identity = identities.intern(&qualified_req);
+                    let req_identity = identities.intern(&entry.requirement);
                     if let Some(boundary) = elaboration
                         .module
                         .interfaces
@@ -3095,8 +3100,7 @@ fn attach_provider_contracts(
                 }
                 boundary_id
             } else if selection.selected
-                && selection.trait_is_toolchain
-                && method.requirement_name == "UefiPhysicalEntry::enter"
+                && let Some(entry) = method.physical_entry
             {
                 let Some(candidate_tm) = elaboration
                     .module
@@ -3142,11 +3146,7 @@ fn attach_provider_contracts(
                     + 1;
                 let synth_id = semantic_vocabulary::BoundaryMachineId::new(next_boundary_raw)
                     .expect("nonzero boundary id");
-                let qualified_req = format!(
-                    "targets::{}::{}",
-                    selection.target_name, method.requirement_name
-                );
-                let req_identity = identities.intern(&qualified_req);
+                let req_identity = identities.intern(&entry.requirement);
                 let owner_identity = identities.intern(selection.schema_name);
                 let scalar_parameters: Vec<_> = candidate_tm
                     .parameters
@@ -3537,19 +3537,29 @@ fn attach_provider_policies(
         {
             // Native publication owns its complete ABI, including static operands
             // and callback binders. Only other boundaries need the fallback.
-            for boundary in selection
-                .methods
-                .iter()
-                .filter_map(|method| method.boundary_id)
-                .filter(|boundary| !native_boundaries.contains(boundary))
-            {
+            for method in selection.methods {
+                let Some(boundary) = method
+                    .boundary_id
+                    .filter(|boundary| !native_boundaries.contains(boundary))
+                else {
+                    continue;
+                };
+                let owner = method
+                    .physical_entry
+                    .filter(|_| selection.selected)
+                    .map_or_else(
+                        || {
+                            selection
+                                .schema_application
+                                .unwrap_or(selection.schema_name)
+                        },
+                        |entry| entry.owner.as_str(),
+                    );
                 native_services::ensure_default_calling_abi(
                     &mut elaboration.module,
                     &mut identities,
                     boundary,
-                    selection
-                        .schema_application
-                        .unwrap_or(selection.schema_name),
+                    owner,
                     &mut updated_calling,
                 )?;
             }

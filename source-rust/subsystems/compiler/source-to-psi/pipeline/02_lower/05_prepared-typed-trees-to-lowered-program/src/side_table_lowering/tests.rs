@@ -399,6 +399,7 @@ fn service_signatures_reject_missing_types_and_preserve_omitted_results() {
     let attach = |result_type| {
         let mut elaboration = lowered_addition();
         let methods = [super::SideTableProviderMethodInput {
+            physical_entry: None,
             method_name: "send",
             requirement_owner: "Port",
             requirement_name: "Port::send",
@@ -423,7 +424,6 @@ fn service_signatures_reject_missing_types_and_preserve_omitted_results() {
                 custody: DeclarationCustody::Toolchain,
                 calling_policy: None,
                 selected: true,
-                trait_is_toolchain: false,
                 exported: false,
                 methods: &methods,
             }],
@@ -524,6 +524,7 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
     super::populate_side_table_proof_scope(&mut elaboration, DeclarationCustody::UnownedUser, None);
 
     let methods = [super::SideTableProviderMethodInput {
+        physical_entry: None,
         method_name: "value",
         requirement_owner: "ParentEntry",
         requirement_name: "ParentEntry::value",
@@ -549,7 +550,6 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
                 custody: DeclarationCustody::UnownedUser,
                 calling_policy: Some(machine),
                 selected: true,
-                trait_is_toolchain: false,
                 exported: false,
                 methods: &methods,
             },
@@ -567,7 +567,6 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
                 custody: DeclarationCustody::UnownedUser,
                 calling_policy: None,
                 selected: false,
-                trait_is_toolchain: false,
                 exported: true,
                 methods: &methods,
             },
@@ -7736,9 +7735,9 @@ fn boundary_trait_invokes_populates_synchronous_entries_envelope_and_provider_su
                 custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody::Toolchain,
                 calling_policy: None,
                 selected: true,
-                trait_is_toolchain: false,
                 exported: false,
                 methods: &[super::SideTableProviderMethodInput {
+                    physical_entry: None,
                     method_name: "observe_target",
                     requirement_owner: "SelectedObserveTarget",
                     requirement_name: "SelectedObserveTarget::observe_target",
@@ -9586,9 +9585,9 @@ fn provider_service_synchronous_invocations_sort_by_service_name_not_id() {
             custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody::Toolchain,
             calling_policy: None,
             selected: true,
-            trait_is_toolchain: false,
             exported: false,
             methods: &[super::SideTableProviderMethodInput {
+                physical_entry: None,
                 method_name: "step",
                 requirement_owner: "WindowSurface",
                 requirement_name: "WindowSurface::step",
@@ -9700,6 +9699,7 @@ fn attach_provider_selections_publishes_default_calling_abi_for_package_owned_pr
     let (mut pkg_elab, machine, boundary_id) = build_base();
     let package = semantic_vocabulary::PackageKeyIdentity::from_digest([7; 32]).unwrap();
     let methods = [super::SideTableProviderMethodInput {
+        physical_entry: None,
         method_name: "write",
         requirement_owner: "Lending",
         requirement_name: "Lending::write",
@@ -9722,7 +9722,6 @@ fn attach_provider_selections_publishes_default_calling_abi_for_package_owned_pr
         custody: DeclarationCustody::Package(package),
         calling_policy: None,
         selected: true,
-        trait_is_toolchain: false,
         exported: false,
         methods: &methods,
     }];
@@ -9747,6 +9746,7 @@ fn attach_provider_selections_publishes_default_calling_abi_for_package_owned_pr
     // does not emit an unneeded calling signature.
     let (mut local_elab, machine, boundary_id) = build_base();
     let methods = [super::SideTableProviderMethodInput {
+        physical_entry: None,
         method_name: "write",
         requirement_owner: "Lending",
         requirement_name: "Lending::write",
@@ -9771,7 +9771,6 @@ fn attach_provider_selections_publishes_default_calling_abi_for_package_owned_pr
             custody: DeclarationCustody::UnownedUser,
             calling_policy: None,
             selected: true,
-            trait_is_toolchain: false,
             exported: false,
             methods: &methods,
         }],

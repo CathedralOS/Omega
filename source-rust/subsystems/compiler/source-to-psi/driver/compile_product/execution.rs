@@ -1,5 +1,5 @@
-use super::calling_locations::build_side_table_dependency_calls;
 use super::declaration_scope_checks::validate_side_table_typed_member_scope;
+use super::dependency_calls::build_side_table_dependency_calls;
 use super::dependency_reach::{ceiling_applications, resolve_deferred_services};
 use super::layout_demand::{LayoutRoots, collect_demanded_layout_storage_types_for_scope};
 use super::native_supplies::{complete_native_supplies, validate_foreign_crash_routes};
@@ -496,7 +496,8 @@ pub(super) fn compile_product_for_extent_target(
         boundary_schema: &'a str,
         entry_schema: semantic_vocabulary::ProgramEntrySchema,
         semantic_arrival_requirement: &'a str,
-        physical_arrival_requirement: Option<String>,
+        physical_entry:
+            Option<prepared_typed_trees_to_lowered_program::side_table_lowering::PhysicalEntry>,
         physical_parameters: Vec<String>,
         physical_result: Option<String>,
         physical_source_digest: [u8; 32],
@@ -584,7 +585,7 @@ pub(super) fn compile_product_for_extent_target(
         {
             extra_root_symbols.push(policy);
         }
-        let physical_arrival_requirement = parents.arrival;
+        let physical_entry = parents.arrival;
         let physical_parameters = parents.parameters;
         let physical_result = parents.result;
 
@@ -594,7 +595,7 @@ pub(super) fn compile_product_for_extent_target(
             boundary_schema,
             entry_schema: slot.entry.schema,
             semantic_arrival_requirement: slot.entry.semantic_arrival_requirement,
-            physical_arrival_requirement,
+            physical_entry,
             physical_parameters,
             physical_result,
             physical_source_digest: contract.source_digest,
@@ -1104,7 +1105,6 @@ pub(super) fn compile_product_for_extent_target(
         {
             calling_policy_specs.push(policy_spec);
         }
-        let trait_source_id = trait_def.name.source_span().source_id;
         let target_names: Vec<&str> = match selection.target {
             Some(target) => vec![target.canonical_name()],
             None if fallback_targets.is_empty() && exported => {
@@ -1134,23 +1134,12 @@ pub(super) fn compile_product_for_extent_target(
             }) {
                 continue;
             }
-            let trait_file = source.parsed.files.get(trait_source_id);
-            let trait_package = trait_file.and_then(|file| file.package_identity);
-            let trait_is_toolchain = prepared_entry_contracts.iter().any(|entry| {
-                entry.target_name == target_name
-                    && match entry.custody {
-                        semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(
-                            owner,
-                        ) => trait_package == Some(owner),
-                        semantic_vocabulary::compiler_evaluation::DeclarationCustody::ToolchainContract
-                        | semantic_vocabulary::compiler_evaluation::DeclarationCustody::Toolchain => {
-                            trait_file.is_some_and(|file| {
-                                !matches!(file.origin, source_files::SourceOrigin::User)
-                            })
-                        }
-                        _ => false,
-                    }
-            });
+            let physical_entry = prepared_entry_contracts
+                .iter()
+                .filter(|entry| entry.target_name == target_name)
+                .filter_map(|entry| entry.physical_entry.as_ref())
+                .find(|physical| physical.method.owner == selection.subject.symbol)
+                .cloned();
             let (subject_type_args, _, subject_type_arg_domains) = selection
                 .subject
                 .application_graph
@@ -1179,7 +1168,7 @@ pub(super) fn compile_product_for_extent_target(
                 package,
                 custody,
                 selected: selected_for_static_slot,
-                trait_is_toolchain,
+                physical_entry,
                 exported,
                 methods: methods.clone(),
                 member_overrides: member_overrides.clone(),
@@ -1653,7 +1642,10 @@ pub(super) fn compile_product_for_extent_target(
                 boundary_schema: entry.boundary_schema,
                 entry_schema: entry.entry_schema,
                 semantic_arrival_requirement: entry.semantic_arrival_requirement,
-                physical_arrival_requirement: entry.physical_arrival_requirement.as_deref(),
+                physical_arrival_requirement: entry
+                    .physical_entry
+                    .as_ref()
+                    .map(|physical| physical.requirement.as_str()),
                 physical_parameters: &physical_param_pool[start..end],
                 physical_result: entry.physical_result.as_deref(),
                 physical_source_digest: entry.physical_source_digest,

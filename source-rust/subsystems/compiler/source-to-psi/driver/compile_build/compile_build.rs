@@ -587,7 +587,7 @@ impl SideTableBuildInterval {
                         package,
                         custody,
                         selected: true,
-                        trait_is_toolchain: false,
+                        physical_entry: None,
                         exported: false,
                         methods,
                         member_overrides: Vec::new(),

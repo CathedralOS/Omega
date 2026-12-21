@@ -21,7 +21,8 @@ pub(crate) struct EntryParents {
     pub policy: Option<
         prepared_typed_trees_to_lowered_program::side_table_lowering::SideTableCallingPolicySpec,
     >, // Unique `CallingPolicy` conformance declared in the entry contract's own source.
-    pub arrival: Option<String>, // Target-prefixed physical arrival requirement name, if declared.
+    pub arrival:
+        Option<prepared_typed_trees_to_lowered_program::side_table_lowering::PhysicalEntry>, // Target-prefixed physical arrival requirement name, if declared.
     pub parameters: Vec<String>,
     pub result: Option<String>,
 }
@@ -94,7 +95,11 @@ impl SideTableEntryContractSchema {
                     {
                         continue;
                     }
-                    if parents.arrival.replace(requirement).is_some() {
+                    if parents.arrival.replace(prepared_typed_trees_to_lowered_program::side_table_lowering::PhysicalEntry {
+                        method: method.requirement,
+                        owner: format!("{prefix}{}",method.requirement_owner),
+                        requirement,
+                    }).is_some() {
                         return Err("ambiguous physical arrival");
                     }
                     parents.parameters = method.parameter_types;

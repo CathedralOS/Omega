@@ -65,8 +65,8 @@ impl ProductNames<'_> {
 }
 
 mod bindings;
-mod calling_locations;
 mod declaration_scope_checks;
+mod dependency_calls;
 mod dependency_reach;
 mod entries;
 mod execution;
@@ -97,7 +97,7 @@ pub use bindings::native_export_data::{
     partition_root_and_callback_bindings_from_side_tables,
     validate_exported_data_const_from_side_tables,
 };
-pub(crate) use calling_locations::build_side_table_dependency_calls;
+pub(crate) use dependency_calls::build_side_table_dependency_calls;
 pub use entries::entry_contracts::{
     SideTableEntryContractSchema, select_program_entry_contract_from_side_tables,
 };

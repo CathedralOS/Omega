@@ -1300,7 +1300,7 @@ fn collect_constant_provider_plan(
             package: None,
             custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
             selected: true,
-            trait_is_toolchain: false,
+            physical_entry: None,
             exported: false,
             methods,
             member_overrides: Vec::new(),
