@@ -74,11 +74,20 @@ fn is_u32_scalar(scalar: ScalarType) -> bool {
         .is_ok_and(|u32_ty| scalar == ScalarType::Integer(u32_ty))
 }
 
-fn is_byte_view(module: &TerminalModule, ty: StructuralTypeId) -> bool {
+fn is_shared_byte_view(module: &TerminalModule, ty: StructuralTypeId) -> bool {
+    matches!(
+        module.structural_type(ty).map(|decl| &decl.shape),
+        Some(StructuralTypeShape::ByteSequence(carrier)) if carrier.is_shared_readable_view()
+    )
+}
+
+fn is_mutable_byte_view(module: &TerminalModule, ty: StructuralTypeId) -> bool {
     matches!(
         module.structural_type(ty).map(|decl| &decl.shape),
         Some(StructuralTypeShape::ByteSequence(
-            ByteSequenceCarrier::BorrowedView { .. }
+            ByteSequenceCarrier::BorrowedView {
+                access: None | Some(StructuralAccess::MutableBorrow),
+            }
         ))
     )
 }
@@ -90,7 +99,8 @@ fn is_byte_view_slice(module: &TerminalModule, ty: StructuralTypeId) -> bool {
     let StructuralTypeShape::ElementView { element, access } = decl.shape else {
         return false;
     };
-    matches!(access, None | Some(StructuralAccess::SharedBorrow)) && is_byte_view(module, element)
+    matches!(access, None | Some(StructuralAccess::SharedBorrow))
+        && is_shared_byte_view(module, element)
 }
 
 fn match_run_result(module: &TerminalModule, id: StructuralTypeId) -> Option<RunResultShape> {
@@ -113,7 +123,8 @@ fn match_run_result(module: &TerminalModule, id: StructuralTypeId) -> Option<Run
                 let [status] = case.fields.as_slice() else {
                     return None;
                 };
-                if module.identities.text(status.identity) != Some("status")
+                if status.relevance.is_erased()
+                    || module.identities.text(status.identity) != Some("status")
                     || !matches!(status.field_type, StructuralFieldType::Scalar(s) if is_u32_scalar(s))
                 {
                     return None;
@@ -164,6 +175,9 @@ fn match_captured_run_result(
     let mut cpu_ns = None;
     let mut peak_rss_bytes = None;
     for field in fields {
+        if field.relevance.is_erased() {
+            return None;
+        }
         let is_u64 = matches!(field.field_type, StructuralFieldType::Scalar(s) if is_u64_scalar(s));
         let is_bool = matches!(
             field.field_type,
@@ -214,12 +228,7 @@ fn has_exact_program_launch_service(
     let [service_id] = boundary.fixed_service_reach.as_slice() else {
         return false;
     };
-    let Some(service) = module
-        .interfaces
-        .services
-        .iter()
-        .find(|service| service.id == *service_id)
-    else {
+    let Some(service) = module.service(*service_id) else {
         return false;
     };
     if !service.parents.is_empty()
@@ -285,6 +294,50 @@ fn launch_requires_the_complete_trait_path() {
     );
 }
 
+#[test]
+fn byte_view_checks_enforce_shared_and_mutable_access() {
+    use semantic_vocabulary::MachineId;
+    use terminal_psi::{StructuralTypeDeclaration, TerminalIdentityIndex};
+
+    let make_view = |id: u64, access: Option<StructuralAccess>| StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        requires: Vec::new(),
+        quotient_carrier: None,
+        id: StructuralTypeId::new(id).unwrap(),
+        identity: TerminalIdentityIndex(id as u32),
+        owns_linear_claim: false,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access }),
+        scalar_restriction: None,
+    };
+
+    let mut module = TerminalModule::for_entry(MachineId::new(1).unwrap());
+    module.types.structural_types = vec![
+        make_view(1, None),
+        make_view(2, Some(StructuralAccess::SharedBorrow)),
+        make_view(3, Some(StructuralAccess::MutableBorrow)),
+        make_view(4, Some(StructuralAccess::WriteOnlyBorrow)),
+    ];
+    let canon = StructuralTypeId::new(1).unwrap();
+    let shared = StructuralTypeId::new(2).unwrap();
+    let mutable = StructuralTypeId::new(3).unwrap();
+    let write_only = StructuralTypeId::new(4).unwrap();
+
+    assert!(is_shared_byte_view(&module, canon));
+    assert!(is_shared_byte_view(&module, shared));
+    assert!(!is_shared_byte_view(&module, mutable));
+    assert!(!is_shared_byte_view(&module, write_only));
+
+    assert!(is_mutable_byte_view(&module, canon));
+    assert!(!is_mutable_byte_view(&module, shared));
+    assert!(is_mutable_byte_view(&module, mutable));
+    assert!(!is_mutable_byte_view(&module, write_only));
+}
+
 /// Match `ProgramLauncher::launch_program` or `ProgramLauncher::launch_captured`
 /// by exact `core/program_launch.omg::ProgramLaunch` service reach, declaration
 /// path, parameter contract, and `RunResult` / `CapturedRunResult` result shape.
@@ -346,11 +399,13 @@ pub fn hosted_program_launcher(
                 && p0.multiplicity == StructuralMultiplicity::Unrestricted
                 && p0.qualifications.is_empty()
                 && p0.projected_qualifications.is_empty()
-                && is_byte_view(module, p0.structural_type)
+                && p0.additional_input_qualifications.is_empty()
+                && is_shared_byte_view(module, p0.structural_type)
                 && p1.access == StructuralAccess::SharedBorrow
                 && p1.multiplicity == StructuralMultiplicity::Unrestricted
                 && p1.qualifications.is_empty()
                 && p1.projected_qualifications.is_empty()
+                && p1.additional_input_qualifications.is_empty()
                 && is_byte_view_slice(module, p1.structural_type)
         };
     if operation == LaunchOperation::Program {
@@ -395,7 +450,8 @@ pub fn hosted_program_launcher(
                 || mutable_buf.multiplicity != StructuralMultiplicity::Unrestricted
                 || !mutable_buf.qualifications.is_empty()
                 || !mutable_buf.projected_qualifications.is_empty()
-                || !is_byte_view(module, mutable_buf.structural_type)
+                || !mutable_buf.additional_input_qualifications.is_empty()
+                || !is_mutable_byte_view(module, mutable_buf.structural_type)
             {
                 return None;
             }
