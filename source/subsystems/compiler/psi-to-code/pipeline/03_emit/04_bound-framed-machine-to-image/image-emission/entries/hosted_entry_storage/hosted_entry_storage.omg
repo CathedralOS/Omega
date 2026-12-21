@@ -1,14 +1,9 @@
+use {physical_recipes}/frame_and_imports.omg as recipe;
 public const STATUS_OK: u64 = 0u64;
 public const ERR_INVALID_BACKING: u64 = 1u64;
 public const ERR_UNKNOWN_STACK_DEMAND: u64 = 2u64;
 
 public const MAX_U64: u64 = 0xffffffffffffffffu64;
-
-public data PrivateRamRecipe [copy] {
-    alignment: u64;
-    contents_bytes: u64;
-    observation_header_bytes: u64;
-}
 
 public data PrivateRamPlacement [copy] {
     offset: u64;
@@ -75,52 +70,66 @@ public machine checked_next_multiple_of_pow2(
     }
 }
 
-machine empty_partitions(
-) -> HostedEntryPartitions {
-    HostedEntryPartitions {
-        saved_continuation_offset: 0u64,
-        stack_offset: 0u64,
-        stack_byte_count: 0u64,
-        allocation_offset: 0u64,
-        end_offset: 0u64
-    }
+public data Placement [copy] {
+    case Measure;
+    case Write;
+    case RequireEnd(end: u64);
 }
 
-machine place_private_ram_loop(
-    recipes: @[PrivateRamRecipe],
-    idx: u64,
-    end_offset: u64,
-    write_placements: bool8,
-    out_placements: @mutable [PrivateRamPlacement]
-) -> AlignResult
-    requires idx <= recipes.length
-    requires !write_placements || out_placements.length >= recipes.length
-    terminates by recipes.length - idx {
-    match idx >= recipes.length {
-        true -> AlignResult { ok: true, value: end_offset },
-        false -> {
-            let recipe: PrivateRamRecipe = recipes[idx];
-            let aligned: AlignResult = checked_next_multiple_of_pow2(end_offset, recipe.alignment);
-            match !aligned.ok {
-                true -> AlignResult { ok: false, value: 0u64 },
-                false -> {
-                    let offset: u64 = aligned.value;
-                    match recipe.contents_bytes > MAX_U64 - offset {
-                        true -> AlignResult { ok: false, value: 0u64 },
-                        false -> {
-                            let header_offset: u64 = offset + recipe.contents_bytes;
-                            match recipe.observation_header_bytes > MAX_U64 - header_offset {
-                                true -> AlignResult { ok: false, value: 0u64 },
-                                false -> {
-                                    let next_end: u64 = header_offset + recipe.observation_header_bytes;
-                                    match write_placements {
-                                        true -> {
-                                            out_placements[idx] = PrivateRamPlacement { offset: offset, header_offset: header_offset, end: next_end };
-                                        },
-                                        false -> {}
-                                    };
-                                    place_private_ram_loop(recipes, idx + 1u64, next_end, write_placements, out_placements)
-                                }
+// Receiver validation starts at an absolute address. BSS construction
+// starts at a section offset. Both place the same physical extents.
+public machine place_private_ram(
+    start: u64,
+    recipes: @[|recipe|::PrivateRamExtent],
+    placement: Placement,
+    output: @mutable [PrivateRamPlacement]
+) -> AlignResult {
+    let measured: AlignResult = walk(recipes, 0, start, false, output);
+    transition {
+        !measured.ok || placement in Placement::Measure -> measured,
+        output.length < recipes.length -> AlignResult { ok: false, value: 0 },
+        _ -> {
+            let end_ok: bool8 = match placement {
+                Placement::RequireEnd { end } -> end == measured.value,
+                Placement::Write -> true,
+                Placement::Measure -> false
+            };
+            transition end_ok {
+                false -> AlignResult { ok: false, value: 0 },
+                true -> walk(recipes, 0, start, true, output)
+            }
+        }
+    }
+
+    machine walk(
+        recipes: @[|recipe|::PrivateRamExtent],
+        i: u64,
+        cursor: u64,
+        write: bool8,
+        output: @mutable [PrivateRamPlacement]
+    ) -> AlignResult
+        requires i <= recipes.length && (!write || recipes.length <= output.length)
+        terminates by recipes.length - i {
+        transition i < recipes.length {
+            false -> AlignResult { ok: true, value: cursor },
+            true -> {
+                let extent: |recipe|::PrivateRamExtent = recipes[i];
+                let aligned: AlignResult = checked_next_multiple_of_pow2(cursor, extent.alignment);
+                transition !aligned.ok || extent.contents_bytes > MAX_U64 - aligned.value {
+                    true -> AlignResult { ok: false, value: 0 },
+                    false -> {
+                        let header: u64 = aligned.value + extent.contents_bytes;
+                        transition extent.observation_header_bytes > MAX_U64 - header {
+                            true -> AlignResult { ok: false, value: 0 },
+                            false -> {
+                                let end: u64 = header + extent.observation_header_bytes;
+                                match write {
+                                    true -> {
+                                        output[i] = PrivateRamPlacement { offset: aligned.value, header_offset: header, end: end };
+                                    },
+                                    false -> {}
+                                };
+                                walk(recipes, i + 1, end, write, output)
                             }
                         }
                     }
@@ -133,79 +142,36 @@ machine place_private_ram_loop(
 public machine place_hosted_entry_partitions(
     stack_byte_count: u64,
     existing_bss: u64,
-    recipes: @[PrivateRamRecipe],
-    write_placements: bool8,
-    out_placements: @mutable [PrivateRamPlacement]
+    recipes: @[|recipe|::PrivateRamExtent],
+    placement: Placement,
+    output: @mutable [PrivateRamPlacement]
 ) -> PlaceResult {
-    match (stack_byte_count & 15u64) != 0u64 || (write_placements && out_placements.length < recipes.length) {
-        true -> PlaceResult {
-                status: ERR_INVALID_BACKING,
-                partitions: empty_partitions(),
-                placement_count: 0u64
-            },
-        false -> {
-            let saved_res: AlignResult = checked_next_multiple_of_pow2(existing_bss, 16u64);
-            match !saved_res.ok {
-                true -> PlaceResult {
-                        status: ERR_INVALID_BACKING,
-                        partitions: empty_partitions(),
-                        placement_count: 0u64
-                    },
+    let invalid: PlaceResult = PlaceResult { status: ERR_INVALID_BACKING, .. };
+    let saved: AlignResult = checked_next_multiple_of_pow2(existing_bss, 16);
+    transition {
+        (stack_byte_count & 15) != 0 || !saved.ok -> invalid,
+        saved.value > MAX_U64 - 16 -> invalid,
+        _ -> {
+            let base: u64 = saved.value + 16;
+            transition stack_byte_count > MAX_U64 - base {
+                true -> invalid,
                 false -> {
-                    let saved_off: u64 = saved_res.value;
-                    match 16u64 > MAX_U64 - saved_off {
-                        true -> PlaceResult {
-                                status: ERR_INVALID_BACKING,
-                                partitions: empty_partitions(),
-                                placement_count: 0u64
-                            },
-                        false -> {
-                            let stack_off: u64 = saved_off + 16u64;
-                            match stack_byte_count > MAX_U64 - stack_off {
-                                true -> PlaceResult {
-                                        status: ERR_INVALID_BACKING,
-                                        partitions: empty_partitions(),
-                                        placement_count: 0u64
-                                    },
-                                false -> {
-                                    let alloc_off: u64 = stack_off + stack_byte_count;
-                                    // Validate every recipe before writing so failure leaves out_placements untouched.
-                                    let check_res: AlignResult = place_private_ram_loop(recipes, 0u64, alloc_off, false, out_placements);
-                                    match !check_res.ok {
-                                        true -> PlaceResult {
-                                                status: ERR_INVALID_BACKING,
-                                                partitions: empty_partitions(),
-                                                placement_count: 0u64
-                                            },
-                                        false -> {
-                                            let ram_res: AlignResult = match write_placements {
-                                                true -> place_private_ram_loop(recipes, 0u64, alloc_off, true, out_placements),
-                                                false -> check_res
-                                            };
-                                            match !ram_res.ok {
-                                                true -> PlaceResult {
-                                                        status: ERR_INVALID_BACKING,
-                                                        partitions: empty_partitions(),
-                                                        placement_count: 0u64
-                                                    },
-                                                false ->
-                                                    PlaceResult {
-                                                        status: STATUS_OK,
-                                                        partitions: HostedEntryPartitions {
-                                                            saved_continuation_offset: saved_off,
-                                                            stack_offset: stack_off,
-                                                            stack_byte_count: stack_byte_count,
-                                                            allocation_offset: alloc_off,
-                                                            end_offset: ram_res.value
-                                                        },
-                                                        placement_count: recipes.length
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
+                    let top: u64 = base + stack_byte_count;
+                    let result: AlignResult = place_private_ram(top, recipes, placement, output);
+                    transition result.ok {
+                        false -> invalid,
+                        true ->
+                            PlaceResult {
+                                status: STATUS_OK,
+                                partitions: HostedEntryPartitions {
+                                    saved_continuation_offset: saved.value,
+                                    stack_offset: base,
+                                    stack_byte_count: stack_byte_count,
+                                    allocation_offset: top,
+                                    end_offset: result.value
+                                },
+                                placement_count: recipes.length
                             }
-                        }
                     }
                 }
             }
@@ -214,7 +180,7 @@ public machine place_hosted_entry_partitions(
 }
 
 machine max_alignment_loop(
-    recipes: @[PrivateRamRecipe],
+    recipes: @[|recipe|::PrivateRamExtent],
     idx: u64,
     acc: u64
 ) -> u64
@@ -239,7 +205,7 @@ machine max_alignment_loop(
 }
 
 public machine compute_bss_alignment(
-    recipes: @[PrivateRamRecipe],
+    recipes: @[|recipe|::PrivateRamExtent],
     previous_alignment: u64
 ) -> u64 {
     match previous_alignment != 0u64 && !is_power_of_two_u64(previous_alignment) {
@@ -294,228 +260,6 @@ public machine validate_hosted_entry_partitions(
                     }
                 }
             }
-        }
-    }
-}
-
-machine checked_add_u64(
-    a: u64,
-    b: u64
-) -> AlignResult {
-    match b <= MAX_U64 - a {
-        true -> AlignResult { ok: true, value: a + b },
-        false -> AlignResult { ok: false, value: 0u64 }
-    }
-}
-
-machine place_private_ram_soa_loop(
-    alignments: @[u64],
-    contents_bytes: @[u64],
-    observation_header_bytes: @[u64],
-    idx: u64,
-    end_offset: u64,
-    write_placements: bool8,
-    out_offsets: @mutable [u64],
-    out_header_offsets: @mutable [u64],
-    out_ends: @mutable [u64]
-) -> AlignResult
-    requires alignments.length == contents_bytes.length && alignments.length == observation_header_bytes.length && idx <= alignments.length
-    requires !write_placements
-        || (out_offsets.length >= alignments.length && out_header_offsets.length >= alignments.length && out_ends.length >= alignments.length)
-    terminates by alignments.length - idx {
-    match idx >= alignments.length {
-        true -> AlignResult { ok: true, value: end_offset },
-        false -> {
-            let aligned: AlignResult = checked_next_multiple_of_pow2(end_offset, alignments[idx]);
-            match !aligned.ok {
-                true -> AlignResult { ok: false, value: 0u64 },
-                false -> {
-                    let offset: u64 = aligned.value;
-                    let header_res: AlignResult = checked_add_u64(offset, contents_bytes[idx]);
-                    match !header_res.ok {
-                        true -> AlignResult { ok: false, value: 0u64 },
-                        false -> {
-                            let header_offset: u64 = header_res.value;
-                            let end_res: AlignResult = checked_add_u64(header_offset, observation_header_bytes[idx]);
-                            match !end_res.ok {
-                                true -> AlignResult { ok: false, value: 0u64 },
-                                false -> {
-                                    let next_end: u64 = end_res.value;
-                                    match write_placements {
-                                        true -> {
-                                            out_offsets[idx] = offset;
-                                            out_header_offsets[idx] = header_offset;
-                                            out_ends[idx] = next_end;
-                                        },
-                                        false -> {}
-                                    };
-                                    place_private_ram_soa_loop(
-                                        alignments,
-                                        contents_bytes,
-                                        observation_header_bytes,
-                                        idx + 1u64,
-                                        next_end,
-                                        write_placements,
-                                        out_offsets,
-                                        out_header_offsets,
-                                        out_ends
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine place_hosted_entry_partitions_soa(
-    stack_byte_count: u64,
-    existing_bss: u64,
-    alignments: @[u64],
-    contents_bytes: @[u64],
-    observation_header_bytes: @[u64],
-    write_placements: bool8,
-    out_offsets: @mutable [u64],
-    out_header_offsets: @mutable [u64],
-    out_ends: @mutable [u64]
-) -> PlaceResult {
-    let cols_match: bool8 = alignments.length == contents_bytes.length && alignments.length == observation_header_bytes.length;
-    let out_fits: bool8 = !write_placements || (out_offsets.length >= alignments.length && out_header_offsets.length >= alignments.length && out_ends.length >= alignments.length);
-    match !cols_match || !out_fits || (stack_byte_count & 15u64) != 0u64 {
-        true -> PlaceResult {
-                status: ERR_INVALID_BACKING,
-                partitions: empty_partitions(),
-                placement_count: 0u64
-            },
-        false -> {
-            let saved_res: AlignResult = checked_next_multiple_of_pow2(existing_bss, 16u64);
-            match !saved_res.ok {
-                true -> PlaceResult {
-                        status: ERR_INVALID_BACKING,
-                        partitions: empty_partitions(),
-                        placement_count: 0u64
-                    },
-                false -> {
-                    let saved_off: u64 = saved_res.value;
-                    match 16u64 > MAX_U64 - saved_off {
-                        true -> PlaceResult {
-                                status: ERR_INVALID_BACKING,
-                                partitions: empty_partitions(),
-                                placement_count: 0u64
-                            },
-                        false -> {
-                            let stack_off: u64 = saved_off + 16u64;
-                            match stack_byte_count > MAX_U64 - stack_off {
-                                true -> PlaceResult {
-                                        status: ERR_INVALID_BACKING,
-                                        partitions: empty_partitions(),
-                                        placement_count: 0u64
-                                    },
-                                false -> {
-                                    let alloc_off: u64 = stack_off + stack_byte_count;
-                                    let check_res: AlignResult = place_private_ram_soa_loop(
-                                        alignments,
-                                        contents_bytes,
-                                        observation_header_bytes,
-                                        0u64,
-                                        alloc_off,
-                                        false,
-                                        out_offsets,
-                                        out_header_offsets,
-                                        out_ends
-                                    );
-                                    match !check_res.ok {
-                                        true -> PlaceResult {
-                                                status: ERR_INVALID_BACKING,
-                                                partitions: empty_partitions(),
-                                                placement_count: 0u64
-                                            },
-                                        false -> {
-                                            let ram_res: AlignResult = match write_placements {
-                                                true ->
-                                                    place_private_ram_soa_loop(
-                                                        alignments,
-                                                        contents_bytes,
-                                                        observation_header_bytes,
-                                                        0u64,
-                                                        alloc_off,
-                                                        true,
-                                                        out_offsets,
-                                                        out_header_offsets,
-                                                        out_ends
-                                                    ),
-                                                false -> check_res
-                                            };
-                                            match !ram_res.ok {
-                                                true -> PlaceResult {
-                                                        status: ERR_INVALID_BACKING,
-                                                        partitions: empty_partitions(),
-                                                        placement_count: 0u64
-                                                    },
-                                                false ->
-                                                    PlaceResult {
-                                                        status: STATUS_OK,
-                                                        partitions: HostedEntryPartitions {
-                                                            saved_continuation_offset: saved_off,
-                                                            stack_offset: stack_off,
-                                                            stack_byte_count: stack_byte_count,
-                                                            allocation_offset: alloc_off,
-                                                            end_offset: ram_res.value
-                                                        },
-                                                        placement_count: alignments.length
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine max_alignment_soa_loop(
-    alignments: @[u64],
-    idx: u64,
-    acc: u64
-) -> u64
-    requires idx <= alignments.length
-    terminates by alignments.length - idx {
-    match idx >= alignments.length {
-        true -> acc,
-        false -> {
-            let a: u64 = alignments[idx];
-            match !is_power_of_two_u64(a) {
-                true -> 0u64,
-                false -> {
-                    let next_acc: u64 = match a > acc {
-                        true -> a,
-                        false -> acc
-                    };
-                    max_alignment_soa_loop(alignments, idx + 1u64, next_acc)
-                }
-            }
-        }
-    }
-}
-
-public machine compute_bss_alignment_soa(
-    alignments: @[u64],
-    previous_alignment: u64
-) -> u64 {
-    match previous_alignment != 0u64 && !is_power_of_two_u64(previous_alignment) {
-        true -> 0u64,
-        false -> {
-            let base: u64 = match previous_alignment > 16u64 {
-                true -> previous_alignment,
-                false -> 16u64
-            };
-            max_alignment_soa_loop(alignments, 0u64, base)
         }
     }
 }

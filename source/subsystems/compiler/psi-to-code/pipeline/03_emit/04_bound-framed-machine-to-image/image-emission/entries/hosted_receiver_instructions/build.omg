@@ -1,8 +1,14 @@
+use {omega}/build/dependency.omg;
 use hosted_receiver_instructions_test.omg as hritest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "image_emission_hosted_receiver_instructions" };
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../../../../representations/bound-framed-machine/physical-recipes" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../hosted_entry_storage" }));
     _ = builder.tests.group::<|hritest|::HostedReceiverInstructionsTests::run, |hritest|::run_hosted_receiver_instructions_test>();
 }

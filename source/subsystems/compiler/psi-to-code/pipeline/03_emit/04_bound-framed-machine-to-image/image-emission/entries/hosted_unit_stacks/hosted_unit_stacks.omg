@@ -1,3 +1,5 @@
+use {image_emission_hosted_entry_storage}/hosted_entry_storage.omg as storage;
+use {physical_recipes}/frame_and_imports.omg as recipe;
 // 1:1 port of image-emission hosted unit stack & loader entry verifiers:
 // - entries/hosted/hosted_loader.rs (`matches_entry` across all 6 hosted targets)
 // - entries/hosted_entry_storage.rs (`place_hosted_entry_partitions`, `validate_hosted_entry_partitions`)
@@ -27,25 +29,6 @@ public const STATUS_ALIGNMENT_OR_OVERFLOW: u32 = 9u32;
 public const STATUS_X64_OWNED_BYTES_MISMATCH: u32 = 10u32;
 
 const MAX_U64: u64 = 18446744073709551615u64;
-
-public data PrivateRamExtent [copy] {
-    alignment: u64;
-    contents_bytes: u64;
-    observation_header_bytes: u64;
-}
-
-public data HostedEntryPartitions [copy] {
-    saved_continuation_offset: u64;
-    stack_offset: u64;
-    stack_byte_count: u64;
-    allocation_offset: u64;
-    end_offset: u64;
-}
-
-public data PartitionPlacementResult [copy] {
-    ok: bool8;
-    partitions: HostedEntryPartitions;
-}
 
 public data CheckedU64 [copy] {
     ok: bool8;
@@ -94,25 +77,9 @@ public data OwnedStackEntryCheck [copy] {
     text_address: u64;
     entry_function_text_offset: u64;
     bss_address: u64;
-    plan_partitions: HostedEntryPartitions;
+    plan_partitions: |storage|::HostedEntryPartitions;
     layout_stack_byte_count: u64;
     aarch64_entry_bytes_valid: bool8;
-}
-
-machine is_power_of_two(
-    value: u64
-) -> bool8
-    terminates by value {
-    match value {
-        0u64 -> false,
-        1u64 -> true,
-        _ -> {
-            match (value % 2u64) == 0u64 {
-                true -> is_power_of_two(value / 2u64),
-                _ -> false
-            }
-        }
-    }
 }
 
 machine checked_add_u64(
@@ -423,143 +390,12 @@ public machine matches_hosted_loader_entry(
     }
 }
 
-machine place_private_ram_extents(
-    extents: @[PrivateRamExtent],
-    extent_index: u64,
-    end_offset: u64
-) -> CheckedU64
-    requires extent_index <= extents.length
-    terminates by extents.length - extent_index {
-    transition extent_index < extents.length {
-        true -> {
-            let extent: PrivateRamExtent = extents[extent_index];
-            match is_power_of_two(extent.alignment) {
-                false -> CheckedU64 { ok: false, value: 0u64 },
-                _ -> {
-                    let aligned: CheckedU64 = checked_align_up_u64(end_offset, extent.alignment);
-                    match aligned.ok {
-                        false -> CheckedU64 { ok: false, value: 0u64 },
-                        _ -> {
-                            let header_offset: CheckedU64 = checked_add_u64(aligned.value, extent.contents_bytes);
-                            match header_offset.ok {
-                                false -> CheckedU64 { ok: false, value: 0u64 },
-                                _ -> {
-                                    let next_end: CheckedU64 = checked_add_u64(header_offset.value, extent.observation_header_bytes);
-                                    match next_end.ok {
-                                        false -> CheckedU64 { ok: false, value: 0u64 },
-                                        _ -> place_private_ram_extents(extents, extent_index + 1u64, next_end.value)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        _ -> CheckedU64 { ok: true, value: end_offset }
-    }
-}
-
-public machine compute_hosted_entry_partitions(
-    existing_bss_bytes: u64,
-    stack_byte_count: u64,
-    private_ram_extents: @[PrivateRamExtent]
-) -> PartitionPlacementResult {
-    let empty: HostedEntryPartitions = HostedEntryPartitions {
-        saved_continuation_offset: 0u64,
-        stack_offset: 0u64,
-        stack_byte_count: 0u64,
-        allocation_offset: 0u64,
-        end_offset: 0u64
-    };
-    let saved_continuation: CheckedU64 = checked_align_up_u64(existing_bss_bytes, 16u64);
-    match saved_continuation.ok {
-        false -> PartitionPlacementResult { ok: false, partitions: empty },
-        _ -> {
-            let stack_offset: CheckedU64 = checked_add_u64(saved_continuation.value, 16u64);
-            match stack_offset.ok {
-                false -> PartitionPlacementResult { ok: false, partitions: empty },
-                _ -> {
-                    let allocation_offset: CheckedU64 = checked_add_u64(stack_offset.value, stack_byte_count);
-                    match allocation_offset.ok {
-                        false -> PartitionPlacementResult { ok: false, partitions: empty },
-                        _ -> {
-                            let end_offset: CheckedU64 = place_private_ram_extents(private_ram_extents, 0u64, allocation_offset.value);
-                            match end_offset.ok {
-                                false -> PartitionPlacementResult { ok: false, partitions: empty },
-                                _ ->
-                                    PartitionPlacementResult {
-                                        ok: true,
-                                        partitions: HostedEntryPartitions {
-                                            saved_continuation_offset: saved_continuation.value,
-                                            stack_offset: stack_offset.value,
-                                            stack_byte_count: stack_byte_count,
-                                            allocation_offset: allocation_offset.value,
-                                            end_offset: end_offset.value
-                                        }
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 public machine partitions_equal(
-    left: HostedEntryPartitions,
-    right: HostedEntryPartitions
+    left: |storage|::HostedEntryPartitions,
+    right: |storage|::HostedEntryPartitions
 ) -> bool8 {
     left.saved_continuation_offset == right.saved_continuation_offset && left.stack_offset == right.stack_offset && left.stack_byte_count == right.stack_byte_count
         && left.allocation_offset == right.allocation_offset && left.end_offset == right.end_offset
-}
-
-machine bss_offset_aligned_16(
-    bss_address: u64,
-    offset: u64
-) -> bool8 {
-    let address: CheckedU64 = checked_add_u64(bss_address, offset);
-    address.ok && (address.value % 16u64) == 0u64
-}
-
-public machine validate_hosted_entry_partitions(
-    partitions: HostedEntryPartitions,
-    demand_has_ceiling: bool8,
-    demand_ceiling_bytes: u64,
-    original_bss_bytes: u64,
-    output_bss_bytes: u64,
-    bss_address: u64
-) -> u32 {
-    let continuation_end: CheckedU64 = checked_add_u64(partitions.saved_continuation_offset, 16u64);
-    let stack_end: CheckedU64 = checked_add_u64(partitions.stack_offset, partitions.stack_byte_count);
-    let bss_end: CheckedU64 = checked_add_u64(bss_address, partitions.end_offset);
-    match continuation_end.ok && stack_end.ok && bss_end.ok {
-        false -> STATUS_ALIGNMENT_OR_OVERFLOW,
-        _ -> {
-            match demand_has_ceiling {
-                false -> STATUS_UNKNOWN_STACK_CEILING,
-                _ -> {
-                    let layout_ok: bool8 = partitions.saved_continuation_offset >= original_bss_bytes && continuation_end.value <= partitions.stack_offset
-                        && partitions.stack_byte_count >= demand_ceiling_bytes && stack_end.value == partitions.allocation_offset && partitions.allocation_offset <= partitions.end_offset
-                        && partitions.end_offset == output_bss_bytes;
-                    match layout_ok {
-                        false -> STATUS_PARTITIONS_MISMATCH,
-                        _ -> {
-                            let aligned_ok: bool8 = bss_offset_aligned_16(bss_address, partitions.saved_continuation_offset) && bss_offset_aligned_16(
-                                bss_address,
-                                partitions.stack_offset
-                            ) && bss_offset_aligned_16(bss_address, partitions.allocation_offset);
-                            match aligned_ok {
-                                true -> STATUS_OK,
-                                _ -> STATUS_ALIGNMENT_OR_OVERFLOW
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 machine rip_relative_step_matches(
@@ -606,7 +442,7 @@ public machine validate_x86_64_owned_stack_bytes(
     shim_address: u64,
     entry_address: u64,
     bss_address: u64,
-    partitions: HostedEntryPartitions
+    partitions: |storage|::HostedEntryPartitions
 ) -> u32 {
     match !is_x86_64_target(target_kind) {
         true -> STATUS_INVALID_HOSTED_ENTRY,
@@ -761,7 +597,7 @@ machine is_aarch64_target(
 
 public machine validate_owned_stack_entry(
     check: OwnedStackEntryCheck,
-    private_ram_extents: @[PrivateRamExtent],
+    private_ram_extents: @[|recipe|::PrivateRamExtent],
     shim_bytes: @[u8]
 ) -> u32 {
     match !is_supported_target(check.target_kind) {
@@ -785,26 +621,33 @@ public machine validate_owned_stack_entry(
                                             match check.has_owned_backing && check.demand_has_ceiling {
                                                 false -> STATUS_CUSTODY_MISMATCH,
                                                 _ -> {
-                                                    let computed: PartitionPlacementResult = compute_hosted_entry_partitions(
-                                                        check.original_bss_bytes,
+                                                    mutable unused: [|storage|::PrivateRamPlacement; 0] = [];
+                                                    let computed: |storage|::PlaceResult = |storage|::place_hosted_entry_partitions(
                                                         check.layout_stack_byte_count,
-                                                        private_ram_extents
+                                                        check.original_bss_bytes,
+                                                        private_ram_extents,
+                                                        |storage|::Placement::Measure,
+                                                        @mutable unused[..]
                                                     );
                                                     let expected_stack: CheckedU64 = expected_owned_stack_bytes(check.target_kind, check.demand_ceiling_bytes);
-                                                    match computed.ok && expected_stack.ok && partitions_equal(computed.partitions, check.plan_partitions)
-                                                            && computed.partitions.stack_byte_count == expected_stack.value {
+                                                    match computed.status == |storage|::STATUS_OK && expected_stack.ok && partitions_equal(
+                                                            computed.partitions,
+                                                            check.plan_partitions
+                                                        ) && computed.partitions.stack_byte_count == expected_stack.value {
                                                         false -> STATUS_PARTITIONS_MISMATCH,
                                                         _ -> {
-                                                            let partition_status: u32 = validate_hosted_entry_partitions(
-                                                                computed.partitions,
+                                                            let partition_status: u64 = |storage|::validate_hosted_entry_partitions(
                                                                 check.demand_has_ceiling,
                                                                 check.demand_ceiling_bytes,
+                                                                computed.partitions,
                                                                 check.original_bss_bytes,
                                                                 check.output_bss_bytes,
                                                                 check.bss_address
                                                             );
-                                                            match partition_status != STATUS_OK {
-                                                                true -> partition_status,
+                                                            match {
+                                                                partition_status == |storage|::ERR_UNKNOWN_STACK_DEMAND -> STATUS_UNKNOWN_STACK_CEILING,
+                                                                check.output_bss_bytes != computed.partitions.end_offset -> STATUS_PARTITIONS_MISMATCH,
+                                                                partition_status != |storage|::STATUS_OK -> STATUS_ALIGNMENT_OR_OVERFLOW,
                                                                 _ -> {
                                                                     let shim_address: CheckedU64 = checked_add_u64(check.text_address, check.shim_offset);
                                                                     let entry_address: CheckedU64 = checked_add_u64(

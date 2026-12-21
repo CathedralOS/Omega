@@ -1,15 +1,8 @@
-// Hosted receiver instruction address, branch, immediate, and residence verifiers.
+use {image_emission_hosted_entry_storage}/hosted_entry_storage.omg as storage;
+// Hosted receiver instruction address, branch and immediate verifiers.
 // 1:1 port of image-emission/src/entries/hosted_receiver/instructions/{instructions,aarch64,windows_x86_64}.rs.
 
 public const MAX_U64: u64 = 0xffffffffffffffffu64;
-
-public data HostedEntryPartitions [copy] {
-    saved_continuation_offset: u64;
-    stack_offset: u64;
-    stack_byte_count: u64;
-    allocation_offset: u64;
-    end_offset: u64;
-}
 
 public data ExpectedAddressesResult [copy] {
     ok: bool8;
@@ -21,17 +14,6 @@ public data ExpectedAddressesResult [copy] {
 public data U64Result [copy] {
     ok: bool8;
     value: u64;
-}
-
-public data RecipeExtent [copy] {
-    alignment: u64;
-    contents_len: u64;
-    observation_header_len: u64;
-}
-
-public data RecipeResidence [copy] {
-    original: u64;
-    header: u64;
 }
 
 data U32Result [copy] {
@@ -74,7 +56,7 @@ machine u32_at(
 
 public machine expected_addresses(
     bss_address: u64,
-    partitions: HostedEntryPartitions
+    partitions: |storage|::HostedEntryPartitions
 ) -> ExpectedAddressesResult {
     let cont: U64Result = checked_add_u64(bss_address, partitions.saved_continuation_offset);
     let stack_base: U64Result = checked_add_u64(bss_address, partitions.stack_offset);
@@ -251,262 +233,6 @@ public machine verify_aarch64_branch26(
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-machine validate_residences_loop(
-    recipes: @[RecipeExtent],
-    index: u64,
-    cursor: u64
-) -> U64Result
-    requires index <= recipes.length
-    terminates by recipes.length - index {
-    match index >= recipes.length {
-        true -> U64Result { ok: true, value: cursor },
-        false -> {
-            let recipe: RecipeExtent = recipes[index];
-            let align: u64 = recipe.alignment;
-            match align == 0u64 {
-                true -> U64Result { ok: false, value: 0u64 },
-                false -> {
-                    let mask: u64 = align - 1u64;
-                    match (align & mask) != 0u64 {
-                        true -> U64Result { ok: false, value: 0u64 },
-                        false ->
-                            match mask <= MAX_U64 - cursor {
-                                false -> U64Result { ok: false, value: 0u64 },
-                                true -> {
-                                    let original: u64 = (cursor + mask) & (MAX_U64 ^ mask);
-                                    let header_res: U64Result = checked_add_u64(original, recipe.contents_len);
-                                    match !header_res.ok {
-                                        true -> U64Result { ok: false, value: 0u64 },
-                                        false -> {
-                                            let next_res: U64Result = checked_add_u64(header_res.value, recipe.observation_header_len);
-                                            match !next_res.ok {
-                                                true -> U64Result { ok: false, value: 0u64 },
-                                                false -> validate_residences_loop(recipes, index + 1u64, next_res.value)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine place_residences_loop(
-    recipes: @[RecipeExtent],
-    index: u64,
-    cursor: u64,
-    out_residences: @mutable [RecipeResidence]
-) -> U64Result
-    requires index <= recipes.length
-    requires recipes.length <= out_residences.length
-    terminates by recipes.length - index {
-    match index >= recipes.length {
-        true -> U64Result { ok: true, value: cursor },
-        false -> {
-            let recipe: RecipeExtent = recipes[index];
-            let align: u64 = recipe.alignment;
-            match align == 0u64 {
-                true -> U64Result { ok: false, value: 0u64 },
-                false -> {
-                    let mask: u64 = align - 1u64;
-                    match (align & mask) != 0u64 {
-                        true -> U64Result { ok: false, value: 0u64 },
-                        false ->
-                            match mask <= MAX_U64 - cursor {
-                                false -> U64Result { ok: false, value: 0u64 },
-                                true -> {
-                                    let original: u64 = (cursor + mask) & (MAX_U64 ^ mask);
-                                    let header_res: U64Result = checked_add_u64(original, recipe.contents_len);
-                                    match !header_res.ok {
-                                        true -> U64Result { ok: false, value: 0u64 },
-                                        false -> {
-                                            let next_res: U64Result = checked_add_u64(header_res.value, recipe.observation_header_len);
-                                            match !next_res.ok {
-                                                true -> U64Result { ok: false, value: 0u64 },
-                                                false -> {
-                                                    out_residences[index] = RecipeResidence { original: original, header: header_res.value };
-                                                    place_residences_loop(recipes, index + 1u64, next_res.value, out_residences)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine place_recipe_residences(
-    receiver_address: u64,
-    expected_end_address: u64,
-    recipes: @[RecipeExtent],
-    out_residences: @mutable [RecipeResidence]
-) -> bool8 {
-    match out_residences.length < recipes.length {
-        true -> false,
-        false -> {
-            let check_res: U64Result = validate_residences_loop(recipes, 0u64, receiver_address);
-            match check_res.ok && check_res.value == expected_end_address {
-                false -> false,
-                true -> {
-                    let end_res: U64Result = place_residences_loop(recipes, 0u64, receiver_address, out_residences);
-                    end_res.ok && end_res.value == expected_end_address
-                }
-            }
-        }
-    }
-}
-
-machine validate_residences_soa_loop(
-    alignments: @[u64],
-    contents_lens: @[u64],
-    observation_header_lens: @[u64],
-    index: u64,
-    cursor: u64
-) -> U64Result
-    requires alignments.length == contents_lens.length && alignments.length == observation_header_lens.length && index <= alignments.length
-    terminates by alignments.length - index {
-    match index >= alignments.length {
-        true -> U64Result { ok: true, value: cursor },
-        false -> {
-            let align: u64 = alignments[index];
-            match align == 0u64 {
-                true -> U64Result { ok: false, value: 0u64 },
-                false -> {
-                    let mask: u64 = align - 1u64;
-                    match (align & mask) != 0u64 {
-                        true -> U64Result { ok: false, value: 0u64 },
-                        false ->
-                            match mask <= MAX_U64 - cursor {
-                                false -> U64Result { ok: false, value: 0u64 },
-                                true -> {
-                                    let original: u64 = (cursor + mask) & (MAX_U64 ^ mask);
-                                    let header_res: U64Result = checked_add_u64(original, contents_lens[index]);
-                                    match !header_res.ok {
-                                        true -> U64Result { ok: false, value: 0u64 },
-                                        false -> {
-                                            let next_res: U64Result = checked_add_u64(header_res.value, observation_header_lens[index]);
-                                            match !next_res.ok {
-                                                true -> U64Result { ok: false, value: 0u64 },
-                                                false ->
-                                                    validate_residences_soa_loop(
-                                                        alignments,
-                                                        contents_lens,
-                                                        observation_header_lens,
-                                                        index + 1u64,
-                                                        next_res.value
-                                                    )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine place_residences_soa_loop(
-    alignments: @[u64],
-    contents_lens: @[u64],
-    observation_header_lens: @[u64],
-    index: u64,
-    cursor: u64,
-    out_originals: @mutable [u64],
-    out_headers: @mutable [u64]
-) -> U64Result
-    requires alignments.length == contents_lens.length && alignments.length == observation_header_lens.length && index <= alignments.length
-    requires alignments.length <= out_originals.length && alignments.length <= out_headers.length
-    terminates by alignments.length - index {
-    match index >= alignments.length {
-        true -> U64Result { ok: true, value: cursor },
-        false -> {
-            let align: u64 = alignments[index];
-            match align == 0u64 {
-                true -> U64Result { ok: false, value: 0u64 },
-                false -> {
-                    let mask: u64 = align - 1u64;
-                    match (align & mask) != 0u64 {
-                        true -> U64Result { ok: false, value: 0u64 },
-                        false ->
-                            match mask <= MAX_U64 - cursor {
-                                false -> U64Result { ok: false, value: 0u64 },
-                                true -> {
-                                    let original: u64 = (cursor + mask) & (MAX_U64 ^ mask);
-                                    let header_res: U64Result = checked_add_u64(original, contents_lens[index]);
-                                    match !header_res.ok {
-                                        true -> U64Result { ok: false, value: 0u64 },
-                                        false -> {
-                                            let next_res: U64Result = checked_add_u64(header_res.value, observation_header_lens[index]);
-                                            match !next_res.ok {
-                                                true -> U64Result { ok: false, value: 0u64 },
-                                                false -> {
-                                                    out_originals[index] = original;
-                                                    out_headers[index] = header_res.value;
-                                                    place_residences_soa_loop(
-                                                        alignments,
-                                                        contents_lens,
-                                                        observation_header_lens,
-                                                        index + 1u64,
-                                                        next_res.value,
-                                                        out_originals,
-                                                        out_headers
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine place_recipe_residences_soa(
-    receiver_address: u64,
-    expected_end_address: u64,
-    alignments: @[u64],
-    contents_lens: @[u64],
-    observation_header_lens: @[u64],
-    out_originals: @mutable [u64],
-    out_headers: @mutable [u64]
-) -> bool8 {
-    let cols_ok: bool8 = alignments.length == contents_lens.length && alignments.length == observation_header_lens.length && out_originals.length >= alignments.length
-        && out_headers.length >= alignments.length;
-    match !cols_ok {
-        true -> false,
-        false -> {
-            let check_res: U64Result = validate_residences_soa_loop(alignments, contents_lens, observation_header_lens, 0u64, receiver_address);
-            match check_res.ok && check_res.value == expected_end_address {
-                false -> false,
-                true -> {
-                    let end_res: U64Result = place_residences_soa_loop(
-                        alignments,
-                        contents_lens,
-                        observation_header_lens,
-                        0u64,
-                        receiver_address,
-                        out_originals,
-                        out_headers
-                    );
-                    end_res.ok && end_res.value == expected_end_address
                 }
             }
         }
