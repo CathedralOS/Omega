@@ -305,7 +305,7 @@ fn for_each_proven_x86_block(
         if is_checked_assembly_function(Some(contracts), function.machine) {
             continue;
         }
-        let Some(machine) = machines.for_function(function, entry) else {
+        let Some(machine) = machines.for_feature(function, entry, feature) else {
             continue;
         };
         for index in 0..function.blocks.len() {
@@ -2587,6 +2587,16 @@ fn promote_function(
         selected_instructions::scratch::StampMap::new();
     let mut resolved_edge_spans: Vec<(usize, usize, usize)> = Vec::new();
     let mut resolved_edge_pairs: Vec<(usize, VirtualRegisterId)> = Vec::new();
+    // All fresh blocks see the same unknown bytes until their first write.
+    let unknown_bytes = vec![
+        SymByte::Unknown;
+        slot_analysis
+            .non_escaping_slots
+            .iter()
+            .map(|slot| slot_sizes[slot])
+            .max()
+            .unwrap_or_default()
+    ];
     for &block_idx in &cfg.rpo {
         if skip_block_promotion(block_idx) {
             continue;
@@ -2600,6 +2610,7 @@ fn promote_function(
             block_idx,
             &slot_analysis.non_escaping_slots,
             &slot_sizes,
+            &unknown_bytes,
             &raw_read_blocks,
             &slot_analysis.structural_edge_read_slots,
             &multi_def_vregs,

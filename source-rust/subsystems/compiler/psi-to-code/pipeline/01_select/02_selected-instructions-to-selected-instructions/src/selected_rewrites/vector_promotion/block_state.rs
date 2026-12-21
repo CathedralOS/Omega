@@ -531,6 +531,49 @@ pub(super) struct FlagClobberPolicy<'a> {
     pub(super) alu_clobbers_flags: bool,
 }
 
+/// Unwritten slots read from one immutable buffer shared by the function.
+/// Only written slots need storage, call invalidation or forwarding.
+pub(super) struct SlotBytes<'a> {
+    locals: &'a FlatSet<LocalStorageSlotId>,
+    sizes: &'a SlotMap<usize>,
+    unknown: &'a [SymByte],
+    written: SlotMap<Vec<SymByte>>,
+}
+
+impl SlotBytes<'_> {
+    pub(super) fn is_empty(&self) -> bool {
+        self.locals.is_empty()
+    }
+
+    pub(super) fn get(&self, slot: &LocalStorageSlotId) -> Option<&[SymByte]> {
+        if let Some(bytes) = self.written.get(slot) {
+            return Some(bytes);
+        }
+        self.locals
+            .contains(slot)
+            .then(|| &self.unknown[..self.sizes[slot]])
+    }
+
+    pub(super) fn get_mut(&mut self, slot: &LocalStorageSlotId) -> Option<&mut [SymByte]> {
+        if !self.locals.contains(slot) {
+            return None;
+        }
+        let bytes = self.written.entry(*slot).or_default();
+        if bytes.is_empty() {
+            bytes.resize(self.sizes[slot], SymByte::Unknown);
+        }
+        Some(bytes)
+    }
+}
+
+impl std::ops::Index<&LocalStorageSlotId> for SlotBytes<'_> {
+    type Output = [SymByte];
+
+    fn index(&self, slot: &LocalStorageSlotId) -> &Self::Output {
+        self.get(slot).expect("promoted local slot")
+    }
+}
+
 pub(super) struct BlockCtx<'a> {
     pub(super) environment: &'a ValidatedTargetRegisterEnvironment,
     pub(super) keys: &'a SelectedConstraintKeys,
@@ -553,7 +596,7 @@ pub(super) struct BlockCtx<'a> {
     pub(super) next_inst_id: &'a mut u32,
     pub(super) next_vreg_id: &'a mut u32,
     pub(super) added_vregs: &'a mut Vec<VirtualRegister>,
-    pub(super) slot_bytes: SlotMap<Vec<SymByte>>,
+    pub(super) slot_bytes: SlotBytes<'a>,
     pub(super) pending_vec_writes: SlotMap<Vec<PendingVecWrite>>,
     pub(super) ptr_origin: VregMap<PtrOrigin>,
     pub(super) gpr_const: VregMap<u64>,
@@ -713,7 +756,8 @@ impl<'a> BlockCtx<'a> {
         gpr64_class: RegisterClassId,
         current_block_idx: usize,
         local_slots: &'a FlatSet<LocalStorageSlotId>,
-        slot_sizes: &SlotMap<usize>,
+        slot_sizes: &'a SlotMap<usize>,
+        unknown: &'a [SymByte],
         raw_read_blocks: &'a SlotMap<FlatSet<usize>>,
         structural_edge_read_slots: &'a FlatMap<usize, FlatSet<LocalStorageSlotId>>,
         multi_def_vregs: &'a VregSet,
@@ -735,10 +779,12 @@ impl<'a> BlockCtx<'a> {
             u16,
         )>,
     ) -> Self {
-        let mut slot_bytes = SlotMap::new();
-        for &s in local_slots {
-            slot_bytes.insert(s, vec![SymByte::Unknown; slot_sizes[&s]]);
-        }
+        let slot_bytes = SlotBytes {
+            locals: local_slots,
+            sizes: slot_sizes,
+            unknown,
+            written: SlotMap::new(),
+        };
         Self {
             environment,
             keys,
@@ -800,9 +846,9 @@ impl<'a> BlockCtx<'a> {
         }
     }
 
-    pub(super) fn save_state(&self) -> SavedBlockCtxState {
+    pub(super) fn save_state(&mut self) -> SavedBlockCtxState {
         SavedBlockCtxState {
-            slot_bytes: self.slot_bytes.clone(),
+            slot_bytes: std::mem::take(&mut self.slot_bytes.written),
             pending_vec_writes: self.pending_vec_writes.clone(),
             ptr_origin: self.ptr_origin.clone(),
             gpr_const: self.gpr_const.clone(),
@@ -838,7 +884,7 @@ impl<'a> BlockCtx<'a> {
     }
 
     pub(super) fn restore_state(&mut self, state: SavedBlockCtxState) {
-        self.slot_bytes = state.slot_bytes;
+        self.slot_bytes.written = state.slot_bytes;
         self.pending_vec_writes = state.pending_vec_writes;
         self.ptr_origin = state.ptr_origin;
         self.gpr_const = state.gpr_const;
@@ -1238,7 +1284,7 @@ impl<'a> BlockCtx<'a> {
     ) -> Result<(), StructuralRewriteError> {
         let slots: Vec<LocalStorageSlotId> = self.pending_vec_writes.keys().collect();
         for slot in slots {
-            let size = self.slot_bytes.get(&slot).map_or(0, Vec::len) as u32;
+            let size = self.slot_bytes.get(&slot).map_or(0, <[SymByte]>::len) as u32;
             self.flush_pending_overlap(out, slot, 0, size, false)?;
         }
         Ok(())
@@ -1264,7 +1310,7 @@ impl<'a> BlockCtx<'a> {
                 .iter()
                 .any(|b| matches!(b, SymByte::VecLaneByte { .. }))
         });
-        for bytes in self.slot_bytes.values_mut() {
+        for bytes in self.slot_bytes.written.values_mut() {
             for b in bytes.iter_mut() {
                 if !matches!(b, SymByte::Const(_)) {
                     *b = SymByte::Unknown;
@@ -2453,5 +2499,36 @@ mod bitset_tests {
         inst_set.extend([SelectedInstructionId(64), SelectedInstructionId(301)]);
         assert!(inst_set.contains(&SelectedInstructionId(301)));
         assert!(!inst_set.contains(&SelectedInstructionId(302)));
+    }
+}
+
+#[cfg(test)]
+mod slot_tests {
+    use super::*;
+
+    #[test]
+    fn unknown_bytes_are_shared_until_written_and_only_local_slots_are_visible() {
+        let slot = |slot_index| LocalStorageSlotId::Inlined {
+            call_site: 0,
+            slot_index,
+        };
+        let mut locals = FlatSet::new();
+        locals.insert(slot(0));
+        locals.insert(slot(1));
+        let sizes = [(slot(0), 8), (slot(1), 16), (slot(2), 32)]
+            .into_iter()
+            .collect();
+        let mut bytes = SlotBytes {
+            locals: &locals,
+            sizes: &sizes,
+            unknown: &[SymByte::Unknown; 16],
+            written: SlotMap::new(),
+        };
+        assert_eq!(bytes[&slot(0)].len(), 8);
+        assert!(bytes.get_mut(&slot(2)).is_none());
+        assert!(bytes.written.is_empty());
+        bytes.get_mut(&slot(0)).unwrap()[3] = SymByte::Const(42);
+        assert!(bytes[&slot(1)] == [SymByte::Unknown; 16]);
+        assert!(bytes[&slot(0)][3] == SymByte::Const(42));
     }
 }

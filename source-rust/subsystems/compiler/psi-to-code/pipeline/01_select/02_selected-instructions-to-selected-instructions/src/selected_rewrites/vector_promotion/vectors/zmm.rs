@@ -202,7 +202,7 @@ pub(super) fn promote(
         if is_checked_assembly_function(Some(contracts), function.machine) {
             continue;
         }
-        let Some(machine) = machines.for_function(function, entry) else {
+        let Some(machine) = machines.for_feature(function, entry, Avx512f) else {
             continue;
         };
         let has_wide_storage = halves::Copies::has_wide_storage(function);
