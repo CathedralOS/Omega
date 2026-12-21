@@ -96,3 +96,29 @@ public machine test_invalid_boolean_widths_fail_during_typing()
         }
     }
 }
+
+public machine test_closed_true_guarantees_leave_no_pending_result_constraint()
+    satisfies ApplicationValueTests::run
+    crashes? Trap {
+    publish("machine main() ensures true {}");
+    publish("machine main() ensures 1u32 == 1u32 {}");
+    publish("machine main() ensures !false {}");
+    publish("machine sample() -> u32 ensures true { 3 } machine main() { _ = sample(); }");
+    publish("machine main() ensures true ensures true {}");
+    refuse("machine main() ensures false {}");
+    refuse("machine main() ensures true ensures false {}");
+    refuse("machine main() ensures true && false {}");
+
+    machine refuse(
+        source: @[u8]
+    )
+        crashes? Trap {
+        mutable work: |frontend|::Stage06Workspace;
+        transition |frontend|::parse_through_check_text(source, @mutable work) {
+            |frontend|::ParseThroughCheckResult::CheckRefused { .. } -> {},
+            _ -> {
+                crash Trap;
+            }
+        }
+    }
+}
