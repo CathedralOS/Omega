@@ -19,15 +19,14 @@
 pub(crate) use super::scalar_graph;
 pub(crate) use crate::input::BoundExecutionPlan;
 pub(crate) use crate::instruction_selection::selection::model::SelectedInstructionError;
-pub(crate) use selected_instructions::{SelectedInstructionPlan, SelectedSelectionConstraints};
+pub(crate) use selected_instructions::SelectedInstructionPlan;
 
 pub(crate) use crate::instruction_selection::selection::constraints::require_key_rows;
 
 mod caller_ranges;
 
-pub(crate) fn build_plan(
+pub(super) fn build_plan(
     legalized: &BoundExecutionPlan<'_>,
-    constraints: &SelectedSelectionConstraints,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
 ) -> Result<SelectedInstructionPlan, SelectedInstructionError> {
     let target = legalized.plan();
@@ -35,7 +34,8 @@ pub(crate) fn build_plan(
         return Err(SelectedInstructionError::custody());
     }
     let catalog = environment.constraints();
-    require_key_rows(&constraints.keys, catalog)?;
+    let constraints = &environment.selected_keys();
+    require_key_rows(constraints, catalog)?;
     let native_geometry = crate::instruction_selection::native_geometry::NativeGeometries::new(
         target
             .scalar_functions

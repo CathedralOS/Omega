@@ -152,7 +152,7 @@ pub(crate) fn shift_into(
     };
     builder.emit(
         kind,
-        builder.constraints.keys.extend_integer_word,
+        builder.constraints.extend_integer_word,
         &[input, output],
         inst_provenance,
     )?;
@@ -213,9 +213,9 @@ pub(crate) fn mask_low_bits_into(
             None => (transport_register(builder, place, 0)?, provenance(row)),
         };
         let key = if matches!(kind, SelectedInstructionKind::BitwiseAndI64Mask { .. }) {
-            builder.constraints.keys.extend_integer_word
+            builder.constraints.extend_integer_word
         } else {
-            builder.constraints.keys.copy_i64
+            builder.constraints.copy_i64
         };
         builder.emit(kind, key, &[input, output], inst_provenance)?;
         return Ok(output);
@@ -351,7 +351,7 @@ pub(crate) fn load_container(
             SelectedInstructionKind::Load8 {
                 byte_offset: displacement,
             },
-            builder.constraints.keys.load8.ok_or_else(invalid)?,
+            builder.constraints.load8.ok_or_else(invalid)?,
             &[address, byte],
             provenance(row),
         )?;
@@ -411,7 +411,7 @@ pub(crate) fn read(
     let (kind, key) =
         crate::instruction_selection::selection::scalar_call_abi::integer_carrier_transfer(
             definition.scalar_type,
-            &builder.constraints.keys,
+            builder.constraints,
         );
     builder.emit(kind, key, &[value, output], provenance(row))?;
     Ok(output)

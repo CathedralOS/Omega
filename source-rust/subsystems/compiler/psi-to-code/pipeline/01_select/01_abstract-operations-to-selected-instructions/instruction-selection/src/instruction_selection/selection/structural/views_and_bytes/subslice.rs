@@ -198,7 +198,7 @@ pub(crate) fn create(
                 obligation: *obligation,
                 accepted_fact: *accepted_fact,
             },
-            builder.constraints.keys.add_i64,
+            builder.constraints.add_i64,
             &[parent_offset, start_offset, byte_offset],
             obligation_provenance(row, &[*start, *end, *length, root_length], &[*obligation]),
         )?;
@@ -212,7 +212,7 @@ pub(crate) fn create(
             obligation: *obligation,
             accepted_fact: *accepted_fact,
         },
-        builder.constraints.keys.subtract_i64,
+        builder.constraints.subtract_i64,
         &[end_register, start_register, view_length],
         SelectedInstructionProvenance::from_data(
             selected_instructions::SelectedInstructionProvenanceData {

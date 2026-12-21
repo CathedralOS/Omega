@@ -56,7 +56,7 @@ pub(crate) fn load_wide_from_memory(
             };
             let loaded = e.reg()?;
             let prov = e.take_provenance();
-            let (kind, key) = load_transfer(&e.builder.constraints.keys, chunk, tail_base + pos)
+            let (kind, key) = load_transfer(e.builder.constraints, chunk, tail_base + pos)
                 .ok_or_else(SelectedInstructionError::custody)?;
             e.builder.emit(
                 kind,

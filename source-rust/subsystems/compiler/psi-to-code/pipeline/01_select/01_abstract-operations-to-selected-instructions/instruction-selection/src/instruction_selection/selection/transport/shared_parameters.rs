@@ -8,12 +8,12 @@ use crate::instruction_selection::selection::edge_transfers::EdgeWork;
 use register_model::{PreparedRegisterConstraintCatalog, RegisterOperandAccess};
 use selected_instructions::{
     FrameStorageSlotId, LocalStorageSlotId, SelectedAddressBase, SelectedBlockOrigin,
-    SelectedCaseDispatchSource, SelectedCasePayloadTransport, SelectedFunction,
-    SelectedInstructionId, SelectedInstructionKind, SelectedInstructionProvenance,
-    SelectedMemoryAccess, SelectedMemoryAccessOrigin, SelectedMemoryAccessRole,
-    SelectedSelectionConstraints, SelectedStructuralTransport, SelectedValueTransport,
-    VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction,
-    terminator_instruction_mut, terminator_successors, terminator_successors_mut,
+    SelectedCaseDispatchSource, SelectedCasePayloadTransport, SelectedConstraintKeys,
+    SelectedFunction, SelectedInstructionId, SelectedInstructionKind,
+    SelectedInstructionProvenance, SelectedMemoryAccess, SelectedMemoryAccessOrigin,
+    SelectedMemoryAccessRole, SelectedStructuralTransport, SelectedValueTransport, VirtualRegister,
+    VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction, terminator_instruction_mut,
+    terminator_successors, terminator_successors_mut,
 };
 use semantic_vocabulary::{
     BlockId, IntegerType, IntegerValue, OperationId, PlaceId, ScalarType, StructuralTypeId,
@@ -53,7 +53,7 @@ pub(crate) fn share(
     function: &mut SelectedFunction,
     edge_work: &[EdgeWork],
     owned_copies: &[OwnedCopy],
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
 ) -> Result<Dissolved, SelectedInstructionError> {
     let mut has_structural_block_param_slot = false;
@@ -1321,7 +1321,7 @@ fn apply_address_promotions(
     function: &mut SelectedFunction,
     analysis: &SlotAnalysis,
     sorted_pairs: &[(InvariantSource, u32)],
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
     promoted_instructions: &mut Vec<SelectedInstructionId>,
 ) -> Result<(), SelectedInstructionError> {
@@ -1408,7 +1408,7 @@ fn apply_address_promotions(
                         crate::instruction_selection::selection::constraints::instruction(
                             copy_id,
                             SelectedInstructionKind::CopyI64,
-                            constraints.keys.copy_i64,
+                            constraints.copy_i64,
                             &[r_inv, r_live],
                             SelectedInstructionProvenance::default(),
                             catalog,
@@ -1427,7 +1427,7 @@ fn apply_address_promotions(
                 if let Some(existing_register) = entry_local_addr_reg.get(local_slot) {
                     existing_register
                 } else {
-                    let Some(frame_addr_key) = constraints.keys.frame_address else {
+                    let Some(frame_addr_key) = constraints.frame_address else {
                         continue;
                     };
                     let addr_id = SelectedInstructionId(next_inst_id);
@@ -2928,20 +2928,17 @@ mod tests {
 
     fn test_env() -> (
         register_environment::ValidatedTargetRegisterEnvironment,
-        SelectedSelectionConstraints,
+        SelectedConstraintKeys,
         register_model::RegisterClassId,
         register_model::RegisterViewId,
     ) {
         let env =
             register_environment::baseline_target_register_environment(NativeTarget::windows_x64())
                 .expect("windows_x64 register environment");
-        let constraints = SelectedSelectionConstraints {
-            keys: env.selected_keys(),
-            fixed_inputs: Vec::new(),
-        };
+        let constraints = env.selected_keys();
         let gp_class = crate::instruction_selection::selection::constraints::row(
             env.constraints(),
-            constraints.keys.copy_i64,
+            constraints.copy_i64,
         )
         .expect("copy_i64 row")
         .operands[0]
@@ -2977,14 +2974,14 @@ mod tests {
         source_target: BlockId,
         edge: EdgeId,
         structural_bindings: Vec<SelectedStructuralBinding>,
-        constraints: &SelectedSelectionConstraints,
+        constraints: &SelectedConstraintKeys,
         catalog: &PreparedRegisterConstraintCatalog,
     ) -> SelectedTerminator {
         SelectedTerminator::Jump {
             instruction: crate::instruction_selection::selection::constraints::instruction(
                 SelectedInstructionId(id),
                 SelectedInstructionKind::Jump,
-                constraints.keys.jump,
+                constraints.jump,
                 &[],
                 SelectedInstructionProvenance::default(),
                 catalog,
@@ -3007,14 +3004,14 @@ mod tests {
         id: u32,
         when_nonzero: SelectedSuccessor,
         when_zero: SelectedSuccessor,
-        constraints: &SelectedSelectionConstraints,
+        constraints: &SelectedConstraintKeys,
         catalog: &PreparedRegisterConstraintCatalog,
     ) -> SelectedTerminator {
         SelectedTerminator::ConditionalBranch {
             instruction: crate::instruction_selection::selection::constraints::instruction(
                 SelectedInstructionId(id),
                 SelectedInstructionKind::ConditionalBranchNonZero,
-                constraints.keys.conditional_branch,
+                constraints.conditional_branch,
                 &[],
                 SelectedInstructionProvenance::default(),
                 catalog,
@@ -3028,14 +3025,14 @@ mod tests {
     fn ret_void_term(
         id: u32,
         psi_return_edge: EdgeId,
-        constraints: &SelectedSelectionConstraints,
+        constraints: &SelectedConstraintKeys,
         catalog: &PreparedRegisterConstraintCatalog,
     ) -> SelectedTerminator {
         SelectedTerminator::Return {
             instruction: crate::instruction_selection::selection::constraints::instruction(
                 SelectedInstructionId(id),
                 SelectedInstructionKind::ReturnUnit,
-                constraints.keys.return_unit,
+                constraints.return_unit,
                 &[],
                 SelectedInstructionProvenance::default(),
                 catalog,
@@ -3097,15 +3094,15 @@ mod tests {
         conflicting_external: bool,
     ) -> (
         SelectedFunction,
-        SelectedSelectionConstraints,
+        SelectedConstraintKeys,
         register_environment::ValidatedTargetRegisterEnvironment,
         LocalStorageSlotId,
         LocalStorageSlotId,
     ) {
         let (env, constraints, gp_class, entry_view) = test_env();
         let catalog = env.constraints();
-        let frame_key = constraints.keys.frame_address.expect("frame_address");
-        let load_key = constraints.keys.load64.expect("load64");
+        let frame_key = constraints.frame_address.expect("frame_address");
+        let load_key = constraints.load64.expect("load64");
 
         let b0 = BlockId::new(1).unwrap();
         let b1 = BlockId::new(2).unwrap();
@@ -3551,8 +3548,8 @@ mod tests {
     fn check_whole_value_cycle(access: StructuralAccess, byte_size: u32) {
         let (env, constraints, gp_class, _entry_view) = test_env();
         let catalog = env.constraints();
-        let frame_key = constraints.keys.frame_address.expect("frame_address");
-        let load_key = constraints.keys.load64.expect("load64");
+        let frame_key = constraints.frame_address.expect("frame_address");
+        let load_key = constraints.load64.expect("load64");
 
         let b0 = BlockId::new(1).unwrap();
         let b1 = BlockId::new(2).unwrap();
@@ -3833,7 +3830,7 @@ mod tests {
                     entry_fixed_view: None,
                 });
             }
-            let copy_key = constraints.keys.copy_bytes.expect("bulk copy");
+            let copy_key = constraints.copy_bytes.expect("bulk copy");
             let operands = crate::instruction_selection::selection::extent_copy::bulk_operands(
                 SelectedInstructionId(9),
                 [source, destination, length],
@@ -3858,7 +3855,7 @@ mod tests {
                     SelectedInstructionKind::MaterializeI64 {
                         value: IntegerValue::Unsigned(byte_size.into()),
                     },
-                    constraints.keys.materialize_i64,
+                    constraints.materialize_i64,
                     &[length],
                 ),
                 make_inst(9, SelectedInstructionKind::CopyBytes, copy_key, &operands),
@@ -3911,7 +3908,7 @@ mod tests {
             live.blocks[2].instructions.push(make_inst(
                 10,
                 SelectedInstructionKind::CopyI64,
-                constraints.keys.copy_i64,
+                constraints.copy_i64,
                 &[length, VirtualRegisterId(3)],
             ));
             rejects(live, &[]);
@@ -3919,7 +3916,7 @@ mod tests {
             escaped.blocks[2].instructions.push(make_inst(
                 10,
                 SelectedInstructionKind::CopyI64,
-                constraints.keys.copy_i64,
+                constraints.copy_i64,
                 &[destination, VirtualRegisterId(3)],
             ));
             let mut work = EdgeWork {

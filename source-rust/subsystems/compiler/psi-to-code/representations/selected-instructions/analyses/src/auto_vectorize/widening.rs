@@ -42,7 +42,7 @@ impl Operation {
 
     pub(super) fn half_instruction(
         self,
-        constraints: &SelectedSelectionConstraints,
+        constraints: &SelectedConstraintKeys,
         high: bool,
     ) -> Option<(Kind, RegisterConstraintKey)> {
         let (low, key) = self.instruction(constraints)?;
@@ -53,22 +53,20 @@ impl Operation {
         Some(match self {
             Self::Extend(UnsignedByte, _) => (
                 Kind::PackedWidenHighU8x16ToI16x8Reg,
-                constraints.keys.packed_widen_high_u8x16_to_i16x8_reg?,
+                constraints.packed_widen_high_u8x16_to_i16x8_reg?,
             ),
             Self::Extend(SignedHalfword, _) => (
                 Kind::PackedWidenHighI16x8ToI32x4Reg,
-                constraints.keys.packed_widen_high_i16x8_to_i32x4_reg?,
+                constraints.packed_widen_high_i16x8_to_i32x4_reg?,
             ),
             Self::Product(UnsignedByte, _) => (
                 Kind::PackedWidenMulHighU8x16ToU16x8Reg,
-                constraints.keys.packed_widen_mul_high_u8x16_to_u16x8_reg?,
+                constraints.packed_widen_mul_high_u8x16_to_u16x8_reg?,
             ),
             Self::Product(SignedHalfword, _) => (Kind::PackedWidenMulHighI16x8ToI32x4Reg, key),
             Self::Accumulate(UnsignedByte, _) => (
                 Kind::PackedWidenMulAddHighU8x16ToU16x8Reg,
-                constraints
-                    .keys
-                    .packed_widen_mul_add_high_u8x16_to_u16x8_reg?,
+                constraints.packed_widen_mul_add_high_u8x16_to_u16x8_reg?,
             ),
             Self::Accumulate(SignedHalfword, _) => {
                 (Kind::PackedWidenMulAddHighI16x8ToI32x4Reg, key)
@@ -81,10 +79,10 @@ impl Operation {
 
     pub(super) fn instruction(
         self,
-        constraints: &SelectedSelectionConstraints,
+        constraints: &SelectedConstraintKeys,
     ) -> Option<(Kind, RegisterConstraintKey)> {
         use Extension::*;
-        let keys = &constraints.keys;
+        let keys = constraints;
         Some(match self {
             Self::Extend(UnsignedByte, _) => (
                 Kind::PackedWidenU8x8ToI16x8Reg,
@@ -270,7 +268,7 @@ pub(super) fn select(
     dag: &mut Vec<VecDagNode>,
     root: usize,
     width: u8,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     allow_fused: bool,
 ) -> Option<usize> {
     let raw = |node: &VecDagNode| matches!(node, VecDagNode::Load { lane_bytes, .. } if *lane_bytes < width);

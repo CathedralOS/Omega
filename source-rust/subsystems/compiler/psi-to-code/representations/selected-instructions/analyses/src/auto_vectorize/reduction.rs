@@ -219,11 +219,11 @@ impl Recurrence {
         self,
         dag: &mut Vec<VecDagNode>,
         root: usize,
-        constraints: &SelectedSelectionConstraints,
+        constraints: &SelectedConstraintKeys,
         header: &SelectedBlock,
         reloads: usize,
     ) -> Option<(usize, Reduction)> {
-        let keys = &constraints.keys;
+        let keys = constraints;
         keys.packed_materialize_zero?;
         keys.packed_add_u32x4_reg?;
         keys.packed_reduce_int_reg?;
@@ -335,7 +335,7 @@ mod finish_tests {
         };
 
         // 1. Missing `packed_fma_f32x4_reg` leaves the DAG unmutated.
-        let saved_fma = constraints.keys.packed_fma_f32x4_reg.take();
+        let saved_fma = constraints.packed_fma_f32x4_reg.take();
         let mut dag = vec![load_a.clone(), load_b.clone(), mul.clone()];
         assert!(
             recurrence
@@ -345,7 +345,7 @@ mod finish_tests {
         assert_eq!(dag.len(), 3);
 
         // 2. With all keys present, `finish` succeeds and pops the terminal multiply.
-        constraints.keys.packed_fma_f32x4_reg = saved_fma;
+        constraints.packed_fma_f32x4_reg = saved_fma;
         let (input, reduction) = recurrence
             .finish(&mut dag, 2, &constraints, header, 0)
             .unwrap();

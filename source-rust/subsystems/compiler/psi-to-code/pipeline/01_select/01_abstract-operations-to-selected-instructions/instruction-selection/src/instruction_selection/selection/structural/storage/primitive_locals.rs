@@ -177,7 +177,7 @@ pub(crate) fn read(
             definition.scalar_type,
         )?;
         let (kind, key) = crate::instruction_selection::selection::scalar_call_abi::load_transfer(
-            &builder.constraints.keys,
+            builder.constraints,
             u32::from(codec.byte_size()),
             0,
         )
@@ -275,9 +275,9 @@ pub(crate) fn read(
             super::super::runtime_address::Written::None,
         )?;
         let key = if shape.byte_size == 1 {
-            builder.constraints.keys.load8_indexed
+            builder.constraints.load8_indexed
         } else {
-            builder.constraints.keys.scaled_indexed_load
+            builder.constraints.scaled_indexed_load
         };
         builder.emit(
             kind,
@@ -296,8 +296,7 @@ pub(crate) fn read(
         definition.scalar_type,
     )?;
     let (instruction, constraint) =
-        load_transfer(&builder.constraints.keys, shape.byte_size, displacement)
-            .ok_or_else(invalid)?;
+        load_transfer(builder.constraints, shape.byte_size, displacement).ok_or_else(invalid)?;
     footprint(
         builder,
         row,
@@ -397,18 +396,13 @@ fn read_from_fragments(
         let (extract_kind, extract_key) = if rel_bytes < 8 {
             (
                 selected_instructions::SelectedInstructionKind::PackedToGpr64,
-                builder
-                    .constraints
-                    .keys
-                    .packed_to_gpr64
-                    .ok_or_else(invalid)?,
+                builder.constraints.packed_to_gpr64.ok_or_else(invalid)?,
             )
         } else {
             (
                 selected_instructions::SelectedInstructionKind::PackedHighToGpr64,
                 builder
                     .constraints
-                    .keys
                     .packed_high_to_gpr64
                     .ok_or_else(invalid)?,
             )
@@ -561,7 +555,7 @@ pub(crate) fn normalize_storage_load(
             let shifted = builder.register(definition.value, definition.definition_site, scalar)?;
             builder.emit(
                 super::super::SelectedInstructionKind::ShiftLeftI64Immediate { shift: shift as u8 },
-                builder.constraints.keys.extend_integer_word,
+                builder.constraints.extend_integer_word,
                 &[output, shifted],
                 provenance.clone(),
             )?;
@@ -579,7 +573,7 @@ pub(crate) fn normalize_storage_load(
     let (kind, key) =
         crate::instruction_selection::selection::scalar_call_abi::integer_carrier_transfer(
             scalar,
-            &builder.constraints.keys,
+            builder.constraints,
         );
     builder.emit(
         kind,
@@ -759,7 +753,6 @@ pub(crate) fn global_descriptor_table(
         } => {
             let key = builder
                 .constraints
-                .keys
                 .global_descriptor_table
                 .ok_or_else(invalid)?;
             let role = match operation {
@@ -784,10 +777,8 @@ pub(crate) fn global_descriptor_table(
             ..
         } => {
             let key = match operation {
-                terminal_psi::FxStateOperation::Save => builder.constraints.keys.fx_state_save,
-                terminal_psi::FxStateOperation::Restore => {
-                    builder.constraints.keys.fx_state_restore
-                }
+                terminal_psi::FxStateOperation::Save => builder.constraints.fx_state_save,
+                terminal_psi::FxStateOperation::Restore => builder.constraints.fx_state_restore,
             }
             .ok_or_else(invalid)?;
             let role = match operation {

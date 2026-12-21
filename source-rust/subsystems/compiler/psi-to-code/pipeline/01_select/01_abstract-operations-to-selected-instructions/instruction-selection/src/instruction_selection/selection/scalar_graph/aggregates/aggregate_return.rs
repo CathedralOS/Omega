@@ -130,7 +130,7 @@ pub(crate) fn build(
         });
     }
     let scalar_return = !empty_return
-        && builder.constraints.keys.return_aggregate.is_empty()
+        && builder.constraints.return_aggregate.is_empty()
         && matches!(
             placement.locations.as_slice(),
             [ValueLocation::Register {
@@ -141,11 +141,11 @@ pub(crate) fn build(
         )
         && placement.shape == calling_conventions::ValueShape::integer(8, 8);
     let keys = if empty_return {
-        std::slice::from_ref(&builder.constraints.keys.return_unit)
+        std::slice::from_ref(&builder.constraints.return_unit)
     } else if scalar_return {
-        std::slice::from_ref(&builder.constraints.keys.return_i64)
+        std::slice::from_ref(&builder.constraints.return_i64)
     } else {
-        &builder.constraints.keys.return_aggregate
+        &builder.constraints.return_aggregate
     };
     let is_vector128 = placement.shape.class == calling_conventions::ValueClass::Vector128;
     let key =
@@ -207,7 +207,6 @@ pub(crate) fn build(
             if is_vector128 && *byte_size == 16 {
                 let load128_key = builder
                     .constraints
-                    .keys
                     .packed_load_128
                     .ok_or_else(|| SelectedInstructionError::custody())?;
                 let register =
@@ -285,7 +284,6 @@ pub(crate) fn build(
             if expect_vector128 {
                 let copy_key = builder
                     .constraints
-                    .keys
                     .packed_copy_128_reg
                     .ok_or_else(|| SelectedInstructionError::custody())?;
                 let output =
@@ -339,7 +337,6 @@ pub(crate) fn build(
             if is_vector128 && byte_size == 16 {
                 let copy_key = builder
                     .constraints
-                    .keys
                     .packed_copy_128_reg
                     .ok_or_else(|| SelectedInstructionError::custody())?;
                 let output =

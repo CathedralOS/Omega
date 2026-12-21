@@ -415,8 +415,8 @@ pub(super) fn emit_f32x8(
 
     // x86-64 path: lower directly to 256-bit VECTOR256 AVX2/FMA register instructions.
     let (Some(load256), Some(store256)) = (
-        builder.constraints.keys.packed_load_256,
-        builder.constraints.keys.packed_store_256,
+        builder.constraints.packed_load_256,
+        builder.constraints.packed_store_256,
     ) else {
         return emit_f32_chunks_128(builder, row, result, &input_ptrs, destination, vector_bytes);
     };
@@ -453,12 +453,10 @@ pub(super) fn emit_f32x8(
             } => {
                 let load32 = builder
                     .constraints
-                    .keys
                     .packed_load_32_zero_extend
                     .ok_or_else(invalid)?;
                 let splat_key = builder
                     .constraints
-                    .keys
                     .packed_splat_f32x8_reg
                     .ok_or_else(invalid)?;
                 let (ptr, place, base_off, bytes) = input_ptrs[0];
@@ -505,14 +503,9 @@ pub(super) fn emit_f32x8(
             } => {
                 let hsum_key = builder
                     .constraints
-                    .keys
                     .packed_hsum_f32x8_to_f32_reg
                     .ok_or_else(invalid)?;
-                let store32 = builder
-                    .constraints
-                    .keys
-                    .packed_store_32
-                    .ok_or_else(invalid)?;
+                let store32 = builder.constraints.packed_store_32.ok_or_else(invalid)?;
                 let v_ymm = emit_load256(builder, 0)?;
                 let v_dst = push_typed_scratch(builder, hsum_key, 1, vec_ty)?;
                 builder.emit(
@@ -540,11 +533,7 @@ pub(super) fn emit_f32x8(
                 operation: op @ (Un::LowHalfF32x8 | Un::HighHalfF32x8),
                 ..
             } => {
-                let store128 = builder
-                    .constraints
-                    .keys
-                    .packed_store_128
-                    .ok_or_else(invalid)?;
+                let store128 = builder.constraints.packed_store_128.ok_or_else(invalid)?;
                 let (reg_kind, sem) = if matches!(op, Un::LowHalfF32x8) {
                     (
                         SelectedInstructionKind::PackedExtractLow128Of256Reg,
@@ -556,11 +545,7 @@ pub(super) fn emit_f32x8(
                         selected_instructions::MachineSemanticKind::PackedExtractHigh128Of256Reg,
                     )
                 };
-                let reg_key = builder
-                    .constraints
-                    .keys
-                    .for_semantic(sem)
-                    .ok_or_else(invalid)?;
+                let reg_key = builder.constraints.for_semantic(sem).ok_or_else(invalid)?;
                 let vsrc = emit_load256(builder, 0)?;
                 let half = push_typed_scratch(builder, reg_key, 1, vec_ty)?;
                 builder.emit(reg_kind, reg_key, &[vsrc, half], provenance(row))?;
@@ -583,15 +568,13 @@ pub(super) fn emit_f32x8(
                 operation: Un::NegF32x8,
                 ..
             } => {
-                let mat_key = builder.constraints.keys.materialize_i64;
+                let mat_key = builder.constraints.materialize_i64;
                 let bcast_key = builder
                     .constraints
-                    .keys
                     .for_semantic(selected_instructions::MachineSemanticKind::PackedBroadcastGpr256)
                     .ok_or_else(invalid)?;
                 let xor_key = builder
                     .constraints
-                    .keys
                     .for_semantic(selected_instructions::MachineSemanticKind::PackedXorU8x32Reg)
                     .ok_or_else(invalid)?;
                 let vsrc = emit_load256(builder, 0)?;
@@ -648,11 +631,7 @@ pub(super) fn emit_f32x8(
                 ),
                 Un::SplatF32x8 | Un::HsumF32x8 | Un::SqrtF32x4 | Un::SqrtF64x2 | Un::ConvertI32x4ToF32x4 | Un::ConvertF16x4ToF32x4 | Un::ConvertF16x8ToF32x8 | Un::ConvertF32x4ToF16x4 | Un::ConvertF32x8ToF16x8 | Un::ConvertF32x4ToI32x4Saturating | Un::NegF32x4 | Un::ShuffleF32x4 { .. } | Un::AbsF32x4 | Un::AbsF64x2 | Un::NegF64x2 | Un::HsumF32x4 | Un::HminF32x4 | Un::HmaxF32x4 | Un::HsumF64x2 | Un::HminF64x2 | Un::HmaxF64x2 | Un::LoadLeF32x4 | Un::StoreLeF32x4 | Un::LoadLeF64x2 | Un::StoreLeF64x2 | Un::LowHalfF32x8 | Un::HighHalfF32x8 | Un::NegF32x8 => unreachable!(),
             };
-                let reg_key = builder
-                    .constraints
-                    .keys
-                    .for_semantic(sem)
-                    .ok_or_else(invalid)?;
+                let reg_key = builder.constraints.for_semantic(sem).ok_or_else(invalid)?;
                 let vsrc = emit_load256(builder, 0)?;
                 let vout = push_typed_scratch(builder, reg_key, 1, vec256_ty)?;
                 builder.emit(reg_kind, reg_key, &[vsrc, vout], provenance(row))?;
@@ -675,14 +654,9 @@ pub(super) fn emit_f32x8(
                 operation: Bin::ConcatPairF32x4ToF32x8,
                 ..
             } => {
-                let load128 = builder
-                    .constraints
-                    .keys
-                    .packed_load_128
-                    .ok_or_else(invalid)?;
+                let load128 = builder.constraints.packed_load_128.ok_or_else(invalid)?;
                 let insert_key = builder
                     .constraints
-                    .keys
                     .for_semantic(
                         selected_instructions::MachineSemanticKind::PackedInsertHigh128Of256Reg,
                     )
@@ -733,7 +707,6 @@ pub(super) fn emit_f32x8(
                 let (kind, semantic) = binary_register_256(*operation).ok_or_else(invalid)?;
                 let key = builder
                     .constraints
-                    .keys
                     .for_semantic(semantic)
                     .ok_or_else(invalid)?;
                 let left = emit_load256(builder, 0)?;
@@ -761,17 +734,14 @@ pub(super) fn emit_f32x8(
             } => {
                 let and_key = builder
                     .constraints
-                    .keys
                     .for_semantic(selected_instructions::MachineSemanticKind::PackedAndU8x32Reg)
                     .ok_or_else(invalid)?;
                 let and_not_key = builder
                     .constraints
-                    .keys
                     .for_semantic(selected_instructions::MachineSemanticKind::PackedAndNotU8x32Reg)
                     .ok_or_else(invalid)?;
                 let or_key = builder
                     .constraints
-                    .keys
                     .for_semantic(selected_instructions::MachineSemanticKind::PackedOrU8x32Reg)
                     .ok_or_else(invalid)?;
                 let mask = emit_load256(builder, 0)?;
@@ -819,7 +789,6 @@ pub(super) fn emit_f32x8(
             } => {
                 let fma_key = builder
                     .constraints
-                    .keys
                     .packed_fma_f32x8_reg
                     .ok_or_else(invalid)?;
                 let vacc = emit_load256(builder, 0)?;
@@ -880,17 +849,9 @@ fn emit_f32_chunks_128(
         PackedFloatUnaryOperation as Un,
     };
     let vec_ty = vec_u128_scalar_type();
-    let load128 = builder
-        .constraints
-        .keys
-        .packed_load_128
-        .ok_or_else(invalid)?;
-    let store128 = builder
-        .constraints
-        .keys
-        .packed_store_128
-        .ok_or_else(invalid)?;
-    let load32_gpr = builder.constraints.keys.load32.ok_or_else(invalid)?;
+    let load128 = builder.constraints.packed_load_128.ok_or_else(invalid)?;
+    let store128 = builder.constraints.packed_store_128.ok_or_else(invalid)?;
+    let load32_gpr = builder.constraints.load32.ok_or_else(invalid)?;
     let gpr_ty = gpr_u64_scalar_type();
     // Loads address the projected pointer. Footprints address the original place.
     let load_half = |builder: &mut Builder<'_>,
@@ -1009,7 +970,6 @@ fn emit_f32_chunks_128(
             };
             let add_key = builder
                 .constraints
-                .keys
                 .for_semantic(
                     selected_instructions::MachineSemanticKind::NearestIeeeFloatArithmetic(form),
                 )
@@ -1069,7 +1029,6 @@ fn emit_f32_chunks_128(
                     SelectedInstructionKind::PackedConvertF32x4ToI32x4SaturatingReg,
                     builder
                         .constraints
-                        .keys
                         .packed_convert_f32x4_to_i32x4_saturating_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -1077,7 +1036,6 @@ fn emit_f32_chunks_128(
                     SelectedInstructionKind::PackedConvertI32x4ToF32x4Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_convert_i32x4_to_f32x4_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -1085,7 +1043,6 @@ fn emit_f32_chunks_128(
                     SelectedInstructionKind::PackedNegF32x4Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_neg_f32x4_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -1139,7 +1096,6 @@ fn emit_f32_chunks_128(
                     SelectedInstructionKind::PackedAddF32x4Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_add_f32x4_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -1147,7 +1103,6 @@ fn emit_f32_chunks_128(
                     SelectedInstructionKind::PackedSubF32x4Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_sub_f32x4_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -1155,7 +1110,6 @@ fn emit_f32_chunks_128(
                     SelectedInstructionKind::PackedMulF32x4Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_mul_f32x4_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -1163,7 +1117,6 @@ fn emit_f32_chunks_128(
                     SelectedInstructionKind::PackedMinF32x4Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_min_f32x4_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -1171,7 +1124,6 @@ fn emit_f32_chunks_128(
                     SelectedInstructionKind::PackedMaxF32x4Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_max_f32x4_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -1179,7 +1131,6 @@ fn emit_f32_chunks_128(
                     SelectedInstructionKind::PackedCmpEqF32x4Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_cmpeq_f32x4_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -1187,7 +1138,6 @@ fn emit_f32_chunks_128(
                     SelectedInstructionKind::PackedCmpLtF32x4Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_cmplt_f32x4_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -1195,7 +1145,6 @@ fn emit_f32_chunks_128(
                     SelectedInstructionKind::PackedCmpLeF32x4Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_cmple_f32x4_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -1237,7 +1186,6 @@ fn emit_f32_chunks_128(
                     SelectedInstructionKind::PackedBitSelectF32x4Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_bit_select_f32x4_reg
                         .ok_or_else(invalid)?,
                 )
@@ -1246,7 +1194,6 @@ fn emit_f32_chunks_128(
                     SelectedInstructionKind::PackedFmaF32x4Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_fma_f32x4_reg
                         .ok_or_else(invalid)?,
                 )
@@ -1278,19 +1225,10 @@ pub(super) fn emit_zmm_operation(
 ) -> Result<(), SelectedInstructionError> {
     let key = builder
         .constraints
-        .keys
         .for_semantic(semantic)
         .ok_or_else(invalid)?;
-    let load_key = builder
-        .constraints
-        .keys
-        .packed_load_512
-        .ok_or_else(invalid)?;
-    let store_key = builder
-        .constraints
-        .keys
-        .packed_store_512
-        .ok_or_else(invalid)?;
+    let load_key = builder.constraints.packed_load_512.ok_or_else(invalid)?;
+    let store_key = builder.constraints.packed_store_512.ok_or_else(invalid)?;
     let vector_type = semantic_vocabulary::ScalarType::Integer(
         semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 512)
             .expect("u512 integer type"),
@@ -1325,7 +1263,6 @@ pub(super) fn emit_zmm_operation(
     if operand_count == 3 {
         let copy_key = builder
             .constraints
-            .keys
             .packed_copy_512_reg
             .ok_or_else(invalid)?;
         let accumulator = push_typed_scratch(builder, copy_key, 1, vector_type)?;

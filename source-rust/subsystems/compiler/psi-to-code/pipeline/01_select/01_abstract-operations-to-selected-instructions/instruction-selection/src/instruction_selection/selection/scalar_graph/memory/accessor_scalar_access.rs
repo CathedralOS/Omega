@@ -193,7 +193,6 @@ pub(crate) fn emit(
         let form = AccessorScalarForm { write, bytes };
         let constraint = builder
             .constraints
-            .keys
             .for_semantic(MachineSemanticKind::AccessorScalarAccess(form))
             .ok_or_else(invalid)?;
         super::super::structural::memory_at_origin(
@@ -238,7 +237,7 @@ pub(crate) fn emit(
                 normalization,
                 crate::instruction_selection::selection::scalar_call_abi::normalization_constraint(
                     normalization,
-                    &builder.constraints.keys,
+                    builder.constraints,
                 ),
                 &[raw, output],
                 super::super::value_provenance(result.value),

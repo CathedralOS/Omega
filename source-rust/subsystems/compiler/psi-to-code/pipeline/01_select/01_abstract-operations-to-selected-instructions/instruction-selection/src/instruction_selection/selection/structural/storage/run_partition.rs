@@ -15,14 +15,14 @@ fn is_zero_flag(
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     builder.emit(
         SelectedInstructionKind::CompareI64Zero,
-        builder.constraints.keys.compare_i64_zero,
+        builder.constraints.compare_i64_zero,
         &[value],
         provenance(row),
     )?;
     let flag = transport_register(builder, place, 0)?;
     builder.emit(
         SelectedInstructionKind::MaterializeBooleanEqual,
-        builder.constraints.keys.materialize_boolean,
+        builder.constraints.materialize_boolean,
         &[flag],
         provenance(row),
     )?;
@@ -103,7 +103,6 @@ pub(crate) fn emit(
             };
             let div_key = builder
                 .constraints
-                .keys
                 .for_semantic(selected_instructions::MachineSemanticKind::TrappingInteger(
                     div_form,
                 ))
@@ -345,14 +344,14 @@ pub(crate) fn emit(
                 )?;
                 builder.emit(
                     SelectedInstructionKind::CompareI64,
-                    builder.constraints.keys.compare_i64,
+                    builder.constraints.compare_i64,
                     &[size_reg, length],
                     provenance(row),
                 )?;
                 let size_ok = transport_register(builder, result.place, 0)?;
                 builder.emit(
                     SelectedInstructionKind::MaterializeBooleanU64LessOrEqual,
-                    builder.constraints.keys.materialize_boolean,
+                    builder.constraints.materialize_boolean,
                     &[size_ok],
                     provenance(row),
                 )?;
@@ -397,7 +396,7 @@ pub(crate) fn emit(
                     let cursor = transport_register(builder, result.place, 0)?;
                     builder.emit(
                         SelectedInstructionKind::ZeroBytes,
-                        builder.constraints.keys.zero_bytes.ok_or_else(invalid)?,
+                        builder.constraints.zero_bytes.ok_or_else(invalid)?,
                         &[base, zero_count, cursor],
                         provenance(row),
                     )?;

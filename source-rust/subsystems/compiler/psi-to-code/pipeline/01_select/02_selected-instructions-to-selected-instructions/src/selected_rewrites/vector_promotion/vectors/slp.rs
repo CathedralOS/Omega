@@ -7,8 +7,8 @@ use selected_instruction_analyses::{
     simd_cost::SimdProfile,
 };
 use selected_instructions::{
-    SelectedInstructionKind as Kind, SelectedSelectionConstraints,
-    compaction::OriginInstructionIndex, scratch::StampMap,
+    SelectedConstraintKeys, SelectedInstructionKind as Kind, compaction::OriginInstructionIndex,
+    scratch::StampMap,
 };
 
 struct Facts<'input> {
@@ -347,7 +347,7 @@ pub(super) fn has_candidates(function: &SelectedFunction) -> bool {
 pub(super) fn pack(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     machine: &FunctionMachineContext,
     profile: Option<target::TargetProfile>,
 ) {

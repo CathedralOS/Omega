@@ -54,7 +54,7 @@ pub(crate) fn store(
                         slot: selected_instructions::FrameStorageSlotId::Local(slot),
                         byte_offset,
                     },
-                    emission.constraints.keys.frame_address.ok_or_else(error)?,
+                    emission.constraints.frame_address.ok_or_else(error)?,
                     &[],
                     place,
                     byte_offset,
@@ -62,7 +62,7 @@ pub(crate) fn store(
                 )?,
                 SelectedAddressBase::Register(register) => emission.emit(
                     SelectedInstructionKind::AddressOffset { byte_offset },
-                    emission.constraints.keys.address_offset.ok_or_else(error)?,
+                    emission.constraints.address_offset.ok_or_else(error)?,
                     &[register],
                     place,
                     byte_offset,

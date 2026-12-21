@@ -259,7 +259,7 @@ pub(crate) fn scale_by_stride_lazy(
         let scaled = transport_register(builder, place, byte_offset)?;
         builder.emit(
             SelectedInstructionKind::ShiftLeftI64Immediate { shift: shift_b },
-            builder.constraints.keys.extend_integer_word,
+            builder.constraints.extend_integer_word,
             &[index_register, scaled],
             make_scale_provenance(),
         )?;
@@ -275,7 +275,7 @@ pub(crate) fn scale_by_stride_lazy(
     )?;
     builder.emit(
         SelectedInstructionKind::WrappingMultiplyI64,
-        builder.constraints.keys.multiply_i64,
+        builder.constraints.multiply_i64,
         &[index_register, stride_register, scaled],
         make_scale_provenance(),
     )?;
@@ -371,7 +371,7 @@ pub(crate) fn scaled_element_index(
                 obligation,
                 accepted_fact,
             },
-            builder.constraints.keys.add_i64,
+            builder.constraints.add_i64,
             &[view.byte_offset, scaled_index, offset],
             obligation_provenance(row, &[index, length, view.root_length], &[obligation]),
         )?;
@@ -829,11 +829,10 @@ pub(crate) fn transport_at_byte_offset(
             SelectedInstructionKind::AddressOffset { byte_offset }
         },
         if byte_offset == 0 {
-            builder.constraints.keys.copy_i64
+            builder.constraints.copy_i64
         } else {
             builder
                 .constraints
-                .keys
                 .address_offset
                 .ok_or_else(|| invalid())?
         },

@@ -2,7 +2,7 @@
 // prepared execution plan.
 //
 // Given a `BoundExecutionPlan` and a `ValidatedTargetRegisterEnvironment`, we
-// build the target's `SelectedSelectionConstraints`, delegate per-function
+// read the target constraint keys, delegate per-function
 // lowering (scalar graph, structural places, call ABI, edge transfers, and
 // post-selection cleanup/fusion) to `construction::build_plan`, and seal the
 // resulting `SelectedInstructionPlan` with a `SelectedInstructionValidationReceipt`
@@ -84,7 +84,6 @@ pub(crate) use model::SelectedInstructionError;
 pub use model::ValidatedSelectedInstructions;
 
 pub(crate) use crate::input::BoundExecutionPlan;
-pub(crate) use construction::build_plan;
 
 /// Selection reads the prepared plan and the target's register environment.
 /// Nothing from the source module, the abstract program or the optimization
@@ -93,8 +92,7 @@ pub(crate) fn select_bound_instructions(
     legalized: &BoundExecutionPlan<'_>,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
 ) -> Result<ValidatedSelectedInstructions, SelectedInstructionError> {
-    let constraints = super::register_constraints::selection_constraints(legalized, environment);
-    let plan = build_plan(legalized, &constraints, environment)?;
+    let plan = construction::build_plan(legalized, environment)?;
     let receipt = identity::receipt(legalized);
     Ok(ValidatedSelectedInstructions {
         plan: plan.into(),

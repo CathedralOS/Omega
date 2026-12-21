@@ -3,9 +3,7 @@
 use super::*;
 use legalized_operations::LegalizedOperationPlan;
 use optimization_core::OptimizationUnitIdentity;
-use selected_instructions::{
-    SelectedInstruction, SelectedInstructionProvenance, SelectedSelectionConstraints,
-};
+use selected_instructions::{SelectedInstruction, SelectedInstructionProvenance};
 use semantic_vocabulary::{IntegerValue, MachineId, OperationId, WorkScheduleIdentity};
 use target::NativeTarget;
 use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker};
@@ -15,14 +13,11 @@ pub(crate) fn with_builder(
     test: impl FnOnce(&mut Builder<'_>, &LegalizedScalarInstruction),
 ) {
     let environment = register_environment::baseline_target_register_environment(target).unwrap();
-    let constraints = SelectedSelectionConstraints {
-        keys: environment.selected_keys(),
-        fixed_inputs: vec![],
-    };
+    let constraints = environment.selected_keys();
     let catalog = environment.constraints();
     let materialize = crate::instruction_selection::selection::constraints::row(
         catalog,
-        constraints.keys.materialize_i64,
+        constraints.materialize_i64,
     )
     .unwrap();
     let program = LegalizedOperationPlan {

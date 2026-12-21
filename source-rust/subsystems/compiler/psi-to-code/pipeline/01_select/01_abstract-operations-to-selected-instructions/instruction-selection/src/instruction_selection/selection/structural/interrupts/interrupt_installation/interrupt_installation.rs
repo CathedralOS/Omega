@@ -198,7 +198,6 @@ pub(crate) fn emit(
             },
             builder
                 .constraints
-                .keys
                 .byte_literal_image_address
                 .ok_or_else(|| failure("target cannot materialize a private entry address"))?,
             &[pointer],
@@ -389,7 +388,6 @@ fn publish(
         },
         builder
             .constraints
-            .keys
             .installed_interrupt_task_commit
             .ok_or_else(|| failure("target cannot establish the installed task register"))?,
         &[checked.gdt, checked.task, checked.descriptor_scratch],
@@ -419,7 +417,6 @@ fn publish(
         },
         builder
             .constraints
-            .keys
             .installed_interrupt_table_publication
             .ok_or_else(|| failure("target cannot publish the installed descriptor table"))?,
         &[checked.table, checked.descriptor_scratch],

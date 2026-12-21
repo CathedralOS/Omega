@@ -18,10 +18,10 @@ pub(crate) fn load(
     let (kind, key) = if byte_size == 16 {
         (
             SelectedInstructionKind::PackedLoad128 { byte_offset },
-            builder.constraints.keys.packed_load_128,
+            builder.constraints.packed_load_128,
         )
     } else {
-        match load_transfer(&builder.constraints.keys, byte_size, byte_offset) {
+        match load_transfer(builder.constraints, byte_size, byte_offset) {
             Some(pair) => pair,
             None => {
                 let width = selected_instructions::PackedByteWidth::from_byte_size(
@@ -33,7 +33,7 @@ pub(crate) fn load(
                 operands.push(scratch(builder)?);
                 (
                     SelectedInstructionKind::LoadPacked { byte_offset, width },
-                    builder.constraints.keys.load_packed,
+                    builder.constraints.load_packed,
                 )
             }
         }
@@ -59,13 +59,13 @@ pub(crate) fn store(
     let (kind, key) = if byte_size == 16 {
         (
             SelectedInstructionKind::PackedStore128 { byte_offset },
-            builder.constraints.keys.packed_store_128,
+            builder.constraints.packed_store_128,
         )
     } else if let Some(width) = selected_instructions::PackedByteWidth::from_byte_size(byte_size) {
         operands.push(scratch(builder)?);
         (
             SelectedInstructionKind::StorePacked { byte_offset, width },
-            builder.constraints.keys.store_packed,
+            builder.constraints.store_packed,
         )
     } else if matches!(byte_size, 1 | 2 | 4 | 8) {
         (
@@ -73,7 +73,7 @@ pub(crate) fn store(
                 byte_offset,
                 byte_size,
             },
-            builder.constraints.keys.store,
+            builder.constraints.store,
         )
     } else {
         return Err(SelectedInstructionError::custody());

@@ -374,7 +374,7 @@ pub(crate) fn emit(
         normalization,
         crate::instruction_selection::selection::scalar_call_abi::normalization_constraint(
             normalization,
-            &constraints.keys,
+            constraints,
         ),
         &[input, output],
         operation_provenance(operation, vec![*operand, result.value]),

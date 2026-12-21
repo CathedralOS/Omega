@@ -220,7 +220,6 @@ pub(crate) fn with_validated(
         },
         builder
             .constraints
-            .keys
             .installed_interrupt_cpu_check
             .ok_or_else(|| failure("target has no installed CPU check"))?,
         &[gdt, task, descriptor_scratch, cpu_ok],
@@ -378,7 +377,6 @@ fn root_interval(
         },
         builder
             .constraints
-            .keys
             .byte_literal_image_address
             .ok_or_else(|| failure("target cannot observe retained entry storage"))?,
         &[start],

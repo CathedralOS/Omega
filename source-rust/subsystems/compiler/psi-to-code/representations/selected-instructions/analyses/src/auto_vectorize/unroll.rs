@@ -275,7 +275,7 @@ pub(super) fn finish_map(
                 .ok_or(VectorizationError::MalformedLoop)?,
         ),
     );
-    let keys = &emit.constraints.keys;
+    let keys = emit.constraints;
     recovery.push(emit.compare(candidate.iv, candidate.limit)?);
     let branch = emit.instruction(
         SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual,
@@ -317,7 +317,7 @@ pub(super) fn finish_map(
 
 pub(super) struct Emitter<'a> {
     pub(super) function: &'a mut SelectedFunction,
-    pub(super) constraints: &'a SelectedSelectionConstraints,
+    pub(super) constraints: &'a SelectedConstraintKeys,
     pub(super) catalog: &'a PreparedRegisterConstraintCatalog,
     pub(super) next_id: &'a mut u32,
     pub(super) provenance: SelectedInstructionProvenance,
@@ -332,7 +332,7 @@ impl Emitter<'_> {
         counter: VirtualRegisterId,
         counts_elements: bool,
     ) -> Result<Vec<SelectedInstruction>, VectorizationError> {
-        let keys = &self.constraints.keys;
+        let keys = self.constraints;
         let index = candidate.iv;
         let shift = candidate.domain.index_shift();
         let mut recovery = Vec::new();
@@ -423,7 +423,7 @@ impl Emitter<'_> {
         pairs: Option<PackedDifferenceOp>,
         out: &mut Vec<SelectedInstruction>,
     ) -> Result<(), VectorizationError> {
-        let keys = &self.constraints.keys;
+        let keys = self.constraints;
         if memory.x86 {
             let term = if let Some(factor) = multiplier {
                 if memory.wide() {
@@ -536,14 +536,14 @@ impl Emitter<'_> {
         match limit {
             LoopLimit::Register(bound) => self.instruction(
                 SelectedInstructionKind::CompareI64,
-                self.constraints.keys.compare_i64,
+                self.constraints.compare_i64,
                 &[index, bound],
             ),
             LoopLimit::Constant(value) => self.instruction(
                 SelectedInstructionKind::CompareI64Immediate {
                     immediate: IntegerValue::Unsigned(value.into()),
                 },
-                self.constraints.keys.compare_i64_immediate,
+                self.constraints.compare_i64_immediate,
                 &[index],
             ),
         }
@@ -554,7 +554,7 @@ impl GroupLoop<'_> {
     pub(super) fn prepend(
         self,
         function: &mut SelectedFunction,
-        constraints: &SelectedSelectionConstraints,
+        constraints: &SelectedConstraintKeys,
         catalog: &PreparedRegisterConstraintCatalog,
         next_id: &mut u32,
         provenance: SelectedInstructionProvenance,
@@ -565,7 +565,7 @@ impl GroupLoop<'_> {
                 LoopOutput::Store { .. } => Ok(()),
             };
         };
-        let keys = &constraints.keys;
+        let keys = constraints;
         let available = |key: Option<RegisterConstraintKey>| {
             key.and_then(|key| catalog.constraint(key))
                 .is_some_and(|row| row.operands.len() == 3)
@@ -838,7 +838,7 @@ impl GroupLoop<'_> {
         layout: Layout,
     ) -> Result<Vec<VirtualRegisterId>, VectorizationError> {
         use selected_instructions::{PackedIntReduceOp, SelectedInstructionKind as Kind};
-        let keys = &emit.constraints.keys;
+        let keys = emit.constraints;
         let mut accumulators = Vec::with_capacity(layout.vectors() as usize);
         let input = self.dag_vregs[self.candidate.root];
         let (zero_kind, zero_key) = if self.memory.wide() {
@@ -1120,7 +1120,6 @@ impl GroupLoop<'_> {
                             (
                                 SelectedInstructionKind::PackedSadU8x32Reg,
                                 emit.constraints
-                                    .keys
                                     .packed_add_f32x8_reg
                                     .ok_or(VectorizationError::MalformedLoop)?,
                             )
@@ -1131,7 +1130,6 @@ impl GroupLoop<'_> {
                                         selected_instructions::instructions::SseIntegerOp::SadUnsignedBytes,
                                 },
                                 emit.constraints
-                                    .keys
                                     .packed_binary_128_tied_left_reg
                                     .ok_or(VectorizationError::MalformedLoop)?,
                             )
@@ -1156,7 +1154,6 @@ impl GroupLoop<'_> {
                                     emit.instruction(
                                         SelectedInstructionKind::PackedCopy128Reg,
                                         emit.constraints
-                                            .keys
                                             .packed_copy_128_reg
                                             .ok_or(VectorizationError::MalformedLoop)?,
                                         &[source, scratch],
@@ -1200,7 +1197,6 @@ impl GroupLoop<'_> {
                                     emit.instruction(
                                         SelectedInstructionKind::PackedCopy128Reg,
                                         emit.constraints
-                                            .keys
                                             .packed_copy_128_reg
                                             .ok_or(VectorizationError::MalformedLoop)?,
                                         &[vlhs, copy_reg],
@@ -1228,7 +1224,6 @@ impl GroupLoop<'_> {
                                     emit.instruction(
                                         SelectedInstructionKind::PackedCopy128Reg,
                                         emit.constraints
-                                            .keys
                                             .packed_copy_128_reg
                                             .ok_or(VectorizationError::MalformedLoop)?,
                                         &[vlhs, copy_reg],
@@ -1277,7 +1272,6 @@ impl GroupLoop<'_> {
                                 emit.instruction(
                                     SelectedInstructionKind::PackedCopy128Reg,
                                     emit.constraints
-                                        .keys
                                         .packed_copy_128_reg
                                         .ok_or(VectorizationError::MalformedLoop)?,
                                     &[source, scratch],
@@ -1344,7 +1338,7 @@ impl GroupLoop<'_> {
         values: &mut [VirtualRegisterId],
         store: bool,
     ) -> Result<(), VectorizationError> {
-        let keys = &emit.constraints.keys;
+        let keys = emit.constraints;
         let base_register = *self
             .bases
             .get(&(base, lane_bytes))

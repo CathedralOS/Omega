@@ -192,10 +192,6 @@ pub(crate) fn promote_and_simplify_with_contracts(
         gpr64_class,
     );
     use selected_instruction_analyses::auto_vectorize::LoopIsa;
-    let constraints = selected_instructions::SelectedSelectionConstraints {
-        keys: keys.clone(),
-        fixed_inputs: Vec::new(),
-    };
     let entries = FunctionMachineContext::entry_features(
         functions,
         contracts,
@@ -220,13 +216,7 @@ pub(crate) fn promote_and_simplify_with_contracts(
             if program.allows_auto_vectorization() {
                 isa = LoopIsa::for_target(program.profile(), machine.deployment_x86_features());
                 if slp::has_candidates(function) {
-                    slp::pack(
-                        function,
-                        environment,
-                        &constraints,
-                        machine,
-                        program.profile(),
-                    );
+                    slp::pack(function, environment, &keys, machine, program.profile());
                     machine.refresh(function);
                 }
             }
@@ -259,7 +249,7 @@ pub(crate) fn promote_and_simplify_with_contracts(
                 inputs.structural.as_ref(),
                 LoopPass::PromotedConversions { isa },
                 environment.target(),
-                &constraints,
+                &keys,
                 environment.constraints(),
             )
             .map_err(|error| match error {

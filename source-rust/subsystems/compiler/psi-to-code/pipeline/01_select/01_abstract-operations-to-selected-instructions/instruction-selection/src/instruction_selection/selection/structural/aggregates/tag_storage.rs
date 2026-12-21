@@ -78,25 +78,25 @@ impl TagRead<'_> {
                     Kind::Load8 {
                         byte_offset: displacement,
                     },
-                    builder.constraints.keys.load8,
+                    builder.constraints.load8,
                 ),
                 2 => (
                     Kind::Load16 {
                         byte_offset: displacement,
                     },
-                    builder.constraints.keys.load16,
+                    builder.constraints.load16,
                 ),
                 4 => (
                     Kind::Load32 {
                         byte_offset: displacement,
                     },
-                    builder.constraints.keys.load32,
+                    builder.constraints.load32,
                 ),
                 8 => (
                     Kind::Load64 {
                         byte_offset: displacement,
                     },
-                    builder.constraints.keys.load64,
+                    builder.constraints.load64,
                 ),
                 _ => return Err(invalid()),
             };
@@ -147,7 +147,7 @@ impl TagRead<'_> {
         let result = transport_register(builder, self.place, self.offset)?;
         builder.emit(
             extension,
-            builder.constraints.keys.copy_i64,
+            builder.constraints.copy_i64,
             &[input, result],
             self.provenance.clone(),
         )?;

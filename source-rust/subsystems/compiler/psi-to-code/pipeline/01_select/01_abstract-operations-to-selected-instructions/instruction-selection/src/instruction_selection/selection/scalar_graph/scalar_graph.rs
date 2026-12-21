@@ -23,9 +23,7 @@
 // through `Builder` and `structural::Transport`. Register allocation, stack
 // frame layout, and target machine encoding happen in later pipeline stages.
 
-pub(crate) use crate::instruction_selection::selection::constraints::{
-    fixed_input_constraint, row,
-};
+pub(crate) use crate::instruction_selection::selection::constraints::row;
 pub(crate) use crate::instruction_selection::selection::construction::scalar_graph::structural::operation_provenance;
 pub(crate) use crate::instruction_selection::selection::model::SelectedInstructionError;
 pub(crate) use crate::instruction_selection::selection::scalar_call_abi::{
@@ -44,8 +42,8 @@ pub(crate) use register_model::{
 pub(crate) use selected_instructions::{
     FrameStorageSlotId, LocalStorageSlotId, MachineSemanticKind, SelectedBlock, SelectedBlockId,
     SelectedConstraintKeys, SelectedFunction, SelectedInstruction, SelectedInstructionId,
-    SelectedInstructionKind, SelectedInstructionProvenance, SelectedSelectionConstraints,
-    VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+    SelectedInstructionKind, SelectedInstructionProvenance, VirtualRegister, VirtualRegisterId,
+    VirtualRegisterOrigin,
 };
 pub(crate) use semantic_vocabulary::{IntegerSign, IntegerValue, ScalarType, ValueId};
 
@@ -114,9 +112,9 @@ impl ValueSequence<'_, '_> {
                 | SelectedInstructionKind::BitwiseOrI64Immediate { .. }
                 | SelectedInstructionKind::BitwiseXorI64Immediate { .. }
         ) {
-            self.state.constraints.keys.extend_integer_word
+            self.state.constraints.extend_integer_word
         } else {
-            self.state.constraints.keys.copy_i64
+            self.state.constraints.copy_i64
         };
         self.state
             .emit_integer(kind, key, &[input, output], provenance)?;
@@ -162,7 +160,7 @@ impl ValueSequence<'_, '_> {
         let provenance = self.provenance();
         self.state.emit(
             SelectedInstructionKind::CompareI64,
-            self.state.constraints.keys.compare_i64,
+            self.state.constraints.compare_i64,
             &[left, right],
             provenance,
         )?;
@@ -174,7 +172,7 @@ impl ValueSequence<'_, '_> {
         let provenance = self.provenance();
         self.state.emit(
             materialize,
-            self.state.constraints.keys.materialize_boolean,
+            self.state.constraints.materialize_boolean,
             &[output],
             provenance,
         )?;
@@ -229,7 +227,7 @@ pub(crate) fn build_with_environment(
     function: usize,
     source: &legalized_operations::LegalizedScalarFunction,
     geometry: &crate::instruction_selection::native_geometry::NativeGeometry<'_>,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     backings: &crate::instruction_selection::selection::foreign_scalar_backings::ForeignScalarBackings<'_>,
     input: &crate::input::BoundExecutionPlan<'_>,
@@ -255,7 +253,7 @@ pub(crate) fn build_with_environment(
 pub(crate) fn select_function(
     function: usize,
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     current_operation: &mut Option<semantic_vocabulary::OperationId>,
     backings: &crate::instruction_selection::selection::foreign_scalar_backings::ForeignScalarBackings<'_>,
@@ -270,7 +268,7 @@ pub(crate) fn select_function(
         selected_positions[source_index] = position;
     }
     let catalog = environment.constraints();
-    let materialize = row(catalog, constraints.keys.materialize_i64)?;
+    let materialize = row(catalog, constraints.materialize_i64)?;
     let [operand] = materialize.operands.as_slice() else {
         return Err(invalid());
     };
@@ -384,7 +382,7 @@ pub(crate) fn select_function(
     builder.scalar_float_plan = ieee_float_arithmetic::ScalarFloatPlan::analyze(
         source,
         environment.target(),
-        &constraints.keys,
+        constraints,
         catalog,
         &builder.required_values,
         &assembly_values,
@@ -425,14 +423,12 @@ pub(crate) fn select_function(
     let branch_suffix_starts: Vec<_> = branch_plans.iter().map(|plan| plan.start).collect();
     let immediate_capabilities = integer_arithmetic::ImmediateCapabilities {
         architecture: environment.target().architecture,
-        add_i64_immediate: catalog
-            .constraint(constraints.keys.add_i64_immediate)
-            .is_some(),
+        add_i64_immediate: catalog.constraint(constraints.add_i64_immediate).is_some(),
         subtract_i64_immediate: catalog
-            .constraint(constraints.keys.subtract_i64_immediate)
+            .constraint(constraints.subtract_i64_immediate)
             .is_some(),
         compare_i64_immediate: catalog
-            .constraint(constraints.keys.compare_i64_immediate)
+            .constraint(constraints.compare_i64_immediate)
             .is_some(),
     };
     let immediate_constants = integer_arithmetic::ImmediateConstants::analyze_with_scoped_ranges(
@@ -483,17 +479,9 @@ pub(crate) fn select_function(
                         if !builder.required_values.contains(&parameter.value) {
                             continue;
                         }
-                        let fixed = fixed_input_constraint(
-                            source.machine,
-                            parameter.value,
-                            index,
-                            register,
-                            &constraints.fixed_inputs,
-                        )
-                        .ok_or_else(invalid)?;
-                        if environment.fixed_register_view(register) != Some(fixed.fixed_view) {
-                            return Err(invalid());
-                        }
+                        let fixed_view = environment
+                            .fixed_register_view(register)
+                            .ok_or_else(invalid)?;
                         let id = VirtualRegisterId(
                             builder.registers.len().try_into().map_err(|_| invalid())?,
                         );
@@ -506,7 +494,7 @@ pub(crate) fn select_function(
                                 parameter_index: index,
                             },
                             definition_site: Some(parameter.definition_site),
-                            entry_fixed_view: Some(fixed.fixed_view),
+                            entry_fixed_view: Some(fixed_view),
                         });
                         syscall_entries.push((
                             parameter.value,
@@ -576,20 +564,12 @@ pub(crate) fn select_function(
             {
                 return Err(invalid());
             }
-            let fixed = fixed_input_constraint(
-                source.machine,
-                parameter.value,
-                index,
-                *register,
-                &constraints.fixed_inputs,
-            )
-            .ok_or_else(invalid)?;
-            if environment.fixed_register_view(*register) != Some(fixed.fixed_view) {
-                return Err(invalid());
-            }
+            let fixed_view = environment
+                .fixed_register_view(*register)
+                .ok_or_else(invalid)?;
             let id = VirtualRegisterId(builder.registers.len().try_into().map_err(|_| invalid())?);
             let parameter_class = if let Some((_, key)) =
-                incoming_float_transfer(parameter.scalar_type.as_checking(), &constraints.keys)
+                incoming_float_transfer(parameter.scalar_type.as_checking(), constraints)
             {
                 row(catalog, key)?
                     .operands
@@ -608,7 +588,7 @@ pub(crate) fn select_function(
                     parameter_index: index,
                 },
                 definition_site: Some(parameter.definition_site),
-                entry_fixed_view: Some(fixed.fixed_view),
+                entry_fixed_view: Some(fixed_view),
             });
             initial_definitions.push((
                 parameter.value,
@@ -655,7 +635,7 @@ pub(crate) fn select_function(
                 continue;
             }
             let output = if let Some((kind, key)) =
-                incoming_float_transfer(scalar_type.as_checking(), &constraints.keys)
+                incoming_float_transfer(scalar_type.as_checking(), constraints)
             {
                 let output = builder.register(value, site, scalar_type)?;
                 builder.emit(kind, key, &[input, output], value_provenance(value))?;
@@ -667,7 +647,7 @@ pub(crate) fn select_function(
                 let (kind, key) =
                     crate::instruction_selection::selection::scalar_call_abi::integer_carrier_transfer(
                         scalar_type,
-                        &constraints.keys,
+                        constraints,
                     );
                 builder.emit(kind, key, &[input, output], value_provenance(value))?;
                 output
@@ -824,7 +804,7 @@ pub(crate) fn select_function(
                 if operation.result.is_some() {
                     return Err(invalid());
                 }
-                let key = builder.constraints.keys.port_write.ok_or_else(invalid)?;
+                let key = builder.constraints.port_write.ok_or_else(invalid)?;
                 builder.emit(
                     SelectedInstructionKind::PortWrite {
                         service,
@@ -847,7 +827,7 @@ pub(crate) fn select_function(
                 if operation.result.is_some() {
                     return Err(invalid());
                 }
-                let key = builder.constraints.keys.atomic_fence.ok_or_else(invalid)?;
+                let key = builder.constraints.atomic_fence.ok_or_else(invalid)?;
                 builder.emit(
                     SelectedInstructionKind::AtomicFence,
                     key,
@@ -938,7 +918,6 @@ pub(crate) fn select_function(
                             builder.register(result.value, result.definition_site, scalar_type)?;
                         let key = builder
                             .constraints
-                            .keys
                             .byte_literal_image_address
                             .ok_or_else(invalid)?;
                         builder.emit(
@@ -960,10 +939,9 @@ pub(crate) fn select_function(
                             builder.register(result.value, result.definition_site, scalar_type)?;
                         let address_key = builder
                             .constraints
-                            .keys
                             .byte_literal_image_address
                             .ok_or_else(invalid)?;
-                        let load_key = builder.constraints.keys.load64.ok_or_else(invalid)?;
+                        let load_key = builder.constraints.load64.ok_or_else(invalid)?;
                         let provenance = operation_provenance(operation, vec![result.value]);
                         builder.emit(
                             SelectedInstructionKind::ImageAddress {
@@ -1462,7 +1440,7 @@ pub(crate) fn select_function(
 pub(crate) fn vectorize_selected_loops(
     selected: &mut SelectedFunction,
     input: &crate::input::BoundExecutionPlan<'_>,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
 ) -> Result<(), SelectedInstructionError> {
     let structural = selected.structural.clone();
@@ -1642,7 +1620,7 @@ pub(crate) struct Builder<'a> {
     pub(crate) remainder_masks: Vec<(ValueId, u64)>, // Sorted `(constant_value, divisor - 1)` for power-of-two unsigned remainder folding.
     pub(crate) required_values: value_transport::RequiredValues,
     pub(crate) class: RegisterClassId, // Default 64-bit integer GPR class.
-    pub(crate) constraints: &'a SelectedSelectionConstraints,
+    pub(crate) constraints: &'a SelectedConstraintKeys,
     pub(crate) catalog: &'a PreparedRegisterConstraintCatalog,
 
     // Per-function mutable emission and value-binding state.
@@ -1694,12 +1672,11 @@ impl Builder<'_> {
             }
             let key = self
                 .constraints
-                .keys
                 .privileged_crash
                 .ok_or_else(SelectedInstructionError::custody)?;
             Ok((SelectedInstructionKind::PrivilegedCrash, key))
         } else {
-            Ok((SelectedInstructionKind::Crash, self.constraints.keys.crash))
+            Ok((SelectedInstructionKind::Crash, self.constraints.crash))
         }
     }
 
@@ -1787,9 +1764,8 @@ impl Builder<'_> {
         let Some((_, f64_reg, site, scalar_type)) = self.resolve_float64(value) else {
             return Ok(None);
         };
-        let (kind, key) =
-            incoming_float_transfer(scalar_type.as_checking(), &self.constraints.keys)
-                .ok_or_else(SelectedInstructionError::custody)?;
+        let (kind, key) = incoming_float_transfer(scalar_type.as_checking(), self.constraints)
+            .ok_or_else(SelectedInstructionError::custody)?;
         let gpr = self.register(value, site, scalar_type)?;
         self.emit(kind, key, &[f64_reg, gpr], value_provenance(value))?;
         Ok(Some((value, gpr, site, scalar_type)))
@@ -1839,7 +1815,6 @@ impl Builder<'_> {
                 byte_offset: 0,
             },
             self.constraints
-                .keys
                 .frame_address
                 .ok_or_else(|| SelectedInstructionError::custody())?,
             &[pointer],
@@ -1866,7 +1841,6 @@ impl Builder<'_> {
         self.emit(
             SelectedInstructionKind::AddressOffset { byte_offset },
             self.constraints
-                .keys
                 .address_offset
                 .ok_or_else(|| SelectedInstructionError::custody())?,
             &[source_pointer, projected_pointer],
@@ -1884,7 +1858,6 @@ impl Builder<'_> {
         self.emit(
             SelectedInstructionKind::Load64 { byte_offset },
             self.constraints
-                .keys
                 .load64
                 .ok_or_else(|| SelectedInstructionError::custody())?,
             &[source_pointer, loaded],
@@ -1900,7 +1873,7 @@ impl Builder<'_> {
     ) -> Result<(), SelectedInstructionError> {
         self.emit(
             SelectedInstructionKind::MaterializeI64 { value },
-            self.constraints.keys.materialize_i64,
+            self.constraints.materialize_i64,
             &[destination],
             provenance,
         )
@@ -1916,14 +1889,14 @@ impl Builder<'_> {
     ) -> Result<VirtualRegisterId, SelectedInstructionError> {
         self.emit(
             SelectedInstructionKind::CompareI64Zero,
-            self.constraints.keys.compare_i64_zero,
+            self.constraints.compare_i64_zero,
             &[input],
             provenance,
         )?;
         let output = self.register(result.value, result.definition_site, result.scalar_type)?;
         self.emit(
             SelectedInstructionKind::MaterializeBooleanNotEqual,
-            self.constraints.keys.materialize_boolean,
+            self.constraints.materialize_boolean,
             &[output],
             value_provenance(result.value),
         )?;
@@ -1938,7 +1911,7 @@ impl Builder<'_> {
     ) -> Result<(), SelectedInstructionError> {
         self.emit(
             SelectedInstructionKind::CopyI64,
-            self.constraints.keys.copy_i64,
+            self.constraints.copy_i64,
             &[source, destination],
             provenance,
         )
@@ -1953,7 +1926,7 @@ impl Builder<'_> {
     ) -> Result<(), SelectedInstructionError> {
         self.emit(
             SelectedInstructionKind::ByteViewAddress,
-            self.constraints.keys.add_i64,
+            self.constraints.add_i64,
             &[base, index, destination],
             provenance,
         )
@@ -1980,7 +1953,7 @@ impl Builder<'_> {
     ) -> Result<(), SelectedInstructionError> {
         self.emit(
             SelectedInstructionKind::AddShiftedLeftI64 { shift },
-            self.constraints.keys.add_i64,
+            self.constraints.add_i64,
             &[base, index, destination],
             provenance,
         )
@@ -1996,7 +1969,6 @@ impl Builder<'_> {
         self.emit(
             SelectedInstructionKind::Store64 { slot, byte_offset },
             self.constraints
-                .keys
                 .store64
                 .ok_or_else(|| SelectedInstructionError::custody())?,
             &[value],
@@ -2018,7 +1990,6 @@ impl Builder<'_> {
                 byte_size,
             },
             self.constraints
-                .keys
                 .store
                 .ok_or_else(|| SelectedInstructionError::custody())?,
             &[pointer, value],
@@ -2372,7 +2343,7 @@ impl Builder<'_> {
         kind: SelectedInstructionKind,
     ) -> Result<RegisterConstraintKey, SelectedInstructionError> {
         use SelectedInstructionKind as Kind;
-        let keys = &self.constraints.keys;
+        let keys = self.constraints;
         #[allow(
             clippy::wildcard_enum_match_arm,
             reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
@@ -2487,7 +2458,7 @@ impl Builder<'_> {
                     });
                     self.emit(
                         SelectedInstructionKind::CopyI64,
-                        self.constraints.keys.copy_i64,
+                        self.constraints.copy_i64,
                         &[input, output],
                         provenance.clone(),
                     )?;
@@ -2519,7 +2490,7 @@ impl Builder<'_> {
         let output = self.register(value, site, scalar_type)?;
         self.emit(
             SelectedInstructionKind::CopyI64,
-            self.constraints.keys.copy_i64,
+            self.constraints.copy_i64,
             &[input, output],
             value_provenance(value),
         )?;

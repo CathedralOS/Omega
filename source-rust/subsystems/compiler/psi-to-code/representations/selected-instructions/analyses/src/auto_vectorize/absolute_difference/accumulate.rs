@@ -18,10 +18,10 @@ pub(super) fn plan(
     bytes: u8,
     signed_lane: bool,
     normalize: Extension,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     x86: bool,
 ) -> Option<reduction::Reduction> {
-    let keys = &constraints.keys;
+    let keys = constraints;
     keys.packed_materialize_zero?;
     keys.packed_reduce_int_reg?;
     keys.packed_add_u32x4_reg?;
@@ -62,7 +62,7 @@ pub(in super::super) fn byte_cutoff(
     index: VirtualRegisterId,
     remaining: VirtualRegisterId,
 ) -> Result<LoopLimit, VectorizationError> {
-    let keys = &emit.constraints.keys;
+    let keys = emit.constraints;
     let maximum = emit.scratch(index, 0)?;
     instructions.push(emit.instruction(
         Kind::MaterializeI64 {

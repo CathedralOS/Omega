@@ -20,7 +20,7 @@ enum Term {
 
 struct Fixture {
     function: SelectedFunction,
-    constraints: SelectedSelectionConstraints,
+    constraints: SelectedConstraintKeys,
     catalog: PreparedRegisterConstraintCatalog,
 }
 
@@ -41,7 +41,7 @@ impl Fixture {
         function
             .memory_accesses
             .retain(|access| access.role == SelectedMemoryAccessRole::ReadPlace);
-        let keys = &constraints.keys;
+        let keys = &constraints;
         if let Some(end) = end {
             let compare = &mut function.blocks[0].instructions[0];
             *compare = build_inst(
@@ -327,7 +327,7 @@ fn only_the_same_borrowed_pointer_may_return_to_its_header_slot() {
     for changes_base in [false, true] {
         let mut fixture = Fixture::new(Term::Product, IntegerSign::Signed, None);
         let function = &mut fixture.function;
-        let keys = &fixture.constraints.keys;
+        let keys = &fixture.constraints;
         let local = LocalStorageSlotId::StructuralBlockParameter {
             block: semantic_vocabulary::BlockId::new(1).unwrap(),
             place: PlaceId::new(2).unwrap(),
@@ -451,10 +451,10 @@ fn rejects_unsupported_or_dependent_reductions_without_changing_the_loop() {
             });
     });
     reject(true, |fixture| {
-        fixture.constraints.keys.packed_reduce_int_reg = None
+        fixture.constraints.packed_reduce_int_reg = None
     });
     reject(true, |fixture| {
-        fixture.constraints.keys.packed_fma_f32x4_reg = None
+        fixture.constraints.packed_fma_f32x4_reg = None
     });
     reject(true, |fixture| {
         let body = &mut fixture.function.blocks[1].instructions;
@@ -471,7 +471,7 @@ fn rejects_unsupported_or_dependent_reductions_without_changing_the_loop() {
             .rfind(|row| row.kind == Kind::WrappingAddI64)
             .unwrap();
         update.kind = Kind::WrappingSubtractI64;
-        update.constraint = fixture.constraints.keys.subtract_i64;
+        update.constraint = fixture.constraints.subtract_i64;
     });
     reject(true, |fixture| {
         let seed = terminator_instruction(&fixture.function.blocks[2].terminator).operands[0]

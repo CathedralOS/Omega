@@ -462,7 +462,6 @@ pub(crate) fn establish(
         let pointer = super::super::transport_register(builder, established.place, 0)?;
         let key = builder
             .constraints
-            .keys
             .byte_literal_image_address
             .ok_or_else(SelectedInstructionError::custody)?;
         builder.emit(

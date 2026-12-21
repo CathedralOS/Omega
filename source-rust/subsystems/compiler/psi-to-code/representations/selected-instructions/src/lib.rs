@@ -62,9 +62,7 @@ pub use calls::ordinary::{
     SelectedLocalStorageSlot, SelectedMemoryAccess, SelectedMemoryAccessOrigin,
     SelectedMemoryAccessRole, SelectedOutgoingArgumentSlot,
 };
-pub use constraints::{
-    SelectedConstraintKeys, SelectedFixedInputConstraint, SelectedSelectionConstraints,
-};
+pub use constraints::SelectedConstraintKeys;
 pub use control_flow::{
     SelectedAddressBase, SelectedBlock, SelectedBlockOrigin, SelectedFunction,
     SelectedFunctionContracts, SelectedScalarReferenceSource, SelectedStructuralBinding,

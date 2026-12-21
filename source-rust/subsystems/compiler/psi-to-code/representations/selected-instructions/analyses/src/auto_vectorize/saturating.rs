@@ -74,8 +74,8 @@ impl Scale {
         ))
     }
 
-    pub(super) fn supported(self, constraints: &SelectedSelectionConstraints) -> bool {
-        let keys = &constraints.keys;
+    pub(super) fn supported(self, constraints: &SelectedConstraintKeys) -> bool {
+        let keys = constraints;
         keys.packed_broadcast_gpr.is_some()
             && keys.packed_add_u32x4_reg.is_some()
             && keys.packed_shift_right_i32x4_reg.is_some()

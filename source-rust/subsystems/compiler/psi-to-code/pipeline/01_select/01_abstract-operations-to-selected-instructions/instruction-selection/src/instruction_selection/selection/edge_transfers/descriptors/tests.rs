@@ -2,10 +2,7 @@
 // boundaries, and disjoint direct-store planning in `descriptors`.
 
 use super::*;
-use selected_instructions::{
-    SelectedSelectionConstraints, SelectedStructuralTransport, VirtualRegister,
-    VirtualRegisterOrigin,
-};
+use selected_instructions::{SelectedStructuralTransport, VirtualRegister, VirtualRegisterOrigin};
 use semantic_vocabulary::{BlockId, EdgeId};
 use target::NativeTarget;
 
@@ -21,10 +18,7 @@ fn emitted_with_vector_policy(
     Vec<SelectedLocalStorageSlot>,
 ) {
     let environment = register_environment::baseline_target_register_environment(target).unwrap();
-    let constraints = SelectedSelectionConstraints {
-        keys: environment.selected_keys(),
-        fixed_inputs: vec![],
-    };
+    let constraints = environment.selected_keys();
     let catalog = environment.constraints();
     let place = PlaceId::new(1).unwrap();
     let parameter = PlaceId::new(2).unwrap();
@@ -52,7 +46,7 @@ fn emitted_with_vector_policy(
     };
     let class = crate::instruction_selection::selection::constraints::row(
         catalog,
-        constraints.keys.materialize_i64,
+        constraints.materialize_i64,
     )
     .unwrap()
     .operands[0]
@@ -317,13 +311,10 @@ fn plan_direct_stores_resolves_disjoint_self_noop_and_rejects_overlap_or_ambigui
     let environment =
         register_environment::baseline_target_register_environment(NativeTarget::linux_arm64())
             .unwrap();
-    let constraints = SelectedSelectionConstraints {
-        keys: environment.selected_keys(),
-        fixed_inputs: vec![],
-    };
+    let constraints = environment.selected_keys();
     let class = crate::instruction_selection::selection::constraints::row(
         environment.constraints(),
-        constraints.keys.materialize_i64,
+        constraints.materialize_i64,
     )
     .unwrap()
     .operands[0]

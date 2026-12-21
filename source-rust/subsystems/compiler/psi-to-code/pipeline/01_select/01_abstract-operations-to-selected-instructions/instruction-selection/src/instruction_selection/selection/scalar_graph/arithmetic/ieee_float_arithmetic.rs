@@ -2096,7 +2096,7 @@ pub(crate) fn emit(
         }
         registers.push(register);
     }
-    let keys = &state.constraints.keys;
+    let keys = state.constraints;
     let key = keys
         .for_semantic(selected_instructions::MachineSemanticKind::NearestIeeeFloatArithmetic(form))
         .ok_or(SelectedInstructionError::custody())?;

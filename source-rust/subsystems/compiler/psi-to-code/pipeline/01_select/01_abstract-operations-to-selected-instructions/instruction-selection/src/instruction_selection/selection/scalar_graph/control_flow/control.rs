@@ -26,7 +26,7 @@ pub(crate) fn build(
 ) -> Result<SelectedTerminator, SelectedInstructionError> {
     let invalid = || SelectedInstructionError::unsupported_shape(function);
     let constraints = builder.constraints;
-    let keys = &constraints.keys;
+    let keys = constraints;
     match &block.terminator {
         LegalizedScalarTerminator::InvokeNoNormal { .. } => {
             super::super::no_normal::build(function, source, block, builder, environment)
@@ -95,22 +95,16 @@ pub(crate) fn build(
             }
             let key = match kind {
                 terminal_psi::PrivilegeExitKind::InterruptReturn => {
-                    builder.constraints.keys.privilege_interrupt_return
+                    builder.constraints.privilege_interrupt_return
                 }
                 terminal_psi::PrivilegeExitKind::InterruptReturnFullContext => {
-                    builder
-                        .constraints
-                        .keys
-                        .privilege_interrupt_return_full_context
+                    builder.constraints.privilege_interrupt_return_full_context
                 }
                 terminal_psi::PrivilegeExitKind::SystemReturn => {
-                    builder.constraints.keys.privilege_system_return
+                    builder.constraints.privilege_system_return
                 }
                 terminal_psi::PrivilegeExitKind::SystemReturnFullContext => {
-                    builder
-                        .constraints
-                        .keys
-                        .privilege_system_return_full_context
+                    builder.constraints.privilege_system_return_full_context
                 }
             }
             .ok_or_else(invalid)?;
@@ -987,7 +981,7 @@ fn successor_with_known_condition(
                             }
                             let (kind, transfer_key) = crate::instruction_selection::selection::scalar_call_abi::outgoing_float_transfer(
                                 argument_type.as_checking(),
-                                &builder.constraints.keys,
+                                builder.constraints,
                             )
                             .ok_or(SelectedInstructionError::custody())?;
                             let converted =

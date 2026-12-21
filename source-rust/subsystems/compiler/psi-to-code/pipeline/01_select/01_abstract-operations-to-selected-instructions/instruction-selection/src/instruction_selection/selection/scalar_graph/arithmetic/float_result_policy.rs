@@ -49,7 +49,6 @@ pub(crate) fn emit(
     }
     let key = state
         .constraints
-        .keys
         .for_semantic(MachineSemanticKind::FloatResultPolicy(form))
         .ok_or(SelectedInstructionError::custody())?;
     let output = state.register(result.value, result.definition_site, result.scalar_type)?;

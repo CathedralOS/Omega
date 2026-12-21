@@ -142,7 +142,7 @@ impl super::super::ValueSequence<'_, '_> {
         let provenance = self.provenance();
         self.state.emit(
             SelectedInstructionKind::CompareI64Zero,
-            self.state.constraints.keys.compare_i64_zero,
+            self.state.constraints.compare_i64_zero,
             &[value],
             provenance,
         )?;
@@ -154,7 +154,7 @@ impl super::super::ValueSequence<'_, '_> {
         let provenance = self.provenance();
         self.state.emit(
             SelectedInstructionKind::MaterializeBooleanEqual,
-            self.state.constraints.keys.materialize_boolean,
+            self.state.constraints.materialize_boolean,
             &[output],
             provenance,
         )?;
@@ -219,7 +219,7 @@ impl super::super::ValueSequence<'_, '_> {
         let provenance = self.provenance();
         self.state.emit(
             SelectedInstructionKind::SignExtendI32,
-            self.state.constraints.keys.copy_i64,
+            self.state.constraints.copy_i64,
             &[value, output],
             provenance,
         )?;

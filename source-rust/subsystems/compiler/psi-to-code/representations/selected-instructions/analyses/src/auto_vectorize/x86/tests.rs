@@ -17,7 +17,7 @@ const HOSTED: [TargetProfile; 3] = [
 fn set_fixed_end(
     function: &mut SelectedFunction,
     end: u64,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
 ) {
     let compare = &mut function.blocks[0].instructions[0];
@@ -26,7 +26,7 @@ fn set_fixed_end(
         Kind::CompareI64Immediate {
             immediate: IntegerValue::Unsigned(end.into()),
         },
-        constraints.keys.compare_i64_immediate,
+        constraints.compare_i64_immediate,
         &[compare.operands[0].virtual_register],
         catalog,
         compare.provenance.clone(),
@@ -200,7 +200,7 @@ fn saturating_map(
         .collect();
     // Unsigned subtraction uses the three-operand scalar form. The other
     // carriers need an extra temporary for the clamping sequence.
-    let keys = &constraints.keys;
+    let keys = &constraints;
     let key = if matches!(scalar, Kind::SaturatingSubtract { carrier } if !carrier.is_signed()) {
         keys.saturating_subtract_unsigned
     } else {

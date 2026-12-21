@@ -2,9 +2,9 @@
 // on a `StructuralCase` edge before edge cleanup runs.
 
 use super::{
-    PreparedRegisterConstraintCatalog, SelectedInstructionId, SelectedInstructionKind,
-    SelectedInstructionProvenance, SelectedSelectionConstraints, VirtualRegister,
-    VirtualRegisterId, VirtualRegisterOrigin,
+    PreparedRegisterConstraintCatalog, SelectedConstraintKeys, SelectedInstructionId,
+    SelectedInstructionKind, SelectedInstructionProvenance, VirtualRegister, VirtualRegisterId,
+    VirtualRegisterOrigin,
 };
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::scalar_call_abi::load_transfer;
@@ -22,7 +22,7 @@ pub(crate) fn snapshot(
     memory: &mut Vec<SelectedMemoryAccess>,
     slots: &[SelectedLocalStorageSlot],
     next_instruction: &mut usize,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     instructions: &mut Vec<selected_instructions::SelectedInstruction>,
@@ -124,10 +124,10 @@ pub(crate) fn snapshot(
                     byte_offset: displacement,
                     width,
                 },
-                constraints.keys.load_packed,
+                constraints.load_packed,
             )
         } else {
-            load_transfer(&constraints.keys, byte_count, displacement).ok_or_else(invalid)?
+            load_transfer(constraints, byte_count, displacement).ok_or_else(invalid)?
         };
         if destination_scalar_type != payload.semantic.parameter.scalar_type.as_checking()
             || destination_definition_site != Some(payload.semantic.parameter.definition_site)
@@ -145,7 +145,7 @@ pub(crate) fn snapshot(
                 let address_instruction =
                     SelectedInstructionId((*next_instruction).try_into().map_err(|_| invalid())?);
                 *next_instruction += 1;
-                let frame_address_key = constraints.keys.frame_address.ok_or_else(invalid)?;
+                let frame_address_key = constraints.frame_address.ok_or_else(invalid)?;
                 let pointer_class = crate::instruction_selection::selection::constraints::row(
                     catalog,
                     frame_address_key,
@@ -176,7 +176,7 @@ pub(crate) fn snapshot(
                             slot: FrameStorageSlotId::Local(slot),
                             byte_offset: 0,
                         },
-                        constraints.keys.frame_address.ok_or_else(invalid)?,
+                        constraints.frame_address.ok_or_else(invalid)?,
                         &[pointer],
                         edge_provenance.clone(),
                         catalog,
@@ -233,7 +233,7 @@ pub(crate) fn snapshot(
                     SelectedInstructionKind::AddressOffset {
                         byte_offset: payload.semantic.field_byte_offset,
                     },
-                    constraints.keys.address_offset.ok_or_else(invalid)?,
+                    constraints.address_offset.ok_or_else(invalid)?,
                     &[pointer, address],
                     edge_provenance.clone(),
                     catalog,
@@ -311,13 +311,13 @@ pub(crate) fn snapshot(
                     semantic_vocabulary::IeeeFloatFormat::Binary32,
                 ) => (
                     SelectedInstructionKind::BitsToFloat32,
-                    constraints.keys.bits_to_float32.ok_or_else(invalid)?,
+                    constraints.bits_to_float32.ok_or_else(invalid)?,
                 ),
                 semantic_vocabulary::ClosedScalarType::IeeeFloat(
                     semantic_vocabulary::IeeeFloatFormat::Binary64,
                 ) => (
                     SelectedInstructionKind::BitsToFloat64,
-                    constraints.keys.bits_to_float64.ok_or_else(invalid)?,
+                    constraints.bits_to_float64.ok_or_else(invalid)?,
                 ),
                 semantic_vocabulary::ClosedScalarType::BooleanBits(_)
                 | semantic_vocabulary::ClosedScalarType::Integer(_)
@@ -372,7 +372,7 @@ pub(crate) fn snapshot(
             let key =
                 crate::instruction_selection::selection::scalar_call_abi::normalization_constraint(
                     kind,
-                    &constraints.keys,
+                    constraints,
                 );
             instructions.push(
                 crate::instruction_selection::selection::constraints::instruction(
@@ -407,7 +407,7 @@ fn snapshot_wide(
     registers: &mut Vec<VirtualRegister>,
     memory: &mut Vec<SelectedMemoryAccess>,
     next_instruction: &mut usize,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
     instructions: &mut Vec<selected_instructions::SelectedInstruction>,
 ) -> Result<(), SelectedInstructionError> {
@@ -419,9 +419,9 @@ fn snapshot_wide(
     {
         return Err(invalid());
     }
-    let address_key = constraints.keys.frame_address.ok_or_else(invalid)?;
-    let load_key = constraints.keys.load64.ok_or_else(invalid)?;
-    let store_key = constraints.keys.store.ok_or_else(invalid)?;
+    let address_key = constraints.frame_address.ok_or_else(invalid)?;
+    let load_key = constraints.load64.ok_or_else(invalid)?;
+    let store_key = constraints.store.ok_or_else(invalid)?;
     let register_class =
         crate::instruction_selection::selection::constraints::row(catalog, address_key)?
             .operands
@@ -505,7 +505,7 @@ fn snapshot_wide(
             SelectedInstructionKind::AddressOffset {
                 byte_offset: field_offset,
             },
-            constraints.keys.address_offset.ok_or_else(invalid)?,
+            constraints.address_offset.ok_or_else(invalid)?,
             &[pointer, payload_address],
             provenance(),
             catalog,

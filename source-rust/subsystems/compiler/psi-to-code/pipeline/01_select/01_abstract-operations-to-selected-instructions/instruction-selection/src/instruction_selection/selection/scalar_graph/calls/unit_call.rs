@@ -89,7 +89,6 @@ pub(crate) fn emit(
             let register = if is_vector128 && *byte_size == 16 {
                 let copy_key = builder
                     .constraints
-                    .keys
                     .packed_copy_128_reg
                     .ok_or_else(|| SelectedInstructionError::custody())?;
                 super::super::structural::views_and_bytes::byte_copy::vector128_transport_register(
@@ -255,11 +254,11 @@ pub(crate) fn retain_result(
                     let (kind, key) = match byte_size {
                         4 => (
                             SelectedInstructionKind::Float32ToBits,
-                            builder.constraints.keys.float32_to_bits,
+                            builder.constraints.float32_to_bits,
                         ),
                         8 => (
                             SelectedInstructionKind::Float64ToBits,
-                            builder.constraints.keys.float64_to_bits,
+                            builder.constraints.float64_to_bits,
                         ),
                         _ => return Err(SelectedInstructionError::custody()),
                     };
@@ -340,7 +339,6 @@ pub(crate) fn retain_result(
             if is_vector128 && *byte_size == 16 {
                 let store128_key = builder
                     .constraints
-                    .keys
                     .packed_store_128
                     .ok_or_else(|| SelectedInstructionError::custody())?;
                 let (pointer, displacement) = super::super::structural::displaced_memory_pointer(
@@ -373,11 +371,11 @@ pub(crate) fn retain_result(
                 let (kind, key) = match byte_size {
                     4 => (
                         SelectedInstructionKind::Float32ToBits,
-                        builder.constraints.keys.float32_to_bits,
+                        builder.constraints.float32_to_bits,
                     ),
                     8 => (
                         SelectedInstructionKind::Float64ToBits,
-                        builder.constraints.keys.float64_to_bits,
+                        builder.constraints.float64_to_bits,
                     ),
                     _ => return Err(SelectedInstructionError::custody()),
                 };

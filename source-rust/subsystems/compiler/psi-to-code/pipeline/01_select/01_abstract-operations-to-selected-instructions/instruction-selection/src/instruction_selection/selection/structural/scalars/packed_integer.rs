@@ -38,37 +38,37 @@ pub(crate) fn emit_checked_crypto_round(
     let (kind, key, enabled) = match round {
         Round::AesEncrypt => (
             SelectedInstructionKind::PackedAesEncryptRound,
-            builder.constraints.keys.packed_aes_encrypt_round,
+            builder.constraints.packed_aes_encrypt_round,
             builder.x86_aes_ni,
         ),
         Round::AesEncryptLast => (
             SelectedInstructionKind::PackedAesEncryptLastRound,
-            builder.constraints.keys.packed_aes_encrypt_last_round,
+            builder.constraints.packed_aes_encrypt_last_round,
             builder.x86_aes_ni,
         ),
         Round::AesDecrypt => (
             SelectedInstructionKind::PackedAesDecryptRound,
-            builder.constraints.keys.packed_aes_decrypt_round,
+            builder.constraints.packed_aes_decrypt_round,
             builder.x86_aes_ni,
         ),
         Round::AesDecryptLast => (
             SelectedInstructionKind::PackedAesDecryptLastRound,
-            builder.constraints.keys.packed_aes_decrypt_last_round,
+            builder.constraints.packed_aes_decrypt_last_round,
             builder.x86_aes_ni,
         ),
         Round::Sha256Rounds2 => (
             SelectedInstructionKind::PackedSha256Rounds2,
-            builder.constraints.keys.packed_sha256_rounds2,
+            builder.constraints.packed_sha256_rounds2,
             builder.x86_sha_ni,
         ),
         Round::Sha256Message1 => (
             SelectedInstructionKind::PackedSha256Message1,
-            builder.constraints.keys.packed_sha256_message1,
+            builder.constraints.packed_sha256_message1,
             builder.x86_sha_ni,
         ),
         Round::Sha256Message2 => (
             SelectedInstructionKind::PackedSha256Message2,
-            builder.constraints.keys.packed_sha256_message2,
+            builder.constraints.packed_sha256_message2,
             builder.x86_sha_ni,
         ),
     };
@@ -261,19 +261,11 @@ pub(crate) fn emit(
             let (kind, key) = match operation {
                 PackedIntegerBinaryOperation::WrappingAddI16x8 => (
                     SelectedInstructionKind::PackedAddI16x8,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_add_i16x8
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_add_i16x8.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::WrappingSubI16x8 => (
                     SelectedInstructionKind::PackedSubI16x8,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_sub_i16x8
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_sub_i16x8.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::ShuffleI16x8 { lanes } => {
                     if PackedShuffleFastPattern::from_lanes(*lanes).is_some() {
@@ -281,7 +273,6 @@ pub(crate) fn emit(
                             SelectedInstructionKind::PackedShuffleI16x8 { lanes: *lanes },
                             builder
                                 .constraints
-                                .keys
                                 .packed_shuffle_i16x8
                                 .ok_or_else(invalid)?,
                         )
@@ -290,7 +281,6 @@ pub(crate) fn emit(
                             SelectedInstructionKind::PackedShuffleGeneralI16x8 { lanes: *lanes },
                             builder
                                 .constraints
-                                .keys
                                 .packed_shuffle_general_i16x8
                                 .ok_or_else(invalid)?,
                         )
@@ -298,33 +288,20 @@ pub(crate) fn emit(
                 }
                 PackedIntegerBinaryOperation::WrappingAddU8x16 => (
                     SelectedInstructionKind::PackedAddU8x16,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_add_u8x16
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_add_u8x16.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::MinI16x8 => (
                     SelectedInstructionKind::PackedMinI16x8,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_min_i16x8
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_min_i16x8.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::CmpGtI16x8 => (
                     SelectedInstructionKind::PackedCmpGtI16x8,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_cmpgt_i16x8
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_cmpgt_i16x8.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::BitAndI16x8 => (
                     SelectedInstructionKind::PackedBitAndI16x8,
                     builder
                         .constraints
-                        .keys
                         .packed_bit_and_i16x8
                         .ok_or_else(invalid)?,
                 ),
@@ -332,23 +309,17 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedBitAndNotI16x8,
                     builder
                         .constraints
-                        .keys
                         .packed_bit_andnot_i16x8
                         .ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::WrappingAddU32x4 => (
                     SelectedInstructionKind::PackedAddU32x4,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_add_u32x4
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_add_u32x4.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::UdotU8x16ToU32x4 => (
                     SelectedInstructionKind::PackedUdotU8x16ToU32x4,
                     builder
                         .constraints
-                        .keys
                         .packed_udot_u8x16_to_u32x4
                         .ok_or_else(invalid)?,
                 ),
@@ -356,7 +327,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedBitXorU64x2,
                     builder
                         .constraints
-                        .keys
                         .packed_bit_xor_u64x2
                         .ok_or_else(invalid)?,
                 ),
@@ -364,7 +334,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedClmulStepU64x2,
                     builder
                         .constraints
-                        .keys
                         .packed_clmul_step_u64x2
                         .ok_or_else(invalid)?,
                 ),
@@ -372,23 +341,17 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedAbsDiffI16x8,
                     builder
                         .constraints
-                        .keys
                         .packed_abs_diff_i16x8
                         .ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::WrappingMulI16x8 => (
                     SelectedInstructionKind::PackedMulI16x8,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_mul_i16x8
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_mul_i16x8.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::MulHighI16x8 => (
                     SelectedInstructionKind::PackedMulHighI16x8,
                     builder
                         .constraints
-                        .keys
                         .packed_mul_high_i16x8
                         .ok_or_else(invalid)?,
                 ),
@@ -396,47 +359,29 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedMulHighRoundScaleI16x8,
                     builder
                         .constraints
-                        .keys
                         .packed_mul_high_round_scale_i16x8
                         .ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::WrappingAddU64x2 => (
                     SelectedInstructionKind::PackedAddU64x2,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_add_u64x2
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_add_u64x2.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::WrappingSubU64x2 => (
                     SelectedInstructionKind::PackedSubU64x2,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_sub_u64x2
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_sub_u64x2.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::MaxI16x8 => (
                     SelectedInstructionKind::PackedMaxI16x8,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_max_i16x8
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_max_i16x8.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::CmpEqI16x8 => (
                     SelectedInstructionKind::PackedCmpEqI16x8,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_cmpeq_i16x8
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_cmpeq_i16x8.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::SaturatingAddU8x16 => (
                     SelectedInstructionKind::PackedSaturatingAddU8x16,
                     builder
                         .constraints
-                        .keys
                         .packed_saturating_add_u8x16
                         .ok_or_else(invalid)?,
                 ),
@@ -444,7 +389,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedSaturatingSubU8x16,
                     builder
                         .constraints
-                        .keys
                         .packed_saturating_sub_u8x16
                         .ok_or_else(invalid)?,
                 ),
@@ -452,7 +396,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedSaturatingAddI8x16,
                     builder
                         .constraints
-                        .keys
                         .packed_saturating_add_i8x16
                         .ok_or_else(invalid)?,
                 ),
@@ -460,7 +403,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedSaturatingSubI8x16,
                     builder
                         .constraints
-                        .keys
                         .packed_saturating_sub_i8x16
                         .ok_or_else(invalid)?,
                 ),
@@ -468,7 +410,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedSaturatingAddI16x8,
                     builder
                         .constraints
-                        .keys
                         .packed_saturating_add_i16x8
                         .ok_or_else(invalid)?,
                 ),
@@ -476,7 +417,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedSaturatingSubI16x8,
                     builder
                         .constraints
-                        .keys
                         .packed_saturating_sub_i16x8
                         .ok_or_else(invalid)?,
                 ),
@@ -484,7 +424,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedSaturatingAddU16x8,
                     builder
                         .constraints
-                        .keys
                         .packed_saturating_add_u16x8
                         .ok_or_else(invalid)?,
                 ),
@@ -492,95 +431,53 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedSaturatingSubU16x8,
                     builder
                         .constraints
-                        .keys
                         .packed_saturating_sub_u16x8
                         .ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::MinI8x16 => (
                     SelectedInstructionKind::PackedMinI8x16,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_min_i8x16
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_min_i8x16.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::MaxI8x16 => (
                     SelectedInstructionKind::PackedMaxI8x16,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_max_i8x16
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_max_i8x16.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::MinU16x8 => (
                     SelectedInstructionKind::PackedMinU16x8,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_min_u16x8
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_min_u16x8.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::MaxU16x8 => (
                     SelectedInstructionKind::PackedMaxU16x8,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_max_u16x8
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_max_u16x8.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::MinI32x4 => (
                     SelectedInstructionKind::PackedMinI32x4,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_min_i32x4
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_min_i32x4.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::MaxI32x4 => (
                     SelectedInstructionKind::PackedMaxI32x4,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_max_i32x4
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_max_i32x4.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::MinU32x4 => (
                     SelectedInstructionKind::PackedMinU32x4,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_min_u32x4
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_min_u32x4.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::MaxU32x4 => (
                     SelectedInstructionKind::PackedMaxU32x4,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_max_u32x4
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_max_u32x4.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::AvgU8x16 | PackedIntegerBinaryOperation::AvgU8x8 => (
                     SelectedInstructionKind::PackedAvgU8x16,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_avg_u8x16
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_avg_u8x16.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::AvgU16x8 => (
                     SelectedInstructionKind::PackedAvgU16x8,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_avg_u16x8
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_avg_u16x8.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::MulHighU16x8 => (
                     SelectedInstructionKind::PackedMulHighU16x8,
                     builder
                         .constraints
-                        .keys
                         .packed_mul_high_u16x8
                         .ok_or_else(invalid)?,
                 ),
@@ -588,7 +485,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedMulAddWordsToI32x4,
                     builder
                         .constraints
-                        .keys
                         .packed_mul_add_words_to_i32x4
                         .ok_or_else(invalid)?,
                 ),
@@ -596,39 +492,25 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedMulAddBytesU8I8SatToI16x8,
                     builder
                         .constraints
-                        .keys
                         .packed_mul_add_words_to_i32x4
                         .ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::CmpEqU64x2 => (
                     SelectedInstructionKind::PackedCmpEqU64x2,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_cmpeq_u64x2
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_cmpeq_u64x2.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::CmpGtI64x2 => (
                     SelectedInstructionKind::PackedCmpGtI64x2,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_cmpgt_i64x2
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_cmpgt_i64x2.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::ShuffleBytesU8x16 => (
                     SelectedInstructionKind::PackedTblU8x16,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_tbl_u8x16
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_tbl_u8x16.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::AlignRightBytesU8x16 { count } => (
                     SelectedInstructionKind::PackedAlignRightBytesU8x16 { count: *count },
                     builder
                         .constraints
-                        .keys
                         .packed_align_right_bytes_u8x16
                         .ok_or_else(invalid)?,
                 ),
@@ -636,31 +518,21 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedBitOrU8x16,
                     builder
                         .constraints
-                        .keys
                         .packed_bit_or_u8x16
                         .ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::CmpEqU8x16 => (
                     SelectedInstructionKind::PackedCmpEqU8x16,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_cmpeq_u8x16
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_cmpeq_u8x16.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::CmpGtI8x16 => (
                     SelectedInstructionKind::PackedCmpGtI8x16,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_cmpgt_i8x16
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_cmpgt_i8x16.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::BitAndU8x16 => (
                     SelectedInstructionKind::PackedBitAndU8x16,
                     builder
                         .constraints
-                        .keys
                         .packed_bit_and_u8x16
                         .ok_or_else(invalid)?,
                 ),
@@ -671,7 +543,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedBitAndU32x4,
                     builder
                         .constraints
-                        .keys
                         .packed_bit_and_u32x4
                         .ok_or_else(invalid)?,
                 ),
@@ -683,7 +554,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedBitAndNotU32x4,
                     builder
                         .constraints
-                        .keys
                         .packed_bit_andnot_u32x4
                         .ok_or_else(invalid)?,
                 ),
@@ -695,7 +565,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedBitXorU32x4,
                     builder
                         .constraints
-                        .keys
                         .packed_bit_xor_u32x4
                         .ok_or_else(invalid)?,
                 ),
@@ -707,55 +576,33 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedBitOrU32x4,
                     builder
                         .constraints
-                        .keys
                         .packed_bit_or_u32x4
                         .ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::WrappingSubU8x16 => (
                     SelectedInstructionKind::PackedSubU8x16,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_sub_u8x16
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_sub_u8x16.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::MinU8x16 => (
                     SelectedInstructionKind::PackedMinU8x16,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_min_u8x16
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_min_u8x16.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::MaxU8x16 => (
                     SelectedInstructionKind::PackedMaxU8x16,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_max_u8x16
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_max_u8x16.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::CmpEqU32x4 => (
                     SelectedInstructionKind::PackedCmpEqU32x4,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_cmpeq_u32x4
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_cmpeq_u32x4.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::CmpGtI32x4 => (
                     SelectedInstructionKind::PackedCmpGtI32x4,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_cmpgt_i32x4
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_cmpgt_i32x4.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::UnpackLowBytesU8x16 => (
                     SelectedInstructionKind::PackedUnpackLowBytesU8x16Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_add_u8x16_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -763,7 +610,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedUnpackHighBytesU8x16Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_add_u8x16_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -773,7 +619,6 @@ pub(crate) fn emit(
                     },
                     builder
                         .constraints
-                        .keys
                         .packed_shuffle_i16x8
                         .ok_or_else(invalid)?,
                 ),
@@ -783,7 +628,6 @@ pub(crate) fn emit(
                     },
                     builder
                         .constraints
-                        .keys
                         .packed_shuffle_i16x8
                         .ok_or_else(invalid)?,
                 ),
@@ -795,7 +639,6 @@ pub(crate) fn emit(
                     },
                     builder
                         .constraints
-                        .keys
                         .packed_shuffle_i16x8
                         .ok_or_else(invalid)?,
                 ),
@@ -807,7 +650,6 @@ pub(crate) fn emit(
                     },
                     builder
                         .constraints
-                        .keys
                         .packed_shuffle_i16x8
                         .ok_or_else(invalid)?,
                 ),
@@ -819,7 +661,6 @@ pub(crate) fn emit(
                     },
                     builder
                         .constraints
-                        .keys
                         .packed_shuffle_i16x8
                         .ok_or_else(invalid)?,
                 ),
@@ -831,80 +672,49 @@ pub(crate) fn emit(
                     },
                     builder
                         .constraints
-                        .keys
                         .packed_shuffle_i16x8
                         .ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::WrappingAddI32x4 => (
                     SelectedInstructionKind::PackedAddU32x4,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_add_u32x4
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_add_u32x4.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::WrappingMulI32x4 => (
                     SelectedInstructionKind::PackedMulI32x4,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_mul_i32x4
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_mul_i32x4.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::WrappingSubI32x4
                 | PackedIntegerBinaryOperation::WrappingSubU32x4 => (
                     SelectedInstructionKind::PackedSubI32x4,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_sub_i32x4
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_sub_i32x4.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::PackI32x4PairToI16x8Saturating => (
                     SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating,
                     builder
                         .constraints
-                        .keys
                         .packed_pack_i32x4_pair_to_i16x8_saturating
                         .ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::ConcatU8x8 => (
                     SelectedInstructionKind::PackedConcatU8x8,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_concat_u8x8
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_concat_u8x8.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::WidenAddU8x8ToI16x8 => (
                     SelectedInstructionKind::PackedWidenAddU8x8ToI16x8,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_concat_u8x8
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_concat_u8x8.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::WidenAddLowU8x16ToI16x8 => (
                     SelectedInstructionKind::PackedWidenAddLowU8x16ToI16x8,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_concat_u8x8
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_concat_u8x8.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::WidenAddHighU8x16ToI16x8 => (
                     SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_concat_u8x8
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_concat_u8x8.ok_or_else(invalid)?,
                 ),
                 PackedIntegerBinaryOperation::WidenMulU8x8ToU16x8 => (
                     SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_abs_diff_i16x8_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -912,7 +722,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedCmpGeU16x8Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_abs_diff_i16x8_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -920,7 +729,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedCmpGtU16x8Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_abs_diff_i16x8_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -928,7 +736,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedSubHalvingU16x8Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_abs_diff_i16x8_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -936,7 +743,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedShiftLanesI16x8Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_shift_lanes_i16x8_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -944,7 +750,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedShiftLanesU16x8Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_shift_lanes_i16x8_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -952,7 +757,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating,
                     builder
                         .constraints
-                        .keys
                         .packed_narrow_pair_i16x8_to_u8x16_saturating
                         .ok_or_else(invalid)?,
                 ),
@@ -1098,7 +902,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedShiftRightArithmeticI16x8 { count: *count },
                     builder
                         .constraints
-                        .keys
                         .packed_shift_right_i16x8
                         .ok_or_else(invalid)?,
                 ),
@@ -1107,7 +910,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedWidenU8x8ToI16x8,
                     builder
                         .constraints
-                        .keys
                         .packed_widen_u8x8_to_i16x8
                         .ok_or_else(invalid)?,
                 ),
@@ -1116,7 +918,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedNarrowI16x8ToU8x8Saturating,
                     builder
                         .constraints
-                        .keys
                         .packed_narrow_i16x8_to_u8x8_saturating
                         .ok_or_else(invalid)?,
                 ),
@@ -1125,7 +926,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedLoadI16x4ZeroExtend,
                     builder
                         .constraints
-                        .keys
                         .packed_load_i16x4_zero_extend
                         .ok_or_else(invalid)?,
                 ),
@@ -1134,7 +934,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedWidenU8x4ToI16x8,
                     builder
                         .constraints
-                        .keys
                         .packed_widen_u8x4_to_i16x8
                         .ok_or_else(invalid)?,
                 ),
@@ -1143,7 +942,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedNarrowI16x8ToU8x4Saturating,
                     builder
                         .constraints
-                        .keys
                         .packed_narrow_i16x8_to_u8x4_saturating
                         .ok_or_else(invalid)?,
                 ),
@@ -1152,7 +950,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedAbsI16x8,
                     builder
                         .constraints
-                        .keys
                         .packed_abs_i16x8
                         .ok_or_else(invalid)?,
                 ),
@@ -1161,7 +958,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedAbsI8x16,
                     builder
                         .constraints
-                        .keys
                         .packed_abs_i8x16
                         .ok_or_else(invalid)?,
                 ),
@@ -1170,7 +966,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedAbsI32x4,
                     builder
                         .constraints
-                        .keys
                         .packed_abs_i32x4
                         .ok_or_else(invalid)?,
                 ),
@@ -1179,7 +974,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { count: *count },
                     builder
                         .constraints
-                        .keys
                         .packed_shift_right_i32x4
                         .ok_or_else(invalid)?,
                 ),
@@ -1189,7 +983,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedShiftLeftU32x4 { count: *count },
                     builder
                         .constraints
-                        .keys
                         .packed_shift_left_u32x4
                         .ok_or_else(invalid)?,
                 ),
@@ -1199,7 +992,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedShiftRightLogicalU32x4 { count: *count },
                     builder
                         .constraints
-                        .keys
                         .packed_shift_right_logical_u32x4
                         .ok_or_else(invalid)?,
                 ),
@@ -1212,7 +1004,6 @@ pub(crate) fn emit(
                     },
                     builder
                         .constraints
-                        .keys
                         .packed_convert_f32x4_to_i32x4_saturating_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -1225,7 +1016,6 @@ pub(crate) fn emit(
                     },
                     builder
                         .constraints
-                        .keys
                         .packed_convert_f32x4_to_i32x4_saturating_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -1234,7 +1024,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedShiftLeftI16x8 { count: *count },
                     builder
                         .constraints
-                        .keys
                         .packed_shift_left_i16x8
                         .ok_or_else(invalid)?,
                 ),
@@ -1243,7 +1032,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedShiftRightLogicalI16x8 { count: *count },
                     builder
                         .constraints
-                        .keys
                         .packed_shift_right_logical_i16x8
                         .ok_or_else(invalid)?,
                 ),
@@ -1252,7 +1040,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedShiftLeftU64x2 { count: *count },
                     builder
                         .constraints
-                        .keys
                         .packed_shift_left_u64x2
                         .ok_or_else(invalid)?,
                 ),
@@ -1261,7 +1048,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedShiftRightLogicalU64x2 { count: *count },
                     builder
                         .constraints
-                        .keys
                         .packed_shift_right_logical_u64x2
                         .ok_or_else(invalid)?,
                 ),
@@ -1270,7 +1056,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedShiftLeftBytesU8x16 { count: *count },
                     builder
                         .constraints
-                        .keys
                         .packed_shift_left_bytes_u8x16
                         .ok_or_else(invalid)?,
                 ),
@@ -1279,7 +1064,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedShiftRightBytesU8x16 { count: *count },
                     builder
                         .constraints
-                        .keys
                         .packed_shift_right_bytes_u8x16
                         .ok_or_else(invalid)?,
                 ),
@@ -1288,7 +1072,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedShuffleU32x4 { control: *control },
                     builder
                         .constraints
-                        .keys
                         .packed_shuffle_u32x4
                         .ok_or_else(invalid)?,
                 ),
@@ -1297,7 +1080,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedWidenI16x4ToI32x4,
                     builder
                         .constraints
-                        .keys
                         .packed_widen_i16x4_to_i32x4
                         .ok_or_else(invalid)?,
                 ),
@@ -1306,7 +1088,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedNarrowI32x4ToI16x4Saturating,
                     builder
                         .constraints
-                        .keys
                         .packed_narrow_i32x4_to_i16x4_saturating
                         .ok_or_else(invalid)?,
                 ),
@@ -1315,7 +1096,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedDeinterleave3U8x16,
                     builder
                         .constraints
-                        .keys
                         .packed_deinterleave3_u8x16
                         .ok_or_else(invalid)?,
                 ),
@@ -1324,7 +1104,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedInterleave3U8x16,
                     builder
                         .constraints
-                        .keys
                         .packed_interleave3_u8x16
                         .ok_or_else(invalid)?,
                 ),
@@ -1333,7 +1112,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedDeinterleave4U8x16,
                     builder
                         .constraints
-                        .keys
                         .packed_deinterleave4_u8x16
                         .ok_or_else(invalid)?,
                 ),
@@ -1342,7 +1120,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedInterleave4U8x16,
                     builder
                         .constraints
-                        .keys
                         .packed_interleave4_u8x16
                         .ok_or_else(invalid)?,
                 ),
@@ -1351,7 +1128,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedInterleave4U8x8,
                     builder
                         .constraints
-                        .keys
                         .packed_interleave4_u8x8
                         .ok_or_else(invalid)?,
                 ),
@@ -1360,7 +1136,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedWidenDupU8x4ToI16x8,
                     builder
                         .constraints
-                        .keys
                         .packed_widen_dup_u8x4_to_i16x8
                         .ok_or_else(invalid)?,
                 ),
@@ -1371,7 +1146,6 @@ pub(crate) fn emit(
                     },
                     builder
                         .constraints
-                        .keys
                         .packed_rounding_shift_right_i32x4
                         .ok_or_else(invalid)?,
                 ),
@@ -1380,7 +1154,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedWidenLowI16x8ToI32x4,
                     builder
                         .constraints
-                        .keys
                         .packed_widen_low_i16x8_to_i32x4
                         .ok_or_else(invalid)?,
                 ),
@@ -1389,7 +1162,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedWidenHighI16x8ToI32x4,
                     builder
                         .constraints
-                        .keys
                         .packed_widen_high_i16x8_to_i32x4
                         .ok_or_else(invalid)?,
                 ),
@@ -1398,7 +1170,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedMovemaskU8x16,
                     builder
                         .constraints
-                        .keys
                         .packed_movemask_u8x16
                         .ok_or_else(invalid)?,
                 ),
@@ -1407,7 +1178,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedMovemaskU32x4,
                     builder
                         .constraints
-                        .keys
                         .packed_movemask_u32x4
                         .ok_or_else(invalid)?,
                 ),
@@ -1416,7 +1186,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedMovemaskU64x2,
                     builder
                         .constraints
-                        .keys
                         .packed_movemask_u64x2
                         .ok_or_else(invalid)?,
                 ),
@@ -1425,7 +1194,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedBitOrU32x4,
                     builder
                         .constraints
-                        .keys
                         .packed_bit_or_u32x4
                         .ok_or_else(invalid)?,
                 ),
@@ -1446,7 +1214,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedCopy128Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_copy_128_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -1469,7 +1236,6 @@ pub(crate) fn emit(
                     },
                     builder
                         .constraints
-                        .keys
                         .packed_reduce_int_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -1520,164 +1286,92 @@ pub(crate) fn emit(
             let (kind, key, (left_bytes, right_bytes)) = match operation {
                 semantic_vocabulary::PackedFloatBinaryOperation::AddF32x4 => (
                     SelectedInstructionKind::PackedAddF32x4,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_add_f32x4
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_add_f32x4.ok_or_else(invalid)?,
                     (16, 16),
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::SubF32x4 => (
                     SelectedInstructionKind::PackedSubF32x4,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_sub_f32x4
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_sub_f32x4.ok_or_else(invalid)?,
                     (16, 16),
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::MulF32x4 => (
                     SelectedInstructionKind::PackedMulF32x4,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_mul_f32x4
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_mul_f32x4.ok_or_else(invalid)?,
                     (16, 16),
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::DivF32x4 => (
                     SelectedInstructionKind::PackedDivF32x4,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_div_f32x4
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_div_f32x4.ok_or_else(invalid)?,
                     (16, 16),
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::AddF64x2 => (
                     SelectedInstructionKind::PackedAddF64x2,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_add_f64x2
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_add_f64x2.ok_or_else(invalid)?,
                     (16, 16),
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::SubF64x2 => (
                     SelectedInstructionKind::PackedSubF64x2,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_sub_f64x2
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_sub_f64x2.ok_or_else(invalid)?,
                     (16, 16),
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::MulF64x2 => (
                     SelectedInstructionKind::PackedMulF64x2,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_mul_f64x2
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_mul_f64x2.ok_or_else(invalid)?,
                     (16, 16),
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::DivF64x2 => (
                     SelectedInstructionKind::PackedDivF64x2,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_div_f64x2
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_div_f64x2.ok_or_else(invalid)?,
                     (16, 16),
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::MinF32x4 => (
                     SelectedInstructionKind::PackedMinF32x4,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_min_f32x4
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_min_f32x4.ok_or_else(invalid)?,
                     (16, 16),
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::MaxF32x4 => (
                     SelectedInstructionKind::PackedMaxF32x4,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_max_f32x4
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_max_f32x4.ok_or_else(invalid)?,
                     (16, 16),
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::MinF64x2 => (
                     SelectedInstructionKind::PackedMinF64x2,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_min_f64x2
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_min_f64x2.ok_or_else(invalid)?,
                     (16, 16),
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::MaxF64x2 => (
                     SelectedInstructionKind::PackedMaxF64x2,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_max_f64x2
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_max_f64x2.ok_or_else(invalid)?,
                     (16, 16),
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::CmpEqF32x4 => (
                     SelectedInstructionKind::PackedCmpEqF32x4,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_cmpeq_f32x4
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_cmpeq_f32x4.ok_or_else(invalid)?,
                     (16, 16),
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::CmpLtF32x4 => (
                     SelectedInstructionKind::PackedCmpLtF32x4,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_cmplt_f32x4
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_cmplt_f32x4.ok_or_else(invalid)?,
                     (16, 16),
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::CmpLeF32x4 => (
                     SelectedInstructionKind::PackedCmpLeF32x4,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_cmple_f32x4
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_cmple_f32x4.ok_or_else(invalid)?,
                     (16, 16),
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::CmpEqF64x2 => (
                     SelectedInstructionKind::PackedCmpEqF64x2,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_cmpeq_f64x2
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_cmpeq_f64x2.ok_or_else(invalid)?,
                     (16, 16),
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::CmpLtF64x2 => (
                     SelectedInstructionKind::PackedCmpLtF64x2,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_cmplt_f64x2
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_cmplt_f64x2.ok_or_else(invalid)?,
                     (16, 16),
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::CmpLeF64x2 => (
                     SelectedInstructionKind::PackedCmpLeF64x2,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_cmple_f64x2
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_cmple_f64x2.ok_or_else(invalid)?,
                     (16, 16),
                 ),
                 semantic_vocabulary::PackedFloatBinaryOperation::AddF32x16
@@ -1716,41 +1410,27 @@ pub(crate) fn emit(
             let (kind, key) = match operation {
                 semantic_vocabulary::PackedFloatUnaryOperation::SqrtF32x4 => (
                     SelectedInstructionKind::PackedSqrtF32x4,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_sqrt_f32x4
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_sqrt_f32x4.ok_or_else(invalid)?,
                 ),
                 semantic_vocabulary::PackedFloatUnaryOperation::NegF32x4 => (
                     SelectedInstructionKind::PackedNegF32x4,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_neg_f32x4
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_neg_f32x4.ok_or_else(invalid)?,
                 ),
                 semantic_vocabulary::PackedFloatUnaryOperation::ShuffleF32x4 { control } => (
                     SelectedInstructionKind::PackedShuffleU32x4 { control: *control },
                     builder
                         .constraints
-                        .keys
                         .packed_shuffle_u32x4
                         .ok_or_else(invalid)?,
                 ),
                 semantic_vocabulary::PackedFloatUnaryOperation::SqrtF64x2 => (
                     SelectedInstructionKind::PackedSqrtF64x2,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_sqrt_f64x2
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_sqrt_f64x2.ok_or_else(invalid)?,
                 ),
                 semantic_vocabulary::PackedFloatUnaryOperation::ConvertI32x4ToF32x4 => (
                     SelectedInstructionKind::PackedConvertI32x4ToF32x4,
                     builder
                         .constraints
-                        .keys
                         .packed_convert_i32x4_to_f32x4
                         .ok_or_else(invalid)?,
                 ),
@@ -1762,7 +1442,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedConvertF16x4ToF32x4Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_convert_f16x4_f32x4_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -1770,7 +1449,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedConvertF32x4ToF16x4Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_convert_f16x4_f32x4_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -1778,7 +1456,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating,
                     builder
                         .constraints
-                        .keys
                         .packed_convert_f32x4_to_i32x4_saturating
                         .ok_or_else(invalid)?,
                 ),
@@ -1786,7 +1463,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedAbsF32x4Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_convert_f32x4_to_i32x4_saturating_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -1794,7 +1470,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedAbsF64x2Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_convert_f32x4_to_i32x4_saturating_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -1802,7 +1477,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedNegF64x2Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_convert_f32x4_to_i32x4_saturating_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -1817,7 +1491,6 @@ pub(crate) fn emit(
                     },
                     builder
                         .constraints
-                        .keys
                         .packed_convert_f32x4_to_i32x4_saturating_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -1828,7 +1501,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedCopy128Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_copy_128_reg
                         .ok_or_else(invalid)?,
                 ),
@@ -1870,7 +1542,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedTableLookup2U8x16,
                     builder
                         .constraints
-                        .keys
                         .packed_table_lookup_2_u8x16
                         .ok_or_else(invalid)?,
                     vec![(a, 16), (b, 16), (c, 16)],
@@ -1879,7 +1550,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedMulAddI16x8Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_mul_add_i16x8_reg
                         .ok_or_else(invalid)?,
                     vec![(a, 16), (b, 16), (c, 16)],
@@ -1888,7 +1558,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedMulSubI16x8Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_mul_add_i16x8_reg
                         .ok_or_else(invalid)?,
                     vec![(a, 16), (b, 16), (c, 16)],
@@ -1897,7 +1566,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg,
                     builder
                         .constraints
-                        .keys
                         .packed_mul_add_i16x8_reg
                         .ok_or_else(invalid)?,
                     vec![(a, 8), (b, 8), (c, 16)],
@@ -1906,7 +1574,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedUdotAddU8x16ToU32x4,
                     builder
                         .constraints
-                        .keys
                         .packed_dot_add_u8x16_to_u32x4
                         .ok_or_else(invalid)?,
                     vec![(a, 16), (b, 16), (c, 16)],
@@ -1915,7 +1582,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedSdotAddI8x16ToI32x4,
                     builder
                         .constraints
-                        .keys
                         .packed_dot_add_u8x16_to_u32x4
                         .ok_or_else(invalid)?,
                     vec![(a, 16), (b, 16), (c, 16)],
@@ -1929,7 +1595,6 @@ pub(crate) fn emit(
                     SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4,
                     builder
                         .constraints
-                        .keys
                         .packed_usdot_add_u8_i8x16_to_i32x4
                         .ok_or_else(invalid)?,
                     vec![(a, 16), (b, 16), (c, 16)],
@@ -1954,27 +1619,18 @@ pub(crate) fn emit(
             let (kind, key, inputs) = match operation {
                 semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x4 => (
                     SelectedInstructionKind::PackedFmaF32x4,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_fma_f32x4
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_fma_f32x4.ok_or_else(invalid)?,
                     vec![(a, 16), (b, 16), (c, 16)],
                 ),
                 semantic_vocabulary::PackedFloatTernaryOperation::FmaF64x2 => (
                     SelectedInstructionKind::PackedFmaF64x2,
-                    builder
-                        .constraints
-                        .keys
-                        .packed_fma_f64x2
-                        .ok_or_else(invalid)?,
+                    builder.constraints.packed_fma_f64x2.ok_or_else(invalid)?,
                     vec![(a, 16), (b, 16), (c, 16)],
                 ),
                 semantic_vocabulary::PackedFloatTernaryOperation::BitSelectF32x4 => (
                     SelectedInstructionKind::PackedBitSelectF32x4,
                     builder
                         .constraints
-                        .keys
                         .packed_bit_select_f32x4
                         .ok_or_else(invalid)?,
                     vec![(a, 16), (b, 16), (c, 16)],
@@ -2166,18 +1822,18 @@ pub(crate) fn emit(
     if packed_register_path_supported(target_env, &row.kind)
         && matches!(result_shape.byte_size, 4 | 8 | 16)
         && all_inputs_loadable
-        && let Some((reg_kind, reg_key)) = packed_reg_equivalent(kind, &builder.constraints.keys)
+        && let Some((reg_kind, reg_key)) = packed_reg_equivalent(kind, builder.constraints)
     {
-        let packed_load_128 = builder.constraints.keys.packed_load_128;
-        let packed_load_64_zero_extend = builder.constraints.keys.packed_load_64_zero_extend;
-        let packed_load_32_zero_extend = builder.constraints.keys.packed_load_32_zero_extend;
-        let packed_store_128 = builder.constraints.keys.packed_store_128;
-        let packed_store_64 = builder.constraints.keys.packed_store_64;
-        let packed_store_32 = builder.constraints.keys.packed_store_32;
-        let packed_to_gpr64 = builder.constraints.keys.packed_to_gpr64;
-        let packed_high_to_gpr64 = builder.constraints.keys.packed_high_to_gpr64;
-        let gpr_store = builder.constraints.keys.store;
-        let copy_i64 = builder.constraints.keys.copy_i64;
+        let packed_load_128 = builder.constraints.packed_load_128;
+        let packed_load_64_zero_extend = builder.constraints.packed_load_64_zero_extend;
+        let packed_load_32_zero_extend = builder.constraints.packed_load_32_zero_extend;
+        let packed_store_128 = builder.constraints.packed_store_128;
+        let packed_store_64 = builder.constraints.packed_store_64;
+        let packed_store_32 = builder.constraints.packed_store_32;
+        let packed_to_gpr64 = builder.constraints.packed_to_gpr64;
+        let packed_high_to_gpr64 = builder.constraints.packed_high_to_gpr64;
+        let gpr_store = builder.constraints.store;
+        let copy_i64 = builder.constraints.copy_i64;
         let can_load_all = inputs.iter().all(|input| match input {
             PackedInput::Vector(_) => true,
             PackedInput::Memory { bytes: 16, .. } => packed_load_128.is_some(),
@@ -2220,7 +1876,7 @@ pub(crate) fn emit(
                             inst,
                             target,
                             result_shape.byte_size,
-                            &builder.constraints.keys,
+                            builder.constraints,
                             target_env,
                         )
                     },

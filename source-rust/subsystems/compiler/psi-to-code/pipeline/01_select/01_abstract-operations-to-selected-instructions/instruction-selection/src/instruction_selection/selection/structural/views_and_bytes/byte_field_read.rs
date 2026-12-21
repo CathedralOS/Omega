@@ -72,7 +72,7 @@ pub(crate) fn read_byte(
     )?;
     builder.emit(
         SelectedInstructionKind::Load8Indexed,
-        builder.constraints.keys.load8_indexed.ok_or(invalid())?,
+        builder.constraints.load8_indexed.ok_or(invalid())?,
         &[payload, index_register, output],
         operation_provenance(row, vec![*index, *length, definition.value]),
     )?;

@@ -30,9 +30,9 @@
 
 use register_model::{PreparedRegisterConstraintCatalog, RegisterClassId};
 use selected_instructions::{
-    SelectedBlockId, SelectedBlockOrigin, SelectedFunction, SelectedInstruction,
-    SelectedInstructionId, SelectedInstructionKind, SelectedInstructionProvenance,
-    SelectedMemoryAccessOrigin, SelectedSelectionConstraints, SelectedSuccessorRole,
+    SelectedBlockId, SelectedBlockOrigin, SelectedConstraintKeys, SelectedFunction,
+    SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+    SelectedInstructionProvenance, SelectedMemoryAccessOrigin, SelectedSuccessorRole,
     SelectedTerminator, SelectedValueTransport, VirtualRegisterId, VirtualRegisterOrigin,
     terminator_instruction, terminator_instruction_mut, terminator_successors,
     terminator_successors_mut,
@@ -51,20 +51,20 @@ struct CopySpec {
 
 impl CopySpec {
     fn from_constraints(
-        constraints: &SelectedSelectionConstraints,
+        constraints: &SelectedConstraintKeys,
         catalog: &PreparedRegisterConstraintCatalog,
     ) -> Result<Self, SelectedInstructionError> {
-        let copy_i64_key = constraints.keys.copy_i64;
+        let copy_i64_key = constraints.copy_i64;
         let copy_i64_class = row(catalog, copy_i64_key)?
             .operands
             .first()
             .ok_or_else(SelectedInstructionError::custody)?
             .class;
-        let copy_float64 = constraints.keys.copy_float64.and_then(|key| {
+        let copy_float64 = constraints.copy_float64.and_then(|key| {
             let class = row(catalog, key).ok()?.operands.first()?.class;
             Some((key, class))
         });
-        let copy_128 = constraints.keys.packed_copy_128_reg.and_then(|key| {
+        let copy_128 = constraints.packed_copy_128_reg.and_then(|key| {
             let class = row(catalog, key).ok()?.operands.first()?.class;
             Some((key, class))
         });
@@ -222,7 +222,7 @@ fn prune_unreachable_blocks(
 #[cfg(test)]
 pub(crate) fn contract(
     function: &mut SelectedFunction,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
 ) -> Result<(), SelectedInstructionError> {
     contract_inner(function, constraints, catalog, None)
@@ -230,7 +230,7 @@ pub(crate) fn contract(
 
 pub(crate) fn contract_with_tracking(
     function: &mut SelectedFunction,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
     tracking: &mut crate::instruction_selection::selection::scalar_graph::fact_transport::SelectionFactTracking,
 ) -> Result<(), SelectedInstructionError> {
@@ -239,7 +239,7 @@ pub(crate) fn contract_with_tracking(
 
 fn contract_inner(
     function: &mut SelectedFunction,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
     mut tracking: Option<
         &mut crate::instruction_selection::selection::scalar_graph::fact_transport::SelectionFactTracking,
@@ -2513,10 +2513,10 @@ fn shift_settlements(
 /// target constraint catalog supplies `keys.branch_if_zero`.
 pub(crate) fn fuse_compare_zero_branches(
     function: &mut SelectedFunction,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
 ) -> Result<(), SelectedInstructionError> {
-    let Some(branch_if_zero_key) = constraints.keys.branch_if_zero else {
+    let Some(branch_if_zero_key) = constraints.branch_if_zero else {
         return Ok(());
     };
     let has_compare_branch_candidate = function.blocks.iter().any(|block| {
@@ -2724,7 +2724,7 @@ fn block_has_mul_before_add(instructions: &[SelectedInstruction]) -> bool {
 #[cfg(test)]
 pub(crate) fn fuse_multiply_add(
     function: &mut SelectedFunction,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
 ) -> Result<(), SelectedInstructionError> {
     fuse_multiply_add_inner(function, constraints, catalog, None)
@@ -2732,7 +2732,7 @@ pub(crate) fn fuse_multiply_add(
 
 pub(crate) fn fuse_multiply_add_with_register_flags(
     function: &mut SelectedFunction,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
     register_flags: &mut Vec<bool>,
 ) -> Result<(), SelectedInstructionError> {
@@ -2741,11 +2741,11 @@ pub(crate) fn fuse_multiply_add_with_register_flags(
 
 fn fuse_multiply_add_inner(
     function: &mut SelectedFunction,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
     register_flags: Option<&mut Vec<bool>>,
 ) -> Result<(), SelectedInstructionError> {
-    let Some(madd_key) = constraints.keys.multiply_add_i64 else {
+    let Some(madd_key) = constraints.multiply_add_i64 else {
         return Ok(());
     };
     let constraint_row = row(catalog, madd_key)?;
@@ -3292,7 +3292,7 @@ fn block_has_rotate_candidate(instructions: &[SelectedInstruction]) -> bool {
 #[cfg(test)]
 pub(crate) fn fuse_rotate_right(
     function: &mut SelectedFunction,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
 ) -> Result<(), SelectedInstructionError> {
     fuse_rotate_right_inner(function, constraints, catalog, None)
@@ -3300,7 +3300,7 @@ pub(crate) fn fuse_rotate_right(
 
 pub(crate) fn fuse_rotate_right_with_register_flags(
     function: &mut SelectedFunction,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
     register_flags: &mut Vec<bool>,
 ) -> Result<(), SelectedInstructionError> {
@@ -3309,11 +3309,11 @@ pub(crate) fn fuse_rotate_right_with_register_flags(
 
 fn fuse_rotate_right_inner(
     function: &mut SelectedFunction,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
     register_flags: Option<&mut Vec<bool>>,
 ) -> Result<(), SelectedInstructionError> {
-    let ror_key = constraints.keys.extend_integer_word;
+    let ror_key = constraints.extend_integer_word;
     let ror_row = row(catalog, ror_key)?;
     if ror_row.operands.len() != 2
         || ror_row.operands[0].access != register_model::RegisterOperandAccess::Use

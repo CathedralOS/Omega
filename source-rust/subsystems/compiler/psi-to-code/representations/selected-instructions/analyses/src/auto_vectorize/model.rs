@@ -109,9 +109,9 @@ impl VectorBinaryOp {
 
     pub(super) fn kind_and_key(
         self,
-        constraints: &SelectedSelectionConstraints,
+        constraints: &SelectedConstraintKeys,
     ) -> Option<(SelectedInstructionKind, RegisterConstraintKey)> {
-        let keys = &constraints.keys;
+        let keys = constraints;
         match self {
             Self::SaturatingAddU8 => Some((
                 SelectedInstructionKind::PackedSaturatingAddU8x16Reg,

@@ -310,7 +310,7 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
     ) -> Result<VirtualRegisterId, SelectedInstructionError> {
         let dst = self.reg()?;
         let prov = self.take_provenance();
-        let key = self.builder.constraints.keys.copy_i64;
+        let key = self.builder.constraints.copy_i64;
         self.builder.emit_integer(
             SelectedInstructionKind::BitwiseNotI64,
             key,
@@ -329,7 +329,7 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
         let prov = self.take_provenance();
         self.builder.emit(
             SelectedInstructionKind::CompareI64,
-            self.builder.constraints.keys.compare_i64,
+            self.builder.constraints.compare_i64,
             &[left, right],
             prov,
         )?;
@@ -337,7 +337,7 @@ impl<'a, 'b> WideEmitter<'a, 'b> {
         let prov = self.take_provenance();
         self.builder.emit(
             materialize,
-            self.builder.constraints.keys.materialize_boolean,
+            self.builder.constraints.materialize_boolean,
             &[dst],
             prov,
         )?;

@@ -198,7 +198,6 @@ impl Emission<'_> {
                 SelectedInstructionKind::Load8 { byte_offset: byte },
                 builder
                     .constraints
-                    .keys
                     .load8
                     .ok_or_else(|| failure("profile validation target lacks byte loads"))?,
                 &[address, output],

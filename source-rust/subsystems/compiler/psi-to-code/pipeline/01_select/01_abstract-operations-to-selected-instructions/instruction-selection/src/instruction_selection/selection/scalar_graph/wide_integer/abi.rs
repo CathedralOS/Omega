@@ -8,8 +8,7 @@ use crate::instruction_selection::selection::aggregate_result_input::indirect_re
 use crate::instruction_selection::selection::construction::scalar_graph::{
     Builder, LegalizedScalarInstructionKind, SelectedInstructionKind,
     SelectedInstructionProvenance, ValueLocation, VirtualRegister, VirtualRegisterId,
-    VirtualRegisterOrigin, call_arguments, cleanup_call, fixed_input_constraint, next_index, row,
-    value_provenance,
+    VirtualRegisterOrigin, call_arguments, cleanup_call, next_index, row, value_provenance,
 };
 use calling_conventions::{IndirectPointerLocation, ValuePlacement};
 use legalized_operations::LegalizedScalarInstruction;
@@ -89,17 +88,9 @@ pub(crate) fn entry_parameters(
             ] if *byte_size == expected_shape.byte_size => {
                 let src_ptr = match pointer {
                     IndirectPointerLocation::Register(register) => {
-                        let fixed = fixed_input_constraint(
-                            source.machine,
-                            parameter.value,
-                            index,
-                            *register,
-                            &builder.constraints.fixed_inputs,
-                        )
-                        .ok_or_else(invalid)?;
-                        if environment.fixed_register_view(*register) != Some(fixed.fixed_view) {
-                            return Err(invalid());
-                        }
+                        let fixed_view = environment
+                            .fixed_register_view(*register)
+                            .ok_or_else(invalid)?;
                         let id = VirtualRegisterId(next_index(builder.registers.len())?);
                         builder.registers.push(VirtualRegister {
                             id,
@@ -110,7 +101,7 @@ pub(crate) fn entry_parameters(
                                 parameter_index: index,
                             },
                             definition_site: Some(parameter.definition_site),
-                            entry_fixed_view: Some(fixed.fixed_view),
+                            entry_fixed_view: Some(fixed_view),
                         });
                         let retained = scratch_u64_reg(builder, 1)?;
                         builder.emit_copy_i64(id, retained, prov.clone())?;
@@ -156,18 +147,9 @@ pub(crate) fn entry_parameters(
                             value_byte_offset,
                             ..
                         } => {
-                            let fixed = fixed_input_constraint(
-                                source.machine,
-                                parameter.value,
-                                index,
-                                *register,
-                                &builder.constraints.fixed_inputs,
-                            )
-                            .ok_or_else(invalid)?;
-                            if environment.fixed_register_view(*register) != Some(fixed.fixed_view)
-                            {
-                                return Err(invalid());
-                            }
+                            let fixed_view = environment
+                                .fixed_register_view(*register)
+                                .ok_or_else(invalid)?;
                             let id = VirtualRegisterId(next_index(builder.registers.len())?);
                             builder.registers.push(VirtualRegister {
                                 id,
@@ -178,7 +160,7 @@ pub(crate) fn entry_parameters(
                                     parameter_index: index,
                                 },
                                 definition_site: Some(parameter.definition_site),
-                                entry_fixed_view: Some(fixed.fixed_view),
+                                entry_fixed_view: Some(fixed_view),
                             });
                             let retained = scratch_u64_reg(builder, *value_byte_offset)?;
                             builder.emit_copy_i64(id, retained, prov.clone())?;
@@ -589,14 +571,13 @@ pub(crate) fn emit_wide_return(
         copy_words_straight_line(builder, src_ptr, dst_ptr, limbs(integer), &prov)?;
         builder.emit(
             SelectedInstructionKind::ReturnUnit,
-            builder.constraints.keys.return_unit,
+            builder.constraints.return_unit,
             &[],
             prov,
         )?;
     } else {
         let key = builder
             .constraints
-            .keys
             .return_aggregate
             .iter()
             .find(|key| {

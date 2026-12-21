@@ -16,15 +16,15 @@ fn compare_capabilities(state: &Builder<'_>) -> ImmediateCapabilities {
         architecture: state.environment.target().architecture,
         add_i64_immediate: state
             .catalog
-            .constraint(state.constraints.keys.add_i64_immediate)
+            .constraint(state.constraints.add_i64_immediate)
             .is_some(),
         subtract_i64_immediate: state
             .catalog
-            .constraint(state.constraints.keys.subtract_i64_immediate)
+            .constraint(state.constraints.subtract_i64_immediate)
             .is_some(),
         compare_i64_immediate: state
             .catalog
-            .constraint(state.constraints.keys.compare_i64_immediate)
+            .constraint(state.constraints.compare_i64_immediate)
             .is_some(),
     }
 }
@@ -130,14 +130,14 @@ pub(crate) fn emit(
                     let (kind, key) = if effective_immediate == 0 {
                         (
                             SelectedInstructionKind::CompareI64Zero,
-                            state.constraints.keys.compare_i64_zero,
+                            state.constraints.compare_i64_zero,
                         )
                     } else {
                         (
                             SelectedInstructionKind::CompareI64Immediate {
                                 immediate: IntegerValue::Unsigned(u128::from(effective_immediate)),
                             },
-                            state.constraints.keys.compare_i64_immediate,
+                            state.constraints.compare_i64_immediate,
                         )
                     };
                     (
@@ -179,7 +179,7 @@ pub(crate) fn emit(
                     let materialize = materialize_comparison(predicate, signed);
                     (
                         SelectedInstructionKind::CompareI64,
-                        state.constraints.keys.compare_i64,
+                        state.constraints.compare_i64,
                         [left_register, right_register],
                         2usize,
                         operation_provenance(operation, vec![left, right, result.value]),
@@ -199,7 +199,7 @@ pub(crate) fn emit(
                 }
                 (
                     SelectedInstructionKind::CompareI64Zero,
-                    state.constraints.keys.compare_i64_zero,
+                    state.constraints.compare_i64_zero,
                     [input, input],
                     1usize,
                     operation_provenance(operation, vec![operand, result.value]),
@@ -217,7 +217,7 @@ pub(crate) fn emit(
     let output = state.register(result.value, result.definition_site, result.scalar_type)?;
     state.emit(
         materialize,
-        state.constraints.keys.materialize_boolean,
+        state.constraints.materialize_boolean,
         &[output],
         super::super::value_provenance(result.value),
     )?;
@@ -305,14 +305,14 @@ pub(crate) fn emit_branch_comparison(
         let (kind, key) = if folded.immediate == 0 {
             (
                 SelectedInstructionKind::CompareI64Zero,
-                builder.constraints.keys.compare_i64_zero,
+                builder.constraints.compare_i64_zero,
             )
         } else {
             (
                 SelectedInstructionKind::CompareI64Immediate {
                     immediate: IntegerValue::Unsigned(u128::from(folded.immediate)),
                 },
-                builder.constraints.keys.compare_i64_immediate,
+                builder.constraints.compare_i64_immediate,
             )
         };
         builder.branch_compare_inverted = folded.invert_branch;
@@ -350,7 +350,7 @@ pub(crate) fn emit_branch_comparison(
     };
     builder.emit(
         SelectedInstructionKind::CompareI64,
-        builder.constraints.keys.compare_i64,
+        builder.constraints.compare_i64,
         &operands,
         operation_provenance(operation, vec![*left, *right, result.value]),
     )?;
@@ -526,7 +526,7 @@ impl super::super::ValueSequence<'_, '_> {
         let (kind, key) =
             crate::instruction_selection::selection::scalar_call_abi::integer_carrier_transfer(
                 semantic_vocabulary::ClosedScalarType::Integer(carrier),
-                &self.state.constraints.keys,
+                self.state.constraints,
             );
         if kind == SelectedInstructionKind::CopyI64 {
             return Ok(input);

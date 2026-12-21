@@ -8,7 +8,7 @@ type Form = (Kind, RegisterConstraintKey);
 
 pub struct StraightLinePack<'input> {
     memory: VectorMemory,
-    constraints: &'input SelectedSelectionConstraints,
+    constraints: &'input SelectedConstraintKeys,
     isa: LoopIsa,
     lane_bytes: u8,
 }
@@ -18,13 +18,13 @@ impl<'input> StraightLinePack<'input> {
         isa: LoopIsa,
         bytes: u8,
         lane_bytes: u8,
-        constraints: &'input SelectedSelectionConstraints,
+        constraints: &'input SelectedConstraintKeys,
         profile: &'static crate::simd_cost::SimdProfile,
     ) -> Option<Self> {
         if !matches!(lane_bytes, 1 | 2 | 4) {
             return None;
         }
-        let keys = &constraints.keys;
+        let keys = constraints;
         let (width, load, store) = match (isa, bytes) {
             (LoopIsa::Neon, 16) => (
                 VectorWidth::Bits128,
@@ -103,7 +103,7 @@ impl<'input> StraightLinePack<'input> {
                     lane_bytes,
                     half_width: false,
                 },
-                self.constraints.keys.packed_broadcast_gpr?,
+                self.constraints.packed_broadcast_gpr?,
             ),
             VectorWidth::Bits256 => (Kind::PackedBroadcastGpr256 { lane_bytes }, self.memory.load),
             VectorWidth::Bits512 => (Kind::PackedBroadcastGpr512 { lane_bytes }, self.memory.load),
@@ -146,16 +146,10 @@ impl<'input> StraightLinePack<'input> {
         }
         if self.memory.width == VectorWidth::Bits512 {
             if operation == VectorBinaryOp::AddF32x4 {
-                return Some((
-                    Kind::PackedAddF32x16,
-                    self.constraints.keys.packed_add_f32x16?,
-                ));
+                return Some((Kind::PackedAddF32x16, self.constraints.packed_add_f32x16?));
             }
             if operation == VectorBinaryOp::MulF32x4 {
-                return Some((
-                    Kind::PackedMulF32x16,
-                    self.constraints.keys.packed_mul_f32x16?,
-                ));
+                return Some((Kind::PackedMulF32x16, self.constraints.packed_mul_f32x16?));
             }
         }
         self.memory.binary(operation, self.constraints)

@@ -113,7 +113,7 @@ pub(crate) fn compare(
     )?;
     builder.emit(
         SelectedInstructionKind::CompareI64,
-        builder.constraints.keys.compare_i64,
+        builder.constraints.compare_i64,
         &[left, right],
         crate::instruction_selection::selection::construction::scalar_graph::structural::provenance(
             row,
@@ -121,7 +121,7 @@ pub(crate) fn compare(
     )?;
     builder.emit(
         result_kind,
-        builder.constraints.keys.materialize_boolean,
+        builder.constraints.materialize_boolean,
         &[output],
         crate::instruction_selection::selection::construction::scalar_graph::structural::provenance(
             row,

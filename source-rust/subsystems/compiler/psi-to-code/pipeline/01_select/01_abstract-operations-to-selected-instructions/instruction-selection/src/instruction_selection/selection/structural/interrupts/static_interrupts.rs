@@ -304,7 +304,7 @@ fn load(
         SelectedInstructionKind::Load64 {
             byte_offset: offset,
         },
-        builder.constraints.keys.load64.ok_or_else(failure)?,
+        builder.constraints.load64.ok_or_else(failure)?,
         &[pointer, value],
         provenance(row),
     )?;

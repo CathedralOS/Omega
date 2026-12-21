@@ -49,10 +49,10 @@
 use register_model::{PreparedRegisterConstraintCatalog, RegisterClassId, RegisterConstraintKey};
 use selected_instructions::{
     FrameStorageSlotId, IeeeFloatArithmeticOperation, LocalStorageSlotId, SelectedBlock,
-    SelectedBlockId, SelectedBlockOrigin, SelectedFunction, SelectedInstruction,
-    SelectedInstructionId, SelectedInstructionKind, SelectedInstructionProvenance,
-    SelectedInstructionProvenanceData, SelectedMemoryAccess, SelectedMemoryAccessOrigin,
-    SelectedMemoryAccessRole, SelectedOperand, SelectedSelectionConstraints, SelectedSuccessor,
+    SelectedBlockId, SelectedBlockOrigin, SelectedConstraintKeys, SelectedFunction,
+    SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+    SelectedInstructionProvenance, SelectedInstructionProvenanceData, SelectedMemoryAccess,
+    SelectedMemoryAccessOrigin, SelectedMemoryAccessRole, SelectedOperand, SelectedSuccessor,
     SelectedSuccessorRole, SelectedTerminator, VirtualRegister, VirtualRegisterId,
     VirtualRegisterOrigin, terminator_instruction, terminator_successors,
 };
@@ -98,7 +98,7 @@ fn vectorize_scalar_loops_with_policy(
     allowed: bool,
     allow_copies: bool,
     has_neon: bool,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
 ) -> Result<(), VectorizationError> {
     if !allowed {
@@ -138,7 +138,7 @@ pub fn vectorize_scalar_loops(
     structural: Option<&target_vocabulary::LegalizedStructuralContract>,
     pass: LoopPass,
     target: target::NativeTarget,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
 ) -> Result<(), VectorizationError> {
     let (allow_vector128_copy, isa) = match pass {
@@ -152,10 +152,10 @@ pub fn vectorize_scalar_loops(
         return Ok(());
     }
     let x86 = matches!(isa, LoopIsa::X86(_));
-    let Some(load128_key) = constraints.keys.packed_load_128 else {
+    let Some(load128_key) = constraints.packed_load_128 else {
         return Ok(());
     };
-    let Some(store128_key) = constraints.keys.packed_store_128 else {
+    let Some(store128_key) = constraints.packed_store_128 else {
         return Ok(());
     };
     let promoted = matches!(pass, LoopPass::PromotedConversions { .. });
@@ -205,9 +205,8 @@ pub fn vectorize_scalar_loops(
     let gpr_class = load128_row.operands[0].class;
     let vec128_class = load128_row.operands[1].class;
 
-    let broadcast_classes = constraints.keys.packed_broadcast_gpr.is_some().then(|| {
+    let broadcast_classes = constraints.packed_broadcast_gpr.is_some().then(|| {
         let float32 = constraints
-            .keys
             .float32_to_bits
             .and_then(|key| catalog.constraint(key))
             .and_then(|row| match row.operands.as_slice() {
@@ -222,8 +221,8 @@ pub fn vectorize_scalar_loops(
     // The indexed 128-bit forms share the packed indexed memory rows.
     let profile = crate::simd_cost::SimdProfile::for_target(target);
     let memory = match (
-        constraints.keys.packed_load32_indexed,
-        constraints.keys.packed_store32_indexed,
+        constraints.packed_load32_indexed,
+        constraints.packed_store32_indexed,
     ) {
         (Some(load), Some(store)) => VectorMemory {
             profile,

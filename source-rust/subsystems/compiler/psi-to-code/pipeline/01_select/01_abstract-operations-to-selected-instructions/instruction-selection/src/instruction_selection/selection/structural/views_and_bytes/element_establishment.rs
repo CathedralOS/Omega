@@ -535,7 +535,7 @@ pub(crate) fn establish(
                     obligation: *obligation,
                     accepted_fact: fact,
                 },
-                builder.constraints.keys.subtract_i64,
+                builder.constraints.subtract_i64,
                 &[end_register, start_register, bytes],
                 region_provenance.clone(),
             )?;
@@ -548,7 +548,7 @@ pub(crate) fn establish(
                 let length = transport_register(builder, *destination, 8)?;
                 builder.emit(
                     SelectedInstructionKind::ShiftRightU64Immediate { shift },
-                    builder.constraints.keys.extend_integer_word,
+                    builder.constraints.extend_integer_word,
                     &[bytes, length],
                     region_provenance.clone(),
                 )?;
@@ -564,7 +564,7 @@ pub(crate) fn establish(
                         obligation: *obligation,
                         accepted_fact: fact,
                     },
-                    builder.constraints.keys.divide_u64,
+                    builder.constraints.divide_u64,
                     &operands,
                     region_provenance.clone(),
                 )?;

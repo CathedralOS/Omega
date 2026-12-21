@@ -83,7 +83,7 @@ pub(crate) fn entry(
             parameter.definition_site,
             parameter.scalar_type,
         )?;
-        let (kind, key) = load_transfer(&builder.constraints.keys, u32::from(byte_size), 0)
+        let (kind, key) = load_transfer(builder.constraints, u32::from(byte_size), 0)
             .ok_or_else(SelectedInstructionError::custody)?;
         builder.emit(
             kind,
@@ -103,7 +103,7 @@ pub(crate) fn entry(
             let (kind, key) =
                 crate::instruction_selection::selection::scalar_call_abi::integer_carrier_transfer(
                     parameter.scalar_type,
-                    &builder.constraints.keys,
+                    builder.constraints,
                 );
             builder.emit(kind, key, &[value, normalized], provenance)?;
             normalized

@@ -79,13 +79,13 @@ pub(crate) fn observe(
             )?;
             builder.emit(
                 SelectedInstructionKind::CompareI64,
-                builder.constraints.keys.compare_i64,
+                builder.constraints.compare_i64,
                 &[tag, expected],
                 Default::default(),
             )?;
             builder.emit(
                 SelectedInstructionKind::MaterializeBooleanEqual,
-                builder.constraints.keys.materialize_boolean,
+                builder.constraints.materialize_boolean,
                 &[output],
                 crate::instruction_selection::selection::construction::scalar_graph::value_provenance(
                     result.value,
@@ -110,13 +110,13 @@ pub(crate) fn observe(
             };
             builder.emit(
                 SelectedInstructionKind::CompareI64,
-                builder.constraints.keys.compare_i64,
+                builder.constraints.compare_i64,
                 &operands,
                 Default::default(),
             )?;
             builder.emit(
                 materialize,
-                builder.constraints.keys.materialize_boolean,
+                builder.constraints.materialize_boolean,
                 &[output],
                 crate::instruction_selection::selection::construction::scalar_graph::value_provenance(
                     result.value,

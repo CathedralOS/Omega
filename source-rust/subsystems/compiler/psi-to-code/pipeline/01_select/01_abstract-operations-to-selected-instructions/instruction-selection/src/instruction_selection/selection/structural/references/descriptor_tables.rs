@@ -29,15 +29,11 @@ pub(crate) fn emit(
             indices,
             ..
         } => {
-            let key = builder
-                .constraints
-                .keys
-                .task_register_activate
-                .ok_or_else(|| {
-                    SelectedInstructionError::custody_because(
-                        "task-register activation requires an x86-64 target",
-                    )
-                })?;
+            let key = builder.constraints.task_register_activate.ok_or_else(|| {
+                SelectedInstructionError::custody_because(
+                    "task-register activation requires an x86-64 target",
+                )
+            })?;
             let (table, table_offset) =
                 borrowed_storage_address(source, builder, row, gdt, &indices[0])?;
             let (task, task_offset) =
@@ -105,8 +101,8 @@ pub(crate) fn emit(
             ..
         } => {
             let key = match kind {
-                terminal_psi::SegmentReload::Code => builder.constraints.keys.code_segment_reload,
-                terminal_psi::SegmentReload::Data => builder.constraints.keys.data_segment_reload,
+                terminal_psi::SegmentReload::Code => builder.constraints.code_segment_reload,
+                terminal_psi::SegmentReload::Data => builder.constraints.data_segment_reload,
             }
             .ok_or_else(|| {
                 SelectedInstructionError::custody_because(
@@ -160,15 +156,9 @@ pub(crate) fn emit(
             )
         }
         LegalizedScalarInstructionKind::ReadSegmentSelector { register, .. } => {
-            let key = builder
-                .constraints
-                .keys
-                .segment_selector_read
-                .ok_or_else(|| {
-                    SelectedInstructionError::custody_because(
-                        "selector read requires an x86-64 target",
-                    )
-                })?;
+            let key = builder.constraints.segment_selector_read.ok_or_else(|| {
+                SelectedInstructionError::custody_because("selector read requires an x86-64 target")
+            })?;
             (
                 terminal_psi::RegisterOperation::SegmentRead(*register),
                 key,
@@ -176,7 +166,7 @@ pub(crate) fn emit(
             )
         }
         LegalizedScalarInstructionKind::ReadTaskRegister { .. } => {
-            let key = builder.constraints.keys.task_register_read.ok_or_else(|| {
+            let key = builder.constraints.task_register_read.ok_or_else(|| {
                 SelectedInstructionError::custody_because(
                     "task-register read requires an x86-64 target",
                 )

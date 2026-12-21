@@ -377,7 +377,6 @@ fn frame_address(
     let function = emission.function;
     let key = emission
         .constraints
-        .keys
         .frame_address
         .ok_or_else(|| invalid(function))?;
     emission.emit(
@@ -415,7 +414,6 @@ fn memory_pointer(
     }
     let key = emission
         .constraints
-        .keys
         .address_offset
         .ok_or_else(|| invalid(function))?;
     let output = emission.emit(
@@ -440,7 +438,7 @@ fn copy(emission: &mut Emission<'_>, extent: CopyExtent) -> Result<(), SelectedI
         && extent.byte_size >= extent_copy::VECTOR128_MIN_BYTES
         && emission.environment.target().architecture == target::Architecture::X86_64)
         .then(|| {
-            let keys = &emission.constraints.keys;
+            let keys = emission.constraints;
             if use_zmm {
                 Some((keys.packed_load_512?, keys.packed_store_512?))
             } else {
@@ -456,8 +454,8 @@ fn copy(emission: &mut Emission<'_>, extent: CopyExtent) -> Result<(), SelectedI
         ))
     .then(|| {
         Some((
-            emission.constraints.keys.packed_load_128?,
-            emission.constraints.keys.packed_store_128?,
+            emission.constraints.packed_load_128?,
+            emission.constraints.packed_store_128?,
         ))
     })
     .flatten();
@@ -533,9 +531,8 @@ fn copy(emission: &mut Emission<'_>, extent: CopyExtent) -> Result<(), SelectedI
                 None,
             )?
         } else {
-            let (kind, key) =
-                load_transfer(&emission.constraints.keys, u32::from(width), displacement)
-                    .ok_or_else(|| invalid(function))?;
+            let (kind, key) = load_transfer(emission.constraints, u32::from(width), displacement)
+                .ok_or_else(|| invalid(function))?;
             emission.emit(
                 kind,
                 key.ok_or_else(|| invalid(function))?,
@@ -604,7 +601,6 @@ fn copy(emission: &mut Emission<'_>, extent: CopyExtent) -> Result<(), SelectedI
                 },
                 emission
                     .constraints
-                    .keys
                     .store
                     .ok_or_else(|| invalid(function))?,
             )
@@ -659,7 +655,6 @@ fn bulk_copy(
             },
             emission
                 .constraints
-                .keys
                 .address_offset
                 .ok_or_else(|| invalid(function))?,
             &[extent.source],
@@ -672,7 +667,7 @@ fn bulk_copy(
         SelectedInstructionKind::MaterializeI64 {
             value: IntegerValue::Unsigned(u128::from(extent.byte_size)),
         },
-        emission.constraints.keys.materialize_i64,
+        emission.constraints.materialize_i64,
         &[],
         extent.lineage_place,
         extent.lineage_offset,
@@ -681,7 +676,6 @@ fn bulk_copy(
     let instruction = emission.instruction_id()?;
     let key = emission
         .constraints
-        .keys
         .copy_bytes
         .ok_or_else(|| invalid(function))?;
     let operands = extent_copy::bulk_operands(

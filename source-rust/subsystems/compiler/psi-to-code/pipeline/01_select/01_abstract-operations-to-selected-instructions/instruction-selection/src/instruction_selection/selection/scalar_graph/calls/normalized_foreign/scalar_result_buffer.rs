@@ -90,7 +90,7 @@ pub(crate) fn load(
         .ok_or_else(SelectedInstructionError::custody)?;
     let pointer = address(operation, builder)?;
     let output = builder.register(result.value, result.definition_site, result.scalar_type)?;
-    let (kind, key) = load_transfer(&builder.constraints.keys, home.shape.byte_size, 0)
+    let (kind, key) = load_transfer(builder.constraints, home.shape.byte_size, 0)
         .ok_or_else(SelectedInstructionError::custody)?;
     builder.emit(
         kind,

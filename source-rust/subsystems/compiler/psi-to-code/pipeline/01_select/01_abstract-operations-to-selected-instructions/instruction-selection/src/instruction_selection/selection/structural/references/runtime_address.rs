@@ -194,7 +194,7 @@ pub(crate) fn index_register(
             let extended = transport_register(builder, place, byte_offset)?;
             builder.emit(
                 kind,
-                builder.constraints.keys.copy_i64,
+                builder.constraints.copy_i64,
                 &[index_register, extended],
                 SelectedInstructionProvenance::from_data(
                     selected_instructions::SelectedInstructionProvenanceData {

@@ -212,7 +212,7 @@ pub(crate) fn build(
         let successor = successor(source, selected_positions, builder, dispatch_source, last)?;
         builder.emit(
             SelectedInstructionKind::Jump,
-            builder.constraints.keys.jump,
+            builder.constraints.jump,
             &[],
             Default::default(),
         )?;
@@ -265,7 +265,7 @@ pub(crate) fn build(
         if selector == 0 {
             builder.emit(
                 SelectedInstructionKind::CompareI64Zero,
-                builder.constraints.keys.compare_i64_zero,
+                builder.constraints.compare_i64_zero,
                 &[tag],
                 Default::default(),
             )?;
@@ -278,7 +278,7 @@ pub(crate) fn build(
             )?;
             builder.emit(
                 SelectedInstructionKind::CompareI64,
-                builder.constraints.keys.compare_i64,
+                builder.constraints.compare_i64,
                 &[tag, expected],
                 Default::default(),
             )?;
@@ -306,7 +306,7 @@ pub(crate) fn build(
         };
         builder.emit(
             SelectedInstructionKind::ConditionalBranchNonZero,
-            builder.constraints.keys.conditional_branch,
+            builder.constraints.conditional_branch,
             &[],
             Default::default(),
         )?;
