@@ -91,37 +91,45 @@ public machine admit_normalized_foreign_mechanism(
                 disposition_mask: 0u64,
                 contract_commitment: 0u64
             },
-        false -> {
-            let ext_res: |ext_mech|::ForeignMechanismResult = |ext_mech|::normalized_foreign_terminal_mechanism(
-                mech_identity.locator_digest,
-                validated_ok,
-                validated_matches_plan,
-                validated_commitment
-            );
-            match ext_res.status != |ext_mech|::EM_OK {
+        false ->
+            match mech_identity.kind != |tap|::MECH_NORMALIZED_FOREIGN {
                 true -> ExternalMechanismAdmission {
                         status: AUTHORITY_ERR_EXTERNAL_MECHANISM,
                         disposition_mask: 0u64,
                         contract_commitment: 0u64
                     },
                 false -> {
-                    let cls: |tap|::ClassificationResult = |tap|::classify_mechanism(policy, mech_identity);
-                    match cls.status != |tap|::POLICY_OK {
+                    let ext_res: |ext_mech|::ForeignMechanismResult = |ext_mech|::normalized_foreign_terminal_mechanism(
+                        mech_identity.locator_digest,
+                        validated_ok,
+                        validated_matches_plan,
+                        validated_commitment
+                    );
+                    match ext_res.status != |ext_mech|::EM_OK {
                         true -> ExternalMechanismAdmission {
-                                status: AUTHORITY_ERR_UNCLASSIFIED,
+                                status: AUTHORITY_ERR_EXTERNAL_MECHANISM,
                                 disposition_mask: 0u64,
                                 contract_commitment: 0u64
                             },
-                        false ->
-                            ExternalMechanismAdmission {
-                                status: AUTHORITY_OK,
-                                disposition_mask: cls.disposition_mask,
-                                contract_commitment: ext_res.contract_commitment
+                        false -> {
+                            let cls: |tap|::ClassificationResult = |tap|::classify_mechanism(policy, mech_identity);
+                            match cls.status != |tap|::POLICY_OK {
+                                true -> ExternalMechanismAdmission {
+                                        status: AUTHORITY_ERR_UNCLASSIFIED,
+                                        disposition_mask: 0u64,
+                                        contract_commitment: 0u64
+                                    },
+                                false ->
+                                    ExternalMechanismAdmission {
+                                        status: AUTHORITY_OK,
+                                        disposition_mask: cls.disposition_mask,
+                                        contract_commitment: ext_res.contract_commitment
+                                    }
                             }
+                        }
                     }
                 }
             }
-        }
     }
 }
 
@@ -133,27 +141,49 @@ public machine admit_linux_direct_syscall_mechanism(
     policy: |tap|::TerminalAuthorityPolicy,
     mech_identity: |tap|::MechanismIdentity
 ) -> ExternalMechanismAdmission {
-    let host_lookup: |host_pol|::AuthorityLookup = |host_pol|::classify_linux_direct_syscall(is_arm64, syscall_number);
-    match !host_lookup.known {
+    match policy.status != |tap|::POLICY_OK {
         true -> ExternalMechanismAdmission {
-                status: AUTHORITY_ERR_HOST_IMPORT_DENIED,
+                status: AUTHORITY_ERR_POLICY,
                 disposition_mask: 0u64,
                 contract_commitment: 0u64
             },
         false -> {
-            let cls: |tap|::ClassificationResult = |tap|::classify_mechanism(policy, mech_identity);
-            match cls.status != |tap|::POLICY_OK {
+            let expected_target: u64 = match is_arm64 {
+                true -> |tap|::TARGET_LINUX_ARM64,
+                false -> |tap|::TARGET_LINUX_X64
+            };
+            match mech_identity.kind != |tap|::MECH_SYSCALL || mech_identity.target != expected_target {
                 true -> ExternalMechanismAdmission {
-                        status: AUTHORITY_ERR_UNCLASSIFIED,
+                        status: AUTHORITY_ERR_HOST_IMPORT_DENIED,
                         disposition_mask: 0u64,
                         contract_commitment: 0u64
                     },
-                false ->
-                    ExternalMechanismAdmission {
-                        status: AUTHORITY_OK,
-                        disposition_mask: host_lookup.classes | cls.disposition_mask,
-                        contract_commitment: 0u64
+                false -> {
+                    let host_lookup: |host_pol|::AuthorityLookup = |host_pol|::classify_linux_direct_syscall(is_arm64, syscall_number);
+                    match !host_lookup.known {
+                        true -> ExternalMechanismAdmission {
+                                status: AUTHORITY_ERR_HOST_IMPORT_DENIED,
+                                disposition_mask: 0u64,
+                                contract_commitment: 0u64
+                            },
+                        false -> {
+                            let cls: |tap|::ClassificationResult = |tap|::classify_mechanism(policy, mech_identity);
+                            match cls.status != |tap|::POLICY_OK {
+                                true -> ExternalMechanismAdmission {
+                                        status: AUTHORITY_ERR_UNCLASSIFIED,
+                                        disposition_mask: 0u64,
+                                        contract_commitment: 0u64
+                                    },
+                                false ->
+                                    ExternalMechanismAdmission {
+                                        status: AUTHORITY_OK,
+                                        disposition_mask: host_lookup.classes | cls.disposition_mask,
+                                        contract_commitment: 0u64
+                                    }
+                            }
+                        }
                     }
+                }
             }
         }
     }

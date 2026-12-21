@@ -1504,6 +1504,46 @@ public machine component_authority_slice(
     }
 }
 
+machine scan_component_auth_indexed(
+    components: @[ComponentSettlementRow],
+    row_index: u64,
+    component_count: u64,
+    boundary_id: u64,
+    matches: MatchAccumulator
+) -> MatchAccumulator
+    requires row_index <= component_count && component_count <= components.length && matches.count <= row_index
+    terminates by component_count - row_index {
+    transition row_index < component_count {
+        true ->
+            match components[row_index].receiving_boundary != boundary_id {
+                true -> matches,
+                _ ->
+                    match components[row_index].is_component {
+                        true -> {
+                            let next_count: u64 = matches.count + 1;
+                            let matched_authority: u64 = match matches.count == 0 {
+                                true -> components[row_index].authority_id,
+                                _ -> matches.value
+                            };
+                            match next_count > 1 {
+                                true -> MatchAccumulator { count: next_count, value: matched_authority },
+                                _ ->
+                                    scan_component_auth_indexed(
+                                        components,
+                                        row_index + 1,
+                                        component_count,
+                                        boundary_id,
+                                        MatchAccumulator { count: next_count, value: matched_authority }
+                                    )
+                            }
+                        },
+                        _ -> scan_component_auth_indexed(components, row_index + 1, component_count, boundary_id, matches)
+                    }
+            },
+        _ -> matches
+    }
+}
+
 public machine component_authority_indexed(
     status: u64,
     components: @[ComponentSettlementRow],
@@ -1517,21 +1557,24 @@ public machine component_authority_indexed(
                 true -> StatusValueResult { status: RC_ERR_CAPACITY, found: false, value: 0 },
                 _ -> {
                     let start_index: u64 = lower_bound_component(components, 0, component_count, boundary_id);
-                    match start_index < component_count && components[start_index].receiving_boundary == boundary_id {
-                        true ->
-                            match start_index + 1 < component_count && components[start_index + 1].receiving_boundary == boundary_id {
-                                true -> StatusValueResult {
-                                        status: RC_ERR_COMPONENT_AUTH_COMPETING,
-                                        found: false,
-                                        value: 0
-                                    },
-                                _ -> StatusValueResult {
-                                        status: RC_OK,
-                                        found: true,
-                                        value: components[start_index].authority_id
-                                    }
+                    let matches: MatchAccumulator = scan_component_auth_indexed(
+                        components,
+                        start_index,
+                        component_count,
+                        boundary_id,
+                        MatchAccumulator { count: 0, value: 0 }
+                    );
+                    match matches.count > 1 {
+                        true -> StatusValueResult {
+                                status: RC_ERR_COMPONENT_AUTH_COMPETING,
+                                found: false,
+                                value: 0
                             },
-                        _ -> StatusValueResult { status: RC_OK, found: false, value: 0 }
+                        _ ->
+                            match matches.count == 1 {
+                                true -> StatusValueResult { status: RC_OK, found: true, value: matches.value },
+                                _ -> StatusValueResult { status: RC_OK, found: false, value: 0 }
+                            }
                     }
                 }
             }
@@ -1653,7 +1696,8 @@ public machine checked_adapter_slice(
                             match spec.binding_kind != BIND_CHECKED_ADAPTER {
                                 true -> StatusValueResult { status: RC_OK, found: false, value: 0 },
                                 _ ->
-                                    match spec.provider_id == 0 || spec.machine_identity == 0 || spec.machine_package_id != spec.origin_package_id {
+                                    match spec.provider_id == 0 || spec.machine_identity == 0 || (spec.has_specialization && spec.specialized_machine_identity == 0)
+                                            || spec.machine_package_id != spec.origin_package_id {
                                         true -> StatusValueResult {
                                                 status: RC_ERR_ADAPTER_CUSTODY_INVALID,
                                                 found: false,
@@ -1713,7 +1757,8 @@ public machine checked_adapter_indexed(
                             match spec.binding_kind != BIND_CHECKED_ADAPTER {
                                 true -> StatusValueResult { status: RC_OK, found: false, value: 0 },
                                 _ ->
-                                    match spec.provider_id == 0 || spec.machine_identity == 0 || spec.machine_package_id != spec.origin_package_id {
+                                    match spec.provider_id == 0 || spec.machine_identity == 0 || (spec.has_specialization && spec.specialized_machine_identity == 0)
+                                            || spec.machine_package_id != spec.origin_package_id {
                                         true -> StatusValueResult {
                                                 status: RC_ERR_ADAPTER_CUSTODY_INVALID,
                                                 found: false,
@@ -1774,35 +1819,44 @@ public machine exact_mechanism_slice(
     transition status != RC_OK {
         true -> StatusValueResult { status: status, found: false, value: 0 },
         _ ->
-            match mechanism_count > mechanisms.length {
-                true -> StatusValueResult { status: RC_ERR_CAPACITY, found: false, value: 0 },
-                _ -> {
-                    let found_index: u64 = binary_search_mechanism(mechanisms, 0, mechanism_count, boundary_id);
-                    match found_index >= mechanism_count {
-                        true -> StatusValueResult { status: RC_ERR_NO_ADMITTED_MECHANISM, found: false, value: 0 },
+            match binding_kind > BIND_CHECKED_ADAPTER {
+                true -> StatusValueResult { status: RC_ERR_INVALID_TAG, found: false, value: 0 },
+                _ ->
+                    match mechanism_count > mechanisms.length {
+                        true -> StatusValueResult { status: RC_ERR_CAPACITY, found: false, value: 0 },
                         _ -> {
-                            let mechanism: MechanismIndexRow = mechanisms[found_index];
-                            let role_matches: bool8 = match binding_kind == BIND_COMPILER_INTRINSIC && mechanism.mech_kind == MECH_COMPILER_INTRINSIC {
-                                true -> true,
-                                _ ->
-                                    match binding_kind == BIND_IMPORT && mechanism.mech_kind == MECH_NORMALIZED_FOREIGN {
-                                        true -> true,
-                                        _ ->
-                                            (binding_kind == BIND_SYSCALL && mechanism.mech_kind == MECH_SYSCALL && mechanism.syscall_number == syscall_number
-                                                && mechanism.syscall_target == target_profile)
+                            let found_index: u64 = binary_search_mechanism(mechanisms, 0, mechanism_count, boundary_id);
+                            match found_index >= mechanism_count {
+                                true -> StatusValueResult { status: RC_ERR_NO_ADMITTED_MECHANISM, found: false, value: 0 },
+                                _ -> {
+                                    let mechanism: MechanismIndexRow = mechanisms[found_index];
+                                    match mechanism.mech_kind > MECH_SYSCALL {
+                                        true -> StatusValueResult { status: RC_ERR_INVALID_TAG, found: false, value: 0 },
+                                        _ -> {
+                                            let role_matches: bool8 = match binding_kind == BIND_COMPILER_INTRINSIC && mechanism.mech_kind == MECH_COMPILER_INTRINSIC {
+                                                true -> true,
+                                                _ ->
+                                                    match binding_kind == BIND_IMPORT && mechanism.mech_kind == MECH_NORMALIZED_FOREIGN {
+                                                        true -> true,
+                                                        _ ->
+                                                            (binding_kind == BIND_SYSCALL && mechanism.mech_kind == MECH_SYSCALL && mechanism.syscall_number == syscall_number
+                                                                && mechanism.syscall_target == target_profile)
+                                                    }
+                                            };
+                                            match !role_matches {
+                                                true -> StatusValueResult {
+                                                        status: RC_ERR_BINDING_ROLE_SUBSTITUTED,
+                                                        found: false,
+                                                        value: 0
+                                                    },
+                                                _ -> StatusValueResult { status: RC_OK, found: true, value: mechanism.mechanism_id }
+                                            }
+                                        }
                                     }
-                            };
-                            match !role_matches {
-                                true -> StatusValueResult {
-                                        status: RC_ERR_BINDING_ROLE_SUBSTITUTED,
-                                        found: false,
-                                        value: 0
-                                    },
-                                _ -> StatusValueResult { status: RC_OK, found: true, value: mechanism.mechanism_id }
+                                }
                             }
                         }
                     }
-                }
             }
     }
 }

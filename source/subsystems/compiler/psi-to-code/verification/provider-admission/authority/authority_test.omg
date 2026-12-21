@@ -867,10 +867,33 @@ public machine test_wired_authority_closure_review_end_to_end(
     satisfies AuthorityTests::run
     crashes? Trap {
     // 1. External mechanism + host import policy + terminal authority policy admission.
-    let policy: |tap|::TerminalAuthorityPolicy = |tap|::current_terminal_authority_policy();
-    assert_true(policy.status == |tap|::POLICY_OK);
-
-    let exit_mech: |tap|::MechanismIdentity = |tap|::MechanismIdentity {
+    let foreign_mech: |tap|::MechanismIdentity = |tap|::MechanismIdentity {
+        kind: |tap|::MECH_NORMALIZED_FOREIGN,
+        canonical_key: 100u64,
+        target: |tap|::TARGET_LINUX_X64,
+        intrinsic_family: 0u64,
+        signature_valid: 1u64,
+        impl_contract_nonzero: 1u64,
+        arg_contract_kind: |tap|::FOREIGN_ARG_ADMITTED_PLAN,
+        arg_contract_nonzero: 1u64,
+        authority_commitment_nonzero: 1u64,
+        physical_op: 0u64,
+        locator_digest: 77u64
+    };
+    let syscall_mech: |tap|::MechanismIdentity = |tap|::MechanismIdentity {
+        kind: |tap|::MECH_SYSCALL,
+        canonical_key: 200u64,
+        target: |tap|::TARGET_LINUX_X64,
+        intrinsic_family: 0u64,
+        signature_valid: 1u64,
+        impl_contract_nonzero: 0u64,
+        arg_contract_kind: 0u64,
+        arg_contract_nonzero: 1u64,
+        authority_commitment_nonzero: 0u64,
+        physical_op: 0u64,
+        locator_digest: 0u64
+    };
+    let intrinsic_mech: |tap|::MechanismIdentity = |tap|::MechanismIdentity {
         kind: |tap|::MECH_COMPILER_INTRINSIC,
         canonical_key: 1u64,
         target: |tap|::TARGET_LINUX_X64,
@@ -883,17 +906,46 @@ public machine test_wired_authority_closure_review_end_to_end(
         physical_op: 0u64,
         locator_digest: 77u64
     };
-    let foreign_ok: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_normalized_foreign_mechanism(policy, exit_mech, 1u64, 1u64, 9001u64);
-    assert_true(foreign_ok.status == |auth_orch|::AUTHORITY_OK && foreign_ok.contract_commitment == 9001u64 && (foreign_ok.disposition_mask & |tap|::AUTH_PROCESS_TERMINATION) != 0u64);
-    // Negative twin: non-canonical external plan fails closed.
-    let foreign_bad: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_normalized_foreign_mechanism(policy, exit_mech, 1u64, 0u64, 9001u64);
-    assert_true(foreign_bad.status == |auth_orch|::AUTHORITY_ERR_EXTERNAL_MECHANISM);
+    let policy_rows: [|tap|::PolicyRow; 2] = [
+        |tap|::PolicyRow {
+            mechanism: foreign_mech,
+            disposition_mask: |tap|::AUTH_PROCESS_TERMINATION
+        },
+        |tap|::PolicyRow {
+            mechanism: syscall_mech,
+            disposition_mask: |tap|::AUTH_PROCESS_TERMINATION
+        }
+    ];
+    let policy: |tap|::TerminalAuthorityPolicy = |tap|::terminal_authority_policy_with_rows(@policy_rows[..], 2u64);
+    assert_true(policy.status == |tap|::POLICY_OK);
 
-    // Linux direct syscall exit (60) admitted; unknown syscall (999) refused by host_import_policies.
-    let sys_ok: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_linux_direct_syscall_mechanism(false, 60u32, policy, exit_mech);
+    let foreign_ok: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_normalized_foreign_mechanism(policy, foreign_mech, 1u64, 1u64, 9001u64);
+    assert_true(foreign_ok.status == |auth_orch|::AUTHORITY_OK && foreign_ok.contract_commitment == 9001u64 && (foreign_ok.disposition_mask & |tap|::AUTH_PROCESS_TERMINATION) != 0u64);
+    // Negative twins: non-canonical external plan and compiler-intrinsic role substitution fail closed.
+    let foreign_bad: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_normalized_foreign_mechanism(policy, foreign_mech, 1u64, 0u64, 9001u64);
+    assert_true(foreign_bad.status == |auth_orch|::AUTHORITY_ERR_EXTERNAL_MECHANISM);
+    let foreign_wrong_role: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_normalized_foreign_mechanism(
+        policy,
+        intrinsic_mech,
+        1u64,
+        1u64,
+        9001u64
+    );
+    assert_true(foreign_wrong_role.status == |auth_orch|::AUTHORITY_ERR_EXTERNAL_MECHANISM);
+
+    // Linux direct syscall exit (60) admitted; unknown syscall (999), intrinsic role substitution, wrong arch, and failed policy fail closed.
+    let sys_ok: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_linux_direct_syscall_mechanism(false, 60u32, policy, syscall_mech);
     assert_true(sys_ok.status == |auth_orch|::AUTHORITY_OK && (sys_ok.disposition_mask & |host_pol|::CLASS_PROCESS_TERMINATION) != 0u64);
-    let sys_bad: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_linux_direct_syscall_mechanism(false, 999u32, policy, exit_mech);
+    let sys_bad: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_linux_direct_syscall_mechanism(false, 999u32, policy, syscall_mech);
     assert_true(sys_bad.status == |auth_orch|::AUTHORITY_ERR_HOST_IMPORT_DENIED);
+    let sys_wrong_role: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_linux_direct_syscall_mechanism(false, 60u32, policy, intrinsic_mech);
+    assert_true(sys_wrong_role.status == |auth_orch|::AUTHORITY_ERR_HOST_IMPORT_DENIED);
+    let sys_wrong_arch: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_linux_direct_syscall_mechanism(true, 93u32, policy, syscall_mech);
+    assert_true(sys_wrong_arch.status == |auth_orch|::AUTHORITY_ERR_HOST_IMPORT_DENIED);
+    mutable failed_policy: |tap|::TerminalAuthorityPolicy = policy;
+    failed_policy.status = |tap|::ERR_INVALID_POLICY;
+    let sys_bad_pol: |auth_orch|::ExternalMechanismAdmission = |auth_orch|::admit_linux_direct_syscall_mechanism(false, 60u32, failed_policy, syscall_mech);
+    assert_true(sys_bad_pol.status == |auth_orch|::AUTHORITY_ERR_POLICY);
 
     // 2. Checked physical site admission & deduplication.
     mutable phys_sites: [|auth_rev|::CheckedSiteRecord; 3] = [
