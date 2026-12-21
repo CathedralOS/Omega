@@ -1,15 +1,15 @@
 // Target-adaptive counted-loop optimization over `SelectedInstructionPlan`.
 //
 // `optimize_program_loops` and `optimize_function_loops` discover canonical
-// counted 128-bit vector loops (`counted_loop`, supporting both 1D contiguous
-// `Contiguous32` and 2D strided-row `Independent16` topologies), verify
+// counted 128- or 256-bit vector loops (`counted_loop`, supporting both 1D contiguous
+// `Contiguous32`/`Contiguous64` and 2D strided-row `Independent16` topologies), verify
 // Stage-03 non-aliasing and `AccessFootprint` provenance, check runtime and
 // compile-time ISA feature availability via `FeatureAvailability` must-analysis,
 // price 128-, 256- and 512-bit candidates jointly with `PairedLoopWorkload` and
 // Tier-2 `validate_loop_shape_tier2`, emit a deterministic dry-run
 // `LoopOptimizationDecision`, and rewrite qualifying loops into an AVX2 or AVX-512
 // steady-state loop fronted by an overflow-free remaining-count guard with the
-// original 128-bit loop preserved as the exact cleanup tail.
+// original loop preserved as the exact cleanup tail.
 
 #[cfg(test)]
 use calling_conventions::CallingPolicy;
@@ -42,7 +42,9 @@ pub(crate) mod widening;
 #[cfg(test)]
 mod tests;
 
-use counted_loop::{CountedVectorLoop, LoopAccessTopology, LoopBound, discover_counted_128_loops};
+use counted_loop::{
+    CountedVectorLoop, LoopAccessTopology, LoopBound, discover_counted_vector_loops,
+};
 use widening::{WideningPlan, build_widening_plan};
 
 /// Target feature availability for one loop header, combining compile-time
@@ -95,7 +97,7 @@ pub(crate) struct FunctionLoopOptimizationReport {
     pub(crate) widened_loops: usize,
 }
 
-/// Analyze and optionally widen all qualifying counted 128-bit loops across
+/// Analyze and optionally widen all qualifying counted 128- or 256-bit loops across
 /// `functions`, honoring both static deployment features and runtime
 /// `CpuFeatureProbe(Avx2)` dominance.
 pub(crate) fn optimize_program_loops(
@@ -115,6 +117,7 @@ pub(crate) fn optimize_program_loops(
         contracts,
         &[
             X86TargetFeature::Avx2,
+            X86TargetFeature::Avx512f,
             X86TargetFeature::Avx512vl,
             X86TargetFeature::Avx512bw,
         ],
@@ -150,7 +153,7 @@ pub(crate) fn optimize_program_loops(
     total_widened
 }
 
-/// Analyze and widen qualifying counted 128-bit loops in a single function
+/// Analyze and widen qualifying counted 128- or 256-bit loops in a single function
 /// using full `FeatureAvailability` must-analysis over `policies` (without
 /// emitting new runtime feature probes for unguarded loops).
 #[cfg(test)]
@@ -170,7 +173,7 @@ pub(crate) fn optimize_function_loops_with_policies(
     )
 }
 
-/// Analyze and widen qualifying counted 128-bit loops in a single function,
+/// Analyze and widen qualifying counted 128- or 256-bit loops in a single function,
 /// optionally emitting runtime `SelectedLoopVersioning` probes (`CpuFeatureProbe(Avx2)`
 /// and break-even trip-count guards) for unguarded profitable loops when `policies`
 /// allows `Runtime` AVX2.
@@ -206,7 +209,7 @@ fn optimize_with_machine(
     machine: &mut FunctionMachineContext,
     allow_runtime_versioning: bool,
 ) -> FunctionLoopOptimizationReport {
-    let discovered = discover_counted_128_loops(function);
+    let discovered = discover_counted_vector_loops(function);
     let mut report = FunctionLoopOptimizationReport::default();
     if discovered.is_empty() {
         return report;
@@ -316,7 +319,10 @@ fn evaluate_loop_candidate_with_versioning(
     allow_runtime_versioning: bool,
 ) -> (LoopOptimizationDecision, EmitAction) {
     let availability = machine.availability();
-    if !allow_runtime_versioning || feature.allows_avx2() {
+    if candidate.topology == LoopAccessTopology::Contiguous64
+        || !allow_runtime_versioning
+        || feature.allows_avx2()
+    {
         let (decision, selected) = evaluate_loop_candidate(
             function,
             candidate,
@@ -442,7 +448,7 @@ fn evaluate_loop_candidate_with_versioning(
     }
 }
 
-/// Analyze and widen qualifying counted 128-bit loops in a single function
+/// Analyze and widen qualifying counted 128- or 256-bit loops in a single function
 /// with an explicit `LoopFeatureAvailability` override.
 #[cfg(test)]
 pub(crate) fn optimize_function_loops(
@@ -451,7 +457,7 @@ pub(crate) fn optimize_function_loops(
     environment: &ValidatedTargetRegisterEnvironment,
     feature: LoopFeatureAvailability,
 ) -> FunctionLoopOptimizationReport {
-    let discovered = discover_counted_128_loops(function);
+    let discovered = discover_counted_vector_loops(function);
     let mut report = FunctionLoopOptimizationReport::default();
     if discovered.is_empty() {
         return report;
@@ -541,6 +547,7 @@ fn evaluate_loop_candidate(
     };
     let initial_topology = match candidate.topology {
         LoopAccessTopology::Contiguous32 => LoopMemoryTopology::Contiguous128,
+        LoopAccessTopology::Contiguous64 => LoopMemoryTopology::Contiguous256,
         LoopAccessTopology::Independent16 => LoopMemoryTopology::Independent128Rows,
     };
 
@@ -625,7 +632,7 @@ fn evaluate_loop_candidate(
         );
     }
 
-    // 3. Require at least 2 logical iterations for a 256-bit steady-state loop.
+    // 3. Require at least 2 logical iterations for a wider steady-state loop.
     if max_iterations < 2 {
         return (
             LoopOptimizationDecision::from_evaluations(
@@ -699,17 +706,24 @@ fn evaluate_loop_candidate(
         body_peak_vectors: plan.peak_vectors,
         ..LoopRegisterConstraints::default()
     };
-    let mut candidates = vec![
-        LoopShape::vector_group(1, 1, 1, false),
-        LoopShape::vector_group(2, 1, 1, false),
-    ];
-    if candidate.topology == LoopAccessTopology::Contiguous32 && max_iterations >= 4 {
-        candidates.push(LoopShape::vector_group(2, 2, 1, false));
+    // LoopShape measures work in 128-bit units. An explicit YMM iteration
+    // already covers two units and is the baseline, never a rewrite.
+    let explicit_ymm = candidate.topology == LoopAccessTopology::Contiguous64;
+    let mut candidates = Vec::with_capacity(4);
+    if !explicit_ymm {
+        candidates.push(LoopShape::vector_group(1, 1, 1, false));
+    }
+    candidates.push(LoopShape::vector_group(2, 1, 1, false));
+    if explicit_ymm
+        || (candidate.topology == LoopAccessTopology::Contiguous32 && max_iterations >= 4)
+    {
+        if !explicit_ymm {
+            candidates.push(LoopShape::vector_group(2, 2, 1, false));
+        }
         if legality_target.supports_zmm_widening()
-            && plan
-                .body_specs
-                .iter()
-                .all(|(_, spec)| widening::zmm_form(spec.kind_256, keys).is_some())
+            && plan.body_specs.iter().all(|(_, spec)| {
+                widening::widen_lane_equivalent_256_to_512(spec.kind_256, keys).is_some()
+            })
         {
             candidates.push(LoopShape::vector_group(4, 1, 1, false));
         }
@@ -723,18 +737,20 @@ fn evaluate_loop_candidate(
     let selected_joint = select_paired_evaluation(&joint);
     let evaluations: Vec<_> = joint.iter().map(|evaluation| evaluation.tier1).collect();
     let selected_tier1 = selected_joint.map(|winner| winner.tier1);
+    let baseline_units = if explicit_ymm { 2 } else { 1 };
     let winning_shape = selected_joint.and_then(|winner| {
-        ((winner.shape.iterations_per_vector > 1 || winner.shape.interleave > 1)
-            && winner.tier2.is_feasible())
-        .then_some(winner.shape)
+        (winner.shape.iterations_per_group() > baseline_units && winner.tier2.is_feasible())
+            .then_some(winner.shape)
     });
     let widened_topology = match candidate.topology {
-        LoopAccessTopology::Contiguous32
+        LoopAccessTopology::Contiguous32 | LoopAccessTopology::Contiguous64
             if winning_shape.is_some_and(|shape| shape.iterations_per_vector == 4) =>
         {
             LoopMemoryTopology::Contiguous512
         }
-        LoopAccessTopology::Contiguous32 => LoopMemoryTopology::Contiguous256,
+        LoopAccessTopology::Contiguous32 | LoopAccessTopology::Contiguous64 => {
+            LoopMemoryTopology::Contiguous256
+        }
         LoopAccessTopology::Independent16 => LoopMemoryTopology::Independent128Rows,
     };
     let decision = LoopOptimizationDecision::from_evaluations(
