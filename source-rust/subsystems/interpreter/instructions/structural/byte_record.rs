@@ -5,6 +5,9 @@ use super::{
     StructuralScalarRuntimeField, TerminalExecution, TerminalInterpretError,
     TerminalStructuralValue, malformed,
 };
+use crate::boundary::structural_inputs::byte_arrays::storage::{
+    StructuralByteArrayStorage, checked_frame_byte_slice,
+};
 use crate::storage::primitive_storage::encoding::decode;
 use crate::storage::scalar_storage::ScalarStorageRows;
 use terminal_semantics::scalar_qualifications::field_qualifications;
@@ -45,7 +48,12 @@ impl TerminalExecution<'_> {
                 reason: "the byte array does not contain the complete record footprint",
             });
         }
-        let index = usize::try_from(*index).map_err(|_| malformed())?;
+        let record_start = usize::try_from(*index).map_err(|_| malformed())?;
+        let record_size = usize::try_from(layout.size).map_err(|_| malformed())?;
+        let record_end = record_start
+            .checked_add(record_size)
+            .ok_or_else(malformed)?;
+        let storage = self.structural_byte_storage.get(&array);
         if fields.len() != layout.leaves.len() {
             return Err(malformed());
         }
@@ -59,22 +67,14 @@ impl TerminalExecution<'_> {
                     "raw bytes do not establish a declared scalar field domain",
                 ));
             }
-            let offset = index
-                .checked_add(usize::try_from(member.offset).map_err(|_| malformed())?)
-                .ok_or(malformed())?;
-            let size = checked_decode_scalar_byte_width(usize::from(
-                reference_storage_byte_width(member.scalar_type).ok_or_else(malformed)?,
-            ))?;
-            let end = offset.checked_add(size).ok_or(malformed())?;
-            let window = if let Some(bytes) = self.structural_byte_storage.get(&array) {
-                bytes.read_window(offset, end)?
-            } else {
-                crate::storage::byte_sequences::read::TerminalByteRead::zeroed(size)
-            };
-            let mut value = 0u128;
-            for position in 0..size {
-                value |= u128::from(window.read(position)?) << (8 * position);
-            }
+            let byte_width =
+                reference_storage_byte_width(member.scalar_type).ok_or_else(malformed)?;
+            let value = read_record_field(
+                storage,
+                record_start..record_end,
+                member.offset,
+                usize::from(byte_width),
+            )?;
             let scalar = decode(member.scalar_type, value)?;
             if !scalar.satisfies_field(&declared.field_type) {
                 return Err(TerminalInterpretError::StructuralContentsResultInvalid {
@@ -128,6 +128,28 @@ impl TerminalExecution<'_> {
     }
 }
 
+// A field must fit the record even when its backing array extends further.
+// Read only field bytes so padding and unrelated resident cells stay unobserved.
+fn read_record_field(
+    storage: Option<&StructuralByteArrayStorage>,
+    record: std::ops::Range<usize>,
+    field_offset: u64,
+    byte_width: usize,
+) -> Result<u128, TerminalInterpretError> {
+    let width = checked_decode_scalar_byte_width(byte_width)?;
+    let start = usize::try_from(field_offset).map_err(|_| malformed())?;
+    let end = start.checked_add(width).ok_or_else(malformed)?;
+    let range = checked_frame_byte_slice(record.start, record.end, start, end)?;
+    let Some(storage) = storage else {
+        return Ok(0);
+    };
+    let mut bytes = [0u8; size_of::<u128>()];
+    for (destination, index) in bytes.iter_mut().zip(range) {
+        *destination = storage.read(index)?;
+    }
+    Ok(u128::from_le_bytes(bytes))
+}
+
 fn checked_decode_scalar_byte_width(size: usize) -> Result<usize, TerminalInterpretError> {
     if size == 0 || size > std::mem::size_of::<u128>() {
         return Err(malformed());
@@ -138,6 +160,26 @@ fn checked_decode_scalar_byte_width(size: usize) -> Result<usize, TerminalInterp
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn record_fields_stay_in_their_window_even_with_extra_backing_bytes() {
+        use crate::storage::byte_sequences::ByteSequenceView;
+        use crate::storage::byte_sequences::storage::ByteSequenceStorage;
+        use semantic_vocabulary::StructuralTypeId;
+
+        let bytes = ByteSequenceStorage::copy(&[91, 92, 93, 52, 18, 94], None).unwrap();
+        let storage = StructuralByteArrayStorage::new(
+            StructuralTypeId::new(1).unwrap(),
+            ByteSequenceView::new(bytes),
+            None,
+        );
+        assert_eq!(read_record_field(Some(&storage), 2..5, 1, 2), Ok(0x1234));
+        assert_eq!(read_record_field(None, 2..5, 1, 2), Ok(0));
+        for backing in [Some(&storage), None] {
+            assert!(read_record_field(backing, 2..5, 2, 2).is_err());
+            assert!(read_record_field(backing, 2..5, u64::MAX, 1).is_err());
+        }
+    }
 
     #[test]
     fn decode_scalar_byte_width_rejects_zero_and_oversized_widths() {

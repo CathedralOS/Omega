@@ -678,6 +678,64 @@ public machine test_leaf_copy_shared_byte_view_reborrow_skips_transplant()
     assert_true(bad_count.status == |lc|::COPY_MALFORMED);
 }
 
+public machine test_record_bytes_must_fit_without_truncation()
+    satisfies StructuralCopyObserveTests::run
+    crashes? Trap {
+    let first: |br|::ByteRecordLeaf = |br|::ByteRecordLeaf {
+        field_id: 1u64,
+        offset: 0u64,
+        byte_width: 1u64,
+        max_value: 255u64,
+        has_field_qualifications: false
+    };
+    mutable second: |br|::ByteRecordLeaf = first;
+    second.field_id = 2u64;
+    second.offset = 2u64;
+    let layout: |br|::ByteRecordLayout = |br|::ByteRecordLayout {
+        total_size: 3u64,
+        field_count: 2u64,
+        fields: [first, second, first, first],
+        require_ordered_pair: false
+    };
+    mutable bytes: [u64; 16];
+    bytes[1u64] = 17u64;
+    bytes[3u64] = 256u64;
+    mutable values: [u64; 3] = [81u64, 82u64, 83u64];
+    let refused: |br|::DecodedByteRecordSliceOutcome = |entry|::decode_byte_carrier_record_slices(
+        @bytes[..],
+        4u64,
+        1u64,
+        true,
+        layout.total_size,
+        @layout.fields[..],
+        layout.field_count,
+        false,
+        @mutable values[..]
+    );
+    assert_true(refused.status == |br|::DECODE_MALFORMED && refused.field_count == 0u64);
+    assert_true(values[0u64] == 81u64 && values[1u64] == 82u64 && values[2u64] == 83u64);
+    let fixed: |br|::DecodedByteRecord = |br|::decode_byte_carrier_record(bytes, 4u64, 1u64, true, layout);
+    assert_true(fixed.status == |br|::DECODE_MALFORMED && fixed.field_count == 0u64 && fixed.values[0u64] == 0u64);
+
+    // Bytes outside the record and padding between fields are never read.
+    bytes[0u64] = 256u64;
+    bytes[2u64] = 256u64;
+    bytes[3u64] = 255u64;
+    let accepted: |br|::DecodedByteRecordSliceOutcome = |entry|::decode_byte_carrier_record_slices(
+        @bytes[..],
+        4u64,
+        1u64,
+        true,
+        layout.total_size,
+        @layout.fields[..],
+        layout.field_count,
+        false,
+        @mutable values[..]
+    );
+    assert_true(accepted.status == |br|::DECODE_OK && accepted.field_count == 2u64);
+    assert_true(values[0u64] == 17u64 && values[1u64] == 255u64 && values[2u64] == 83u64);
+}
+
 public machine test_copy_observe_hardened_atomic_decodes_and_tags()
     satisfies StructuralCopyObserveTests::run
     crashes? Trap {
