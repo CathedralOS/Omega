@@ -25,6 +25,9 @@ const LINUX_TOPOLOGY_READ_BYTES: usize = 4096;
 // Offset synthetic fds far above normal POSIX descriptor numbers so they never
 // collide with real host fds or stdin/stdout/stderr.
 const FIRST_LINUX_TOPOLOGY_FD: i32 = 0x4001_0000;
+// Bound simultaneous open synthetic sysfs descriptors so a guest cannot exhaust
+// host memory by calling `open_topology` in a loop without closing.
+const MAXIMUM_LINUX_TOPOLOGY_OPEN_FILES: usize = 256;
 
 struct LinuxTopologyFile {
     bytes: Vec<u8>, // Full snapshot captured at `open` time, capped at `LINUX_TOPOLOGY_READ_BYTES`.
@@ -45,6 +48,9 @@ impl LinuxTopologyFiles {
             .iter()
             .position(Option::is_none)
             .unwrap_or(self.entries.len());
+        if slot >= MAXIMUM_LINUX_TOPOLOGY_OPEN_FILES {
+            return None;
+        }
         let fd = FIRST_LINUX_TOPOLOGY_FD.checked_add(i32::try_from(slot).ok()?)?;
         let file = LinuxTopologyFile { bytes, offset: 0 };
         if slot == self.entries.len() {
@@ -555,7 +561,26 @@ fn host_logical_cpus() -> u64 {
         .max(1)
 }
 
+// Strict allowlist of read-only Darwin CPU topology sysctl keys so contained
+// guests cannot inject flags (such as `-a`) or query arbitrary host kernel
+// state through `/usr/sbin/sysctl`.
+fn is_allowed_darwin_cpu_topology_sysctl_key(key: &str) -> bool {
+    matches!(
+        key,
+        "hw.physicalcpu"
+            | "hw.logicalcpu"
+            | "hw.perflevel0.physicalcpu"
+            | "hw.perflevel1.physicalcpu"
+            | "hw.cachelinesize"
+            | "hw.l1dcachesize"
+            | "hw.l2cachesize"
+    )
+}
+
 fn query_darwin_sysctl_u64(key: &str) -> Option<u64> {
+    if !is_allowed_darwin_cpu_topology_sysctl_key(key) {
+        return None;
+    }
     #[cfg(target_os = "macos")]
     {
         let output = std::process::Command::new("/usr/sbin/sysctl")
@@ -622,6 +647,14 @@ impl TerminalEffectHandler for SystemTopologyImport {
         let call = super::call_operands(effect, invalid)?;
         if *call.boundary != self.boundary
             || *call.result != self.signature.result
+            || call.arguments.len() != self.signature.scalar_parameters.len()
+            || !call
+                .arguments
+                .iter()
+                .zip(&self.signature.scalar_parameters)
+                .all(|(value, expected)| value.scalar_type() == *expected)
+            || call.structural_arguments.len() != self.signature.structural_parameters.len()
+            || storage_buffers.len() != self.signature.structural_parameters.len()
             || !byte_buffers.is_empty()
         {
             return Err(invalid());
@@ -668,11 +701,9 @@ impl TerminalEffectHandler for SystemTopologyImport {
                     name_len,
                     StorageTransfer::Observe,
                 )?;
-                let nul = name_buf
-                    .bytes
-                    .iter()
-                    .position(|&b| b == 0)
-                    .unwrap_or(name_buf.bytes.len());
+                let Some(nul) = name_buf.bytes.iter().position(|&b| b == 0) else {
+                    return self.i32_result(-1);
+                };
                 let Ok(key) = std::str::from_utf8(&name_buf.bytes[..nul]) else {
                     return self.i32_result(-1);
                 };
@@ -768,11 +799,9 @@ impl TerminalEffectHandler for SystemTopologyImport {
                     LINUX_TOPOLOGY_PATH_BYTES,
                     StorageTransfer::Observe,
                 )?;
-                let nul_position = path_bytes
-                    .bytes
-                    .iter()
-                    .position(|&byte| byte == 0)
-                    .unwrap_or(path_bytes.bytes.len());
+                let Some(nul_position) = path_bytes.bytes.iter().position(|&byte| byte == 0) else {
+                    return self.i32_result(-1);
+                };
                 let Ok(path_text) = std::str::from_utf8(&path_bytes.bytes[..nul_position]) else {
                     return self.i32_result(-1);
                 };
@@ -934,7 +963,47 @@ impl TerminalEffectHandler for SystemTopologyImport {
 
 #[cfg(test)]
 mod tests {
-    use super::{LinuxTopologyFiles, is_allowed_linux_cpu_topology_path};
+    use super::{
+        LinuxTopologyFiles, MAXIMUM_LINUX_TOPOLOGY_OPEN_FILES,
+        is_allowed_darwin_cpu_topology_sysctl_key, is_allowed_linux_cpu_topology_path,
+        query_darwin_sysctl_u64,
+    };
+
+    #[test]
+    fn darwin_sysctl_allowlist_blocks_flags_and_unrelated_host_keys() {
+        for allowed in [
+            "hw.physicalcpu",
+            "hw.logicalcpu",
+            "hw.perflevel0.physicalcpu",
+            "hw.perflevel1.physicalcpu",
+            "hw.cachelinesize",
+            "hw.l1dcachesize",
+            "hw.l2cachesize",
+        ] {
+            assert!(
+                is_allowed_darwin_cpu_topology_sysctl_key(allowed),
+                "expected {allowed} to be allowed"
+            );
+        }
+        for rejected in [
+            "",
+            "-a",
+            "-A",
+            "-w",
+            "kern.boottime",
+            "kern.osversion",
+            "hw.memsize",
+            "hw.physicalcpu ",
+            "hw.physicalcpu\n",
+            "hw.optional.neon",
+        ] {
+            assert!(
+                !is_allowed_darwin_cpu_topology_sysctl_key(rejected),
+                "unexpectedly allowed {rejected}"
+            );
+            assert_eq!(query_darwin_sysctl_u64(rejected), None);
+        }
+    }
 
     #[test]
     fn linux_topology_path_allowlist_accepts_only_sysfs_cpu_topology_files() {
@@ -996,5 +1065,20 @@ mod tests {
         assert_eq!(reused_fd, first_fd);
         assert!(table.slot(0).is_none());
         assert!(table.slot(-1).is_none());
+
+        // Table enforces MAXIMUM_LINUX_TOPOLOGY_OPEN_FILES and reuses freed slots.
+        let mut table = LinuxTopologyFiles::default();
+        let mut opened = Vec::with_capacity(MAXIMUM_LINUX_TOPOLOGY_OPEN_FILES);
+        for _ in 0..MAXIMUM_LINUX_TOPOLOGY_OPEN_FILES {
+            opened.push(table.open(b"0\n".to_vec()).unwrap());
+        }
+        assert!(table.open(b"0\n".to_vec()).is_none());
+        assert!(
+            table
+                .slot(i128::from(opened[0]))
+                .and_then(Option::take)
+                .is_some()
+        );
+        assert_eq!(table.open(b"0\n".to_vec()), Some(opened[0]));
     }
 }
