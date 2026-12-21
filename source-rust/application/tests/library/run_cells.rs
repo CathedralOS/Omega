@@ -83,6 +83,11 @@ fn rejected_cell_transfer() {
 fn run_custody_refuses_leak_release_and_empty_extraction() {
     for (name, body, reason) in [
         (
+            "run-loan-conflict",
+            include_str!("../fixtures/collections/run_cells/loan_conflict.omg"),
+            "storage is changed while a conflicting reference remains live",
+        ),
+        (
             "run-leak",
             include_str!("../fixtures/collections/run_cells/leak.omg"),
             "a linear value is still held",
