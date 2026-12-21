@@ -59,16 +59,17 @@ machine scalar(
     let absent: Scalar = Scalar { .. };
     transition field {
         |catalog|::NamedField::Found { value } -> {
-            let declared: bool = match value.field_type {
+            let width: u16 = match value.field_type {
                 |fields|::FieldType::Scalar { value as carrier } ->
-                    match boolean {
-                        true -> carrier.tag == |places|::SCALAR_BOOLEAN,
-                        false -> carrier.tag == |places|::SCALAR_INTEGER && carrier.sub_tag == |places|::INT_WIRE_UNSIGNED && carrier.width_bits == 64
+                    match {
+                        boolean -> |places|::boolean_width(carrier),
+                        carrier.tag == |places|::SCALAR_INTEGER && carrier.sub_tag == |places|::INT_WIRE_UNSIGNED && carrier.width_bits == 64 -> 64,
+                        _ -> 0
                     },
-                _ -> false
+                _ -> 0
             };
             transition {
-                !declared || value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || (parent.path.len as u64) >= |storage|::MAX_PATH_DEPTH -> absent,
+                width == 0 || value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT || (parent.path.len as u64) >= |storage|::MAX_PATH_DEPTH -> absent,
                 _ -> {
                     let tag: u8 = match payload {
                         true -> |storage|::SEG_KIND_CASE_FIELD,
@@ -80,9 +81,9 @@ machine scalar(
                         // Ordinary zeroed record fields are implicit. The interpreter
                         // always materializes a selected case's scalar payloads.
                         !cell.found -> Scalar { present: !payload, bits: 0 },
-                        cell.val.hi != 0 -> absent,
-                        boolean && (cell.val.tag != |values|::VAL_BOOL || cell.val.width_bits != 1 || cell.val.lo > 1) -> absent,
-                        !boolean && (cell.val.tag != |values|::VAL_INT || cell.val.sign != |places|::INT_WIRE_UNSIGNED || cell.val.width_bits != 64) -> absent,
+                        cell.val.hi != 0 || cell.val.width_bits != width -> absent,
+                        boolean && (cell.val.tag != |values|::VAL_BOOL || cell.val.lo > 1) -> absent,
+                        !boolean && (cell.val.tag != |values|::VAL_INT || cell.val.sign != |places|::INT_WIRE_UNSIGNED) -> absent,
                         _ -> Scalar { present: true, bits: cell.val.lo }
                     }
                 }

@@ -1,3 +1,7 @@
+use activation/layout_policy.omg as policy;
+use {omega_interpreter}/engine.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use activation/schema_input.omg;
 use activation/schema_fields.omg as inputs;
 use {omega}/language/core/types/option.omg;
@@ -257,6 +261,9 @@ public machine test_projected_record_policy_owns_its_active_placements(
     check(|storage|::cell_set(@mutable buffers.vm, 1, member(home, 2), |values|::u64_val(1)));
     check(decode(@fixture, @buffers.vm, @mutable output) && output.entry_count == 1);
     check(|storage|::cell_set(@mutable buffers.vm, 1, member(home, 4), |values|::u64_val(0)));
+    check(!decode(@fixture, @buffers.vm, @mutable output));
+    let one_bit: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN_BITS, width_bits: 1, .. };
+    check(|storage|::cell_set(@mutable buffers.vm, 1, member(home, 4), |values|::bool_val_from_type(one_bit, true)));
     check(!decode(@fixture, @buffers.vm, @mutable output));
     check(|storage|::cell_set(@mutable buffers.vm, 1, member(home, 4), |values|::bool_val(true)));
     check(decode(@fixture, @buffers.vm, @mutable output) && output.size_is_dynamic);
@@ -776,4 +783,195 @@ public machine test_complete_schema_stages_once_and_rolls_back_on_exhaustion(
     check(|storage|::cell_get(@buffers.vm, root, indexed(last, 29, 31)).found);
     check(|storage|::case_get(@buffers.vm, root, member(tail, 4)).case_id == 42);
     check(|storage|::cell_get(@buffers.vm, root, member(tail, 3)).val.lo == 1);
+}
+
+// Publish a closed two-argument function returning its first parameter.
+// The word fixture exercises artifact binding and result ownership without
+// pretending a plain record can stand in for the gated core Schema.
+machine returning_word(
+    buffers: @mutable |fixtures|::Buffers
+) -> |publish|::CanonicalPublishResult
+    crashes? Trap {
+    |publish|::reset_publish_input(@mutable buffers.input);
+    buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
+    let name: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::echo");
+    let record: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::Word");
+    let target: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::Target");
+    let payload: u64 = |publish|::push_name_bytes(@mutable buffers.input, "payload");
+    buffers.input.structural_fields[0] = |publish|::PublishedStructuralField {
+        id: 1,
+        name_start: payload,
+        name_len: 7,
+        relevance: |fields|::TAG_RELEVANCE_RELEVANT,
+        field_type: |publish|::field_type_scalar(|publish|::PublishedScalarSpec { kind: |publish|::SCALAR_KIND_UNSIGNED, width: 64 }),
+        ..
+    };
+    buffers.input.structural_field_count = 1;
+    buffers.input.structural_types[0] = |publish|::PublishedStructuralTypeSpec {
+        id: 1,
+        name_start: record,
+        name_len: 9,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        field_count: 1,
+        ..
+    };
+    buffers.input.structural_types[1] = |publish|::PublishedStructuralTypeSpec {
+        id: 2,
+        name_start: target,
+        name_len: 11,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        shape_tag: |types|::TAG_OPAQUE,
+        ..
+    };
+    buffers.input.structural_type_count = 2;
+    check(|publish|::push_parameter_order(@mutable buffers.input, true));
+    check(|publish|::push_parameter_order(@mutable buffers.input, true));
+    check(|publish|::push_parameter_place(@mutable buffers.input, 0, 1, |tags|::ACCESS_OWNED, false) == 1);
+    check(|publish|::push_parameter_place(@mutable buffers.input, 0, 2, |tags|::ACCESS_OWNED, false) == 2);
+    check(|publish|::push_result_place(@mutable buffers.input) == 3);
+    buffers.input.blocks.rows[0] = |scalar|::ScalarBlock { id: 1, exit: |scalar|::ScalarExit::ReturnUnit { edge: 1 }, .. };
+    buffers.input.blocks.count = 1;
+    check(|publish|::push_structural_return(@mutable buffers.input, 0, 1, 1));
+    mutable key: [u8; 32];
+    key[0] = 17;
+    buffers.input.machines[0] = |publish|::PublishedMachineSpec {
+        package_key: key,
+        promises: |publish|::ScalarPromises { termination: true, .. },
+        id: 1,
+        name_start: name,
+        name_len: 9,
+        block_count: 1,
+        entry_block: 1,
+        result: |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() },
+        result_kind: |callable|::MACHINE_RESULT_STRUCTURAL,
+        result_multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        result_place_id: 3,
+        result_structural_type: 1,
+        block_ext_count: 1,
+        param_order_count: 2,
+        structural_place_count: 3,
+        structural_param_count: 2,
+        ..
+    };
+    buffers.input.machine_count = 1;
+    |fixtures|::publish_program(buffers)
+}
+
+machine word_input(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    vm: @mutable |storage|::InterpreterState,
+    owner: u64,
+    value: @u64
+) -> u64 {
+    let field: u64 = |inputs|::unsigned(|catalog|::find_field(semantic, identities, records, owner, "payload"));
+    transition {
+        field == 0 -> 0,
+        _ -> {
+            let root: u64 = |storage|::fresh_root_id(vm);
+            let path: |storage|::PathKey = member(|storage|::empty_path(), field);
+            match |storage|::append_initial_scalar(vm, root, path, |values|::u64_val($value)) {
+                true -> root,
+                false -> 0
+            }
+        }
+    }
+}
+
+public machine test_bound_record_runs_typed_writer_and_rejects_wrong_schema(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies ReturnedLayoutTests::run
+    terminates?
+    crashes? Trap {
+    let published: |publish|::CanonicalPublishResult = returning_word(buffers);
+    let size: u64 = published.written;
+    transition size <= buffers.artifact.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let bits: u64 = 918273;
+            let prepared: |engine|::RecordPreparation = |engine|::prepare_record_value(
+                @buffers.artifact[..size],
+                published.fingerprint,
+                1,
+                1,
+                2,
+                10000,
+                @mutable buffers.identities[..],
+                @mutable buffers.declarations[..],
+                @mutable buffers.metadata,
+                @mutable buffers.tables,
+                @mutable buffers.vm
+            );
+            match prepared {
+                |engine|::RecordPreparation::Ready { summary } -> {
+                    let start: u64 = summary.sections.semantic_start;
+                    let length: u64 = summary.sections.semantic_len;
+                    let names: u64 = summary.identity_count;
+                    let types: u64 = summary.counts.structural_type_count;
+                    match {
+                        start > size || length > size - start || names > buffers.identities.length || types > buffers.tables.structural_types.length -> {
+                            crash Trap;
+                        },
+                        _ -> {
+                            let root: u64 = word_input(
+                                @buffers.artifact[start..start + length],
+                                @buffers.identities[..names],
+                                @buffers.tables.structural_types[..types],
+                                @mutable buffers.vm,
+                                1,
+                                @bits
+                            );
+                            check(|engine|::run_record_value(@buffers.artifact[..size], root, @buffers.tables, @mutable buffers.vm) in |engine|::RunEvent::CompleteNonUnit);
+                            check(|engine|::run_record_value(@buffers.artifact[..size], root, @buffers.tables, @mutable buffers.vm) in |engine|::RunEvent::NoTargetEntry);
+                        }
+                    }
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            match buffers.vm.entry_result {
+                |storage|::EntryResult::Structural { binding } -> {
+                    check(binding.type_id == 1 && binding.access == |tags|::ACCESS_OWNED);
+                    check(buffers.vm.frame_depth == 0 && buffers.vm.cell_count > 0);
+                    let path: |storage|::PathKey = buffers.vm.cells[0].path;
+                    let cell: |storage|::ScalarLookupResult = |storage|::cell_get(@buffers.vm, binding.root_id, path);
+                    check(cell.found && cell.val.lo == bits);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            let input: |layout|::Schema = schema_value();
+            mutable plan: |layout|::LayoutPlan;
+            plan.align = 4;
+            plan.entry_count = 2;
+            let result: |policy|::Evaluation = |policy|::execute(
+                @buffers.artifact[..size],
+                published.fingerprint,
+                1,
+                1,
+                2,
+                @input,
+                10000,
+                @mutable buffers.identities[..],
+                @mutable buffers.declarations[..],
+                @mutable buffers.metadata,
+                @mutable buffers.tables,
+                @mutable buffers.vm,
+                @mutable plan
+            );
+            check(result in |policy|::Evaluation::InvalidInput);
+            check(plan.align == 0 && plan.entry_count == 0 && buffers.vm.entry_result in |storage|::EntryResult::Absent);
+        }
+    }
 }

@@ -1,0 +1,88 @@
+// Execute a closed Layout.plan already selected by the build. The bound
+// signature supplies the two formal IDs. The interpreter sees only Psi
+// identities and the embedding's typed writer, never layout vocabulary.
+use activation/schema_input.omg as schema;
+use activation/returned_layout.omg as result;
+use {omega}/language/core/memory/layout.omg;
+use {omega_interpreter}/engine.omg;
+use {omega_interpreter}/memory/storage.omg;
+use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+
+public data Evaluation [copy] {
+    case InvalidInput;
+    case Stopped(event: |engine|::RunEvent);
+    case InvalidPlan;
+    case Returned;
+}
+
+// Consume the returned home before the workspace is reused. Preparation
+// still checks placement geometry, target limits and field coverage.
+public machine execute(
+    artifact: @[u8],
+    fingerprint: [u8; 32],
+    entry: u64,
+    schema_type: u64,
+    target_type: u64,
+    input: @|layout|::Schema,
+    work_budget: u64,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |inspection|::EntryMetadataBuffer,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    vm: @mutable |storage|::InterpreterState,
+    output: @mutable |layout|::LayoutPlan
+) -> Evaluation
+    terminates? {
+    output.entry_count = 0;
+    output.align = 0;
+    let run: |engine|::RecordPreparation = |engine|::prepare_record_value(
+        artifact,
+        fingerprint,
+        entry,
+        schema_type,
+        target_type,
+        work_budget,
+        identities,
+        declaration_scratch,
+        metadata,
+        tables,
+        vm
+    );
+    transition run {
+        |engine|::RecordPreparation::InvalidInput -> Evaluation::InvalidInput,
+        |engine|::RecordPreparation::Stopped { event } -> Evaluation::Stopped { event: event },
+        |engine|::RecordPreparation::Ready { summary } -> {
+            let start: u64 = summary.sections.semantic_start;
+            let length: u64 = summary.sections.semantic_len;
+            let names: u64 = summary.identity_count;
+            let machines: u64 = summary.counts.machine_count;
+            let types: u64 = summary.counts.structural_type_count;
+            transition {
+                start > artifact.length || length > artifact.length - start || names > identities.length -> Evaluation::InvalidPlan,
+                machines > tables.machines.length || types > tables.structural_types.length -> Evaluation::InvalidPlan,
+                _ -> {
+                    let root: u64 = |schema|::stage(
+                        @artifact[start..start + length],
+                        @identities[..names],
+                        @tables.structural_types[..types],
+                        vm,
+                        schema_type,
+                        input
+                    );
+                    let event: |engine|::RunEvent = |engine|::run_record_value(artifact, root, tables, vm);
+                    let selected: |storage|::IndexLookupResult = |storage|::find_machine_index(@tables.machines[..machines], entry);
+                    transition {
+                        root == 0 -> Evaluation::InvalidInput,
+                        !(event in |engine|::RunEvent::CompleteNonUnit) -> Evaluation::Stopped { event: event },
+                        !selected.found || selected.index >= tables.machines.length -> Evaluation::InvalidPlan,
+                        |result|::read(@artifact[start..start + length], @identities[..names], @tables.structural_types[..types], @tables.machines[selected.index].contract, vm, output) ->
+                            Evaluation::Returned,
+                        _ -> Evaluation::InvalidPlan
+                    }
+                }
+            }
+        }
+    }
+}

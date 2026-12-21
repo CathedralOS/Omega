@@ -1568,18 +1568,28 @@ machine accepts_structural_entry(
     }
 }
 
+data RecordShape [copy] {
+    case Invalid;
+    case Plain;
+    case RequiresValue;
+}
+
 machine record_shape(
     stypes: @[|structural|::StructuralRow],
     record_type: u64,
     owned: bool
-) -> bool {
+) -> RecordShape {
     let row: |st|::IndexLookupResult = find_structural_row_loop(stypes, record_type, 0);
     transition {
-        !row.found || row.index >= stypes.length -> false,
-        owned && stypes[row.index].header.owns_linear_claim -> false,
+        !row.found || row.index >= stypes.length -> RecordShape::Invalid,
+        owned && stypes[row.index].header.owns_linear_claim -> RecordShape::Invalid,
         _ -> {
             let shape: u8 = stypes[row.index].header.shape.shape_tag;
-            (shape == |stype|::TAG_RECORD_AUTHORED || shape == |stype|::TAG_RECORD_PACKED) && !stypes[row.index].header.shape.declares_requires
+            transition {
+                shape != |stype|::TAG_RECORD_AUTHORED && shape != |stype|::TAG_RECORD_PACKED -> RecordShape::Invalid,
+                stypes[row.index].header.shape.declares_requires -> RecordShape::RequiresValue,
+                _ -> RecordShape::Plain
+            }
         }
     }
 }
@@ -1844,6 +1854,7 @@ machine begin_launch(
     vm: @mutable |st|::InterpreterState
 ) {
     vm.waiting.call.available = false;
+    vm.prepared_record.machine_id = 0;
     vm.entry_result = |st|::EntryResult::Absent;
 }
 
@@ -1857,6 +1868,39 @@ machine init_with_requests(
     bytes: @[u8],
     calls: @[|requests|::Site],
     vm: @mutable |st|::InterpreterState
+) -> u8 {
+    mutable entry: IndexedEntry;
+    let status: u8 = index_entry(semantic, summary, tables, work_budget, input, spans, bytes, calls, vm, @mutable entry);
+    let machines: u64 = summary.counts.machine_count;
+    let types: u64 = summary.counts.structural_type_count;
+    transition {
+        status != INIT_OK -> status,
+        // Defaults cannot establish the entry record's invariant.
+        entry.shape in RecordShape::RequiresValue -> INIT_ERR_ENTRY_PARAMS,
+        machines > tables.machines.length || types > tables.structural_types.length -> INIT_ERR_MALFORMED,
+        _ -> launch_entry(semantic, @tables.machines[..machines], @tables.structural_types[..types], entry.id, entry.cli_element, input, spans, bytes, vm)
+    }
+}
+
+// Finish all admission and indexing before writing any entry arguments.
+// Both the default and typed paths use this same reset, exactly once.
+data IndexedEntry [copy] {
+    shape: RecordShape;
+    id: u64;
+    cli_element: u64;
+}
+
+machine index_entry(
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    work_budget: u64,
+    input: @mutable EntryInput,
+    spans: @[|views|::FieldSpan],
+    bytes: @[u8],
+    calls: @[|requests|::Site],
+    vm: @mutable |st|::InterpreterState,
+    entry: @mutable IndexedEntry
 ) -> u8 {
     vm.provider_count = 0;
     input.pending = |requests|::Pending { .. };
@@ -1898,6 +1942,10 @@ machine init_with_requests(
                                 true -> linux_cli_element(semantic, stypes, entry_m, @tables.access_view_inputs[..access_count]),
                                 false -> 0
                             };
+                            let shape: RecordShape = match input.record_type == 0 {
+                                true -> RecordShape::Plain,
+                                false -> record_shape(stypes, input.record_type, input.context_type != 0)
+                            };
                             let admissible: bool = match {
                                 input.context_type != 0 && (input.linux_cli || input.record_type == 0 || calls.length != 0 || summary.counts.boundary_machine_count != 0) ->
                                     false,
@@ -1912,7 +1960,7 @@ machine init_with_requests(
                                     let count: u64 = summary.counts.boundary_machine_count;
                                     match count <= tables.boundary_machines.length {
                                         true ->
-                                            (input.linux_cli || record_shape(stypes, input.record_type, input.context_type != 0)) && accepts_structural_entry(
+                                            !(shape in RecordShape::Invalid) && accepts_structural_entry(
                                                 semantic,
                                                 entry_m,
                                                 @tables.boundary_machines[..count],
@@ -1936,7 +1984,12 @@ machine init_with_requests(
                                                 false -> idx_status,
                                                 true ->
                                                     match seen == calls.length {
-                                                        true -> launch_entry(semantic, machines, stypes, id, cli_element, input, spans, bytes, vm),
+                                                        true -> {
+                                                            entry.shape = shape;
+                                                            entry.id = id;
+                                                            entry.cli_element = cli_element;
+                                                            INIT_OK
+                                                        },
                                                         false -> INIT_ERR_MALFORMED
                                                     }
                                             }
@@ -7451,6 +7504,147 @@ public machine execute_linux_cli_compilation(
     }
 }
 
+public data RecordPreparation [copy] {
+    case Stopped(event: RunEvent);
+    case InvalidInput;
+    case Ready(summary: |mi|::ModuleSummary);
+}
+
+// The embedding retains the same artifact, catalog and VM until run.
+// Inspect and index first so the input writer sees the selected publication
+// and starts with empty storage. No frame or instruction runs here.
+public machine prepare_record_value(
+    artifact: @[u8],
+    fingerprint: [u8; 32],
+    bound_entry: u64,
+    record_type: u64,
+    context_type: u64,
+    work_budget: u64,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |mi|::EntryMetadataBuffer,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    vm: @mutable |st|::InterpreterState
+) -> RecordPreparation {
+    begin_launch(vm);
+    match inspect_bound(artifact, fingerprint, bound_entry, identities, declaration_scratch, metadata, tables) {
+        BoundEntry::Refused { event } -> RecordPreparation::Stopped { event: event },
+        BoundEntry::Selected { summary } -> {
+            let start: u64 = summary.sections.semantic_start;
+            let length: u64 = summary.sections.semantic_len;
+            transition {
+                start > artifact.length || length > artifact.length - start || summary.identity_count > identities.length ->
+                    RecordPreparation::Stopped { event: RunEvent::InvalidArtifact },
+                summary.counts.boundary_machine_count != 0 -> RecordPreparation::Stopped { event: RunEvent::NoTargetEntry },
+                _ -> {
+                    let semantic: @[u8] = @artifact[start..start + length];
+                    let review: |report|::ExecutionReview = |report|::execution_review(semantic, @summary, tables, 0);
+                    transition {
+                        !(review.dispatch in |report|::ExecutionCalls::Ready) -> RecordPreparation::Stopped { event: RunEvent::SynchronizationRefused },
+                        !index_record_value(semantic, @summary, tables, work_budget, record_type, context_type, vm) -> RecordPreparation::InvalidInput,
+                        _ -> RecordPreparation::Ready { summary: summary }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine index_record_value(
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    work_budget: u64,
+    record_type: u64,
+    context_type: u64,
+    vm: @mutable |st|::InterpreterState
+) -> bool {
+    let calls: [|requests|::Site; 0] = [];
+    let spans: [|views|::FieldSpan; 0] = [];
+    mutable entry: IndexedEntry;
+    mutable input: EntryInput = EntryInput { record_type: record_type, context_type: context_type, .. };
+    transition {
+        record_type == 0 || context_type == 0 -> false,
+        index_entry(semantic, summary, tables, work_budget, @mutable input, @spans[..], "", @calls[..], vm, @mutable entry) != INIT_OK -> false,
+        _ -> {
+            vm.waiting.summary = $summary;
+            vm.prepared_record = |st|::PreparedRecord {
+                machine_id: entry.id,
+                record_type: record_type,
+                context_type: context_type
+            };
+            true
+        }
+    }
+}
+
+// Supply the complete, established first argument in the sole fresh root.
+// Zero cancels the call. Consume preparation before looking at the root so
+// a failed write, duplicate launch or stale response cannot start a frame.
+public machine run_record_value(
+    artifact: @[u8],
+    root: u64,
+    tables: @|catalog|::ModuleCatalogTables,
+    vm: @mutable |st|::InterpreterState
+) -> RunEvent
+    terminates? {
+    let prepared: |st|::PreparedRecord = vm.prepared_record;
+    vm.prepared_record.machine_id = 0;
+    let summary: |mi|::ModuleSummary = vm.waiting.summary;
+    let start: u64 = summary.sections.semantic_start;
+    let length: u64 = summary.sections.semantic_len;
+    transition {
+        prepared.machine_id == 0 || root != 1 || root != vm.next_root_id || vm.frame_depth != 0 -> RunEvent::NoTargetEntry,
+        start > artifact.length || length > artifact.length - start -> RunEvent::InvalidArtifact,
+        _ -> {
+            let semantic: @[u8] = @artifact[start..start + length];
+            let calls: [|requests|::Site; 0] = [];
+            mutable pending: |requests|::Pending;
+            transition bind_record_value(semantic, @summary, tables, prepared, root, vm) {
+                false -> RunEvent::Malformed { code: 138u8 },
+                true -> step_until_event(semantic, @summary, tables, vm, @calls[..], @mutable pending)
+            }
+        }
+    }
+}
+
+machine bind_record_value(
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    prepared: |st|::PreparedRecord,
+    root: u64,
+    vm: @mutable |st|::InterpreterState
+) -> bool {
+    let machines: u64 = summary.counts.machine_count;
+    let types: u64 = summary.counts.structural_type_count;
+    transition {
+        machines > tables.machines.length || types > tables.structural_types.length -> false,
+        _ -> {
+            let records: @[|structural|::StructuralRow] = @tables.structural_types[..types];
+            vm.tmp_places[0] = |st|::PlaceBinding {
+                access: |tags|::ACCESS_OWNED,
+                kind: |st|::PLACE_HOME,
+                layout: |st|::plain_layout(),
+                root_id: root,
+                type_id: prepared.record_type,
+                path: |st|::empty_path(),
+                ..
+            };
+            stage_context(records, prepared.context_type, vm) && push_call_frame(
+                semantic,
+                @tables.machines[..machines],
+                records,
+                vm,
+                prepared.machine_id,
+                0,
+                2,
+                false
+            )
+        }
+    }
+}
+
 // Execute a closed function with an owned record and a separate empty or
 // opaque context. Use the compiled entry's type IDs, never source symbols.
 // Only CompleteNonUnit publishes a value in vm.entry_result.
@@ -7897,34 +8091,55 @@ machine execute_bound(
 ) -> BoundStart
     terminates? {
     begin_launch(vm);
-    match |mi|::read_for_execution(artifact, |closed|::default_load_limits(), identities, declaration_scratch, metadata, tables) {
-        |mi|::ModuleInspection::Module { summary } -> {
+    match inspect_bound(artifact, fingerprint, bound_entry, identities, declaration_scratch, metadata, tables) {
+        BoundEntry::Refused { event } -> BoundStart::Refused { event: event },
+        BoundEntry::Selected { summary } -> {
             let start: u64 = summary.sections.semantic_start;
             let length: u64 = summary.sections.semantic_len;
             transition {
-                start > artifact.length || length > artifact.length - start || summary.matched_seal_count != summary.seal_count ->
-                    BoundStart::Refused { event: RunEvent::InvalidArtifact },
-                summary.counts.program_entry_contract_count != 0 || bound_entry == 0 -> BoundStart::Refused { event: RunEvent::NoTargetEntry },
-                !same_fingerprint(@summary.identity.program_fingerprint, @fingerprint, 0) -> BoundStart::Refused { event: RunEvent::ManifestMismatch },
+                start > artifact.length || length > artifact.length - start -> BoundStart::Refused { event: RunEvent::InvalidArtifact },
                 input.record_type != 0 && summary.counts.boundary_machine_count != 0 && calls.length == 0 ->
                     BoundStart::Refused { event: RunEvent::NoTargetEntry },
                 calls.length != 0 && (input.record_type == 0 || summary.counts.boundary_machine_count == 0) ->
                     BoundStart::Refused { event: RunEvent::NoTargetEntry },
+                _ -> execute_selected(@artifact[start..start + length], @summary, tables, target, work_budget, input, spans, bytes, calls, vm)
+            }
+        }
+    }
+}
+
+data BoundEntry [copy] {
+    case Refused(event: RunEvent);
+    case Selected(summary: |mi|::ModuleSummary);
+}
+
+machine inspect_bound(
+    artifact: @[u8],
+    fingerprint: [u8; 32],
+    bound_entry: u64,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |mi|::EntryMetadataBuffer,
+    tables: @mutable |catalog|::ModuleCatalogTables
+) -> BoundEntry {
+    match |mi|::read_for_execution(artifact, |closed|::default_load_limits(), identities, declaration_scratch, metadata, tables) {
+        |mi|::ModuleInspection::Module { summary } -> {
+            transition {
+                summary.matched_seal_count != summary.seal_count -> BoundEntry::Refused { event: RunEvent::InvalidArtifact },
+                summary.counts.program_entry_contract_count != 0 || bound_entry == 0 -> BoundEntry::Refused { event: RunEvent::NoTargetEntry },
+                !same_fingerprint(@summary.identity.program_fingerprint, @fingerprint, 0) -> BoundEntry::Refused { event: RunEvent::ManifestMismatch },
                 _ ->
                     match summary.entry {
-                        |prefix|::CallableEntry::Machine { id } -> {
-                            transition {
-                                id != bound_entry -> BoundStart::Refused { event: RunEvent::NoTargetEntry },
-                                _ -> {
-                                    execute_selected(@artifact[start..start + length], @summary, tables, target, work_budget, input, spans, bytes, calls, vm)
-                                }
-                            }
-                        },
-                        _ -> BoundStart::Refused { event: RunEvent::NoTargetEntry }
+                        |prefix|::CallableEntry::Machine { id } ->
+                            match id == bound_entry {
+                                true -> BoundEntry::Selected { summary: summary },
+                                false -> BoundEntry::Refused { event: RunEvent::NoTargetEntry }
+                            },
+                        _ -> BoundEntry::Refused { event: RunEvent::NoTargetEntry }
                     }
             }
         },
-        _ -> BoundStart::Refused { event: RunEvent::InvalidArtifact }
+        _ -> BoundEntry::Refused { event: RunEvent::InvalidArtifact }
     }
 }
 

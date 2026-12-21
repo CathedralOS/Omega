@@ -200,8 +200,17 @@ public data EntryResult [copy] {
     case Structural(binding: PlaceBinding);
 }
 
+// A pure entry can pause after indexing so the embedding can write its
+// established argument. A zero machine ID means no outstanding launch.
+public data PreparedRecord [copy] {
+    machine_id: u64;
+    record_type: u64;
+    context_type: u64;
+}
+
 public data InterpreterState {
     entry_result: EntryResult;
+    prepared_record: PreparedRecord;
     waiting: |requests|::Waiting;
     // Supplied by the embedding for this VM, independent of execution scratch.
     // A zeroed VM has no observations. Replace them when changing targets.
