@@ -1,0 +1,47 @@
+use {system}/window/platforms/darwin/gui.omg as cocoa;
+use {omega}/language/core/authority/presentation_authority.omg as presentation;
+
+// Windows virtual keys used by the cross-platform samples, mapped to
+// ANSI keyboard positions. Never query CoreGraphics with an unknown key.
+public machine key_state(
+    virtual_key: u32
+) -> u64
+    reaches |presentation|::GlobalInputObservation {
+    let keycode: u64 = match virtual_key {
+        8 -> 51,
+        13 -> 36,
+        27 -> 53,
+        32 -> 49,
+        37 -> 123,
+        38 -> 126,
+        39 -> 124,
+        40 -> 125,
+        48 -> 29,
+        49 -> 18,
+        50 -> 19,
+        51 -> 20,
+        52 -> 21,
+        53 -> 23,
+        54 -> 22,
+        55 -> 26,
+        56 -> 28,
+        57 -> 25,
+        65 -> 0,
+        67 -> 8,
+        68 -> 2,
+        77 -> 46,
+        82 -> 15,
+        83 -> 1,
+        87 -> 13,
+        106 -> 67,
+        107 -> 69,
+        109 -> 78,
+        111 -> 75,
+        187 -> 24,
+        _ -> 65535
+    };
+    transition keycode == 65535 {
+        true -> 0,
+        false -> |cocoa|::CoreGraphics::event_source_key_state(1, keycode)
+    }
+}

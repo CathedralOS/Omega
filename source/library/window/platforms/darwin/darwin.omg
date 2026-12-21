@@ -1,10 +1,10 @@
+use platforms/darwin/appkit.omg;
 use {omega}/language/core/collections/slice.omg;
 use {system}/window/desktop.omg;
 use input.omg;
 use {system}/input/platforms/darwin/input.omg as native;
 use platforms/darwin/input.omg as events;
 use window.omg as api;
-use {system}/window/platforms/darwin/gui.omg as cocoa;
 
 public AppKitWindowHost satisfies |api|::WindowHost {
     machine open(
@@ -33,7 +33,7 @@ public AppKitWindowHost satisfies |api|::WindowHost {
             window.backend != 4 || window.handle == 0 -> false,
             !window.hidden -> true,
             _ -> {
-                |cocoa|::macos_window_show(window.mac.app, window.handle);
+                |appkit|::show(window.mac.app, window.handle);
                 window.hidden = false;
                 true
             }
@@ -45,18 +45,17 @@ public AppKitWindowHost satisfies |api|::WindowHost {
         event: @mutable |api|::Event
     ) -> bool8
         terminates? {
-        mutable message: [u64; 6];
         event.kind = 0;
-        let focused: bool8 = window.backend == 4 && |cocoa|::ObjectiveC::send(window.mac.app, window.mac.ksel) == window.handle;
+        let focused: bool8 = window.backend == 4 && |appkit|::key_window(@window.mac) == window.handle;
         transition {
             window.backend != 4 || window.hidden -> false,
             window.text_index < window.text_length -> |events|::next_scalar(window, event),
             focused != window.input.focused -> |api|::focus(@mutable window.input, event, focused),
-            |cocoa|::macos_window_msg_peek(@mutable window.mac, message) == 0 -> false,
+            |appkit|::poll(@mutable window.mac) == 0 -> false,
             _ -> {
                 let delivered: bool8 = |events|::decode(window, event);
-                _ = |cocoa|::macos_window_msg_dispatch(@window.mac, message);
-                transition |cocoa|::macos_window_is_window(@window.mac, window.handle) == 0 {
+                _ = |appkit|::dispatch(@window.mac);
+                transition |appkit|::is_visible(@window.mac) == 0 {
                     true -> {
                         event.kind = |api|::DISCONNECTED;
                         true
@@ -74,10 +73,10 @@ public AppKitWindowHost satisfies |api|::WindowHost {
         transition {
             window.backend != 4 || window.hidden -> false,
             window.text_index < window.text_length -> true,
-            |cocoa|::macos_window_is_window(@window.mac, window.handle) == 0 -> true,
-            (|cocoa|::ObjectiveC::send(window.mac.app, window.mac.ksel) == window.handle) != window.input.focused -> true,
+            |appkit|::is_visible(@window.mac) == 0 -> true,
+            (|appkit|::key_window(@window.mac) == window.handle) != window.input.focused -> true,
             // nextEventMatchingMask:untilDate:inMode:dequeue: with dequeue:NO
-            _ -> |cocoa|::ObjectiveC::send_scalar4(window.mac.app, window.mac.psel, window.mac.mask, window.mac.future, window.mac.mode, 0) != 0
+            _ -> |appkit|::wait(@window.mac)
         }
     }
 
@@ -94,7 +93,7 @@ public AppKitWindowHost satisfies |api|::WindowHost {
         pixels: @[u32]
     ) -> bool8
         terminates? {
-        window.backend == 4 && |cocoa|::macos_window_present(@window.mac, window.width, window.height, pixels as @[i32]) != 0
+        window.backend == 4 && |appkit|::present(@window.mac, window.width, window.height, pixels as @[i32]) != 0
     }
 
     machine close(
@@ -103,10 +102,10 @@ public AppKitWindowHost satisfies |api|::WindowHost {
         terminates? {
         transition window.backend == 4 {
             true -> {
-                let previous: |cocoa|::Window = window.mac;
-                mutable empty: |cocoa|::Window;
+                let previous: |appkit|::Window = window.mac;
+                mutable empty: |appkit|::Window;
                 window.mac = empty;
-                |cocoa|::macos_window_destroy(previous);
+                |appkit|::close(previous);
                 window.display_size.width = 0;
                 window.display_size.height = 0;
                 window.handle = 0;
@@ -131,7 +130,7 @@ machine create(
         false -> false,
         true -> {
             name[4095] = 0;
-            window.mac = |cocoa|::macos_window_prepare::<4096>(@name, bounds.left, bounds.top, (width as i32) + 16, (height as i32) + 39, visible);
+            window.mac = |appkit|::open::<4096>(@name, bounds.left, bounds.top, width as i32, height as i32, visible);
             window.handle = window.mac.window;
             transition window.handle != 0 {
                 false -> false,

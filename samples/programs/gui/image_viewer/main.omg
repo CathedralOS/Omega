@@ -4,8 +4,7 @@ use {omega}/language/core/process/process_exit.omg;
 use {system}/console/console.omg;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg;
-use {system}/window/platforms/darwin/gui.omg as macos_gui;
-use {system}/window/platforms/windows/gui_host.omg as windows_gui_host;
+use {window}/platforms/darwin/appkit.omg;
 // A persistent software-rendered image viewer. RIGHT/LEFT arrows load
 // img0.bmp / img1.bmp / img2.bmp afresh; Escape or the close button exits.
 // A pure-Omega decoder turns 24bpp bottom-up BMP pixels into the top-down
@@ -17,7 +16,7 @@ use {system}/window/platforms/windows/gui_host.omg as windows_gui_host;
 // GUI-subsystem app: the console surface is exit + a status line for terminal
 // runs (invisible from Finder). No stdin — a windowed app must never block on
 // a console.
-// These requirements expose the shared macos_gui operations' service rows.
+// These requirements expose the AppKit window operations' required services.
 // Direct-invocation declarations are separate; they do not supply a reach ceiling.
 public boundary trait Clock {
     machine sleep(
@@ -40,23 +39,23 @@ public boundary trait Gui {
         y: i32,
         width: i32,
         height: i32
-    ) -> |macos_gui|::Window
+    ) -> |appkit|::Window
         requires title[12] == 0
         reaches NativeImageLoad + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 
     machine window_destroy(
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         reaches GlobalInputObservation + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + ClockObservation + ExecutionDelay + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 
     machine get_dc(
-        window_state: @|macos_gui|::Window,
+        window_state: @|appkit|::Window,
         window: u64
     ) -> u64
         reaches SurfacePresentation + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemNamespaceMutation;
 
     machine blit(
-        window_state: @|macos_gui|::Window,
+        window_state: @|appkit|::Window,
         device: u64,
         dest_width: u32,
         dest_height: u32,
@@ -68,31 +67,31 @@ public boundary trait Gui {
         reaches GlobalInputObservation + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + ClockObservation + ExecutionDelay + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 
     machine msg_peek(
-        window_state: @mutable |macos_gui|::Window,
+        window_state: @mutable |appkit|::Window,
         message: @mutable [u64; 6]
     ) -> u32
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 
     machine msg_translate(
-        window_state: @|macos_gui|::Window,
+        window_state: @|appkit|::Window,
         message: [u64; 6]
     ) -> u32
         reaches none;
 
     machine msg_dispatch(
-        window_state: @|macos_gui|::Window,
+        window_state: @|appkit|::Window,
         message: [u64; 6]
     ) -> u64
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 
     machine is_window(
-        window_state: @|macos_gui|::Window,
+        window_state: @|appkit|::Window,
         window: u64
     ) -> u32
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 
     machine foreground_window(
-        window_state: @|macos_gui|::Window
+        window_state: @|appkit|::Window
     ) -> u64
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 }
@@ -190,7 +189,7 @@ machine run_viewer(
     main.info[3] = 2097153;
     main.current = 0;
     // Create the owned window before loading so every failure path can release it.
-    mutable window: |macos_gui|::Window = Gui::window_create(main.cls, main.title, 282001408, 160, 120, 528, 551);
+    mutable window: |appkit|::Window = Gui::window_create(main.cls, main.title, 282001408, 160, 120, 528, 551);
     main.hwnd = window.window;
     transition main.hwnd > 0 {
         true -> blocks? dc(main, window),
@@ -200,7 +199,7 @@ machine run_viewer(
     // --- load the current image from disk (also re-entered on every flip) ---
     machine load(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -212,7 +211,7 @@ machine run_viewer(
 
     machine load1(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -226,7 +225,7 @@ machine run_viewer(
     // parent-directory fallback. Application publication does not change cwd.
     machine open0(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -239,7 +238,7 @@ machine run_viewer(
 
     machine open0_up(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -252,7 +251,7 @@ machine run_viewer(
 
     machine open1(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -265,7 +264,7 @@ machine run_viewer(
 
     machine open1_up(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -278,7 +277,7 @@ machine run_viewer(
 
     machine open2(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -291,7 +290,7 @@ machine run_viewer(
 
     machine open2_up(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -304,7 +303,7 @@ machine run_viewer(
 
     machine read_go(
         main: @mutable Main,
-        window: |macos_gui|::Window,
+        window: |appkit|::Window,
         file: |fs|::File
     )
         blocks?
@@ -320,7 +319,7 @@ machine run_viewer(
     // truncated or oversized image cannot pass the size check.
     machine read_more(
         main: @mutable Main,
-        window: |macos_gui|::Window,
+        window: |appkit|::Window,
         file: |fs|::File
     )
         blocks?
@@ -333,7 +332,7 @@ machine run_viewer(
 
     machine read_chunk(
         main: @mutable Main,
-        window: |macos_gui|::Window,
+        window: |appkit|::Window,
         file: |fs|::File
     )
         blocks?
@@ -348,7 +347,7 @@ machine run_viewer(
 
     machine read_count(
         main: @mutable Main,
-        window: |macos_gui|::Window,
+        window: |appkit|::Window,
         file: |fs|::File,
         count: u64
     )
@@ -363,7 +362,7 @@ machine run_viewer(
 
     machine read_check_bound(
         main: @mutable Main,
-        window: |macos_gui|::Window,
+        window: |appkit|::Window,
         file: |fs|::File,
         count: u64
     )
@@ -378,7 +377,7 @@ machine run_viewer(
 
     machine read_advance(
         main: @mutable Main,
-        window: |macos_gui|::Window,
+        window: |appkit|::Window,
         file: |fs|::File,
         count: u64
     )
@@ -393,7 +392,7 @@ machine run_viewer(
 
     machine read_error(
         main: @mutable Main,
-        window: |macos_gui|::Window,
+        window: |appkit|::Window,
         file: |fs|::File
     )
         blocks?
@@ -406,7 +405,7 @@ machine run_viewer(
 
     machine read_close(
         main: @mutable Main,
-        window: |macos_gui|::Window,
+        window: |appkit|::Window,
         file: |fs|::File
     )
         blocks?
@@ -420,7 +419,7 @@ machine run_viewer(
 
     machine read_verify(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -436,7 +435,7 @@ machine run_viewer(
     // row, 192 back to the previous visual row's start).
     machine decode_init(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -450,7 +449,7 @@ machine run_viewer(
 
     machine px_b(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -462,7 +461,7 @@ machine run_viewer(
 
     machine px_b_go(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates?
@@ -477,7 +476,7 @@ machine run_viewer(
 
     machine px_g(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates?
@@ -492,7 +491,7 @@ machine run_viewer(
 
     machine px_r(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates?
@@ -506,7 +505,7 @@ machine run_viewer(
 
     machine px_advance(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates?
@@ -520,7 +519,7 @@ machine run_viewer(
 
     machine px_put(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates?
@@ -535,7 +534,7 @@ machine run_viewer(
 
     machine px_next_col(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates?
@@ -548,7 +547,7 @@ machine run_viewer(
 
     machine row_done(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -565,7 +564,7 @@ machine run_viewer(
 
     machine prev_row(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates?
@@ -579,7 +578,7 @@ machine run_viewer(
     // Decoding and navigation reuse the same owned window.
     machine decoded(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -591,7 +590,7 @@ machine run_viewer(
 
     machine dc(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -611,7 +610,7 @@ machine run_viewer(
     // low hit-test nibble masked).
     machine pump_init(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -623,11 +622,11 @@ machine run_viewer(
 
     machine pump_loop(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
-        mutable updated_window: |macos_gui|::Window = window;
+        mutable updated_window: |appkit|::Window = window;
         let have: u32 = Gui::msg_peek(@mutable updated_window, @mutable main.message);
         main.have = have;
         transition main.have > 0 {
@@ -638,7 +637,7 @@ machine run_viewer(
 
     machine pump_check_close(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -651,7 +650,7 @@ machine run_viewer(
 
     machine pump_check_xdown(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -663,7 +662,7 @@ machine run_viewer(
 
     machine pump_check_xhit(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -677,7 +676,7 @@ machine run_viewer(
 
     machine pump_check_syscommand(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -689,7 +688,7 @@ machine run_viewer(
 
     machine pump_check_sysclose(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -701,7 +700,7 @@ machine run_viewer(
 
     machine pump_handle(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -715,7 +714,7 @@ machine run_viewer(
 
     machine pump_next(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates?
@@ -729,7 +728,7 @@ machine run_viewer(
     // --- quit paths: closed window or ESC; flip paths: RIGHT/LEFT edges ---
     machine liveness(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -744,7 +743,7 @@ machine run_viewer(
     // in ANY app -- even the Ctrl+Shift+Esc chord -- would drive this window.
     machine focus_check(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         requires true
         blocks?
@@ -758,7 +757,7 @@ machine run_viewer(
 
     machine esc_check(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -771,7 +770,7 @@ machine run_viewer(
 
     machine quit_self(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     ) {
         transition {
             _ -> closed(main, window)
@@ -782,7 +781,7 @@ machine run_viewer(
     // 0 -> held transition, so holding the key is one flip, not sixty.
     machine next_check(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -795,7 +794,7 @@ machine run_viewer(
 
     machine next_edge(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -808,7 +807,7 @@ machine run_viewer(
 
     machine next_up(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates?
@@ -821,7 +820,7 @@ machine run_viewer(
 
     machine next_wrap(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -833,7 +832,7 @@ machine run_viewer(
 
     machine next_level(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -845,7 +844,7 @@ machine run_viewer(
 
     machine next_release(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -857,7 +856,7 @@ machine run_viewer(
 
     machine prev_check(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -870,7 +869,7 @@ machine run_viewer(
 
     machine prev_edge(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         requires true
         blocks?
@@ -884,7 +883,7 @@ machine run_viewer(
 
     machine prev_down(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates?
@@ -897,7 +896,7 @@ machine run_viewer(
 
     machine prev_wrap(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -909,7 +908,7 @@ machine run_viewer(
 
     machine prev_level(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         requires true
         blocks?
@@ -922,7 +921,7 @@ machine run_viewer(
 
     machine prev_release(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -935,7 +934,7 @@ machine run_viewer(
     // --- present + pace ---
     machine present(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -948,7 +947,7 @@ machine run_viewer(
 
     machine present_failed(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     ) {
         // A failed blit right after the user closed the window is the normal
         // shutdown race, not an error.
@@ -961,7 +960,7 @@ machine run_viewer(
 
     machine pace(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -973,7 +972,7 @@ machine run_viewer(
 
     machine closed(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     ) {
         Gui::window_destroy(window);
         |console|::Console::write_line("viewer closed -- goodbye (exit 0)");
@@ -982,7 +981,7 @@ machine run_viewer(
 
     machine load_failed(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     ) {
         Gui::window_destroy(window);
         |console|::Console::write_line("FAIL: could not load imgN.bmp -- run from the image_viewer folder (exit 1)");
@@ -991,7 +990,7 @@ machine run_viewer(
 
     machine bad(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     ) {
         Gui::window_destroy(window);
         |console|::Console::write_line("FAIL: window/DC creation failed or a blit failed while alive (exit 1)");

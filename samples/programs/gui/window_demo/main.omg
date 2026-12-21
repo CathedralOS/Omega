@@ -1,7 +1,7 @@
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/console/console.omg;
-use {system}/window/platforms/darwin/gui.omg as macos_gui;
+use {window}/platforms/darwin/appkit.omg;
 use {system}/window/platforms/windows/gui_host.omg as windows_gui_host;
 // Render 60 frames of a 64x64 diagonal color wash in a native 256x256
 // window, paced at 25 ms with an event pump between frames.
@@ -26,37 +26,37 @@ public boundary trait Gui {
         y: i32,
         width: i32,
         height: i32
-    ) -> |macos_gui|::Window
+    ) -> |appkit|::Window
         requires title[10] == 0
         reaches NativeImageLoad + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 
     machine window_destroy(
-        window: |macos_gui|::Window,
+        window: |appkit|::Window,
         device: u64
     ) -> bool8
         reaches GlobalInputObservation + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 
     machine get_dc(
-        window_state: @|macos_gui|::Window,
+        window_state: @|appkit|::Window,
         window: u64
     ) -> u64
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 
     machine pump_message(
-        window_state: @mutable |macos_gui|::Window,
+        window_state: @mutable |appkit|::Window,
         message: @mutable |windows_gui_host|::WindowsMessage,
         close_requested: @mutable bool8
     ) -> u32
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 
     machine is_window(
-        window_state: @|macos_gui|::Window,
+        window_state: @|appkit|::Window,
         window: u64
     ) -> u32
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit;
 
     machine blit(
-        window_state: @|macos_gui|::Window,
+        window_state: @|appkit|::Window,
         device: u64,
         dest_width: u32,
         dest_height: u32,
@@ -132,7 +132,7 @@ machine run_demo(
     // its borrowed rendering context. Each transition transfers that owner.
     main.close_requested = false;
     main.hdc = 0;
-    mutable window: |macos_gui|::Window = Gui::window_create(main.cls, main.title, 0x10CF0000, 200, 200, 256, 256);
+    mutable window: |appkit|::Window = Gui::window_create(main.cls, main.title, 0x10CF0000, 200, 200, 256, 256);
     main.hwnd = window.window;
     transition main.hwnd > 0 {
         true -> blocks? dc(main, window),
@@ -141,7 +141,7 @@ machine run_demo(
 
     machine dc(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -155,7 +155,7 @@ machine run_demo(
 
     machine frame_loop(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -168,7 +168,7 @@ machine run_demo(
     // --- fill the framebuffer: one linear pass, an animated diagonal wash ---
     machine fill_init(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -180,7 +180,7 @@ machine run_demo(
 
     machine fill_loop(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -192,7 +192,7 @@ machine run_demo(
 
     machine fill_cell(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -213,7 +213,7 @@ machine run_demo(
 
     machine fill_put(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         requires main.i < 4096
         blocks?
@@ -228,7 +228,7 @@ machine run_demo(
     // --- present: stretch the 64x64 buffer into the 256x256 client area ---
     machine present(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -241,7 +241,7 @@ machine run_demo(
 
     machine pace(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -254,7 +254,7 @@ machine run_demo(
     // --- pump: drain queued messages so the titlebar responds (drag, X) ---
     machine pump_init(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -266,11 +266,11 @@ machine run_demo(
 
     machine pump_loop(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
-        mutable updated_window: |macos_gui|::Window = window;
+        mutable updated_window: |appkit|::Window = window;
         main.have = Gui::pump_message(@mutable updated_window, @mutable main.message, @mutable main.close_requested);
         transition main.have > 0 {
             true -> blocks? pump_handle(main, updated_window),
@@ -280,7 +280,7 @@ machine run_demo(
 
     machine pump_handle(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -292,7 +292,7 @@ machine run_demo(
 
     machine pump_next(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         requires main.pumped < 16
         blocks?
@@ -306,7 +306,7 @@ machine run_demo(
     // --- liveness: if the window is destroyed, stop blitting into it ---
     machine liveness(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -319,7 +319,7 @@ machine run_demo(
 
     machine next_frame(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         blocks?
         terminates? {
@@ -334,7 +334,7 @@ machine run_demo(
 
     machine advance(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     )
         requires main.frame < 60
         blocks?
@@ -347,7 +347,7 @@ machine run_demo(
 
     machine finish(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     ) {
         transition main.frame == 60 {
             true -> complete(main, window),
@@ -357,7 +357,7 @@ machine run_demo(
 
     machine complete(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     ) {
         let cleaned: bool8 = Gui::window_destroy(window, main.hdc);
         transition cleaned {
@@ -375,7 +375,7 @@ machine run_demo(
 
     machine bad(
         main: @mutable Main,
-        window: |macos_gui|::Window
+        window: |appkit|::Window
     ) {
         let cleaned: bool8 = Gui::window_destroy(window, main.hdc);
         transition {
