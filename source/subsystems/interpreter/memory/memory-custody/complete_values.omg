@@ -3,38 +3,41 @@
 // Mirrors `validate_complete_owned_value_claims`: place-scoped frontier
 // component lookup, strict-ancestor checks, and linear claim counting.
 
+use {psi_semantics_structural_projections}/static_path.omg as sp;
 use affine_frontier.omg as af;
 
 public data CompleteComponentPrefix [copy] {
     ok: bool8;
     has_component: bool8;
-    prefix: |af|::PathKey;
+    prefix: |sp|::PathSpan;
     linear_claims_under_prefix: u64;
 }
 
 machine covering_component(
+    path_steps: @[|sp|::PathSegment],
     entries: @[|af|::FrontierEntry],
     index: u64,
     place: u64,
-    region: |af|::PathKey
+    region: |sp|::PathSpan
 ) -> u64
     requires index <= entries.length
     terminates by entries.length - index {
     transition {
         index == entries.length -> entries.length,
         entries[index].place != place -> entries.length,
-        |af|::path_starts_with(region, entries[index].path) -> index,
-        _ -> covering_component(entries, index + 1u64, place, region)
+        |sp|::structural_path_starts_with(path_steps, region, entries[index].path) -> index,
+        _ -> covering_component(path_steps, entries, index + 1u64, place, region)
     }
 }
 
 // Keep the whole-place count alongside the candidate count. A strict
 // ancestor, even a non-linear one, may appear after the component's claims.
 machine count_claims(
+    path_steps: @[|sp|::PathSegment],
     claims: @[|af|::ClaimEntry],
     index: u64,
     place: u64,
-    prefix: |af|::PathKey,
+    prefix: |sp|::PathSpan,
     has_component: bool8,
     whole_count: u64,
     component_count: u64
@@ -57,36 +60,38 @@ machine count_claims(
                 }
             },
         !claims[index].has_place || claims[index].place != place ->
-            count_claims(claims, index + 1u64, place, prefix, has_component, whole_count, component_count),
+            count_claims(path_steps, claims, index + 1u64, place, prefix, has_component, whole_count, component_count),
         _ -> {
-            let path: |af|::PathKey = claims[index].path;
-            let covered: bool8 = has_component && !(path.len < prefix.len && |af|::path_starts_with(prefix, path));
+            let path: |sp|::PathSpan = claims[index].path;
+            let covered: bool8 = has_component && !(path.len < prefix.len && |sp|::structural_path_starts_with(path_steps, prefix, path));
             transition {
-                claims[index].multiplicity != |af|::MULT_LINEAR -> count_claims(claims, index + 1u64, place, prefix, covered, whole_count, component_count),
-                covered && |af|::path_starts_with(path, prefix) ->
-                    count_claims(claims, index + 1u64, place, prefix, covered, whole_count + 1u64, component_count + 1u64),
-                _ -> count_claims(claims, index + 1u64, place, prefix, covered, whole_count + 1u64, component_count)
+                claims[index].multiplicity != |af|::MULT_LINEAR ->
+                    count_claims(path_steps, claims, index + 1u64, place, prefix, covered, whole_count, component_count),
+                covered && |sp|::structural_path_starts_with(path_steps, path, prefix) ->
+                    count_claims(path_steps, claims, index + 1u64, place, prefix, covered, whole_count + 1u64, component_count + 1u64),
+                _ -> count_claims(path_steps, claims, index + 1u64, place, prefix, covered, whole_count + 1u64, component_count)
             }
         }
     }
 }
 
 public machine resolve_complete_component_prefix(
+    path_steps: @[|sp|::PathSegment],
     frontier_entries: @[|af|::FrontierEntry],
     frontier_count: u64,
     claims: @[|af|::ClaimEntry],
     place: u64,
-    region: |af|::PathKey
+    region: |sp|::PathSpan
 ) -> CompleteComponentPrefix
     requires frontier_count <= frontier_entries.length {
     let start: u64 = |af|::lower_bound_place(@frontier_entries[..frontier_count], place);
     let slot: u64 = match start < frontier_count {
-        true -> covering_component(@frontier_entries[..frontier_count], start, place, region),
+        true -> covering_component(path_steps, @frontier_entries[..frontier_count], start, place, region),
         false -> frontier_count
     };
-    let prefix: |af|::PathKey = match slot < frontier_count {
+    let prefix: |sp|::PathSpan = match slot < frontier_count {
         true -> frontier_entries[slot].path,
         false -> |af|::empty_path()
     };
-    count_claims(claims, 0u64, place, prefix, slot < frontier_count, 0u64, 0u64)
+    count_claims(path_steps, claims, 0u64, place, prefix, slot < frontier_count, 0u64, 0u64)
 }

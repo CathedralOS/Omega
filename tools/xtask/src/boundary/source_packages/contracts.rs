@@ -44,6 +44,11 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
         imported.is_none_or(|name| file.strip_prefix(owner) == Some(consumer) && name == module)
     };
 
+    if owner == "source/subsystems/interpreter/memory/memory-custody"
+        && provider == "source/subsystems/compiler/psi/semantics/structural/projections"
+    {
+        return reads(&["static_path.omg"]);
+    }
     if owner == "source/subsystems/interpreter/memory/memory-references"
         && provider == "source/subsystems/compiler/psi/semantics/structural/projections"
     {
@@ -1206,6 +1211,20 @@ mod tests {
         let copy = "source/subsystems/interpreter/instructions/structural/structural-copy-observe";
         let projections = "source/subsystems/compiler/psi/semantics/structural/projections";
         let memory = "source/subsystems/interpreter/memory/memory-references";
+        let custody = "source/subsystems/interpreter/memory/memory-custody";
+        assert!(permits(custody, projections, "build.omg", None));
+        assert!(permits(
+            custody,
+            projections,
+            "affine_frontier.omg",
+            Some("static_path.omg")
+        ));
+        assert!(!permits(
+            custody,
+            projections,
+            "affine_frontier.omg",
+            Some("primitive_place.omg")
+        ));
         let transfer = format!("{memory}/placed/placed_transfer.omg");
         assert!(permits(memory, projections, "build.omg", None));
         assert!(permits(

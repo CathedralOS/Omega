@@ -1,8 +1,10 @@
+use {omega}/build/dependency.omg;
 use memory_custody_test.omg as mctest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "interpreter_memory_custody" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../compiler/psi/semantics/structural/projections" }));
     _ = builder.tests.group::<|mctest|::InterpreterMemoryCustodyTests::run>();
 }
