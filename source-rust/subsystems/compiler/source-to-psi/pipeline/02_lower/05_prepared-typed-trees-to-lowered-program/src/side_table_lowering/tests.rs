@@ -264,11 +264,18 @@ fn target_addresses_and_entry_extents_share_the_carrier_but_counts_stay_u64() {
     }
 }
 
-fn lowered_addition() -> super::Elaboration {
-    let mut syntax = SyntaxTrees::new(SourceId(1));
-    let u64_a = make_named_type(&mut syntax, "u64");
-    let u64_b = make_named_type(&mut syntax, "u64");
-    let u64_ret = make_named_type(&mut syntax, "u64");
+fn push_addition(
+    syntax: &mut SyntaxTrees,
+    name: &str,
+    start: usize,
+) -> (
+    syntax_trees::item::ItemHandle,
+    [syntax_trees::types::TypeReferenceHandle; 3],
+    [ExpressionHandle; 3],
+) {
+    let u64_a = make_named_type(syntax, "u64");
+    let u64_b = make_named_type(syntax, "u64");
+    let u64_ret = make_named_type(syntax, "u64");
 
     let param_a = syntax
         .items
@@ -284,10 +291,10 @@ fn lowered_addition() -> super::Elaboration {
             type_reference: u64_b,
             ..Default::default()
         });
-    let params = push_params(&mut syntax, &[param_a, param_b]);
+    let params = push_params(syntax, &[param_a, param_b]);
 
-    let left_expr = make_name_expr(&mut syntax, &["left"]);
-    let right_expr = make_name_expr(&mut syntax, &["right"]);
+    let left_expr = make_name_expr(syntax, &["left"]);
+    let right_expr = make_name_expr(syntax, &["right"]);
     let add_expr = syntax
         .expressions
         .insert(ExpressionNode::Binary(TableBinaryExpression {
@@ -300,24 +307,36 @@ fn lowered_addition() -> super::Elaboration {
     let tail_stmt = syntax
         .statements
         .insert(StatementNode::Expression(add_expr));
-    let stmts = push_statements(&mut syntax, &[tail_stmt]);
+    let stmts = push_statements(syntax, &[tail_stmt]);
 
     let state_handle = syntax.items.insert_state(&State {
-        name: make_ident("add", 1),
+        name: make_ident(name, start),
         parameters: params,
         return_type: u64_ret,
         statements: stmts,
         ..Default::default()
     });
-    let states = push_states(&mut syntax, &[state_handle]);
+    let states = push_states(syntax, &[state_handle]);
     let machine_item = syntax.push_root_item(Item::Machine(Machine {
-        name: make_ident("add", 1),
+        name: make_ident(name, start),
         is_public: true,
         terminates_guarantee: true,
         declares_no_crash_route: true,
         states,
         ..Default::default()
     }));
+
+    (
+        machine_item,
+        [u64_a, u64_b, u64_ret],
+        [left_expr, right_expr, add_expr],
+    )
+}
+
+fn lowered_addition() -> super::Elaboration {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let (machine_item, [u64_a, u64_b, u64_ret], [left_expr, right_expr, add_expr]) =
+        push_addition(&mut syntax, "add", 1);
 
     let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
     let machine_sym = SymbolId::new(2).unwrap();
@@ -355,6 +374,92 @@ fn lowered_addition() -> super::Elaboration {
         entry_specialization: Some(spec_id),
     })
     .expect("scalar arithmetic lowering should succeed")
+}
+
+// Time complete lowering of independent, termination-promising declarations.
+// Selecting an entry would prune the other machines. Keep input construction,
+// worker creation and wire comparison outside the measured interval.
+#[test]
+#[ignore = "release Stage 05 measurement"]
+fn stage05_scale() {
+    let count = 12_288;
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let inputs: Vec<_> = (0..count)
+        .map(|ordinal| push_addition(&mut syntax, &format!("sum{ordinal}"), ordinal * 16 + 1))
+        .collect();
+    let (dense_index, mut resolved, mut typed, mut prepared) =
+        build_side_tables(&syntax, count + 1);
+
+    for (ordinal, (item, types, expressions)) in inputs.into_iter().enumerate() {
+        let symbol = SymbolId::new(ordinal as u32 + 1).unwrap();
+        resolved.bind_item_symbol(&dense_index, item, symbol);
+        for reference in types {
+            typed.bind_type_reference_type(
+                dense_index.type_reference_slot(reference).unwrap(),
+                TypeId::U64,
+            );
+        }
+        for expression in expressions {
+            typed.bind_expression_type(
+                dense_index.expression_slot(expression).unwrap(),
+                TypeId::U64,
+            );
+        }
+        prepared
+            .register_monomorphic_specialization(
+                symbol.raw(),
+                ordinal as u32,
+                false,
+                ordinal as u32 * 3,
+                3,
+            )
+            .unwrap();
+    }
+    let mut reference = None;
+    for workers in [1, 16] {
+        let pool = worker_budget::ExecutionBudget::with_workers(workers).unwrap();
+        let mut times = Vec::new();
+        for trial in 0..3 {
+            let (elapsed, (program, _, stats)) = pool.run(|| {
+                let start = std::time::Instant::now();
+                let result = crate::lower_from_side_tables_with_metrics(SideTableLoweringInput {
+                    syntax: &syntax,
+                    dense_index: &dense_index,
+                    resolved: &resolved,
+                    typed: &typed,
+                    prepared: &prepared,
+                    entry_specialization: None,
+                })
+                .unwrap();
+                (start.elapsed(), std::hint::black_box(result))
+            });
+            assert_eq!(program.module.machines.len(), count);
+            times.push(elapsed.as_secs_f64() * 1000.0);
+            if trial == 0 {
+                let bytes =
+                    terminal_codec::encode_module(&program.module).expect("encode lowered Psi");
+                eprintln!(
+                    "workers={workers} bodies={} resets={} bytes={}",
+                    stats.machines_lowered,
+                    stats.scratch_resets,
+                    bytes.len(),
+                );
+                if let Some(expected) = &reference {
+                    assert!(expected == &bytes, "worker count changed encoded Psi");
+                } else {
+                    reference = Some(bytes);
+                }
+            }
+        }
+        times.sort_by(f64::total_cmp);
+        let mean = times.iter().sum::<f64>() / times.len() as f64;
+        eprintln!(
+            "workers={workers} min/avg/max {:.3}/{mean:.3}/{:.3} ms {:.0} bodies/s",
+            times[0],
+            times.last().unwrap(),
+            count as f64 * 1000.0 / mean
+        );
+    }
 }
 
 #[test]
