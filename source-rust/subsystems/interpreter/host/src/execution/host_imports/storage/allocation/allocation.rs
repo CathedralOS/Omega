@@ -405,6 +405,29 @@ impl AllocationValues {
         }
         Ok(())
     }
+
+    pub(in crate::execution::host_imports) fn release_mapping(
+        &mut self,
+        address: u64,
+        length: u64,
+    ) -> Result<(), TerminalEffectRejection> {
+        let position = find_allocation_by_address(&self.allocations, address).ok_or_else(|| {
+            TerminalEffectRejection::new("munmap address belongs to no allocation in this instance")
+        })?;
+        let allocation = &mut self.allocations[position];
+        if allocation.length != length {
+            return Err(TerminalEffectRejection::new(
+                "munmap length differs from the mapped allocation extent",
+            ));
+        }
+        allocation.backing.retire()?;
+        if let Some(charge) = &mut allocation.charge {
+            charge.shrink(0, allocation.length).map_err(|_| {
+                TerminalEffectRejection::new("allocation charge was already released")
+            })?;
+        }
+        Ok(())
+    }
 }
 
 fn find_allocation_by_address(allocations: &[Allocation], address: u64) -> Option<usize> {
