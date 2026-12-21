@@ -108,7 +108,7 @@ machine collect_unbound_boundaries_loop(
                         out_count
                     ),
                 _ -> {
-                    transition b.identity_id == 0u64 {
+                    transition b.id == 0u64 || b.identity_id == 0u64 {
                         true -> SCOPED_ERR_EMPTY_BOUNDARY_ID,
                         _ -> {
                             let authored: bool8 = match authored_sorted {
@@ -273,23 +273,10 @@ public machine verify_direct_provider_selection(
     nominees: @[u64],
     scratch: @mutable ScopedSelectionScratch
 ) -> VerifiedDirectProviderReceipt {
-    let reached_sorted: bool8 = reached_boundary_ids.length > 8u64 && |sch|::u64_nondecreasing_loop(reached_boundary_ids, reached_boundary_ids.length, 1u64);
-    let authored_sorted: bool8 = authored_req_ids.length > 8u64 && |sch|::u64_nondecreasing_loop(authored_req_ids, authored_req_ids.length, 1u64);
-    mutable unbound_count: u64 = 0u64;
-    let u_st: u8 = collect_unbound_boundaries_loop(
-        boundaries,
-        reached_boundary_ids,
-        reached_sorted,
-        authored_req_ids,
-        authored_sorted,
-        0u64,
-        @mutable scratch.unbound_reqs[..],
-        @mutable unbound_count
-    );
-    transition u_st != SCOPED_OK {
+    transition module_tag == 0u64 || source_tag == 0u64 || leaves_tag == 0u64 || reach_tag == 0u64 {
         true ->
             VerifiedDirectProviderReceipt {
-                status: u_st,
+                status: SCOPED_ERR_ATTACHMENT_MISMATCH,
                 module_tag: 0u64,
                 source_tag: 0u64,
                 leaves_tag: 0u64,
@@ -297,11 +284,27 @@ public machine verify_direct_provider_selection(
                 selected_direct_count: 0u64
             },
         _ -> {
-            |sch|::sort_and_dedup_u64(@mutable scratch.unbound_reqs[..], @mutable unbound_count);
-            transition leaves.length > scratch.leaf_matches.length || unbound_count > scratch.unbound_reqs.length {
+            let reached_sorted: bool8 = reached_boundary_ids.length > 8u64 && |sch|::u64_nondecreasing_loop(
+                reached_boundary_ids,
+                reached_boundary_ids.length,
+                1u64
+            );
+            let authored_sorted: bool8 = authored_req_ids.length > 8u64 && |sch|::u64_nondecreasing_loop(authored_req_ids, authored_req_ids.length, 1u64);
+            mutable unbound_count: u64 = 0u64;
+            let u_st: u8 = collect_unbound_boundaries_loop(
+                boundaries,
+                reached_boundary_ids,
+                reached_sorted,
+                authored_req_ids,
+                authored_sorted,
+                0u64,
+                @mutable scratch.unbound_reqs[..],
+                @mutable unbound_count
+            );
+            transition u_st != SCOPED_OK {
                 true ->
                     VerifiedDirectProviderReceipt {
-                        status: SCOPED_ERR_CAPACITY,
+                        status: u_st,
                         module_tag: 0u64,
                         source_tag: 0u64,
                         leaves_tag: 0u64,
@@ -309,12 +312,11 @@ public machine verify_direct_provider_selection(
                         selected_direct_count: 0u64
                     },
                 _ -> {
-                    compute_leaf_matches_loop(leaves, @scratch.unbound_reqs[..], unbound_count, 0u64, @mutable scratch.leaf_matches[..]);
-                    let n_st: u8 = check_nominees_prefix(nominees, @scratch.leaf_matches[..], leaves.length);
-                    transition n_st != SCOPED_OK {
+                    |sch|::sort_and_dedup_u64(@mutable scratch.unbound_reqs[..], @mutable unbound_count);
+                    transition leaves.length > scratch.leaf_matches.length || unbound_count > scratch.unbound_reqs.length {
                         true ->
                             VerifiedDirectProviderReceipt {
-                                status: n_st,
+                                status: SCOPED_ERR_CAPACITY,
                                 module_tag: 0u64,
                                 source_tag: 0u64,
                                 leaves_tag: 0u64,
@@ -322,43 +324,58 @@ public machine verify_direct_provider_selection(
                                 selected_direct_count: 0u64
                             },
                         _ -> {
-                            let v_st: u8 = validate_nominated_leaves_loop(
-                                nominees,
-                                leaves,
-                                boundaries,
-                                services,
-                                param_types,
-                                service_ceilings,
-                                sync_inv_service_ids,
-                                terminal_schemas,
-                                schema_methods,
-                                calling_apps,
-                                abis,
-                                abi_operands,
-                                abi_cb_formals,
-                                float_entries,
-                                0u64,
-                                @mutable scratch.sch_scratch
-                            );
-                            transition v_st != SCOPED_OK {
+                            compute_leaf_matches_loop(leaves, @scratch.unbound_reqs[..], unbound_count, 0u64, @mutable scratch.leaf_matches[..]);
+                            let n_st: u8 = check_nominees_prefix(nominees, @scratch.leaf_matches[..], leaves.length);
+                            transition n_st != SCOPED_OK {
                                 true ->
                                     VerifiedDirectProviderReceipt {
-                                        status: v_st,
+                                        status: n_st,
                                         module_tag: 0u64,
                                         source_tag: 0u64,
                                         leaves_tag: 0u64,
                                         reach_tag: 0u64,
                                         selected_direct_count: 0u64
                                     },
-                                _ ->
-                                    VerifiedDirectProviderReceipt {
-                                        status: SCOPED_OK,
-                                        module_tag: module_tag,
-                                        source_tag: source_tag,
-                                        leaves_tag: leaves_tag,
-                                        reach_tag: reach_tag,
-                                        selected_direct_count: nominees.length
+                                _ -> {
+                                    let v_st: u8 = validate_nominated_leaves_loop(
+                                        nominees,
+                                        leaves,
+                                        boundaries,
+                                        services,
+                                        param_types,
+                                        service_ceilings,
+                                        sync_inv_service_ids,
+                                        terminal_schemas,
+                                        schema_methods,
+                                        calling_apps,
+                                        abis,
+                                        abi_operands,
+                                        abi_cb_formals,
+                                        float_entries,
+                                        0u64,
+                                        @mutable scratch.sch_scratch
+                                    );
+                                    transition v_st != SCOPED_OK {
+                                        true ->
+                                            VerifiedDirectProviderReceipt {
+                                                status: v_st,
+                                                module_tag: 0u64,
+                                                source_tag: 0u64,
+                                                leaves_tag: 0u64,
+                                                reach_tag: 0u64,
+                                                selected_direct_count: 0u64
+                                            },
+                                        _ ->
+                                            VerifiedDirectProviderReceipt {
+                                                status: SCOPED_OK,
+                                                module_tag: module_tag,
+                                                source_tag: source_tag,
+                                                leaves_tag: leaves_tag,
+                                                reach_tag: reach_tag,
+                                                selected_direct_count: nominees.length
+                                            }
                                     }
+                                }
                             }
                         }
                     }
@@ -413,8 +430,8 @@ public machine into_selection(
     leaves_tag: u64,
     reach_tag: u64
 ) -> u8 {
-    let ok: bool8 = receipt.status == SCOPED_OK && receipt.module_tag == module_tag && receipt.source_tag == source_tag && receipt.leaves_tag == leaves_tag
-        && receipt.reach_tag == reach_tag;
+    let ok: bool8 = receipt.status == SCOPED_OK && module_tag != 0u64 && source_tag != 0u64 && leaves_tag != 0u64 && reach_tag != 0u64 && receipt.module_tag == module_tag
+        && receipt.source_tag == source_tag && receipt.leaves_tag == leaves_tag && receipt.reach_tag == reach_tag;
     match ok {
         true -> SCOPED_OK,
         _ -> SCOPED_ERR_ATTACHMENT_MISMATCH

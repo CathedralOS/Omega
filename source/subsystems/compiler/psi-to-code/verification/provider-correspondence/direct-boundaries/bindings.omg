@@ -574,7 +574,7 @@ machine boundary_matches_leaf_source(
         true -> b.source_semantic_decl_id,
         _ -> b.source_machine_id
     };
-    b.has_declaration && decl_field == leaf.declaration_identity && b.source_callable_id == leaf.callable_identity
+    b.has_declaration && decl_field != 0u64 && b.source_callable_id != 0u64 && decl_field == leaf.declaration_identity && b.source_callable_id == leaf.callable_identity
 }
 
 machine receiving_decl_loop(
@@ -701,7 +701,8 @@ machine validate_foreign_calling_apps_loop(
                 true -> DB_ERR_CALLING_ROSTER_INVALID,
                 _ -> {
                     let app: CallingAppEntry = calling_apps[f_start + i];
-                    let app_bad: bool8 = app.requirement_identity != leaf.satisfied_requirement_identity || app.recomputed_commitment != app.commitment;
+                    let app_bad: bool8 = app.abi_id == 0u64 || app.commitment == 0u64 || app.requirement_identity != leaf.satisfied_requirement_identity
+                        || app.recomputed_commitment != app.commitment;
                     transition app_bad {
                         true -> DB_ERR_CALLING_ROSTER_INVALID,
                         _ -> {
@@ -753,7 +754,7 @@ public machine validate_calling_custody(
         _ -> {
             let sig_bad: bool8 = match leaf.has_row_calling_signature {
                 true ->
-                    leaf.execution_kind != LEAF_EXEC_FOREIGN_OK || leaf.foreign_calling_len != 1u64 || leaf.foreign_calling_start >= calling_apps.length
+                    leaf.row_calling_signature == 0u64 || leaf.execution_kind != LEAF_EXEC_FOREIGN_OK || leaf.foreign_calling_len != 1u64 || leaf.foreign_calling_start >= calling_apps.length
                         || leaf.row_declared_requirement_identity != leaf.satisfied_requirement_identity || calling_apps[leaf.foreign_calling_start].abi_id != leaf.row_calling_signature
                         || calling_apps[leaf.foreign_calling_start].requirement_identity != leaf.row_declared_requirement_identity,
                 _ -> leaf.row_declared_requirement_identity != leaf.row_requirement_identity
@@ -861,7 +862,7 @@ machine find_float_entry_loop(
     transition i < entries.length {
         true -> {
             let e: FloatTargetEntry = entries[i];
-            transition e.target_id == target_id && e.route_id == route_id {
+            transition target_id != 0u64 && route_id != 0u64 && e.target_id == target_id && e.route_id == route_id {
                 true -> i,
                 _ -> find_float_entry_loop(entries, target_id, route_id, i + 1u64)
             }
@@ -924,7 +925,7 @@ public machine bound_calling_declaration(
                                                             transition fe.realization_kind == FLOAT_REAL_CATALOG_INTRINSIC {
                                                                 true -> {
                                                                     let ok: bool8 = leaf.execution_kind == LEAF_EXEC_INTRINSIC && leaf.has_intrinsic_id
-                                                                        && leaf.intrinsic_id == b.numeric_intrinsic_id;
+                                                                        && leaf.intrinsic_id != 0u64 && leaf.intrinsic_id == b.numeric_intrinsic_id;
                                                                     transition !ok {
                                                                         true -> LookupResult { status: DB_ERR_NUMERIC_DRIFT, index: 0u64 },
                                                                         _ -> LookupResult { status: DB_OK, index: rec.index }
@@ -933,7 +934,9 @@ public machine bound_calling_declaration(
                                                                 _ -> {
                                                                     transition fe.realization_kind == FLOAT_REAL_CHECKED_MACHINE {
                                                                         true -> {
-                                                                            let ok: bool8 = fe.cand_boundary_id == b.id && leaf.execution_kind == LEAF_EXEC_CHECKED_MACHINE
+                                                                            let ok: bool8 = fe.cand_boundary_id != 0u64 && fe.cand_provider_decl_id != 0u64
+                                                                                && fe.cand_provider_id != 0u64 && fe.cand_machine_id != 0u64 && fe.cand_package_key != 0u64
+                                                                                && fe.cand_boundary_id == b.id && leaf.execution_kind == LEAF_EXEC_CHECKED_MACHINE
                                                                                 && leaf.checked_provider_decl_id == fe.cand_provider_decl_id && leaf.checked_provider_id == fe.cand_provider_id
                                                                                 && leaf.checked_machine_id == fe.cand_machine_id && leaf.has_provider_declaration
                                                                                 && leaf.provider_declaration_id == fe.cand_provider_decl_id && leaf.provider_type_id == fe.cand_provider_id
@@ -1056,7 +1059,7 @@ machine validate_bound_provider_leaf(
                                                 true -> LookupResult { status: DB_ERR_TRAIT_FOREIGN_DRIFT, index: 0u64 },
                                                 _ -> {
                                                     let app: CallingAppEntry = calling_apps[leaf.foreign_calling_start];
-                                                    transition app.abi_id != abi.abi_id || app.recomputed_commitment != app.commitment {
+                                                    transition app.abi_id == 0u64 || app.commitment == 0u64 || app.abi_id != abi.abi_id || app.recomputed_commitment != app.commitment {
                                                         true -> LookupResult { status: DB_ERR_TRAIT_FOREIGN_DRIFT, index: 0u64 },
                                                         _ -> LookupResult { status: DB_OK, index: b_index }
                                                     }
@@ -1087,7 +1090,8 @@ machine find_unique_receipt_loop(
     transition i < evaluated.length {
         true -> {
             let r: EvaluatedReceiptSpec = evaluated[i];
-            let matched: bool8 = r.target_id == target_id && r.has_producer_package && r.has_build_origin && r.origin_requirement_id == req_id;
+            let matched: bool8 = target_id != 0u64 && req_id != 0u64 && r.target_id == target_id && r.has_producer_package && r.has_build_origin
+                && r.origin_requirement_id == req_id;
             transition matched {
                 true -> {
                     transition count == 0u64 {
@@ -1155,7 +1159,7 @@ public machine validate_plain_execution(
                                 true -> rres,
                                 _ -> {
                                     let rec: EvaluatedReceiptSpec = evaluated[rres.index];
-                                    transition !rec.producer_valid || leaf.row_binding_digest != rec.provider_binding_digest {
+                                    transition !rec.producer_valid || rec.provider_binding_digest == 0u64 || leaf.row_binding_digest != rec.provider_binding_digest {
                                         true -> LookupResult { status: DB_ERR_RECEIPT_BINDING_DRIFT, index: 0u64 },
                                         _ -> {
                                             transition rec.mechanism_kind > EXT_MECH_FUNCTION_FIELD || leaf.foreign_mechanism_kind > EXT_MECH_FUNCTION_FIELD

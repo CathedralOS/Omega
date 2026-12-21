@@ -746,6 +746,54 @@ public machine test_direct_leaf_custody_binding_and_plain_execution(
         @mutable prim_out_count
     );
     require_true(prim_fail_st == |sch|::SCH_ERR_INVALID_NUMERIC && prim_out_count == 0u64);
+
+    // Negative twin 6: zero provider_binding_digest on evaluated receipt fails closed in validate_plain_execution.
+    mutable zero_digest_leaf: |bnd|::DirectBoundaryLeafSpec = foreign_leaf;
+    zero_digest_leaf.row_binding_digest = 0u64;
+    mutable zero_digest_eval: [|bnd|::EvaluatedReceiptSpec; 1] = [evaluated[0u64]];
+    zero_digest_eval[0u64].provider_binding_digest = 0u64;
+    let plain_zero_digest: |bnd|::LookupResult = |bnd|::validate_plain_execution(
+        zero_digest_leaf,
+        @boundaries[..],
+        @services[..],
+        @param_types[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @terminal_schemas[..],
+        @schema_methods[..],
+        @calling_apps[..],
+        @abis[..],
+        @abi_operands[..],
+        @abi_cb_formals[..],
+        @empty_fe[..],
+        @zero_digest_eval[..],
+        @mutable bufs.scoped_scratch.sch_scratch
+    );
+    require_true(plain_zero_digest.status == |bnd|::DB_ERR_RECEIPT_BINDING_DRIFT);
+
+    // Negative twin 7: zero cand_package_key on checked-machine numeric realization fails closed.
+    mutable zero_pkg_num_leaf: |bnd|::DirectBoundaryLeafSpec = num_leaf;
+    zero_pkg_num_leaf.origin_package_key = 0u64;
+    zero_pkg_num_leaf.row_machine_package_key = 0u64;
+    mutable zero_pkg_fe: [|bnd|::FloatTargetEntry; 1] = [float_entries[0u64]];
+    zero_pkg_fe[0u64].cand_package_key = 0u64;
+    let num_zero_pkg: |bnd|::LookupResult = |bnd|::bound_calling_declaration(
+        zero_pkg_num_leaf,
+        @boundaries[..],
+        @services[..],
+        @param_types[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @terminal_schemas[..],
+        @schema_methods[..],
+        @calling_apps[..],
+        @abis[..],
+        @abi_operands[..],
+        @abi_cb_formals[..],
+        @zero_pkg_fe[..],
+        @mutable bufs.scoped_scratch.sch_scratch
+    );
+    require_true(num_zero_pkg.status == |bnd|::DB_ERR_NUMERIC_DRIFT);
 }
 
 public machine test_wired_all_direct_boundaries_entrypoints(
@@ -912,4 +960,245 @@ public machine test_heapsort_bitmask_abi_and_sorted_scoped_selection_48(
     require_true(|bnd|::leaf_matches_any_sorted_requirement(probe_leaf, @vals_48[..], 24u64));
     probe_leaf.row_requirement_identity = 25u64;
     require_true(!|bnd|::leaf_matches_any_sorted_requirement(probe_leaf, @vals_48[..], 24u64));
+}
+
+public machine test_zero_identity_and_custody_tag_rejection(
+    bufs: @mutable DirectBoundariesTestBufs
+)
+    satisfies DirectBoundariesTests::run
+    crashes? Trap {
+    let empty_u64: [u64; 0] = [];
+    let empty_ts: [|bnd|::TerminalServiceSchemaSpec; 0] = [];
+    let empty_sm: [|bnd|::SchemaMethodEntry; 0] = [];
+    let empty_ca: [|bnd|::CallingAppEntry; 0] = [];
+    let empty_abi: [|bnd|::CallingAbiSpec; 0] = [];
+    let empty_fe: [|bnd|::FloatTargetEntry; 0] = [];
+    let empty_leaves: [|bnd|::DirectBoundaryLeafSpec; 0] = [];
+
+    // 1. Hosted schema rejects zero requirement_id and zero owning_service_id even when zero-ID records exist.
+    let zero_services: [|sch|::ServiceDeclInput; 1] = [|sch|::ServiceDeclInput { id: 0u64, identity_id: 500u64, parents_len: 0u64 }];
+    let zero_id_hosted: [|sch|::BoundaryDeclInput; 2] = [
+        |sch|::BoundaryDeclInput {
+            id: 0u64,
+            kind: |sch|::BKIND_TRAIT,
+            role: |sch|::BROLE_CALLABLE,
+            identity_id: 700u64,
+            owner_id: 500u64,
+            has_declaration: true,
+            execution_kind: |sch|::EXEC_HOSTED_PRIMITIVE,
+            hosted_op: |sch|::HOSTED_OP_PROCESS_EXIT,
+            hosted_requirement_id: 0u64,
+            has_numeric_intrinsic: false,
+            numeric_intrinsic_id: 0u64,
+            numeric_owner_id: 0u64,
+            numeric_method_id: 0u64,
+            numeric_valid: false,
+            source_semantic_decl_id: 0u64,
+            source_machine_id: 0u64,
+            source_callable_id: 0u64,
+            has_owning_service: true,
+            owning_service_id: 0u64,
+            has_contract_obligations: false,
+            unconditional_termination: true,
+            has_method_arguments: false,
+            method_argument_count: 0u64,
+            has_specialization: false,
+            parameter_order_len: 0u64,
+            param_types_start: 0u64,
+            param_types_len: 0u64,
+            result_type_id: 602u64,
+            result_is_unit: true,
+            completion_tag: 1u8,
+            may_suspend: false,
+            may_block: false,
+            service_ceiling_start: 0u64,
+            service_ceiling_len: 0u64,
+            has_envelope: true,
+            sync_inv_start: 0u64,
+            sync_inv_len: 0u64,
+            memberships_valid: true
+        },
+        |sch|::BoundaryDeclInput {
+            id: 10u64,
+            kind: |sch|::BKIND_TRAIT,
+            role: |sch|::BROLE_CALLABLE,
+            identity_id: 700u64,
+            owner_id: 500u64,
+            has_declaration: true,
+            execution_kind: |sch|::EXEC_HOSTED_PRIMITIVE,
+            hosted_op: |sch|::HOSTED_OP_PROCESS_EXIT,
+            hosted_requirement_id: 10u64,
+            has_numeric_intrinsic: false,
+            numeric_intrinsic_id: 0u64,
+            numeric_owner_id: 0u64,
+            numeric_method_id: 0u64,
+            numeric_valid: false,
+            source_semantic_decl_id: 800u64,
+            source_machine_id: 801u64,
+            source_callable_id: 802u64,
+            has_owning_service: true,
+            owning_service_id: 0u64,
+            has_contract_obligations: false,
+            unconditional_termination: true,
+            has_method_arguments: false,
+            method_argument_count: 0u64,
+            has_specialization: false,
+            parameter_order_len: 0u64,
+            param_types_start: 0u64,
+            param_types_len: 0u64,
+            result_type_id: 602u64,
+            result_is_unit: true,
+            completion_tag: 1u8,
+            may_suspend: false,
+            may_block: false,
+            service_ceiling_start: 0u64,
+            service_ceiling_len: 0u64,
+            has_envelope: true,
+            sync_inv_start: 0u64,
+            sync_inv_len: 0u64,
+            memberships_valid: true
+        }
+    ];
+    let hosted_zero_req: |sch|::SchemaProjectResult = |sch|::hosted_requirement_schema(
+        @zero_id_hosted[..],
+        @zero_services[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        |sch|::HOSTED_OP_PROCESS_EXIT,
+        0u64,
+        @mutable bufs.scoped_scratch.sch_scratch
+    );
+    require_true(hosted_zero_req.status == |sch|::SCH_ERR_NO_REQUIREMENT);
+    let hosted_zero_svc: |sch|::SchemaProjectResult = |sch|::hosted_requirement_schema(
+        @zero_id_hosted[..],
+        @zero_services[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        |sch|::HOSTED_OP_PROCESS_EXIT,
+        10u64,
+        @mutable bufs.scoped_scratch.sch_scratch
+    );
+    require_true(hosted_zero_svc.status == |sch|::SCH_ERR_NO_OWNING_SERVICE);
+
+    // 2. Numeric schema rejects zero numeric_intrinsic_id and zero boundary.id.
+    mutable num_b: |sch|::BoundaryDeclInput = zero_id_hosted[1u64];
+    num_b.kind = |sch|::BKIND_OPERATOR;
+    num_b.execution_kind = |sch|::EXEC_NUMERIC_PRIMITIVE;
+    num_b.has_numeric_intrinsic = true;
+    num_b.numeric_valid = true;
+    num_b.numeric_intrinsic_id = 0u64;
+    require_true(|sch|::numeric_requirement_schema(
+        num_b,
+        @zero_services[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @mutable bufs.scoped_scratch.sch_scratch
+    ).status == |sch|::SCH_ERR_INVALID_NUMERIC);
+    num_b.numeric_intrinsic_id = 901u64;
+    num_b.id = 0u64;
+    require_true(|sch|::numeric_requirement_schema(
+        num_b,
+        @zero_services[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @mutable bufs.scoped_scratch.sch_scratch
+    ).status == |sch|::SCH_ERR_MISSING_IDENTITY);
+
+    // 3. receiving_declaration refuses zeroed declaration_identity / callable_identity matches.
+    mutable zero_leaf: |bnd|::DirectBoundaryLeafSpec;
+    require_true(|bnd|::receiving_declaration(zero_leaf, @zero_id_hosted[..]).status == |bnd|::DB_ERR_NO_RECEIVING_DECL);
+
+    // 4. validate_calling_custody refuses zero row_calling_signature and zero calling app commitment/abi_id.
+    let sm_one: [|bnd|::SchemaMethodEntry; 1] = [|bnd|::SchemaMethodEntry { requirement_identity: 3000u64, contract_digest: 8888u64 }];
+    let zero_commit_apps: [|bnd|::CallingAppEntry; 1] = [|bnd|::CallingAppEntry { abi_id: 77u64, requirement_identity: 3000u64, report_fingerprint: 999u64, commitment: 0u64, recomputed_commitment: 0u64 }];
+    let zero_abi_apps: [|bnd|::CallingAppEntry; 1] = [|bnd|::CallingAppEntry { abi_id: 0u64, requirement_identity: 3000u64, report_fingerprint: 999u64, commitment: 12345u64, recomputed_commitment: 12345u64 }];
+    mutable custody_leaf: |bnd|::DirectBoundaryLeafSpec = zero_leaf;
+    custody_leaf.satisfied_schema_valid = true;
+    custody_leaf.satisfied_requirement_identity = 3000u64;
+    custody_leaf.satisfied_methods_start = 0u64;
+    custody_leaf.satisfied_methods_len = 1u64;
+    custody_leaf.satisfied_calling_start = 0u64;
+    custody_leaf.satisfied_calling_len = 1u64;
+    custody_leaf.row_count = 1u64;
+    custody_leaf.row_requirement_identity = 3001u64;
+    custody_leaf.row_declared_requirement_identity = 3000u64;
+    custody_leaf.has_row_calling_signature = true;
+    custody_leaf.row_calling_signature = 0u64;
+    custody_leaf.plan_method_count = 1u64;
+    custody_leaf.plan_method_req_id = 3000u64;
+    custody_leaf.plan_method_contract_digest = 8888u64;
+    custody_leaf.plan_trait_name_id = 3001u64;
+    custody_leaf.plan_has_original_coord = true;
+    custody_leaf.execution_kind = |bnd|::LEAF_EXEC_FOREIGN_OK;
+    custody_leaf.foreign_requirement_id = 3001u64;
+    custody_leaf.foreign_calling_start = 0u64;
+    custody_leaf.foreign_calling_len = 1u64;
+    require_true(|bnd|::validate_calling_custody(custody_leaf, @sm_one[..], @zero_abi_apps[..]) == |bnd|::DB_ERR_CUSTODY_INVALID);
+    custody_leaf.row_calling_signature = 77u64;
+    require_true(|bnd|::validate_calling_custody(custody_leaf, @sm_one[..], @zero_commit_apps[..]) == |bnd|::DB_ERR_CALLING_ROSTER_INVALID);
+
+    // 5. verify_direct_provider_selection and into_selection reject zero custody tags and reached zero boundary IDs.
+    let zero_tag_rcpt: |sc|::VerifiedDirectProviderReceipt = |sc|::verify_direct_provider_selection(
+        0u64,
+        20u64,
+        30u64,
+        40u64,
+        @zero_id_hosted[0u64..0u64],
+        @zero_services[0u64..0u64],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_ts[..],
+        @empty_sm[..],
+        @empty_ca[..],
+        @empty_abi[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_fe[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_leaves[..],
+        @empty_u64[..],
+        @mutable bufs.scoped_scratch
+    );
+    require_true(zero_tag_rcpt.status == |sc|::SCOPED_ERR_ATTACHMENT_MISMATCH);
+    let forged_zero_rcpt: |sc|::VerifiedDirectProviderReceipt = |sc|::VerifiedDirectProviderReceipt {
+        status: |sc|::SCOPED_OK,
+        module_tag: 0u64,
+        source_tag: 20u64,
+        leaves_tag: 30u64,
+        reach_tag: 40u64,
+        selected_direct_count: 0u64
+    };
+    require_true(|sc|::into_selection(forged_zero_rcpt, 0u64, 20u64, 30u64, 40u64) == |sc|::SCOPED_ERR_ATTACHMENT_MISMATCH);
+
+    let reached_zero: [u64; 1] = [0u64];
+    let reached_zero_rcpt: |sc|::VerifiedDirectProviderReceipt = |sc|::verify_direct_provider_selection(
+        10u64,
+        20u64,
+        30u64,
+        40u64,
+        @zero_id_hosted[0u64..1u64],
+        @zero_services[0u64..0u64],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_ts[..],
+        @empty_sm[..],
+        @empty_ca[..],
+        @empty_abi[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_fe[..],
+        @reached_zero[..],
+        @empty_u64[..],
+        @empty_leaves[..],
+        @empty_u64[..],
+        @mutable bufs.scoped_scratch
+    );
+    require_true(reached_zero_rcpt.status == |sc|::SCOPED_ERR_EMPTY_BOUNDARY_ID);
 }

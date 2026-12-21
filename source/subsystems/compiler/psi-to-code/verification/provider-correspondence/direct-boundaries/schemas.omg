@@ -222,19 +222,8 @@ machine bsearch_service_by_id_loop(
                         true -> mid_index,
                         _ -> {
                             transition id < current_id {
-                                true -> {
-                                    transition mid_index - low_index < high_index - low_index {
-                                        true -> bsearch_service_by_id_loop(services, low_index, mid_index, id),
-                                        _ -> services.length
-                                    }
-                                },
-                                _ -> {
-                                    let next_low: u64 = mid_index + 1u64;
-                                    transition next_low <= high_index && high_index - next_low < high_index - low_index {
-                                        true -> bsearch_service_by_id_loop(services, next_low, high_index, id),
-                                        _ -> services.length
-                                    }
-                                }
+                                true -> bsearch_service_by_id_loop(services, low_index, mid_index, id),
+                                _ -> bsearch_service_by_id_loop(services, mid_index + 1u64, high_index, id)
                             }
                         }
                     }
@@ -433,19 +422,8 @@ public machine binary_search_u64_loop(
                         true -> true,
                         _ -> {
                             transition target < current_value {
-                                true -> {
-                                    transition mid_index - low_index < high_index - low_index {
-                                        true -> binary_search_u64_loop(arr, low_index, mid_index, target),
-                                        _ -> false
-                                    }
-                                },
-                                _ -> {
-                                    let next_low: u64 = mid_index + 1u64;
-                                    transition next_low <= high_index && high_index - next_low < high_index - low_index {
-                                        true -> binary_search_u64_loop(arr, next_low, high_index, target),
-                                        _ -> false
-                                    }
-                                }
+                                true -> binary_search_u64_loop(arr, low_index, mid_index, target),
+                                _ -> binary_search_u64_loop(arr, mid_index + 1u64, high_index, target)
                             }
                         }
                     }
@@ -587,7 +565,8 @@ machine project_requirement_schema(
     transition !boundary.has_declaration {
         true -> sch_err(SCH_ERR_NO_DECLARATION),
         _ -> {
-            transition boundary.identity_id == 0u64 || boundary.result_type_id == 0u64 || schema_name_id == 0u64 || owner_id == 0u64 || method_name_id == 0u64 {
+            transition boundary.id == 0u64 || boundary.identity_id == 0u64 || boundary.result_type_id == 0u64 || schema_name_id == 0u64 || owner_id == 0u64
+                    || method_name_id == 0u64 {
                 true -> sch_err(SCH_ERR_MISSING_IDENTITY),
                 _ -> {
                     transition !boundary.has_envelope {
@@ -712,44 +691,49 @@ public machine hosted_requirement_schema(
     requirement_id: u64,
     scratch: @mutable SchemaScratch
 ) -> SchemaProjectResult {
-    let bidx: u64 = find_boundary_loop(boundaries, requirement_id, 0u64);
-    transition bidx >= boundaries.length {
+    transition requirement_id == 0u64 {
         true -> sch_err(SCH_ERR_NO_REQUIREMENT),
         _ -> {
-            let b: BoundaryDeclInput = boundaries[bidx];
-            transition !b.has_declaration {
-                true -> sch_err(SCH_ERR_NO_DECLARATION),
+            let bidx: u64 = find_boundary_loop(boundaries, requirement_id, 0u64);
+            transition bidx >= boundaries.length {
+                true -> sch_err(SCH_ERR_NO_REQUIREMENT),
                 _ -> {
-                    transition operation != HOSTED_OP_PROCESS_EXIT {
-                        true -> sch_err(SCH_ERR_UNSUPPORTED_HOSTED_OP),
+                    let b: BoundaryDeclInput = boundaries[bidx];
+                    transition !b.has_declaration {
+                        true -> sch_err(SCH_ERR_NO_DECLARATION),
                         _ -> {
-                            let contract_bad: bool8 = b.has_contract_obligations || !b.unconditional_termination || b.has_method_arguments || b.has_specialization
-                                || b.param_types_len != b.parameter_order_len;
-                            transition contract_bad {
-                                true -> sch_err(SCH_ERR_INCOMPLETE_CONTRACT),
+                            transition operation != HOSTED_OP_PROCESS_EXIT {
+                                true -> sch_err(SCH_ERR_UNSUPPORTED_HOSTED_OP),
                                 _ -> {
-                                    transition !b.has_owning_service {
-                                        true -> sch_err(SCH_ERR_NO_OWNING_SERVICE),
+                                    let contract_bad: bool8 = b.has_contract_obligations || !b.unconditional_termination || b.has_method_arguments
+                                        || b.has_specialization || b.param_types_len != b.parameter_order_len;
+                                    transition contract_bad {
+                                        true -> sch_err(SCH_ERR_INCOMPLETE_CONTRACT),
                                         _ -> {
-                                            let sidx: u64 = find_service_loop(services, b.owning_service_id, 0u64);
-                                            transition sidx >= services.length {
+                                            transition !b.has_owning_service || b.owning_service_id == 0u64 {
                                                 true -> sch_err(SCH_ERR_NO_OWNING_SERVICE),
                                                 _ -> {
-                                                    let svc: ServiceDeclInput = services[sidx];
-                                                    transition svc.parents_len != 0u64 {
-                                                        true -> sch_err(SCH_ERR_INHERITED_SERVICE),
-                                                        _ ->
-                                                            project_requirement_schema(
-                                                                b,
-                                                                services,
-                                                                param_types,
-                                                                service_ceilings,
-                                                                sync_inv_service_ids,
-                                                                svc.identity_id,
-                                                                svc.identity_id,
-                                                                ID_METHOD_EXIT_PROCESS,
-                                                                scratch
-                                                            )
+                                                    let sidx: u64 = find_service_loop(services, b.owning_service_id, 0u64);
+                                                    transition sidx >= services.length {
+                                                        true -> sch_err(SCH_ERR_NO_OWNING_SERVICE),
+                                                        _ -> {
+                                                            let svc: ServiceDeclInput = services[sidx];
+                                                            transition svc.parents_len != 0u64 {
+                                                                true -> sch_err(SCH_ERR_INHERITED_SERVICE),
+                                                                _ ->
+                                                                    project_requirement_schema(
+                                                                        b,
+                                                                        services,
+                                                                        param_types,
+                                                                        service_ceilings,
+                                                                        sync_inv_service_ids,
+                                                                        svc.identity_id,
+                                                                        svc.identity_id,
+                                                                        ID_METHOD_EXIT_PROCESS,
+                                                                        scratch
+                                                                    )
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -773,7 +757,7 @@ public machine numeric_requirement_schema(
     sync_inv_service_ids: @[u64],
     scratch: @mutable SchemaScratch
 ) -> SchemaProjectResult {
-    transition !boundary.numeric_valid || !boundary.has_numeric_intrinsic || boundary.kind > BKIND_OPERATOR {
+    transition !boundary.numeric_valid || !boundary.has_numeric_intrinsic || boundary.numeric_intrinsic_id == 0u64 || boundary.kind > BKIND_OPERATOR {
         true -> sch_err(SCH_ERR_INVALID_NUMERIC),
         _ -> {
             let owner: u64 = match boundary.kind == BKIND_OPERATOR {
