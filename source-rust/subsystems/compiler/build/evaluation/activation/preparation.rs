@@ -155,14 +155,12 @@ impl PreparedBuildExecution {
 
     fn freeze(self, completed: ReturnedBuild) -> Result<ComputedBuildConfig, Vec<Diagnostic>> {
         let declaration = completed.declaration().cloned();
-        if matches!(
-            declaration,
-            Some(package_compilation::build_declarations::BuildDeclaration::Package(_))
-        ) && !completed.root_bindings.is_empty()
-        {
+        use package_compilation::build_declarations::EntryPolicy;
+        let policy = declaration.as_ref().map(|decl| decl.entry_policy());
+        if policy == Some(EntryPolicy::NoEntry) && !completed.root_bindings.is_empty() {
             return Err(self.refuse("a package Product cannot bind an executable root"));
         }
-        let artifact_only = matches!(&declaration, Some(package_compilation::build_declarations::BuildDeclaration::Application(application)) if application.artifact_only);
+        let artifact_only = policy == Some(EntryPolicy::ArtifactOnly);
         // Artifact-only mode builds no product, so an entry, provider or
         // native binding would have nothing to apply to. The spec
         // (scoped_execution.md, "Staged products and failure") requires a
@@ -451,10 +449,9 @@ fn validate_native_exports(
     if exports.is_empty() {
         return Ok(());
     }
-    if !matches!(
-        declaration,
-        Some(package_compilation::build_declarations::BuildDeclaration::SharedLibrary(_))
-    ) {
+    if !declaration.is_some_and(|decl| {
+        decl.entry_policy() == package_compilation::build_declarations::EntryPolicy::Library
+    }) {
         return Err(
             "Build::export_native is only permitted on a `BuildProduct::SharedLibrary` product"
                 .into(),

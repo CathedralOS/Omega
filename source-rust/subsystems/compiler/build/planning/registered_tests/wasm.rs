@@ -103,6 +103,13 @@ fn discover_wasmtime_with(
     )))
 }
 
+pub(super) fn supports_private_filesystem(target: TargetProfile) -> bool {
+    matches!(
+        target,
+        TargetProfile::Wasm32Wasi | TargetProfile::Wasm64Wasi | TargetProfile::Wasm32WasiP2
+    )
+}
+
 pub(super) fn execute(
     report: CompletedProduct,
     entry: Option<semantic_vocabulary::MachineId>,
@@ -145,10 +152,7 @@ pub(super) fn execute(
         ))
     })?;
 
-    let is_wasi = matches!(
-        target,
-        TargetProfile::Wasm32Wasi | TargetProfile::Wasm64Wasi | TargetProfile::Wasm32WasiP2
-    );
+    let is_wasi = supports_private_filesystem(target);
     if inputs.private_filesystem && is_wasi {
         seed_wasi_private_filesystem(&working, &inputs.files)?;
     }

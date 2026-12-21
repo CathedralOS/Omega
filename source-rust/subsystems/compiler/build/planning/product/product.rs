@@ -25,7 +25,7 @@ use compiler::{NativeApplicationSettings, Program, SourceNativeTarget, StageSour
 use declaration_scope::PackageDeclarationScope;
 use diagnostics::Diagnostic;
 use installation_conditions::InstallationEnvironmentAssumption;
-use package_compilation::build_declarations::BuildDeclaration;
+use package_compilation::build_declarations::{BuildDeclaration, EntryPolicy};
 use package_compilation::optimization_requests::{
     OptimizationRollback, OptimizationRollbackReceipt, OptimizationSelections,
 };
@@ -100,12 +100,9 @@ impl<'a> PublishedDeployment<'a> {
         consume: impl FnOnce(Program<'_>) -> R,
     ) -> Result<R, Vec<Diagnostic>> {
         let publication = self.publication?;
-        let program = self.stage.published_side_table_program(
-            self.profile,
-            publication.compiled,
-            publication.subject,
-            assumptions,
-        )?;
+        let program =
+            self.stage
+                .program_for_deployment(self.profile, publication, assumptions, None)?;
         Ok(consume(program))
     }
 }
@@ -134,12 +131,42 @@ impl<'a> PublishedProduct<'a> {
         assumptions: Vec<InstallationEnvironmentAssumption>,
     ) -> Result<Program<'_>, Vec<Diagnostic>> {
         let publication = published_target(&self.publications, profile)?;
-        self.stage.published_side_table_program(
-            profile,
-            publication.compiled,
-            publication.subject,
-            assumptions,
-        )
+        self.stage
+            .program_for_deployment(profile, publication, assumptions, None)
+    }
+}
+
+fn target_slot(profile: TargetProfile) -> String {
+    let contract = profile.program_entry_slot().source_contract();
+    format!("{}::{}", contract.owner, contract.slot_name)
+}
+
+pub(super) fn target_entry(
+    profile: TargetProfile,
+    declaration: &source_admission::RetainedDeclaration,
+    machine_name: &str,
+) -> ProductEntryBinding {
+    let slot = target_slot(profile);
+    ProductEntryBinding {
+        source_span: declaration.source().source_span(declaration.span()),
+        implementation: RootBindingSelection::Described(DescribedProductEntry {
+            declaration: declaration.clone(),
+            machine_name: machine_name.to_owned(),
+            slot: slot.clone(),
+        }),
+        slot,
+    }
+}
+
+pub(super) fn authored_target_entry(
+    profile: TargetProfile,
+    source_span: source_text::SourceSpan,
+    path: &str,
+) -> ProductEntryBinding {
+    ProductEntryBinding {
+        source_span,
+        slot: target_slot(profile),
+        implementation: RootBindingSelection::AuthoredPath(path.to_owned()),
     }
 }
 
@@ -189,42 +216,27 @@ impl PlannedProduct {
                 .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
             ]
         })?;
-        let is_shared_library = matches!(
-            self.evaluated().configuration.project_declaration,
-            Some(BuildDeclaration::SharedLibrary(_))
-        );
-        let entries = match self
-            .source()
-            .default_product_entry
-            .as_ref()
-            .filter(|_| !is_shared_library)
-        {
+        let configuration = &self.evaluated().configuration;
+        let entries = match &self.source().default_product_entry {
+            Some(_)
+                if !configuration.root_binding_requests.is_empty()
+                    || configuration
+                        .project_declaration
+                        .as_ref()
+                        .is_some_and(|decl| decl.entry_policy() != EntryPolicy::Program) =>
+            {
+                return Err(vec![
+                    Diagnostic::error("default entry conflicts with the declared Product bindings")
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+                ]);
+            }
             Some(main) => Cow::Owned(
                 deployments
                     .iter()
-                    .map(|profile| {
-                        let contract = profile.program_entry_slot().source_contract();
-                        let slot = format!("{}::{}", contract.owner, contract.slot_name);
-                        ProductEntryBinding {
-                            source_span: main.source().source_span(main.span()),
-                            implementation: RootBindingSelection::Described(
-                                DescribedProductEntry {
-                                    declaration: main.clone(),
-                                    machine_name: "main".to_owned(),
-                                    slot: slot.clone(),
-                                },
-                            ),
-                            slot,
-                        }
-                    })
-                    .collect(),
+                    .map(|&profile| target_entry(profile, main, "main"))
+                    .collect::<Vec<_>>(),
             ),
-            None => Cow::Borrowed(
-                self.evaluated()
-                    .configuration
-                    .root_binding_requests
-                    .as_slice(),
-            ),
+            None => Cow::Borrowed(configuration.root_binding_requests.as_slice()),
         };
         let mut bound_profiles = Vec::with_capacity(deployments.len());
         let mut include_profile = |profile: TargetProfile| {
@@ -240,7 +252,6 @@ impl PlannedProduct {
                 include_profile(declaration.owner);
             }
         }
-        let configuration = &self.evaluated().configuration;
         for selection in &configuration.product_selection_requests {
             if selection.test_group.is_none()
                 && let Some(target) = selection.target
@@ -309,6 +320,42 @@ impl PlannedProduct {
 }
 
 impl<'a> ProductStage<'a> {
+    /// An application and each group own separate provider choices. Freeze the
+    /// complete group policy once, before partitioning it into execution cohorts.
+    pub(super) fn test_group_selections(
+        &self,
+        group: &source_declarations::declaration_selection::TestGroupConfiguration,
+    ) -> Arc<[source_declarations::declaration_selection::ExecutedProductSelection]> {
+        use source_declarations::declaration_selection::BuildOperation;
+        let configuration = &self.product.evaluated().configuration;
+        let mut common = Vec::new();
+        for selection in &configuration.product_selection_requests {
+            match selection.request.operation {
+                BuildOperation::ProviderSelection => continue,
+                BuildOperation::ProviderReadiness
+                | BuildOperation::RepresentationSelection
+                | BuildOperation::ServiceExclusion
+                | BuildOperation::ServiceAudit
+                | BuildOperation::OptimizationSelection
+                | BuildOperation::OptimizationReportRequest
+                | BuildOperation::BoundaryAcceptance
+                | BuildOperation::WireCompatibilityRequest
+                | BuildOperation::LogWriteLine
+                | BuildOperation::NativeBinding
+                | BuildOperation::NativeExport
+                | BuildOperation::TestGroupRegistration
+                | BuildOperation::ParameterDescription
+                | BuildOperation::FieldDescription
+                | BuildOperation::CaseDescription
+                | BuildOperation::ServiceDescription
+                | BuildOperation::EnableUnsafe
+                | BuildOperation::ProviderExport => common.push(selection.clone()),
+            }
+        }
+        common.extend_from_slice(&group.providers);
+        common.into()
+    }
+
     pub fn publish(
         self,
         advisories: &mut Vec<Diagnostic>,
@@ -387,19 +434,21 @@ impl<'a> ProductStage<'a> {
         source.compile_deployments(usage, timings)
     }
 
-    pub(crate) fn published_side_table_program(
+    pub(super) fn program_for_deployment(
         &self,
         profile: TargetProfile,
-        compiled: Arc<compiler::SideTableCompiledProduct>,
-        subject: Option<semantic_vocabulary::PackageKeyIdentity>,
+        deployment: CheckedDeployment,
         assumptions: Vec<InstallationEnvironmentAssumption>,
+        grant: Option<provider_admission::IsolatedExecutionGrant>,
     ) -> Result<Program<'_>, Vec<Diagnostic>> {
+        let mut target = self.native_target(profile, assumptions)?;
+        target.isolated_execution_grant = grant;
         Ok(Program::SideTableCheckedSource {
-            compiled,
-            subject,
+            compiled: deployment.compiled,
+            subject: deployment.subject,
             suppliers: self,
             runtime_consent: self.runtime_consent(profile)?,
-            target: self.native_target(profile, assumptions)?,
+            target,
         })
     }
 
@@ -429,8 +478,12 @@ impl<'a> ProductStage<'a> {
     }
 
     pub fn artifact_only(&self) -> bool {
-        matches!(&self.product.evaluated().configuration.project_declaration,
-            Some(BuildDeclaration::Application(application)) if application.artifact_only)
+        self.product
+            .evaluated()
+            .configuration
+            .project_declaration
+            .as_ref()
+            .is_some_and(|decl| decl.entry_policy() == EntryPolicy::ArtifactOnly)
     }
 
     pub fn produce_build_provider(

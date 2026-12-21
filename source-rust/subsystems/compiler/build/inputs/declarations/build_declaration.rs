@@ -93,7 +93,27 @@ pub enum BuildDeclaration {
     Workspace(WorkspaceDeclaration),
 }
 
+/// Permitted entry bindings for a validated Build result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryPolicy {
+    Program,
+    ArtifactOnly,
+    Library,
+    NoEntry,
+}
+
 impl BuildDeclaration {
+    pub const fn entry_policy(&self) -> EntryPolicy {
+        match self {
+            Self::Application(application) if application.artifact_only => {
+                EntryPolicy::ArtifactOnly
+            }
+            Self::Application(_) => EntryPolicy::Program,
+            Self::SharedLibrary(_) => EntryPolicy::Library,
+            Self::Package(_) | Self::Workspace(_) => EntryPolicy::NoEntry,
+        }
+    }
+
     pub const fn kind(&self) -> BuildDeclarationKind {
         match self {
             Self::Package(_) => BuildDeclarationKind::Package,

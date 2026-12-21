@@ -964,10 +964,14 @@ impl PlanningSource {
                         .iter()
                         .any(|event| event.test_group.is_some()),
                     exclude_product_subject,
-                    is_shared_library: matches!(
-                        evaluated.configuration.project_declaration,
-                        Some(package_compilation::build_declarations::BuildDeclaration::SharedLibrary(_))
-                    ),
+                    is_shared_library: evaluated
+                        .configuration
+                        .project_declaration
+                        .as_ref()
+                        .is_some_and(|decl| {
+                            decl.entry_policy()
+                                == package_compilation::build_declarations::EntryPolicy::Library
+                        }),
                 },
                 &evaluated.configuration.generated_sources,
                 &evaluated.configuration.declared_product_selections,
