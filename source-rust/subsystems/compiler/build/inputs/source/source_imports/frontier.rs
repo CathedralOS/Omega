@@ -100,6 +100,16 @@ pub(crate) struct RegisteredPackageRoot {
 }
 
 impl RegisteredPackageRoot {
+    fn new(root: &Path) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            local_lineage: None,
+            identity: None,
+            build_files: Vec::new(),
+            logical_inventory: None,
+        }
+    }
+
     pub(crate) fn contains_build_file(&self, path: &Path) -> bool {
         lookup_sorted_by(&self.build_files, |existing| existing.as_path().cmp(path)).is_some()
     }
@@ -120,13 +130,7 @@ impl RegisteredPackageRoot {
             .iter()
             .position(|owner| owner.root == root)
             .unwrap_or_else(|| {
-                roots.push(Self {
-                    root: root.to_path_buf(),
-                    local_lineage: None,
-                    identity: None,
-                    build_files: Vec::new(),
-                    logical_inventory: None,
-                });
+                roots.push(Self::new(root));
                 roots.len() - 1
             });
         &mut roots[position]
@@ -1025,13 +1029,21 @@ impl SourceStorage {
     }
 
     pub(super) fn register_package_graph(&mut self, graph: &crate::PackageCompilationInputs) {
+        // Package construction rejects duplicate canonical roots within one
+        // graph. Only earlier mounts can overlap this batch. Index those rows
+        // without changing capture order or moving their retained inventories.
+        let roots = &mut self.package_roots;
+        let mut existing: Vec<_> = (0..roots.len()).collect();
+        existing.sort_unstable_by(|&left, &right| roots[left].root.cmp(&roots[right].root));
+        roots.reserve(graph.source_owners().size_hint().0);
         for (identity, source) in graph.source_owners() {
             let root = &source.source_root;
-            let owner = self.register_package_root(
-                root,
-                Some(*identity),
-                source.build_entries.filenames().map(|file| root.join(file)),
-            );
+            let owner = match lookup_sorted_by(&existing, |&index| roots[index].root.cmp(root)) {
+                Some(slot) => &mut roots[existing[slot]],
+                None => roots.push_mut(RegisteredPackageRoot::new(root)),
+            };
+            owner.identity = owner.identity.or(Some(*identity));
+            owner.extend_build_files(source.build_entries.filenames().map(|file| root.join(file)));
             if let Some(lineage) = &source.local_lineage {
                 owner.local_lineage = Some(lineage.clone());
             }
@@ -1570,9 +1582,11 @@ mod tests {
         storage
             .join_package_inputs(&graph(application.clone(), authored.clone()))
             .unwrap();
+        let previous = storage.package_roots.clone();
         storage
             .join_package_inputs(&graph(application.clone(), authored.clone()))
             .unwrap();
+        assert_eq!(storage.package_roots, previous);
         let another = semantic_vocabulary::PackageKeyIdentity::from_digest([98; 32]).unwrap();
         let another_owner = PackageCompilationInputs::new(
             another,
