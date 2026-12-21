@@ -2098,8 +2098,7 @@ machine clear_plan_outputs(
     plan.entry_contracts = |contracts|::EntryContractSelection { .. };
     plan.binding_count = 0;
     plan.target_check_plan = |checked_prod|::TargetCheckPlan { .. };
-    mutable empty_settings: |settings_norm|::EvaluatedBuildSettings;
-    plan.evaluated_settings = empty_settings;
+    plan.evaluated_settings = |settings_norm|::EvaluatedBuildSettings { .. };
     plan.optimization_report_request = |settings_opt|::OPT_REPORT_SUPPRESSED;
     plan.root_package_digest = |dep_graph|::PackageKeyDigest { .. };
     mutable empty_digest: [u8; 32];

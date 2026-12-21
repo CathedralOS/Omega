@@ -101,9 +101,7 @@ pub(crate) fn coalesce_leaf_stores_with_max(
     mut stores: Vec<(u32, u8)>,
     max_width: u32,
 ) -> Vec<(u32, u8)> {
-    if stores.len() <= 1 {
-        return stores;
-    }
+    // Even a single leaf may exceed the target store width or need a partial tail.
     if !stores.is_sorted_by_key(|&(offset, width)| (offset, std::cmp::Reverse(width))) {
         stores.sort_unstable_by_key(|&(offset, width)| (offset, std::cmp::Reverse(width)));
     }
@@ -324,6 +322,15 @@ mod tests {
             kinds = builder.instructions.iter().map(|ins| ins.kind).collect();
         });
         kinds
+    }
+
+    #[test]
+    fn single_leaf_respects_store_width_and_exact_extent() {
+        assert_eq!(coalesce_leaf_stores(vec![(8, 16)]), vec![(8, 8), (16, 8)]);
+        assert_eq!(
+            super::coalesce_leaf_stores_with_max(vec![(4, 19)], 16),
+            vec![(4, 16), (20, 2), (22, 1)]
+        );
     }
 
     #[test]

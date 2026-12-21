@@ -440,8 +440,10 @@ fn nested_wide_zero_inline() {
 
 #[test]
 fn nested_wide_zero_local() {
-    program::assert_silent_return(&NESTED_WIDE_ZERO.replace(
-        "output.record = Record { .. };",
-        "mutable empty: Record; output.record = empty;",
+    let (before, after) = NESTED_WIDE_ZERO
+        .split_once("output.record = Record { .. };")
+        .expect("inline record reset");
+    program::assert_silent_return(&format!(
+        "{before}mutable empty: Record; output.record = empty;{after}"
     ));
 }
