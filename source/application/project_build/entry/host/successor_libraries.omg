@@ -256,8 +256,8 @@ machine at_path(
     path: @[u8]
 ) -> bool {
     mutable buffer: [u8; 4096];
-    mutable starts: [u64; 128];
-    mutable lengths: [u64; 128];
+    mutable starts: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
+    mutable lengths: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
     let logical: |custody|::LogicalFilenameResult = |custody|::logical_filename(page, pool, @mutable buffer[..], @mutable starts[..], @mutable lengths[..]);
     logical.status == |custody|::CUSTODY_OK && logical.written == path.length && |views|::view_bytes_equal(
         @buffer[..],

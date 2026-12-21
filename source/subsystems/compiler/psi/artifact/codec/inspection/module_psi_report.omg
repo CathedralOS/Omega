@@ -87,7 +87,7 @@ public machine inspect_non_scalar_selected(
     selected: @[u8],
     out: @mutable [u8]
 ) -> ReportWriteResult {
-    mutable identities: [|prefix|::IdentitySlot; 8192];
+    mutable identities: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
     mutable metadata: |publication|::PublishedEntryMetadata;
     mutable tables: |catalog|::ModuleCatalogTables;
     // Declaration decoding finishes before formatting can reuse this buffer.
@@ -4682,7 +4682,7 @@ public machine reopen_publication(
 // Publication owns the catalog until the just-written prefix is checked.
 // A subsequent publication can reuse the same storage, including after refusal.
 public data ReopenWorkspace {
-    identities: [|prefix|::IdentitySlot; 8192];
+    identities: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
     declarations: [u8; 65536];
     metadata: |publication|::PublishedEntryMetadata;
     tables: |catalog|::ModuleCatalogTables;

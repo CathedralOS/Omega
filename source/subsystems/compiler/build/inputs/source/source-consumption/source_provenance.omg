@@ -13,6 +13,8 @@ public const UNIT_KIND_TOOLCHAIN_OWNED: u8 = 3u8;
 public const UNIT_KIND_PACKAGE_GENERATED_BUILD: u8 = 4u8;
 public const UNIT_KIND_TOOLCHAIN_CONTRACT: u8 = 5u8;
 
+public const MAX_SOURCE_SEGMENTS: u64 = 4096u64;
+
 public data SegmentSpan [copy] {
     start: u64;
     len: u64;
@@ -170,8 +172,7 @@ public machine is_canonical_component(
         idx: u64
     ) -> bool
         requires idx <= src.length
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         transition idx < src.length {
             true -> {
                 let b: u8 = src[idx];
@@ -226,8 +227,7 @@ public machine validate_consumed_source_unit(
         end: u64
     ) -> bool
         requires idx <= end && end <= segs.length
-        terminates by end - idx
-    {
+        terminates by end - idx {
         transition idx < end {
             true -> {
                 let seg: SegmentSpan = segs[idx];
@@ -297,8 +297,7 @@ public machine canonical_consumed_unit_len(
         acc: u64
     ) -> UnitLenResult
         requires idx <= end && end <= segs.length
-        terminates by end - idx
-    {
+        terminates by end - idx {
         transition idx < end {
             true -> {
                 let slen: u64 = segs[idx].len;
@@ -381,8 +380,7 @@ public machine stream_canonical_consumed_unit(
         end: u64
     ) -> bool
         requires idx <= end && end <= segs.length
-        terminates by end - idx
-    {
+        terminates by end - idx {
         transition idx < end {
             true -> {
                 let seg: SegmentSpan = segs[idx];
@@ -501,8 +499,7 @@ public machine encode_canonical_consumed_unit(
         end: u64
     ) -> |cb|::WriteResult
         requires idx <= end && end <= segs.length
-        terminates by end - idx
-    {
+        terminates by end - idx {
         transition idx < end {
             true -> {
                 let seg: SegmentSpan = segs[idx];
@@ -580,8 +577,7 @@ public machine toolchain_owned_identity_digest(
         idx: u64
     ) -> bool
         requires idx <= segs.length
-        terminates by segs.length - idx
-    {
+        terminates by segs.length - idx {
         transition idx < segs.length {
             true -> {
                 let seg: SegmentSpan = segs[idx];
@@ -604,8 +600,7 @@ public machine toolchain_owned_identity_digest(
         acc: u64
     ) -> UnitLenResult
         requires idx <= segs.length
-        terminates by segs.length - idx
-    {
+        terminates by segs.length - idx {
         transition idx < segs.length {
             true -> {
                 let slen: u64 = segs[idx].len;
@@ -625,8 +620,7 @@ public machine toolchain_owned_identity_digest(
         idx: u64
     ) -> bool
         requires idx <= segs.length
-        terminates by segs.length - idx
-    {
+        terminates by segs.length - idx {
         transition idx < segs.length {
             true -> {
                 let seg: SegmentSpan = segs[idx];

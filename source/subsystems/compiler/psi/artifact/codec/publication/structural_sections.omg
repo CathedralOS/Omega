@@ -417,7 +417,7 @@ machine write_native_layouts(
                                 && spec.field_count <= |canon|::CANONICAL_MAX_RECORD_FIELDS {
                             false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                             _ -> {
-                                mutable nominal_fields: [|layout|::NativeNominalField; 128];
+                                mutable nominal_fields: [|layout|::NativeNominalField; |canon|::CANONICAL_MAX_RECORD_FIELDS];
                                 collect_record_fields(input, scratch, spec.first_field, spec.field_count, 0u64, @mutable nominal_fields[..]);
                                 let st: u8 = |layout|::encode_natural_native_layout_record(
                                     writer,

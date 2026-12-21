@@ -2,6 +2,7 @@ use {build_inputs}/package_construction.omg as bytes;
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_product.omg as product;
 use host/child_commitment.omg as child;
+use {compiler_build_inputs_source_consumption}/source_provenance.omg as units;
 use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as source;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {build_evaluation_activation}/project_and_providers.omg as project;
@@ -26,6 +27,9 @@ public data TestFunction = machine(scratch: @mutable |child|::Scratch) crashes? 
 public machine with_scratch<const Test: TestFunction>()
     crashes? Trap {
     mutable scratch: |child|::Scratch;
+    check(scratch.files.length >= |selected|::SRC_MAX_FILES && scratch.records.length >= |selected|::SRC_MAX_FILES);
+    check(scratch.segments.length >= |units|::MAX_SOURCE_SEGMENTS);
+    check(scratch.starts.length >= |custody|::MAX_LOGICAL_PATH_SEGMENTS && scratch.lengths.length >= |custody|::MAX_LOGICAL_PATH_SEGMENTS);
     Test(@mutable scratch);
 }
 

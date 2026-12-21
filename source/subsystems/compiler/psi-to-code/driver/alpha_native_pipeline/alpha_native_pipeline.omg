@@ -43,13 +43,12 @@ public const EMIT_REFUSAL_CODE_ENCODING: u32 = 407u32;
 public const EMIT_REFUSAL_BUFFER_TOO_SMALL: u32 = 409u32;
 const EMIT_BATCH_PENDING: u32 = 410u32;
 
-const OP_CAPACITY: u64 = |abstract_ir|::MAX_ABSTRACT_OPERATIONS;
 const ALPHA_FUNCTION_TABLE_CAPACITY: u64 = 512u64;
 const ALPHA_CALL_PATCH_CAPACITY: u64 = 4096u64;
 
 public data AlphaNativeWorkspace {
     parameters: [|scalar_body|::ScalarValue; |canonical_publish|::CANONICAL_MAX_PARAMS];
-    operations: [|scalar_body|::ScalarOperation; OP_CAPACITY];
+    operations: [|scalar_body|::ScalarOperation; |canonical_publish|::CANONICAL_MAX_OPS];
     arguments: [u64; |canonical_publish|::CANONICAL_MAX_ARGS];
     input_program: |abstract_ir|::AdmittedNativeInputProgram;
     abstract_program: |abstract_ir|::AbstractOperationProgram;
@@ -190,7 +189,7 @@ public machine compile_psiart_v4_to_alpha(
     image_output: @mutable [u8]
 ) -> AlphaNativeResult {
     mutable scratch: |scalar_inspection|::InspectionWorkspace;
-    mutable ids: [|semantic_prefix|::IdentitySlot; 8192];
+    mutable ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
     let lowered: |admitted_bridge|::BlockTranslationStatus = |admitted_bridge|::inspect_and_lower_to_admitted(
         artifact_bytes,
         |closed_module|::default_load_limits(),

@@ -13,6 +13,8 @@ use publication/machine_graph.omg;
 use publication/operand_paths.omg;
 use publication/operation_checks.omg;
 
+const MAX_TARGETS_WITH_EXIT: u64 = |scalar|::MAX_BLOCKS_PER_MACHINE + 1u64;
+
 machine validate_param_order_counts(
     input: @|canon|::CanonicalPublishInput,
     first: u64,
@@ -517,7 +519,7 @@ machine prove_unsigned_return_paths(
         prop.left_value_id != 0 && prop.right_value_id != 0 -> false,
         spec.first_block > input.blocks.rows.length || spec.block_count > input.blocks.rows.length - spec.first_block -> false,
         _ -> {
-            mutable targets: [u64; 513];
+            mutable targets: [u64; MAX_TARGETS_WITH_EXIT];
             targets[0] = 0;
             prove(input, spec, prop, @mutable targets[..], 0, 1)
         }

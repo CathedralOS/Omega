@@ -549,6 +549,7 @@ public data ScalarBlock [copy] {
 }
 
 public const MAX_BLOCKS: u64 = 1024;
+public const MAX_BLOCKS_PER_MACHINE: u64 = 512;
 public const MAX_BLOCK_PARAMS: u64 = 1024;
 
 // Native scalar guards retain PSI value identities. Zero denotes an absent
@@ -578,7 +579,7 @@ public data ScalarBlocks {
     parents: [u64; MAX_BLOCKS];
     rows: [ScalarBlock; MAX_BLOCKS];
     param_count: u64;
-    params: [ScalarValue; 1024];
+    params: [ScalarValue; MAX_BLOCK_PARAMS];
     literal_count: u64;
     literals: [u8; MAX_BYTE_LITERAL_POOL];
 }
