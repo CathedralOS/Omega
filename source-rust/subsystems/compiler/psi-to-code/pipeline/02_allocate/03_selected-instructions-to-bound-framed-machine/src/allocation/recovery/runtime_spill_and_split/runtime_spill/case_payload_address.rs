@@ -71,7 +71,7 @@ pub(crate) fn case_payload_address_corresponds(
     };
     if let SelectedInstructionKind::LoadPacked { width, .. } = load.kind {
         let Some(constraint) = environment
-            .selected_keys()
+            .selected_keys_ref()
             .load_packed
             .and_then(|key| environment.constraint(key))
         else {
@@ -168,7 +168,7 @@ pub(crate) fn case_payload_address_corresponds(
                     return false;
                 };
                 let Some(frame_address) = environment
-                    .selected_keys()
+                    .selected_keys_ref()
                     .frame_address
                     .and_then(|key| environment.constraint(key))
                 else {

@@ -1081,9 +1081,9 @@ fn parameter_definitions(
                                 extension,
                                 SelectedInstructionKind::ExtendIntegerWord(_)
                             ) {
-                                environment.selected_keys().extend_integer_word
+                                environment.selected_keys_ref().extend_integer_word
                             } else {
-                                environment.selected_keys().copy_i64
+                                environment.selected_keys_ref().copy_i64
                             };
                             let constraint = environment
                                 .constraint(expected_key)
@@ -1541,23 +1541,20 @@ fn unwrap_local_spill_reload(
     mut register: VirtualRegisterId,
 ) -> VirtualRegisterId {
     use crate::allocation::rewrites::operand_probes::last_definition_before;
-    let Some(frame_address) = environment
-        .selected_keys()
+    let keys = environment.selected_keys_ref();
+    let Some(frame_address) = keys
         .frame_address
         .and_then(|key| environment.constraint(key))
     else {
         return register;
     };
-    let load64_key = environment.selected_keys().load64;
-    let load64_frame = environment
-        .selected_keys()
+    let load64_key = keys.load64;
+    let load64_frame = keys
         .load64_frame
         .and_then(|key| environment.constraint(key));
-    let load_float64_frame = environment
-        .selected_keys()
+    let load_float64_frame = keys
         .load_float64_frame
         .and_then(|key| environment.constraint(key));
-    let keys = environment.selected_keys();
     if load64_key.is_none()
         && load64_frame.is_none()
         && load_float64_frame.is_none()
@@ -1961,7 +1958,7 @@ mod tests {
             SelectedInstruction {
                 id: SelectedInstructionId(id),
                 kind,
-                constraint: environment.selected_keys().copy_i64,
+                constraint: environment.selected_keys_ref().copy_i64,
                 operands,
                 implicit_uses: Vec::new(),
                 implicit_defs: Vec::new(),

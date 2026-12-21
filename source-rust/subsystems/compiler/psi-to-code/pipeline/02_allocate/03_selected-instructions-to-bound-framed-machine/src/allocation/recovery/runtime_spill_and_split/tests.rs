@@ -2118,7 +2118,7 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
     use optimization_core::OptimizationSelections;
     use selected_instructions::{SelectedCallTarget, StagedOptimizedCustodyCore};
 
-    let build_ranges = |vector_type: ScalarType| {
+    let build_ranges = |vector_type: ScalarType, machines: u64| {
         let environment = environment();
         let keys = environment.selected_keys();
         let load = keys.packed_load_128.unwrap();
@@ -2208,7 +2208,7 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
                 entry_fixed_view: None,
             },
         ];
-        let selected = program(
+        let mut selected = program(
             &environment,
             vec![SelectedLocalStorageSlot {
                 id: array,
@@ -2219,6 +2219,15 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
             body,
             Vec::new(),
         );
+        let template = &selected.plan.functions[0];
+        let functions: Vec<_> = (1..=machines)
+            .map(|identity| {
+                let mut function = template.clone();
+                Arc::make_mut(&mut function.contracts).machine = MachineId::new(identity).unwrap();
+                function
+            })
+            .collect();
+        Arc::make_mut(&mut selected.plan).functions = functions.into();
         let selections = OptimizationSelections::default();
         let custody = StagedOptimizedCustodyCore {
             psi: selected.plan().psi,
@@ -2254,7 +2263,7 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
     };
 
     // Pin that plain AllocationLegality remains strict when a vector crosses a clobbering call.
-    let (strict_ranges, _) = build_ranges(unsigned(128));
+    let (strict_ranges, _) = build_ranges(unsigned(128), 1);
     assert!(matches!(
         stage_optimized_allocation_legality(
             strict_ranges,
@@ -2270,7 +2279,7 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
     ));
 
     // Positive: Stage 07 pre-legality recovery spills the 128-bit vector across the call and passes audit.
-    let (pos_ranges, pos_availability) = build_ranges(unsigned(128));
+    let (pos_ranges, pos_availability) = build_ranges(unsigned(128), 1);
     let staged =
         recover_without_candidate_views(pos_ranges, pos_availability, Default::default()).unwrap();
     let StagedAllocation::RuntimeSpill(alloc) = staged else {
@@ -2294,9 +2303,27 @@ fn pre_legality_no_candidate_views_recovers_packed_vector_and_refuses_unspillabl
         "expected PackedLoad128Frame reload after clobbering CallUnit"
     );
 
+    // Compare the entire rewritten program and its ordered homes across worker counts.
+    let recover_batch = |workers| {
+        worker_budget::ExecutionBudget::with_workers(workers)
+            .unwrap()
+            .run(|| {
+                let (ranges, availability) = build_ranges(unsigned(128), 8);
+                let staged =
+                    recover_without_candidate_views(ranges, availability, Default::default())
+                        .unwrap();
+                let StagedAllocation::RuntimeSpill(allocation) = staged else {
+                    panic!("expected runtime spill recovery");
+                };
+                publication_validation::validate(&allocation.project_allocation(), &[]).unwrap();
+                allocation.homes.plan().clone()
+            })
+    };
+    assert_eq!(recover_batch(1), recover_batch(3));
+
     // Negative twin: unspillable non-integer, non-128-bit InstructionScratch fails closed without looping.
     let (neg_ranges, neg_availability) =
-        build_ranges(ScalarType::IeeeFloat(IeeeFloatFormat::Binary64));
+        build_ranges(ScalarType::IeeeFloat(IeeeFloatFormat::Binary64), 1);
     let err = recover_without_candidate_views(neg_ranges, neg_availability, Default::default())
         .unwrap_err();
     assert!(matches!(

@@ -121,7 +121,7 @@ pub(crate) fn verify_spill_constraints<'source>(
 ) -> Result<SpillAccessConstraints<'source>, RuntimeSpillError> {
     use slot::bits_transport;
     let packed = width.is_packed();
-    let keys = environment.selected_keys();
+    let keys = environment.selected_keys_ref();
     let address = environment
         .constraint(
             keys.frame_address
