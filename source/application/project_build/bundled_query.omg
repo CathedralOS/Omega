@@ -263,13 +263,14 @@ public machine answer_captured<'bytes, 'members>(
     input_slabs: @|page_slabs|::PageSlabs,
     directory: |pages|::Directory<'bytes, 'members>,
     execution: @mutable |activation|::InterpreterWorkspace,
-    work: @mutable Workspace,
-    work_slabs: @mutable |page_slabs|::PageSlabs,
-    product: @mutable |frontend|::Stage03Workspace
+    work_slabs: @mutable |page_slabs|::PageSlabs
 ) -> |receiver|::Invocation
     terminates?
     crashes? Trap {
-    transition drive(paused, entry, artifact, publication, roots, inputs, input_slabs, directory, execution, work, work_slabs, product) {
+    // Keep the query workspace in a separate frame from its backing pages.
+    mutable work: Workspace;
+    mutable product: |frontend|::Stage03Workspace;
+    transition drive(paused, entry, artifact, publication, roots, inputs, input_slabs, directory, execution, @mutable work, work_slabs, @mutable product) {
         Progress::Finished { result } -> result,
         Progress::Grow { .. } -> stop(execution, |receiver|::Invocation::Capacity)
     }
