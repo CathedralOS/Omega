@@ -52,6 +52,11 @@ const RULES: &[(&[&str], Grant)] = &[
         &["source/subsystems/interpreter/facade"],
         Children(INTERPRETER),
     ),
+    // Resident fields stage their byte footprint through the interpreter's layout codec.
+    (
+        &["source/subsystems/interpreter/memory/memory-providers"],
+        Packages(&["source/subsystems/interpreter/memory/memory-materialization"]),
+    ),
     (
         &[
             "source/subsystems/compiler/psi-to-code",
@@ -77,6 +82,19 @@ pub(super) fn permits(owner: &str, dependency: &str) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resident_fields_compose_only_the_interpreter_materialization_package() {
+        let providers = "source/subsystems/interpreter/memory/memory-providers";
+        let codec = "source/subsystems/interpreter/memory/memory-materialization";
+        assert_eq!(permits(providers, codec), Some(true));
+        assert_eq!(permits(providers, &format!("{codec}/child")), Some(false));
+        assert_eq!(
+            permits(providers, "source/subsystems/compiler/psi-to-code"),
+            Some(false)
+        );
+        assert_eq!(permits(&format!("{providers}/child"), codec), None);
+    }
 
     #[test]
     fn explicit_grants_distinguish_trees_descendants_and_exact_packages() {

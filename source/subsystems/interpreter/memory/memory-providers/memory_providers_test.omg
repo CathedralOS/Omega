@@ -30,57 +30,19 @@ machine assert_true(
 public machine test_provider_backing_rw_and_retire()
     satisfies InterpreterMemoryProvidersTests::run
     crashes? Trap {
-    let init: [u8; 16] = [
-        7u8,
-        11u8,
-        13u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    let st: |pb|::BackingState = |pb|::new_backing(1u64, 3u64, init);
-    let patch: [u8; 16] = [
-        23u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-
-    let wr: |pb|::BackingWriteResult = |pb|::write_backing_slice(st, 1u64, patch, 1u64);
+    mutable buf: [u8; 3] = [7u8, 11u8, 13u8];
+    let patch: [u8; 1] = [23u8];
+    mutable out: [u8; 3] = [0u8, 0u8, 0u8];
+    let header: |pb|::BackingHeader = |pb|::new_backing_header(1u64, buf.length);
+    let wr: |pb|::BackingHeaderResult = |pb|::write_backing_bytes_from(header, @mutable buf[..], 1u64, @patch[..], 1u64);
     assert_true(wr.ok);
-
-    let rd: |pb|::BackingReadResult = |pb|::read_backing_slice(wr.state, 0u64, 3u64);
-    assert_true(rd.ok && rd.count == 3u64 && rd.bytes[0u64] == 7u8 && rd.bytes[1u64] == 23u8 && rd.bytes[2u64] == 13u8);
-
-    let oob: |pb|::BackingReadResult = |pb|::read_backing_slice(wr.state, 2u64, 2u64);
-    assert_true(!oob.ok);
-
-    let ret1: |pb|::BackingWriteResult = |pb|::retire_backing(wr.state);
-    let ret2: |pb|::BackingWriteResult = |pb|::retire_backing(ret1.state);
-    let after: |pb|::BackingReadResult = |pb|::read_backing_slice(ret1.state, 0u64, 1u64);
-    assert_true(ret1.ok && !ret2.ok && !after.ok);
+    let rd: |pb|::BackingSliceReadResult = |pb|::read_backing_bytes_into(wr.header, @buf[..], 0u64, 3u64, @mutable out[..]);
+    assert_true(rd.ok && rd.count == 3u64 && out[0u64] == 7u8 && out[1u64] == 23u8 && out[2u64] == 13u8);
+    assert_true(!|pb|::read_backing_bytes_into(header, @buf[..], 2u64, 2u64, @mutable out[..]).ok);
+    let retired: |pb|::BackingHeaderResult = |pb|::retire_backing_bytes_slice(header, @mutable buf[..]);
+    assert_true(retired.ok && buf[0u64] == 0u8 && buf[1u64] == 0u8 && buf[2u64] == 0u8);
+    assert_true(!|pb|::retire_backing_bytes_slice(retired.header, @mutable buf[..]).ok);
+    assert_true(!|pb|::read_backing_bytes_into(retired.header, @buf[..], 0u64, 1u64, @mutable out[..]).ok);
 }
 
 public machine test_provider_storage_liveness_and_prepare_view()
@@ -115,10 +77,10 @@ public machine test_provider_storage_liveness_and_prepare_view()
         resident_slot: 0u64
     };
 
-    let ok_view: |ps|::PrepareViewResult = |ps|::prepare_view_admission(allocs, residents, good_b, 32u64, true, 16u64, 0u64, true, 8u64, 0u64);
-    let too_small: |ps|::PrepareViewResult = |ps|::prepare_view_admission(allocs, residents, good_b, 128u64, true, 16u64, 0u64, true, 8u64, 0u64);
-    let misalign: |ps|::PrepareViewResult = |ps|::prepare_view_admission(allocs, residents, good_b, 32u64, true, 32u64, 0u64, true, 8u64, 0u64);
-    let stale: |ps|::PrepareViewResult = |ps|::prepare_view_admission(allocs, residents, bad_b, 32u64, true, 16u64, 0u64, true, 8u64, 0u64);
+    let ok_view: |ps|::PrepareViewResult = |ps|::prepare_view_admission(@allocs[..], @residents[..], good_b, 32u64, true, 16u64, 0u64, true, 8u64, 0u64);
+    let too_small: |ps|::PrepareViewResult = |ps|::prepare_view_admission(@allocs[..], @residents[..], good_b, 128u64, true, 16u64, 0u64, true, 8u64, 0u64);
+    let misalign: |ps|::PrepareViewResult = |ps|::prepare_view_admission(@allocs[..], @residents[..], good_b, 32u64, true, 32u64, 0u64, true, 8u64, 0u64);
+    let stale: |ps|::PrepareViewResult = |ps|::prepare_view_admission(@allocs[..], @residents[..], bad_b, 32u64, true, 16u64, 0u64, true, 8u64, 0u64);
 
     assert_true(ok_view.status == |ps|::VIEW_OK && ok_view.base_address == 4112u64);
     assert_true(too_small.status == |ps|::VIEW_ERR_RANGE_TOO_SMALL);
@@ -140,9 +102,20 @@ public machine test_provider_storage_liveness_and_prepare_view()
         has_resident: false,
         resident_slot: 0u64
     };
-    let wrap_check: |ps|::LiveBindingCheck = |ps|::live_binding_and_base(wrap_allocs, residents, wrap_binding);
+    let wrap_check: |ps|::LiveBindingCheck = |ps|::live_binding_and_base(@wrap_allocs[..], @residents[..], wrap_binding);
     assert_true(!wrap_check.live && wrap_check.base_address == 0u64);
-    let wrap_view: |ps|::PrepareViewResult = |ps|::prepare_view_admission(wrap_allocs, residents, wrap_binding, 16u64, true, 1u64, 0u64, true, 1u64, 0u64);
+    let wrap_view: |ps|::PrepareViewResult = |ps|::prepare_view_admission(
+        @wrap_allocs[..],
+        @residents[..],
+        wrap_binding,
+        16u64,
+        true,
+        1u64,
+        0u64,
+        true,
+        1u64,
+        0u64
+    );
     assert_true(wrap_view.status == |ps|::VIEW_ERR_NOT_LIVE);
 
     // Non-wrapping extent right up to `U64_MAX_PS` remains valid.
@@ -159,7 +132,7 @@ public machine test_provider_storage_liveness_and_prepare_view()
         has_resident: false,
         resident_slot: 0u64
     };
-    let max_check: |ps|::LiveBindingCheck = |ps|::live_binding_and_base(max_allocs, residents, max_binding);
+    let max_check: |ps|::LiveBindingCheck = |ps|::live_binding_and_base(@max_allocs[..], @residents[..], max_binding);
     assert_true(max_check.live && max_check.base_address == |ps|::U64_MAX_PS - 55u64);
 }
 
@@ -251,9 +224,6 @@ public machine test_wired_all_memory_providers_entrypoints()
     };
     assert_true(|mprove|::mprov_bindings_equal(b1, b1));
     assert_true(!|mprove|::mprov_bindings_equal(b1, b2));
-
-    let backing: |pb|::BackingState = |mprove|::mprov_new_backing(7u64, 8u64, |pb|::zero_bytes16());
-    assert_true(backing.allocation_id == 7u64 && backing.len == 8u64);
 
     let no_proj: [|ps|::ProjectedClaimRow; 0] = [];
     let no_rcpt: [|ps|::CompletionReceiptRow; 0] = [];
@@ -388,23 +358,17 @@ public machine test_provider_backing_unbounded_slices()
         29u8
     ];
 
-    let primary_header: |pb|::BackingHeader = |mprove|::mprov_new_backing_header(101u64, 30u64);
-    let secondary_header: |pb|::BackingHeader = |mprove|::mprov_new_backing_header(202u64, 30u64);
+    let primary_header: |pb|::BackingHeader = |pb|::new_backing_header(101u64, 30u64);
+    let secondary_header: |pb|::BackingHeader = |pb|::new_backing_header(202u64, 30u64);
     assert_true(|pb|::same_backing_header_allocation(primary_header, primary_header));
     assert_true(!|pb|::same_backing_header_allocation(primary_header, secondary_header));
 
     // Write 20 bytes (> MAX_BACKING_BYTES = 16) at offset 5.
-    let write_outcome: |pb|::BackingHeaderResult = |mprove|::mprov_write_backing_bytes_from(
-        primary_header,
-        @mutable primary_bytes[..],
-        5u64,
-        @payload[..],
-        20u64
-    );
+    let write_outcome: |pb|::BackingHeaderResult = |pb|::write_backing_bytes_from(primary_header, @mutable primary_bytes[..], 5u64, @payload[..], 20u64);
     assert_true(write_outcome.ok);
 
     // Read 20 bytes back from offset 5 into read_buffer.
-    let read_outcome: |pb|::BackingSliceReadResult = |mprove|::mprov_read_backing_bytes_into(
+    let read_outcome: |pb|::BackingSliceReadResult = |pb|::read_backing_bytes_into(
         write_outcome.header,
         @primary_bytes[..],
         5u64,
@@ -414,7 +378,7 @@ public machine test_provider_backing_unbounded_slices()
     assert_true(read_outcome.ok && read_outcome.count == 20u64 && read_buffer[0u64] == 10u8 && read_buffer[15u64] == 25u8 && read_buffer[19u64] == 29u8);
 
     // Copy 20 bytes directly across backing slices into secondary_bytes at offset 8.
-    let copy_outcome: |pb|::BackingHeaderResult = |mprove|::mprov_copy_backing_bytes_between(
+    let copy_outcome: |pb|::BackingHeaderResult = |pb|::copy_backing_bytes_between(
         write_outcome.header,
         @primary_bytes[..],
         5u64,
@@ -426,23 +390,17 @@ public machine test_provider_backing_unbounded_slices()
     assert_true(copy_outcome.ok && secondary_bytes[8u64] == 10u8 && secondary_bytes[23u64] == 25u8 && secondary_bytes[27u64] == 29u8);
 
     // Zero a middle sub-range of secondary_bytes.
-    let zero_outcome: |pb|::BackingHeaderResult = |mprove|::mprov_zero_backing_bytes_slice(copy_outcome.header, @mutable secondary_bytes[..], 10u64, 4u64);
+    let zero_outcome: |pb|::BackingHeaderResult = |pb|::zero_backing_bytes_slice(copy_outcome.header, @mutable secondary_bytes[..], 10u64, 4u64);
     assert_true(zero_outcome.ok && secondary_bytes[9u64] == 11u8 && secondary_bytes[10u64] == 0u8 && secondary_bytes[13u64] == 0u8 && secondary_bytes[14u64] == 16u8);
 
     // Reject out-of-bounds read past live header length (30).
-    let oob_read: |pb|::BackingSliceReadResult = |mprove|::mprov_read_backing_bytes_into(
-        write_outcome.header,
-        @primary_bytes[..],
-        20u64,
-        11u64,
-        @mutable read_buffer[..]
-    );
+    let oob_read: |pb|::BackingSliceReadResult = |pb|::read_backing_bytes_into(write_outcome.header, @primary_bytes[..], 20u64, 11u64, @mutable read_buffer[..]);
     assert_true(!oob_read.ok);
 
     // Retire primary backing: clears all live bytes and rejects subsequent retire/read.
-    let first_retire: |pb|::BackingHeaderResult = |mprove|::mprov_retire_backing_bytes_slice(write_outcome.header, @mutable primary_bytes[..]);
-    let second_retire: |pb|::BackingHeaderResult = |mprove|::mprov_retire_backing_bytes_slice(first_retire.header, @mutable primary_bytes[..]);
-    let post_retire_read: |pb|::BackingSliceReadResult = |mprove|::mprov_read_backing_bytes_into(
+    let first_retire: |pb|::BackingHeaderResult = |pb|::retire_backing_bytes_slice(write_outcome.header, @mutable primary_bytes[..]);
+    let second_retire: |pb|::BackingHeaderResult = |pb|::retire_backing_bytes_slice(first_retire.header, @mutable primary_bytes[..]);
+    let post_retire_read: |pb|::BackingSliceReadResult = |pb|::read_backing_bytes_into(
         first_retire.header,
         @primary_bytes[..],
         5u64,
@@ -634,44 +592,20 @@ public machine test_flat_segment_spans_csr_vacancies_and_compaction()
         suffix_6[4u64],
         suffix_6[5u64]
     ];
-    let joined: |rf|::FlatSpanMutationResult = |mprove|::mprov_flat_spans_push_joined(
-        state,
-        @mutable spans[..],
-        @mutable segments[..],
-        @prefix_6[..],
-        @suffix_6[..]
-    );
+    let joined: |rf|::FlatSpanMutationResult = |rf|::flat_spans_push_joined(state, @mutable spans[..], @mutable segments[..], @prefix_6[..], @suffix_6[..]);
     assert_true(joined.status == |rf|::RESIDENT_OK && joined.state.span_count == 1u64 && joined.state.segment_count == 12u64);
     state = joined.state;
 
     // Ancestor / descendant / read / swap against the deep 12-segment hole are rejected; exact Write refills it.
-    let ancestor_write: |rf|::OccupancyPrepareResult = |mprove|::mprov_prepare_occupancy_change_csr(
-        state,
-        @spans[..],
-        @segments[..],
-        @prefix_6[..],
-        |rf|::ACCESSOR_WRITE
-    );
+    let ancestor_write: |rf|::OccupancyPrepareResult = |rf|::prepare_occupancy_change(state, @spans[..], @segments[..], @prefix_6[..], |rf|::ACCESSOR_WRITE);
     assert_true(ancestor_write.status == |rf|::RESIDENT_ERR_CONTENT_MISMATCH);
-    let exact_read: |rf|::OccupancyPrepareResult = |mprove|::mprov_prepare_occupancy_change_csr(
-        state,
-        @spans[..],
-        @segments[..],
-        @deep_12[..],
-        |rf|::ACCESSOR_READ
-    );
+    let exact_read: |rf|::OccupancyPrepareResult = |rf|::prepare_occupancy_change(state, @spans[..], @segments[..], @deep_12[..], |rf|::ACCESSOR_READ);
     assert_true(exact_read.status == |rf|::RESIDENT_ERR_CONTENT_MISMATCH);
-    let exact_write: |rf|::OccupancyPrepareResult = |mprove|::mprov_prepare_occupancy_change_csr(
-        state,
-        @spans[..],
-        @segments[..],
-        @deep_12[..],
-        |rf|::ACCESSOR_WRITE
-    );
+    let exact_write: |rf|::OccupancyPrepareResult = |rf|::prepare_occupancy_change(state, @spans[..], @segments[..], @deep_12[..], |rf|::ACCESSOR_WRITE);
     assert_true(exact_write.status == |rf|::RESIDENT_OK && exact_write.change.kind == |rf|::OCCUPANCY_REFILL && exact_write.change.refill_index == 0u64);
 
     // Negative twin: committing Refill with a mismatched path fails closed.
-    let bad_commit: |rf|::FlatSpanMutationResult = |mprove|::mprov_commit_occupancy_change_csr(
+    let bad_commit: |rf|::FlatSpanMutationResult = |rf|::commit_occupancy_change(
         exact_write.change,
         state,
         @mutable spans[..],
@@ -681,7 +615,7 @@ public machine test_flat_segment_spans_csr_vacancies_and_compaction()
     );
     assert_true(bad_commit.status == |rf|::RESIDENT_ERR_MALFORMED);
 
-    let refill_ok: |rf|::FlatSpanMutationResult = |mprove|::mprov_commit_occupancy_change_csr(
+    let refill_ok: |rf|::FlatSpanMutationResult = |rf|::commit_occupancy_change(
         exact_write.change,
         state,
         @mutable spans[..],
@@ -698,26 +632,14 @@ public machine test_flat_segment_spans_csr_vacancies_and_compaction()
     assert_true(state.span_count == 12u64 && state.segment_count == 288u64);
 
     // Tail swap_remove truncates segment_count in O(1) from 288 to 264.
-    let tail_rm: |rf|::FlatSpanMutationResult = |mprove|::mprov_flat_spans_swap_remove(
-        state,
-        @mutable spans[..],
-        @mutable segments[..],
-        @mutable scratch[..],
-        11u64
-    );
+    let tail_rm: |rf|::FlatSpanMutationResult = |rf|::flat_spans_swap_remove(state, @mutable spans[..], @mutable segments[..], @mutable scratch[..], 11u64);
     assert_true(tail_rm.status == |rf|::RESIDENT_OK && tail_rm.state.span_count == 11u64 && tail_rm.state.segment_count == 264u64);
     state = tail_rm.state;
 
     // Remove index 0 once (parking the tail span [240..264] at index 0), then remove
     // 5 more interior spans at index 1 so segment_count stays 264 (> 256) until
     // 5 live spans (120 segments, 120 * 2 < 264) trigger lazy compaction!
-    let pin_tail: |rf|::FlatSpanMutationResult = |mprove|::mprov_flat_spans_swap_remove(
-        state,
-        @mutable spans[..],
-        @mutable segments[..],
-        @mutable scratch[..],
-        0u64
-    );
+    let pin_tail: |rf|::FlatSpanMutationResult = |rf|::flat_spans_swap_remove(state, @mutable spans[..], @mutable segments[..], @mutable scratch[..], 0u64);
     assert_true(pin_tail.status == |rf|::RESIDENT_OK && pin_tail.state.span_count == 10u64 && pin_tail.state.segment_count == 264u64);
     state = remove_interior_loop(pin_tail.state, @mutable spans[..], @mutable segments[..], @mutable scratch[..], 5u64);
     assert_true(state.span_count == 5u64 && state.segment_count == 120u64);
@@ -736,15 +658,9 @@ public machine test_flat_segment_spans_csr_vacancies_and_compaction()
             true -> {
                 mutable path_24: [|rf|::PathSegment; 24] = zero_value::<[|rf|::PathSegment; 24]>();
                 path_24[0u64] = |rf|::PathSegment { kind: |rf|::PATH_SEGMENT_INDEX, identity: 100u64 + idx };
-                let prep: |rf|::OccupancyPrepareResult = |mprove|::mprov_prepare_occupancy_change_csr(
-                    cur,
-                    @sp[..],
-                    @segs[..],
-                    @path_24[..],
-                    |rf|::ACCESSOR_TAKE
-                );
+                let prep: |rf|::OccupancyPrepareResult = |rf|::prepare_occupancy_change(cur, @sp[..], @segs[..], @path_24[..], |rf|::ACCESSOR_TAKE);
                 assert_true(prep.status == |rf|::RESIDENT_OK && prep.change.kind == |rf|::OCCUPANCY_TAKE);
-                let pushed: |rf|::FlatSpanMutationResult = |mprove|::mprov_flat_spans_push(cur, sp, segs, @path_24[..]);
+                let pushed: |rf|::FlatSpanMutationResult = |rf|::flat_spans_push(cur, sp, segs, @path_24[..]);
                 assert_true(pushed.status == |rf|::RESIDENT_OK);
                 push_twelve_vacancies(pushed.state, sp, segs, idx + 1u64)
             }
@@ -763,7 +679,7 @@ public machine test_flat_segment_spans_csr_vacancies_and_compaction()
         transition rem > 0u64 {
             false -> cur,
             true -> {
-                let res: |rf|::FlatSpanMutationResult = |mprove|::mprov_flat_spans_swap_remove(cur, sp, segs, scr, 1u64);
+                let res: |rf|::FlatSpanMutationResult = |rf|::flat_spans_swap_remove(cur, sp, segs, scr, 1u64);
                 assert_true(res.status == |rf|::RESIDENT_OK);
                 remove_interior_loop(res.state, sp, segs, scr, rem - 1u64)
             }

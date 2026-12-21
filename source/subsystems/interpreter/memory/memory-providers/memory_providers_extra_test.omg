@@ -1,6 +1,8 @@
 // Comprehensive 1:1 unit tests for interpreter/memory-providers:
 // lifecycle, entry_supply, profiles, resident_fields, and runs.
 
+use {interpreter_memory_materialization}/fragment_writes.omg as fw;
+use {interpreter_memory_materialization}/materialization.omg as mat;
 use backing/provider_backing.omg as backing;
 use backing/provider_storage.omg as storage;
 use lifecycle/lifecycle.omg as life;
@@ -8,7 +10,6 @@ use lifecycle/entry_supply.omg as supply;
 use lifecycle/profiles.omg as prof;
 use lifecycle/resident_fields.omg as resident;
 use lifecycle/runs.omg as run_ops;
-use memory_providers.omg as mpe;
 
 public trait InterpreterMemoryProvidersExtraTests {
     machine run()
@@ -711,43 +712,82 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
     satisfies InterpreterMemoryProvidersExtraTests::run
     crashes? Trap {
     // Port of `runtime_reborrows_only_refill_the_exact_resident_hole`.
-    let path_a: |resident|::StructuralPath = |resident|::push_path_segment(
-        |resident|::empty_structural_path(),
-        |resident|::PathSegment { kind: |resident|::PATH_SEGMENT_FIELD, identity: 1u64 }
-    );
-    let path_a_child: |resident|::StructuralPath = |resident|::push_path_segment(
-        path_a,
+    let empty_vac: |resident|::FlatSegmentSpansState = |resident|::flat_spans_empty();
+    mutable holes: [|resident|::SegmentSpan; 2];
+    mutable hole_data: [|resident|::PathSegment; 16];
+    mutable scratch: [|resident|::PathSegment; 16];
+    let path_a: [|resident|::PathSegment; 1] = [|resident|::PathSegment { kind: |resident|::PATH_SEGMENT_FIELD, identity: 1u64 }];
+    let path_a_child: [|resident|::PathSegment; 2] = [
+        path_a[0u64],
         |resident|::PathSegment { kind: |resident|::PATH_SEGMENT_FIELD, identity: 10u64 }
+    ];
+    let path_b: [|resident|::PathSegment; 1] = [|resident|::PathSegment { kind: |resident|::PATH_SEGMENT_FIELD, identity: 2u64 }];
+    assert_true(|resident|::structural_paths_may_overlap(@path_a[..], 1u64, @path_a_child[..], 2u64));
+    assert_true(!|resident|::structural_paths_may_overlap(@path_a[..], 1u64, @path_b[..], 1u64));
+    let prep_take_a: |resident|::OccupancyPrepareResult = |resident|::prepare_occupancy_change(
+        empty_vac,
+        @holes[..],
+        @hole_data[..],
+        @path_a[..],
+        |resident|::ACCESSOR_TAKE
     );
-    let path_b: |resident|::StructuralPath = |resident|::push_path_segment(
-        |resident|::empty_structural_path(),
-        |resident|::PathSegment { kind: |resident|::PATH_SEGMENT_FIELD, identity: 2u64 }
-    );
-    assert_true(|resident|::structural_paths_may_overlap(path_a, path_a_child));
-    assert_true(!|resident|::structural_paths_may_overlap(path_a, path_b));
-
-    let empty_vac: |resident|::VacancyList = |resident|::empty_vacancy_list();
-    let prep_take_a: |resident|::OccupancyPrepareResult = |resident|::prepare_occupancy_change(empty_vac, path_a, |resident|::ACCESSOR_TAKE);
     assert_true(prep_take_a.status == |resident|::RESIDENT_OK && prep_take_a.change.kind == |resident|::OCCUPANCY_TAKE);
-    let after_take: |resident|::OccupancyCommitResult = |resident|::commit_occupancy_change(prep_take_a.change, empty_vac, path_a);
-    assert_true(after_take.status == |resident|::RESIDENT_OK && after_take.vacancies.count == 1u64);
+    let after_take: |resident|::FlatSpanMutationResult = |resident|::commit_occupancy_change(
+        prep_take_a.change,
+        empty_vac,
+        @mutable holes[..],
+        @mutable hole_data[..],
+        @mutable scratch[..],
+        @path_a[..]
+    );
+    assert_true(after_take.status == |resident|::RESIDENT_OK && after_take.state.span_count == 1u64);
 
     // Cannot read taken field A or write child of A, but CAN read sibling B.
-    let read_taken: |resident|::OccupancyPrepareResult = |resident|::prepare_occupancy_change(after_take.vacancies, path_a, |resident|::ACCESSOR_READ);
-    let write_child: |resident|::OccupancyPrepareResult = |resident|::prepare_occupancy_change(after_take.vacancies, path_a_child, |resident|::ACCESSOR_WRITE);
-    let read_sibling: |resident|::OccupancyPrepareResult = |resident|::prepare_occupancy_change(after_take.vacancies, path_b, |resident|::ACCESSOR_READ);
+    let read_taken: |resident|::OccupancyPrepareResult = |resident|::prepare_occupancy_change(
+        after_take.state,
+        @holes[..],
+        @hole_data[..],
+        @path_a[..],
+        |resident|::ACCESSOR_READ
+    );
+    let write_child: |resident|::OccupancyPrepareResult = |resident|::prepare_occupancy_change(
+        after_take.state,
+        @holes[..],
+        @hole_data[..],
+        @path_a_child[..],
+        |resident|::ACCESSOR_WRITE
+    );
+    let read_sibling: |resident|::OccupancyPrepareResult = |resident|::prepare_occupancy_change(
+        after_take.state,
+        @holes[..],
+        @hole_data[..],
+        @path_b[..],
+        |resident|::ACCESSOR_READ
+    );
     assert_true(read_taken.status == |resident|::RESIDENT_ERR_CONTENT_MISMATCH);
     assert_true(write_child.status == |resident|::RESIDENT_ERR_CONTENT_MISMATCH);
     assert_true(read_sibling.status == |resident|::RESIDENT_OK && read_sibling.change.kind == |resident|::OCCUPANCY_PRESERVE);
 
     // Exact write to path A refills the hole.
-    let prep_refill: |resident|::OccupancyPrepareResult = |resident|::prepare_occupancy_change(after_take.vacancies, path_a, |resident|::ACCESSOR_WRITE);
+    let prep_refill: |resident|::OccupancyPrepareResult = |resident|::prepare_occupancy_change(
+        after_take.state,
+        @holes[..],
+        @hole_data[..],
+        @path_a[..],
+        |resident|::ACCESSOR_WRITE
+    );
     assert_true(prep_refill.status == |resident|::RESIDENT_OK && prep_refill.change.kind == |resident|::OCCUPANCY_REFILL);
-    let after_refill: |resident|::OccupancyCommitResult = |resident|::commit_occupancy_change(prep_refill.change, after_take.vacancies, path_a);
-    assert_true(after_refill.status == |resident|::RESIDENT_OK && after_refill.vacancies.count == 0u64);
+    let after_refill: |resident|::FlatSpanMutationResult = |resident|::commit_occupancy_change(
+        prep_refill.change,
+        after_take.state,
+        @mutable holes[..],
+        @mutable hole_data[..],
+        @mutable scratch[..],
+        @path_a[..]
+    );
+    assert_true(after_refill.status == |resident|::RESIDENT_OK && after_refill.state.span_count == 0u64);
 
     // Rebase field window entries.
-    let ee: |resident|::FieldWindowEntry = |resident|::empty_field_window_entry();
     let e0: |resident|::FieldWindowEntry = |resident|::FieldWindowEntry {
         field_id: 5u64,
         has_member_identity: true,
@@ -766,11 +806,22 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
         bit_offset: 0u16,
         bit_width: 32u16
     };
-    let layout_entries: [|resident|::FieldWindowEntry; 8] = [e0, e1, ee, ee, ee, ee, ee, ee];
-    let rebased: |resident|::FieldWindowRebaseResult = |resident|::rebase_field_window_entries(layout_entries, 2u64, 5u64, 8u64, 4u64);
-    assert_true(rebased.status == |resident|::RESIDENT_OK && rebased.report.entry_count == 1u64 && rebased.report.entries[0u64].offset_bytes == 4u64);
-    let bad_rebase: |resident|::FieldWindowRebaseResult = |resident|::rebase_field_window_entries(layout_entries, 2u64, 5u64, 16u64, 4u64);
-    assert_true(bad_rebase.status == |resident|::RESIDENT_ERR_MALFORMED);
+    let layout_entries: [|resident|::FieldWindowEntry; 2] = [e0, e1];
+    mutable out_entries: [|resident|::FieldWindowEntry; 2] = [e1, e1];
+    let rebased: |resident|::FieldWindowRebaseResult = |resident|::rebase_field_window_entries(@layout_entries[..], 5u64, 8u64, 8u64, @mutable out_entries[..]);
+    assert_true(rebased.status == |resident|::RESIDENT_OK && rebased.entry_count == 1u64 && out_entries[0u64].offset_bytes == 4u64 && out_entries[0u64].has_member_identity
+        && out_entries[0u64].member_identity == 1u64 && out_entries[1u64].field_id == 9u64);
+    mutable invalid_layout: [|resident|::FieldWindowEntry; 2] = [e0, e0];
+    invalid_layout[0u64].offset_bytes = 21u64;
+    let bad_rebase: |resident|::FieldWindowRebaseResult = |resident|::rebase_field_window_entries(
+        @invalid_layout[..],
+        5u64,
+        16u64,
+        8u64,
+        @mutable out_entries[..]
+    );
+    assert_true(bad_rebase.status == |resident|::RESIDENT_ERR_MALFORMED && bad_rebase.entry_count == 0u64 && out_entries[0u64].offset_bytes == 4u64);
+    assert_true(|resident|::rebase_field_window_entries(@layout_entries[..], 7u64, 0u64, 32u64, @mutable out_entries[..]).status == |resident|::RESIDENT_ERR_MALFORMED);
 
     // Provider scalar field read/write/swap and external read-patch-write refusal.
     let allocs: [|storage|::AllocationSlotMeta; 8] = make_alloc_table_two(
@@ -792,9 +843,12 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
         resident_slot: 0u64
     };
     let win_ok: |resident|::ResidentFieldWindowResult = |resident|::validate_resident_field_window(
-        allocs,
-        residents,
+        @allocs[..],
+        @residents[..],
         empty_vac,
+        @holes[..],
+        @hole_data[..],
+        @path_b[..],
         |resident|::ResidentFieldWindowRequest {
             binding: binding,
             lifecycle_matches: true,
@@ -814,16 +868,18 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
             accessor_kind: |resident|::ACCESSOR_READ,
             source_access: |life|::ACCESS_SHARED_BORROW,
             region_projection_authorized: true,
-            stable_supply_authorized: true,
-            path: path_b
+            stable_supply_authorized: true
         }
     );
     assert_true(win_ok.status == |resident|::RESIDENT_OK && win_ok.byte_start == 4u64 && win_ok.byte_end == 8u64);
 
     let win_misaligned: |resident|::ResidentFieldWindowResult = |resident|::validate_resident_field_window(
-        allocs,
-        residents,
+        @allocs[..],
+        @residents[..],
         empty_vac,
+        @holes[..],
+        @hole_data[..],
+        @path_b[..],
         |resident|::ResidentFieldWindowRequest {
             binding: binding,
             lifecycle_matches: true,
@@ -843,34 +899,33 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
             accessor_kind: |resident|::ACCESSOR_READ,
             source_access: |life|::ACCESS_SHARED_BORROW,
             region_projection_authorized: true,
-            stable_supply_authorized: true,
-            path: path_b
+            stable_supply_authorized: true
         }
     );
     assert_true(win_misaligned.status == |resident|::RESIDENT_ERR_MALFORMED);
 
-    let init_back: |backing|::BackingState = |backing|::new_backing(
-        1u64,
-        16u64,
-        [
-            10u8,
-            0u8,
-            0u8,
-            0u8,
-            20u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
-        ]
-    );
+    let scalar_header: |backing|::BackingHeader = |backing|::new_backing_header(1u64, 16u64);
+    mutable scalar_bytes: [u8; 16] = [
+        10u8,
+        0u8,
+        0u8,
+        0u8,
+        20u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    mutable window: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    mutable masks: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let entries: [|fw|::LayoutEntry; 1] = [|fw|::LayoutEntry { field_key: 1u64, placement_kind: |fw|::PLACEMENT_AT, offset_or_container: 0u64, container_width_bits: 0u64, destination_lsb: 0u64, source_lsb: 0u64, width: 0u64 }];
     let swap_req: |resident|::ProviderScalarFieldRequest = |resident|::ProviderScalarFieldRequest {
         binding: binding,
         content_kind: |resident|::CONTENT_RESIDENT,
@@ -884,12 +939,12 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
         supply_kind: |resident|::SUPPLY_KIND_STABLE,
         supply_offset: 0u64,
         supply_width_bits: 32u16,
-        region_covers_footprint: false,
+        supply_key: 1u64,
+        region_length: 0u64,
         footprint_byte_offset: 0u64,
         footprint_length_bytes: 4u64,
-        represented_bits: 32u64,
+        field: |mat|::ScalarFieldSchema { field_key: 1u64, width_bits: 32u64 },
         content_bytes: 8u64,
-        scalar_width_bytes: 4u64,
         little_endian: true,
         has_write_value: true,
         write_value_bits: 42u64,
@@ -897,12 +952,104 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
         stable_supply_authorized: true,
         has_root_qualifications: false,
         overlaps_projected_qualification: false,
-        overlaps_resident_binding: false,
-        field_path: path_a
+        overlaps_resident_binding: false
     };
-    let swap_res: |resident|::ProviderScalarFieldResult = |resident|::execute_provider_scalar_field(allocs, residents, init_back, empty_vac, swap_req);
+    let swap_res: |resident|::ProviderScalarFieldResult = |resident|::execute_provider_scalar_field(
+        @allocs[..],
+        @residents[..],
+        scalar_header,
+        @mutable scalar_bytes[..],
+        @entries[..],
+        @mutable window[..],
+        @mutable masks[..],
+        empty_vac,
+        @mutable holes[..],
+        @mutable hole_data[..],
+        @mutable scratch[..],
+        @path_a[..],
+        swap_req
+    );
     assert_true(swap_res.status == |resident|::RESIDENT_OK && swap_res.has_scalar_result && swap_res.scalar_bits == 10u64);
-    assert_true(swap_res.backing_state.bytes[0u64] == 42u8);
+    assert_true(scalar_bytes[0u64] == 42u8);
+
+    // Taking a deep path records the entire path. Failed refills must leave
+    // both the vacancy and its backing in place.
+    mutable deep: [|resident|::PathSegment; 12];
+    fill_path_segments(@mutable deep[..], 0u64, 12u64);
+    deep[11u64].identity = 1u64;
+    mutable access: |resident|::ProviderScalarFieldRequest = swap_req;
+    access.accessor_kind = |resident|::ACCESSOR_TAKE;
+    access.has_write_value = false;
+    let no_room: |resident|::ProviderScalarFieldResult = |resident|::execute_provider_scalar_field(
+        @allocs[..],
+        @residents[..],
+        scalar_header,
+        @mutable scalar_bytes[..],
+        @entries[..],
+        @mutable window[..],
+        @mutable masks[..],
+        empty_vac,
+        @mutable holes[..],
+        @mutable hole_data[0u64..11u64],
+        @mutable scratch[..],
+        @deep[..],
+        access
+    );
+    assert_true(no_room.status == |resident|::RESIDENT_ERR_CAPACITY && no_room.vacancies.span_count == 0u64 && !no_room.has_scalar_result);
+    let taken: |resident|::ProviderScalarFieldResult = |resident|::execute_provider_scalar_field(
+        @allocs[..],
+        @residents[..],
+        scalar_header,
+        @mutable scalar_bytes[..],
+        @entries[..],
+        @mutable window[..],
+        @mutable masks[..],
+        empty_vac,
+        @mutable holes[..],
+        @mutable hole_data[..],
+        @mutable scratch[..],
+        @deep[..],
+        access
+    );
+    assert_true(taken.status == |resident|::RESIDENT_OK && taken.scalar_bits == 42u64 && taken.vacancies.span_count == 1u64 && taken.vacancies.segment_count == 12u64);
+    access.accessor_kind = |resident|::ACCESSOR_WRITE;
+    access.has_write_value = true;
+    access.write_value_bits = 78u64;
+    let too_short: |backing|::BackingHeader = |backing|::new_backing_header(1u64, 3u64);
+    let refused: |resident|::ProviderScalarFieldResult = |resident|::execute_provider_scalar_field(
+        @allocs[..],
+        @residents[..],
+        too_short,
+        @mutable scalar_bytes[..],
+        @entries[..],
+        @mutable window[..],
+        @mutable masks[..],
+        taken.vacancies,
+        @mutable holes[..],
+        @mutable hole_data[..],
+        @mutable scratch[..],
+        @deep[..],
+        access
+    );
+    assert_true(refused.status == |resident|::RESIDENT_ERR_MALFORMED && refused.vacancies.span_count == 1u64 && scalar_bytes[0u64] == 42u8);
+    assert_true(|resident|::prepare_occupancy_change(refused.vacancies, @holes[..], @hole_data[..], @deep[..], |resident|::ACCESSOR_READ).status == |resident|::RESIDENT_ERR_CONTENT_MISMATCH);
+    access.write_value_bits = 42u64;
+    let restored: |resident|::ProviderScalarFieldResult = |resident|::execute_provider_scalar_field(
+        @allocs[..],
+        @residents[..],
+        scalar_header,
+        @mutable scalar_bytes[..],
+        @entries[..],
+        @mutable window[..],
+        @mutable masks[..],
+        refused.vacancies,
+        @mutable holes[..],
+        @mutable hole_data[..],
+        @mutable scratch[..],
+        @deep[..],
+        access
+    );
+    assert_true(restored.status == |resident|::RESIDENT_OK && restored.vacancies.span_count == 0u64 && restored.vacancies.segment_count == 0u64);
 
     // Borrowed Stable Swap is refused (ownership transfer requires live resident).
     let borrowed_swap: |resident|::ProviderScalarFieldRequest = |resident|::ProviderScalarFieldRequest {
@@ -918,12 +1065,12 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
         supply_kind: |resident|::SUPPLY_KIND_STABLE,
         supply_offset: 0u64,
         supply_width_bits: 32u16,
-        region_covers_footprint: false,
+        supply_key: 1u64,
+        region_length: 0u64,
         footprint_byte_offset: 0u64,
         footprint_length_bytes: 4u64,
-        represented_bits: 32u64,
+        field: |mat|::ScalarFieldSchema { field_key: 1u64, width_bits: 32u64 },
         content_bytes: 8u64,
-        scalar_width_bytes: 4u64,
         little_endian: true,
         has_write_value: true,
         write_value_bits: 99u64,
@@ -931,14 +1078,21 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
         stable_supply_authorized: true,
         has_root_qualifications: false,
         overlaps_projected_qualification: false,
-        overlaps_resident_binding: false,
-        field_path: path_a
+        overlaps_resident_binding: false
     };
     let borrowed_swap_res: |resident|::ProviderScalarFieldResult = |resident|::execute_provider_scalar_field(
-        allocs,
-        residents,
-        swap_res.backing_state,
+        @allocs[..],
+        @residents[..],
+        scalar_header,
+        @mutable scalar_bytes[..],
+        @entries[..],
+        @mutable window[..],
+        @mutable masks[..],
         empty_vac,
+        @mutable holes[..],
+        @mutable hole_data[..],
+        @mutable scratch[..],
+        @path_a[..],
         borrowed_swap
     );
     assert_true(borrowed_swap_res.status == |resident|::RESIDENT_ERR_CONTENT_MISMATCH);
@@ -957,12 +1111,12 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
         supply_kind: |resident|::SUPPLY_KIND_EXTERNAL,
         supply_offset: 0u64,
         supply_width_bits: 32u16,
-        region_covers_footprint: false,
+        supply_key: 1u64,
+        region_length: 0u64,
         footprint_byte_offset: 0u64,
         footprint_length_bytes: 4u64,
-        represented_bits: 16u64,
+        field: |mat|::ScalarFieldSchema { field_key: 1u64, width_bits: 16u64 },
         content_bytes: 8u64,
-        scalar_width_bytes: 4u64,
         little_endian: true,
         has_write_value: true,
         write_value_bits: 1u64,
@@ -970,17 +1124,202 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
         stable_supply_authorized: true,
         has_root_qualifications: false,
         overlaps_projected_qualification: false,
-        overlaps_resident_binding: false,
-        field_path: path_a
+        overlaps_resident_binding: false
     };
     let ext_rpw_res: |resident|::ProviderScalarFieldResult = |resident|::execute_provider_scalar_field(
-        allocs,
-        residents,
-        swap_res.backing_state,
+        @allocs[..],
+        @residents[..],
+        scalar_header,
+        @mutable scalar_bytes[..],
+        @entries[..],
+        @mutable window[..],
+        @mutable masks[..],
         empty_vac,
+        @mutable holes[..],
+        @mutable hole_data[..],
+        @mutable scratch[..],
+        @path_a[..],
         ext_rpw
     );
     assert_true(ext_rpw_res.status == |resident|::RESIDENT_ERR_UNSUPPORTED);
+
+    // A field outside the old inline backing uses its actual offset and bit placement.
+    mutable wide_allocs: [|storage|::AllocationSlotMeta; 8] = allocs;
+    wide_allocs[0u64].extent_length = 32u64;
+    mutable wide_residents: [|storage|::ResidentSlotMeta; 8] = residents;
+    wide_residents[0u64].window_offset = 20u64;
+    mutable packed_req: |resident|::ProviderScalarFieldRequest = swap_req;
+    packed_req.binding.offset = 20u64;
+    packed_req.footprint_byte_offset = 2u64;
+    packed_req.footprint_length_bytes = 1u64;
+    packed_req.field.width_bits = 3u64;
+    packed_req.write_value_bits = 2u64;
+    packed_req.has_field_supply = false;
+    packed_req.supply_offset = 1u64;
+    packed_req.region_length = 2u64;
+    let wide_header: |backing|::BackingHeader = |backing|::new_backing_header(9u64, 32u64);
+    mutable wide: [u8; 32];
+    fill_bytes_pattern(@mutable wide[..], 0u64, 32u64, 215u8);
+    let bits: [|fw|::LayoutEntry; 1] = [|fw|::LayoutEntry { field_key: 1u64, placement_kind: |fw|::PLACEMENT_BITS, offset_or_container: 0u64, container_width_bits: 8u64, destination_lsb: 2u64, source_lsb: 0u64, width: 3u64 }];
+    let packed_result: |resident|::ProviderScalarFieldResult = |resident|::execute_provider_scalar_field(
+        @wide_allocs[..],
+        @wide_residents[..],
+        wide_header,
+        @mutable wide[..],
+        @bits[..],
+        @mutable window[..],
+        @mutable masks[..],
+        empty_vac,
+        @mutable holes[..],
+        @mutable hole_data[..],
+        @mutable scratch[..],
+        @path_a[..],
+        packed_req
+    );
+    assert_true(packed_result.status == |resident|::RESIDENT_OK && packed_result.has_scalar_result && packed_result.scalar_bits == 5u64);
+    assert_true(wide[21u64] == 215u8 && wide[22u64] == 203u8 && wide[23u64] == 215u8);
+    packed_req.accessor_kind = |resident|::ACCESSOR_WRITE;
+    packed_req.write_value_bits = 1u64;
+    assert_true(|resident|::execute_provider_scalar_field(
+        @wide_allocs[..],
+        @wide_residents[..],
+        wide_header,
+        @mutable wide[..],
+        @bits[..],
+        @mutable window[..],
+        @mutable masks[..],
+        empty_vac,
+        @mutable holes[..],
+        @mutable hole_data[..],
+        @mutable scratch[..],
+        @path_a[..],
+        packed_req
+    ).status == |resident|::RESIDENT_OK && wide[22u64] == 199u8);
+    mutable overlap: [|fw|::LayoutEntry; 2] = [bits[0u64], bits[0u64]];
+    overlap[0u64].width = 2u64;
+    overlap[1u64].width = 1u64;
+    overlap[1u64].source_lsb = 2u64;
+    packed_req.write_value_bits = 7u64;
+    assert_true(|resident|::execute_provider_scalar_field(
+        @wide_allocs[..],
+        @wide_residents[..],
+        wide_header,
+        @mutable wide[..],
+        @overlap[..],
+        @mutable window[..],
+        @mutable masks[..],
+        empty_vac,
+        @mutable holes[..],
+        @mutable hole_data[..],
+        @mutable scratch[..],
+        @path_a[..],
+        packed_req
+    ).status == |resident|::RESIDENT_ERR_MALFORMED);
+    packed_req.supply_kind = |resident|::OBSERVATION_EXTERNAL;
+    assert_true(|resident|::execute_provider_scalar_field(
+        @wide_allocs[..],
+        @wide_residents[..],
+        wide_header,
+        @mutable wide[..],
+        @bits[..],
+        @mutable window[..],
+        @mutable masks[..],
+        empty_vac,
+        @mutable holes[..],
+        @mutable hole_data[..],
+        @mutable scratch[..],
+        @path_a[..],
+        packed_req
+    ).status == |resident|::RESIDENT_ERR_MALFORMED);
+    packed_req.supply_kind = |resident|::OBSERVATION_STABLE;
+    packed_req.supply_key = 2u64;
+    assert_true(|resident|::execute_provider_scalar_field(
+        @wide_allocs[..],
+        @wide_residents[..],
+        wide_header,
+        @mutable wide[..],
+        @bits[..],
+        @mutable window[..],
+        @mutable masks[..],
+        empty_vac,
+        @mutable holes[..],
+        @mutable hole_data[..],
+        @mutable scratch[..],
+        @path_a[..],
+        packed_req
+    ).status == |resident|::RESIDENT_ERR_MALFORMED);
+    packed_req.supply_key = 1u64;
+    mutable stale_header: |backing|::BackingHeader = wide_header;
+    stale_header.retired = true;
+    assert_true(|resident|::execute_provider_scalar_field(
+        @wide_allocs[..],
+        @wide_residents[..],
+        stale_header,
+        @mutable wide[..],
+        @bits[..],
+        @mutable window[..],
+        @mutable masks[..],
+        empty_vac,
+        @mutable holes[..],
+        @mutable hole_data[..],
+        @mutable scratch[..],
+        @path_a[..],
+        packed_req
+    ).status == |resident|::RESIDENT_ERR_MALFORMED && wide[22u64] == 199u8);
+
+    // A single byte of logical data can span more than eight physical bytes.
+    // In big-endian order, the high nibble of the first container and the
+    // low nibble of the last container supply the low and high value nibbles.
+    wide_residents[0u64].window_offset = 18u64;
+    wide_residents[0u64].window_length = 14u64;
+    mutable split_req: |resident|::ProviderScalarFieldRequest = swap_req;
+    split_req.binding.offset = 18u64;
+    split_req.binding.length = 14u64;
+    split_req.content_bytes = 14u64;
+    split_req.footprint_length_bytes = 14u64;
+    split_req.supply_width_bits = 112u16;
+    split_req.little_endian = false;
+    split_req.field.width_bits = 8u64;
+    split_req.write_value_bits = 49u64;
+    let split: [|fw|::LayoutEntry; 2] = [
+        |fw|::LayoutEntry {
+            field_key: 1u64,
+            placement_kind: |fw|::PLACEMENT_BITS,
+            offset_or_container: 0u64,
+            container_width_bits: 16u64,
+            destination_lsb: 12u64,
+            source_lsb: 0u64,
+            width: 4u64
+        },
+        |fw|::LayoutEntry {
+            field_key: 1u64,
+            placement_kind: |fw|::PLACEMENT_BITS,
+            offset_or_container: 12u64,
+            container_width_bits: 16u64,
+            destination_lsb: 0u64,
+            source_lsb: 4u64,
+            width: 4u64
+        }
+    ];
+    mutable split_window: [u8; 14];
+    mutable split_masks: [u8; 14];
+    let split_result: |resident|::ProviderScalarFieldResult = |resident|::execute_provider_scalar_field(
+        @wide_allocs[..],
+        @wide_residents[..],
+        wide_header,
+        @mutable wide[..],
+        @split[..],
+        @mutable split_window[..],
+        @mutable split_masks[..],
+        empty_vac,
+        @mutable holes[..],
+        @mutable hole_data[..],
+        @mutable scratch[..],
+        @path_a[..],
+        split_req
+    );
+    assert_true(split_result.status == |resident|::RESIDENT_OK && split_result.has_scalar_result && split_result.scalar_bits == 125u64);
+    assert_true(wide[18u64] == 23u8 && wide[19u64] == 215u8 && wide[22u64] == 199u8 && wide[30u64] == 215u8 && wide[31u64] == 211u8);
 
     // Resident extraction: requires complete resident + contiguous Stable read supply.
     let owner_d: [u64; 1] = [30u64];
@@ -1029,9 +1368,9 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
         @allocs[..],
         @mutable active[..],
         header,
-        @swap_res.backing_state.bytes[..],
+        @scalar_bytes[..],
         @mutable output[..],
-        after_take.vacancies.count,
+        after_take.state.span_count,
         @owner_d[..],
         @mutable ext_d[..],
         2u64,
@@ -1043,9 +1382,9 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
         @allocs[..],
         @mutable active[..],
         header,
-        @swap_res.backing_state.bytes[..],
+        @scalar_bytes[..],
         @mutable output[..],
-        empty_vac.count,
+        empty_vac.span_count,
         @owner_d[..],
         @mutable ext_d[..],
         2u64,
@@ -1535,22 +1874,17 @@ public machine test_memory_providers_fail_closed_invariants()
     bad_op_req.operation_kind = 99u8;
     assert_true(|prof|::validate_lifecycle_profile(bad_op_req, @storage_domains[..], @completed[..], @regs[..]).status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
 
-    // 3. Resident fields: path overflow, shared-borrow write/take bypass, non-byte transfer width,
+    // 3. Resident fields: invalid span counts, shared-borrow write/take bypass, non-byte transfer width,
     //    scalar/footprint mismatch, and unknown enum tags all fail closed.
     let seg: |resident|::PathSegment = |resident|::PathSegment { kind: |resident|::PATH_SEGMENT_FIELD, identity: 1u64 };
-    let p1: |resident|::StructuralPath = |resident|::push_path_segment(|resident|::empty_structural_path(), seg);
-    let p2: |resident|::StructuralPath = |resident|::push_path_segment(p1, seg);
-    let p3: |resident|::StructuralPath = |resident|::push_path_segment(p2, seg);
-    let p4: |resident|::StructuralPath = |resident|::push_path_segment(p3, seg);
-    let p5: |resident|::StructuralPath = |resident|::push_path_segment(p4, seg);
-    let p6: |resident|::StructuralPath = |resident|::push_path_segment(p5, seg);
-    let p7: |resident|::StructuralPath = |resident|::push_path_segment(p6, seg);
-    let p8: |resident|::StructuralPath = |resident|::push_path_segment(p7, seg);
-    let p9: |resident|::StructuralPath = |resident|::push_path_segment(p8, seg);
-    assert_true(p9.length > |resident|::MAX_PATH_SEGMENTS);
-    let empty_vac: |resident|::VacancyList = |resident|::empty_vacancy_list();
-    assert_true(|resident|::prepare_occupancy_change(empty_vac, p9, |resident|::ACCESSOR_READ).status == |resident|::RESIDENT_ERR_MALFORMED);
-    assert_true(|resident|::prepare_occupancy_change(empty_vac, p1, 99u8).status == |resident|::RESIDENT_ERR_MALFORMED);
+    let empty_vac: |resident|::FlatSegmentSpansState = |resident|::flat_spans_empty();
+    mutable holes: [|resident|::SegmentSpan; 2];
+    mutable hole_data: [|resident|::PathSegment; 16];
+    mutable scratch: [|resident|::PathSegment; 16];
+    let p1: [|resident|::PathSegment; 1] = [seg];
+    let malformed: |resident|::FlatSegmentSpansState = |resident|::FlatSegmentSpansState { span_count: 3u64, segment_count: 0u64 };
+    assert_true(|resident|::prepare_occupancy_change(malformed, @holes[..], @hole_data[..], @p1[..], |resident|::ACCESSOR_READ).status == |resident|::RESIDENT_ERR_MALFORMED);
+    assert_true(|resident|::prepare_occupancy_change(empty_vac, @holes[..], @hole_data[..], @p1[..], 99u8).status == |resident|::RESIDENT_ERR_MALFORMED);
 
     let allocs: [|storage|::AllocationSlotMeta; 8] = make_alloc_table_two(
         |storage|::AllocationSlotMeta { live: true, extent_base: 4096u64, extent_length: 16u64 },
@@ -1582,19 +1916,39 @@ public machine test_memory_providers_fail_closed_invariants()
         accessor_kind: |resident|::ACCESSOR_WRITE,
         source_access: |life|::ACCESS_SHARED_BORROW,
         region_projection_authorized: true,
-        stable_supply_authorized: true,
-        path: p1
+        stable_supply_authorized: true
     };
-    assert_true(|resident|::validate_resident_field_window(allocs, residents, empty_vac, base_win).status == |resident|::RESIDENT_ERR_ACCESS_REF);
+    assert_true(|resident|::validate_resident_field_window(@allocs[..], @residents[..], empty_vac, @holes[..], @hole_data[..], @p1[..], base_win).status == |resident|::RESIDENT_ERR_ACCESS_REF);
     mutable bad_bits_win: |resident|::ResidentFieldWindowRequest = base_win;
     bad_bits_win.source_access = |life|::ACCESS_MUTABLE_BORROW;
     bad_bits_win.region_transfer_width_bits = 12u16;
-    assert_true(|resident|::validate_resident_field_window(allocs, residents, empty_vac, bad_bits_win).status == |resident|::RESIDENT_ERR_MALFORMED);
+    assert_true(|resident|::validate_resident_field_window(@allocs[..], @residents[..], empty_vac, @holes[..], @hole_data[..], @p1[..], bad_bits_win).status == |resident|::RESIDENT_ERR_MALFORMED);
     mutable bad_acc_win: |resident|::ResidentFieldWindowRequest = base_win;
     bad_acc_win.accessor_kind = 99u8;
-    assert_true(|resident|::validate_resident_field_window(allocs, residents, empty_vac, bad_acc_win).status == |resident|::RESIDENT_ERR_MALFORMED);
+    assert_true(|resident|::validate_resident_field_window(@allocs[..], @residents[..], empty_vac, @holes[..], @hole_data[..], @p1[..], bad_acc_win).status == |resident|::RESIDENT_ERR_MALFORMED);
 
-    let back: |backing|::BackingState = |backing|::new_backing(1u64, 16u64, |backing|::zero_bytes16());
+    let scalar_header: |backing|::BackingHeader = |backing|::new_backing_header(1u64, 16u64);
+    mutable scalar_bytes: [u8; 16] = [
+        10u8,
+        0u8,
+        0u8,
+        0u8,
+        20u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    mutable window: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    mutable masks: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let entries: [|fw|::LayoutEntry; 1] = [|fw|::LayoutEntry { field_key: 1u64, placement_kind: |fw|::PLACEMENT_AT, offset_or_container: 0u64, container_width_bits: 0u64, destination_lsb: 0u64, source_lsb: 0u64, width: 0u64 }];
     let base_scalar: |resident|::ProviderScalarFieldRequest = |resident|::ProviderScalarFieldRequest {
         binding: binding,
         content_kind: |resident|::CONTENT_RESIDENT,
@@ -1608,12 +1962,12 @@ public machine test_memory_providers_fail_closed_invariants()
         supply_kind: |resident|::SUPPLY_KIND_STABLE,
         supply_offset: 0u64,
         supply_width_bits: 32u16,
-        region_covers_footprint: false,
+        supply_key: 1u64,
+        region_length: 0u64,
         footprint_byte_offset: 0u64,
         footprint_length_bytes: 4u64,
-        represented_bits: 32u64,
+        field: |mat|::ScalarFieldSchema { field_key: 1u64, width_bits: 32u64 },
         content_bytes: 8u64,
-        scalar_width_bytes: 4u64,
         little_endian: true,
         has_write_value: true,
         write_value_bits: 7u64,
@@ -1621,20 +1975,75 @@ public machine test_memory_providers_fail_closed_invariants()
         stable_supply_authorized: true,
         has_root_qualifications: false,
         overlaps_projected_qualification: false,
-        overlaps_resident_binding: false,
-        field_path: p1
+        overlaps_resident_binding: false
     };
-    assert_true(|resident|::execute_provider_scalar_field(allocs, residents, back, empty_vac, base_scalar).status == |resident|::RESIDENT_ERR_ACCESS_REF);
+    assert_true(|resident|::execute_provider_scalar_field(
+        @allocs[..],
+        @residents[..],
+        scalar_header,
+        @mutable scalar_bytes[..],
+        @entries[..],
+        @mutable window[..],
+        @mutable masks[..],
+        empty_vac,
+        @mutable holes[..],
+        @mutable hole_data[..],
+        @mutable scratch[..],
+        @p1[..],
+        base_scalar
+    ).status == |resident|::RESIDENT_ERR_ACCESS_REF);
     mutable bad_width_scalar: |resident|::ProviderScalarFieldRequest = base_scalar;
     bad_width_scalar.source_access = |life|::ACCESS_MUTABLE_BORROW;
-    bad_width_scalar.scalar_width_bytes = 2u64;
-    assert_true(|resident|::execute_provider_scalar_field(allocs, residents, back, empty_vac, bad_width_scalar).status == |resident|::RESIDENT_ERR_MALFORMED);
+    bad_width_scalar.field.width_bits = 64u64;
+    assert_true(|resident|::execute_provider_scalar_field(
+        @allocs[..],
+        @residents[..],
+        scalar_header,
+        @mutable scalar_bytes[..],
+        @entries[..],
+        @mutable window[..],
+        @mutable masks[..],
+        empty_vac,
+        @mutable holes[..],
+        @mutable hole_data[..],
+        @mutable scratch[..],
+        @p1[..],
+        bad_width_scalar
+    ).status == |resident|::RESIDENT_ERR_MALFORMED);
     mutable bad_content_scalar: |resident|::ProviderScalarFieldRequest = base_scalar;
     bad_content_scalar.content_kind = 99u8;
-    assert_true(|resident|::execute_provider_scalar_field(allocs, residents, back, empty_vac, bad_content_scalar).status == |resident|::RESIDENT_ERR_MALFORMED);
+    assert_true(|resident|::execute_provider_scalar_field(
+        @allocs[..],
+        @residents[..],
+        scalar_header,
+        @mutable scalar_bytes[..],
+        @entries[..],
+        @mutable window[..],
+        @mutable masks[..],
+        empty_vac,
+        @mutable holes[..],
+        @mutable hole_data[..],
+        @mutable scratch[..],
+        @p1[..],
+        bad_content_scalar
+    ).status == |resident|::RESIDENT_ERR_MALFORMED);
     mutable bad_obs_scalar: |resident|::ProviderScalarFieldRequest = base_scalar;
     bad_obs_scalar.observation_model = 99u8;
-    assert_true(|resident|::execute_provider_scalar_field(allocs, residents, back, empty_vac, bad_obs_scalar).status == |resident|::RESIDENT_ERR_MALFORMED);
+    assert_true(|resident|::execute_provider_scalar_field(
+        @allocs[..],
+        @residents[..],
+        scalar_header,
+        @mutable scalar_bytes[..],
+        @entries[..],
+        @mutable window[..],
+        @mutable masks[..],
+        empty_vac,
+        @mutable holes[..],
+        @mutable hole_data[..],
+        @mutable scratch[..],
+        @p1[..],
+        bad_obs_scalar
+    ).status == |resident|::RESIDENT_ERR_MALFORMED);
 
     // 4. Runs: non-power-of-two alignment, unknown retire_op, and occupied destination binding fail closed.
     let vacant_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
@@ -2118,7 +2527,7 @@ machine fill_contiguous_regions(
 public machine test_provider_storage_supply_and_profiles_unbounded_slices()
     satisfies InterpreterMemoryProvidersExtraTests::run
     crashes? Trap {
-    // 1. provider_storage: live_binding_and_base_slices & prepare_view_admission_slices
+    // 1. provider_storage: live_binding_and_base & prepare_view_admission
     //    at allocation slot 11 and resident slot 14.
     mutable alloc_slots: [|storage|::AllocationSlotMeta; 16];
     mutable resident_slots: [|storage|::ResidentSlotMeta; 16];
@@ -2139,10 +2548,10 @@ public machine test_provider_storage_supply_and_profiles_unbounded_slices()
         has_resident: true,
         resident_slot: 14u64
     };
-    let live_high: |storage|::LiveBindingCheck = |mpe|::mprov_live_binding_and_base_slices(@alloc_slots[..], @resident_slots[..], high_binding);
+    let live_high: |storage|::LiveBindingCheck = |storage|::live_binding_and_base(@alloc_slots[..], @resident_slots[..], high_binding);
     assert_true(live_high.live && live_high.base_address == 8224u64);
 
-    let view_high: |storage|::PrepareViewResult = |mpe|::mprov_prepare_view_admission_slices(
+    let view_high: |storage|::PrepareViewResult = |storage|::prepare_view_admission(
         @alloc_slots[..],
         @resident_slots[..],
         high_binding,
@@ -2164,7 +2573,7 @@ public machine test_provider_storage_supply_and_profiles_unbounded_slices()
         has_resident: true,
         resident_slot: 16u64
     };
-    assert_true(!|mpe|::mprov_live_binding_and_base_slices(@alloc_slots[..], @resident_slots[..], oob_binding).live);
+    assert_true(!|storage|::live_binding_and_base(@alloc_slots[..], @resident_slots[..], oob_binding).live);
 
     // 2. entry_supply: 12 allocations (> 8) and 24 descriptors (> 16) via bind_dynamic_provider_storage.
     mutable dynamic_allocs: [|supply|::DynamicAllocationRow; 12];
@@ -2292,49 +2701,38 @@ machine fill_path_segments(
 }
 
 machine take_many_vacancies(
-    vacancies: @mutable [|resident|::StructuralPath],
-    current_count: u64,
-    target_count: u64
-) -> |resident|::SliceVacancyCommitResult
-    requires target_count <= vacancies.length
-    requires current_count <= target_count
-    terminates by target_count - current_count {
-    transition current_count == target_count {
-        true -> |resident|::SliceVacancyCommitResult { status: |resident|::RESIDENT_OK, count: current_count },
+    spans: @mutable [|resident|::SegmentSpan],
+    segments: @mutable [|resident|::PathSegment],
+    scratch: @mutable [|resident|::PathSegment],
+    state: |resident|::FlatSegmentSpansState,
+    remaining: u64
+) -> |resident|::FlatSpanMutationResult
+    terminates by remaining {
+    transition (remaining == 0u64) {
+        true -> |resident|::FlatSpanMutationResult { status: |resident|::RESIDENT_OK, state: state },
         false -> {
-            let path: |resident|::StructuralPath = |resident|::push_path_segment(
-                |resident|::empty_structural_path(),
-                |resident|::PathSegment {
-                    kind: |resident|::PATH_SEGMENT_FIELD,
-                    identity: 1u64 + current_count
-                }
-            );
-            let prepared: |resident|::OccupancyPrepareResult = |mpe|::mprov_prepare_occupancy_change_slice(
-                @vacancies[..],
-                current_count,
-                path,
+            let path: [|resident|::PathSegment; 1] = [|resident|::PathSegment { kind: |resident|::PATH_SEGMENT_FIELD, identity: remaining }];
+            let prepared: |resident|::OccupancyPrepareResult = |resident|::prepare_occupancy_change(
+                state,
+                @spans[..],
+                @segments[..],
+                @path[..],
                 |resident|::ACCESSOR_TAKE
             );
-            transition prepared.status != |resident|::RESIDENT_OK {
-                true -> |resident|::SliceVacancyCommitResult { status: prepared.status, count: current_count },
-                false -> {
-                    let committed: |resident|::SliceVacancyCommitResult = |mpe|::mprov_commit_occupancy_change_slice(
+            transition (prepared.status == |resident|::RESIDENT_OK && prepared.change.kind == |resident|::OCCUPANCY_TAKE) {
+                false -> |resident|::FlatSpanMutationResult { status: |resident|::RESIDENT_ERR_MALFORMED, state: state },
+                true -> {
+                    let next: |resident|::FlatSpanMutationResult = |resident|::commit_occupancy_change(
                         prepared.change,
-                        vacancies,
-                        current_count,
-                        path
+                        state,
+                        spans,
+                        segments,
+                        scratch,
+                        @path[..]
                     );
-                    transition committed.status != |resident|::RESIDENT_OK {
-                        true -> committed,
-                        false -> {
-                            transition committed.count == current_count + 1u64 {
-                                false -> |resident|::SliceVacancyCommitResult {
-                                        status: |resident|::RESIDENT_ERR_MALFORMED,
-                                        count: current_count
-                                    },
-                                true -> take_many_vacancies(vacancies, current_count + 1u64, target_count)
-                            }
-                        }
+                    transition (next.status == |resident|::RESIDENT_OK) {
+                        false -> next,
+                        true -> take_many_vacancies(spans, segments, scratch, next.state, remaining - 1u64)
                     }
                 }
             }
@@ -2393,7 +2791,7 @@ machine fill_unit_readable_regions(
     }
 }
 
-public machine test_resident_fields_unbounded_slices_over_legacy_caps()
+public machine test_resident_fields_across_deep_paths_and_large_tables()
     satisfies InterpreterMemoryProvidersExtraTests::run
     crashes? Trap {
     // 1. 12-segment path equality & overlap (> legacy MAX_PATH_SEGMENTS = 8).
@@ -2401,68 +2799,77 @@ public machine test_resident_fields_unbounded_slices_over_legacy_caps()
     mutable path_right: [|resident|::PathSegment; 14];
     fill_path_segments(@mutable path_left[..], 0u64, 12u64);
     fill_path_segments(@mutable path_right[..], 0u64, 14u64);
-    assert_true(|mpe|::mprov_structural_paths_equal_slices(@path_left[..], 12u64, @path_right[..], 12u64));
-    assert_true(|mpe|::mprov_structural_paths_may_overlap_slices(@path_left[..], 12u64, @path_right[..], 14u64));
+    assert_true(|resident|::structural_paths_equal(@path_left[..], 12u64, @path_right[..], 12u64));
+    assert_true(|resident|::structural_paths_may_overlap(@path_left[..], 12u64, @path_right[..], 14u64));
     path_right[11u64].identity = 999u64;
-    assert_true(!|mpe|::mprov_structural_paths_may_overlap_slices(@path_left[..], 12u64, @path_right[..], 14u64));
+    assert_true(!|resident|::structural_paths_may_overlap(@path_left[..], 12u64, @path_right[..], 14u64));
 
     // 2. 12 vacancies (> legacy MAX_VACANCIES = 8): take 12, fail-closed 13th, refill #11, validate window.
-    mutable vacancies: [|resident|::StructuralPath; 12];
-    let taken_12: |resident|::SliceVacancyCommitResult = take_many_vacancies(@mutable vacancies[..], 0u64, 12u64);
-    assert_true(taken_12.status == |resident|::RESIDENT_OK && taken_12.count == 12u64);
-
-    let path_13: |resident|::StructuralPath = |resident|::push_path_segment(
-        |resident|::empty_structural_path(),
-        |resident|::PathSegment { kind: |resident|::PATH_SEGMENT_FIELD, identity: 99u64 }
+    mutable holes: [|resident|::SegmentSpan; 12];
+    mutable hole_data: [|resident|::PathSegment; 12];
+    mutable scratch: [|resident|::PathSegment; 12];
+    let taken_12: |resident|::FlatSpanMutationResult = take_many_vacancies(
+        @mutable holes[..],
+        @mutable hole_data[..],
+        @mutable scratch[..],
+        |resident|::flat_spans_empty(),
+        12u64
     );
-    let prep_13: |resident|::OccupancyPrepareResult = |mpe|::mprov_prepare_occupancy_change_slice(@vacancies[..], 12u64, path_13, |resident|::ACCESSOR_TAKE);
+    assert_true(taken_12.status == |resident|::RESIDENT_OK && taken_12.state.span_count == 12u64);
+    let path_13: [|resident|::PathSegment; 1] = [|resident|::PathSegment { kind: |resident|::PATH_SEGMENT_FIELD, identity: 99u64 }];
+    let prep_13: |resident|::OccupancyPrepareResult = |resident|::prepare_occupancy_change(
+        taken_12.state,
+        @holes[..],
+        @hole_data[..],
+        @path_13[..],
+        |resident|::ACCESSOR_TAKE
+    );
     assert_true(prep_13.status == |resident|::RESIDENT_OK && prep_13.change.kind == |resident|::OCCUPANCY_TAKE);
-    let cap_fail: |resident|::SliceVacancyCommitResult = |mpe|::mprov_commit_occupancy_change_slice(prep_13.change, @mutable vacancies[..], 12u64, path_13);
-    assert_true(cap_fail.status == |resident|::RESIDENT_ERR_CAPACITY && cap_fail.count == 12u64);
-
-    let path_11: |resident|::StructuralPath = |resident|::push_path_segment(
-        |resident|::empty_structural_path(),
-        |resident|::PathSegment { kind: |resident|::PATH_SEGMENT_FIELD, identity: 11u64 }
+    let cap_fail: |resident|::FlatSpanMutationResult = |resident|::commit_occupancy_change(
+        prep_13.change,
+        taken_12.state,
+        @mutable holes[..],
+        @mutable hole_data[..],
+        @mutable scratch[..],
+        @path_13[..]
     );
-    let prep_refill_11: |resident|::OccupancyPrepareResult = |mpe|::mprov_prepare_occupancy_change_slice(
-        @vacancies[..],
-        12u64,
-        path_11,
+    assert_true(cap_fail.status == |resident|::RESIDENT_ERR_CAPACITY && cap_fail.state.span_count == 12u64);
+    let path_11: [|resident|::PathSegment; 1] = [|resident|::PathSegment { kind: |resident|::PATH_SEGMENT_FIELD, identity: 11u64 }];
+    let prep_refill_11: |resident|::OccupancyPrepareResult = |resident|::prepare_occupancy_change(
+        taken_12.state,
+        @holes[..],
+        @hole_data[..],
+        @path_11[..],
         |resident|::ACCESSOR_WRITE
     );
     assert_true(prep_refill_11.status == |resident|::RESIDENT_OK && prep_refill_11.change.kind == |resident|::OCCUPANCY_REFILL);
-    let after_refill: |resident|::SliceVacancyCommitResult = |mpe|::mprov_commit_occupancy_change_slice(
+    let after_refill: |resident|::FlatSpanMutationResult = |resident|::commit_occupancy_change(
         prep_refill_11.change,
-        @mutable vacancies[..],
-        12u64,
-        path_11
+        taken_12.state,
+        @mutable holes[..],
+        @mutable hole_data[..],
+        @mutable scratch[..],
+        @path_11[..]
     );
-    assert_true(after_refill.status == |resident|::RESIDENT_OK && after_refill.count == 11u64);
+    assert_true(after_refill.status == |resident|::RESIDENT_OK && after_refill.state.span_count == 11u64);
 
     // 3. Rebase 16 layout entries (> legacy MAX_FIELD_WINDOW_ENTRIES = 8) + undersized output capacity twin.
     mutable layout_16: [|resident|::FieldWindowEntry; 16];
     mutable rebased_16: [|resident|::FieldWindowEntry; 16];
     fill_layout_window_entries(@mutable layout_16[..], 0u64, 16u64);
-    let rebase_ok: |resident|::FieldWindowSliceRebaseResult = |mpe|::mprov_rebase_field_window_entries_into(
-        @layout_16[..],
-        16u64,
-        7u64,
-        16u64,
-        64u64,
-        @mutable rebased_16[..]
-    );
+    let rebase_ok: |resident|::FieldWindowRebaseResult = |resident|::rebase_field_window_entries(@layout_16[..], 7u64, 16u64, 64u64, @mutable rebased_16[..]);
     assert_true(rebase_ok.status == |resident|::RESIDENT_OK && rebase_ok.entry_count == 16u64 && rebased_16[15u64].offset_bytes == 60u64);
-    let rebase_cap: |resident|::FieldWindowSliceRebaseResult = |mpe|::mprov_rebase_field_window_entries_into(
+    rebased_16[0u64].offset_bytes = 88u64;
+    let rebase_cap: |resident|::FieldWindowRebaseResult = |resident|::rebase_field_window_entries(
         @layout_16[..],
-        16u64,
         7u64,
         16u64,
         64u64,
         @mutable rebased_16[0u64..8u64]
     );
-    assert_true(rebase_cap.status == |resident|::RESIDENT_ERR_CAPACITY);
+    assert_true(rebase_cap.status == |resident|::RESIDENT_ERR_CAPACITY && rebased_16[0u64].offset_bytes == 88u64);
 
-    // 4. validate_resident_field_window_slices at slot 11 / resident 14 with 11 active vacancies.
+    // 4. validate_resident_field_window at slot 11 / resident 14 with 11 active vacancies.
     mutable allocs_16: [|storage|::AllocationSlotMeta; 16];
     mutable residents_16: [|storage|::ResidentSlotMeta; 16];
     fill_empty_alloc_slots(@mutable allocs_16[..], 0u64, 16u64);
@@ -2482,11 +2889,13 @@ public machine test_resident_fields_unbounded_slices_over_legacy_caps()
         has_resident: true,
         resident_slot: 14u64
     };
-    let win_ok: |resident|::ResidentFieldWindowResult = |mpe|::mprov_validate_resident_field_window_slices(
+    let win_ok: |resident|::ResidentFieldWindowResult = |resident|::validate_resident_field_window(
         @allocs_16[..],
         @residents_16[..],
-        @vacancies[..],
-        11u64,
+        after_refill.state,
+        @holes[..],
+        @hole_data[..],
+        @path_11[..],
         |resident|::ResidentFieldWindowRequest {
             binding: high_binding,
             lifecycle_matches: true,
@@ -2506,8 +2915,7 @@ public machine test_resident_fields_unbounded_slices_over_legacy_caps()
             accessor_kind: |resident|::ACCESSOR_READ,
             source_access: |life|::ACCESS_SHARED_BORROW,
             region_projection_authorized: true,
-            stable_supply_authorized: true,
-            path: path_11
+            stable_supply_authorized: true
         }
     );
     assert_true(win_ok.status == |resident|::RESIDENT_OK && win_ok.byte_start == 4u64 && win_ok.byte_end == 8u64);
@@ -2580,9 +2988,9 @@ public machine test_resident_fields_unbounded_slices_over_legacy_caps()
     );
     assert_true(ext_gap.status == |resident|::RESIDENT_ERR_CONTENT_MISMATCH && residents_16[14u64].live);
 
-    // Direct facade check of require_complete_resident_slices before extraction retires slot 14.
-    assert_true(|mpe|::mprov_require_complete_resident_slices(ext_req.binding, @residents_16[..], 0u64) == |resident|::RESIDENT_OK);
-    assert_true(|mpe|::mprov_require_complete_resident_slices(ext_req.binding, @residents_16[..], 1u64) != |resident|::RESIDENT_OK);
+    // Direct facade check of require_complete_resident before extraction retires slot 14.
+    assert_true(|resident|::require_complete_resident(ext_req.binding, @residents_16[..], 0u64) == |resident|::RESIDENT_OK);
+    assert_true(|resident|::require_complete_resident(ext_req.binding, @residents_16[..], 1u64) != |resident|::RESIDENT_OK);
 
     // Positive path: 12 contiguous readable regions extract 12 bytes, retire slot 14, replace resident_domain with vacant_domain.
     regions_12[11u64].stable = |prof|::STABLE_READ;

@@ -8,12 +8,10 @@
 //   resident field access, and run relocation (`entry_supply`, `lifecycle`,
 //   `profiles`, `resident_fields`, `runs`).
 
-use backing/provider_backing.omg as pb;
 use backing/provider_storage.omg as ps;
 use backing/value_image_codec.omg as vi;
 use lifecycle/entry_supply.omg as es;
 use lifecycle/profiles.omg as prof;
-use lifecycle/resident_fields.omg as rf;
 
 public machine mprov_ranges_intersect(
     left_start: u64,
@@ -93,104 +91,6 @@ public machine mprov_decode_boundary_reach_into(
     |prof|::decode_boundary_reach_into(capacity, count, raw_services, out_services)
 }
 
-public machine mprov_live_binding_and_base_slices(
-    allocations: @[|ps|::AllocationSlotMeta],
-    residents: @[|ps|::ResidentSlotMeta],
-    binding: |ps|::ProviderStorageBinding
-) -> |ps|::LiveBindingCheck {
-    |ps|::live_binding_and_base_slices(allocations, residents, binding)
-}
-
-public machine mprov_prepare_view_admission_slices(
-    allocations: @[|ps|::AllocationSlotMeta],
-    residents: @[|ps|::ResidentSlotMeta],
-    binding: |ps|::ProviderStorageBinding,
-    required_size: u64,
-    supplied_compatible: bool,
-    supplied_modulus: u64,
-    supplied_residue: u64,
-    admitted_compatible: bool,
-    admitted_modulus: u64,
-    admitted_residue: u64
-) -> |ps|::PrepareViewResult {
-    |ps|::prepare_view_admission_slices(
-        allocations,
-        residents,
-        binding,
-        required_size,
-        supplied_compatible,
-        supplied_modulus,
-        supplied_residue,
-        admitted_compatible,
-        admitted_modulus,
-        admitted_residue
-    )
-}
-
-public machine mprov_new_backing(
-    allocation_id: u64,
-    len: u64,
-    initial: [u8; 16]
-) -> |pb|::BackingState
-    requires len <= |pb|::MAX_BACKING_BYTES {
-    |pb|::new_backing(allocation_id, len, initial)
-}
-
-public machine mprov_new_backing_header(
-    allocation_id: u64,
-    byte_length: u64
-) -> |pb|::BackingHeader {
-    |pb|::new_backing_header(allocation_id, byte_length)
-}
-
-public machine mprov_read_backing_bytes_into(
-    header: |pb|::BackingHeader,
-    backing_bytes: @[u8],
-    offset: u64,
-    length: u64,
-    destination_bytes: @mutable [u8]
-) -> |pb|::BackingSliceReadResult {
-    |pb|::read_backing_bytes_into(header, backing_bytes, offset, length, destination_bytes)
-}
-
-public machine mprov_write_backing_bytes_from(
-    header: |pb|::BackingHeader,
-    backing_bytes: @mutable [u8],
-    offset: u64,
-    source_bytes: @[u8],
-    length: u64
-) -> |pb|::BackingHeaderResult {
-    |pb|::write_backing_bytes_from(header, backing_bytes, offset, source_bytes, length)
-}
-
-public machine mprov_zero_backing_bytes_slice(
-    header: |pb|::BackingHeader,
-    backing_bytes: @mutable [u8],
-    offset: u64,
-    length: u64
-) -> |pb|::BackingHeaderResult {
-    |pb|::zero_backing_bytes_slice(header, backing_bytes, offset, length)
-}
-
-public machine mprov_copy_backing_bytes_between(
-    source_header: |pb|::BackingHeader,
-    source_bytes: @[u8],
-    source_offset: u64,
-    destination_header: |pb|::BackingHeader,
-    destination_bytes: @mutable [u8],
-    destination_offset: u64,
-    length: u64
-) -> |pb|::BackingHeaderResult {
-    |pb|::copy_backing_bytes_between(source_header, source_bytes, source_offset, destination_header, destination_bytes, destination_offset, length)
-}
-
-public machine mprov_retire_backing_bytes_slice(
-    header: |pb|::BackingHeader,
-    backing_bytes: @mutable [u8]
-) -> |pb|::BackingHeaderResult {
-    |pb|::retire_backing_bytes_slice(header, backing_bytes)
-}
-
 public machine mprov_validate_replacement_receipts_sorted(
     projected: @[|ps|::ProjectedClaimRow],
     projected_count: u64,
@@ -201,132 +101,10 @@ public machine mprov_validate_replacement_receipts_sorted(
     |ps|::validate_replacement_receipts_sorted(projected, projected_count, receipts, receipt_count)
 }
 
-public machine mprov_structural_paths_may_overlap_slices(
-    left: @[|rf|::PathSegment],
-    left_length: u64,
-    right: @[|rf|::PathSegment],
-    right_length: u64
-) -> bool
-    requires left_length <= left.length && right_length <= right.length {
-    |rf|::structural_paths_may_overlap_slices(left, left_length, right, right_length)
-}
-
-public machine mprov_prepare_occupancy_change_slice(
-    vacancies: @[|rf|::StructuralPath],
-    vacancy_count: u64,
-    path: |rf|::StructuralPath,
-    accessor_kind: u8
-) -> |rf|::OccupancyPrepareResult
-    requires vacancy_count <= vacancies.length {
-    |rf|::prepare_occupancy_change_slice(vacancies, vacancy_count, path, accessor_kind)
-}
-
-public machine mprov_commit_occupancy_change_slice(
-    change: |rf|::OccupancyChange,
-    vacancies: @mutable [|rf|::StructuralPath],
-    vacancy_count: u64,
-    path: |rf|::StructuralPath
-) -> |rf|::SliceVacancyCommitResult
-    requires vacancy_count <= vacancies.length {
-    |rf|::commit_occupancy_change_slice(change, vacancies, vacancy_count, path)
-}
-
-public machine mprov_rebase_field_window_entries_into(
-    layout_entries: @[|rf|::FieldWindowEntry],
-    layout_count: u64,
-    target_field_id: u64,
-    base_offset: u64,
-    window_length: u64,
-    out_entries: @mutable [|rf|::FieldWindowEntry]
-) -> |rf|::FieldWindowSliceRebaseResult
-    requires layout_count <= layout_entries.length {
-    |rf|::rebase_field_window_entries_into(layout_entries, layout_count, target_field_id, base_offset, window_length, out_entries)
-}
-
-public machine mprov_validate_resident_field_window_slices(
-    allocations: @[|ps|::AllocationSlotMeta],
-    residents: @[|ps|::ResidentSlotMeta],
-    vacancies: @[|rf|::StructuralPath],
-    vacancy_count: u64,
-    request: |rf|::ResidentFieldWindowRequest
-) -> |rf|::ResidentFieldWindowResult
-    requires vacancy_count <= vacancies.length {
-    |rf|::validate_resident_field_window_slices(allocations, residents, vacancies, vacancy_count, request)
-}
-
 public machine mprov_encode_scalar_bytes(
     bits: u64,
     width: u64,
     little_endian: bool
 ) -> |vi|::EncodedScalarBytes {
     |vi|::encode_scalar_bytes(bits, width, little_endian)
-}
-
-public machine mprov_structural_paths_equal_slices(
-    left: @[|rf|::PathSegment],
-    left_length: u64,
-    right: @[|rf|::PathSegment],
-    right_length: u64
-) -> bool
-    requires left_length <= left.length
-    requires right_length <= right.length {
-    |rf|::structural_paths_equal_slices(left, left_length, right, right_length)
-}
-
-public machine mprov_require_complete_resident_slices(
-    binding: |ps|::ProviderStorageBinding,
-    residents: @[|ps|::ResidentSlotMeta],
-    vacancy_count: u64
-) -> u8 {
-    |rf|::require_complete_resident_slices(binding, residents, vacancy_count)
-}
-
-public machine mprov_flat_spans_push(
-    state: |rf|::FlatSegmentSpansState,
-    spans: @mutable [|rf|::SegmentSpan],
-    segments: @mutable [|rf|::PathSegment],
-    path: @[|rf|::PathSegment]
-) -> |rf|::FlatSpanMutationResult {
-    |rf|::flat_spans_push(state, spans, segments, path)
-}
-
-public machine mprov_flat_spans_push_joined(
-    state: |rf|::FlatSegmentSpansState,
-    spans: @mutable [|rf|::SegmentSpan],
-    segments: @mutable [|rf|::PathSegment],
-    prefix: @[|rf|::PathSegment],
-    suffix: @[|rf|::PathSegment]
-) -> |rf|::FlatSpanMutationResult {
-    |rf|::flat_spans_push_joined(state, spans, segments, prefix, suffix)
-}
-
-public machine mprov_flat_spans_swap_remove(
-    state: |rf|::FlatSegmentSpansState,
-    spans: @mutable [|rf|::SegmentSpan],
-    segments: @mutable [|rf|::PathSegment],
-    compact_scratch: @mutable [|rf|::PathSegment],
-    index: u64
-) -> |rf|::FlatSpanMutationResult {
-    |rf|::flat_spans_swap_remove(state, spans, segments, compact_scratch, index)
-}
-
-public machine mprov_prepare_occupancy_change_csr(
-    state: |rf|::FlatSegmentSpansState,
-    spans: @[|rf|::SegmentSpan],
-    segments: @[|rf|::PathSegment],
-    path: @[|rf|::PathSegment],
-    accessor_kind: u8
-) -> |rf|::OccupancyPrepareResult {
-    |rf|::prepare_occupancy_change_csr(state, spans, segments, path, accessor_kind)
-}
-
-public machine mprov_commit_occupancy_change_csr(
-    change: |rf|::OccupancyChange,
-    state: |rf|::FlatSegmentSpansState,
-    spans: @mutable [|rf|::SegmentSpan],
-    segments: @mutable [|rf|::PathSegment],
-    compact_scratch: @mutable [|rf|::PathSegment],
-    path: @[|rf|::PathSegment]
-) -> |rf|::FlatSpanMutationResult {
-    |rf|::commit_occupancy_change_csr(change, state, spans, segments, compact_scratch, path)
 }
