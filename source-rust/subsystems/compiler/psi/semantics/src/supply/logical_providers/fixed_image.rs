@@ -145,12 +145,12 @@ fn verify_fixed_image_member(
     }
     let provider = implementation.owner;
     let leaf = &supply.realization;
-    let boundary = module
-        .interfaces
-        .boundary_machines
-        .iter()
-        .find(|row| row.identity == supply.requirement_identity)
-        .ok_or("fixed-image operation has no declared requirement")?;
+    let boundary = unique_boundary_for_requirement(
+        module,
+        supply.requirement_identity,
+        "fixed-image operation has no declared requirement",
+        "fixed-image operation has competing declared requirements",
+    )?;
     let checked = boundary
         .declaration
         .as_ref()
@@ -377,12 +377,12 @@ fn verify_wasm_member(
         )
     };
     let leaf = &supply.realization;
-    let boundary = module
-        .interfaces
-        .boundary_machines
-        .iter()
-        .find(|row| row.identity == supply.requirement_identity)
-        .ok_or("Wasm primitive has no declared requirement")?;
+    let boundary = unique_boundary_for_requirement(
+        module,
+        supply.requirement_identity,
+        "Wasm primitive has no declared requirement",
+        "Wasm primitive has competing declared requirements",
+    )?;
     let checked = boundary
         .declaration
         .as_ref()
@@ -491,4 +491,105 @@ fn verify_wasm_member(
         return Err("Wasm primitive differs from its checked Core member or requirement".into());
     }
     Ok(())
+}
+
+fn unique_boundary_for_requirement<'m>(
+    module: &'m TerminalModule,
+    requirement_identity: terminal_psi::TerminalIdentityIndex,
+    missing: &'static str,
+    duplicate: &'static str,
+) -> Result<&'m terminal_psi::BoundaryMachineDeclaration, String> {
+    let mut matches = module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .filter(|row| row.identity == requirement_identity);
+    let boundary = matches.next().ok_or(missing)?;
+    if matches.next().is_some() {
+        return Err(duplicate.into());
+    }
+    Ok(boundary)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{BoundaryCompletion, BoundaryMachineId, MachineId};
+    use terminal_psi::{
+        BoundaryDeclarationRole, BoundaryMachineDeclaration, NominalDeclarationIdentity,
+        TerminalIdentityIndex,
+    };
+
+    fn boundary_row(id: u64, identity: TerminalIdentityIndex) -> BoundaryMachineDeclaration {
+        BoundaryMachineDeclaration {
+            id: BoundaryMachineId::new(id).unwrap(),
+            declaration: None,
+            numeric_intrinsic: None,
+            role: BoundaryDeclarationRole::Callable,
+            kind: BoundaryRequirementKind::Trait,
+            completion: BoundaryCompletion::NormalReturn,
+            unconditional_termination: true,
+            identity,
+            owner: NominalDeclarationIdentity::new(identity),
+            attachment: None,
+            parameter_order: Vec::new(),
+            scalar_parameters: Vec::new(),
+            crash_routes: Vec::new(),
+            structural_parameters: Vec::new(),
+            result: BoundaryMachineResult::Unit,
+            result_reference_regions: Vec::new(),
+            result_lifetimes: Some(Vec::new()),
+            requires: Vec::new(),
+            normal_qualifications: Vec::new(),
+            scalar_domain_requirements: Vec::new(),
+            membership_requires: Vec::new(),
+            membership_ensures: Vec::new(),
+            scalar_requires: Vec::new(),
+            scalar_ensures: Vec::new(),
+            reference_outputs: Vec::new(),
+            program_local_root_introductions: Vec::new(),
+            content_guarantees: Vec::new(),
+            fixed_service_reach: Vec::new(),
+            service_reach_is_installation_bound: false,
+            owning_service: None,
+            published_service_ceiling: Vec::new(),
+            published_synchronous_entries: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn unique_boundary_for_requirement_rejects_missing_and_duplicate_rows() {
+        let mut module = TerminalModule::for_entry(MachineId::new(1).unwrap());
+        let req = TerminalIdentityIndex(7);
+        let other = TerminalIdentityIndex(8);
+
+        assert_eq!(
+            unique_boundary_for_requirement(&module, req, "missing", "duplicate").unwrap_err(),
+            "missing"
+        );
+
+        module
+            .interfaces
+            .boundary_machines
+            .push(boundary_row(1, req));
+        module
+            .interfaces
+            .boundary_machines
+            .push(boundary_row(2, other));
+        assert_eq!(
+            unique_boundary_for_requirement(&module, req, "missing", "duplicate")
+                .unwrap()
+                .id,
+            BoundaryMachineId::new(1).unwrap()
+        );
+
+        module
+            .interfaces
+            .boundary_machines
+            .push(boundary_row(3, req));
+        assert_eq!(
+            unique_boundary_for_requirement(&module, req, "missing", "duplicate").unwrap_err(),
+            "duplicate"
+        );
+    }
 }

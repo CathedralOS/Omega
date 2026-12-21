@@ -200,6 +200,13 @@ fn provider_lifetime_debts_indexed(
             } => {
                 let position = usize::try_from(*argument_index)
                     .map_err(|_| "provider lifetime input exceeds host positions")?;
+                let formal = parameters
+                    .get(position)
+                    .filter(|formal| formal.position == *argument_index)
+                    .ok_or("provider lifetime input names no structural formal")?;
+                if *access == StructuralAccess::Owned || formal.access != *access {
+                    return Err("provider lifetime anchor differs from formal access");
+                }
                 debts.push(DescriptorLifetimeDebt {
                     origin: DescriptorStoredOrigin::Parameter {
                         position,
@@ -219,6 +226,14 @@ fn provider_lifetime_debts_indexed(
                     .get(position)
                     .filter(|formal| formal.position == *argument_index)
                     .ok_or("provider lifetime input names no structural formal")?;
+                if formal.access == StructuralAccess::WriteOnlyBorrow {
+                    return Err("provider lifetime anchor reads write-only storage");
+                }
+                if *access == StructuralAccess::Owned
+                    || boundary_descriptor_access_indexed(type_index, formal, path) != Some(*access)
+                {
+                    return Err("provider stored lifetime anchor changes descriptor access");
+                }
                 if let Some(origin) = slice_lifetime_origin(type_index, formal, position, path) {
                     debts.push(DescriptorLifetimeDebt {
                         origin,
@@ -786,7 +801,10 @@ pub fn boundary_result_lifetimes_match(
                     let identity = selected
                         .shape
                         .sum_cases()
-                        .and_then(|cases| cases.iter().find(|selected| selected.id == *case))
+                        .and_then(|cases| {
+                            let mut matches = cases.iter().filter(|selected| selected.id == *case);
+                            matches.next().filter(|_| matches.next().is_none())
+                        })
                         .map(|case| case.identity)
                         .ok_or("boundary lifetime case has no exact declaration")?;
                     (1, Some(identity), 0)
@@ -884,4 +902,148 @@ pub fn boundary_result_lifetimes_match(
         normalize_groups(left, left_boundary, left_declared, &left_types)?
             == normalize_groups(right, right_boundary, right_declared, &right_types)?,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{PlaceId, ScalarType, StructuralTypeId};
+    use terminal_psi::{StructuralMultiplicity, TerminalIdentityIndex};
+
+    fn type_decl(id: u64, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            requires: Vec::new(),
+            quotient_carrier: None,
+            id: StructuralTypeId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+        }
+    }
+
+    fn param(
+        position: u32,
+        place: u64,
+        ty: u64,
+        access: StructuralAccess,
+    ) -> StructuralParameterDeclaration {
+        StructuralParameterDeclaration {
+            position,
+            place: PlaceId::new(place).unwrap(),
+            structural_type: StructuralTypeId::new(ty).unwrap(),
+            access,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn provider_lifetime_debts_validate_referent_and_stored_formal_access() {
+        let scalar = StructuralTypeId::new(1).unwrap();
+        let types = vec![
+            type_decl(1, StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)),
+            type_decl(
+                2,
+                StructuralTypeShape::Reference {
+                    referent: scalar,
+                    access: StructuralAccess::SharedBorrow,
+                },
+            ),
+        ];
+        let shared_param = param(0, 1, 2, StructuralAccess::SharedBorrow);
+        let write_only_param = param(1, 2, 2, StructuralAccess::WriteOnlyBorrow);
+        let params = vec![shared_param, write_only_param];
+
+        // Valid Referent and Stored dependencies succeed.
+        let valid = provider_lifetime_debts(
+            &types,
+            &params,
+            &[
+                BoundaryLifetimeDependency::Referent {
+                    argument_index: 0,
+                    access: StructuralAccess::SharedBorrow,
+                },
+                BoundaryLifetimeDependency::Stored {
+                    argument_index: 0,
+                    path: Vec::new(),
+                    access: StructuralAccess::SharedBorrow,
+                },
+            ],
+        );
+        assert!(valid.is_ok());
+
+        // Out-of-range Referent argument_index fails closed.
+        assert!(
+            provider_lifetime_debts(
+                &types,
+                &params,
+                &[BoundaryLifetimeDependency::Referent {
+                    argument_index: 5,
+                    access: StructuralAccess::SharedBorrow,
+                }],
+            )
+            .is_err()
+        );
+
+        // Owned or mismatched Referent access fails closed.
+        assert!(
+            provider_lifetime_debts(
+                &types,
+                &params,
+                &[BoundaryLifetimeDependency::Referent {
+                    argument_index: 0,
+                    access: StructuralAccess::MutableBorrow,
+                }],
+            )
+            .is_err()
+        );
+        assert!(
+            provider_lifetime_debts(
+                &types,
+                &params,
+                &[BoundaryLifetimeDependency::Referent {
+                    argument_index: 0,
+                    access: StructuralAccess::Owned,
+                }],
+            )
+            .is_err()
+        );
+
+        // Stored dependency reading a WriteOnlyBorrow parameter fails closed.
+        assert!(
+            provider_lifetime_debts(
+                &types,
+                &params,
+                &[BoundaryLifetimeDependency::Stored {
+                    argument_index: 1,
+                    path: Vec::new(),
+                    access: StructuralAccess::SharedBorrow,
+                }],
+            )
+            .is_err()
+        );
+
+        // Stored dependency with mismatched access fails closed.
+        assert!(
+            provider_lifetime_debts(
+                &types,
+                &params,
+                &[BoundaryLifetimeDependency::Stored {
+                    argument_index: 0,
+                    path: Vec::new(),
+                    access: StructuralAccess::MutableBorrow,
+                }],
+            )
+            .is_err()
+        );
+    }
 }

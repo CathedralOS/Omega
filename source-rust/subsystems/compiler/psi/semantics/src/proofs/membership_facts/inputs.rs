@@ -127,7 +127,14 @@ fn selected_alternative_span(
     let RuntimeDomainMembership::Structural { root, .. } = row else {
         return None;
     };
-    let index = formals.iter().position(|formal| formal.place == *root)?;
+    let mut matching = formals
+        .iter()
+        .enumerate()
+        .filter(|(_, formal)| formal.place == *root);
+    let (index, _) = matching.next()?;
+    if matching.next().is_some() {
+        return None;
+    }
     let argument = arguments.places.get(index)?;
     let split = argument.path.iter().position(|step| {
         matches!(
@@ -192,11 +199,14 @@ pub(super) fn formal_binding(
             subject: ScalarTerm::Value { id, .. },
             ..
         } => {
-            let (index, formal) = values
+            let mut matching = values
                 .iter()
                 .enumerate()
-                .find(|(_, formal)| formal.id == *id)
-                .ok_or_else(invalid)?;
+                .filter(|(_, formal)| formal.id == *id);
+            let (index, formal) = matching.next().ok_or_else(invalid)?;
+            if matching.next().is_some() {
+                return Err(invalid());
+            }
             Ok((
                 BoundaryParameterKind::Scalar,
                 index,
@@ -215,11 +225,14 @@ pub(super) fn formal_binding(
                 | ScalarTerm::IeeeFloatField { root, .. },
             ..
         } => {
-            let (index, formal) = places
+            let mut matching = places
                 .iter()
                 .enumerate()
-                .find(|(_, formal)| formal.place == *root)
-                .ok_or_else(invalid)?;
+                .filter(|(_, formal)| formal.place == *root);
+            let (index, formal) = matching.next().ok_or_else(invalid)?;
+            if matching.next().is_some() {
+                return Err(invalid());
+            }
             let location = match arguments {
                 None => DescriptorLocation::whole(*root),
                 Some(args) => {
@@ -442,4 +455,96 @@ pub(super) fn entails(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{
+        PlaceId, ScalarDomainId, ScalarQualificationSetId, ScalarType, StructuralDomainId,
+        StructuralTypeId, ValueId,
+    };
+    use terminal_psi::{StructuralAccess, StructuralMultiplicity};
+
+    #[test]
+    fn formal_binding_rejects_duplicate_scalar_and_structural_formals() {
+        let type_index = StructuralTypeIndex::new(&[]);
+        let val_id = ValueId::new(1).unwrap();
+        let place_id = PlaceId::new(2).unwrap();
+        let scalar_row = RuntimeDomainMembership::Scalar {
+            subject: ScalarTerm::Value {
+                id: val_id,
+                scalar_type: ScalarType::Boolean,
+            },
+            domain: ScalarDomainId::new(1).unwrap(),
+        };
+        let structural_row = RuntimeDomainMembership::Structural {
+            version: ContentPlaceVersion::Current,
+            root: place_id,
+            path: Vec::new(),
+            domain: StructuralDomainId::new(1).unwrap(),
+        };
+
+        let scalar_formal = ValueDeclaration {
+            id: val_id,
+            scalar_type: ScalarType::Boolean,
+            qualifications: ScalarQualificationSetId::ZERO,
+        };
+        let structural_formal = StructuralParameterDeclaration {
+            position: 0,
+            place: place_id,
+            structural_type: StructuralTypeId::new(1).unwrap(),
+            access: StructuralAccess::SharedBorrow,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        };
+
+        // Unique formals succeed.
+        assert!(
+            formal_binding(
+                &type_index,
+                std::slice::from_ref(&scalar_formal),
+                &[],
+                &scalar_row,
+                None,
+            )
+            .is_ok()
+        );
+        assert!(
+            formal_binding(
+                &type_index,
+                &[],
+                std::slice::from_ref(&structural_formal),
+                &structural_row,
+                None,
+            )
+            .is_ok()
+        );
+
+        // Duplicate scalar ValueId or duplicate structural PlaceId fails closed.
+        assert!(
+            formal_binding(
+                &type_index,
+                &[scalar_formal, scalar_formal],
+                &[],
+                &scalar_row,
+                None,
+            )
+            .is_err()
+        );
+        let mut second_structural = structural_formal.clone();
+        second_structural.position = 1;
+        assert!(
+            formal_binding(
+                &type_index,
+                &[],
+                &[structural_formal, second_structural],
+                &structural_row,
+                None,
+            )
+            .is_err()
+        );
+    }
 }

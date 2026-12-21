@@ -109,16 +109,13 @@ pub fn selected_reference_result(
     }) {
         return Err("selected reference call lost its exact declared method tuple");
     }
-    let schema = application
-        .schemas
-        .iter()
-        .find(|schema| {
-            schema.declaring_trait_identity == dispatch.declaring_trait_identity
-                && schema.public_requirement_identity == dispatch.public_requirement_identity
-                && schema.requirement_identity == dispatch.requirement_identity
-                && schema.realization_identity == dispatch.realization_identity
-        })
-        .ok_or("selected reference result lost its original public definition")?;
+    let schema = unique_matching_schema(
+        &application.schemas,
+        dispatch.declaring_trait_identity,
+        dispatch.public_requirement_identity,
+        dispatch.requirement_identity,
+        dispatch.realization_identity,
+    )?;
     let declared = declared_reference_result(&module.types.structural_types, contract)?;
     if definition::result_lifetimes(module, contract, schema)? != declared.groups {
         return Err("selected result lifetimes differ from the original public definition");
@@ -714,5 +711,75 @@ impl ReferenceResultShape for DeclaredReferenceResult<'_> {
             .structural_parameters
             .get(index)
             .map(|parameter| (parameter.structural_type, parameter.access))
+    }
+}
+
+fn unique_matching_schema(
+    schemas: &[terminal_psi::ClosedConformanceSchema],
+    declaring_trait_identity: terminal_psi::TerminalIdentityIndex,
+    public_requirement_identity: terminal_psi::TerminalIdentityIndex,
+    requirement_identity: terminal_psi::TerminalIdentityIndex,
+    realization_identity: terminal_psi::TerminalIdentityIndex,
+) -> Result<&terminal_psi::ClosedConformanceSchema, &'static str> {
+    let mut matching = schemas.iter().filter(|schema| {
+        schema.declaring_trait_identity == declaring_trait_identity
+            && schema.public_requirement_identity == public_requirement_identity
+            && schema.requirement_identity == requirement_identity
+            && schema.realization_identity == realization_identity
+    });
+    let schema = matching
+        .next()
+        .ok_or("selected reference result lost its original public definition")?;
+    if matching.next().is_some() {
+        return Err("selected reference result has competing public definitions");
+    }
+    Ok(schema)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use terminal_psi::{
+        ClosedConformanceSchema, ClosedConformanceSchemaKind, NominalDeclarationIdentity,
+        TerminalIdentityIndex,
+    };
+
+    fn schema_row(ids: [u32; 4], definition: u8) -> ClosedConformanceSchema {
+        ClosedConformanceSchema {
+            requirement_declaration: NominalDeclarationIdentity::new(TerminalIdentityIndex(ids[1])),
+            declaring_trait_identity: TerminalIdentityIndex(ids[0]),
+            public_requirement_identity: TerminalIdentityIndex(ids[1]),
+            requirement_identity: TerminalIdentityIndex(ids[2]),
+            realization_identity: TerminalIdentityIndex(ids[3]),
+            definition: vec![definition],
+            kind: ClosedConformanceSchemaKind::Nongeneric,
+            lifetime_parameter_count: 0,
+            parameter_kinds: Vec::new(),
+            finite_tuples: None,
+        }
+    }
+
+    #[test]
+    fn unique_matching_schema_rejects_missing_and_competing_definitions() {
+        let key = [1, 2, 3, 4].map(TerminalIdentityIndex);
+        let first = schema_row([1, 2, 3, 4], 10);
+        let other = schema_row([1, 2, 3, 5], 20);
+        let competing = schema_row([1, 2, 3, 4], 30);
+
+        assert_eq!(
+            unique_matching_schema(&[], key[0], key[1], key[2], key[3]).unwrap_err(),
+            "selected reference result lost its original public definition"
+        );
+        assert_eq!(
+            unique_matching_schema(&[first.clone(), other], key[0], key[1], key[2], key[3])
+                .unwrap()
+                .definition,
+            vec![10]
+        );
+        assert_eq!(
+            unique_matching_schema(&[first, competing], key[0], key[1], key[2], key[3])
+                .unwrap_err(),
+            "selected reference result has competing public definitions"
+        );
     }
 }
