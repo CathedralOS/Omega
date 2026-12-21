@@ -89,6 +89,30 @@ macro_rules! eq {
 }
 
 #[test]
+fn catalog_rejects_lost_control_and_segment_clobbers() {
+    use selected_instructions::ImplicitMachineState as State;
+    let target = NativeTarget::linux_x64();
+    let constraints = constraints();
+    let catalog = x86_64_machine_effect_catalog(target, &constraints).unwrap();
+    for (semantic, missing) in [
+        (Semantic::ControlRegisterWrite, State::ControlRead),
+        (Semantic::SwapGsBase, State::None),
+    ] {
+        let mut changed = catalog.clone();
+        changed
+            .declaration_by_semantic_mut(semantic)
+            .unwrap()
+            .edit_alternatives(|alternatives| alternatives[0].encoded.implicit_state = missing);
+        assert!(matches!(
+            validate_x86_64_machine_effect_catalog(target, &constraints, changed),
+            Err(X86_64MachineEffectCatalogValidationError::Structural(
+                MachineEffectCatalogValidationError::InvalidEncodedEffects(kind)
+            )) if kind == semantic
+        ));
+    }
+}
+
+#[test]
 fn raw_bit_classification_catalog_admits_real_flag_clobbers() {
     let constraints = constraints();
     let catalog = x86_64_machine_effect_catalog(NativeTarget::linux_x64(), &constraints).unwrap();
@@ -335,6 +359,7 @@ fn trapping_catalog_binds_row_size_and_trap_effects_for_every_form() {
                 MachineEncodedEffects {
                     external_operand_reads: reads,
                     external_operand_writes: writes,
+                    implicit_state: selected_instructions::ImplicitMachineState::None,
                     implicit_unit_uses: vec![],
                     implicit_unit_defs: vec![],
                     implicit_unit_clobbers: rflags.clone(),

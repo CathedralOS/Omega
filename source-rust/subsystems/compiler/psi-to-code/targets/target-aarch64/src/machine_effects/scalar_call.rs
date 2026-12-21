@@ -27,6 +27,7 @@ pub(super) fn declaration(
         MachineEncodedEffects {
             external_operand_reads: row.operand_reads(),
             external_operand_writes: row.operand_writes(),
+            implicit_state: selected_instructions::ImplicitMachineState::None,
             implicit_unit_uses: row.implicit_uses.clone(),
             implicit_unit_defs: row.implicit_defs.clone(),
             implicit_unit_clobbers: row.clobbers.clone(),
@@ -136,6 +137,7 @@ pub fn aarch64_normalized_foreign_call_declaration(
             encoded: MachineEncodedEffects {
                 external_operand_reads: row.operand_reads(),
                 external_operand_writes: row.operand_writes(),
+                implicit_state: selected_instructions::ImplicitMachineState::None,
                 implicit_unit_uses: row.implicit_uses.clone(),
                 implicit_unit_defs: row.implicit_defs.clone(),
                 implicit_unit_clobbers: row.clobbers.clone(),

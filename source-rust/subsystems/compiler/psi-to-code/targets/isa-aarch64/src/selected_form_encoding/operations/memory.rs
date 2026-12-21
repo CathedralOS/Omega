@@ -60,6 +60,7 @@ fn mem_footprint(
         encoded: MachineEncodedEffects {
             external_operand_reads: read_idx,
             external_operand_writes: write_idx,
+            implicit_state: selected_instructions::ImplicitMachineState::None,
             implicit_unit_uses,
             implicit_unit_defs: Vec::new(),
             implicit_unit_clobbers: Vec::new(),

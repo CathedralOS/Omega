@@ -199,6 +199,7 @@ pub fn scratch(operation: Operation) -> &'static [&'static str] {
 }
 
 pub fn effects(operation: Operation) -> MachineEncodedEffects {
+    use selected_instructions::ImplicitMachineState as State;
     if operation == Operation::CpuPause {
         return MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new());
     }
@@ -210,6 +211,39 @@ pub fn effects(operation: Operation) -> MachineEncodedEffects {
     }
     let cached = super::cached_units();
     let mut encoded = MachineEncodedEffects {
+        implicit_state: match operation {
+            Operation::SystemRead(SystemRegister::Control(_))
+            | Operation::GlobalDescriptorTable(DescriptorOperation::Store)
+            | Operation::TaskRegisterRead => State::ControlRead,
+            Operation::SystemWrite(SystemRegister::Control(_))
+            | Operation::GlobalDescriptorTable(DescriptorOperation::Load)
+            | Operation::TaskRegisterActivate => State::ControlWrite,
+            Operation::SegmentRead(_) => State::SegmentRead,
+            Operation::SwapGsBase => State::SegmentWrite,
+            Operation::SegmentReload(_) => State::SegmentReload,
+            Operation::FxState(FxStateOperation::Save) => State::FxSave,
+            Operation::FxState(FxStateOperation::Restore) => State::FxRestore,
+            Operation::PrivilegeExit(_) => State::PrivilegeReturn,
+            Operation::SystemRead(_)
+            | Operation::SystemWrite(_)
+            | Operation::CpuPause
+            | Operation::PrefetchRead { .. }
+            | Operation::ProcessorHalt
+            | Operation::InterruptControl(_)
+            | Operation::MemoryFence(_)
+            | Operation::PortRead
+            | Operation::PortWrite
+            | Operation::PortRead16
+            | Operation::PortWrite16
+            | Operation::PortRead32
+            | Operation::PortWrite32
+            | Operation::ModelSpecificRead
+            | Operation::ModelSpecificWrite
+            | Operation::ModelSpecificEntryWrite
+            | Operation::TimeStampCounterRead
+            | Operation::CpuFeatureProbe(_)
+            | Operation::SoftwareInterrupt(_) => State::None,
+        },
         implicit_unit_clobbers: units_of(scratch(operation)),
         trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
         ..MachineEncodedEffects::fallthrough_v1(

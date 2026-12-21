@@ -191,6 +191,7 @@ pub fn encode_aarch64_selected_branch_if_zero_form(
             encoded: MachineEncodedEffects {
                 external_operand_reads: vec![0],
                 external_operand_writes: vec![],
+                implicit_state: selected_instructions::ImplicitMachineState::None,
                 implicit_unit_uses: pc.clone(),
                 implicit_unit_defs: pc,
                 implicit_unit_clobbers: vec![],
@@ -248,6 +249,7 @@ pub fn encode_aarch64_fused_compare_i64_zero_branch_nonzero_to_cbnz_form(
             encoded: MachineEncodedEffects {
                 external_operand_reads: vec![],
                 external_operand_writes: vec![],
+                implicit_state: selected_instructions::ImplicitMachineState::None,
                 implicit_unit_uses: pc.clone(),
                 implicit_unit_defs: pc,
                 implicit_unit_clobbers: vec![],

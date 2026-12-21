@@ -264,6 +264,7 @@ fn finish(
             encoded: MachineEncodedEffects {
                 external_operand_reads: (0..inputs as u16).collect(),
                 external_operand_writes: (inputs as u16..6).collect(),
+                implicit_state: selected_instructions::ImplicitMachineState::None,
                 implicit_unit_uses: vec![],
                 implicit_unit_defs: vec![],
                 implicit_unit_clobbers: flags,

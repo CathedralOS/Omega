@@ -7,7 +7,8 @@ use calling_conventions::{
 use machine_code::SelectedFormDecodedFootprint;
 use register_model::{PhysicalRegisterModel, RegisterUnitId, RegisterUnitKind, RegisterViewId};
 use selected_instructions::{
-    MachineEncodedControlEffect, MachineEncodedEffects, MachineEncodedStackEffect,
+    MachineAlternativeFamily, MachineEncodedControlEffect, MachineEncodedEffects,
+    MachineEncodedStackEffect,
 };
 use semantic_vocabulary::MachineId;
 use std::cmp::Ordering;
@@ -219,6 +220,7 @@ impl Footprint {
     pub fn decoded(
         &mut self,
         model: &PhysicalRegisterModel,
+        family: MachineAlternativeFamily,
         row: &SelectedFormDecodedFootprint,
     ) -> Result<(), Error> {
         for view in &row.register_reads {
@@ -229,14 +231,22 @@ impl Footprint {
         }
         self.units.extend_from_slice(&row.implicit_defs);
         self.units.extend_from_slice(&row.implicit_clobbers);
-        self.effects(model, &row.encoded)
+        self.effects(model, family, &row.encoded)
     }
 
     pub fn effects(
         &mut self,
         model: &PhysicalRegisterModel,
+        family: MachineAlternativeFamily,
         effects: &MachineEncodedEffects,
     ) -> Result<(), Error> {
+        if effects.implicit_state != family.implicit_state(model.architecture) {
+            return Err(Error::Mismatch(
+                "instruction implicit state disagrees with its family",
+            ));
+        }
+        let (used, clobbered) = effects.implicit_state.effects();
+        self.add_states(used, clobbered);
         self.reads.extend_from_slice(&effects.implicit_unit_uses);
         self.units.extend_from_slice(&effects.implicit_unit_defs);
         self.units
@@ -623,90 +633,6 @@ pub fn callable_cpu_targets<'a>(
     authenticated_callable_cpu_targets(body, invocations, machine, operation, callee, contract)
 }
 
-pub fn record_register_family_state_effects(
-    footprint: &mut Footprint,
-    family: selected_instructions::MachineAlternativeFamily,
-    aarch64_system_registers: bool,
-) {
-    use selected_instructions::MachineAlternativeFamily;
-    // Subset dispatch over the 600+ variant ISA `MachineAlternativeFamily` catalog for
-    // control/segment/FX/system families whose architectural state extends beyond decoded
-    // operand and register-unit footprints.
-    #[allow(clippy::wildcard_enum_match_arm)]
-    match family {
-        MachineAlternativeFamily::CodeSegmentReload
-        | MachineAlternativeFamily::DataSegmentReload => {
-            footprint.state(MachineState::ControlState);
-            footprint.state(MachineState::SegmentState);
-            footprint.clobber(MachineState::SegmentState);
-        }
-        MachineAlternativeFamily::SwapGsBase => {
-            footprint.state(MachineState::SegmentState);
-            footprint.clobber(MachineState::SegmentState);
-        }
-        MachineAlternativeFamily::FxStateSave => {
-            footprint.state(MachineState::VectorRegisters);
-            footprint.state(MachineState::ExtendedState);
-            footprint.state(MachineState::ControlState);
-        }
-        MachineAlternativeFamily::FxStateRestore => {
-            footprint.state(MachineState::VectorRegisters);
-            footprint.clobber(MachineState::VectorRegisters);
-            footprint.state(MachineState::ExtendedState);
-            footprint.clobber(MachineState::ExtendedState);
-            footprint.state(MachineState::ControlState);
-            footprint.clobber(MachineState::ControlState);
-        }
-        MachineAlternativeFamily::PrivilegeInterruptReturn
-        | MachineAlternativeFamily::PrivilegeInterruptReturnFullContext
-        | MachineAlternativeFamily::PrivilegeSystemReturn
-        | MachineAlternativeFamily::PrivilegeSystemReturnFullContext => {
-            for state in [
-                MachineState::ControlState,
-                MachineState::SegmentState,
-                MachineState::Flags,
-                MachineState::InstructionPointer,
-                MachineState::StackPointer,
-            ] {
-                footprint.state(state);
-                footprint.clobber(state);
-            }
-        }
-        MachineAlternativeFamily::SegmentSelectorRead => {
-            footprint.state(MachineState::SegmentState);
-        }
-        MachineAlternativeFamily::ControlRegisterRead
-        | MachineAlternativeFamily::GlobalDescriptorTableLoad
-        | MachineAlternativeFamily::GlobalDescriptorTableStore
-        | MachineAlternativeFamily::TaskRegisterActivate
-        | MachineAlternativeFamily::InstalledInterruptCpuCheck
-        | MachineAlternativeFamily::InstalledInterruptTaskCommit
-        | MachineAlternativeFamily::InstalledInterruptTablePublication
-        | MachineAlternativeFamily::TaskRegisterRead
-        | MachineAlternativeFamily::ControlRegisterWrite => {
-            footprint.state(MachineState::ControlState);
-            if matches!(
-                family,
-                MachineAlternativeFamily::GlobalDescriptorTableLoad
-                    | MachineAlternativeFamily::TaskRegisterActivate
-                    | MachineAlternativeFamily::InstalledInterruptTaskCommit
-                    | MachineAlternativeFamily::InstalledInterruptTablePublication
-                    | MachineAlternativeFamily::ControlRegisterWrite
-            ) {
-                footprint.clobber(MachineState::ControlState);
-            }
-        }
-        MachineAlternativeFamily::SystemRegisterRead if aarch64_system_registers => {
-            footprint.state(MachineState::ControlState);
-        }
-        MachineAlternativeFamily::SystemRegisterWrite if aarch64_system_registers => {
-            footprint.state(MachineState::ControlState);
-            footprint.clobber(MachineState::ControlState);
-        }
-        _ => {}
-    }
-}
-
 pub fn check_mask_operation(
     preemption: Preemption,
     operation: terminal_psi::RegisterOperation,
@@ -947,64 +873,85 @@ mod tests {
     }
 
     #[test]
-    fn register_family_state_effects_model_swapgs_and_aarch64_system_registers() {
-        use selected_instructions::MachineAlternativeFamily;
-        let model = minimal_x86_model();
+    fn decoded_state_rejects_missing_control_and_segment_clobbers() {
+        use selected_instructions::{
+            ImplicitMachineState as State, MachineAlternativeFamily as Family,
+        };
+        let mut model = minimal_x86_model();
+        for (architecture, family, expected, missing, clobber) in [
+            (
+                target::Architecture::X86_64,
+                Family::ControlRegisterWrite,
+                State::ControlWrite,
+                State::ControlRead,
+                MachineState::ControlState,
+            ),
+            (
+                target::Architecture::X86_64,
+                Family::SwapGsBase,
+                State::SegmentWrite,
+                State::None,
+                MachineState::SegmentState,
+            ),
+            (
+                target::Architecture::X86_64,
+                Family::DataSegmentReload,
+                State::SegmentReload,
+                State::SegmentRead,
+                MachineState::SegmentState,
+            ),
+            (
+                target::Architecture::Aarch64,
+                Family::SystemRegisterWrite,
+                State::ControlWrite,
+                State::ControlRead,
+                MachineState::ControlState,
+            ),
+        ] {
+            model.architecture = architecture;
+            let mut row = SelectedFormDecodedFootprint {
+                register_reads: vec![],
+                register_writes: vec![],
+                implicit_defs: vec![],
+                implicit_clobbers: vec![],
+                encoded: MachineEncodedEffects::fallthrough_v1(vec![], vec![]),
+            };
+            row.encoded.implicit_state = missing;
+            assert!(matches!(
+                Footprint::default().decoded(&model, family, &row),
+                Err(Error::Mismatch(_))
+            ));
+            row.encoded.implicit_state = expected;
+            let mut footprint = Footprint::default();
+            footprint.decoded(&model, family, &row).unwrap();
+            let effects = footprint.finish(&model).unwrap().into_effects();
+            assert_eq!(effects.clobbered_state(), MachineStateSet::new([clobber]));
+            assert!(
+                effects
+                    .machine_state()
+                    .contains_all(effects.clobbered_state())
+            );
+        }
+    }
 
-        let mut swapgs = Footprint::default();
-        record_register_family_state_effects(
-            &mut swapgs,
-            MachineAlternativeFamily::SwapGsBase,
-            false,
-        );
-        let swapgs_effects = swapgs.finish(&model).unwrap().into_effects();
+    #[test]
+    fn system_register_state_is_architecture_specific() {
+        use MachineAlternativeFamily::{SystemRegisterRead, SystemRegisterWrite};
+        use target::Architecture::{Aarch64, X86_64};
+        let empty = MachineStateSet::empty();
+        let control = MachineStateSet::new([MachineState::ControlState]);
         assert_eq!(
-            swapgs_effects.machine_state(),
-            MachineStateSet::new([MachineState::SegmentState])
-        );
-        assert_eq!(
-            swapgs_effects.clobbered_state(),
-            MachineStateSet::new([MachineState::SegmentState])
-        );
-
-        let mut arm_read = Footprint::default();
-        record_register_family_state_effects(
-            &mut arm_read,
-            MachineAlternativeFamily::SystemRegisterRead,
-            true,
-        );
-        let arm_read_effects = arm_read.finish(&model).unwrap().into_effects();
-        assert_eq!(
-            arm_read_effects.machine_state(),
-            MachineStateSet::new([MachineState::ControlState])
-        );
-        assert_eq!(arm_read_effects.clobbered_state(), MachineStateSet::empty());
-
-        let mut arm_write = Footprint::default();
-        record_register_family_state_effects(
-            &mut arm_write,
-            MachineAlternativeFamily::SystemRegisterWrite,
-            true,
-        );
-        let arm_write_effects = arm_write.finish(&model).unwrap().into_effects();
-        assert_eq!(
-            arm_write_effects.machine_state(),
-            MachineStateSet::new([MachineState::ControlState])
+            SystemRegisterRead.implicit_state(Aarch64).effects(),
+            (control, empty)
         );
         assert_eq!(
-            arm_write_effects.clobbered_state(),
-            MachineStateSet::new([MachineState::ControlState])
+            SystemRegisterWrite.implicit_state(Aarch64).effects(),
+            (control, control)
         );
-
-        let mut x86_rflags_write = Footprint::default();
-        record_register_family_state_effects(
-            &mut x86_rflags_write,
-            MachineAlternativeFamily::SystemRegisterWrite,
-            false,
+        assert_eq!(
+            SystemRegisterWrite.implicit_state(X86_64).effects(),
+            (empty, empty)
         );
-        let x86_effects = x86_rflags_write.finish(&model).unwrap().into_effects();
-        assert_eq!(x86_effects.machine_state(), MachineStateSet::empty());
-        assert_eq!(x86_effects.clobbered_state(), MachineStateSet::empty());
     }
 
     #[test]

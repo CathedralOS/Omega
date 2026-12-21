@@ -293,6 +293,7 @@ fn repeated_instruction_numbers_keep_each_functions_own_effects() {
     scalar
         .decoded(
             model,
+            MachineAlternativeFamily::CopyI64,
             encoded_row(&indexed, first, SelectedInstructionId(0))
                 .unwrap()
                 .footprint()
@@ -310,6 +311,7 @@ fn repeated_instruction_numbers_keep_each_functions_own_effects() {
     vector
         .decoded(
             model,
+            MachineAlternativeFamily::CopyI64,
             encoded_row(&indexed, second, SelectedInstructionId(0))
                 .unwrap()
                 .footprint()

@@ -25,6 +25,7 @@ fn jump_footprint(physical: &ValidatedPhysicalRegisterModel) -> Footprint {
         encoded: MachineEncodedEffects {
             external_operand_reads: vec![],
             external_operand_writes: vec![],
+            implicit_state: selected_instructions::ImplicitMachineState::None,
             implicit_unit_uses: pc.clone(),
             implicit_unit_defs: pc,
             implicit_unit_clobbers: vec![],

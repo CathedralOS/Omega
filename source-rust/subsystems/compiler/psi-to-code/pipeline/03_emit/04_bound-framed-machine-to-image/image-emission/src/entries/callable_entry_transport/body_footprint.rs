@@ -6,9 +6,7 @@
 use installation_admission::cpu::{
     Error as CpuError, authenticated_callable_cpu_targets, check_mask_operation,
 };
-use installation_admission::cpu::{
-    Footprint, callable_cpu_targets, is_call, record_register_family_state_effects,
-};
+use installation_admission::cpu::{Footprint, callable_cpu_targets, is_call};
 
 use calling_conventions::{
     MachineState, MachineStateSet, Preemption, RegisterSet, StateEffectsEvidence,
@@ -171,7 +169,7 @@ pub(super) fn collect_from(
                     }
                     ResolvedBranchEvidence::Jump(branch) => &branch.decoded_effects,
                 };
-                footprint.effects(model, effects)?;
+                footprint.effects(model, row.alternative.family, effects)?;
                 continue;
             }
             let encoded = encoded_rows
@@ -225,7 +223,7 @@ pub(super) fn collect_from(
                     )? {
                         pending.extend(callees.iter().copied());
                     }
-                    footprint.decoded(model, encoded)?;
+                    footprint.decoded(model, row.alternative.family, encoded)?;
                     continue;
                 }
                 let call = match foreign_call_plans
@@ -274,12 +272,7 @@ pub(super) fn collect_from(
                     .is_empty();
                 footprint.add_states(ceiling, ceiling);
             }
-            footprint.decoded(model, encoded)?;
-            record_register_family_state_effects(
-                &mut footprint,
-                row.alternative.family,
-                body.target.architecture == target::Architecture::Aarch64,
-            );
+            footprint.decoded(model, row.alternative.family, encoded)?;
             if matches!(
                 row.alternative.family,
                 MachineAlternativeFamily::ModelSpecificRead

@@ -987,6 +987,7 @@ pub(crate) fn footprint(kind: Kind, operands: &[RegisterViewId]) -> Footprint {
             MachineEncodedEffects {
                 external_operand_reads: vec![],
                 external_operand_writes: vec![],
+                implicit_state: selected_instructions::ImplicitMachineState::None,
                 implicit_unit_uses: static_units.x30.clone(),
                 implicit_unit_defs: static_units.pc.clone(),
                 implicit_unit_clobbers: vec![],
@@ -1008,6 +1009,7 @@ pub(crate) fn footprint(kind: Kind, operands: &[RegisterViewId]) -> Footprint {
         | Kind::ConditionalBranchU64GreaterThan => MachineEncodedEffects {
             external_operand_reads: vec![],
             external_operand_writes: vec![],
+            implicit_state: selected_instructions::ImplicitMachineState::None,
             implicit_unit_uses: static_units.nzcv_and_pc.clone(),
             implicit_unit_defs: static_units.pc.clone(),
             implicit_unit_clobbers: vec![],

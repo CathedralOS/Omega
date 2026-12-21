@@ -1394,6 +1394,7 @@ pub(super) fn declaration(
             encoded: MachineEncodedEffects {
                 external_operand_reads: reads,
                 external_operand_writes: writes,
+                implicit_state: selected_instructions::ImplicitMachineState::None,
                 implicit_unit_uses: row.implicit_uses.clone(),
                 implicit_unit_defs: row.implicit_defs.clone(),
                 implicit_unit_clobbers: row.clobbers.clone(),

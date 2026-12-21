@@ -186,6 +186,11 @@ pub(super) fn validate_declaration(
         if alternative.key.family != expected_family {
             return Err(MachineEffectCatalogValidationError::AlternativeFamilyMismatch(semantic));
         }
+        if alternative.encoded.implicit_state != expected_family.implicit_state(architecture) {
+            return Err(MachineEffectCatalogValidationError::InvalidEncodedEffects(
+                semantic,
+            ));
+        }
         validate_applicability(constraint, alternative.applicability).map_err(|()| {
             MachineEffectCatalogValidationError::InvalidAlternativeApplicability(semantic)
         })?;

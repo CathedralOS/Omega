@@ -19,6 +19,11 @@ pub fn effects(read: bool) -> MachineEncodedEffects {
         units.reg_access_write_clobbers.to_vec()
     };
     MachineEncodedEffects {
+        implicit_state: if read {
+            selected_instructions::ImplicitMachineState::ControlRead
+        } else {
+            selected_instructions::ImplicitMachineState::ControlWrite
+        },
         implicit_unit_clobbers: clobbers,
         trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
         ..MachineEncodedEffects::fallthrough_v1(
@@ -54,6 +59,7 @@ pub fn probe_effects() -> MachineEncodedEffects {
     let stack_pointer = crate::form_effects::cached_units().sp_view;
     let byte_count = MachineEncodedStackEffect::AARCH64_CPU_PROBE_BYTES;
     MachineEncodedEffects {
+        implicit_state: selected_instructions::ImplicitMachineState::None,
         implicit_unit_uses: crate::aarch64_physical_register_model_ref()
             .view_named("sp")
             .expect("canonical stack pointer")
