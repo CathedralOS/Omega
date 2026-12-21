@@ -139,38 +139,39 @@ machine segment_all_portable_slice_loop(
     }
 }
 
-machine surviving_segments_portable_slice_loop(
+// Dot components have already been resolved. Check every segment that
+// remains, using its original byte range in the requester or the location.
+machine portable_member(
     requester: @[u8],
     location: @[u8],
     segments: @[PathSegment],
-    seg_count: u64,
-    idx: u64
+    index: u64
 ) -> bool
-    requires seg_count <= segments.length && idx <= seg_count
-    terminates by seg_count - idx {
-    transition (idx >= seg_count) {
+    requires index <= segments.length
+    terminates by segments.length - index {
+    transition index == segments.length {
         true -> true,
         false -> {
-            let seg: PathSegment = segments[idx];
-            let ok: bool = match (seg.from_req) {
-                true -> {
-                    transition (seg.start <= requester.length && seg.len > 0u64 && seg.len <= requester.length - seg.start) {
-                        false -> false,
-                        true -> segment_all_portable_slice_loop(requester, seg.start, seg.start + seg.len)
-                    }
-                },
-                false -> {
-                    transition (seg.start <= location.length && seg.len > 0u64 && seg.len <= location.length - seg.start) {
-                        false -> false,
-                        true -> segment_all_portable_slice_loop(location, seg.start, seg.start + seg.len)
-                    }
-                }
+            let segment: PathSegment = segments[index];
+            let portable: bool = match segment.from_req {
+                true -> portable_segment(requester, segment),
+                false -> portable_segment(location, segment)
             };
-            transition (!ok) {
-                true -> false,
-                false -> surviving_segments_portable_slice_loop(requester, location, segments, seg_count, idx + 1u64)
+            transition portable {
+                false -> false,
+                true -> portable_member(requester, location, segments, index + 1)
             }
         }
+    }
+}
+
+machine portable_segment(
+    bytes: @[u8],
+    segment: PathSegment
+) -> bool {
+    transition {
+        segment.start > bytes.length || segment.len == 0 || segment.len > bytes.length - segment.start -> false,
+        _ -> segment_all_portable_slice_loop(bytes, segment.start, segment.start + segment.len)
     }
 }
 
@@ -390,66 +391,35 @@ public machine normalize_member_path_into(
     segments_out: @mutable [PathSegment]
 ) -> MemberPathHeader
     ensures result.seg_count <= segments_out.length {
-    transition (location.length == 0u64) {
-        true -> MemberPathHeader {
-                err: PATH_NOT_PORTABLE,
-                seg_count: 0u64,
-                per_component_heap_allocs: 0u64
-            },
-        false -> {
-            let last_idx: u64 = location.length - 1u64;
-            let bad_edge: bool = location[0u64] == 47u8 || location[last_idx] == 47u8;
-            transition (bad_edge || has_bad_location_bytes_slice_loop(location, 0u64)) {
-                true -> MemberPathHeader {
-                        err: PATH_NOT_PORTABLE,
-                        seg_count: 0u64,
-                        per_component_heap_allocs: 0u64
-                    },
-                false -> {
-                    let req_step: PathStep = maybe_seed_requester_into(has_requester, requester, segments_out);
-                    transition (req_step.err != PATH_OK) {
-                        true -> MemberPathHeader {
-                                err: req_step.err,
-                                seg_count: req_step.seg_count,
-                                per_component_heap_allocs: 0u64
-                            },
-                        false -> {
-                            let loc_step: PathStep = apply_location_into_loop(location, 0u64, segments_out, req_step.seg_count);
-                            transition (loc_step.err != PATH_OK) {
-                                true -> MemberPathHeader {
-                                        err: loc_step.err,
-                                        seg_count: loc_step.seg_count,
-                                        per_component_heap_allocs: 0u64
-                                    },
-                                false -> {
-                                    transition (loc_step.seg_count == 0u64) {
-                                        true -> MemberPathHeader {
-                                                err: PATH_IS_ROOT,
-                                                seg_count: 0u64,
-                                                per_component_heap_allocs: 0u64
-                                            },
-                                        false -> {
-                                            let segs_ro: @[PathSegment] = @segments_out[..];
-                                            transition (!surviving_segments_portable_slice_loop(requester, location, segs_ro, loc_step.seg_count, 0u64)) {
-                                                true ->
-                                                    MemberPathHeader {
-                                                        err: PATH_NOT_PORTABLE,
-                                                        seg_count: loc_step.seg_count,
-                                                        per_component_heap_allocs: 0u64
-                                                    },
-                                                false -> MemberPathHeader {
-                                                        err: PATH_OK,
-                                                        seg_count: loc_step.seg_count,
-                                                        per_component_heap_allocs: 0u64
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    let path: PathStep = resolve_segments(has_requester, requester, location, segments_out);
+    let status: u64 = match {
+        path.err != PATH_OK -> path.err,
+        path.seg_count == 0 -> PATH_IS_ROOT,
+        !portable_member(requester, location, @segments_out[..path.seg_count], 0) -> PATH_NOT_PORTABLE,
+        _ -> PATH_OK
+    };
+    MemberPathHeader {
+        err: status,
+        seg_count: path.seg_count,
+        per_component_heap_allocs: 0
+    }
+}
+
+machine resolve_segments(
+    has_requester: bool,
+    requester: @[u8],
+    location: @[u8],
+    segments: @mutable [PathSegment]
+) -> PathStep
+    ensures result.seg_count <= segments.length {
+    transition {
+        location.length == 0 || location[0] == 47u8 || location[location.length - 1] == 47u8 || has_bad_location_bytes_slice_loop(location, 0) ->
+            PathStep { err: PATH_NOT_PORTABLE, seg_count: 0 },
+        _ -> {
+            let base: PathStep = maybe_seed_requester_into(has_requester, requester, segments);
+            transition base.err == PATH_OK {
+                false -> base,
+                true -> apply_location_into_loop(location, 0, segments, base.seg_count)
             }
         }
     }

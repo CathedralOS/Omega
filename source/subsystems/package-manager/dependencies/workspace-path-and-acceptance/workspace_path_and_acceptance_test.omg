@@ -737,3 +737,17 @@ public machine test_decode_hex_digest_ignore_case_slice()
     assert_true(!|wpa|::decode_hex_digest_ignore_case_slice(@padded[0u64..63u64]).ok);
     assert_true(!|wpa|::decode_hex_digest_ignore_case_slice(@padded[0u64..65u64]).ok);
 }
+
+public machine test_normalize_checks_every_surviving_segment()
+    satisfies WorkspacePathAndAcceptanceTests::run
+    crashes? Trap {
+    mutable segments: [|wpa|::PathSegment; 8];
+    let location: |wpa|::MemberPathHeader = |wpa|::normalize_member_path_into(false, "", "packages/invalid name", @mutable segments[..]);
+    assert_true(location.err == |wpa|::PATH_NOT_PORTABLE);
+    let sibling: |wpa|::MemberPathHeader = |wpa|::normalize_member_path_into(true, "packages/first", "../invalid name/lib", @mutable segments[..]);
+    assert_true(sibling.err == |wpa|::PATH_NOT_PORTABLE);
+    // Rust checks the final member after resolving dot components.
+    let removed: |wpa|::MemberPathHeader = |wpa|::normalize_member_path_into(true, "packages/first", "../invalid name/../second", @mutable segments[..]);
+    assert_true(removed.err == |wpa|::PATH_OK && removed.seg_count == 2);
+    assert_true(segments[0].from_req && !segments[1].from_req && segments[1].len == 6);
+}
