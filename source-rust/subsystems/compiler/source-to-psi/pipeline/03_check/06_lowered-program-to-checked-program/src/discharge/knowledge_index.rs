@@ -1433,13 +1433,13 @@ impl KnowledgeIndex {
         concerns: Construct,
         point: ProgramPoint,
         values: &[ValueId],
-    ) -> Checked<Hypotheses> {
+    ) -> Checked<BorrowedHypotheses<'_>> {
         self.shared
             .check_bad_rows(graph, tables, id, concerns, point)?;
         self.collect_narrowed_for_values(graph, point, values)?;
         Ok(self
             .shared
-            .materialize(&tables.propositions, &self.kept_rows, Proposition::clone))
+            .materialize_borrowed(&tables.propositions, &self.kept_rows))
     }
 }
 

@@ -641,14 +641,24 @@ pub(crate) fn joined_predicate(arrivals: Vec<Proposition>) -> Proposition {
 /// predicate, including inside a disjunction. Dropping a disjunct instead
 /// would strengthen it and incorrectly lose a possible arrival.
 pub(crate) fn project(
-    proposition: &Proposition,
-    atom: &mut impl FnMut(&Proposition) -> Option<Proposition>,
+    mut proposition: Proposition,
+    atom: &mut impl FnMut(Proposition) -> Option<Proposition>,
 ) -> Proposition {
+    let conjunction = matches!(proposition, Proposition::Conjunction(_));
     match proposition {
-        Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => connective(
-            parts.iter().map(|part| project(part, atom)).collect(),
-            matches!(proposition, Proposition::Conjunction(_)),
-        ),
+        Proposition::Conjunction(ref mut parts) | Proposition::Disjunction(ref mut parts) => {
+            let mut projected = Vec::with_capacity(parts.len());
+            for part in std::mem::take(parts) {
+                let result = project(part, atom);
+                if (conjunction && result == Proposition::Falsehood)
+                    || (!conjunction && result == Proposition::Truth)
+                {
+                    return result;
+                }
+                projected.push(result);
+            }
+            connective(projected, conjunction)
+        }
         other @ Proposition::Truth
         | other @ Proposition::Falsehood
         | other @ Proposition::Atom(_)

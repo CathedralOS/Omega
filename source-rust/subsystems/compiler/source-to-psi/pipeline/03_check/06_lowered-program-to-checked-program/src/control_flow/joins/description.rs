@@ -1,6 +1,6 @@
 // Collects per-arrival facts in a join's scope and maintains a dominator-tree index of knowledge rows for inference.
 
-use std::cell::LazyCell;
+use std::sync::LazyLock;
 
 use arena::NumericId;
 use proof_admission::CheckedValueEquations;
@@ -260,6 +260,28 @@ impl DominanceRowIndex {
         Some(())
     }
 
+    pub(super) fn prepare_rows(
+        &mut self,
+        graph: &Graph,
+        tables: &MachineTables,
+        id: MachineId,
+        at_edge: ProgramPoint,
+        destination: BlockId,
+        dominating_rows: &mut Vec<(KnowledgeId, bool)>,
+    ) -> Checked<()> {
+        let entry = ProgramPoint::BlockEntry(destination);
+        self.dominating_rows(graph, at_edge, entry, dominating_rows)?;
+        self.decode_rows(tables, dominating_rows).ok_or_else(|| {
+            refusal(
+                RefusalReason::ForeignIdentity,
+                id,
+                Construct::Block(destination),
+                "a knowledge row has no proposition",
+            )
+        })?;
+        Ok(())
+    }
+
     pub(super) fn dominating_rows(
         &mut self,
         graph: &Graph,
@@ -351,11 +373,10 @@ pub(super) fn describe(
     id: MachineId,
     tables: &MachineTables,
     graph: &Graph,
-    dom_index: &mut DominanceRowIndex,
-    dominating_rows: &mut Vec<(KnowledgeId, bool)>,
+    dom_index: &DominanceRowIndex,
+    dominating_rows: &[(KnowledgeId, bool)],
     context: &PropositionContext,
     join: &terminal_psi::Block,
-    at_edge: ProgramPoint,
     dominating_bindings: Option<&Graph>,
     binding_scope: Option<&Graph>,
     arguments: &[ValueId],
@@ -371,7 +392,6 @@ pub(super) fn describe(
             detail,
         )
     };
-    let entry = ProgramPoint::BlockEntry(join.id);
     let in_binding_scope = |proposition: &Proposition| {
         in_scope(
             lowered,
@@ -392,19 +412,8 @@ pub(super) fn describe(
             proposition,
         )
     };
-    dom_index.dominating_rows(graph, at_edge, entry, dominating_rows)?;
-    dom_index
-        .decode_rows(tables, dominating_rows)
-        .ok_or_else(|| {
-            refusal(
-                RefusalReason::ForeignIdentity,
-                id,
-                Construct::Block(join.id),
-                "a knowledge row has no proposition",
-            )
-        })?;
     let mut available = Vec::with_capacity(dominating_rows.len());
-    for &(row_id, path) in dominating_rows.iter() {
+    for &(row_id, path) in dominating_rows {
         let row = tables
             .knowledge
             .get(row_id)
@@ -602,8 +611,8 @@ pub(super) fn describe(
     // Every candidate on this arrival sees the same ordered definitions. A
     // path fixing a preceding result has its own roster and its own scope.
     let definitions =
-        LazyCell::new(|| CheckedValueEquations::check(context, equations.iter().copied()).ok());
-    let fixed_definitions = LazyCell::new(|| {
+        LazyLock::new(|| CheckedValueEquations::check(context, equations.iter().copied()).ok());
+    let fixed_definitions = LazyLock::new(|| {
         CheckedValueEquations::check(
             context,
             equations[..operation_equations]
@@ -671,64 +680,108 @@ pub(super) fn describe(
             parts.push(binding);
         }
     }
-    for &(justification, proposition, path, inputs) in &available {
-        // A dominating fact about an argument is not yet a fact about the
-        // destination's fresh parameter. Carry its exact renaming even when
-        // the original fact dominates this join (including read premises
-        // supplied by operation semantics). Every arrival still proves the
-        // inferred predicate; no storage observation is re-read here.
-        let mut renamed_pushed = false;
-        let mut renamed_out_of_scope = false;
-        if let Some(stated) =
-            rename_if_changed(proposition, inputs, &renaming).map_err(rename_error)?
-        {
-            if in_scope(&stated) {
-                parts.push(stated);
-                renamed_pushed = true;
-            } else {
-                renamed_out_of_scope = true;
-            }
-        }
-        if matches!(justification, Justification::OperationSemantics(_)) {
-            continue;
-        }
-        if !path {
-            // Known at the join too, so it is restated only for what this
-            // edge adds to it: a preceding join's predicate, read with that
-            // join's result fixed, is the one alternative that produced it.
-            if matches!(justification, Justification::BlockInvariant { .. })
-                && names_fixed(inputs)
-                && let Some(definitions) = fixed_definitions.as_ref()
-                && let Ok(denotation) = definitions.denotation(proposition)
+    // The equation order and scope are fixed for this edge. Independent
+    // previous invariants can each contain a full disjunction of path facts.
+    // Project them concurrently and retain the original row and error order.
+    let project_rows = |rows: &[(Justification, &Proposition, bool, &[ValueId])],
+                        parts: &mut Vec<Proposition>|
+     -> Checked<()> {
+        for &(justification, proposition, path, inputs) in rows {
+            // A dominating fact about an argument is not yet a fact about the
+            // destination's fresh parameter. Carry its exact renaming even when
+            // the original fact dominates this join (including read premises
+            // supplied by operation semantics). Every arrival still proves the
+            // inferred predicate; no storage observation is re-read here.
+            let mut renamed_pushed = false;
+            let mut renamed_out_of_scope = None;
+            if let Some(stated) =
+                rename_if_changed(proposition, inputs, &renaming).map_err(rename_error)?
             {
-                let denotation = rename(denotation, &renaming).map_err(rename_error)?;
-                parts.push(project(&denotation, &mut |atom| {
-                    in_scope(atom).then(|| atom.clone())
-                }));
+                if in_scope(&stated) {
+                    parts.push(stated);
+                    renamed_pushed = true;
+                } else {
+                    renamed_out_of_scope = Some(stated);
+                }
             }
-            continue;
+            if matches!(justification, Justification::OperationSemantics(_)) {
+                continue;
+            }
+            if !path {
+                // Known at the join too, so it is restated only for what this
+                // edge adds to it: a preceding join's predicate, read with that
+                // join's result fixed, is the one alternative that produced it.
+                if matches!(justification, Justification::BlockInvariant { .. })
+                    && names_fixed(inputs)
+                    && let Some(definitions) = fixed_definitions.as_ref()
+                    && let Ok(denotation) = definitions.denotation(proposition)
+                {
+                    let denotation = rename(denotation, &renaming).map_err(rename_error)?;
+                    parts.push(project(denotation, &mut |atom| {
+                        in_scope(&atom).then_some(atom)
+                    }));
+                }
+                continue;
+            }
+            // Keep a predicate that already crosses under the exact argument
+            // substitution. Expanding its Boolean equalities into cases would
+            // discard the reusable form the preceding join established.
+            if renamed_pushed {
+                continue;
+            }
+            if renamed_out_of_scope.is_none() && in_scope(proposition) {
+                parts.push(proposition.clone());
+                continue;
+            }
+            let denotation = definitions
+                .as_ref()
+                .and_then(|definitions| definitions.denotation(proposition).ok())
+                .map(|expanded| rename(expanded, &renaming))
+                .transpose()
+                .map_err(rename_error)?;
+            // A preceding join's result becomes this join's formal on this
+            // exact edge. Its predicate follows that identity too, rather than
+            // being discarded for naming the preceding result.
+            let denotation = match denotation.or(renamed_out_of_scope) {
+                Some(stated) => stated,
+                None => rename(proposition.clone(), &renaming).map_err(rename_error)?,
+            };
+            parts.push(project(denotation, &mut |atom| {
+                in_scope(&atom).then_some(atom)
+            }));
         }
-        // Keep a predicate that already crosses under the exact argument
-        // substitution. Expanding its Boolean equalities into cases would
-        // discard the reusable form the preceding join established.
-        if renamed_pushed {
-            continue;
+
+        Ok(())
+    };
+    const PARALLEL_INVARIANTS: usize = 8;
+    if worker_budget::current_workers() > 1
+        && available
+            .iter()
+            .filter(|(source, _, _, _)| matches!(source, Justification::BlockInvariant { .. }))
+            .nth(PARALLEL_INVARIANTS - 1)
+            .is_some()
+    {
+        use worker_budget::prelude::*;
+        // Inferred rows are appended together, so equal-sized chunks of
+        // knowledge rows put most of the expansion on the last worker.
+        let batches: Vec<_> = available
+            .split_inclusive(|(source, _, _, _)| {
+                matches!(source, Justification::BlockInvariant { .. })
+            })
+            .collect();
+        let projected: Vec<_> = batches
+            .into_par_iter()
+            .with_max_len(1)
+            .map(|rows| {
+                let mut local = Vec::new();
+                project_rows(rows, &mut local).map(|()| local)
+            })
+            .collect();
+        for result in projected {
+            parts.extend(result?);
         }
-        if !renamed_out_of_scope && in_scope(proposition) {
-            parts.push(proposition.clone());
-            continue;
-        }
-        let denotation = definitions
-            .as_ref()
-            .and_then(|definitions| definitions.denotation(proposition).ok())
-            .unwrap_or_else(|| proposition.clone());
-        // A preceding join's result becomes this join's formal on this
-        // exact edge. Its predicate follows that identity too, rather than
-        // being discarded for naming the preceding result.
-        let denotation = rename(denotation, &renaming).map_err(rename_error)?;
-        parts.push(project(&denotation, &mut |atom| {
-            in_scope(atom).then(|| atom.clone())
-        }));
+    } else {
+        project_rows(&available, &mut parts)?;
     }
     // A branch this edge follows decides a Boolean that a callee returned.
     // The callee's guarantee states what that result implies, so the edge
@@ -832,8 +885,8 @@ pub(super) fn describe(
             .and_then(|definitions| definitions.denotation(&conclusion).ok())
             .unwrap_or(conclusion);
         let denotation = rename(denotation, &renaming).map_err(rename_error)?;
-        parts.push(project(&denotation, &mut |atom| {
-            in_scope(atom).then(|| atom.clone())
+        parts.push(project(denotation, &mut |atom| {
+            in_scope(&atom).then_some(atom)
         }));
     }
     // A part outside the scope is left out: that weakens the disjunct, never
