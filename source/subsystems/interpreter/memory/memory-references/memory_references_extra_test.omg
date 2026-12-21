@@ -7,6 +7,7 @@ use views/capture.omg;
 use views/origin_backings.omg;
 use placed/placed.omg;
 use placed/placed_scalar.omg;
+use {psi_semantics_structural_projections}/static_path.omg as sp;
 use placed/placed_transfer.omg;
 use placed/private_entry_observation.omg as observation;
 use views/projection.omg;
@@ -1320,6 +1321,147 @@ public machine test_placed_scalar_routes_and_cell_operations()
         && borrowed_swap.performs_write && borrowed_swap.result_kind == |placed_scalar|::EFFECT_RESULT_SCALAR);
 }
 
+machine transfer_signature(
+    kind: u8,
+    copyable: bool8
+) -> |placed_transfer|::TransferSignature {
+    let incoming: bool8 = kind == |placed|::ACCESSOR_WRITE || kind == |placed|::ACCESSOR_SWAP;
+    let multiplicity: u8 = match copyable {
+        true -> |capture|::MULTIPLICITY_UNRESTRICTED,
+        false -> |capture|::MULTIPLICITY_AFFINE
+    };
+    |placed_transfer|::TransferSignature {
+        accessor_kind: kind,
+        copyable: copyable,
+        value_type: 500,
+        resident_multiplicity: multiplicity,
+        result_kind: match kind == |placed|::ACCESSOR_WRITE {
+            true -> |placed_transfer|::OP_RESULT_UNIT,
+            false -> |placed_transfer|::OP_RESULT_STRUCTURAL
+        },
+        result_structural_type: 500,
+        result_multiplicity: multiplicity,
+        result_qualifications_contained: true,
+        result_projected_qualifications_contained: true,
+        structural_argument_count: match incoming {
+            true -> 2,
+            false -> 1
+        },
+        incoming_argument_access: |origin_backings|::ACCESS_OWNED,
+        ..
+    }
+}
+
+public machine test_transfer_refuses_inconsistent_results_before_claim_retirement()
+    satisfies InterpreterMemoryReferencesExtraTests::run
+    crashes? Trap {
+    let root: |sp|::PathSpan = |sp|::PathSpan { start: 0, len: 0 };
+    let steps: [|sp|::PathSegment; 0] = [];
+    let completions: [|placed_transfer|::LoanCompletionRecord; 1] = [|placed_transfer|::LoanCompletionRecord { place_id: 10, path: root }];
+    mutable claims: [|placed_transfer|::TransferClaimRecord; 1] = [|placed_transfer|::TransferClaimRecord { claim_id: 12, place_id: 10, has_place: true, path: root,.. }];
+    mutable signature: |placed_transfer|::TransferSignature = transfer_signature(|placed|::ACCESSOR_TAKE, false);
+    signature.hole_contains_resident_cells = true;
+    assert_condition(|placed_transfer|::plan_placed_transfer_custody(signature, 1, 1, 10, root, @steps[..], @completions[..], @mutable claims[..]).error_code == |placed|::PLACED_ERR_UNSUPPORTED_VARIANT);
+    signature = transfer_signature(|placed|::ACCESSOR_READ, false);
+    assert_condition(!|placed_transfer|::plan_placed_transfer_custody(signature, 1, 1, 10, root, @steps[..], @completions[..], @mutable claims[..]).ok);
+    signature = transfer_signature(|placed|::ACCESSOR_SWAP, false);
+    signature.result_establishment_count = 1;
+    assert_condition(!|placed_transfer|::plan_placed_transfer_custody(signature, 1, 1, 10, root, @steps[..], @completions[..], @mutable claims[..]).ok);
+    signature.result_establishment_count = 0;
+    signature.incoming_argument_access = |origin_backings|::ACCESS_SHARED_BORROW;
+    assert_condition(!|placed_transfer|::plan_placed_transfer_custody(signature, 1, 1, 10, root, @steps[..], @completions[..], @mutable claims[..]).ok);
+    signature.incoming_argument_access = |origin_backings|::ACCESS_OWNED;
+    signature.result_kind = |placed_transfer|::OP_RESULT_UNIT;
+    assert_condition(!|placed_transfer|::plan_placed_transfer_custody(signature, 1, 1, 10, root, @steps[..], @completions[..], @mutable claims[..]).ok);
+    signature.result_kind = |placed_transfer|::OP_RESULT_STRUCTURAL;
+    assert_condition(|placed_transfer|::plan_placed_transfer_custody(signature, 1, 1, 10, root, @steps[..], @completions[..], @mutable claims[..]).ok);
+}
+
+public machine test_transfer_compacts_all_completed_subtrees()
+    satisfies InterpreterMemoryReferencesExtraTests::run
+    crashes? Trap {
+    // A non-local take preserves all claims. A matching local completion
+    // then retires all six completed subtrees, including each descendant.
+    mutable completions: [|placed_transfer|::LoanCompletionRecord; 6];
+    mutable claims: [|placed_transfer|::TransferClaimRecord; 16];
+    mutable steps: [|sp|::PathSegment; 16];
+    populate_placed_transfer_fixture(@mutable completions[..], @mutable claims[..], @mutable steps[..], 0);
+    let local_path: |sp|::PathSpan = |sp|::PathSpan { start: 0, len: 16 };
+    let foreign: |placed_transfer|::PlacedTransferCustodyPlan = |placed_transfer|::plan_placed_transfer_custody(
+        transfer_signature(|placed|::ACCESSOR_TAKE, false),
+        2,
+        3,
+        15,
+        local_path,
+        @steps[..],
+        @completions[..],
+        @mutable claims[..]
+    );
+    assert_condition(foreign.ok && !foreign.is_local_owner && !foreign.reissued_local_claims && foreign.remaining_claim_count == 16);
+    assert_condition(claims[0].claim_id == 100 && claims[15].claim_id == 115);
+
+    // Validate the last claim before compacting the staged rows.
+    claims[15].path.len = 17;
+    let invalid: |placed_transfer|::PlacedTransferCustodyPlan = |placed_transfer|::plan_placed_transfer_custody(
+        transfer_signature(|placed|::ACCESSOR_SWAP, false),
+        3,
+        3,
+        15,
+        local_path,
+        @steps[..],
+        @completions[..],
+        @mutable claims[..]
+    );
+    assert_condition(!invalid.ok && claims[0].claim_id == 100 && claims[9].claim_id == 109);
+    claims[15].path.len = 16;
+    let reissued: |placed_transfer|::PlacedTransferCustodyPlan = |placed_transfer|::plan_placed_transfer_custody(
+        transfer_signature(|placed|::ACCESSOR_SWAP, false),
+        3,
+        3,
+        15,
+        local_path,
+        @steps[..],
+        @completions[..],
+        @mutable claims[..]
+    );
+    assert_condition(reissued.ok && reissued.is_local_owner && reissued.reissued_local_claims && !reissued.uses_window_move_custody);
+    assert_condition(reissued.consumes_incoming_operand && reissued.remaining_claim_count == 10);
+    assert_condition(claims[0].claim_id == 106 && claims[9].claim_id == 115 && claims[9].multiplicity == |capture|::MULTIPLICITY_LINEAR);
+}
+
+machine populate_placed_transfer_fixture(
+    completions: @mutable [|placed_transfer|::LoanCompletionRecord],
+    claims: @mutable [|placed_transfer|::TransferClaimRecord],
+    steps: @mutable [|sp|::PathSegment],
+    index: u64
+)
+    requires index <= claims.length && claims.length == steps.length && claims.length == 16
+    terminates by claims.length - index {
+    transition {
+        index == claims.length -> {},
+        _ -> {
+            steps[index] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_INDEX, a: index, b: 0 };
+            claims[index] = |placed_transfer|::TransferClaimRecord {
+                claim_id: 100 + index,
+                place_id: 10 + index,
+                has_place: true,
+                path: |sp|::PathSpan { start: 0, len: 16 },
+                multiplicity: |capture|::MULTIPLICITY_LINEAR
+            };
+            match index < completions.length {
+                true -> {
+                    completions[index] = |placed_transfer|::LoanCompletionRecord {
+                        place_id: 10 + index,
+                        path: |sp|::PathSpan { start: 0, len: 10 + index }
+                    };
+                },
+                false -> {}
+            };
+            populate_placed_transfer_fixture(completions, claims, steps, index + 1)
+        }
+    }
+}
+
 public machine test_placed_transfer_geometry_overlap_and_custody()
     satisfies InterpreterMemoryReferencesExtraTests::run
     crashes? Trap {
@@ -1417,193 +1559,102 @@ public machine test_placed_transfer_geometry_overlap_and_custody()
         24u64
     ) == |placed|::PLACED_ERR_UNSUPPORTED_VARIANT);
 
-    assert_condition(|placed_transfer|::validate_placed_transfer_signature(
-        |placed|::ACCESSOR_SWAP,
-        |placed_transfer|::OP_RESULT_STRUCTURAL,
-        false,
-        500u64,
-        |capture|::MULTIPLICITY_AFFINE,
-        500u64,
-        |capture|::MULTIPLICITY_AFFINE,
-        false,
-        true,
-        true,
-        2u64,
-        |origin_backings|::ACCESS_OWNED,
-        false
-    ) == |placed|::PLACED_ERR_OK);
-    // Resident cells in hole rejected for Take/Swap.
-    assert_condition(|placed_transfer|::validate_placed_transfer_signature(
-        |placed|::ACCESSOR_TAKE,
-        |placed_transfer|::OP_RESULT_STRUCTURAL,
-        false,
-        500u64,
-        |capture|::MULTIPLICITY_AFFINE,
-        500u64,
-        |capture|::MULTIPLICITY_AFFINE,
-        false,
-        true,
-        true,
-        1u64,
-        0u8,
-        true
-    ) == |placed|::PLACED_ERR_UNSUPPORTED_VARIANT);
-    // Read on non-copyable rejected as malformed.
-    assert_condition(|placed_transfer|::validate_placed_transfer_signature(
-        |placed|::ACCESSOR_READ,
-        |placed_transfer|::OP_RESULT_STRUCTURAL,
-        false,
-        500u64,
-        |capture|::MULTIPLICITY_AFFINE,
-        500u64,
-        |capture|::MULTIPLICITY_AFFINE,
-        false,
-        true,
-        true,
-        1u64,
-        0u8,
-        false
-    ) == |placed|::PLACED_ERR_MALFORMED);
-
-    let path_parent: |placed_transfer|::TransferPath = |placed_transfer|::TransferPath {
-        length: 1u64,
-        segment_0: 3u64,
-        segment_1: 0u64,
-        segment_2: 0u64,
-        segment_3: 0u64
-    };
-    let path_child: |placed_transfer|::TransferPath = |placed_transfer|::TransferPath {
-        length: 2u64,
-        segment_0: 3u64,
-        segment_1: 5u64,
-        segment_2: 0u64,
-        segment_3: 0u64
-    };
-    let path_sibling: |placed_transfer|::TransferPath = |placed_transfer|::TransferPath {
-        length: 2u64,
-        segment_0: 4u64,
-        segment_1: 5u64,
-        segment_2: 0u64,
-        segment_3: 0u64
-    };
-    assert_condition(|placed_transfer|::structural_paths_may_overlap(path_parent, path_child));
-    assert_condition(!|placed_transfer|::structural_paths_may_overlap(path_child, path_sibling));
-    assert_condition(|placed_transfer|::validate_placed_transfer_incoming_operand(500u64, 500u64, true, true, true, 77u64, 77u64, path_parent, path_child) == |placed|::PLACED_ERR_MALFORMED);
-    assert_condition(|placed_transfer|::validate_placed_transfer_incoming_operand(500u64, 500u64, true, true, true, 77u64, 77u64, path_sibling, path_child) == |placed|::PLACED_ERR_OK);
-
-    let empty_comp: |placed_transfer|::LoanCompletionRecord = |placed_transfer|::empty_loan_completion();
-    let comp_local: |placed_transfer|::LoanCompletionRecord = |placed_transfer|::LoanCompletionRecord { place_id: 12u64, path: path_parent };
-    let completions: [|placed_transfer|::LoanCompletionRecord; 4] = [comp_local, empty_comp, empty_comp, empty_comp];
-
-    let empty_claim: |placed_transfer|::TransferClaimRecord = |placed_transfer|::empty_transfer_claim();
-    let claim_retired: |placed_transfer|::TransferClaimRecord = |placed_transfer|::TransferClaimRecord {
-        claim_id: 1u64,
-        place_id: 12u64,
-        has_place: true,
-        path: path_child
-    };
-    let claim_kept: |placed_transfer|::TransferClaimRecord = |placed_transfer|::TransferClaimRecord {
-        claim_id: 2u64,
-        place_id: 12u64,
-        has_place: true,
-        path: path_sibling
-    };
-    let live_claims: [|placed_transfer|::TransferClaimRecord; 8] = [
-        claim_retired,
-        claim_kept,
-        empty_claim,
-        empty_claim,
-        empty_claim,
-        empty_claim,
-        empty_claim,
-        empty_claim
+    mutable steps: [|sp|::PathSegment; 6] = [
+        |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 7, .. },
+        |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_INDEX, a: 1, .. },
+        |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 7, .. },
+        |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_INDEX, a: 2, .. },
+        |sp|::PathSegment { kind: |sp|::SP_SEG_CASE, a: 7, .. },
+        |sp|::PathSegment { kind: |sp|::SP_SEG_CASE, a: 9, .. }
     ];
-    let reissued_plan: |placed_transfer|::PlacedTransferCustodyPlan = |placed_transfer|::plan_placed_transfer_custody(
-        |placed|::ACCESSOR_SWAP,
-        false,
-        true,
-        true,
-        2u64,
-        2u64,
-        12u64,
-        path_child,
-        completions,
-        1u64,
-        live_claims,
-        2u64
+    let parent: |sp|::PathSpan = |sp|::PathSpan { start: 0, len: 1 };
+    let child: |sp|::PathSpan = |sp|::PathSpan { start: 0, len: 2 };
+    let sibling: |sp|::PathSpan = |sp|::PathSpan { start: 2, len: 2 };
+    let other: |sp|::PathSpan = |sp|::PathSpan { start: 4, len: 1 };
+    let variant: |sp|::PathSpan = |sp|::PathSpan { start: 5, len: 1 };
+    assert_condition(|placed_transfer|::validate_placed_transfer_incoming_operand(500, 500, true, true, true, 77, 77, @steps[..], parent, child) == |placed|::PLACED_ERR_MALFORMED);
+    assert_condition(|placed_transfer|::validate_placed_transfer_incoming_operand(500, 500, true, true, true, 77, 77, @steps[..], sibling, child) == |placed|::PLACED_ERR_OK);
+    // Alternative case payloads share storage even with different case IDs.
+    assert_condition(|placed_transfer|::validate_placed_transfer_incoming_operand(500, 500, true, true, true, 77, 77, @steps[..], other, variant) == |placed|::PLACED_ERR_MALFORMED);
+    let completions: [|placed_transfer|::LoanCompletionRecord; 1] = [|placed_transfer|::LoanCompletionRecord { place_id: 10, path: parent }];
+    mutable claims: [|placed_transfer|::TransferClaimRecord; 3] = [
+        |placed_transfer|::TransferClaimRecord { claim_id: 1, place_id: 10, has_place: true, path: child, .. },
+        |placed_transfer|::TransferClaimRecord { claim_id: 2, place_id: 10, has_place: true, path: other, .. },
+        |placed_transfer|::TransferClaimRecord { claim_id: 3, place_id: 10, has_place: false, path: child, .. }
+    ];
+    let moved: |placed_transfer|::PlacedTransferCustodyPlan = |placed_transfer|::plan_placed_transfer_custody(
+        transfer_signature(|placed|::ACCESSOR_TAKE, false),
+        3,
+        3,
+        10,
+        other,
+        @steps[..],
+        @completions[..],
+        @mutable claims[..]
     );
-    assert_condition(reissued_plan.ok && reissued_plan.is_local_owner && reissued_plan.reissued_local_claims && !reissued_plan.uses_window_move_custody
-        && reissued_plan.consumes_incoming_operand && reissued_plan.restores_store_frontier && reissued_plan.prunes_hole_subtree && reissued_plan.remaining_claim_count == 1u64
-        && reissued_plan.remaining_claims[0u64].claim_id == 2u64);
-
-    let window_move_plan: |placed_transfer|::PlacedTransferCustodyPlan = |placed_transfer|::plan_placed_transfer_custody(
-        |placed|::ACCESSOR_TAKE,
-        false,
-        true,
-        false,
-        2u64,
-        2u64,
-        12u64,
-        path_sibling,
-        completions,
-        1u64,
-        live_claims,
-        2u64
+    assert_condition(moved.ok && !moved.reissued_local_claims && moved.uses_window_move_custody && !moved.restores_store_frontier && moved.remaining_claim_count == 3);
+    let reissued: |placed_transfer|::PlacedTransferCustodyPlan = |placed_transfer|::plan_placed_transfer_custody(
+        transfer_signature(|placed|::ACCESSOR_SWAP, false),
+        3,
+        3,
+        10,
+        child,
+        @steps[..],
+        @completions[..],
+        @mutable claims[..]
     );
-    assert_condition(window_move_plan.ok && !window_move_plan.reissued_local_claims && window_move_plan.uses_window_move_custody && !window_move_plan.restores_store_frontier
-        && window_move_plan.remaining_claim_count == 2u64);
+    assert_condition(reissued.ok && reissued.reissued_local_claims && !reissued.uses_window_move_custody && reissued.consumes_incoming_operand);
+    assert_condition(reissued.restores_store_frontier && reissued.prunes_hole_subtree && reissued.remaining_claim_count == 2);
+    assert_condition(claims[0].claim_id == 2 && claims[1].claim_id == 3);
+    let write: |placed_transfer|::PlacedTransferCustodyPlan = |placed_transfer|::plan_placed_transfer_custody(
+        transfer_signature(|placed|::ACCESSOR_WRITE, true),
+        3,
+        3,
+        10,
+        child,
+        @steps[..],
+        @completions[..0],
+        @mutable claims[..2]
+    );
+    assert_condition(write.ok && write.preserves_replaced_residents && !write.stages_result_subtree && !write.consumes_incoming_operand);
+    let read_plan: |placed_transfer|::PlacedTransferCustodyPlan = |placed_transfer|::plan_placed_transfer_custody(
+        transfer_signature(|placed|::ACCESSOR_READ, true),
+        3,
+        3,
+        10,
+        child,
+        @steps[..],
+        @completions[..0],
+        @mutable claims[..2]
+    );
+    assert_condition(read_plan.ok && read_plan.stages_result_subtree && !read_plan.prunes_hole_subtree && !read_plan.has_incoming_operand);
+    let unknown: |placed_transfer|::PlacedTransferCustodyPlan = |placed_transfer|::plan_placed_transfer_custody(
+        transfer_signature(99, false),
+        3,
+        3,
+        10,
+        child,
+        @steps[..],
+        @completions[..],
+        @mutable claims[..2]
+    );
+    assert_condition(!unknown.ok && unknown.error_code == |placed|::PLACED_ERR_MALFORMED);
+    steps[0].kind = 99;
+    let bad_path: |placed_transfer|::PlacedTransferCustodyPlan = |placed_transfer|::plan_placed_transfer_custody(
+        transfer_signature(|placed|::ACCESSOR_TAKE, false),
+        3,
+        3,
+        10,
+        child,
+        @steps[..],
+        @completions[..],
+        @mutable claims[..2]
+    );
+    assert_condition(!bad_path.ok && bad_path.error_code == |placed|::PLACED_ERR_MALFORMED);
 
     // Unknown access tags must never satisfy access_covers.
     assert_condition(!|origin_backings|::access_covers(99u8, 99u8));
     assert_condition(!|origin_backings|::access_covers(|origin_backings|::ACCESS_OWNED, 99u8));
-
-    // Overlong paths fail closed in transfer_path_starts_with and plan_placed_transfer_custody.
-    let path_4: |placed_transfer|::TransferPath = |placed_transfer|::TransferPath {
-        length: 4u64,
-        segment_0: 3u64,
-        segment_1: 5u64,
-        segment_2: 7u64,
-        segment_3: 9u64
-    };
-    let path_5: |placed_transfer|::TransferPath = |placed_transfer|::TransferPath {
-        length: 5u64,
-        segment_0: 3u64,
-        segment_1: 5u64,
-        segment_2: 7u64,
-        segment_3: 9u64
-    };
-    assert_condition(!|placed_transfer|::transfer_path_starts_with(path_4, path_5));
-    assert_condition(!|placed_transfer|::transfer_path_starts_with(path_5, path_4));
-    let bad_accessor_custody: |placed_transfer|::PlacedTransferCustodyPlan = |placed_transfer|::plan_placed_transfer_custody(
-        99u8,
-        false,
-        true,
-        false,
-        2u64,
-        2u64,
-        12u64,
-        path_sibling,
-        completions,
-        1u64,
-        live_claims,
-        2u64
-    );
-    assert_condition(!bad_accessor_custody.ok && bad_accessor_custody.error_code == |placed|::PLACED_ERR_MALFORMED);
-    let bad_path_custody: |placed_transfer|::PlacedTransferCustodyPlan = |placed_transfer|::plan_placed_transfer_custody(
-        |placed|::ACCESSOR_TAKE,
-        false,
-        true,
-        false,
-        2u64,
-        2u64,
-        12u64,
-        path_5,
-        completions,
-        1u64,
-        live_claims,
-        2u64
-    );
-    assert_condition(!bad_path_custody.ok && bad_path_custody.error_code == |placed|::PLACED_ERR_MALFORMED);
 
     // Unknown accessor/observation/storage/ram-home tags fail closed in placed and placed_scalar.
     mutable bad_ref: |placed|::AccessReference = |placed|::empty_access_reference();
@@ -1812,63 +1863,30 @@ public machine test_placed_scalar_projection_atomicity_and_depth_bounds()
     // validate_capture_ram_home_geometry rejects zero allocation_alignment.
     assert_condition(|placed|::validate_capture_ram_home_geometry(false, 300u64, 300u64, false, 16u64, 32u64, 32u64, 64u64, 0u64, 8u64) == |placed|::PLACED_ERR_UNSUPPORTED_VARIANT);
 
-    // plan_placed_transfer_custody_slice leaves remaining_claims_out untouched when undersized on reissue,
-    //    and validate_placed_transfer_incoming_operand rejects overlong paths.
-    let p_root: |placed_transfer|::TransferPath = |placed_transfer|::empty_transfer_path();
-    let completions: [|placed_transfer|::LoanCompletionRecord; 1] = [|placed_transfer|::LoanCompletionRecord { place_id: 10u64, path: p_root }];
-    let live_claims: [|placed_transfer|::TransferClaimRecord; 3] = [
-        |placed_transfer|::TransferClaimRecord {
-            claim_id: 1u64,
-            place_id: 10u64,
-            has_place: true,
-            path: p_root
-        },
-        |placed_transfer|::TransferClaimRecord {
-            claim_id: 2u64,
-            place_id: 20u64,
-            has_place: true,
-            path: p_root
-        },
-        |placed_transfer|::TransferClaimRecord {
-            claim_id: 3u64,
-            place_id: 30u64,
-            has_place: true,
-            path: p_root
-        }
+    // A malformed completion must leave the staged claims untouched.
+    let root: |sp|::PathSpan = |sp|::PathSpan { start: 0, len: 0 };
+    let outside: |sp|::PathSpan = |sp|::PathSpan { start: 18446744073709551615, len: 2 };
+    let steps: [|sp|::PathSegment; 0] = [];
+    let completions: [|placed_transfer|::LoanCompletionRecord; 2] = [
+        |placed_transfer|::LoanCompletionRecord { place_id: 10, path: root },
+        |placed_transfer|::LoanCompletionRecord { place_id: 11, path: outside }
     ];
-    let sentinel_claim: |placed_transfer|::TransferClaimRecord = |placed_transfer|::TransferClaimRecord {
-        claim_id: 999u64,
-        place_id: 99u64,
-        has_place: true,
-        path: p_root
-    };
-    mutable small_out: [|placed_transfer|::TransferClaimRecord; 1] = [sentinel_claim];
-    let cap_fail: |placed_transfer|::PlacedTransferCustodyPlanSummary = |placed_transfer|::plan_placed_transfer_custody_slice(
-        |placed|::ACCESSOR_SWAP,
-        false,
-        true,
-        true,
-        1u64,
-        1u64,
-        10u64,
-        p_root,
+    mutable claims: [|placed_transfer|::TransferClaimRecord; 2] = [
+        |placed_transfer|::TransferClaimRecord { claim_id: 10, has_place: true, place_id: 10, path: root, .. },
+        |placed_transfer|::TransferClaimRecord { claim_id: 11, has_place: true, place_id: 11, path: root, .. }
+    ];
+    let malformed: |placed_transfer|::PlacedTransferCustodyPlan = |placed_transfer|::plan_placed_transfer_custody(
+        transfer_signature(|placed|::ACCESSOR_SWAP, false),
+        3,
+        3,
+        10,
+        root,
+        @steps[..],
         @completions[..],
-        1u64,
-        @live_claims[..],
-        3u64,
-        @mutable small_out[..]
+        @mutable claims[..]
     );
-    assert_condition(!cap_fail.ok && cap_fail.error_code == |placed|::PLACED_ERR_MALFORMED);
-    assert_condition(small_out[0u64].claim_id == 999u64);
-
-    let overlong_path: |placed_transfer|::TransferPath = |placed_transfer|::TransferPath {
-        length: 5u64,
-        segment_0: 1u64,
-        segment_1: 2u64,
-        segment_2: 3u64,
-        segment_3: 4u64
-    };
-    assert_condition(|placed_transfer|::validate_placed_transfer_incoming_operand(50u64, 50u64, true, true, false, 1u64, 2u64, overlong_path, p_root) == |placed|::PLACED_ERR_MALFORMED);
+    assert_condition(!malformed.ok && claims[0].claim_id == 10 && claims[1].claim_id == 11);
+    assert_condition(|placed_transfer|::validate_placed_transfer_incoming_operand(50, 50, true, true, false, 1, 2, @steps[..], outside, root) == |placed|::PLACED_ERR_MALFORMED);
 }
 
 machine authorize_region_read(
@@ -2022,4 +2040,47 @@ public machine test_ram_transfer_alignment_width_and_wrapping_bounds()
         true
     );
     assert_condition(boundary_view.ok && boundary_view.effective_byte_offset == |capture|::CAPTURE_U64_MAX - 8u64);
+}
+
+public machine test_transfer_distinguishes_deep_siblings_and_exact_completion_paths()
+    satisfies InterpreterMemoryReferencesExtraTests::run
+    crashes? Trap {
+    let field: |sp|::PathSegment = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 7, .. };
+    let steps: [|sp|::PathSegment; 8] = [
+        field,
+        field,
+        field,
+        field,
+        field,
+        |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 8, .. },
+        |sp|::PathSegment { kind: |sp|::SP_SEG_RUNTIME_INDEX, a: 10, b: 1 },
+        |sp|::PathSegment { kind: |sp|::SP_SEG_RUNTIME_INDEX, a: 10, b: 2 }
+    ];
+    let left: |sp|::PathSpan = |sp|::PathSpan { start: 0, len: 5 };
+    let right: |sp|::PathSpan = |sp|::PathSpan { start: 1, len: 5 };
+    assert_condition(|placed_transfer|::validate_placed_transfer_incoming_operand(10, 10, true, true, true, 88, 88, @steps[..], left, right) == |placed|::PLACED_ERR_OK);
+    let first: |sp|::PathSpan = |sp|::PathSpan { start: 6, len: 1 };
+    let second: |sp|::PathSpan = |sp|::PathSpan { start: 7, len: 1 };
+    let completions: [|placed_transfer|::LoanCompletionRecord; 2] = [
+        |placed_transfer|::LoanCompletionRecord { place_id: 10, path: left },
+        |placed_transfer|::LoanCompletionRecord { place_id: 11, path: first }
+    ];
+    mutable claims: [|placed_transfer|::TransferClaimRecord; 4] = [
+        |placed_transfer|::TransferClaimRecord { claim_id: 1, place_id: 10, has_place: true, path: left, .. },
+        |placed_transfer|::TransferClaimRecord { claim_id: 2, place_id: 10, has_place: true, path: right, .. },
+        |placed_transfer|::TransferClaimRecord { claim_id: 3, place_id: 11, has_place: true, path: first, .. },
+        |placed_transfer|::TransferClaimRecord { claim_id: 4, place_id: 11, has_place: true, path: second, .. }
+    ];
+    let plan: |placed_transfer|::PlacedTransferCustodyPlan = |placed_transfer|::plan_placed_transfer_custody(
+        transfer_signature(|placed|::ACCESSOR_SWAP, false),
+        3,
+        3,
+        10,
+        left,
+        @steps[..],
+        @completions[..],
+        @mutable claims[..]
+    );
+    assert_condition(plan.ok && plan.reissued_local_claims && plan.remaining_claim_count == 2);
+    assert_condition(claims[0].claim_id == 2 && claims[1].claim_id == 4);
 }

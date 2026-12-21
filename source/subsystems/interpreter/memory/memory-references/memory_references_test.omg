@@ -8,7 +8,7 @@ use views/capture.omg as cap;
 use views/origin_backings.omg as ob;
 use placed/placed.omg as pl;
 use placed/placed_scalar.omg as psc;
-use placed/placed_transfer.omg as pt;
+use {psi_semantics_structural_projections}/static_path.omg as sp;
 use placed/private_entry_observation.omg as observation;
 use views/projection.omg as proj;
 use views/reference_returns.omg as rr;
@@ -302,8 +302,9 @@ public machine test_memory_reference_access_and_transfer_checks()
     let bad_plan: |psc|::PlacedScalarExecutionPlan = |psc|::PlacedScalarExecutionPlan { ok: false, error_code: 1u8, .. };
     assert_true(!|psc|::apply_placed_scalar_on_cell(bad_plan, 0u128, true, 0u128).ok);
 
-    let p0: |pt|::TransferPath = |pt|::empty_transfer_path();
-    assert_true(|pt|::structural_paths_may_overlap(p0, p0));
+    let root: |sp|::PathSpan = |sp|::PathSpan { start: 0, len: 0 };
+    let steps: [|sp|::PathSegment; 0] = [];
+    assert_true(|sp|::structural_paths_may_overlap(@steps[..], root, root));
 }
 
 machine populate_16_bit_fragments(
@@ -345,122 +346,6 @@ public machine test_memory_references_unbounded_slices()
     // Negative twin: gap in fragment 11 breaks coverage and fails closed.
     frags_12[11u64].bit_offset = 128u64;
     assert_true(!|av|::verify_fragment_coverage_slice(@frags_12[..], 12u64, 4u64, 12u64));
-
-    // 2. Placed transfer custody over 6 completions (> legacy 4) and 16 live claims (> legacy 8).
-    mutable completions_6: [|pt|::LoanCompletionRecord; 6];
-    mutable live_claims_16: [|pt|::TransferClaimRecord; 16];
-    mutable retained_claims: [|pt|::TransferClaimRecord; 16];
-    populate_placed_transfer_fixture(@mutable completions_6[..], @mutable live_claims_16[..], 0u64, 0u64);
-
-    // Local frame path matches completion #5 (place 15, path [5]), so reissue triggers and retires
-    // claims belonging to places 10..15 (6 retired), leaving 10 claims (ids 106..115).
-    let local_path: |pt|::TransferPath = |pt|::TransferPath {
-        length: 2u64,
-        segment_0: 5u64,
-        segment_1: 99u64,
-        segment_2: 0u64,
-        segment_3: 0u64
-    };
-    let reissued_plan: |pt|::PlacedTransferCustodyPlanSummary = |pt|::plan_placed_transfer_custody_slice(
-        |pl|::ACCESSOR_SWAP,
-        false,
-        true,
-        true,
-        3u64,
-        3u64,
-        15u64,
-        local_path,
-        @completions_6[..],
-        6u64,
-        @live_claims_16[..],
-        16u64,
-        @mutable retained_claims[..]
-    );
-    assert_true(reissued_plan.ok && reissued_plan.error_code == |pl|::PLACED_ERR_OK && reissued_plan.is_local_owner && reissued_plan.reissued_local_claims
-        && !reissued_plan.uses_window_move_custody && reissued_plan.consumes_incoming_operand && reissued_plan.remaining_claim_count == 10u64);
-    assert_true(retained_claims[0u64].claim_id == 106u64 && retained_claims[9u64].claim_id == 115u64);
-
-    // Negative twin: undersized output slice (9 slots for 10 retained claims) fails closed.
-    let short_reissued: |pt|::PlacedTransferCustodyPlanSummary = |pt|::plan_placed_transfer_custody_slice(
-        |pl|::ACCESSOR_SWAP,
-        false,
-        true,
-        true,
-        3u64,
-        3u64,
-        15u64,
-        local_path,
-        @completions_6[..],
-        6u64,
-        @live_claims_16[..],
-        16u64,
-        @mutable retained_claims[0u64..9u64]
-    );
-    assert_true(!short_reissued.ok && short_reissued.error_code == |pl|::PLACED_ERR_MALFORMED);
-
-    // Non-reissued path (non-local owner) retains all 16 live claims intact.
-    let keep_all_plan: |pt|::PlacedTransferCustodyPlanSummary = |pt|::plan_placed_transfer_custody_slice(
-        |pl|::ACCESSOR_TAKE,
-        false,
-        true,
-        false,
-        2u64,
-        3u64,
-        15u64,
-        local_path,
-        @completions_6[..],
-        6u64,
-        @live_claims_16[..],
-        16u64,
-        @mutable retained_claims[..]
-    );
-    assert_true(keep_all_plan.ok && !keep_all_plan.reissued_local_claims && keep_all_plan.remaining_claim_count == 16u64 && retained_claims[0u64].claim_id == 100u64
-        && retained_claims[15u64].claim_id == 115u64);
-}
-
-machine populate_placed_transfer_fixture(
-    completions: @mutable [|pt|::LoanCompletionRecord],
-    live_claims: @mutable [|pt|::TransferClaimRecord],
-    completion_cursor: u64,
-    claim_cursor: u64
-)
-    requires completions.length >= 6u64 && live_claims.length >= 16u64 && completion_cursor <= 6u64 && claim_cursor <= 16u64
-    terminates by 22u64 - completion_cursor - claim_cursor {
-    transition completion_cursor < 6u64 {
-        true -> {
-            completions[completion_cursor] = |pt|::LoanCompletionRecord {
-                place_id: 10u64 + completion_cursor,
-                path: |pt|::TransferPath {
-                    length: 1u64,
-                    segment_0: completion_cursor,
-                    segment_1: 0u64,
-                    segment_2: 0u64,
-                    segment_3: 0u64
-                }
-            };
-            populate_placed_transfer_fixture(completions, live_claims, completion_cursor + 1u64, claim_cursor)
-        },
-        false -> {
-            transition claim_cursor < 16u64 {
-                true -> {
-                    live_claims[claim_cursor] = |pt|::TransferClaimRecord {
-                        claim_id: 100u64 + claim_cursor,
-                        place_id: 10u64 + claim_cursor,
-                        has_place: true,
-                        path: |pt|::TransferPath {
-                            length: 2u64,
-                            segment_0: claim_cursor,
-                            segment_1: 7u64,
-                            segment_2: 0u64,
-                            segment_3: 0u64
-                        }
-                    };
-                    populate_placed_transfer_fixture(completions, live_claims, completion_cursor, claim_cursor + 1u64)
-                },
-                false -> {}
-            }
-        }
-    }
 }
 
 machine fill_capture_slice_fixtures_loop(

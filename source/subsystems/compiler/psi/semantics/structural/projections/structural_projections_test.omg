@@ -813,3 +813,29 @@ public machine test_nominal_member_requires_unique_declaration_and_field_type()
     cases[0].fields_start = 18446744073709551615;
     expect(|sp|::projected_member(@types[..], @fields[..], @cases[..], 20, @path[..], 10, 5) == 0);
 }
+
+public machine test_custody_requires_exact_runtime_selectors()
+    satisfies PsiSemanticsStructuralProjectionsTests::run
+    crashes? Trap {
+    mutable steps: [|sp|::PathSegment; 3] = [
+        |sp|::PathSegment { kind: |sp|::SP_SEG_RUNTIME_INDEX, a: 7, b: 1 },
+        |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 11, b: 0 },
+        |sp|::PathSegment { kind: |sp|::SP_SEG_RUNTIME_INDEX, a: 7, b: 2 }
+    ];
+    let path: |sp|::PathSpan = |sp|::PathSpan { start: 0, len: 2 };
+    let first: |sp|::PathSpan = |sp|::PathSpan { start: 0, len: 1 };
+    let prefix: |sp|::PathSpan = |sp|::PathSpan { start: 2, len: 1 };
+    expect(|sp|::valid_runtime_path(@steps[..], path, false));
+    expect(!|sp|::valid_runtime_path(@steps[..], path, true));
+    expect(|sp|::structural_paths_select_same_location(@steps[..], first, prefix));
+    expect(!|sp|::structural_path_starts_with(@steps[..], path, prefix));
+    steps[2].b = 1;
+    expect(|sp|::structural_path_starts_with(@steps[..], path, prefix));
+    steps[2].b = 0;
+    expect(!|sp|::valid_runtime_path(@steps[..], prefix, false));
+    steps[2] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_RANGE, a: 7, b: 4 };
+    expect(!|sp|::valid_runtime_path(@steps[..], prefix, false));
+    let outside: |sp|::PathSpan = |sp|::PathSpan { start: 1, len: 18446744073709551615 };
+    expect(!|sp|::structural_path_starts_with(@steps[..], outside, first));
+    expect(!|sp|::valid_runtime_path(@steps[..], outside, true));
+}
