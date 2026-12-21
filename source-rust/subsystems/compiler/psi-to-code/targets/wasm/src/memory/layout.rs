@@ -158,6 +158,11 @@ impl WasmLayouts {
             {
                 (16, 16)
             }
+            StructuralFieldType::AtomicBoundedInteger(b)
+                if b.integer_type().bits() == Some(128) =>
+            {
+                (16, 16)
+            }
             StructuralFieldType::Scalar(s) | StructuralFieldType::Atomic(s) => {
                 self.scalar_size_align(*s)
             }
@@ -439,11 +444,24 @@ impl WasmLayouts {
         by_id: &FlatIdMap<StructuralTypeId, &StructuralTypeDeclaration>,
         visiting: &mut Vec<StructuralTypeId>,
     ) -> WasmTypeLayout {
-        if let StructuralRecordStorage::Authored(authored) = storage {
+        if let StructuralRecordStorage::Authored(authored)
+        | StructuralRecordStorage::AccessView(authored)
+        | StructuralRecordStorage::Accessor(authored) = storage
+        {
             let mut max_align = authored.byte_alignment.max(1);
             let mut max_end = authored.byte_size;
             let mut out = Vec::with_capacity(fields.len());
             for f in fields {
+                if f.relevance.is_erased() {
+                    out.push(WasmFieldLayout {
+                        id: f.id,
+                        offset: 0,
+                        size: 0,
+                        align: 1,
+                        field_type: f.field_type.clone(),
+                    });
+                    continue;
+                }
                 let (sz, al) = self.field_size_align(&f.field_type, by_id, visiting);
                 let off = f
                     .storage
@@ -457,7 +475,7 @@ impl WasmLayouts {
                     align: al.max(1),
                     field_type: f.field_type.clone(),
                 });
-                max_end = max_end.max(off + sz);
+                max_end = max_end.max(off.saturating_add(sz));
                 max_align = max_align.max(al);
             }
             return WasmTypeLayout {
@@ -704,5 +722,85 @@ mod tests {
         assert_eq!(lay64.get(arr_id).unwrap().size, 72);
         let cyc64 = lay64.get(cyc_id).expect("cyclic layout on wasm64");
         assert_eq!((cyc64.size, cyc64.align), (8, 8));
+    }
+
+    #[test]
+    fn access_view_accessor_records_and_128_bit_bounded_atomics_honor_storage_geometry() {
+        use semantic_vocabulary::{
+            AuthoredFieldStorage, AuthoredRecordStorage, BoundedIntegerType, IntegerValue,
+        };
+
+        let u32_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let u128_int = IntegerType::new(IntegerSign::Unsigned, 128).unwrap();
+        let u128_bounded = BoundedIntegerType::new(
+            u128_int,
+            IntegerValue::Unsigned(0),
+            IntegerValue::Unsigned(100),
+        )
+        .unwrap();
+
+        let view_id = StructuralTypeId::new(10).unwrap();
+        let accessor_id = StructuralTypeId::new(11).unwrap();
+        let atomic_id = StructuralTypeId::new(12).unwrap();
+
+        let mut offset_field = make_field(
+            1,
+            StructuralFieldType::Scalar(u32_ty),
+            BindingRelevance::Relevant,
+        );
+        offset_field.storage = Some(AuthoredFieldStorage::Direct { byte_offset: 8 });
+        let erased_u64 = make_field(
+            2,
+            StructuralFieldType::Scalar(u64_ty),
+            BindingRelevance::Erased,
+        );
+        let authored = AuthoredRecordStorage {
+            byte_size: 16,
+            byte_alignment: 4,
+        };
+
+        let decls = vec![
+            make_decl(
+                10,
+                StructuralTypeShape::Record {
+                    fields: vec![offset_field.clone(), erased_u64.clone()],
+                    storage: StructuralRecordStorage::AccessView(authored),
+                },
+            ),
+            make_decl(
+                11,
+                StructuralTypeShape::Record {
+                    fields: vec![offset_field, erased_u64],
+                    storage: StructuralRecordStorage::Accessor(authored),
+                },
+            ),
+            make_decl(
+                12,
+                StructuralTypeShape::Record {
+                    fields: vec![make_field(
+                        3,
+                        StructuralFieldType::AtomicBoundedInteger(Box::new(u128_bounded)),
+                        BindingRelevance::Relevant,
+                    )],
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+        ];
+
+        let layouts = WasmLayouts::build(&decls, &NativeTarget::wasm32_wasi());
+        for id in [view_id, accessor_id] {
+            let layout = layouts.get(id).expect("authored view/accessor layout");
+            assert_eq!((layout.size, layout.align), (16, 4));
+            let WasmTypeLayoutKind::Record { fields } = &layout.kind else {
+                panic!("expected Record layout");
+            };
+            assert_eq!((fields[0].offset, fields[0].size), (8, 4));
+            assert_eq!((fields[1].size, fields[1].align), (0, 1));
+        }
+        let atomic = layouts
+            .get(atomic_id)
+            .expect("128-bit bounded atomic layout");
+        assert_eq!((atomic.size, atomic.align), (16, 16));
     }
 }
