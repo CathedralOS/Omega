@@ -59,6 +59,7 @@ Choose your host, not the target you eventually want to compile for:
 | Host | Archive suffix | Native build target |
 | --- | --- | --- |
 | Windows x64 | `x86_64-pc-windows-msvc.zip` | `windows_x86_64` |
+| Windows ARM64 | `aarch64-pc-windows-msvc.zip` | `windows_arm64` |
 | Apple Silicon macOS | `aarch64-apple-darwin.tar.gz` | `macos_arm64` |
 | Intel macOS | `x86_64-apple-darwin.tar.gz` | `macos_x86_64` |
 | Linux x64 | `x86_64-unknown-linux-gnu.tar.gz` | `linux_x86_64` |
@@ -81,7 +82,8 @@ omega --version
 On Linux, use `sha256sum -c` and the Linux archive name; extraction and PATH
 setup are otherwise the same. Stop if checksum verification fails.
 
-In Windows PowerShell:
+In Windows PowerShell, replace `x86_64` with `aarch64` in both paths for an ARM64
+bundle. Check that the release includes the ARM64 archive before downloading.
 
 ```powershell
 $archive = 'omega-VERSION-x86_64-pc-windows-msvc.zip'

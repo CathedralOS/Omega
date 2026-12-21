@@ -42,6 +42,12 @@ fn host() -> Result<&'static str> {
         target_arch = "x86_64"
     )) {
         Ok("x86_64-pc-windows-msvc")
+    } else if cfg!(all(
+        target_env = "msvc",
+        target_os = "windows",
+        target_arch = "aarch64"
+    )) {
+        Ok("aarch64-pc-windows-msvc")
     } else {
         Err("unsupported release host".into())
     }
