@@ -1,23 +1,20 @@
 // Before publication renumbers machines, project the checked adapter's
 // synchronous call closure onto Psi's normal-return invocation analysis.
-use {control_graph}/control_graph.omg as cg;
-use {control_graph}/required_invocation.omg as solver;
+use {compiler_psi}/required_invocation.omg as solver;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 
-// The solver accepts at most this many direct edges, counting repeats.
-const MAX_CALLS: u64 = 1000000u64;
-
+// Each direct edge comes from a lowered instruction, including repeats.
 data Graph {
     bodies: [|solver|::DirectBodySpan; |ir|::MAX_LOWERED_MACHINES];
     blocks: [|solver|::DirectBlockSpan; |ir|::MAX_LOWERED_BLOCKS];
-    calls: [u32; MAX_CALLS];
+    calls: [u32; |ir|::MAX_LOWERED_INSTS];
     successors: [u32; |ir|::MAX_LOWERED_BLOCKS * 2u64];
     call_count: u32;
     successor_count: u32;
     pending: [u32; |ir|::MAX_LOWERED_MACHINES];
     discovered: u64;
     occupied: [bool8; |ir|::MAX_LOWERED_BLOCKS];
-    transparent_calls: [|cg|::BeforeInvocation; |ir|::MAX_LOWERED_MACHINES];
+    transparent_calls: [|solver|::BeforeInvocation; |ir|::MAX_LOWERED_MACHINES];
     visited: [bool8; |ir|::MAX_LOWERED_BLOCKS];
     stack: [u32; |ir|::MAX_LOWERED_BLOCKS];
 }
@@ -65,7 +62,7 @@ machine discover(
                         block_end: end as u32,
                         entry: (entry - first - 1) as u32
                     };
-                    graph.transparent_calls[slot] = |cg|::BeforeInvocation { enters: false, returns: true };
+                    graph.transparent_calls[slot] = |solver|::BeforeInvocation { enters: false, returns: true };
                     graph.pending[next] = slot as u32;
                     graph.discovered = next + 1;
                     true
@@ -155,10 +152,10 @@ machine connected(
     body: |solver|::DirectBodySpan
 ) -> bool8 {
     let count: u64 = (body.block_end as u64) -| (body.block_start as u64);
-    transition count > 0 && count <= graph.visited.length && count <= graph.stack.length && count <= 1000000 {
+    transition count > 0 && count <= graph.visited.length && count <= graph.stack.length {
         false -> false,
         true -> {
-            _ = |solver|::eval_body_before_invocation_u32(
+            _ = |solver|::eval_body_before_invocation(
                 body,
                 @graph.blocks[..],
                 @graph.calls[..],
@@ -168,7 +165,7 @@ machine connected(
                 @mutable graph.visited[..],
                 @mutable graph.stack[..]
             );
-            uniform(@graph.visited[..], count, true)
+            all_visited(@graph.visited[..], count)
         }
     }
 }
@@ -247,17 +244,17 @@ machine solve(
     test: u64
 ) -> bool8 {
     mutable head: [u32; |ir|::MAX_LOWERED_MACHINES];
-    mutable callers: [u32; MAX_CALLS];
-    mutable links: [u32; MAX_CALLS];
-    mutable summaries: [|cg|::BeforeInvocation; |ir|::MAX_LOWERED_MACHINES];
+    mutable callers: [u32; |ir|::MAX_LOWERED_INSTS];
+    mutable links: [u32; |ir|::MAX_LOWERED_INSTS];
+    mutable summaries: [|solver|::BeforeInvocation; |ir|::MAX_LOWERED_MACHINES];
     mutable queued: [bool8; |ir|::MAX_LOWERED_MACHINES];
     mutable machines: [u32; |ir|::MAX_LOWERED_MACHINES];
     mutable visited: [bool8; |ir|::MAX_LOWERED_BLOCKS];
     mutable blocks: [u32; |ir|::MAX_LOWERED_BLOCKS];
-    transition count <= |ir|::MAX_LOWERED_MACHINES && count <= 1000000 && (graph.call_count as u64) <= MAX_CALLS {
+    transition count <= |ir|::MAX_LOWERED_MACHINES && (graph.call_count as u64) <= |ir|::MAX_LOWERED_INSTS {
         false -> false,
         true -> {
-            let result: u32 = |solver|::invocation_on_return_u32(
+            let result: |solver|::Invocation = |solver|::invocation_on_return(
                 @graph.bodies[..],
                 @graph.blocks[..],
                 @graph.calls[0..graph.call_count as u64],
@@ -274,23 +271,20 @@ machine solve(
                 @mutable visited[..],
                 @mutable blocks[..]
             );
-            // Budget exhaustion leaves queued work. A tentative answer
-            // may still acquire a normal return bypass.
-            result == |cg|::INVOC_REQUIRED && uniform(@queued[..], count, false)
+            result in |solver|::Invocation::Required
         }
     }
 }
 
-machine uniform(
+machine all_visited(
     flags: @[bool8],
-    remaining: u64,
-    expected: bool8
+    remaining: u64
 ) -> bool8
     requires remaining <= flags.length
     terminates by remaining {
     transition {
         remaining == 0 -> true,
-        flags[remaining - 1] != expected -> false,
-        _ -> uniform(flags, remaining - 1, expected)
+        !flags[remaining - 1] -> false,
+        _ -> all_visited(flags, remaining - 1)
     }
 }

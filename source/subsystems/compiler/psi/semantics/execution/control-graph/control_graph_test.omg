@@ -1,7 +1,6 @@
 use dominance.omg as dom;
 use cyclic_components.omg as cycles;
 use control_graph.omg as cg;
-use required_invocation.omg as req;
 
 public trait ControlGraphTests {
     machine run()
@@ -73,7 +72,7 @@ public machine test_dominance_diamond_multi_root_and_invalid()
     require_true(!|dom|::dominance_forest(@offsets[..], @preds[..], @ordered[..], @single[..], @mutable work[..], @mutable nodes[..3]));
 }
 
-public machine test_validation_cycles_and_required_invocation()
+public machine test_validation_and_cycles()
     satisfies ControlGraphTests::run
     crashes? Trap {
     // Validation checks.
@@ -88,45 +87,6 @@ public machine test_validation_cycles_and_required_invocation()
     require_true(|cg|::validate_control_graph(@ids_ok[..], 99u64, @succs_ok[..], 3u64) == |cg|::ERR_MISSING_ENTRY);
     require_true(|cg|::validate_control_graph(@ids_ok[..], 10u64, @succs_bad_tgt[..], 3u64) == |cg|::ERR_UNKNOWN_TARGET);
     require_true(|cg|::validate_control_graph(@ids_ok[..], 10u64, @succs_unreach[..], 3u64) == |cg|::ERR_UNREACHABLE_BLOCK);
-
-    // Required invocation body evaluation:
-    // Machine 0: required target (enters=true, returns=false).
-    // Machine 1: pure helper (enters=false, returns=true).
-    let summaries: [|cg|::BeforeInvocation; 2] = [
-        |cg|::BeforeInvocation { enters: true, returns: false },
-        |cg|::BeforeInvocation { enters: false, returns: true }
-    ];
-
-    // Body A: block 0 calls machine 0 then returns -> Required (never reaches return because callee 0 doesn't return without entering).
-    let body_req: [|cg|::DirectBlockSummary; 1] = [|cg|::DirectBlockSummary { call_mask: |cg|::bit_u64(0u64), returns: true, succ_mask: 0u64 }];
-    let res_req: |cg|::BeforeInvocation = |cg|::eval_body_before_invocation(@body_req[..], 1u64, 0u64, @summaries[..], 2u64);
-    require_true(|cg|::classify_invocation_on_return(res_req) == |cg|::INVOC_REQUIRED);
-
-    // Body B: block 0 branches to block 1 (calls machine 0) or block 2 (calls machine 1 and returns) -> Bypassed.
-    let body_byp: [|cg|::DirectBlockSummary; 3] = [
-        |cg|::DirectBlockSummary {
-            call_mask: 0u64,
-            returns: false,
-            succ_mask: |cg|::bit_u64(1u64) | |cg|::bit_u64(2u64)
-        },
-        |cg|::DirectBlockSummary {
-            call_mask: |cg|::bit_u64(0u64),
-            returns: true,
-            succ_mask: 0u64
-        },
-        |cg|::DirectBlockSummary {
-            call_mask: |cg|::bit_u64(1u64),
-            returns: true,
-            succ_mask: 0u64
-        }
-    ];
-    let res_byp: |cg|::BeforeInvocation = |cg|::eval_body_before_invocation(@body_byp[..], 3u64, 0u64, @summaries[..], 2u64);
-    require_true(|cg|::classify_invocation_on_return(res_byp) == |cg|::INVOC_BYPASSED);
-
-    // Body C: block 0 only calls machine 1 and returns -> Unreached.
-    let body_unr: [|cg|::DirectBlockSummary; 1] = [|cg|::DirectBlockSummary { call_mask: |cg|::bit_u64(1u64), returns: true, succ_mask: 0u64 }];
-    let res_unr: |cg|::BeforeInvocation = |cg|::eval_body_before_invocation(@body_unr[..], 1u64, 0u64, @summaries[..], 2u64);
-    require_true(|cg|::classify_invocation_on_return(res_unr) == |cg|::INVOC_UNREACHED);
 }
 
 public machine test_csr_transpose_reachability_and_postorder()
@@ -461,212 +421,6 @@ public machine test_dominance_large_multi_entry_graph()
     require_true(|dom|::dominance_forest(@offsets[..], @preds[..edge_count], @ordered[..], @roots[..], @mutable work[..], @mutable nodes[..]));
     require_true(!|dom|::has_parent(nodes[71]) && nodes[71].depth == 1u32);
     require_true(!|dom|::dominates(nodes[68], nodes[71]) && nodes[69].parent == 68u32);
-}
-
-machine init_72_machine_chain(
-    bodies: @mutable [|req|::DirectBodySpan],
-    blocks: @mutable [|req|::DirectBlockSpan],
-    calls: @mutable [u32],
-    idx: u64
-)
-    requires 72u64 <= bodies.length
-    requires 75u64 <=
-    blocks.length
-    requires 72u64 <= calls.length
-    requires idx <= 72u64
-    terminates by 72u64 - idx {
-    transition idx < 72u64 {
-        false -> {},
-        true -> {
-            match idx < 71u64 {
-                true -> {
-                    calls[idx] = (idx + 1u64) as u32;
-                    blocks[idx] = |req|::DirectBlockSpan {
-                        call_start: idx as u32,
-                        call_end: (idx + 1u64) as u32,
-                        succ_start: 0u32,
-                        succ_end: 0u32,
-                        returns: true
-                    };
-                    bodies[idx] = |req|::DirectBodySpan {
-                        entry: 0u32,
-                        block_start: idx as u32,
-                        block_end: (idx + 1u64) as u32,
-                        has_body: true
-                    };
-                },
-                false -> {
-                    blocks[idx] = |req|::DirectBlockSpan {
-                        call_start: 0u32,
-                        call_end: 0u32,
-                        succ_start: 0u32,
-                        succ_end: 0u32,
-                        returns: true
-                    };
-                    bodies[idx] = |req|::DirectBodySpan {
-                        entry: 0u32,
-                        block_start: idx as u32,
-                        block_end: (idx + 1u64) as u32,
-                        has_body: true
-                    };
-                }
-            };
-            init_72_machine_chain(bodies, blocks, calls, idx + 1u64)
-        }
-    }
-}
-
-public machine test_required_invocation_u32_unbounded()
-    satisfies ControlGraphTests::run
-    crashes? Trap {
-    // 1. 72-machine forwarding chain: 0 -> 1 -> ... -> 71 (past the 64-machine bitmask limit).
-    mutable bodies: [|req|::DirectBodySpan; 72];
-    mutable blocks: [|req|::DirectBlockSpan; 75];
-    mutable calls: [u32; 72];
-    mutable successors: [u32; 4];
-    init_72_machine_chain(@mutable bodies[..], @mutable blocks[..], @mutable calls[..], 0u64);
-
-    mutable caller_head: [u32; 72];
-    mutable caller_nodes_caller: [u32; 72];
-    mutable caller_nodes_next: [u32; 72];
-    mutable summaries: [|cg|::BeforeInvocation; 72];
-    mutable queued: [bool8; 72];
-    mutable machine_pending: [u32; 72];
-    mutable visited: [bool8; 4];
-    mutable block_pending: [u32; 4];
-
-    let req_status: u32 = |req|::invocation_on_return_u32(
-        @bodies[..],
-        @blocks[..],
-        @calls[..],
-        @successors[..],
-        72u64,
-        0u64,
-        71u64,
-        @mutable caller_head[..],
-        @mutable caller_nodes_caller[..],
-        @mutable caller_nodes_next[..],
-        @mutable summaries[..],
-        @mutable queued[..],
-        @mutable machine_pending[..],
-        @mutable visited[..],
-        @mutable block_pending[..]
-    );
-    require_true(req_status == |cg|::INVOC_REQUIRED);
-
-    // 2. Replace machine 35 with a 3-block branch: block 0 -> {1 (calls 36), 2 (returns directly)} -> Bypassed.
-    successors[0u64] = 1u32;
-    successors[1u64] = 2u32;
-    blocks[72u64] = |req|::DirectBlockSpan {
-        call_start: 0u32,
-        call_end: 0u32,
-        succ_start: 0u32,
-        succ_end: 2u32,
-        returns: false
-    };
-    blocks[73u64] = |req|::DirectBlockSpan {
-        call_start: 35u32,
-        call_end: 36u32,
-        succ_start: 0u32,
-        succ_end: 0u32,
-        returns: true
-    };
-    blocks[74u64] = |req|::DirectBlockSpan {
-        call_start: 0u32,
-        call_end: 0u32,
-        succ_start: 0u32,
-        succ_end: 0u32,
-        returns: true
-    };
-    bodies[35u64] = |req|::DirectBodySpan {
-        entry: 0u32,
-        block_start: 72u32,
-        block_end: 75u32,
-        has_body: true
-    };
-    let byp_status: u32 = |req|::invocation_on_return_u32(
-        @bodies[..],
-        @blocks[..],
-        @calls[..],
-        @successors[..],
-        72u64,
-        0u64,
-        71u64,
-        @mutable caller_head[..],
-        @mutable caller_nodes_caller[..],
-        @mutable caller_nodes_next[..],
-        @mutable summaries[..],
-        @mutable queued[..],
-        @mutable machine_pending[..],
-        @mutable visited[..],
-        @mutable block_pending[..]
-    );
-    require_true(byp_status == |cg|::INVOC_BYPASSED);
-
-    // 3. Unbounded self-recursion before calling required target -> Unreached.
-    // Machine 0 calls 1; machine 1 calls [1, 2]; machine 2 is required.
-    let rec_calls: [u32; 3] = [1u32, 1u32, 2u32];
-    let rec_blocks: [|req|::DirectBlockSpan; 3] = [
-        |req|::DirectBlockSpan {
-            call_start: 0u32,
-            call_end: 1u32,
-            succ_start: 0u32,
-            succ_end: 0u32,
-            returns: true
-        },
-        |req|::DirectBlockSpan {
-            call_start: 1u32,
-            call_end: 3u32,
-            succ_start: 0u32,
-            succ_end: 0u32,
-            returns: true
-        },
-        |req|::DirectBlockSpan {
-            call_start: 0u32,
-            call_end: 0u32,
-            succ_start: 0u32,
-            succ_end: 0u32,
-            returns: true
-        }
-    ];
-    let rec_bodies: [|req|::DirectBodySpan; 3] = [
-        |req|::DirectBodySpan {
-            entry: 0u32,
-            block_start: 0u32,
-            block_end: 1u32,
-            has_body: true
-        },
-        |req|::DirectBodySpan {
-            entry: 0u32,
-            block_start: 1u32,
-            block_end: 2u32,
-            has_body: true
-        },
-        |req|::DirectBodySpan {
-            entry: 0u32,
-            block_start: 2u32,
-            block_end: 3u32,
-            has_body: true
-        }
-    ];
-    let unr_status: u32 = |req|::invocation_on_return_u32(
-        @rec_bodies[..],
-        @rec_blocks[..],
-        @rec_calls[..],
-        @successors[..],
-        3u64,
-        0u64,
-        2u64,
-        @mutable caller_head[..],
-        @mutable caller_nodes_caller[..],
-        @mutable caller_nodes_next[..],
-        @mutable summaries[..],
-        @mutable queued[..],
-        @mutable machine_pending[..],
-        @mutable visited[..],
-        @mutable block_pending[..]
-    );
-    require_true(unr_status == |cg|::INVOC_UNREACHED);
 }
 
 public machine test_machine_block_index_pool_and_fail_closed()

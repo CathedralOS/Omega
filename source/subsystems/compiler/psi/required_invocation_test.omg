@@ -1,0 +1,384 @@
+use required_invocation.omg as req;
+
+public trait RequiredInvocationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap {
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_ordered_calls_before_return()
+    satisfies RequiredInvocationTests::run
+    crashes? Trap {
+    // Machine 0 enters the target, 1 returns and 2 stops without entering.
+    let summaries: [|req|::BeforeInvocation; 3] = [
+        |req|::BeforeInvocation { enters: true, returns: false },
+        |req|::BeforeInvocation { enters: false, returns: true },
+        |req|::BeforeInvocation { enters: false, returns: false }
+    ];
+    let body: |req|::DirectBodySpan = |req|::DirectBodySpan { entry: 0, block_start: 0, block_end: 3, has_body: true };
+    mutable blocks: [|req|::DirectBlockSpan; 3] = [
+        |req|::DirectBlockSpan { succ_end: 2, .. },
+        |req|::DirectBlockSpan { call_end: 1, returns: true, .. },
+        |req|::DirectBlockSpan { call_start: 1, call_end: 2, returns: true, .. }
+    ];
+    let successors: [u32; 2] = [1, 2];
+    mutable calls: [u32; 2] = [0, 1];
+    mutable visited: [bool8; 3];
+    mutable pending: [u32; 3];
+    let bypass: |req|::BeforeInvocation = |req|::eval_body_before_invocation(
+        body,
+        @blocks[..],
+        @calls[..],
+        @successors[..],
+        @summaries[..],
+        3,
+        @mutable visited[..],
+        @mutable pending[..]
+    );
+    require_true(|req|::classify_invocation_on_return(bypass) in |req|::Invocation::Bypassed);
+    blocks[0] = |req|::DirectBlockSpan { call_end: 2, returns: true, .. };
+    calls[1] = 2;
+    let required: |req|::BeforeInvocation = |req|::eval_body_before_invocation(
+        body,
+        @blocks[..],
+        @calls[..],
+        @successors[..],
+        @summaries[..],
+        3,
+        @mutable visited[..],
+        @mutable pending[..]
+    );
+    require_true(|req|::classify_invocation_on_return(required) in |req|::Invocation::Required);
+    // Reversing the same callees changes the answer. A call mask lost this distinction.
+    calls[0] = 2;
+    calls[1] = 0;
+    let stopped: |req|::BeforeInvocation = |req|::eval_body_before_invocation(
+        body,
+        @blocks[..],
+        @calls[..],
+        @successors[..],
+        @summaries[..],
+        3,
+        @mutable visited[..],
+        @mutable pending[..]
+    );
+    require_true(|req|::classify_invocation_on_return(stopped) in |req|::Invocation::Unreached);
+}
+
+machine init_72_machine_chain(
+    bodies: @mutable [|req|::DirectBodySpan],
+    blocks: @mutable [|req|::DirectBlockSpan],
+    calls: @mutable [u32],
+    idx: u64
+)
+    requires 72u64 <= bodies.length
+    requires 75u64 <=
+    blocks.length
+    requires 72u64 <= calls.length
+    requires idx <= 72u64
+    terminates by 72u64 - idx {
+    transition idx < 72u64 {
+        false -> {},
+        true -> {
+            match idx < 71u64 {
+                true -> {
+                    calls[idx] = (idx + 1u64) as u32;
+                    blocks[idx] = |req|::DirectBlockSpan {
+                        call_start: idx as u32,
+                        call_end: (idx + 1u64) as u32,
+                        succ_start: 0u32,
+                        succ_end: 0u32,
+                        returns: true
+                    };
+                    bodies[idx] = |req|::DirectBodySpan {
+                        entry: 0u32,
+                        block_start: idx as u32,
+                        block_end: (idx + 1u64) as u32,
+                        has_body: true
+                    };
+                },
+                false -> {
+                    blocks[idx] = |req|::DirectBlockSpan {
+                        call_start: 0u32,
+                        call_end: 0u32,
+                        succ_start: 0u32,
+                        succ_end: 0u32,
+                        returns: true
+                    };
+                    bodies[idx] = |req|::DirectBodySpan {
+                        entry: 0u32,
+                        block_start: idx as u32,
+                        block_end: (idx + 1u64) as u32,
+                        has_body: true
+                    };
+                }
+            };
+            init_72_machine_chain(bodies, blocks, calls, idx + 1u64)
+        }
+    }
+}
+
+public machine test_required_invocation_across_72_machines()
+    satisfies RequiredInvocationTests::run
+    crashes? Trap {
+    // 1. 72-machine forwarding chain: 0 -> 1 -> ... -> 71 (past the 64-machine bitmask limit).
+    mutable bodies: [|req|::DirectBodySpan; 72];
+    mutable blocks: [|req|::DirectBlockSpan; 75];
+    mutable calls: [u32; 72];
+    mutable successors: [u32; 4];
+    init_72_machine_chain(@mutable bodies[..], @mutable blocks[..], @mutable calls[..], 0u64);
+
+    mutable caller_head: [u32; 72];
+    mutable caller_nodes_caller: [u32; 72];
+    mutable caller_nodes_next: [u32; 72];
+    mutable summaries: [|req|::BeforeInvocation; 72];
+    mutable queued: [bool8; 72];
+    mutable machine_pending: [u32; 72];
+    mutable visited: [bool8; 4];
+    mutable block_pending: [u32; 4];
+
+    let req_status: |req|::Invocation = |req|::invocation_on_return(
+        @bodies[..],
+        @blocks[..],
+        @calls[..],
+        @successors[..],
+        72u64,
+        0u64,
+        71u64,
+        @mutable caller_head[..],
+        @mutable caller_nodes_caller[..],
+        @mutable caller_nodes_next[..],
+        @mutable summaries[..],
+        @mutable queued[..],
+        @mutable machine_pending[..],
+        @mutable visited[..],
+        @mutable block_pending[..]
+    );
+    require_true(req_status in |req|::Invocation::Required);
+
+    // 2. Replace machine 35 with a 3-block branch: block 0 -> {1 (calls 36), 2 (returns directly)} -> Bypassed.
+    successors[0u64] = 1u32;
+    successors[1u64] = 2u32;
+    blocks[72u64] = |req|::DirectBlockSpan {
+        call_start: 0u32,
+        call_end: 0u32,
+        succ_start: 0u32,
+        succ_end: 2u32,
+        returns: false
+    };
+    blocks[73u64] = |req|::DirectBlockSpan {
+        call_start: 35u32,
+        call_end: 36u32,
+        succ_start: 0u32,
+        succ_end: 0u32,
+        returns: true
+    };
+    blocks[74u64] = |req|::DirectBlockSpan {
+        call_start: 0u32,
+        call_end: 0u32,
+        succ_start: 0u32,
+        succ_end: 0u32,
+        returns: true
+    };
+    bodies[35u64] = |req|::DirectBodySpan {
+        entry: 0u32,
+        block_start: 72u32,
+        block_end: 75u32,
+        has_body: true
+    };
+    let byp_status: |req|::Invocation = |req|::invocation_on_return(
+        @bodies[..],
+        @blocks[..],
+        @calls[..],
+        @successors[..],
+        72u64,
+        0u64,
+        71u64,
+        @mutable caller_head[..],
+        @mutable caller_nodes_caller[..],
+        @mutable caller_nodes_next[..],
+        @mutable summaries[..],
+        @mutable queued[..],
+        @mutable machine_pending[..],
+        @mutable visited[..],
+        @mutable block_pending[..]
+    );
+    require_true(byp_status in |req|::Invocation::Bypassed);
+
+    // 3. Unbounded self-recursion before calling required target -> Unreached.
+    // Machine 0 calls 1; machine 1 calls [1, 2]; machine 2 is required.
+    let rec_calls: [u32; 3] = [1u32, 1u32, 2u32];
+    let rec_blocks: [|req|::DirectBlockSpan; 3] = [
+        |req|::DirectBlockSpan {
+            call_start: 0u32,
+            call_end: 1u32,
+            succ_start: 0u32,
+            succ_end: 0u32,
+            returns: true
+        },
+        |req|::DirectBlockSpan {
+            call_start: 1u32,
+            call_end: 3u32,
+            succ_start: 0u32,
+            succ_end: 0u32,
+            returns: true
+        },
+        |req|::DirectBlockSpan {
+            call_start: 0u32,
+            call_end: 0u32,
+            succ_start: 0u32,
+            succ_end: 0u32,
+            returns: true
+        }
+    ];
+    let rec_bodies: [|req|::DirectBodySpan; 3] = [
+        |req|::DirectBodySpan {
+            entry: 0u32,
+            block_start: 0u32,
+            block_end: 1u32,
+            has_body: true
+        },
+        |req|::DirectBodySpan {
+            entry: 0u32,
+            block_start: 1u32,
+            block_end: 2u32,
+            has_body: true
+        },
+        |req|::DirectBodySpan {
+            entry: 0u32,
+            block_start: 2u32,
+            block_end: 3u32,
+            has_body: true
+        }
+    ];
+    let unr_status: |req|::Invocation = |req|::invocation_on_return(
+        @rec_bodies[..],
+        @rec_blocks[..],
+        @rec_calls[..],
+        @successors[..],
+        3u64,
+        0u64,
+        2u64,
+        @mutable caller_head[..],
+        @mutable caller_nodes_caller[..],
+        @mutable caller_nodes_next[..],
+        @mutable summaries[..],
+        @mutable queued[..],
+        @mutable machine_pending[..],
+        @mutable visited[..],
+        @mutable block_pending[..]
+    );
+    require_true(unr_status in |req|::Invocation::Unreached);
+}
+
+public machine test_required_invocation_revisits_all_shared_callers()
+    satisfies RequiredInvocationTests::run
+    crashes? Trap {
+    // Six callers each traverse the same six returning leaves in reverse
+    // worklist order before reaching machine 12. Each newly returning leaf
+    // wakes all six callers, even though the callers' own answers stay fixed.
+    mutable bodies: [|req|::DirectBodySpan; 13];
+    mutable blocks: [|req|::DirectBlockSpan; 12];
+    mutable calls: [u32; 42];
+    let successors: [u32; 0] = [];
+    fill(@mutable bodies, @mutable blocks, @mutable calls, 0u64);
+    mutable head: [u32; 13];
+    mutable callers: [u32; 42];
+    mutable links: [u32; 42];
+    mutable summaries: [|req|::BeforeInvocation; 13];
+    mutable queued: [bool8; 13];
+    mutable pending: [u32; 13];
+    mutable visited: [bool8; 1];
+    mutable stack: [u32; 1];
+    let answer: |req|::Invocation = |req|::invocation_on_return(
+        @bodies[..],
+        @blocks[..],
+        @calls[..],
+        @successors[..],
+        13u64,
+        6u64,
+        12u64,
+        @mutable head[..],
+        @mutable callers[..],
+        @mutable links[..],
+        @mutable summaries[..],
+        @mutable queued[..],
+        @mutable pending[..],
+        @mutable visited[..],
+        @mutable stack[..]
+    );
+    require_true(answer in |req|::Invocation::Required);
+    require_true(!queued[6] && !queued[11] && summaries[6].enters && summaries[11].enters);
+    let short: |req|::Invocation = |req|::invocation_on_return(
+        @bodies[..],
+        @blocks[..],
+        @calls[..],
+        @successors[..],
+        13u64,
+        6u64,
+        12u64,
+        @mutable head[..],
+        @mutable callers[..],
+        @mutable links[..],
+        @mutable summaries[..],
+        @mutable queued[..],
+        @mutable pending[..],
+        @mutable visited[..],
+        @mutable stack[..0]
+    );
+    require_true(short in |req|::Invocation::Incomplete);
+
+    machine fill(
+        bodies: @mutable [|req|::DirectBodySpan; 13],
+        blocks: @mutable [|req|::DirectBlockSpan; 12],
+        calls: @mutable [u32; 42],
+        index: u64
+    )
+        requires index <= 6u64
+        terminates by 6u64 - index {
+        match index < 6u64 {
+            true -> {
+                bodies[index] = |req|::DirectBodySpan {
+                    has_body: true,
+                    entry: 0,
+                    block_start: index as u32,
+                    block_end: (index + 1) as u32
+                };
+                blocks[index] = |req|::DirectBlockSpan { returns: true, .. };
+                bodies[index + 6] = |req|::DirectBodySpan {
+                    has_body: true,
+                    entry: 0,
+                    block_start: (index + 6) as u32,
+                    block_end: (index + 7) as u32
+                };
+                let first: u64 = index * 7;
+                blocks[index + 6] = |req|::DirectBlockSpan {
+                    call_start: first as u32,
+                    call_end: (first + 7) as u32,
+                    returns: true,
+                    ..
+                };
+                calls[first] = 5;
+                calls[first + 1] = 4;
+                calls[first + 2] = 3;
+                calls[first + 3] = 2;
+                calls[first + 4] = 1;
+                calls[first + 5] = 0;
+                calls[first + 6] = 12;
+                fill(bodies, blocks, calls, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
