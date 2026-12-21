@@ -36,25 +36,10 @@ pub(crate) struct AccessObservation {
     )>,
 }
 
-#[derive(Clone)]
-pub(crate) enum PolicyRegion {
-    Subject,
-    Field { owner: String, field: String },
-}
-
-pub(super) struct AccessPolicyPlan {
-    pub issuance: Issuance,
-    pub readers: Vec<(PolicyRegion, Vec<ExpressionHandle>)>,
-    pub writers: Vec<(PolicyRegion, Vec<ExpressionHandle>)>,
-    pub observations: Vec<(
-        PolicyRegion,
-        Option<(
-            access_vocabulary::ObservationDemand,
-            access_vocabulary::AccessExposure,
-        )>,
-    )>,
-    pub has_field_entries: bool,
-}
+pub(crate) use prepared_source::view_policies::PolicyRegion;
+pub(super) type AccessPolicyPlan =
+    prepared_source::view_policies::AccessPolicyPlan<ExpressionHandle>;
+pub(super) type Issuance = prepared_source::view_policies::Issuance<ExpressionHandle>;
 
 pub(crate) struct Issuer {
     pub name: String,
@@ -88,42 +73,7 @@ pub(super) fn library_member(
     library_member_in_resolved(context.syntax, context.resolved, path, module, member)
 }
 
-pub(super) fn library_member_in_resolved(
-    syntax: &syntax_trees::SyntaxTrees,
-    resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
-    path: &[syntax_trees::identifier::Identifier],
-    module: &[&str],
-    member: &str,
-) -> bool {
-    use language_core::bundled_files::BundledFile;
-    use semantic_vocabulary::SourceLocator;
-    let Some(expected_file) = BundledFile::from_core_module_components(module) else {
-        return false;
-    };
-    let (alias, selected) = match path {
-        [alias, selected] => {
-            let spelling = alias.as_str(syntax);
-            let qualifier = SourceLocator::alias_component(spelling).unwrap_or(spelling);
-            (qualifier, selected.as_str(syntax))
-        }
-        [qualified] => {
-            let Some(locator) = qualified.locator(syntax) else {
-                return false;
-            };
-            if let Some(alias) = locator.alias {
-                (alias, locator.declaration)
-            } else if let Some(pair) = locator.direct_member() {
-                pair
-            } else {
-                return false;
-            }
-        }
-        _ => return false,
-    };
-    selected == member
-        && resolved.bundled_file_for_alias(path[0].source_span().source_id, alias)
-            == Some(expected_file)
-}
+pub(super) use symbol_resolved_trees::schema::library_member_in_resolved;
 
 fn argument_value(
     context: &SideTableContext<'_>,
@@ -140,11 +90,6 @@ fn argument_value(
         TypeReferenceNode::ConstExpression(value) => Some(*value),
         _ => None,
     }
-}
-
-pub(super) enum Issuance {
-    Unrestricted,
-    Only(Vec<ExpressionHandle>),
 }
 
 fn policy_plan(

@@ -1,5 +1,7 @@
 # Stage 03 · Symbol-resolved trees to typed trees
 
+The typed table stores exact numerator and denominator pairs for unlanded decimal literals by expression slot. This includes mathematical clauses with no executable type.
+
 Stage 03 records bare layout operands in `TypedSideTable::applied_call_argument` by call slot and ordinal. Explicit references retain their type-reference slots.
 
 The [source driver](../../../driver/side_table_pipeline.rs) passes the

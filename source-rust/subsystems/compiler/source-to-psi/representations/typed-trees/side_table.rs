@@ -1654,6 +1654,8 @@ const fn hash_field_application_key(key: (TypeId, u32)) -> u32 {
 /// with zero `HashMap`/`BTreeMap`.
 #[derive(Debug, Clone, Default, record_storage::Record)]
 pub struct TypedSideTable {
+    /// Unlanded finite decimal operands, sorted by dense expression slot.
+    exact_decimals: Vec<(u32, (bignum::BigInt, bignum::BigInt))>,
     pub qualifications: Qualifications,
     pub type_pool: TypePool,
     pub expr_types: DenseU32Table,
@@ -1708,6 +1710,7 @@ impl PartialEq for TypedSideTable {
             && self.symbol_types == other.symbol_types
             && self.sym_storage_usage == other.sym_storage_usage
             && self.expr_meaning_kinds == other.expr_meaning_kinds
+            && self.exact_decimals == other.exact_decimals
             && self.expr_result_routes == other.expr_result_routes
             && self.coercions == other.coercions
             && self.member_fields == other.member_fields
@@ -1732,6 +1735,30 @@ impl PartialEq for TypedSideTable {
 impl Eq for TypedSideTable {}
 
 impl TypedSideTable {
+    /// Called in dense expression order, including untyped mathematical clauses.
+    pub fn record_decimal(&mut self, slot: u32, literal: &numeric_literals::FloatLiteral) {
+        if literal.landing().is_none()
+            && let Some(value) = bignum::BigRational::from_decimal_str(literal.text())
+        {
+            debug_assert!(
+                self.exact_decimals
+                    .last()
+                    .is_none_or(|(previous, _)| *previous < slot)
+            );
+            self.exact_decimals.push((
+                slot,
+                (value.numerator().clone(), value.denominator().clone()),
+            ));
+        }
+    }
+
+    pub fn exact_decimal(&self, slot: u32) -> Option<&(bignum::BigInt, bignum::BigInt)> {
+        let index = self
+            .exact_decimals
+            .binary_search_by_key(&slot, |(key, _)| *key)
+            .ok()?;
+        Some(&self.exact_decimals[index].1)
+    }
     /// Pre-sizes all dense sentinel tables in O(1) from arena slot counts and pre-seeds
     /// canonical builtin types (`1..=18`) in [`Self::type_pool`].
     pub fn from_counts(counts: TypedSideTableCounts) -> Self {
@@ -1744,6 +1771,7 @@ impl TypedSideTable {
             symbol_types: DenseU32Table::new(counts.symbol_count),
             sym_storage_usage: vec![0; counts.symbol_count],
             expr_meaning_kinds: vec![0; counts.expression_count],
+            exact_decimals: Vec::new(),
             expr_result_routes: vec![0; counts.expression_count],
             coercions: Vec::new(),
             member_fields: Vec::new(),

@@ -352,76 +352,7 @@ impl<'a> SideTableContext<'a> {
         &self,
         type_ref: TypeReferenceHandle,
     ) -> String {
-        use syntax_trees::types::TypeReferenceNode;
-        if !type_ref.is_valid() {
-            return String::new();
-        }
-        match self.syntax.type_references.type_reference(type_ref) {
-            TypeReferenceNode::Named(name) => name.as_str(self.syntax).to_owned(),
-            TypeReferenceNode::Generic {
-                base_name,
-                arguments,
-                ..
-            } => {
-                let base = base_name.as_str(self.syntax).to_owned();
-                let args = self
-                    .syntax
-                    .type_references
-                    .type_reference_handles(*arguments);
-                if args.is_empty() {
-                    base
-                } else {
-                    let formatted: Vec<String> = args
-                        .iter()
-                        .map(|&arg| self.format_schema_type_reference(arg))
-                        .collect();
-                    format!("{base}<{}>", formatted.join(", "))
-                }
-            }
-            TypeReferenceNode::Constrained {
-                base_type,
-                constraints,
-            } => {
-                let base_str = self.format_schema_type_reference(*base_type);
-                let domain_names: Vec<String> = self
-                    .syntax
-                    .type_references
-                    .constraints(*constraints)
-                    .iter()
-                    .map(|constraint| constraint.name.as_str(self.syntax).to_owned())
-                    .collect();
-                if domain_names.is_empty() {
-                    base_str
-                } else {
-                    format!("{base_str} in {}", domain_names.join(" + "))
-                }
-            }
-            TypeReferenceNode::Reference {
-                access, referee, ..
-            } => {
-                let prefix = match access {
-                    language_core::ReferenceAccess::Shared => "@",
-                    language_core::ReferenceAccess::Mutable => "@mutable ",
-                    language_core::ReferenceAccess::WriteOnly => "@write ",
-                };
-                format!("{prefix}{}", self.format_schema_type_reference(*referee))
-            }
-            TypeReferenceNode::Slice { element_type, .. } => {
-                format!("[{}]", self.format_schema_type_reference(*element_type))
-            }
-            TypeReferenceNode::FixedArray {
-                element_type,
-                length,
-                ..
-            } => {
-                format!(
-                    "[{}; {length:?}]",
-                    self.format_schema_type_reference(*element_type)
-                )
-            }
-            TypeReferenceNode::Unit => "()".to_owned(),
-            other => format!("{other:?}"),
-        }
+        symbol_resolved_trees::schema::format_schema_type_reference(self.syntax, type_ref)
     }
 
     pub(in super::super) fn bind_boundary_member(

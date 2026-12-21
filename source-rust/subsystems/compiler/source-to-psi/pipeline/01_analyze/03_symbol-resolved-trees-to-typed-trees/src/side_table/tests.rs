@@ -6482,3 +6482,23 @@ fn record_literals_check_the_declared_domain_of_each_owner() {
         assert_eq!(typed.typed, repeated);
     }
 }
+
+#[test]
+fn mathematical_decimals_preserve_exact_unlanded_operands() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let operands = ["9007199254740993.5", "1.5f32", "1.5f64", "NaN", "inf"].map(|text| {
+        syntax.expressions.insert(ExpressionNode::Float(
+            syntax_trees::FloatSpelling::generated(text),
+        ))
+    });
+    let dense = syntax.dense_index();
+    let resolved = symbol_resolved_trees::side_table::ResolvedSideTable::from_dense_index(&dense);
+    let typed = type_resolved_syntax(&syntax, &dense, &resolved);
+    let decimal = |handle| typed.exact_decimal(dense.expression_slot(handle).unwrap());
+    let (numerator, denominator) = decimal(operands[0]).unwrap();
+    assert_eq!(numerator.to_u128(), Some(18014398509481987));
+    assert_eq!(denominator.to_u128(), Some(2));
+    for &landed in &operands[1..] {
+        assert!(decimal(landed).is_none());
+    }
+}

@@ -12,8 +12,8 @@
 // into `EstablishAccessReference` and those registered boundary calls; `publish`
 // then emits the view storage, plans, and inputs onto the `TerminalModule`.
 
-// This module handles only closed, target-independent plans recognized by
-// `policy.rs` (no type parameters, no domain arguments, no policy applications).
+// This module handles only closed, target-independent plans settled by
+// Stage 04 (no type parameters, no domain arguments, no policy applications).
 // Issuance-only or reader/writer plans without `observe` stay on the ordinary
 // access-domain path (`policy_plan` returns `Some`, so `placed` returns `Ok(None)`).
 mod policy;
@@ -39,7 +39,6 @@ use terminal_psi::{
 
 const LAYOUT: &[&str] = &["language", "core", "memory", "layout"];
 const ACCESS: &[&str] = &["language", "core", "memory", "access"];
-const REFLECT: &[&str] = &["language", "core", "types", "reflect"];
 
 pub(super) fn is_plan(context: &SideTableContext<'_>, source: MachineSource) -> bool {
     let MachineSource::ConformanceMember {
@@ -214,20 +213,14 @@ pub(super) fn placed(
         return Err(fail());
     };
     let schema_fields = schema_fields.clone();
-    let placement = policy::placement(
-        context,
-        layout,
-        access,
-        &context.format_schema_type_reference(*schema_ref),
-        &schema_fields,
-    )
-    .ok_or_else(|| {
-        crate::refuse(
-            machine,
-            terminal_check_tables::Construct::Machine,
-            crate::Unserved::Type("unsettled fixed layout or access plan"),
-        )
-    })?;
+    let placement = policy::placement(context, *layout_ref, policy, *schema_ref, &schema_fields)
+        .ok_or_else(|| {
+            crate::refuse(
+                machine,
+                terminal_check_tables::Construct::Machine,
+                crate::Unserved::Type("unsettled fixed layout or access plan"),
+            )
+        })?;
     let mut fields = Vec::new();
     let mut members = Vec::new();
     let mut image_fields = Vec::new();

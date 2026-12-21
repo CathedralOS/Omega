@@ -1695,7 +1695,9 @@ dependencies = [
 name = "prepared-source"
 version = "0.1.0"
 dependencies = [
+ "access-vocabulary",
  "arena",
+ "layout-plans",
  "numeric-literals",
  "semantic-vocabulary",
  "source-admission",
@@ -3410,6 +3412,7 @@ dependencies = [
 name = "typed-trees-to-prepared-typed-trees"
 version = "0.1.0"
 dependencies = [
+ "access-vocabulary",
  "application-identity",
  "arena",
  "bignum",
@@ -3430,6 +3433,7 @@ dependencies = [
  "symbols",
  "syntax-trees",
  "typed-trees",
+ "wire",
 ]
 
 [[package]]

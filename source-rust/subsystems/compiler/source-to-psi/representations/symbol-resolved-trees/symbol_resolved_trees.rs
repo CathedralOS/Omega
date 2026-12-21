@@ -15,3 +15,4 @@ pub mod side_table;
 
 pub use side_table::*;
 pub use source_declarations::declaration_selection;
+pub mod schema;

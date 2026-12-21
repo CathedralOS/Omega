@@ -761,6 +761,19 @@ fn resolve_item_body_inner(
                     );
                 }
             }
+            if let Some(policy) = domain.access_policy.as_deref()
+                && policy.application.is_none()
+            {
+                resolve_static_machine_argument(
+                    ast,
+                    sink,
+                    symbols,
+                    item_scope,
+                    source_id,
+                    policy,
+                    NS_CONFORMANCE,
+                );
+            }
             if let Some(application) = domain
                 .access_policy
                 .as_deref()

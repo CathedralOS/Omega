@@ -1,5 +1,7 @@
 # Resolving names in parsed Omega source
 
+Domain policy aliases bind to conformance symbols alongside other static arguments. Stage 04 keys closed plans by these symbols.
+
 Each generated entry state has a scope for parameters, locals and contracts.
 Only an authored state introduces a callable name. A helper named `entry`
 therefore resolves through the usual lexical lookup.
