@@ -1,6 +1,7 @@
 // Unit tests for immediate folding, power-of-two strength reduction, and scoped-range integration.
 
 use super::*;
+use crate::instruction_selection::selection::value_transport;
 use legalized_operations::{
     LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
     LegalizedScalarInstructionKind, LegalizedScalarReturn, LegalizedScalarReturnValue,
@@ -374,10 +375,7 @@ fn immediate_constants_elides_single_use_and_keeps_shared_or_self_referencing_co
         .iter()
         .filter_map(|instruction| instruction.result.map(|result| result.value))
         .collect();
-    let required_values = crate::instruction_selection::selection::value_transport::required_values(
-        &func,
-        &all_results,
-    );
+    let required_values = value_transport::required_values(&func, &all_results, Default::default());
     let aarch64 = ImmediateConstants::analyze(
         &func,
         caps(target::Architecture::Aarch64),
@@ -623,10 +621,7 @@ fn immediate_constants_folds_exact_add_sub_and_compare_across_widths_and_predica
         .iter()
         .filter_map(|instruction| instruction.result.map(|result| result.value))
         .collect();
-    let required_values = crate::instruction_selection::selection::value_transport::required_values(
-        &func,
-        &all_results,
-    );
+    let required_values = value_transport::required_values(&func, &all_results, Default::default());
     let analyzed = ImmediateConstants::analyze(
         &func,
         caps,
@@ -821,10 +816,7 @@ fn branch_compare_folds_left_constant_less_than_and_right_constant_less_or_equal
         .iter()
         .filter_map(|instruction| instruction.result.map(|result| result.value))
         .collect();
-    let required_values = crate::instruction_selection::selection::value_transport::required_values(
-        &func,
-        &all_results,
-    );
+    let required_values = value_transport::required_values(&func, &all_results, Default::default());
     let analyzed = ImmediateConstants::analyze(&func, caps, &[0usize], &[], &required_values, None);
 
     // Positive: `20 < x` folds to `!(x < 21)` for branch compares only.
@@ -1059,8 +1051,7 @@ fn immediate_constants_folds_byte_subslice_read_indices_within_u12() {
         subtract_i64_immediate: true,
         compare_i64_immediate: true,
     };
-    let required =
-        crate::instruction_selection::selection::value_transport::required_values(&func, &[]);
+    let required = value_transport::required_values(&func, &[], Default::default());
     let analyzed = ImmediateConstants::analyze(&func, caps, &[usize::MAX], &[], &required, None);
 
     assert!(!analyzed.is_folded_constant(&func.blocks[0].instructions[0]));
@@ -1292,7 +1283,7 @@ fn immediate_constants_folds_power_of_two_multiply_and_unsigned_divide() {
         subtract_i64_immediate: true,
         compare_i64_immediate: true,
     };
-    let required = crate::instruction_selection::selection::value_transport::required_values(
+    let required = value_transport::required_values(
         &func,
         &[
             v_exact_mul,
@@ -1303,6 +1294,7 @@ fn immediate_constants_folds_power_of_two_multiply_and_unsigned_divide() {
             v_smul,
             v_non_pow2,
         ],
+        Default::default(),
     );
     let analyzed =
         ImmediateConstants::analyze(&func, caps, &[usize::MAX], &[v_x, v_sx], &required, None);
@@ -1612,7 +1604,7 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
     ];
 
     let func = function_with_instructions(instructions, v_sdiv_pos);
-    let required = crate::instruction_selection::selection::value_transport::required_values(
+    let required = value_transport::required_values(
         &func,
         &[
             v_sdiv_pos,
@@ -1628,6 +1620,7 @@ fn proved_value_ranges_folds_signed_power_of_two_div_rem_and_static_compares() {
             v_cmp_mid_neg,
             v_cmp_ranged_pos,
         ],
+        Default::default(),
     );
     let ranges = MachineValueRanges {
         parameters: vec![
@@ -1947,8 +1940,13 @@ fn scoped_ranges_fold_saturating_comparisons_only_inside_the_proved_bound() {
                 None,
             );
             let required_for = |roots: &[ValueId]| {
-                crate::instruction_selection::selection::value_transport::required_values_with_ranges(
-                    &function, roots, None, None, &scoped, true,
+                value_transport::required_values(
+                    &function,
+                    roots,
+                    value_transport::DemandInputs {
+                        ranges: Some(&scoped),
+                        ..Default::default()
+                    },
                 )
             };
             let required = required_for(&[]);
@@ -2096,9 +2094,10 @@ fn scoped_ranges_propagates_masked_and_shifted_ssa_for_signed_div_rem() {
         }),
     }];
     let func = function_with_blocks(vec![(v_x, i64_type())], blocks);
-    let required = crate::instruction_selection::selection::value_transport::required_values(
+    let required = value_transport::required_values(
         &func,
         &[v_x, v_masked, v_div_pos, v_rem_pos, v_div_neg],
+        Default::default(),
     );
     let caps = ImmediateCapabilities {
         architecture: target::Architecture::Aarch64,
@@ -2808,13 +2807,13 @@ fn scoped_orders_follow_guarded_values_and_merge_all_arrivals() {
     // The sorted pair proves <= but allows equality. Only a strict comparison
     // needs the upper parameter at runtime. The return keeps the lower one.
     let demand = |root| {
-        crate::instruction_selection::selection::value_transport::required_values_with_ranges(
+        value_transport::required_values(
             &function,
             &[value(root)],
-            None,
-            None,
-            &analysis,
-            true,
+            value_transport::DemandInputs {
+                ranges: Some(&analysis),
+                ..Default::default()
+            },
         )
     };
     let sorted = demand(13);
@@ -3363,10 +3362,14 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
         }
     }
     let scoped = super::super::scoped_ranges::ScopedValueRanges::analyze(&func, None, None);
-    let demands =
-        crate::instruction_selection::selection::value_transport::required_values_with_ranges(
-            &func, &roots, None, None, &scoped, true,
-        );
+    let demands = value_transport::required_values(
+        &func,
+        &roots,
+        value_transport::DemandInputs {
+            ranges: Some(&scoped),
+            ..Default::default()
+        },
+    );
     for (index, result) in roots.iter().take(masks.len()).enumerate() {
         assert_eq!(demands.bitwise_source(*result), (index < 2).then_some(v_x));
         assert_eq!(demands.contains(&masks[index]), index >= 2);
@@ -3376,7 +3379,7 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
         assert_eq!(demands.bitwise_source(combined), guarded.then_some(v_x));
         assert_eq!(demands.contains(&intermediate), !guarded);
     }
-    let required = crate::instruction_selection::selection::value_transport::required_values(
+    let required = value_transport::required_values(
         &func,
         &[
             v_x,
@@ -3387,6 +3390,7 @@ fn scoped_ranges_branch_guard_folds_then_arm_while_else_and_join_stay_sound() {
             v_else_lt0,
             v_join_lt0,
         ],
+        Default::default(),
     );
     let caps = ImmediateCapabilities {
         architecture: target::Architecture::Aarch64,
@@ -3579,9 +3583,10 @@ fn scoped_ranges_loop_induction_variable_unlocks_div_rem_in_body() {
     ];
 
     let func = function_with_blocks(Vec::new(), blocks);
-    let required = crate::instruction_selection::selection::value_transport::required_values(
+    let required = value_transport::required_values(
         &func,
         &[v_zero, v_i_phi, v_cond, v_div, v_rem, v_i_next],
+        Default::default(),
     );
     let caps = ImmediateCapabilities {
         architecture: target::Architecture::Aarch64,
@@ -3734,9 +3739,10 @@ fn scoped_ranges_cfg_join_uses_union_not_intersection() {
         vec![(v_cond, bool_type), (v_x, i64_type()), (v_y, i64_type())],
         blocks,
     );
-    let required = crate::instruction_selection::selection::value_transport::required_values(
+    let required = value_transport::required_values(
         &func,
         &[v_cond, v_x, v_y, v_joined, v_div, v_le20],
+        Default::default(),
     );
     let ranges = MachineValueRanges {
         parameters: vec![
@@ -3903,40 +3909,35 @@ fn immediate_folding_policy_gates_power_of_two_and_static_compare_and_dce() {
 
     // Negative twin: `allow_scalar_cleanup = false` disables dead pure-scalar DCE
     // and range-driven bitwise mask elision.
-    let required_no_cleanup =
-        crate::instruction_selection::selection::value_transport::required_values_with_ranges(
-            &func,
-            &[v_param, v_cmp, v_masked],
-            None,
-            None,
-            &scoped,
-            false,
-        );
-    assert!(
-        !crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
-            &func.blocks[0].instructions[6],
-            &required_no_cleanup,
-        )
+    let required_no_cleanup = value_transport::required_values(
+        &func,
+        &[v_param, v_cmp, v_masked],
+        value_transport::DemandInputs {
+            ranges: Some(&scoped),
+            allow_scalar_cleanup: false,
+            ..Default::default()
+        },
     );
+    assert!(!value_transport::is_dead_elidable_scalar(
+        &func.blocks[0].instructions[6],
+        &required_no_cleanup,
+    ));
     assert!(required_no_cleanup.bitwise_source(v_masked).is_none());
 
     // Positive twin: `allow_scalar_cleanup = true` elides the dead pure scalar
     // and records the unchanged bitwise source.
-    let required_with_cleanup =
-        crate::instruction_selection::selection::value_transport::required_values_with_ranges(
-            &func,
-            &[v_param, v_cmp, v_masked],
-            None,
-            None,
-            &scoped,
-            true,
-        );
-    assert!(
-        crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
-            &func.blocks[0].instructions[6],
-            &required_with_cleanup,
-        )
+    let required_with_cleanup = value_transport::required_values(
+        &func,
+        &[v_param, v_cmp, v_masked],
+        value_transport::DemandInputs {
+            ranges: Some(&scoped),
+            ..Default::default()
+        },
     );
+    assert!(value_transport::is_dead_elidable_scalar(
+        &func.blocks[0].instructions[6],
+        &required_with_cleanup,
+    ));
     assert_eq!(
         required_with_cleanup.bitwise_source(v_masked),
         Some(v_param)
@@ -4138,10 +4139,7 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
             },
         }],
     };
-    let required = crate::instruction_selection::selection::value_transport::required_values(
-        &invoke_func,
-        &[],
-    );
+    let required = value_transport::required_values(&invoke_func, &[], Default::default());
     let imm = ImmediateConstants::analyze(&invoke_func, caps, &[2], &[], &required, None);
     assert!(
         !imm.is_folded_constant(&invoke_func.blocks[0].instructions[0]),
@@ -4259,8 +4257,7 @@ fn immediate_constants_retains_invoke_no_normal_selector_and_boolean_guard_opera
             },
         ],
     };
-    let required_guard =
-        crate::instruction_selection::selection::value_transport::required_values(&guard_func, &[]);
+    let required_guard = value_transport::required_values(&guard_func, &[], Default::default());
     let imm_guard =
         ImmediateConstants::analyze(&guard_func, caps, &[3, 0], &[], &required_guard, None);
     assert!(

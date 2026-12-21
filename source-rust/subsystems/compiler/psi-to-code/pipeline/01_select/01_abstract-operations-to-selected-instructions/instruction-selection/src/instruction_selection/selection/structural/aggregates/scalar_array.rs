@@ -585,6 +585,7 @@ mod tests {
     use crate::instruction_selection::native_geometry::{NativeFunction, NativeGeometries};
     use crate::instruction_selection::selection::construction::scalar_graph::operation_control::OpenBlock;
     use crate::instruction_selection::selection::structural::access_lifecycles::tests::with_builder;
+    use crate::instruction_selection::selection::value_transport;
     use calling_conventions::{CallSignature, CallingPolicy, evaluate_call_plan};
     use legalized_operations::{
         LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarInstruction,
@@ -773,12 +774,14 @@ mod tests {
                 NativeTarget::host(),
             )
             .unwrap();
-            let required =
-                crate::instruction_selection::selection::value_transport::required_values_with_publication(
-                    &function,
-                    &[],
-                    builder.publication,
-                );
+            let required = value_transport::required_values(
+                &function,
+                &[],
+                value_transport::DemandInputs {
+                    publication: builder.publication,
+                    ..Default::default()
+                },
+            );
             assert_eq!(required.contains(&v0), !pooled);
             assert_eq!(required.contains(&v1), !pooled);
             let (decl, inputs) = function.native_layout_inputs();
@@ -1084,13 +1087,14 @@ mod tests {
             let source = NativeFunction::new(&function, geometries.get(decl, inputs).unwrap());
             let aliasing = PlaceAliasingFacts::analyze(&source);
             let plan = ByteSliceArrayAliasPlan::analyze(&function, &aliasing, None);
-            let required =
-                crate::instruction_selection::selection::value_transport::required_values_with_aliases(
-                    &function,
-                    &[],
-                    None,
-                    Some(&plan),
-                );
+            let required = value_transport::required_values(
+                &function,
+                &[],
+                value_transport::DemandInputs {
+                    byte_slice_aliases: Some(&plan),
+                    ..Default::default()
+                },
+            );
             (plan, required, arr_op, src_place, elem_vals, const_vals)
         };
 

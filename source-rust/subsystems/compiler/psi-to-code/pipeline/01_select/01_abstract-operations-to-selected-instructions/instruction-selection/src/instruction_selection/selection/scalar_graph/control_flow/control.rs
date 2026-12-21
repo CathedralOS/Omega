@@ -1680,6 +1680,7 @@ fn materialized_branch_compare_index(
 mod tests {
     use super::{BooleanGuard, BooleanGuards, branch_suffix_start};
     use crate::instruction_selection::native_geometry::{NativeFunction, NativeGeometry};
+    use crate::instruction_selection::selection::value_transport;
     use calling_conventions::{CallSignature, CallingPolicy, evaluate_call_plan};
     use legalized_operations::*;
     use operation_operands::values::ValueBinding;
@@ -1974,10 +1975,7 @@ mod tests {
         let geometry = NativeGeometry::new(&[], HOST()).unwrap();
         // Positive: dead `BooleanNot(v_cond)` in the false block is not required and does not block branch fusion.
         let dead_fn = build(false);
-        let dead_req = crate::instruction_selection::selection::value_transport::required_values(
-            &dead_fn,
-            &[],
-        );
+        let dead_req = value_transport::required_values(&dead_fn, &[], Default::default());
         assert!(!dead_req.contains(&v_not));
         let dead_src = NativeFunction::new(&dead_fn, &geometry);
         assert_eq!(
@@ -1987,10 +1985,7 @@ mod tests {
 
         // Negative: live `BooleanNot(v_cond)` returned by the false block keeps `v_cond` materialized.
         let live_fn = build(true);
-        let live_req = crate::instruction_selection::selection::value_transport::required_values(
-            &live_fn,
-            &[],
-        );
+        let live_req = value_transport::required_values(&live_fn, &[], Default::default());
         assert!(live_req.contains(&v_not));
         let live_src = NativeFunction::new(&live_fn, &geometry);
         assert_eq!(
@@ -2883,10 +2878,7 @@ mod tests {
                 let x_reg = builder.register(v_x, x_site, u64_ty).unwrap();
                 builder.definitions.push((v_x, x_reg, x_site, u64_ty));
                 builder.required_values =
-                    crate::instruction_selection::selection::transport::value_transport::required_values(
-                        &function,
-                        &[],
-                    );
+                    crate::instruction_selection::selection::transport::value_transport::required_values(&function, &[], Default::default());
                 let caps = integer_arithmetic::ImmediateCapabilities {
                     architecture: target.architecture,
                     add_i64_immediate: true,
@@ -3166,10 +3158,7 @@ mod tests {
                     let b_reg = builder.register(v_b, b_site, bool_ty).unwrap();
                     builder.definitions.push((v_b, b_reg, b_site, bool_ty));
                     builder.required_values =
-                        crate::instruction_selection::selection::transport::value_transport::required_values(
-                            &function,
-                            &[],
-                        );
+                        crate::instruction_selection::selection::transport::value_transport::required_values(&function, &[], Default::default());
                     let terminator = build(
                         &branch,
                         0,

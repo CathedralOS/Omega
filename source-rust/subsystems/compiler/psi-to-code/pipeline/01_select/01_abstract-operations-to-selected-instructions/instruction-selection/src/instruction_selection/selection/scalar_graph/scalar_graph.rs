@@ -31,6 +31,7 @@ pub(crate) use crate::instruction_selection::selection::model::SelectedInstructi
 pub(crate) use crate::instruction_selection::selection::scalar_call_abi::{
     incoming_float_transfer, integer_carrier_normalization, scalar_stack_placement,
 };
+use crate::instruction_selection::selection::value_transport;
 pub(crate) use calling_conventions::ValueLocation;
 pub(crate) use legalized_operations::{
     LegalizedScalarInstructionKind, SaturatingCarrier, TrappingForm, TrappingOperation,
@@ -298,15 +299,16 @@ pub(crate) fn select_function(
         proved_ranges.machine(source.machine),
         Some(proved_ranges),
     );
-    let required_values =
-        crate::instruction_selection::selection::value_transport::required_values_with_ranges(
-            source,
-            &assembly_values,
+    let required_values = value_transport::required_values(
+        source,
+        &assembly_values,
+        value_transport::DemandInputs {
             publication,
-            Some(&byte_slice_aliases),
-            &scoped_ranges,
-            input.target_scalar_cleanup,
-        );
+            byte_slice_aliases: Some(&byte_slice_aliases),
+            ranges: Some(&scoped_ranges),
+            allow_scalar_cleanup: input.target_scalar_cleanup,
+        },
+    );
     let mut builder = Builder {
         environment,
         backings,
@@ -762,12 +764,10 @@ pub(crate) fn select_function(
             if byte_output::emit(operation, open.id, open.start, &mut builder)? {
                 continue;
             }
-            if crate::instruction_selection::selection::value_transport::is_dead_elidable_scalar(
-                operation,
-                &builder.required_values,
-            ) || absorbed_branch_constants
-                .binary_search(&operation.operation)
-                .is_ok()
+            if value_transport::is_dead_elidable_scalar(operation, &builder.required_values)
+                || absorbed_branch_constants
+                    .binary_search(&operation.operation)
+                    .is_ok()
             {
                 builder
                     .pending_provenance
@@ -1640,8 +1640,7 @@ pub(crate) struct Builder<'a> {
     pub(crate) x86_sha_ni: bool,
     pub(crate) x86_wide_compare_exchange: bool,
     pub(crate) remainder_masks: Vec<(ValueId, u64)>, // Sorted `(constant_value, divisor - 1)` for power-of-two unsigned remainder folding.
-    pub(crate) required_values:
-        crate::instruction_selection::selection::value_transport::RequiredValues,
+    pub(crate) required_values: value_transport::RequiredValues,
     pub(crate) class: RegisterClassId, // Default 64-bit integer GPR class.
     pub(crate) constraints: &'a SelectedSelectionConstraints,
     pub(crate) catalog: &'a PreparedRegisterConstraintCatalog,
