@@ -1112,6 +1112,22 @@ public machine register_specialization(
     }
 }
 
+public machine get_expr_const(
+    prepared: @PreparedSyntaxSideTable,
+    expression_id: u32
+) -> ConstValue {
+    transition expression_id == 0u32 {
+        true -> const_none(),
+        false -> {
+            let expr_slot: u64 = (expression_id - 1u32) as u64;
+            transition expr_slot < MAX_PREPARED_EXPRS {
+                true -> prepared.expr_const[expr_slot],
+                false -> const_none()
+            }
+        }
+    }
+}
+
 public machine get_sym_const(
     prepared: @PreparedSyntaxSideTable,
     sym_id: u32

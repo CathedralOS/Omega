@@ -3642,6 +3642,49 @@ public machine test_boundary_inferred_generics_const_float_struct_and_nominal_da
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_DOMAIN_APPLICATION);
 }
 
+machine check_inference_shapes(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    clauses: @|machines|::ClausePage,
+    caller: u32,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    expected: u32,
+    formals: @[u32],
+    actuals: @[u32],
+    index: u64
+)
+    crashes? Trap
+    requires formals.length == actuals.length && index <= formals.length
+    terminates by formals.length - index {
+    transition {
+        index == formals.length -> {},
+        _ -> {
+            typed.pool.args[1] = formals[index];
+            typed.expr_types[7] = actuals[index];
+            prepared.calls[10] = |pside|::PreparedCall { .. };
+            |prep|::prepare_machine_body(tables, resolved, typed, clauses, |machines|::Machine { statements: make_span(0u64, 1u64),.. }, caller, prepared);
+            require_ok(|prep|::is_ok(prepared) && |pside|::machine_spec(prepared.calls[10]) == expected);
+            check_inference_shapes(tables, resolved, typed, clauses, caller, prepared, expected, formals, actuals, index + 1)
+        }
+    }
+}
+
+machine nested_arrays(
+    pool: @mutable |tside|::TypePool,
+    element: u32,
+    levels: u64
+) -> u32
+    terminates by levels {
+    transition {
+        levels == 0 -> element,
+        _ -> {
+            let array: u32 = |tside|::intern_array(pool, element, |tside|::FixedArrayLength::Literal { value: 2 });
+            nested_arrays(pool, array, levels - 1)
+        }
+    }
+}
+
 public machine test_stage04_deferred_layout_data_domain_trailing_inference_and_bool_const_args()
     satisfies PrepareSyntaxTests::run
     crashes? Trap {
@@ -4054,20 +4097,19 @@ public machine test_stage04_deferred_layout_data_domain_trailing_inference_and_b
     typed.pool.args_count = 8;
     let formal_pair: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, pair_symbol, 4, 2);
     let actual_pair: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, pair_symbol, 6, 2);
-    typed.pool.args[1] = formal_pair;
-    typed.expr_types[7] = actual_pair;
     let direct_spec: u32 = |pside|::machine_spec(prepared.calls[10]);
-    prepared.calls[10] = |pside|::PreparedCall { .. };
-    |prep|::prepare_machine_body(
-        @tables,
-        @resolved,
-        @typed,
-        @clauses,
-        |machines|::Machine { statements: make_span(0u64, 1u64), .. },
-        caller_sym,
-        @mutable prepared
-    );
-    require_ok(|prep|::is_ok(@prepared) && |pside|::machine_spec(prepared.calls[10]) == direct_spec);
+    let formal_slice: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, visit_c_ty, 0, 0);
+    let actual_slice: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, ctx_ty, 0, 0);
+    let borrowed_formal: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, formal_slice, |tside|::REF_ACCESS_SHARED, 0);
+    let borrowed_actual: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, actual_slice, |tside|::REF_ACCESS_SHARED, 0);
+    let deep_formal: u32 = nested_arrays(@mutable typed.pool, visit_c_ty, 16);
+    let deep_actual: u32 = nested_arrays(@mutable typed.pool, ctx_ty, 16);
+    require_ok(deep_actual != 0 && deep_formal != 0);
+
+    // Each shape must recover the same specialization of the original call.
+    let formals: [u32; 4] = [formal_pair, borrowed_formal, formal_slice, deep_formal];
+    let actuals: [u32; 4] = [actual_pair, actual_slice, borrowed_actual, deep_actual];
+    check_inference_shapes(@tables, @resolved, @mutable typed, @clauses, caller_sym, @mutable prepared, direct_spec, @formals[..], @actuals[..], 0);
 
     // Negative twin: uninferrable trailing generic parameter fails closed with PREP_REFUSAL_STATIC_ARITY_MISMATCH.
     |prep|::prepare_machine_body(

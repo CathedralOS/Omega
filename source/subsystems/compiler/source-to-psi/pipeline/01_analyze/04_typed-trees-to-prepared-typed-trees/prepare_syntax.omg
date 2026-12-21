@@ -40,6 +40,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {typed_trees_type_system_indices}/substitution.omg;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use layout_queries.omg;
+use static_arguments.omg as static_args;
 use {stage04_applied_conformances}/applied_conformances.omg as app_conf;
 use {stage04_applied_implementation_args}/applied_implementation_args.omg as app_impl;
 use {stage04_call_sites}/call_sites.omg;
@@ -57,7 +58,7 @@ const WORKLIST_FUEL: u64 = |exprs|::EXPRESSION_CAPACITY * 2u64 + |flow|::STATEME
 const MAX_U64: u64 = 18446744073709551615u64;
 const MAX_U32_U64: u64 = 4294967295u64;
 const MIN_I64_MAGNITUDE: u64 = 9223372036854775808u64;
-const MAX_SPEC_TYPE_ARGS: u64 = 16u64;
+const MAX_SPEC_TYPE_ARGS: u64 = |static_args|::MAX_SPEC_TYPE_ARGS;
 const MAX_TEMPLATE_BINDERS: u64 = 32u64;
 
 const WORK_STMT: u8 = 1u8;
@@ -210,22 +211,6 @@ machine increment_u32_saturating(
     match current_value < 4294967295u32 {
         true -> current_value + 1u32,
         false -> current_value
-    }
-}
-
-machine get_expr_const(
-    prepared: @|pside|::PreparedSyntaxSideTable,
-    handle: |rel|::PageHandle
-) -> |pside|::ConstValue {
-    transition handle.arena_index == 0u32 {
-        true -> |pside|::const_none(),
-        false -> {
-            let expr_slot: u64 = (handle.arena_index - 1u32) as u64;
-            transition expr_slot < |pside|::MAX_PREPARED_EXPRS {
-                true -> prepared.expr_const[expr_slot],
-                false -> |pside|::const_none()
-            }
-        }
     }
 }
 
@@ -1277,7 +1262,7 @@ machine valid_indexed_entry(
     expression: |exprs|::TableCastExpression
 ) -> bool {
     let arguments: |rel|::PageHandleSpan = expression.semantic_domain.arguments;
-    let operand: |pside|::ConstValue = get_expr_const(prepared, expression.value);
+    let operand: |pside|::ConstValue = |pside|::get_expr_const(prepared, expression.value.arena_index);
     transition {
         domain == 0 || domain > typed.domain_predicates.length || arguments.count != 1 -> false,
         _ -> {
@@ -1292,7 +1277,7 @@ machine valid_indexed_entry(
                     let handle: |rel|::PageHandle = typed.fact_values[fact - 1];
                     let site: u64 = handle.arena_index as u64;
                     let bound: |pside|::ConstValue = match tables.type_references.nodes[actual - 1] {
-                        |type_nodes|::TypeReferenceNode::ConstExpression { expression as term } -> get_expr_const(prepared, term),
+                        |type_nodes|::TypeReferenceNode::ConstExpression { expression as term } -> |pside|::get_expr_const(prepared, term.arena_index),
                         _ -> |pside|::const_none()
                     };
                     transition {
@@ -1872,26 +1857,6 @@ machine resolve_entered_machine(
     }
 }
 
-// A bare name can also denote a binder or a value. Only closed types
-// can be keyed by the selected declaration alone.
-machine concrete_type_symbol(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    symbol: u32
-) -> u32 {
-    let id: u64 = symbol as u64;
-    transition id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) {
-        false -> |rside|::SYMBOL_NONE,
-        true -> {
-            let kind: u8 = resolved.symbol_kind[id - 1];
-            match (kind == |rside|::KIND_BUILTIN_TYPE || kind == |rside|::KIND_DATA || kind == |rside|::KIND_MACHINE || kind == |rside|::KIND_CONSTANT
-                    || kind == |rside|::KIND_TRAIT || kind == |rside|::KIND_CONFORMANCE) && resolved.type_parameters[id - 1].count == 0 {
-                true -> symbol,
-                false -> |rside|::SYMBOL_NONE
-            }
-        }
-    }
-}
-
 machine applied_template_symbol(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     symbol: u32
@@ -2011,10 +1976,10 @@ machine applied_operand(
                 match argument {
                     |exprs|::StaticMachineArgument::Name { path, application } -> {
                         let raw: u32 = resolved.static_syms[slot];
-                        let bound: bool = caller_binder(resolved, caller, raw);
+                        let bound: bool = |static_args|::caller_binder(resolved, caller, raw);
                         let operand: u32 = match bound {
                             true -> raw,
-                            false -> concrete_type_symbol(resolved, raw)
+                            false -> |static_args|::concrete_type_symbol(resolved, raw)
                         };
                         transition operand == 0 || path.count == 0 || application.member.arena_index != 0 || |exprs|::has_application(application) {
                             true -> false,
@@ -2339,7 +2304,8 @@ machine extract_call_static_type_args(
                                     true -> {
                                         let type_node: |type_nodes|::TypeReferenceNode = tables.type_references.nodes[type_slot];
                                         match type_node {
-                                            |type_nodes|::TypeReferenceNode::ConstExpression { expression } -> get_expr_const(prepared, expression),
+                                            |type_nodes|::TypeReferenceNode::ConstExpression { expression } ->
+                                                |pside|::get_expr_const(prepared, expression.arena_index),
                                             _ -> |pside|::const_none()
                                         }
                                     },
@@ -2361,10 +2327,10 @@ machine extract_call_static_type_args(
                                 match |exprs|::has_application(application) {
                                     true -> applied_operand(tables, resolved, typed, caller, raw_sym, application, @mutable pending[offset], prepared),
                                     false -> {
-                                        let concrete: u32 = concrete_type_symbol(resolved, raw_sym);
+                                        let concrete: u32 = |static_args|::concrete_type_symbol(resolved, raw_sym);
                                         match {
                                             concrete != |rside|::SYMBOL_NONE -> concrete,
-                                            caller_binder(resolved, caller, raw_sym) -> raw_sym,
+                                            |static_args|::caller_binder(resolved, caller, raw_sym) -> raw_sym,
                                             target_generic_param_is_value(tables, resolved, target_sym, offset) && raw_sym > 0u32 && ((raw_sym - 1u32) as u64) < |rside|::MAX_SYMBOLS -> {
                                                 let raw_kind: u8 = resolved.symbol_kind[(raw_sym - 1u32) as u64];
                                                 match raw_kind == |rside|::KIND_LOCAL || raw_kind == |rside|::KIND_PARAMETER || raw_kind == |rside|::KIND_PATTERN_BINDING {
@@ -2394,7 +2360,7 @@ machine extract_call_static_type_args(
                                 let type_node: |type_nodes|::TypeReferenceNode = tables.type_references.nodes[(type_reference.arena_index - 1u32) as u64];
                                 match type_node {
                                     |type_nodes|::TypeReferenceNode::ConstExpression { expression } -> {
-                                        let folded: |pside|::ConstValue = get_expr_const(prepared, expression);
+                                        let folded: |pside|::ConstValue = |pside|::get_expr_const(prepared, expression.arena_index);
                                         match (folded.kind == |pside|::CONST_UINT && folded.u64_val <= MAX_U32_U64) || folded.kind == |pside|::CONST_BOOL {
                                             true -> folded,
                                             false -> |pside|::const_none()
@@ -2428,9 +2394,9 @@ machine extract_call_static_type_args(
                 let structured: u32 = match {
                     pending[offset].count != 0 || |pside|::callback_spec(@prepared.specs, resolved_arg_sym) != 0 -> |tside|::TYPE_NONE,
                     typed_integer -> supplied,
-                    literal || is_valid_const_arg || caller_binder(resolved, caller, resolved_arg_sym) -> |tside|::TYPE_NONE,
+                    literal || is_valid_const_arg || |static_args|::caller_binder(resolved, caller, resolved_arg_sym) -> |tside|::TYPE_NONE,
                     static_arg in |exprs|::StaticMachineArgument::TypeReference || static_arg in |exprs|::StaticMachineArgument::Name ->
-                        static_structure(resolved, typed, caller, supplied),
+                        |static_args|::static_structure(resolved, typed, caller, supplied),
                     _ -> |tside|::TYPE_NONE
                 };
                 match !consistent || (resolved_arg_sym == |rside|::SYMBOL_NONE && structured == |tside|::TYPE_NONE && !is_valid_const_arg) {
@@ -2534,7 +2500,7 @@ machine forwarded_callback(
                 match tables.expressions.nodes[slot - 1] {
                     |exprs|::ExpressionNode::Call { value } -> {
                         let binder: u32 = name(tables, resolved, value.callee);
-                        match caller_binder(resolved, owner, binder) && value.receiver.arena_index == 0 && value.evidence_arguments.count == 0
+                        match |static_args|::caller_binder(resolved, owner, binder) && value.receiver.arena_index == 0 && value.evidence_arguments.count == 0
                                 && written_arguments(tables, value).count == 0 && parameters(tables, resolved, owner, value.arguments, value.arguments.count) {
                             true -> binder,
                             false -> 0
@@ -2604,7 +2570,7 @@ machine permits_forwarded_wait(
         _ -> {
             let binder: u32 = prepared.forwarded_callback[member - 1];
             let signature: u32 = signature_of(typed, binder);
-            let actual: u32 = concrete_type_symbol(resolved, resolved.static_syms[first - 1]);
+            let actual: u32 = |static_args|::concrete_type_symbol(resolved, resolved.static_syms[first - 1]);
             let supplied: u64 = actual as u64;
             let contract: |tside|::WaitingContract = typed.waiting[member - 1];
             transition {
@@ -2786,7 +2752,7 @@ machine layout_type(
 ) -> bool {
     let slot: u64 = (symbol as u64) -| 1;
     transition {
-        slot >= resolved.symbol_kind.length || slot >= typed.sym_types.length || concrete_type_symbol(resolved, symbol) == 0 -> false,
+        slot >= resolved.symbol_kind.length || slot >= typed.sym_types.length || |static_args|::concrete_type_symbol(resolved, symbol) == 0 -> false,
         _ -> {
             let kind: u8 = resolved.symbol_kind[slot];
             let declared: u32 = typed.sym_types[slot];
@@ -2950,7 +2916,7 @@ machine bind_contract(
                             arguments,
                             first,
                             offset + 1,
-                            open || caller_binder(resolved, caller, supplied),
+                            open || |static_args|::caller_binder(resolved, caller, supplied),
                             prepared
                         )
                     }
@@ -2980,7 +2946,7 @@ machine contract_operand(
                     transition {
                         actual == 0 || actual >(resolved.symbol_count as u64) || actual > typed.sym_types.length || actual > resolved.symbol_kind.length || expected == 0 ->
                             false,
-                        caller != 0 && caller_binder(resolved, caller, symbol) -> typed.sym_types[actual - 1] == expected,
+                        caller != 0 && |static_args|::caller_binder(resolved, caller, symbol) -> typed.sym_types[actual - 1] == expected,
                         resolved.symbol_kind[actual - 1] == |rside|::KIND_CONSTANT -> typed.sym_types[actual - 1] == expected,
                         resolved.symbol_kind[actual - 1] != |rside|::KIND_MACHINE || resolved.type_parameters[actual - 1].count != 0 -> false,
                         _ -> {
@@ -3105,7 +3071,10 @@ machine receiver_argument(
             match tables.expressions.static_arguments[position - 1] {
                 |exprs|::StaticMachineArgument::Name { path, application } ->
                     match path.count == 1 && path.start.generation == generation && path.start.arena_index != 0 && application.member.arena_index == 0
-                            && !|exprs|::has_application(application) && caller_binder(resolved, caller, binder) && conformance_trait(resolved, binder) == owner {
+                            && !|exprs|::has_application(application) && |static_args|::caller_binder(resolved, caller, binder) && conformance_trait(
+                            resolved,
+                            binder
+                        ) == owner {
                         true -> binder,
                         false -> 0
                     },
@@ -3255,7 +3224,7 @@ machine prepare_call_expression(
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, span_start, span_end, callee_sym),
                 _ -> {
                     match {
-                        receiver == |tside|::TYPE_NONE || enclosing_generic_owner(resolved, caller) == |rside|::SYMBOL_NONE -> {
+                        receiver == |tside|::TYPE_NONE || |static_args|::enclosing_generic_owner(resolved, caller) == |rside|::SYMBOL_NONE -> {
                             match receiver == |tside|::TYPE_NONE || |tside|::portable_boundary_receiver(resolved, @typed.pool, receiver) {
                                 true -> {
                                     prepared.calls[expr_slot].target = |pside|::CallTarget::Boundary { application: application };
@@ -3346,10 +3315,8 @@ machine prepare_call_expression(
             // A requirement may be a static state or a named machine head.
             // Both must select the trait declared by this receiver binder.
             let requirement: bool = parent_is_trait && parent > 0 && (parent as u64) <= resolved.symbol_is_boundary_trait.length && !resolved.symbol_is_boundary_trait[(parent - 1) as u64]
-                && (call_value.target_is_static || raw_callee_sym == callee_sym) && caller_binder(resolved, caller, receiver_symbol) && conformance_trait(
-                resolved,
-                receiver_symbol
-            ) == parent;
+                && (call_value.target_is_static || raw_callee_sym == callee_sym) && |static_args|::caller_binder(resolved, caller, receiver_symbol)
+                && conformance_trait(resolved, receiver_symbol) == parent;
             // A concrete receiver has already selected its default body.
             // Its trait arguments precede the member's written arguments.
             let application: u32 = typed.default_trait_applications[expr_slot];
@@ -3387,9 +3354,9 @@ machine prepare_call_expression(
             let expected_runtime_count: u32 = |pside|::get_sym_param_count(prepared, body_sym);
             let runtime_arity_mismatch: bool = arity_known && call_value.arity != expected_runtime_count;
 
-            let caller_generic_owner: u32 = enclosing_generic_owner(resolved, caller);
+            let caller_generic_owner: u32 = |static_args|::enclosing_generic_owner(resolved, caller);
             let body_enclosing_generics: u32 = |pside|::get_sym_enclosing_generic_param_count(prepared, body_sym);
-            let body_generic_owner: u32 = enclosing_generic_owner(resolved, body_sym);
+            let body_generic_owner: u32 = |static_args|::enclosing_generic_owner(resolved, body_sym);
             let nested_enclosing_call: bool = entered.entered_via_state && supplied_static_count == 0u32 && ((target_sym == caller && expected_generic_count > 0u32)
                 || (body_enclosing_generics > 0u32 && caller_generic_owner != |rside|::SYMBOL_NONE && body_generic_owner == caller_generic_owner));
 
@@ -3450,7 +3417,7 @@ machine prepare_call_expression(
                                     mutable pending: [PendingApplication; MAX_SPEC_TYPE_ARGS] = zero_value::<[PendingApplication; MAX_SPEC_TYPE_ARGS]>();
                                     let captured: u64 = match provider != 0 && |tside|::type_kind(@typed.pool, application) == |tside|::TY_KIND_GENERIC_INSTANCE {
                                         true ->
-                                            extract_inferred_arguments(
+                                            |static_args|::extract_inferred_arguments(
                                                 resolved,
                                                 typed,
                                                 caller,
@@ -3484,7 +3451,7 @@ machine prepare_call_expression(
                                             match can_infer_trailing && |pside|::is_ok(prepared) && explicit_own == (supplied_static_count as u64)
                                                     && captured <= MAX_SPEC_TYPE_ARGS {
                                                 true ->
-                                                    infer_trailing_static_arguments(
+                                                    |static_args|::infer_trailing_static_arguments(
                                                         tables,
                                                         resolved,
                                                         typed,
@@ -3503,7 +3470,7 @@ machine prepare_call_expression(
                                             }
                                         },
                                         false ->
-                                            extract_inferred_arguments(
+                                            |static_args|::extract_inferred_arguments(
                                                 resolved,
                                                 typed,
                                                 caller,
@@ -3731,7 +3698,7 @@ machine constant_children(
                 kind == SPAN_EXPRESSIONS && index < table.expression_handles.length && index < (table.handle_count as u64) -> table.expression_handles[index],
                 _ -> |rel|::PageHandle { .. }
             };
-            transition get_expr_const(prepared, child).kind == |pside|::CONST_NONE {
+            transition |pside|::get_expr_const(prepared, child.arena_index).kind == |pside|::CONST_NONE {
                 true -> false,
                 false -> constant_children(table, kind, children, remaining - 1, prepared)
             }
@@ -3814,7 +3781,7 @@ machine finish_prep_expr(
                             }
                         },
                         |exprs|::ExpressionNode::Unary { expression } -> {
-                            let operand: |pside|::ConstValue = get_expr_const(prepared, expression.operand);
+                            let operand: |pside|::ConstValue = |pside|::get_expr_const(prepared, expression.operand.arena_index);
                             match require_const && operand.kind == |pside|::CONST_DEFERRED_CALL {
                                 true ->
                                     |pside|::ConstValue {
@@ -3883,8 +3850,8 @@ machine finish_prep_expr(
                             }
                         },
                         |exprs|::ExpressionNode::Binary { expression } -> {
-                            let left: |pside|::ConstValue = get_expr_const(prepared, expression.left);
-                            let right: |pside|::ConstValue = get_expr_const(prepared, expression.right);
+                            let left: |pside|::ConstValue = |pside|::get_expr_const(prepared, expression.left.arena_index);
+                            let right: |pside|::ConstValue = |pside|::get_expr_const(prepared, expression.right.arena_index);
                             let result_type: u32 = typed.expr_types[expr_slot];
                             let selected: u32 = typed.call_targets[expr_slot];
                             let refusal: u8 = match {
@@ -3962,7 +3929,7 @@ machine finish_prep_expr(
                             let needs_proof: bool = adding && (carrier == |tside|::TY_KIND_INT || carrier == |tside|::TY_KIND_DATA) && domain_has_facts;
                             let cast_val: |pside|::ConstValue = match needs_proof {
                                 true -> |pside|::const_none(),
-                                false -> get_expr_const(prepared, expression.value)
+                                false -> |pside|::get_expr_const(prepared, expression.value.arena_index)
                             };
                             match {
                                 (adding && expression.semantic_domain.arguments.count > 0 && domain_has_facts && (!needs_proof || !valid_indexed_entry(tables, resolved, typed, prepared, domain, expression))) || (require_const && needs_proof) ->
@@ -5864,71 +5831,6 @@ public machine prepare_machine_body(
     }
 }
 
-// Walks outward through nested states to find the nearest enclosing owner
-// declaring generic parameters, returning SYMBOL_NONE when none exists.
-machine enclosing_generic_owner(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    symbol: u32
-) -> u32 {
-    walk_owner(resolved, symbol, 16u64)
-
-    machine walk_owner(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        current_symbol: u32,
-        remaining_steps: u64
-    ) -> u32
-        terminates by remaining_steps {
-        let symbol_id: u64 = current_symbol as u64;
-        transition remaining_steps == 0u64 || symbol_id == 0u64 || symbol_id > |rside|::MAX_SYMBOLS || symbol_id >(resolved.symbol_count as u64) {
-            true -> |rside|::SYMBOL_NONE,
-            false -> {
-                let has_own_generics: bool = symbol_id <= resolved.type_parameters.length && resolved.type_parameters[symbol_id - 1u64].count > 0u32;
-                transition has_own_generics {
-                    true -> current_symbol,
-                    false ->
-                        match resolved.symbol_kind[symbol_id - 1u64] == |rside|::KIND_STATE {
-                            true -> walk_owner(resolved, resolved.symbol_parent[symbol_id - 1u64], remaining_steps - 1u64),
-                            false -> |rside|::SYMBOL_NONE
-                        }
-                }
-            }
-        }
-    }
-}
-
-machine caller_binder(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    caller: u32,
-    symbol: u32
-) -> bool {
-    let id: u64 = symbol as u64;
-    transition id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) {
-        true -> {
-            let generic_owner: u32 = enclosing_generic_owner(resolved, caller);
-            let binder_parent: u32 = resolved.symbol_parent[id - 1];
-            resolved.symbol_kind[id - 1] == |rside|::KIND_GENERIC_PARAM && (binder_parent == caller || (generic_owner != |rside|::SYMBOL_NONE
-                && binder_parent == generic_owner))
-        },
-        false -> false
-    }
-}
-
-// A compound operand can still contain caller parameters even when
-// none of the top-level operands is a binder (for example Box<T>).
-machine static_structure(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    caller: u32,
-    supplied: u32
-) -> u32 {
-    let kind: u8 = |tside|::type_kind(@typed.pool, supplied);
-    transition {
-        enclosing_generic_owner(resolved, caller) != |rside|::SYMBOL_NONE && (kind == |tside|::TY_KIND_GENERIC_INSTANCE || kind == |tside|::TY_KIND_ARRAY || kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE) ->
-            supplied,
-        _ -> |tside|::structured_argument(resolved, @typed.pool, supplied)
-    }
-}
-
 // Explicit and inferred calls use the same ordered operands. Retain pool
 // IDs and folded constants across source pages, never syntax handles.
 machine defer_open_call(
@@ -5954,7 +5856,7 @@ machine defer_open_call(
         && symbols.length == has_consts.length
         && symbols.length == values.length {
     transition {
-        enclosing_generic_owner(resolved, caller) == |rside|::SYMBOL_NONE -> false,
+        |static_args|::enclosing_generic_owner(resolved, caller) == |rside|::SYMBOL_NONE -> false,
         _ -> {
             mutable operands: [|pside|::OpenArgument; MAX_SPEC_TYPE_ARGS];
             let open: bool = collect(resolved, typed, caller, symbols, structures, has_consts, values, pending, @mutable operands[..], 0, false);
@@ -6040,7 +5942,7 @@ machine defer_open_call(
                     pending,
                     operands,
                     next,
-                    open || pending[index].count != 0 || substitute || caller_binder(resolved, caller, symbols[index])
+                    open || pending[index].count != 0 || substitute || |static_args|::caller_binder(resolved, caller, symbols[index])
                 )
             }
         }
@@ -6257,7 +6159,7 @@ machine caller_type(
     let count: u32 = specs.arg_count[cursor];
     let ok: bool = arguments(specs, specs.arg_start[cursor] as u64, count as u64, callback, signature, typed);
     let spec_template: u32 = specs.template_sym[cursor];
-    let generic_owner: u32 = enclosing_generic_owner(resolved, spec_template);
+    let generic_owner: u32 = |static_args|::enclosing_generic_owner(resolved, spec_template);
     let template_owner: u32 = match generic_owner != |rside|::SYMBOL_NONE {
         true -> generic_owner,
         false -> spec_template
@@ -6336,7 +6238,7 @@ machine select_method(
     let bound: u32 = conformance_trait(resolved, receiver);
     transition {
         target == 0 || target > resolved.symbol_parent.length || target >(resolved.symbol_count as u64) -> 0,
-        !caller_binder(resolved, caller, receiver) || bound == 0 || bound != resolved.symbol_parent[target -1] -> 0,
+        !|static_args|::caller_binder(resolved, caller, receiver) || bound == 0 || bound != resolved.symbol_parent[target -1] -> 0,
         provider == 0 || provider > resolved.symbol_kind.length || provider >(resolved.symbol_count as u64) || resolved.symbol_kind[provider - 1] != |rside|::KIND_CONFORMANCE || actual.structure != 0 || actual.has_const || conformance_trait(resolved, actual.symbol) != bound ->
             0,
         _ -> {
@@ -6383,7 +6285,7 @@ machine close_machine(
                 false -> |pside|::CallTarget::Missing
             }
         },
-        count == 0 && (resolved.symbol_parent[target -1] == caller || (|pside|::get_sym_enclosing_generic_param_count(prepared, symbol) > 0u32 && enclosing_generic_owner(resolved, caller) != |rside|::SYMBOL_NONE && enclosing_generic_owner(resolved, symbol) == enclosing_generic_owner(resolved, caller))) -> {
+        count == 0 && (resolved.symbol_parent[target -1] == caller || (|pside|::get_sym_enclosing_generic_param_count(prepared, symbol) > 0u32 && |static_args|::enclosing_generic_owner(resolved, caller) != |rside|::SYMBOL_NONE && |static_args|::enclosing_generic_owner(resolved, symbol) == |static_args|::enclosing_generic_owner(resolved, caller))) -> {
             let parent_count: u64 = prepared.specs.arg_count[cursor] as u64;
             let parent_start: u64 = prepared.specs.arg_start[cursor] as u64;
             transition parent_count > 0 && parent_count <= MAX_SPEC_TYPE_ARGS && parent_start <= prepared.specs.type_args.length && parent_count <= prepared.specs.type_args.length - parent_start
@@ -6718,13 +6620,13 @@ machine close_type(
     let missing: ClosedArgument = ClosedArgument { symbol: 0, structure: 0, has_const: false, const_value: 0u64 };
     let owner: u64 = caller as u64;
     let id: u64 = symbol as u64;
-    let generic_owner: u32 = enclosing_generic_owner(resolved, caller);
+    let generic_owner: u32 = |static_args|::enclosing_generic_owner(resolved, caller);
     transition {
         |pside|::callback_spec(specs, symbol) != 0 -> ClosedArgument { symbol: symbol, .. },
         owner == 0 || owner > |rside|::MAX_SYMBOLS || id == 0 || id > |rside|::MAX_SYMBOLS -> missing,
         resolved.symbol_kind[id - 1] != |rside|::KIND_GENERIC_PARAM ->
             ClosedArgument {
-                symbol: concrete_type_symbol(resolved, symbol),
+                symbol: |static_args|::concrete_type_symbol(resolved, symbol),
                 structure: 0,
                 has_const: false,
                 const_value: 0u64
@@ -6752,7 +6654,7 @@ machine close_type(
                                             ClosedArgument {
                                                 symbol: match |pside|::callback_spec(specs, specs.type_args[actual]) != 0 {
                                                     true -> specs.type_args[actual],
-                                                    false -> concrete_type_symbol(resolved, specs.type_args[actual])
+                                                    false -> |static_args|::concrete_type_symbol(resolved, specs.type_args[actual])
                                                 },
                                                 structure: specs.structured_types[actual],
                                                 has_const: specs.has_const_value[actual],
@@ -6764,632 +6666,6 @@ machine close_type(
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-// Preparation keys use declaration symbols, not indices in the type pool.
-machine extract_inferred_arguments(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    caller: u32,
-    instance: u32,
-    result_symbols: @mutable [u32],
-    structures: @mutable [u32],
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
-) -> u64
-    ensures result <= MAX_SPEC_TYPE_ARGS {
-    let count: u64 = |tside|::type_data_c(@typed.pool, instance) as u64;
-    transition count <= MAX_SPEC_TYPE_ARGS && count <= result_symbols.length && count <= structures.length && fill(
-            resolved,
-            typed,
-            caller,
-            |tside|::type_data_b(@typed.pool, instance),
-            0,
-            count,
-            result_symbols,
-            structures
-        ) {
-        true -> count,
-        false -> {
-            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0);
-            0
-        }
-    }
-
-    machine fill(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        caller: u32,
-        base: u32,
-        offset: u64,
-        count: u64,
-        result_symbols: @mutable [u32],
-        structures: @mutable [u32]
-    ) -> bool
-        requires offset <= count && count <= MAX_SPEC_TYPE_ARGS && count <= result_symbols.length && count <= structures.length
-        terminates by count - offset {
-        let index: u64 = (base as u64) + offset;
-        transition {
-            offset >= count -> true,
-            index >= typed.pool.args.length || index >= (typed.pool.args_count as u64) -> false,
-            _ -> {
-                let ty: u32 = typed.pool.args[index];
-                let structure: u32 = match |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_CONST_INTEGER {
-                    true -> ty,
-                    false -> static_structure(resolved, typed, caller, ty)
-                };
-                let symbol: u32 = match {
-                    structure != |tside|::TYPE_NONE -> |rside|::SYMBOL_NONE,
-                    |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_DATA || |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_GENERIC_PARAM ->
-                        |tside|::type_data_a(@typed.pool, ty),
-                    _ -> builtin(resolved, typed, ty, 0)
-                };
-                transition structure == |tside|::TYPE_NONE && concrete_type_symbol(resolved, symbol) == 0 && !caller_binder(resolved, caller, symbol) {
-                    true -> false,
-                    false -> {
-                        result_symbols[offset] = symbol;
-                        structures[offset] = structure;
-                        fill(resolved, typed, caller, base, offset + 1, count, result_symbols, structures)
-                    }
-                }
-            }
-        }
-    }
-
-    machine builtin(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        ty: u32,
-        index: u64
-    ) -> u32
-        requires index <= |rside|::MAX_SYMBOLS {
-        match ty == 0 {
-            true -> 0,
-            false ->
-                match index == 0 && |rside|::child_list_ready(resolved) {
-                    true -> builtin_root_children(resolved, typed, ty, |rside|::first_child_symbol(resolved, |rside|::ROOT_SYMBOL), |rside|::MAX_SYMBOLS),
-                    false -> builtin_scan(resolved, typed, ty, index)
-                }
-        }
-    }
-
-    machine builtin_root_children(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        ty: u32,
-        symbol: u32,
-        remaining: u64
-    ) -> u32
-        terminates by remaining {
-        transition symbol == |rside|::SYMBOL_NONE || remaining == 0 {
-            true -> 0,
-            false -> {
-                let slot: u64 = (symbol - 1) as u64;
-                transition {
-                    slot < |rside|::MAX_SYMBOLS && slot < typed.sym_types.length && slot < (resolved.symbol_count as u64) && resolved.symbol_kind[slot] == |rside|::KIND_BUILTIN_TYPE && typed.sym_types[slot] == ty ->
-                        symbol,
-                    _ -> builtin_root_children(resolved, typed, ty, |rside|::next_sibling_symbol(resolved, symbol), remaining - 1)
-                }
-            }
-        }
-    }
-
-    machine builtin_scan(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        ty: u32,
-        index: u64
-    ) -> u32
-        requires index <= |rside|::MAX_SYMBOLS
-        terminates by |rside|::MAX_SYMBOLS - index {
-        transition {
-            ty == 0 || index >= |rside|::MAX_SYMBOLS || index >= typed.sym_types.length || index >= (resolved.symbol_count as u64) -> 0,
-            resolved.symbol_kind[index] == |rside|::KIND_BUILTIN_TYPE && typed.sym_types[index] == ty -> (index + 1) as u32,
-            _ -> builtin_scan(resolved, typed, ty, index + 1)
-        }
-    }
-}
-
-data InferredStaticArg [copy] {
-    found: bool;
-    symbol: u32;
-    structure: u32;
-    has_const: bool;
-    const_val: u64;
-}
-
-machine find_generic_param_symbol(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    owner: u32,
-    target_offset: u64
-) -> u32 {
-    transition {
-        owner == |rside|::SYMBOL_NONE || (owner as u64) > |rside|::MAX_SYMBOLS -> |rside|::SYMBOL_NONE,
-        |rside|::child_list_ready(resolved) ->
-            walk_children(resolved, owner, |rside|::first_child_symbol(resolved, owner), 0u64, target_offset, |rside|::MAX_SYMBOLS),
-        _ -> walk_all(resolved, owner, 0u64, 0u64, target_offset)
-    }
-
-    machine walk_children(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        owner: u32,
-        child: u32,
-        seen: u64,
-        target_offset: u64,
-        remaining: u64
-    ) -> u32
-        terminates by remaining {
-        transition child == |rside|::SYMBOL_NONE || remaining == 0u64 {
-            true -> |rside|::SYMBOL_NONE,
-            false -> {
-                let slot: u64 = (child - 1u32) as u64;
-                let next: u32 = |rside|::next_sibling_symbol(resolved, child);
-                transition slot < |rside|::MAX_SYMBOLS && slot < (resolved.symbol_count as u64) && resolved.symbol_parent[slot] == owner && resolved.symbol_kind[slot] == |rside|::KIND_GENERIC_PARAM {
-                    true ->
-                        match seen == target_offset {
-                            true -> child,
-                            false -> walk_children(resolved, owner, next, seen +| 1u64, target_offset, remaining - 1u64)
-                        },
-                    false -> walk_children(resolved, owner, next, seen, target_offset, remaining - 1u64)
-                }
-            }
-        }
-    }
-
-    machine walk_all(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        owner: u32,
-        index: u64,
-        seen: u64,
-        target_offset: u64
-    ) -> u32
-        requires index <= |rside|::MAX_SYMBOLS
-        terminates by |rside|::MAX_SYMBOLS - index {
-        transition {
-            index >= |rside|::MAX_SYMBOLS || index >= (resolved.symbol_count as u64) -> |rside|::SYMBOL_NONE,
-            resolved.symbol_parent[index] == owner && resolved.symbol_kind[index] == |rside|::KIND_GENERIC_PARAM ->
-                match seen == target_offset {
-                    true -> (index + 1u64) as u32,
-                    false -> walk_all(resolved, owner, index + 1u64, seen +| 1u64, target_offset)
-                },
-            _ -> walk_all(resolved, owner, index + 1u64, seen, target_offset)
-        }
-    }
-}
-
-machine inferred_builtin_symbol(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    type_id: u32
-) -> u32 {
-    transition type_id == |tside|::TYPE_NONE {
-        true -> |rside|::SYMBOL_NONE,
-        false ->
-            match |rside|::child_list_ready(resolved) {
-                true -> walk_root(resolved, typed, type_id, |rside|::first_child_symbol(resolved, |rside|::ROOT_SYMBOL), |rside|::MAX_SYMBOLS),
-                false -> scan_all(resolved, typed, type_id, 0u64)
-            }
-    }
-
-    machine walk_root(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        type_id: u32,
-        symbol: u32,
-        remaining: u64
-    ) -> u32
-        terminates by remaining {
-        transition symbol == |rside|::SYMBOL_NONE || remaining == 0u64 {
-            true -> |rside|::SYMBOL_NONE,
-            false -> {
-                let slot: u64 = (symbol - 1u32) as u64;
-                transition slot < |rside|::MAX_SYMBOLS && slot < typed.sym_types.length && slot < (resolved.symbol_count as u64) && resolved.symbol_kind[slot] == |rside|::KIND_BUILTIN_TYPE
-                        && typed.sym_types[slot] == type_id {
-                    true -> symbol,
-                    false -> walk_root(resolved, typed, type_id, |rside|::next_sibling_symbol(resolved, symbol), remaining - 1u64)
-                }
-            }
-        }
-    }
-
-    machine scan_all(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        type_id: u32,
-        index: u64
-    ) -> u32
-        requires index <= |rside|::MAX_SYMBOLS
-        terminates by |rside|::MAX_SYMBOLS - index {
-        transition {
-            index >= |rside|::MAX_SYMBOLS || index >= typed.sym_types.length || index >= (resolved.symbol_count as u64) -> |rside|::SYMBOL_NONE,
-            resolved.symbol_kind[index] == |rside|::KIND_BUILTIN_TYPE && typed.sym_types[index] == type_id -> (index + 1u64) as u32,
-            _ -> scan_all(resolved, typed, type_id, index + 1u64)
-        }
-    }
-}
-
-machine inferred_arg_from_type(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    caller: u32,
-    actual_type: u32
-) -> InferredStaticArg {
-    transition actual_type == |tside|::TYPE_NONE {
-        true -> InferredStaticArg { .. },
-        false -> {
-            let structure: u32 = match |tside|::type_kind(@typed.pool, actual_type) == |tside|::TY_KIND_CONST_INTEGER {
-                true -> actual_type,
-                false -> static_structure(resolved, typed, caller, actual_type)
-            };
-            let symbol: u32 = match {
-                structure != |tside|::TYPE_NONE -> |rside|::SYMBOL_NONE,
-                |tside|::type_kind(@typed.pool, actual_type) == |tside|::TY_KIND_DATA || |tside|::type_kind(@typed.pool, actual_type) == |tside|::TY_KIND_GENERIC_PARAM ->
-                    |tside|::type_data_a(@typed.pool, actual_type),
-                _ -> inferred_builtin_symbol(resolved, typed, actual_type)
-            };
-            match structure == |tside|::TYPE_NONE && concrete_type_symbol(resolved, symbol) == |rside|::SYMBOL_NONE && !caller_binder(resolved, caller, symbol) {
-                true -> InferredStaticArg { .. },
-                false -> InferredStaticArg {
-                        found: true,
-                        symbol: symbol,
-                        structure: structure,
-                        has_const: false,
-                        const_val: 0u64
-                    }
-            }
-        }
-    }
-}
-
-// One cursor per level of the existing eight-level inference search.
-// Advancing the parent before descending lets a mismatch resume at the
-// next sibling without retaining a native call frame.
-data InferenceCursor [copy] {
-    formal_type: u32;
-    actual_type: u32;
-    next_child: u64;
-    present: bool;
-}
-
-machine match_generic_param(
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
-    caller: u32,
-    param_symbol: u32,
-    formal_type: u32,
-    actual_type: u32
-) -> InferredStaticArg {
-    mutable path: [InferenceCursor; 8];
-    path[0] = InferenceCursor {
-        formal_type: formal_type,
-        actual_type: actual_type,
-        present: true,
-        ..
-    };
-    search(tables, resolved, typed, prepared, caller, param_symbol, @mutable path[..], 0u64, MAX_U64)
-
-    machine search(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
-        caller: u32,
-        param_symbol: u32,
-        path: @mutable [InferenceCursor],
-        level: u64,
-        fuel: u64
-    ) -> InferredStaticArg
-        terminates by fuel {
-        transition {
-            level >= path.length || fuel == 0 -> InferredStaticArg { .. },
-            _ -> {
-                let cursor: InferenceCursor = path[level];
-                let direct: InferredStaticArg = match cursor.next_child == 0 {
-                    true -> match_current_param(tables, resolved, typed, prepared, caller, param_symbol, cursor.formal_type, cursor.actual_type),
-                    false -> InferredStaticArg { .. }
-                };
-                transition direct.found {
-                    true -> direct,
-                    false -> {
-                        let child: InferenceCursor = next_argument(typed, cursor);
-                        transition {
-                            level + 1 < path.length && child.present && cursor.next_child < MAX_U64 -> {
-                                path[level].next_child = cursor.next_child + 1;
-                                path[level + 1] = child;
-                                search(tables, resolved, typed, prepared, caller, param_symbol, path, level + 1, fuel - 1)
-                            },
-                            level == 0 -> InferredStaticArg { .. },
-                            _ -> search(tables, resolved, typed, prepared, caller, param_symbol, path, level - 1, fuel - 1)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine next_argument(
-        typed: @|tside|::TypedSyntaxSideTable,
-        cursor: InferenceCursor
-    ) -> InferenceCursor {
-        let formal_type: u32 = cursor.formal_type;
-        let actual_type: u32 = cursor.actual_type;
-        let offset: u64 = cursor.next_child;
-        let kind: u8 = |tside|::type_kind(@typed.pool, formal_type);
-        transition {
-            formal_type == |tside|::TYPE_NONE || actual_type == |tside|::TYPE_NONE || kind != |tside|::type_kind(@typed.pool, actual_type) ->
-                InferenceCursor { .. },
-            offset == 0 && (kind == |tside|::TY_KIND_REFERENCE || kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY) ->
-                InferenceCursor {
-                    formal_type: |tside|::type_data_a(@typed.pool, formal_type),
-                    actual_type: |tside|::type_data_a(@typed.pool, actual_type),
-                    present: true,
-                    ..
-                },
-            kind == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::type_data_a(@typed.pool, formal_type) == |tside|::type_data_a(@typed.pool, actual_type) && |tside|::type_data_c(@typed.pool, formal_type) == |tside|::type_data_c(@typed.pool, actual_type) -> {
-                let formal_base: u64 = |tside|::type_data_b(@typed.pool, formal_type) as u64;
-                let actual_base: u64 = |tside|::type_data_b(@typed.pool, actual_type) as u64;
-                transition {
-                    offset >= (|tside|::type_data_c(@typed.pool, formal_type) as u64) -> InferenceCursor { .. },
-                    formal_base > typed.pool.args.length || offset >= typed.pool.args.length - formal_base -> InferenceCursor { .. },
-                    actual_base > typed.pool.args.length || offset >= typed.pool.args.length - actual_base -> InferenceCursor { .. },
-                    _ ->
-                        InferenceCursor {
-                            formal_type: typed.pool.args[formal_base + offset],
-                            actual_type: typed.pool.args[actual_base + offset],
-                            present: true,
-                            ..
-                        }
-                }
-            },
-            _ -> InferenceCursor { .. }
-        }
-    }
-}
-
-machine match_current_param(
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
-    caller: u32,
-    param_symbol: u32,
-    formal_type: u32,
-    actual_type: u32
-) -> InferredStaticArg {
-    let formal_kind: u8 = |tside|::type_kind(@typed.pool, formal_type);
-    let actual_kind: u8 = |tside|::type_kind(@typed.pool, actual_type);
-    transition {
-        formal_type == |tside|::TYPE_NONE || actual_type == |tside|::TYPE_NONE -> InferredStaticArg { .. },
-        formal_kind == |tside|::TY_KIND_GENERIC_PARAM ->
-            match |tside|::type_data_a(@typed.pool, formal_type) == param_symbol {
-                true -> inferred_arg_from_type(resolved, typed, caller, actual_type),
-                false -> InferredStaticArg { .. }
-            },
-        formal_kind == |tside|::TY_KIND_ARRAY && actual_kind == |tside|::TY_KIND_ARRAY -> {
-            let from_extent: InferredStaticArg = match |tside|::array_length(@typed.pool, formal_type) {
-                |tside|::FixedArrayLength::ConstParameter { symbol } if symbol == param_symbol ->
-                    match |tside|::array_length(@typed.pool, actual_type) {
-                        |tside|::FixedArrayLength::Literal { value } ->
-                            match value <= MAX_U32_U64 {
-                                true ->
-                                    InferredStaticArg {
-                                        found: true,
-                                        symbol: |rside|::SYMBOL_NONE,
-                                        structure: |tside|::TYPE_NONE,
-                                        has_const: true,
-                                        const_val: value
-                                    },
-                                false -> InferredStaticArg { .. }
-                            },
-                        |tside|::FixedArrayLength::ConstParameter { symbol as arg_symbol } ->
-                            match caller_binder(resolved, caller, arg_symbol) {
-                                true -> InferredStaticArg {
-                                        found: true,
-                                        symbol: arg_symbol,
-                                        structure: |tside|::TYPE_NONE,
-                                        has_const: false,
-                                        const_val: 0u64
-                                    },
-                                false -> InferredStaticArg { .. }
-                            },
-                        |tside|::FixedArrayLength::Expression { module, type_reference } -> {
-                            let type_index: u64 = type_reference.arena_index as u64;
-                            transition module == resolved.active_module && type_index > 0u64 && type_index <= tables.type_references.nodes.length {
-                                false -> InferredStaticArg { .. },
-                                true ->
-                                    match tables.type_references.nodes[type_index - 1u64] {
-                                        |type_nodes|::TypeReferenceNode::ConstExpression { expression } -> {
-                                            let folded: |pside|::ConstValue = get_expr_const(prepared, expression);
-                                            match folded.kind == |pside|::CONST_UINT && folded.u64_val <= MAX_U32_U64 {
-                                                true ->
-                                                    InferredStaticArg {
-                                                        found: true,
-                                                        symbol: |rside|::SYMBOL_NONE,
-                                                        structure: |tside|::TYPE_NONE,
-                                                        has_const: true,
-                                                        const_val: folded.u64_val
-                                                    },
-                                                false -> InferredStaticArg { .. }
-                                            }
-                                        },
-                                        _ -> InferredStaticArg { .. }
-                                    }
-                            }
-                        },
-                        |tside|::FixedArrayLength::Missing -> InferredStaticArg { .. }
-                    },
-                |tside|::FixedArrayLength::ConstParameter { .. } -> InferredStaticArg { .. },
-                |tside|::FixedArrayLength::Literal { .. } -> InferredStaticArg { .. },
-                |tside|::FixedArrayLength::Expression { .. } -> InferredStaticArg { .. },
-                |tside|::FixedArrayLength::Missing -> InferredStaticArg { .. }
-            };
-            from_extent
-        },
-        _ -> InferredStaticArg { .. }
-    }
-}
-
-machine infer_trailing_static_arguments(
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    prepared: @|pside|::PreparedSyntaxSideTable,
-    caller: u32,
-    target_sym: u32,
-    arguments: |rel|::PageHandleSpan,
-    start_offset: u64,
-    expected_count: u64,
-    type_args_out: @mutable [u32],
-    structures_out: @mutable [u32],
-    has_consts_out: @mutable [bool],
-    const_vals_out: @mutable [u64]
-) -> u64
-    requires start_offset <= expected_count {
-    let target_slot: u64 = (target_sym as u64) -| 1u64;
-    let signature: u32 = match target_sym > 0u32 && target_slot < typed.sym_types.length {
-        true -> typed.sym_types[target_slot],
-        false -> |tside|::TYPE_NONE
-    };
-    let param_base: u64 = |tside|::type_data_a(@typed.pool, signature) as u64;
-    let param_count: u64 = |tside|::type_data_b(@typed.pool, signature) as u64;
-    let arg_count: u64 = arguments.count as u64;
-    let arg_base: u64 = (arguments.start.arena_index as u64) -| 1u64;
-    transition {
-        |tside|::type_kind(@typed.pool, signature) != |tside|::TY_KIND_MACHINE -> start_offset,
-        arguments.start.arena_index == 0u32 || arg_count == 0u64 || arg_count != param_count -> start_offset,
-        arg_base > tables.expressions.expression_handles.length || param_count > tables.expressions.expression_handles.length - arg_base -> start_offset,
-        param_base > typed.pool.args.length || param_count > typed.pool.args.length - param_base -> start_offset,
-        expected_count > type_args_out.length || expected_count > structures_out.length || expected_count > has_consts_out.length || expected_count > const_vals_out.length ->
-            start_offset,
-        _ ->
-            infer_loop(
-                tables,
-                resolved,
-                typed,
-                prepared,
-                caller,
-                target_sym,
-                param_base,
-                arg_base,
-                param_count,
-                start_offset,
-                expected_count,
-                type_args_out,
-                structures_out,
-                has_consts_out,
-                const_vals_out
-            )
-    }
-
-    machine infer_loop(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
-        caller: u32,
-        target_sym: u32,
-        param_base: u64,
-        arg_base: u64,
-        param_count: u64,
-        offset: u64,
-        expected_count: u64,
-        type_args_out: @mutable [u32],
-        structures_out: @mutable [u32],
-        has_consts_out: @mutable [bool],
-        const_vals_out: @mutable [u64]
-    ) -> u64
-        requires offset <= expected_count
-        requires expected_count <= type_args_out.length && expected_count <= structures_out.length
-        requires expected_count <= has_consts_out.length && expected_count <= const_vals_out.length
-        requires param_base <= typed.pool.args.length && param_count <= typed.pool.args.length - param_base
-        requires arg_base <= tables.expressions.expression_handles.length && param_count <= tables.expressions.expression_handles.length - arg_base
-        terminates by expected_count - offset {
-        transition offset >= expected_count {
-            true -> expected_count,
-            false -> {
-                let param_symbol: u32 = find_generic_param_symbol(resolved, target_sym, offset);
-                transition param_symbol == |rside|::SYMBOL_NONE {
-                    true -> offset,
-                    false -> {
-                        let inferred_arg: InferredStaticArg = scan_params(
-                            tables,
-                            resolved,
-                            typed,
-                            prepared,
-                            caller,
-                            param_symbol,
-                            param_base,
-                            arg_base,
-                            param_count,
-                            0u64
-                        );
-                        transition inferred_arg.found {
-                            false -> offset,
-                            true -> {
-                                type_args_out[offset] = inferred_arg.symbol;
-                                structures_out[offset] = inferred_arg.structure;
-                                has_consts_out[offset] = inferred_arg.has_const;
-                                const_vals_out[offset] = inferred_arg.const_val;
-                                infer_loop(
-                                    tables,
-                                    resolved,
-                                    typed,
-                                    prepared,
-                                    caller,
-                                    target_sym,
-                                    param_base,
-                                    arg_base,
-                                    param_count,
-                                    offset + 1u64,
-                                    expected_count,
-                                    type_args_out,
-                                    structures_out,
-                                    has_consts_out,
-                                    const_vals_out
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine scan_params(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        typed: @|tside|::TypedSyntaxSideTable,
-        prepared: @|pside|::PreparedSyntaxSideTable,
-        caller: u32,
-        param_symbol: u32,
-        param_base: u64,
-        arg_base: u64,
-        param_count: u64,
-        arg_index: u64
-    ) -> InferredStaticArg
-        requires arg_index <= param_count
-        requires param_base <= typed.pool.args.length && param_count <= typed.pool.args.length - param_base
-        requires arg_base <= tables.expressions.expression_handles.length && param_count <= tables.expressions.expression_handles.length - arg_base
-        terminates by param_count - arg_index {
-        transition arg_index >= param_count {
-            true -> InferredStaticArg { .. },
-            false -> {
-                let arg_handle: |rel|::PageHandle = tables.expressions.expression_handles[arg_base + arg_index];
-                let arg_slot: u64 = (arg_handle.arena_index as u64) -| 1u64;
-                let actual_type: u32 = match arg_handle.arena_index > 0u32 && arg_slot < typed.expr_types.length {
-                    true -> typed.expr_types[arg_slot],
-                    false -> |tside|::TYPE_NONE
-                };
-                let formal_type: u32 = typed.pool.args[param_base + arg_index];
-                let candidate: InferredStaticArg = match_generic_param(tables, resolved, typed, prepared, caller, param_symbol, formal_type, actual_type);
-                transition candidate.found {
-                    true -> candidate,
-                    false -> scan_params(tables, resolved, typed, prepared, caller, param_symbol, param_base, arg_base, param_count, arg_index + 1u64)
                 }
             }
         }
