@@ -52,7 +52,6 @@ data OmegaBlake3 {
     cv: [i32; 8];
     cv_stack: [i32; 256];
     message: [i32; 16];
-    state: [i32; 16];
     out_cv: [i32; 8];
     digest: [u8; 32];
     block_len: i32;
@@ -81,111 +80,124 @@ machine OmegaBlake3::init(@mutable self) {
     }
 }
 
-machine OmegaBlake3::quarter_round(@mutable self, a: i32, b: i32, c: i32, d: i32, mx: i32, my: i32) {
-    let a1: i32 = omega_add32(omega_add32(self.state[a], self.state[b]), mx);
-    let d0: i32 = self.state[d] ^ a1;
-    // The shifted part has zeros in every position filled by the masked
-    // part. Their sum is exact even when the shifted word is negative.
-    let d1: i32 = (d0 << 16) + ((d0 >> 16) & 65535);
-    let c1: i32 = omega_add32(self.state[c], d1);
-    let b0: i32 = self.state[b] ^ c1;
-    let b1: i32 = (b0 << 20) + ((b0 >> 12) & 1048575);
-    let a2: i32 = omega_add32(omega_add32(a1, b1), my);
-    let d2: i32 = d1 ^ a2;
-    let d3: i32 = (d2 << 24) + ((d2 >> 8) & 16777215);
-    let c2: i32 = omega_add32(c1, d3);
-    let b2: i32 = b1 ^ c2;
-    self.state[a] = a2;
-    self.state[b] = (b2 << 25) + ((b2 >> 7) & 33554431);
-    self.state[c] = c2;
-    self.state[d] = d3;
-    return;
+machine OmegaBlake3::input_word(@mutable self, use_iv: i32, index: i32) -> i32 {
+    transition use_iv {
+        1 -> omega_blake3_iv(index)
+        _ -> self.cv[index]
+    }
 }
 
 machine OmegaBlake3::compress(@mutable self, use_iv: i32, counter_lo: i32, block_len: i32, flags: i32) {
-    transition true { true -> init_cv(0) }
-
-    machine init_cv(index: i32) {
-        transition index < 8 {
-            true -> set_cv(index)
-            _ -> init_tail()
-        }
+    transition true {
+        true -> mix(
+            0, 0,
+            self.input_word(use_iv, 0), self.input_word(use_iv, 1),
+            self.input_word(use_iv, 2), self.input_word(use_iv, 3),
+            self.input_word(use_iv, 4), self.input_word(use_iv, 5),
+            self.input_word(use_iv, 6), self.input_word(use_iv, 7),
+            omega_blake3_iv(0), omega_blake3_iv(1), omega_blake3_iv(2), omega_blake3_iv(3),
+            counter_lo, 0, block_len, flags,
+            self.message[0], self.message[1], self.message[2], self.message[3],
+            self.message[4], self.message[5], self.message[6], self.message[7],
+            self.message[8], self.message[9], self.message[10], self.message[11],
+            self.message[12], self.message[13], self.message[14], self.message[15]
+        )
     }
 
-    machine set_cv(index: i32) {
-        transition use_iv {
-            1 -> set_iv(index)
-            _ -> set_cur(index)
-        }
-    }
-
-    machine set_iv(index: i32) {
-        self.state[index] = omega_blake3_iv(index);
-        transition true { true -> init_cv(index + 1) }
-    }
-
-    machine set_cur(index: i32) {
-        self.state[index] = self.cv[index];
-        transition true { true -> init_cv(index + 1) }
-    }
-
-    machine init_tail() {
-        self.state[8] = omega_blake3_iv(0);
-        self.state[9] = omega_blake3_iv(1);
-        self.state[10] = omega_blake3_iv(2);
-        self.state[11] = omega_blake3_iv(3);
-        self.state[12] = counter_lo;
-        self.state[13] = 0;
-        self.state[14] = block_len;
-        self.state[15] = flags;
-        transition true {
-            true -> round(
-                0,
-                self.message[0], self.message[1], self.message[2], self.message[3],
-                self.message[4], self.message[5], self.message[6], self.message[7],
-                self.message[8], self.message[9], self.message[10], self.message[11],
-                self.message[12], self.message[13], self.message[14], self.message[15]
-            )
-        }
-    }
-
-    // Read the block once. Pass the words to the next round in the
-    // BLAKE3 message permutation order, leaving the input block intact.
-    machine round(
-        index: i32,
+    // Rows a..d hold the four words of each row, starting at the active
+    // column. Each step takes the leading word of every row and m0, m1.
+    // Append the four results and rotate the message by two words. After
+    // eight steps the original message order is restored.
+    machine mix(
+        round: i32, step: i32,
+        a: i32, a1: i32, a2: i32, a3: i32,
+        b: i32, b1: i32, b2: i32, b3: i32,
+        c: i32, c1: i32, c2: i32, c3: i32,
+        d: i32, d1: i32, d2: i32, d3: i32,
         m0: i32, m1: i32, m2: i32, m3: i32,
         m4: i32, m5: i32, m6: i32, m7: i32,
         m8: i32, m9: i32, m10: i32, m11: i32,
         m12: i32, m13: i32, m14: i32, m15: i32
     ) {
-        self.quarter_round(0, 4, 8, 12, m0, m1);
-        self.quarter_round(1, 5, 9, 13, m2, m3);
-        self.quarter_round(2, 6, 10, 14, m4, m5);
-        self.quarter_round(3, 7, 11, 15, m6, m7);
-        self.quarter_round(0, 5, 10, 15, m8, m9);
-        self.quarter_round(1, 6, 11, 12, m10, m11);
-        self.quarter_round(2, 7, 8, 13, m12, m13);
-        self.quarter_round(3, 4, 9, 14, m14, m15);
-        transition index < 6 {
-            true -> round(
-                index + 1,
+        let ax: i32 = omega_add32(omega_add32(a, b), m0);
+        let du: i32 = d ^ ax;
+        // Disjoint parts sum exactly, even when the shifted word is negative.
+        let dx: i32 = (du << 16) + ((du >> 16) & 65535);
+        let cx: i32 = omega_add32(c, dx);
+        let bu: i32 = b ^ cx;
+        let bx: i32 = (bu << 20) + ((bu >> 12) & 1048575);
+        let ay: i32 = omega_add32(omega_add32(ax, bx), m1);
+        let dv: i32 = dx ^ ay;
+        let dy: i32 = (dv << 24) + ((dv >> 8) & 16777215);
+        let cy: i32 = omega_add32(cx, dy);
+        let bv: i32 = bx ^ cy;
+        let by: i32 = (bv << 25) + ((bv >> 7) & 33554431);
+        transition step {
+            // Switch columns to diagonals by rotating rows left by 0, 1, 2, 3.
+            3 -> mix(
+                round, 4,
+                a1, a2, a3, ay, b2, b3, by, b1,
+                c3, cy, c1, c2, dy, d1, d2, d3,
+                m2, m3, m4, m5, m6, m7, m8, m9,
+                m10, m11, m12, m13, m14, m15, m0, m1
+            )
+            // Undo the row rotations before feeding the next round.
+            7 -> finish_round(
+                round,
+                a1, a2, a3, ay, by, b1, b2, b3,
+                c3, cy, c1, c2, d2, d3, dy, d1,
+                m2, m3, m4, m5, m6, m7, m8, m9,
+                m10, m11, m12, m13, m14, m15, m0, m1
+            )
+            _ -> mix(
+                round, step + 1,
+                a1, a2, a3, ay, b1, b2, b3, by,
+                c1, c2, c3, cy, d1, d2, d3, dy,
+                m2, m3, m4, m5, m6, m7, m8, m9,
+                m10, m11, m12, m13, m14, m15, m0, m1
+            )
+        }
+    }
+
+    machine finish_round(
+        round: i32,
+        a0: i32, a1: i32, a2: i32, a3: i32,
+        b0: i32, b1: i32, b2: i32, b3: i32,
+        c0: i32, c1: i32, c2: i32, c3: i32,
+        d0: i32, d1: i32, d2: i32, d3: i32,
+        m0: i32, m1: i32, m2: i32, m3: i32,
+        m4: i32, m5: i32, m6: i32, m7: i32,
+        m8: i32, m9: i32, m10: i32, m11: i32,
+        m12: i32, m13: i32, m14: i32, m15: i32
+    ) {
+        transition round < 6 {
+            true -> mix(
+                round + 1, 0,
+                a0, a1, a2, a3, b0, b1, b2, b3,
+                c0, c1, c2, c3, d0, d1, d2, d3,
                 m2, m6, m3, m10, m7, m0, m4, m13,
                 m1, m11, m12, m5, m9, m14, m15, m8
             )
-            _ -> finish(0)
+            _ -> finish(
+                a0 ^ c0, a1 ^ c1, a2 ^ c2, a3 ^ c3,
+                b0 ^ d0, b1 ^ d1, b2 ^ d2, b3 ^ d3
+            )
         }
     }
 
-    machine finish(index: i32) {
-        transition index < 8 {
-            true -> xor_word(index)
-            _ -> {}
-        }
-    }
-
-    machine xor_word(index: i32) {
-        self.out_cv[index] = self.state[index] ^ self.state[index + 8];
-        transition true { true -> finish(index + 1) }
+    machine finish(
+        w0: i32, w1: i32, w2: i32, w3: i32,
+        w4: i32, w5: i32, w6: i32, w7: i32
+    ) {
+        self.out_cv[0] = w0;
+        self.out_cv[1] = w1;
+        self.out_cv[2] = w2;
+        self.out_cv[3] = w3;
+        self.out_cv[4] = w4;
+        self.out_cv[5] = w5;
+        self.out_cv[6] = w6;
+        self.out_cv[7] = w7;
+        return;
     }
 }
 
