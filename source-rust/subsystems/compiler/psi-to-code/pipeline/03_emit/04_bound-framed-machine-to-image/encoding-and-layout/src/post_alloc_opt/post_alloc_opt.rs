@@ -31,7 +31,6 @@ mod aarch64_neon;
 mod aarch64_pairwise;
 mod aarch64_ramp;
 mod aarch64_records;
-mod aarch64_unroll;
 pub(crate) mod cost;
 mod scheduler;
 mod spill_reload;

@@ -840,35 +840,6 @@ fn neon_shift_subtraction_respects_the_shift_input_and_live_accumulator() {
 }
 
 #[test]
-fn counted_vector_loop_needs_an_exact_multiple_and_an_unmodified_counter() {
-    for (start, limit, update, expected) in [
-        (0, 16, 1, true),
-        (1, 16, 1, false),
-        (0, 15, 1, false),
-        (0, 16, 2, false),
-    ] {
-        let mut f = placed(&[
-            (&[0xd280_0003 | (start << 5)], Jump(1)),
-            (
-                &[compare_immediate(3, limit)],
-                If(Predicate::U64GreaterOrEqualV1, 4),
-            ),
-            (&[0x4ea1_8400, add_imm(3, 3, update)], Jump(3)),
-            (&[], Jump(1)),
-            (&[], Return),
-        ]);
-        let edges = super::super::spill_reload::build_successors(&f).unwrap();
-        assert_eq!(
-            super::super::aarch64_unroll::unroll(&mut f, &edges, 0),
-            expected
-        );
-        if expected {
-            assert_eq!(f.blocks[2].instructions[1].bytes.len(), 4 + 7 * 8)
-        }
-    }
-}
-
-#[test]
 fn integer_lane_loads_keep_vector_reads_and_occupied_destinations() {
     for (last, expected) in [
         (super::str_q(2, 1, 0), false),
