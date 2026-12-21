@@ -112,7 +112,7 @@ machine wasm32_wasi_p2_entry_plan(
     machine wasm32_extent_shape(
         shape: |abi|::ValueShape,
         signature: @|abi|::BoundarySignature
-    ) -> bool {
+    ) -> bool8 {
         transition shape.class {
             |abi|::ValueClass::Record { first_field, field_count } -> record(shape, first_field, field_count, signature),
             _ -> no()
@@ -123,7 +123,7 @@ machine wasm32_wasi_p2_entry_plan(
             first_field: u64,
             field_count: u64,
             signature: @|abi|::BoundarySignature
-        ) -> bool {
+        ) -> bool8 {
             transition shape.byte_size == 16 && shape.alignment == 8 && field_count == 2 {
                 true -> record_bounded(signature, first_field),
                 _ -> no()
@@ -133,7 +133,7 @@ machine wasm32_wasi_p2_entry_plan(
         machine record_bounded(
             signature: @|abi|::BoundarySignature,
             first_field: u64
-        ) -> bool {
+        ) -> bool8 {
             transition first_field < 255 {
                 true -> field_range(signature, first_field),
                 _ -> no()
@@ -143,7 +143,7 @@ machine wasm32_wasi_p2_entry_plan(
         machine field_range(
             signature: @|abi|::BoundarySignature,
             first_field: u64
-        ) -> bool
+        ) -> bool8
             requires first_field <= 254 {
             let second_field: u64 = first_field + 1;
             transition second_field < signature.field_count {
@@ -156,7 +156,7 @@ machine wasm32_wasi_p2_entry_plan(
             signature: @|abi|::BoundarySignature,
             base: @|abi|::ValueField,
             length: @|abi|::ValueField
-        ) -> bool {
+        ) -> bool8 {
             transition base.byte_offset == 0 && length.byte_offset == 8 && base.shape < 256 && length.shape < 256 && base.shape < signature.shape_count
                     && length.shape < signature.shape_count {
                 true -> words(@signature.shapes[base.shape], @signature.shapes[length.shape]),
@@ -167,12 +167,12 @@ machine wasm32_wasi_p2_entry_plan(
         machine words(
             base: @|abi|::ValueShape,
             length: @|abi|::ValueShape
-        ) -> bool {
+        ) -> bool8 {
             |shapes|::hosted_entry_integer_shape(base, 4) && |shapes|::hosted_entry_integer_shape(length, 8)
         }
 
         machine no(
-        ) -> bool {
+        ) -> bool8 {
             false
         }
     }

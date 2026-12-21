@@ -61,7 +61,7 @@ public data ListenerSocket {
 public data DatagramSocket {
     socket: SocketHandle;
     local: EndpointAddress;
-    connected: bool;
+    connected: bool8;
     peer: EndpointAddress;
 }
 
@@ -253,7 +253,7 @@ public machine ipv6_loopback(
 
 public machine endpoint_is_specified(
     addr: @EndpointAddress
-) -> bool {
+) -> bool8 {
     transition addr.family {
         AddressFamily::Unspecified -> false,
         AddressFamily::Ipv4 -> true,
@@ -263,7 +263,7 @@ public machine endpoint_is_specified(
 
 public machine endpoint_is_loopback(
     addr: @EndpointAddress
-) -> bool {
+) -> bool8 {
     transition addr.family {
         AddressFamily::Ipv4 -> (addr.octets[0] == 127),
         AddressFamily::Ipv6 -> check_v6_loopback(addr, 0),
@@ -273,7 +273,7 @@ public machine endpoint_is_loopback(
     machine check_v6_loopback(
         addr: @EndpointAddress,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 15
         terminates by 2 * (15 - i) + 1 {
         transition i < 15 {
@@ -285,7 +285,7 @@ public machine endpoint_is_loopback(
     machine step_v6(
         addr: @EndpointAddress,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i < 15
         terminates by 2 * (15 - i) {
         transition addr.octets[i] == 0 {
@@ -303,25 +303,25 @@ public machine socket_handle_open(
 
 public machine socket_is_open(
     sock: @SocketHandle
-) -> bool {
+) -> bool8 {
     sock.handle != 0
 }
 
 public machine flow_is_open(
     flow: @ConnectedFlow
-) -> bool {
+) -> bool8 {
     flow.socket.handle != 0
 }
 
 public machine listener_is_open(
     listener: @ListenerSocket
-) -> bool {
+) -> bool8 {
     listener.socket.handle != 0
 }
 
 public machine datagram_is_open(
     sock: @DatagramSocket
-) -> bool {
+) -> bool8 {
     sock.socket.handle != 0
 }
 
@@ -329,7 +329,7 @@ public machine datagram_is_open(
 // label characters only (no NUL, whitespace, or control bytes).
 public machine is_valid_hostname(
     host: @[u8]
-) -> bool {
+) -> bool8 {
     transition host.length > 0 && host.length <= 253 {
         true -> walk(host, host.length),
         _ -> false
@@ -337,18 +337,18 @@ public machine is_valid_hostname(
 
     machine valid_char(
         c: u8
-    ) -> bool {
-        let is_digit: bool = c >= 48 && c <= 57;
-        let is_upper: bool = c >= 65 && c <= 90;
-        let is_lower: bool = c >= 97 && c <= 122;
-        let is_punct: bool = c == 45 || c == 46 || c == 58; // '-', '.', ':'
+    ) -> bool8 {
+        let is_digit: bool8 = c >= 48 && c <= 57;
+        let is_upper: bool8 = c >= 65 && c <= 90;
+        let is_lower: bool8 = c >= 97 && c <= 122;
+        let is_punct: bool8 = c == 45 || c == 46 || c == 58; // '-', '.', ':'
         is_digit || is_upper || is_lower || is_punct
     }
 
     machine walk(
         host: @[u8],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= host.length
         terminates by remaining {
         transition remaining > 0 {

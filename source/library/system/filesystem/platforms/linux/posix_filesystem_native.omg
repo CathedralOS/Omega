@@ -193,7 +193,7 @@ public machine posix_open<const Io: LinuxPosixFilesystemIo>(
 ) -> i32
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
     mutable terminated: [u8; 4096];
-    let fits: bool = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
+    let fits: bool8 = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
     let outcome: i32 = Io::openat(-100, @terminated, flags, 0);
     transition fits {
         true -> outcome,
@@ -208,7 +208,7 @@ public machine posix_open_create<const Io: LinuxPosixFilesystemIo>(
 ) -> i32
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
     mutable terminated: [u8; 4096];
-    let fits: bool = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
+    let fits: bool8 = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
     let outcome: i32 = Io::openat(-100, @terminated, flags, mode);
     transition fits {
         true -> outcome,
@@ -222,7 +222,7 @@ public machine posix_create<const Io: LinuxPosixFilesystemIo>(
 ) -> i32
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
     mutable terminated: [u8; 4096];
-    let fits: bool = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
+    let fits: bool8 = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
     let outcome: i32 = Io::openat(-100, @terminated, 577, mode);
     transition fits {
         true -> outcome,
@@ -279,7 +279,7 @@ public machine posix_remove<const Io: LinuxPosixFilesystemIo>(
 ) -> i32
     reaches |authority|::FilesystemNamespaceMutation {
     mutable terminated: [u8; 4096];
-    let fits: bool = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
+    let fits: bool8 = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
     let outcome: i32 = Io::unlinkat(-100, @terminated, 0);
     transition fits {
         true -> outcome,
@@ -301,7 +301,7 @@ public machine posix_create_dir<const Io: LinuxPosixFilesystemIo>(
 ) -> i32
     reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
     mutable terminated: [u8; 4096];
-    let fits: bool = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
+    let fits: bool8 = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
     let outcome: i32 = Io::mkdirat(-100, @terminated, mode);
     transition fits {
         true -> outcome,
@@ -314,7 +314,7 @@ public machine posix_remove_dir<const Io: LinuxPosixFilesystemIo>(
 ) -> i32
     reaches |authority|::FilesystemNamespaceMutation {
     mutable terminated: [u8; 4096];
-    let fits: bool = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
+    let fits: bool8 = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
     let outcome: i32 = Io::unlinkat(-100, @terminated, 512);
     transition fits {
         true -> outcome,
@@ -328,7 +328,7 @@ public machine posix_create_dir_name<const Io: LinuxPosixFilesystemIo>(
 ) -> i32
     reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
     mutable terminated: [u8; 4096];
-    let fits: bool = |raw_fs|::posix_terminated_path(name, @mutable terminated[..]);
+    let fits: bool8 = |raw_fs|::posix_terminated_path(name, @mutable terminated[..]);
     let outcome: i32 = Io::mkdirat(-100, @terminated, mode);
     transition fits {
         true -> outcome,
@@ -343,7 +343,7 @@ public machine posix_open_at<const Io: LinuxPosixFilesystemIo>(
 ) -> i32
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
     mutable terminated: [u8; 4096];
-    let fits: bool = |raw_fs|::posix_terminated_path(name, @mutable terminated[..]);
+    let fits: bool8 = |raw_fs|::posix_terminated_path(name, @mutable terminated[..]);
     let outcome: i32 = Io::openat(dirfd, @terminated, flags, 0);
     transition fits {
         true -> outcome,
@@ -358,7 +358,7 @@ public machine posix_unlink_at<const Io: LinuxPosixFilesystemIo>(
 ) -> i32
     reaches |authority|::FilesystemNamespaceMutation {
     mutable terminated: [u8; 4096];
-    let fits: bool = |raw_fs|::posix_terminated_path(name, @mutable terminated[..]);
+    let fits: bool8 = |raw_fs|::posix_terminated_path(name, @mutable terminated[..]);
     let outcome: i32 = Io::unlinkat(dirfd, @terminated, flags);
     transition fits {
         true -> outcome,
@@ -372,7 +372,7 @@ public machine posix_set_permissions<const Io: LinuxPosixFilesystemIo>(
 ) -> i32
     reaches |authority|::FilesystemMetadataMutation {
     mutable terminated: [u8; 4096];
-    let fits: bool = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
+    let fits: bool8 = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
     let outcome: i32 = Io::fchmodat(-100, @terminated, mode);
     transition fits {
         true -> outcome,
@@ -395,8 +395,8 @@ public machine posix_rename<const Io: LinuxPosixFilesystemIo>(
     reaches |authority|::FilesystemNamespaceMutation {
     mutable first: [u8; 4096];
     mutable second: [u8; 4096];
-    let first_fits: bool = |raw_fs|::posix_terminated_path(from as - |paths|::Path, @mutable first[..]);
-    let second_fits: bool = |raw_fs|::posix_terminated_path(to as - |paths|::Path, @mutable second[..]);
+    let first_fits: bool8 = |raw_fs|::posix_terminated_path(from as - |paths|::Path, @mutable first[..]);
+    let second_fits: bool8 = |raw_fs|::posix_terminated_path(to as - |paths|::Path, @mutable second[..]);
     let outcome: i32 = Io::renameat(-100, @first, -100, @second);
     transition first_fits && second_fits {
         true -> outcome,
@@ -411,8 +411,8 @@ public machine posix_hard_link<const Io: LinuxPosixFilesystemIo>(
     reaches |authority|::FilesystemNamespaceMutation {
     mutable first: [u8; 4096];
     mutable second: [u8; 4096];
-    let first_fits: bool = |raw_fs|::posix_terminated_path(original as - |paths|::Path, @mutable first[..]);
-    let second_fits: bool = |raw_fs|::posix_terminated_path(link as - |paths|::Path, @mutable second[..]);
+    let first_fits: bool8 = |raw_fs|::posix_terminated_path(original as - |paths|::Path, @mutable first[..]);
+    let second_fits: bool8 = |raw_fs|::posix_terminated_path(link as - |paths|::Path, @mutable second[..]);
     let outcome: i32 = Io::linkat(-100, @first, -100, @second, 0);
     transition first_fits && second_fits {
         true -> outcome,
@@ -427,8 +427,8 @@ public machine posix_symlink<const Io: LinuxPosixFilesystemIo>(
     reaches |authority|::FilesystemNamespaceMutation {
     mutable first: [u8; 4096];
     mutable second: [u8; 4096];
-    let first_fits: bool = |raw_fs|::posix_terminated_path(target as - |paths|::Path, @mutable first[..]);
-    let second_fits: bool = |raw_fs|::posix_terminated_path(link as - |paths|::Path, @mutable second[..]);
+    let first_fits: bool8 = |raw_fs|::posix_terminated_path(target as - |paths|::Path, @mutable first[..]);
+    let second_fits: bool8 = |raw_fs|::posix_terminated_path(link as - |paths|::Path, @mutable second[..]);
     let outcome: i32 = Io::symlinkat(@first, -100, @second);
     transition first_fits && second_fits {
         true -> outcome,
@@ -443,7 +443,7 @@ public machine posix_read_link<const Io: LinuxPosixFilesystemIo>(
 ) -> i64
     reaches |authority|::FilesystemMetadataQuery {
     mutable terminated: [u8; 4096];
-    let fits: bool = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
+    let fits: bool8 = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
     transition fits {
         true -> posix_read_link_transfer::<Io>(terminated, buffer, count),
         _ -> -36
@@ -478,7 +478,7 @@ public machine posix_remove_name<const Io: LinuxPosixFilesystemIo>(
 ) -> i32
     reaches |authority|::FilesystemNamespaceMutation {
     mutable terminated: [u8; 4096];
-    let fits: bool = |raw_fs|::posix_terminated_path(path, @mutable terminated[..]);
+    let fits: bool8 = |raw_fs|::posix_terminated_path(path, @mutable terminated[..]);
     let outcome: i32 = Io::unlinkat(-100, @terminated, 0);
     transition fits {
         true -> outcome,
@@ -491,7 +491,7 @@ public machine posix_remove_dir_name<const Io: LinuxPosixFilesystemIo>(
 ) -> i32
     reaches |authority|::FilesystemNamespaceMutation {
     mutable terminated: [u8; 4096];
-    let fits: bool = |raw_fs|::posix_terminated_path(path, @mutable terminated[..]);
+    let fits: bool8 = |raw_fs|::posix_terminated_path(path, @mutable terminated[..]);
     let outcome: i32 = Io::unlinkat(-100, @terminated, 512);
     transition fits {
         true -> outcome,
@@ -515,7 +515,7 @@ public machine posix_query_metadata_at<const Io: LinuxPosixFilesystemIo>(
 ) -> i32
     reaches |authority|::FilesystemMetadataQuery {
     mutable terminated: [u8; 4096];
-    let fits: bool = |raw_fs|::posix_terminated_path(name, @mutable terminated[..]);
+    let fits: bool8 = |raw_fs|::posix_terminated_path(name, @mutable terminated[..]);
     transition fits {
         true -> posix_query_metadata_at_call::<Io>(directory_descriptor, terminated, buffer, flags),
         _ -> -36
@@ -581,7 +581,7 @@ public machine posix_change_owner<const Io: LinuxPosixFilesystemIo>(
 ) -> i32
     reaches |authority|::FilesystemMetadataMutation {
     mutable terminated: [u8; 4096];
-    let fits: bool = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
+    let fits: bool8 = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
     let outcome: i32 = Io::fchownat(-100, @terminated, uid, gid, 0);
     transition fits {
         true -> outcome,
@@ -596,7 +596,7 @@ public machine posix_change_owner_no_follow<const Io: LinuxPosixFilesystemIo>(
 ) -> i32
     reaches |authority|::FilesystemMetadataMutation {
     mutable terminated: [u8; 4096];
-    let fits: bool = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
+    let fits: bool8 = |raw_fs|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
     let outcome: i32 = Io::fchownat(-100, @terminated, uid, gid, 256);
     transition fits {
         true -> outcome,

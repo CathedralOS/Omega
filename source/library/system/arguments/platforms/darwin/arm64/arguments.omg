@@ -149,10 +149,10 @@ machine read_macos_cmdline(
         p: u64,
         scan_rem: u64,
         len: u64,
-        has_ws: bool,
-        first_q: bool,
-        last_q: bool,
-        can_quote: bool,
+        has_ws: bool8,
+        first_q: bool8,
+        last_q: bool8,
+        can_quote: bool8,
         rem_cap: u64
     ) -> u64
         requires p <= 65536 && scan_rem <= 65536 && len <= 65536
@@ -169,10 +169,10 @@ machine read_macos_cmdline(
         p: u64,
         scan_rem: u64,
         len: u64,
-        has_ws: bool,
-        first_q: bool,
-        last_q: bool,
-        can_quote: bool,
+        has_ws: bool8,
+        first_q: bool8,
+        last_q: bool8,
+        can_quote: bool8,
         rem_cap: u64
     ) -> u64
         requires p < 65536 && scan_rem > 0 && scan_rem <= 65536 && len <= 65536
@@ -182,13 +182,13 @@ machine read_macos_cmdline(
         transition ch == 0 {
             true -> scan_nul(len, has_ws, first_q, last_q, can_quote),
             false -> {
-                let next_ws: bool = has_ws || ch == 32 || ch == 9;
-                let next_first_q: bool = match len == 0 {
+                let next_ws: bool8 = has_ws || ch == 32 || ch == 9;
+                let next_first_q: bool8 = match len == 0 {
                     true -> ch == 34,
                     false -> first_q
                 };
-                let next_last_q: bool = ch == 34;
-                let next_can_quote: bool = can_quote && rem_cap > 0;
+                let next_last_q: bool8 = ch == 34;
+                let next_can_quote: bool8 = can_quote && rem_cap > 0;
                 let next_rem_cap: u64 = match rem_cap > 0 {
                     true -> rem_cap - 1,
                     false -> 0
@@ -204,14 +204,14 @@ machine read_macos_cmdline(
 
     machine scan_nul(
         len: u64,
-        has_ws: bool,
-        first_q: bool,
-        last_q: bool,
-        can_quote: bool
+        has_ws: bool8,
+        first_q: bool8,
+        last_q: bool8,
+        can_quote: bool8
     ) -> u64
         ensures result <= 2 {
-        let already_quoted: bool = len >= 2 && first_q && last_q;
-        let needs_quote: bool = has_ws && !already_quoted;
+        let already_quoted: bool8 = len >= 2 && first_q && last_q;
+        let needs_quote: bool8 = has_ws && !already_quoted;
         transition needs_quote {
             true ->
                 match can_quote {
@@ -224,13 +224,13 @@ machine read_macos_cmdline(
 
     machine scan_eof(
         len: u64,
-        has_ws: bool,
-        first_q: bool,
-        last_q: bool
+        has_ws: bool8,
+        first_q: bool8,
+        last_q: bool8
     ) -> u64
         ensures result <= 2 {
-        let already_quoted: bool = len >= 2 && first_q && last_q;
-        let needs_quote: bool = has_ws && !already_quoted;
+        let already_quoted: bool8 = len >= 2 && first_q && last_q;
+        let needs_quote: bool8 = has_ws && !already_quoted;
         match needs_quote {
             true -> 2,
             false -> 0
@@ -246,7 +246,7 @@ machine read_macos_cmdline(
         w: u64,
         remaining: u64,
         rem_args: u64,
-        need_space: bool,
+        need_space: bool8,
         cap: u64
     ) -> u64
         requires r <= 65536 && w <= cap && remaining <= 65536 && cap == out_line.length
@@ -265,7 +265,7 @@ machine read_macos_cmdline(
         w: u64,
         remaining: u64,
         rem_args: u64,
-        need_space: bool,
+        need_space: bool8,
         cap: u64
     ) -> u64
         requires r < 65536 && w < cap && remaining > 0 && remaining <= 65536 && rem_args > 0 && cap == out_line.length
@@ -276,7 +276,7 @@ machine read_macos_cmdline(
             true -> 3,
             false -> 2
         };
-        let can_quote: bool = avail >= overhead;
+        let can_quote: bool8 = avail >= overhead;
         let rem_cap: u64 = match can_quote {
             true -> avail - overhead,
             false -> 0
@@ -296,7 +296,7 @@ machine read_macos_cmdline(
         w: u64,
         remaining: u64,
         rem_args: u64,
-        need_space: bool,
+        need_space: bool8,
         cap: u64
     ) -> u64
         requires r < 65536 && w < cap && remaining > 0 && remaining <= 65536 && rem_args > 0 && cap == out_line.length
@@ -382,7 +382,7 @@ machine read_macos_cmdline(
         w: u64,
         remaining: u64,
         rem_args: u64,
-        need_space: bool,
+        need_space: bool8,
         cap: u64
     ) -> u64
         requires r < 65536 && w < cap && remaining > 0 && remaining <= 65536 && rem_args > 0 && cap == out_line.length
@@ -675,7 +675,7 @@ public MacosArm64ProcessEnvironment satisfies |arguments|::ProcessEnvironmentRea
 machine contains_invalid_name_byte(
     name: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= name.length
     terminates by name.length - index {
     transition {
@@ -871,7 +871,7 @@ machine read_macos_environment_variable(
         start: u64,
         name: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires start <= 65536 && name.length <= 65536 && start + name.length <= 65536 && index <= name.length
         terminates by name.length - index {
         transition {

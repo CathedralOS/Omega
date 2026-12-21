@@ -172,8 +172,8 @@ machine windows_gui_native_window_create(
         requires class_name.length > 0 && title.length > 0 {
         mutable class_copy: [u8; 4096];
         mutable title_copy: [u8; 4096];
-        let class_fits: bool = |raw_fs|::posix_terminated_path(class_name, @mutable class_copy[..]);
-        let title_fits: bool = |raw_fs|::posix_terminated_path(title, @mutable title_copy[..]);
+        let class_fits: bool8 = |raw_fs|::posix_terminated_path(class_name, @mutable class_copy[..]);
+        let title_fits: bool8 = |raw_fs|::posix_terminated_path(title, @mutable title_copy[..]);
         transition class_name[class_name.length - 1] == 0 && title[title.length - 1] == 0 && class_fits && title_fits {
             true -> create(class_copy, title_copy, style, x, y, width, height),
             _ -> (0)
@@ -201,7 +201,7 @@ machine windows_gui_native_foreground_window(
 
 machine windows_gui_native_is_window(
     window: u64
-) -> bool
+) -> bool8
     reaches |presentation|::WindowManagement {
     let answer: i32 = WindowsGuiIo::is_window(window);
     answer != 0
@@ -209,7 +209,7 @@ machine windows_gui_native_is_window(
 
 machine windows_gui_native_window_destroy(
     window: u64
-) -> bool
+) -> bool8
     reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
     let answer: i32 = WindowsGuiIo::destroy_window(window);
     answer != 0
@@ -217,7 +217,7 @@ machine windows_gui_native_window_destroy(
 
 machine windows_gui_native_pump_message(
     message: @mutable |gui|::WindowsMessage
-) -> bool
+) -> bool8
     reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
     let answer: i32 = WindowsGuiIo::peek_message(message, 0, 0, 0, 1);
     transition answer != 0 {
@@ -227,7 +227,7 @@ machine windows_gui_native_pump_message(
 
     machine dispatch(
         message: @|gui|::WindowsMessage
-    ) -> bool {
+    ) -> bool8 {
         let translated: i32 = WindowsGuiIo::translate_message(message);
         let result: i64 = WindowsGuiIo::dispatch_message(message);
         translated == 0 || translated != 0 || result == 0 || result != 0
@@ -348,21 +348,21 @@ NativeWindowsGui satisfies |gui|::WindowsGuiHost {
 
     machine is_window(
         window: u64
-    ) -> bool
+    ) -> bool8
         reaches |presentation|::WindowManagement {
         windows_gui_native_is_window(window)
     }
 
     machine window_destroy(
         window: u64
-    ) -> bool
+    ) -> bool8
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
         windows_gui_native_window_destroy(window)
     }
 
     machine pump_message(
         message: @mutable |gui|::WindowsMessage
-    ) -> bool
+    ) -> bool8
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
         windows_gui_native_pump_message(message)
     }

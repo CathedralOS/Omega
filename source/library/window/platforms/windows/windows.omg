@@ -16,7 +16,7 @@ public machine open_client(
     top: i32,
     width: u32,
     height: u32
-) -> bool {
+) -> bool8 {
     transition window.backend == 0 && width > 0 && width <= 8192 && height > 0 && height <= 8192 {
         false -> false,
         true -> {
@@ -43,7 +43,7 @@ public machine open_client(
 public Win32DragCapture satisfies |api|::DragCapture {
     machine begin(
         window: @mutable |api|::Window
-    ) -> bool {
+    ) -> bool8 {
         transition window.backend == 3 && |input|::any_pressed(window.input.buttons) && |win|::WindowsGuiHost::is_window(window.handle) {
             true -> {
                 // SetCapture returns the previous owner, which can be null.
@@ -57,15 +57,15 @@ public Win32DragCapture satisfies |api|::DragCapture {
 
     machine release(
         window: @mutable |api|::Window
-    ) -> bool {
+    ) -> bool8 {
         release_drag(window)
     }
 }
 
 machine release_drag(
     window: @mutable |api|::Window
-) -> bool {
-    let active: bool = window.input.drag_capture;
+) -> bool8 {
+    let active: bool8 = window.input.drag_capture;
     window.input.drag_capture = false;
     window.backend == 3 && active && |native|::UserInput::captured_window() == window.handle && |native|::UserInput::release_capture() != 0
 }
@@ -74,7 +74,7 @@ machine release_drag(
 machine capture_lost(
     window: @mutable |api|::Window,
     event: @mutable |api|::Event
-) -> bool {
+) -> bool8 {
     transition window.input.drag_capture && |native|::UserInput::captured_window() != window.handle {
         true -> lost(window, event),
         false -> false
@@ -84,7 +84,7 @@ machine capture_lost(
 machine lost(
     window: @mutable |api|::Window,
     event: @mutable |api|::Event
-) -> bool {
+) -> bool8 {
     window.input.drag_capture = false;
     window.input.buttons = |input|::PointerButtons { .. };
     event.input.timestamp_ms = 0;
@@ -95,8 +95,8 @@ machine lost(
 machine focus(
     window: @mutable |api|::Window,
     event: @mutable |api|::Event,
-    focused: bool
-) -> bool {
+    focused: bool8
+) -> bool8 {
     match !focused {
         true -> {
             _ = release_drag(window);
@@ -111,7 +111,7 @@ public Win32WindowHost satisfies |api|::WindowHost {
         window: @mutable |api|::Window,
         width: u32,
         height: u32
-    ) -> bool
+    ) -> bool8
         terminates? {
         let class_name: [u8; 7] = "#32770\0";
         let title: [u8; 6] = "Omega\0";
@@ -121,11 +121,11 @@ public Win32WindowHost satisfies |api|::WindowHost {
     machine poll(
         window: @mutable |api|::Window,
         event: @mutable |api|::Event
-    ) -> bool
+    ) -> bool8
         terminates? {
         window.win32_dispatched = false;
         event.kind = 0;
-        let focused: bool = window.backend == 3 && |native|::UserInput::focused_window() == window.handle;
+        let focused: bool8 = window.backend == 3 && |native|::UserInput::focused_window() == window.handle;
         transition {
             window.backend != 3 -> false,
             !|win|::WindowsGuiHost::is_window(window.handle) -> disconnected(event),
@@ -171,7 +171,7 @@ public Win32WindowHost satisfies |api|::WindowHost {
     machine present(
         window: @mutable |api|::Window,
         pixels: @[u32]
-    ) -> bool
+    ) -> bool8
         terminates? {
         blit(window, pixels as @[i32])
     }
@@ -202,7 +202,7 @@ public Win32WindowHost satisfies |api|::WindowHost {
 
 machine disconnected(
     event: @mutable |api|::Event
-) -> bool {
+) -> bool8 {
     event.kind = |api|::DISCONNECTED;
     true
 }
@@ -210,7 +210,7 @@ machine disconnected(
 machine message_event(
     window: @mutable |api|::Window,
     event: @mutable |api|::Event
-) -> bool {
+) -> bool8 {
     let kind: u64 = |win|::windows_message_kind(@window.win32_message);
     transition {
         kind == 18 -> disconnected(event),
@@ -245,7 +245,7 @@ machine message_event(
 machine resized(
     window: @mutable |api|::Window,
     event: @mutable |api|::Event
-) -> bool {
+) -> bool8 {
     transition client_size(window) {
         ClientSize::Unchanged -> false,
         ClientSize::Changed { width, height } -> {
@@ -284,7 +284,7 @@ machine client_size(
 machine blit(
     window: @|api|::Window,
     words: @[i32]
-) -> bool {
+) -> bool8 {
     transition window.backend == 3 && window.width <= 8192 && window.height <= 8192 && words.length > 0 && words.length == (window.width as u64) * (window.height as u64) {
         false -> false,
         true -> {

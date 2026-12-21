@@ -933,7 +933,7 @@ machine console_read_line<const Bytes: ConsoleByteOperations>(
 // Write each byte of `bytes` (and optionally a trailing LF) via `Bytes::write_byte`.
 machine console_write_bytes<const Bytes: ConsoleByteOperations>(
     bytes: @[u8],
-    newline: bool
+    newline: bool8
 )
     terminates by bytes -> Slice::Length
     reaches |process|::StandardOutput {
@@ -945,7 +945,7 @@ machine console_write_bytes<const Bytes: ConsoleByteOperations>(
     machine emit(
         byte: u8,
         bytes: @[u8],
-        newline: bool
+        newline: bool8
     )
         terminates by bytes -> Slice::Length {
         mutable output: u8 = byte;
@@ -957,7 +957,7 @@ machine console_write_bytes<const Bytes: ConsoleByteOperations>(
     }
 
     machine finish(
-        newline: bool
+        newline: bool8
     ) {
         transition newline {
             true -> emit_newline(10),
@@ -1024,7 +1024,7 @@ machine console_read_stdin_bytes<const Bytes: ConsoleByteOperations>(
 }
 
 data ConsoleChunkWrite {
-    ok: bool;
+    ok: bool8;
     count: u64;
     kind: |filesystem|::ErrorKind;
 }

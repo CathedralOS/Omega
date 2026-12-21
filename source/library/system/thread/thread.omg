@@ -39,14 +39,14 @@ public boundary trait ThreadHost {
     // schedules it on Performance cores; clean no-op on Linux and Windows).
     // Returns `true` when the hint succeeded or is a portable no-op.
     machine set_high_priority_hint(
-    ) -> bool
+    ) -> bool8
         reaches |core_wait|::WaitWake;
 }
 
 // Hint the OS scheduler to run the calling thread at high interactive priority
 // (`QOS_CLASS_USER_INTERACTIVE` on macOS; clean no-op on Linux and Windows).
 public machine set_current_thread_high_priority(
-) -> bool
+) -> bool8
     reaches |core_wait|::WaitWake {
     ThreadHost::set_high_priority_hint()
 }

@@ -10,7 +10,7 @@ public data Subscription {
     request: u64;
     notification: i32;
     directory: i32;
-    signalled: bool;
+    signalled: bool8;
 }
 
 public domain Subscription::Open access WatchAccess;
@@ -99,7 +99,7 @@ public boundary trait DirectoryChanges {
 
     machine close(
         watch: Watch
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches none;
 }

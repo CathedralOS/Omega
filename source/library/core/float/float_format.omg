@@ -9,10 +9,10 @@
 // smallest subnormal exponent.
 
 public data FloatSpecialValues [copy] {
-    signed_zero: bool;
-    subnormals: bool;
-    infinity: bool;
-    nan: bool;
+    signed_zero: bool8;
+    subnormals: bool8;
+    infinity: bool8;
+    nan: bool8;
 }
 
 public data FloatFormat [copy] {
@@ -22,7 +22,7 @@ public data FloatFormat [copy] {
     maximum_normal_exponent: i32;
     minimum_subnormal_exponent: i32;
     specials: FloatSpecialValues;
-    rounds_to_nearest_ties_to_even: bool;
+    rounds_to_nearest_ties_to_even: bool8;
 }
 
 // Fixed IEEE-754 parameters for `f32` (`BINARY32`) and `f64` (`BINARY64`).

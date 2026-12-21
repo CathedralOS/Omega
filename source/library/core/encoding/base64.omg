@@ -5,8 +5,8 @@
 public machine encode(
     src: @[u8],
     dst: @mutable [u8; 2048],
-    url_safe: bool,
-    pad: bool
+    url_safe: bool8,
+    pad: bool8
 ) -> u64
     requires src.length <= 1024u64
     ensures result <= 2048u64 {
@@ -17,8 +17,8 @@ public machine b64_encode(
     src: @[u8],
     dst: @mutable [u8; 2048],
     pos: u64,
-    url_safe: bool,
-    pad: bool
+    url_safe: bool8,
+    pad: bool8
 ) -> u64
     requires pos <= 2048u64 && src.length <= 1024u64
     ensures result <= 2048u64 {
@@ -35,7 +35,7 @@ public machine b64_encode(
         dst: @mutable [u8; 2048],
         pos: u64,
         i: u64,
-        pad: bool
+        pad: bool8
     ) -> u64
         requires pos <= 2048u64 && i <= src.length && src.length <= 1024u64
         ensures result <= 2048u64

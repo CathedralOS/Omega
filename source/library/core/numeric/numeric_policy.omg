@@ -169,7 +169,7 @@ public machine % Wrapping::rem_plain_left<T>(
 public machine == Wrapping::eq<T>(
     left: T in Wrapping,
     right: T in Wrapping
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Wrapping) == (right as - Wrapping)) {
     (left as - Wrapping) == (right as - Wrapping)
@@ -178,7 +178,7 @@ public machine == Wrapping::eq<T>(
 public machine == Wrapping::eq_plain_right<T>(
     left: T in Wrapping,
     right: T
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Wrapping) == right) {
     (left as - Wrapping) == right
@@ -187,7 +187,7 @@ public machine == Wrapping::eq_plain_right<T>(
 public machine == Wrapping::eq_plain_left<T>(
     left: T,
     right: T in Wrapping
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == (left == (right as - Wrapping)) {
     left == (right as - Wrapping)
@@ -196,7 +196,7 @@ public machine == Wrapping::eq_plain_left<T>(
 public machine != Wrapping::ne<T>(
     left: T in Wrapping,
     right: T in Wrapping
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Wrapping) != (right as - Wrapping)) {
     (left as - Wrapping) != (right as - Wrapping)
@@ -205,7 +205,7 @@ public machine != Wrapping::ne<T>(
 public machine != Wrapping::ne_plain_right<T>(
     left: T in Wrapping,
     right: T
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Wrapping) != right) {
     (left as - Wrapping) != right
@@ -214,7 +214,7 @@ public machine != Wrapping::ne_plain_right<T>(
 public machine != Wrapping::ne_plain_left<T>(
     left: T,
     right: T in Wrapping
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == (left != (right as - Wrapping)) {
     left != (right as - Wrapping)
@@ -223,7 +223,7 @@ public machine != Wrapping::ne_plain_left<T>(
 public machine < Wrapping::lt<T>(
     left: T in Wrapping,
     right: T in Wrapping
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Wrapping) < (right as - Wrapping)) {
     (left as - Wrapping) < (right as - Wrapping)
@@ -232,7 +232,7 @@ public machine < Wrapping::lt<T>(
 public machine < Wrapping::lt_plain_right<T>(
     left: T in Wrapping,
     right: T
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Wrapping) < right) {
     (left as - Wrapping) < right
@@ -241,7 +241,7 @@ public machine < Wrapping::lt_plain_right<T>(
 public machine < Wrapping::lt_plain_left<T>(
     left: T,
     right: T in Wrapping
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == (left < (right as - Wrapping)) {
     left < (right as - Wrapping)
@@ -250,7 +250,7 @@ public machine < Wrapping::lt_plain_left<T>(
 public machine <= Wrapping::le<T>(
     left: T in Wrapping,
     right: T in Wrapping
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Wrapping) <= (right as - Wrapping)) {
     (left as - Wrapping) <= (right as - Wrapping)
@@ -259,7 +259,7 @@ public machine <= Wrapping::le<T>(
 public machine <= Wrapping::le_plain_right<T>(
     left: T in Wrapping,
     right: T
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Wrapping) <= right) {
     (left as - Wrapping) <= right
@@ -268,7 +268,7 @@ public machine <= Wrapping::le_plain_right<T>(
 public machine <= Wrapping::le_plain_left<T>(
     left: T,
     right: T in Wrapping
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == (left <= (right as - Wrapping)) {
     left <= (right as - Wrapping)
@@ -277,7 +277,7 @@ public machine <= Wrapping::le_plain_left<T>(
 public machine > Wrapping::gt<T>(
     left: T in Wrapping,
     right: T in Wrapping
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Wrapping) >(right as - Wrapping)) {
     (left as - Wrapping) >(right as - Wrapping)
@@ -286,7 +286,7 @@ public machine > Wrapping::gt<T>(
 public machine > Wrapping::gt_plain_right<T>(
     left: T in Wrapping,
     right: T
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Wrapping) > right) {
     (left as - Wrapping) > right
@@ -295,7 +295,7 @@ public machine > Wrapping::gt_plain_right<T>(
 public machine > Wrapping::gt_plain_left<T>(
     left: T,
     right: T in Wrapping
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == (left >(right as - Wrapping)) {
     left >(right as - Wrapping)
@@ -304,7 +304,7 @@ public machine > Wrapping::gt_plain_left<T>(
 public machine >= Wrapping::ge<T>(
     left: T in Wrapping,
     right: T in Wrapping
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Wrapping) >= (right as - Wrapping)) {
     (left as - Wrapping) >= (right as - Wrapping)
@@ -313,7 +313,7 @@ public machine >= Wrapping::ge<T>(
 public machine >= Wrapping::ge_plain_right<T>(
     left: T in Wrapping,
     right: T
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Wrapping) >= right) {
     (left as - Wrapping) >= right
@@ -322,7 +322,7 @@ public machine >= Wrapping::ge_plain_right<T>(
 public machine >= Wrapping::ge_plain_left<T>(
     left: T,
     right: T in Wrapping
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == (left >= (right as - Wrapping)) {
     left >= (right as - Wrapping)
@@ -476,7 +476,7 @@ public machine % Saturating::rem_plain_left<T>(
 public machine == Saturating::eq<T>(
     left: T in Saturating,
     right: T in Saturating
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Saturating) == (right as - Saturating)) {
     (left as - Saturating) == (right as - Saturating)
@@ -485,7 +485,7 @@ public machine == Saturating::eq<T>(
 public machine == Saturating::eq_plain_right<T>(
     left: T in Saturating,
     right: T
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Saturating) == right) {
     (left as - Saturating) == right
@@ -494,7 +494,7 @@ public machine == Saturating::eq_plain_right<T>(
 public machine == Saturating::eq_plain_left<T>(
     left: T,
     right: T in Saturating
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == (left == (right as - Saturating)) {
     left == (right as - Saturating)
@@ -503,7 +503,7 @@ public machine == Saturating::eq_plain_left<T>(
 public machine != Saturating::ne<T>(
     left: T in Saturating,
     right: T in Saturating
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Saturating) != (right as - Saturating)) {
     (left as - Saturating) != (right as - Saturating)
@@ -512,7 +512,7 @@ public machine != Saturating::ne<T>(
 public machine != Saturating::ne_plain_right<T>(
     left: T in Saturating,
     right: T
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Saturating) != right) {
     (left as - Saturating) != right
@@ -521,7 +521,7 @@ public machine != Saturating::ne_plain_right<T>(
 public machine != Saturating::ne_plain_left<T>(
     left: T,
     right: T in Saturating
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == (left != (right as - Saturating)) {
     left != (right as - Saturating)
@@ -530,7 +530,7 @@ public machine != Saturating::ne_plain_left<T>(
 public machine < Saturating::lt<T>(
     left: T in Saturating,
     right: T in Saturating
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Saturating) < (right as - Saturating)) {
     (left as - Saturating) < (right as - Saturating)
@@ -539,7 +539,7 @@ public machine < Saturating::lt<T>(
 public machine < Saturating::lt_plain_right<T>(
     left: T in Saturating,
     right: T
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Saturating) < right) {
     (left as - Saturating) < right
@@ -548,7 +548,7 @@ public machine < Saturating::lt_plain_right<T>(
 public machine < Saturating::lt_plain_left<T>(
     left: T,
     right: T in Saturating
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == (left < (right as - Saturating)) {
     left < (right as - Saturating)
@@ -557,7 +557,7 @@ public machine < Saturating::lt_plain_left<T>(
 public machine <= Saturating::le<T>(
     left: T in Saturating,
     right: T in Saturating
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Saturating) <= (right as - Saturating)) {
     (left as - Saturating) <= (right as - Saturating)
@@ -566,7 +566,7 @@ public machine <= Saturating::le<T>(
 public machine <= Saturating::le_plain_right<T>(
     left: T in Saturating,
     right: T
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Saturating) <= right) {
     (left as - Saturating) <= right
@@ -575,7 +575,7 @@ public machine <= Saturating::le_plain_right<T>(
 public machine <= Saturating::le_plain_left<T>(
     left: T,
     right: T in Saturating
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == (left <= (right as - Saturating)) {
     left <= (right as - Saturating)
@@ -584,7 +584,7 @@ public machine <= Saturating::le_plain_left<T>(
 public machine > Saturating::gt<T>(
     left: T in Saturating,
     right: T in Saturating
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Saturating) >(right as - Saturating)) {
     (left as - Saturating) >(right as - Saturating)
@@ -593,7 +593,7 @@ public machine > Saturating::gt<T>(
 public machine > Saturating::gt_plain_right<T>(
     left: T in Saturating,
     right: T
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Saturating) > right) {
     (left as - Saturating) > right
@@ -602,7 +602,7 @@ public machine > Saturating::gt_plain_right<T>(
 public machine > Saturating::gt_plain_left<T>(
     left: T,
     right: T in Saturating
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == (left >(right as - Saturating)) {
     left >(right as - Saturating)
@@ -611,7 +611,7 @@ public machine > Saturating::gt_plain_left<T>(
 public machine >= Saturating::ge<T>(
     left: T in Saturating,
     right: T in Saturating
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Saturating) >= (right as - Saturating)) {
     (left as - Saturating) >= (right as - Saturating)
@@ -620,7 +620,7 @@ public machine >= Saturating::ge<T>(
 public machine >= Saturating::ge_plain_right<T>(
     left: T in Saturating,
     right: T
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Saturating) >= right) {
     (left as - Saturating) >= right
@@ -629,7 +629,7 @@ public machine >= Saturating::ge_plain_right<T>(
 public machine >= Saturating::ge_plain_left<T>(
     left: T,
     right: T in Saturating
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == (left >= (right as - Saturating)) {
     left >= (right as - Saturating)
@@ -783,7 +783,7 @@ public machine % Trapping::rem_plain_left<T>(
 public machine == Trapping::eq<T>(
     left: T in Trapping,
     right: T in Trapping
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Trapping) == (right as - Trapping)) {
     (left as - Trapping) == (right as - Trapping)
@@ -792,7 +792,7 @@ public machine == Trapping::eq<T>(
 public machine == Trapping::eq_plain_right<T>(
     left: T in Trapping,
     right: T
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Trapping) == right) {
     (left as - Trapping) == right
@@ -801,7 +801,7 @@ public machine == Trapping::eq_plain_right<T>(
 public machine == Trapping::eq_plain_left<T>(
     left: T,
     right: T in Trapping
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == (left == (right as - Trapping)) {
     left == (right as - Trapping)
@@ -810,7 +810,7 @@ public machine == Trapping::eq_plain_left<T>(
 public machine != Trapping::ne<T>(
     left: T in Trapping,
     right: T in Trapping
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Trapping) != (right as - Trapping)) {
     (left as - Trapping) != (right as - Trapping)
@@ -819,7 +819,7 @@ public machine != Trapping::ne<T>(
 public machine != Trapping::ne_plain_right<T>(
     left: T in Trapping,
     right: T
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Trapping) != right) {
     (left as - Trapping) != right
@@ -828,7 +828,7 @@ public machine != Trapping::ne_plain_right<T>(
 public machine != Trapping::ne_plain_left<T>(
     left: T,
     right: T in Trapping
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == (left != (right as - Trapping)) {
     left != (right as - Trapping)
@@ -837,7 +837,7 @@ public machine != Trapping::ne_plain_left<T>(
 public machine < Trapping::lt<T>(
     left: T in Trapping,
     right: T in Trapping
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Trapping) < (right as - Trapping)) {
     (left as - Trapping) < (right as - Trapping)
@@ -846,7 +846,7 @@ public machine < Trapping::lt<T>(
 public machine < Trapping::lt_plain_right<T>(
     left: T in Trapping,
     right: T
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Trapping) < right) {
     (left as - Trapping) < right
@@ -855,7 +855,7 @@ public machine < Trapping::lt_plain_right<T>(
 public machine < Trapping::lt_plain_left<T>(
     left: T,
     right: T in Trapping
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == (left < (right as - Trapping)) {
     left < (right as - Trapping)
@@ -864,7 +864,7 @@ public machine < Trapping::lt_plain_left<T>(
 public machine <= Trapping::le<T>(
     left: T in Trapping,
     right: T in Trapping
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Trapping) <= (right as - Trapping)) {
     (left as - Trapping) <= (right as - Trapping)
@@ -873,7 +873,7 @@ public machine <= Trapping::le<T>(
 public machine <= Trapping::le_plain_right<T>(
     left: T in Trapping,
     right: T
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Trapping) <= right) {
     (left as - Trapping) <= right
@@ -882,7 +882,7 @@ public machine <= Trapping::le_plain_right<T>(
 public machine <= Trapping::le_plain_left<T>(
     left: T,
     right: T in Trapping
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == (left <= (right as - Trapping)) {
     left <= (right as - Trapping)
@@ -891,7 +891,7 @@ public machine <= Trapping::le_plain_left<T>(
 public machine > Trapping::gt<T>(
     left: T in Trapping,
     right: T in Trapping
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Trapping) >(right as - Trapping)) {
     (left as - Trapping) >(right as - Trapping)
@@ -900,7 +900,7 @@ public machine > Trapping::gt<T>(
 public machine > Trapping::gt_plain_right<T>(
     left: T in Trapping,
     right: T
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Trapping) > right) {
     (left as - Trapping) > right
@@ -909,7 +909,7 @@ public machine > Trapping::gt_plain_right<T>(
 public machine > Trapping::gt_plain_left<T>(
     left: T,
     right: T in Trapping
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == (left >(right as - Trapping)) {
     left >(right as - Trapping)
@@ -918,7 +918,7 @@ public machine > Trapping::gt_plain_left<T>(
 public machine >= Trapping::ge<T>(
     left: T in Trapping,
     right: T in Trapping
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Trapping) >= (right as - Trapping)) {
     (left as - Trapping) >= (right as - Trapping)
@@ -927,7 +927,7 @@ public machine >= Trapping::ge<T>(
 public machine >= Trapping::ge_plain_right<T>(
     left: T in Trapping,
     right: T
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == ((left as - Trapping) >= right) {
     (left as - Trapping) >= right
@@ -936,7 +936,7 @@ public machine >= Trapping::ge_plain_right<T>(
 public machine >= Trapping::ge_plain_left<T>(
     left: T,
     right: T in Trapping
-) -> bool
+) -> bool8
     requires |integer|::is_fixed_width_integer::<T>()
     ensures result == (left >= (right as - Trapping)) {
     left >= (right as - Trapping)

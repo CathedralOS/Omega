@@ -45,7 +45,7 @@ public data StripBatchSummary {
 }
 
 data CheckedProduct [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -132,7 +132,7 @@ public machine dispatch_strips(
     in_stride: u64,
     out_stride: u64,
     requested_workers: u64,
-    pack_output: bool,
+    pack_output: bool8,
     job_kind: u64,
     params: [u64; 16]
 ) -> StripBatchSummary
@@ -352,7 +352,7 @@ public machine dispatch_strips(
         out_stride: u64,
         job_kind: u64,
         params: [u64; 16]
-    ) -> bool
+    ) -> bool8
         reaches none {
         slot.worker_id = wid;
         slot.worker_count = workers;
@@ -377,7 +377,7 @@ public machine dispatch_strips(
         machine fail_prepare(
             slot: @mutable |strip_state|::StripWorkerSlot,
             err: u64
-        ) -> bool
+        ) -> bool8
             reaches none {
             slot.in_len = 0u64;
             slot.out_cap = 0u64;
@@ -391,7 +391,7 @@ public machine dispatch_strips(
             in_off: u64,
             in_bytes: u64,
             out_bytes: u64
-        ) -> bool
+        ) -> bool8
             requires in_bytes <= 1048576u64, in_off <= input.length, in_bytes <= input.length - in_off
             reaches none {
             slot.in_len = in_bytes;
@@ -503,7 +503,7 @@ public machine dispatch_strips(
         workers: u64,
         strip_start: u64,
         out_stride: u64,
-        pack_output: bool,
+        pack_output: bool8,
         output: @mutable [u8],
         lens: @mutable [u64; 8],
         offs: @mutable [u64; 8],
@@ -522,7 +522,7 @@ public machine dispatch_strips(
             wid: u64,
             strip_start: u64,
             out_stride: u64,
-            pack_output: bool,
+            pack_output: bool8,
             output: @mutable [u8],
             lens: @mutable [u64; 8],
             offs: @mutable [u64; 8],

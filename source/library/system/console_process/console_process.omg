@@ -221,35 +221,35 @@ public machine stdio_piped(
 
 public machine child_is_live(
     child: @ChildProcess
-) -> bool
+) -> bool8
     reaches none {
     child.handle != 0
 }
 
 public machine pipe_reader_is_open(
     pipe: @PipeReader
-) -> bool
+) -> bool8
     reaches none {
     pipe.handle != 0
 }
 
 public machine pipe_writer_is_open(
     pipe: @PipeWriter
-) -> bool
+) -> bool8
     reaches none {
     pipe.handle != 0
 }
 
 public machine has_no_nul(
     bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     walk(bytes, bytes.length)
 
     machine walk(
         bytes: @[u8],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= bytes.length
         terminates by remaining {
         transition remaining > 0 {
@@ -288,7 +288,7 @@ public boundary trait PipeProbe {
         writer: @PipeWriter,
         byte: u8,
         timeout_ms: u32
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |authority|::ProgramLaunch;
 

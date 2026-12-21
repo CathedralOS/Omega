@@ -140,7 +140,7 @@ public trait LinuxPosixConsoleProcessIo {
 }
 
 data PackState [copy] {
-    ok: bool;
+    ok: bool8;
     pos: u64;
 }
 
@@ -186,7 +186,7 @@ machine close_pair<const Io: LinuxPosixConsoleProcessIo>(
 machine copy_nul_path(
     src: @[u8],
     dst: @mutable [u8; 4096]
-) -> bool
+) -> bool8
     reaches none {
     transition src.length < PATH_BUF_CAP {
         true -> {
@@ -378,7 +378,7 @@ machine read_inherited_environ_block<const Io: LinuxPosixConsoleProcessIo>(
         envp_ptrs: @mutable [u64; 513],
         byte_offset: u64,
         entry_count: u64,
-        in_entry: bool,
+        in_entry: bool8,
         remaining_bytes: u64
     )
         requires total_bytes <= INHERITED_ENV_READ_LIMIT
@@ -519,9 +519,9 @@ public machine posix_spawn_raw<const Io: LinuxPosixConsoleProcessIo>(
     reaches |authority|::ProgramLaunch {
     mutable exec_path: [u8; 4096];
     mutable cwd_path: [u8; 4096];
-    let has_cwd: bool = working_directory.length > 0;
-    let ok_exec: bool = copy_nul_path(executable, @mutable exec_path);
-    let ok_cwd: bool = match has_cwd {
+    let has_cwd: bool8 = working_directory.length > 0;
+    let ok_exec: bool8 = copy_nul_path(executable, @mutable exec_path);
+    let ok_cwd: bool8 = match has_cwd {
         true -> copy_nul_path(working_directory, @mutable cwd_path),
         false -> true
     };
@@ -533,7 +533,7 @@ public machine posix_spawn_raw<const Io: LinuxPosixConsoleProcessIo>(
     machine pack_and_fork(
         exec_path: @[u8; 4096],
         cwd_path: @[u8; 4096],
-        has_cwd: bool,
+        has_cwd: bool8,
         executable: @[u8],
         arguments: @[@[u8]],
         environment: @[@[u8]],
@@ -570,7 +570,7 @@ public machine posix_spawn_raw<const Io: LinuxPosixConsoleProcessIo>(
     machine do_pack(
         exec_path: @[u8; 4096],
         cwd_path: @[u8; 4096],
-        has_cwd: bool,
+        has_cwd: bool8,
         executable: @[u8],
         arguments: @[@[u8]],
         environment: @[@[u8]],
@@ -608,7 +608,7 @@ public machine posix_spawn_raw<const Io: LinuxPosixConsoleProcessIo>(
     machine pack_inherited_and_fork(
         exec_path: @[u8; 4096],
         cwd_path: @[u8; 4096],
-        has_cwd: bool,
+        has_cwd: bool8,
         argv_ptrs: @[u64; 129],
         envp_ptrs: @mutable [u64; 513],
         stdin_mode: i32,
@@ -631,7 +631,7 @@ public machine posix_spawn_raw<const Io: LinuxPosixConsoleProcessIo>(
     machine open_pipes_and_fork(
         exec_path: @[u8; 4096],
         cwd_path: @[u8; 4096],
-        has_cwd: bool,
+        has_cwd: bool8,
         argv_ptrs: @[u64; 129],
         envp_ptrs: @[u64; 513],
         stdin_mode: i32,
@@ -696,7 +696,7 @@ public machine posix_spawn_raw<const Io: LinuxPosixConsoleProcessIo>(
     machine do_fork(
         exec_path: @[u8; 4096],
         cwd_path: @[u8; 4096],
-        has_cwd: bool,
+        has_cwd: bool8,
         argv_ptrs: @[u64; 129],
         envp_ptrs: @[u64; 513],
         stdin_mode: i32,
@@ -741,7 +741,7 @@ public machine posix_spawn_raw<const Io: LinuxPosixConsoleProcessIo>(
     machine child_exec(
         exec_path: @[u8; 4096],
         cwd_path: @[u8; 4096],
-        has_cwd: bool,
+        has_cwd: bool8,
         argv_ptrs: @[u64; 129],
         envp_ptrs: @[u64; 513],
         stdin_mode: i32,

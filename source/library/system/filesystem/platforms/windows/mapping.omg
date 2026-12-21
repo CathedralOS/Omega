@@ -136,7 +136,7 @@ Provider satisfies |mapping|::NativeMapping {
     machine store_bytes(
         base: u64,
         source: @[u8]
-    ) -> bool
+    ) -> bool8
         requires source.length > 0
         blocks?
         reaches |authority|::FilesystemContentWrite {
@@ -149,7 +149,7 @@ Provider satisfies |mapping|::NativeMapping {
     machine flush(
         base: u64,
         length: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |authority|::FilesystemContentWrite {
         let status: i32 = blocks? WritableViews::flush(base, length);
@@ -159,7 +159,7 @@ Provider satisfies |mapping|::NativeMapping {
     machine copy_bytes(
         base: u64,
         destination: @mutable [u8]
-    ) -> bool
+    ) -> bool8
         requires destination.length > 0
         blocks?
         reaches |authority|::FilesystemContentRead {
@@ -172,7 +172,7 @@ Provider satisfies |mapping|::NativeMapping {
     machine release(
         base: u64,
         length: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |vm|::OsPageMemory {
         let status: i32 = blocks? Views::release(base);

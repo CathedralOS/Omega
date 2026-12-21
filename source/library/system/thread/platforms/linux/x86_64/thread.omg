@@ -154,7 +154,7 @@ public LinuxThreadHost satisfies |thread|::ThreadHost {
     }
 
     machine set_high_priority_hint(
-    ) -> bool
+    ) -> bool8
         reaches |core_wait|::WaitWake {
         true
     }

@@ -140,7 +140,7 @@ public LinuxPosixNetworkTarget satisfies |raw_net|::PosixNetworkTarget {
     }
 
     machine sockaddr_has_len_byte(
-    ) -> bool
+    ) -> bool8
         reaches none {
         false
     }

@@ -108,7 +108,7 @@ public data BoundarySignature [copy]
     callback_binder_count: u64;
     callback_demands: [NativeCallbackDemandIdentity; 64];
     callback_demand_count: u64;
-    has_result: bool;
+    has_result: bool8;
     result: u64;
 }
 
@@ -146,7 +146,7 @@ public data IndirectPointerLocation {
 public data ValueLocation {
     case Register(register: MachineRegister, value_byte_offset: u64, byte_size: u64);
     case Stack(stack_byte_offset: u64, value_byte_offset: u64, byte_size: u64, alignment: u64);
-    case Indirect(pointer: IndirectPointerLocation, has_copy: bool, copy_stack_byte_offset: u64, byte_size: u64, alignment: u64);
+    case Indirect(pointer: IndirectPointerLocation, has_copy: bool8, copy_stack_byte_offset: u64, byte_size: u64, alignment: u64);
 }
 
 public data ValuePlacement
@@ -177,7 +177,7 @@ public data CallPlan
     requires parameter_count <= 32, callback_materialization_count <= 64 {
     parameters: [ValuePlacement; 32];
     parameter_count: u64;
-    has_result: bool;
+    has_result: bool8;
     result: ValuePlacement;
     callback_materializations: [CallbackMaterialization; 64];
     callback_materialization_count: u64;
@@ -197,15 +197,15 @@ public data MachineRegime {
 }
 
 public data MachineStateSet {
-    general_registers: bool;
-    vector_registers: bool;
-    flags: bool;
-    instruction_pointer: bool;
-    stack_pointer: bool;
-    segment_state: bool;
-    control_state: bool;
-    debug_state: bool;
-    extended_state: bool;
+    general_registers: bool8;
+    vector_registers: bool8;
+    flags: bool8;
+    instruction_pointer: bool8;
+    stack_pointer: bool8;
+    segment_state: bool8;
+    control_state: bool8;
+    debug_state: bool8;
+    extended_state: bool8;
 }
 
 public data EntryStack {

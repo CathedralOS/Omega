@@ -69,7 +69,7 @@ public data CommitResult {
 
 public data RetireResult {
     case Mismatch(pages: Writable);
-    case Returned(reservation: Reservation, applied: bool);
+    case Returned(reservation: Reservation, applied: bool8);
 }
 
 public data Protection [copy] {
@@ -82,7 +82,7 @@ boundary trait NativePages {
     machine reclaim_zero_pages(
         base: u64,
         length: u64
-    ) -> bool
+    ) -> bool8
         reaches |vm|::OsPageMemory;
 
     machine page_size(
@@ -97,20 +97,20 @@ boundary trait NativePages {
     machine writable(
         base: u64,
         length: u64
-    ) -> bool
+    ) -> bool8
         reaches |vm|::OsPageMemory;
 
     machine restrict_pages(
         base: u64,
         length: u64,
         protection: Protection
-    ) -> bool
+    ) -> bool8
         reaches |vm|::OsPageMemory;
 
     machine release(
         base: u64,
         length: u64
-    ) -> bool
+    ) -> bool8
         reaches |vm|::OsPageMemory;
 }
 
@@ -215,7 +215,7 @@ public machine retire(
             let { receipt, storage } = pages;
             let raw: |extent|::Extent = storage as - Granted - Vacant;
             let { base, length } = raw;
-            let applied: bool = NativePages::restrict_pages(base as u64, length, protection);
+            let applied: bool8 = NativePages::restrict_pages(base as u64, length, protection);
             RetireResult::Returned {
                 reservation: Reservation {
                     region: Range {
@@ -232,7 +232,7 @@ public machine retire(
 
 public machine release(
     reservation: Reservation
-) -> bool
+) -> bool8
     reaches |vm|::OsPageMemory {
     let { region } = reservation;
     NativePages::release(region.base, region.length)

@@ -1,16 +1,18 @@
 use {omega}/language/core/authority/network_authority.omg as authority;
-use {omega}/language/core/sandbox/datagram.omg as datagram;
+use {omega}/language/core/sandbox/datagram.omg;
 
-public machine send(bytes: @[u8]) -> bool
+public machine send(
+    bytes: @[u8]
+) -> bool8
     reaches |authority|::NetworkSend
-    blocks?
-{
+    blocks? {
     blocks? |datagram|::Datagram::send(bytes)
 }
 
-public machine receive_reply(bytes: @mutable [u8]) -> |datagram|::ReceiveResult
+public machine receive_reply(
+    bytes: @mutable [u8]
+) -> |datagram|::ReceiveResult
     reaches |authority|::NetworkReceive
-    blocks?
-{
+    blocks? {
     blocks? |datagram|::DatagramReplies::receive(bytes)
 }

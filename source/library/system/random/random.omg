@@ -10,7 +10,7 @@ public boundary trait Random {
 // Consume the buffer only on success: a failure may leave a written prefix.
 public machine fill(
     destination: @mutable [u8]
-) -> bool
+) -> bool8
     blocks?
     reaches Random {
     blocks? step(destination, 0)
@@ -18,7 +18,7 @@ public machine fill(
     machine step(
         destination: @mutable [u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= destination.length
         blocks?
         reaches Random

@@ -84,7 +84,7 @@ machine copy_slice_to_4k(
 
 machine wasi32_write_stdout_all(
     rem: @[u8],
-    newline: bool
+    newline: bool8
 )
     terminates by rem -> Slice::Length
     reaches |process|::StandardOutput {
@@ -95,7 +95,7 @@ machine wasi32_write_stdout_all(
 
     machine emit_chunk(
         rem: @[u8],
-        newline: bool
+        newline: bool8
     )
         terminates by rem -> Slice::Length
         requires rem.length > 0u64
@@ -106,7 +106,7 @@ machine wasi32_write_stdout_all(
         };
         mutable buf: [u8; 4096];
         copy_slice_to_4k(@mutable buf, rem[0..take], 0u64);
-        let ok: bool = send_chunk(@buf, take as u32);
+        let ok: bool8 = send_chunk(@buf, take as u32);
         transition ok {
             true -> wasi32_write_stdout_all(rem[take..], newline),
             false -> done_write()
@@ -115,7 +115,7 @@ machine wasi32_write_stdout_all(
         machine send_chunk(
             buf: @[u8; 4096],
             take_u32: u32
-        ) -> bool
+        ) -> bool8
             reaches |process|::StandardOutput {
             mutable nwritten: [u32; 1] = [0u32];
             let buf_raw: u64 = address_of(buf) as u64;
@@ -143,7 +143,7 @@ machine wasi32_write_stdout_all(
     }
 
     machine maybe_nl(
-        newline: bool
+        newline: bool8
     )
         reaches |process|::StandardOutput {
         transition newline {
@@ -184,7 +184,7 @@ machine wasi32_write_byte_stdout(
 
 machine wasi32_write_stderr_all(
     rem: @[u8],
-    newline: bool
+    newline: bool8
 )
     terminates by rem -> Slice::Length
     reaches |process|::StandardError {
@@ -195,7 +195,7 @@ machine wasi32_write_stderr_all(
 
     machine emit_chunk(
         rem: @[u8],
-        newline: bool
+        newline: bool8
     )
         terminates by rem -> Slice::Length
         requires rem.length > 0u64
@@ -206,7 +206,7 @@ machine wasi32_write_stderr_all(
         };
         mutable buf: [u8; 4096];
         copy_slice_to_4k(@mutable buf, rem[0..take], 0u64);
-        let ok: bool = send_chunk(@buf, take as u32);
+        let ok: bool8 = send_chunk(@buf, take as u32);
         transition ok {
             true -> wasi32_write_stderr_all(rem[take..], newline),
             false -> done_err()
@@ -215,7 +215,7 @@ machine wasi32_write_stderr_all(
         machine send_chunk(
             buf: @[u8; 4096],
             take_u32: u32
-        ) -> bool
+        ) -> bool8
             reaches |process|::StandardError {
             mutable nwritten: [u32; 1] = [0u32];
             let buf_raw: u64 = address_of(buf) as u64;
@@ -243,7 +243,7 @@ machine wasi32_write_stderr_all(
     }
 
     machine maybe_nl(
-        newline: bool
+        newline: bool8
     )
         reaches |process|::StandardError {
         transition newline {

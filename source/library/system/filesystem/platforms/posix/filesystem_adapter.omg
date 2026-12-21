@@ -137,7 +137,7 @@ FilesystemPosixProvider satisfies |filesystem|::Filesystem {
 
     machine exists(
         path: @[u8] in |paths|::Path
-    ) -> bool
+    ) -> bool8
         reaches |authority|::FilesystemMetadataQuery {
         mutable context: PosixFilesystem;
         posix_filesystem_exists(@mutable context, path)
@@ -578,10 +578,10 @@ data PosixFilesystem
     rda_close_rc: i32;
 }
 
-// One open-option flag as its native bit value. Omega has no `bool as i32`
+// One open-option flag as its native bit value. Omega has no `bool8 as i32`
 // conversion, so each target's flag encoding reads the bit through this.
 public machine posix_flag_bit(
-    flag: bool
+    flag: bool8
 ) -> i32
     ensures result == 0 || result == 1 {
     match flag {
@@ -813,7 +813,7 @@ machine posix_filesystem_close(
 }
 
 data PosixWriteChunk {
-    ok: bool;
+    ok: bool8;
     written: u64;
     error_code: i64;
 }
@@ -1299,7 +1299,7 @@ machine posix_filesystem_copy(
 machine posix_filesystem_exists(
     filesystem: @mutable PosixFilesystem,
     path: @[u8] in |paths|::Path
-) -> bool
+) -> bool8
     reaches |authority|::FilesystemMetadataQuery {
     filesystem.stat_rc = |raw|::PosixFilesystemHost::read_metadata(path, @mutable filesystem.stat_buf);
     filesystem.stat_rc == 0
@@ -1655,7 +1655,7 @@ machine posix_filesystem_set_permissions(
     machine inspect(
         filesystem: @mutable PosixFilesystem,
         path: @[u8] in |paths|::Path,
-        readonly: bool
+        readonly: bool8
     ) -> |filesystem|::UnitResult {
         let result: i32 = |raw|::PosixFilesystemHost::read_metadata(path, @mutable filesystem.stat_buf);
         transition result == 0 {
@@ -1667,7 +1667,7 @@ machine posix_filesystem_set_permissions(
     machine derive(
         filesystem: @mutable PosixFilesystem,
         path: @[u8] in |paths|::Path,
-        readonly: bool
+        readonly: bool8
     ) -> |filesystem|::UnitResult {
         let existing: u32 = |raw|::PosixFilesystemTarget::permission_bits(filesystem);
         let requested: u32 = |filesystem|::posix_mode_with_readonly(existing, readonly);
@@ -1772,7 +1772,7 @@ machine posix_filesystem_set_file_permissions(
 
     machine inspect(
         filesystem: @mutable PosixFilesystem,
-        readonly: bool
+        readonly: bool8
     ) -> |filesystem|::UnitResult {
         let result: i32 = |raw|::PosixFilesystemHost::read_file_metadata(filesystem.file_fd, @mutable filesystem.stat_buf);
         transition result == 0 {
@@ -1783,7 +1783,7 @@ machine posix_filesystem_set_file_permissions(
 
     machine derive(
         filesystem: @mutable PosixFilesystem,
-        readonly: bool
+        readonly: bool8
     ) -> |filesystem|::UnitResult {
         let existing: u32 = |raw|::PosixFilesystemTarget::permission_bits(filesystem);
         let requested: u32 = |filesystem|::posix_mode_with_readonly(existing, readonly);
@@ -2295,7 +2295,7 @@ machine posix_filesystem_read_dir_count(
 machine posix_filesystem_scan_names(
     filesystem: @mutable PosixFilesystem,
     path: @[u8] in |paths|::Path,
-    first_only: bool
+    first_only: bool8
 ) -> |filesystem|::IoResult
     terminates?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration {
@@ -2316,7 +2316,7 @@ machine posix_filesystem_scan_names(
     machine scan(
         filesystem: @mutable PosixFilesystem,
         fd: i32,
-        first_only: bool
+        first_only: bool8
     ) -> |filesystem|::IoResult
         terminates? {
         mutable records: [u8; 1024];
@@ -2343,7 +2343,7 @@ machine posix_filesystem_scan_names(
         filesystem: @mutable PosixFilesystem,
         records: @mutable [u8; 1024],
         fd: i32,
-        first_only: bool,
+        first_only: bool8,
         count: u64
     ) -> |filesystem|::IoResult
         terminates? {
@@ -2359,7 +2359,7 @@ machine posix_filesystem_scan_names(
         filesystem: @mutable PosixFilesystem,
         records: @mutable [u8; 1024],
         fd: i32,
-        first_only: bool,
+        first_only: bool8,
         count: u64
     ) -> |filesystem|::IoResult
         terminates? {
@@ -3476,7 +3476,7 @@ machine posix_canonicalize(
     reaches |authority|::FilesystemMetadataQuery {
     mutable terminated: [u8; 4096];
     mutable resolved: [u8; 4096];
-    let fits: bool = |raw|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
+    let fits: bool8 = |raw|::posix_terminated_path(path as - |paths|::Path, @mutable terminated[..]);
     transition fits {
         true -> resolve(terminated, resolved, output),
         false -> failed()

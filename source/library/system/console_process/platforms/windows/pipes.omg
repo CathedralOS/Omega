@@ -9,10 +9,10 @@ const GENERIC_WRITE: u32 = 1073741824;
 const OPEN_EXISTING: u32 = 3;
 
 public data StreamPair [copy] {
-    ok: bool;
+    ok: bool8;
     child_handle: u64;
     parent_handle: u64;
-    close_child: bool;
+    close_child: bool8;
     error_code: u32;
 }
 
@@ -193,8 +193,8 @@ const OVERLAPPED_IO: u32 = 1073741824;
 // CreatePipe cannot return an asynchronous handle. Use one local instance,
 // never attach to an existing name and check who connected before inheritance.
 public machine pipe_pair(
-    input: bool,
-    inherit: bool,
+    input: bool8,
+    inherit: bool8,
     attributes: @[u64; 3]
 ) -> StreamPair
     blocks?
@@ -289,8 +289,8 @@ public machine pipe_pair(
         name: @[u16; 48],
         server: u64,
         process: u32,
-        input: bool,
-        inherit: bool,
+        input: bool8,
+        inherit: bool8,
         attributes: @[u64; 3]
     ) -> StreamPair
         blocks?
@@ -452,7 +452,7 @@ machine settle(
     pipe: u64,
     event: u64,
     operation: @mutable [u64; 4]
-) -> bool
+) -> bool8
     blocks?
     reaches none {
     transition event > 1 {
@@ -474,7 +474,7 @@ public machine wait_for_pipes(
     writer: u64,
     byte: u8,
     timeout: u32
-) -> bool
+) -> bool8
     blocks?
     reaches none {
     mutable first_read: [u64; 4];
@@ -495,7 +495,7 @@ public machine wait_for_pipes(
         false -> 0
     };
     let code: u32 = PipeIo::get_last_error();
-    let pending: bool = event != 0 && started == 0 && code == IO_PENDING;
+    let pending: bool8 = event != 0 && started == 0 && code == IO_PENDING;
     match left != 1 && right != 1 && (writer == 0 || pending) {
         true -> {
             mutable handles: [u64; 4];

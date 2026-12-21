@@ -13,7 +13,7 @@ public boundary trait TaskRegisterControl {
         gdt: @mutable [u64; Entries],
         task_state: @[u8; 104],
         selector: u16
-    ) -> bool
+    ) -> bool8
         requires Entries >= 2 && Entries <= 8192
         reaches |assembly|::MachineControl;
 
@@ -28,7 +28,7 @@ public X86TaskRegisterControl satisfies TaskRegisterControl {
         gdt: @mutable [u64; Entries],
         task_state: @[u8; 104],
         selector: u16
-    ) -> bool
+    ) -> bool8
         requires Entries >= 2 && Entries <= 8192
         reaches |assembly|::MachineControl {
         mutable observed: [u8; 10] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];

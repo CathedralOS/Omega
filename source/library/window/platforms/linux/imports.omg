@@ -232,7 +232,7 @@ public machine resolve(
 
 machine valid(
     entries: @Symbols
-) -> bool {
+) -> bool8 {
     entries.lookup.target != (0 as address) && entries.translated.target != (0 as address) && entries.open_display.target != (0 as address) && entries.close_display.target != (0 as address)
         && entries.default_root.target != (0 as address) && entries.create_simple.target != (0 as address) && entries.select_input.target != (0 as address)
         && entries.intern_atom.target != (0 as address) && entries.set_protocol.target != (0 as address) && entries.map_window.target != (0 as address)

@@ -20,7 +20,7 @@ boundary trait WindowsArm64CommandLineIo: |abi|::Calling<|windows_arm64_abi|::Wi
 
 data ChunkStep {
     copied: u64;
-    more: bool;
+    more: bool8;
 }
 
 public WindowsArm64CommandLine satisfies |arguments|::CommandLine {

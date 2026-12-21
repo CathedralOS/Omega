@@ -35,7 +35,7 @@ public data LoadedProviderImage [copy] {
 
 public machine close_provider_image(
     image: LoadedProviderImage
-) -> bool
+) -> bool8
     reaches |authority|::ForeignCodeExecution
     terminates? {
     image.handle == 0 || PosixLoader::close_image(image.handle) == 0
@@ -76,7 +76,7 @@ public machine provider_symbol(
 machine terminated_name(
     name: @[u8],
     buffer: @mutable [u8; 512]
-) -> bool
+) -> bool8
     terminates? {
     transition name.length > 0 && name.length < 512 && |bytes|::no_nul(name) {
         true -> copy_name(name, buffer, 0),
@@ -87,7 +87,7 @@ machine terminated_name(
         name: @[u8],
         buffer: @mutable [u8; 512],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires name.length < 512, byte_index <= name.length
         terminates? {
         transition byte_index < name.length {

@@ -31,13 +31,13 @@ public data RepresentationError<EncodingError, DecodingError> {
 public trait RepresentationModel<Value, Frame> {
     machine valid<'view>(
         frame: @'view Frame
-    ) -> bool
+    ) -> bool8
         reaches none;
 
     machine represents<'view, 'value>(
         frame: @'view Frame,
         value: @'value Value
-    ) -> bool
+    ) -> bool8
         reaches none;
 
     machine unique<'view, 'left, 'right>(

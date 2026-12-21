@@ -62,9 +62,9 @@ machine key_event(
     event: @mutable |api|::Event,
     code: u32,
     mask: u32,
-    pressed: bool,
+    pressed: bool8,
     symbols: @|imports|::Symbols
-) -> bool {
+) -> bool8 {
     transition code >= 8 && code <= 255 {
         false -> false,
         true -> {
@@ -105,7 +105,7 @@ public machine decode(
     event: @mutable |api|::Event,
     native: @|x11|::Event,
     symbols: @|imports|::Symbols
-) -> bool {
+) -> bool8 {
     let kind: u64 = |x11|::event_type(native);
     let mask: u32 = |numeric|::narrow_u64_to_u32_wrapping(native.words[10]);
     let code: u32 = |numeric|::narrow_u64_to_u32_wrapping(native.words[10] >> 32);

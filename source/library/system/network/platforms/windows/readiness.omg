@@ -5,8 +5,8 @@ use {omega}/language/core/authority/network_authority.omg as authority;
 public SocketPoll satisfies |poll|::Readiness {
     machine set_nonblocking(
         socket: @mutable |net|::SocketHandle,
-        enabled: bool
-    ) -> bool
+        enabled: bool8
+    ) -> bool8
         reaches |authority|::Network {
         mutable mode: u32 = match enabled {
             true -> 1,
@@ -22,9 +22,9 @@ public SocketPoll satisfies |poll|::Readiness {
         slots: @mutable [|poll|::Slot],
         index: u64,
         socket: @|net|::SocketHandle,
-        read: bool,
-        write: bool
-    ) -> bool
+        read: bool8,
+        write: bool8
+    ) -> bool8
         requires index < slots.length
         reaches none {
         transition socket.handle != 0 && (read || write) {

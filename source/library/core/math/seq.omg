@@ -29,7 +29,7 @@ public machine Bag(
 // call specializes `map<F>` or `filter<Predicate>` into direct recursion
 // with no runtime function pointer or closure allocation.
 data SeqTransform<T, U> = machine(value: T) -> U;
-data SeqPredicate<T> = machine(value: @T) -> bool;
+data SeqPredicate<T> = machine(value: @T) -> bool8;
 
 machine map<T, U, const F: SeqTransform<T, U>>(
     items: Seq<T>
@@ -51,7 +51,7 @@ machine filter<T, const Predicate: SeqPredicate<T>>(
     }
 
     machine choose(
-        keep: bool,
+        keep: bool8,
         head: T,
         tail: Seq<T>
     ) -> Seq<T> {

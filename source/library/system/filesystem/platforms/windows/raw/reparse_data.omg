@@ -72,7 +72,7 @@ machine windows_reparse_target(
         extent: u64,
         header: u64,
         base: u64,
-        relative: bool,
+        relative: bool8,
         output: @mutable [u16; 8192]
     ) -> i64
         requires base <= 2 {
@@ -89,7 +89,7 @@ machine windows_reparse_target(
         base: u64,
         offset: u64,
         length: u64,
-        relative: bool,
+        relative: bool8,
         output: @mutable [u16; 8192]
     ) -> i64
         requires base <= 2 && offset <= 65535 && length <= 65535 {
@@ -107,7 +107,7 @@ machine windows_reparse_copy_target(
     output: @mutable [u16; 8192],
     start: u64,
     count: u64,
-    relative: bool
+    relative: bool8
 ) -> i64
     requires start <= 8184 && count > 0 && count < 8192 && count <= 8184 - start {
     transition {
@@ -119,7 +119,7 @@ machine windows_reparse_copy_target(
         output: @mutable [u16; 8192],
         start: u64,
         count: u64,
-        relative: bool,
+        relative: bool8,
         position: u64,
         rem: u64
     ) -> i64
@@ -136,7 +136,7 @@ machine windows_reparse_copy_target(
         output: @mutable [u16; 8192],
         start: u64,
         count: u64,
-        relative: bool,
+        relative: bool8,
         position: u64,
         rem: u64
     ) -> i64
@@ -154,7 +154,7 @@ machine windows_reparse_copy_target(
         output: @mutable [u16; 8192],
         start: u64,
         count: u64,
-        relative: bool,
+        relative: bool8,
         position: u64,
         rem: u64,
         character: u16
@@ -170,7 +170,7 @@ machine windows_reparse_copy_target(
     machine complete(
         output: @mutable [u16; 8192],
         count: u64,
-        relative: bool
+        relative: bool8
     ) -> i64
         requires count > 0 && count < 8192 {
         output[count] = 0;

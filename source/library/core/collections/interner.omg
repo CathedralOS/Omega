@@ -84,7 +84,7 @@ machine equal(
     left: @[u8],
     right: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= left.length, index <= right.length
     terminates by left.length - index {
     transition index < left.length && index < right.length {
@@ -102,7 +102,7 @@ machine matches_key(
     keys: @[u8],
     index: u64,
     key: @[u8]
-) -> bool {
+) -> bool8 {
     match index < spans.length {
         true -> {
             let span: Span = spans[index];
@@ -260,7 +260,7 @@ machine rebuild<Tag, const Capacity: u64, const Bytes: u64>(
     keys: @[u8],
     index: u64,
     target: @mutable Interner<Tag, Capacity, Bytes>
-) -> bool
+) -> bool8
     requires index <= spans.length
     terminates by spans.length - index {
     transition index < spans.length {
@@ -288,7 +288,7 @@ public machine rebuild_into<Tag, const C: u64, const B: u64, const NewC: u64, co
     source: @Interner<Tag, C, B>,
     target: @mutable Interner<Tag, NewC, NewB>,
     policy: Policy
-) -> bool
+) -> bool8
     reaches none {
     let count: u64 = source.count;
     let used: u64 = source.used;

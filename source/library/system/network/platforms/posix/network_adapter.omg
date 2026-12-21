@@ -60,7 +60,7 @@ public machine errno_from_i64(
 machine encode_sockaddr(
     addr: @|net|::EndpointAddress,
     out: @mutable SockAddrBuf
-) -> bool
+) -> bool8
     reaches none {
     out.len = 0;
     transition addr.family {
@@ -72,7 +72,7 @@ machine encode_sockaddr(
     machine encode_v4(
         addr: @|net|::EndpointAddress,
         out: @mutable SockAddrBuf
-    ) -> bool {
+    ) -> bool8 {
         let fam: i32 = |raw_net|::PosixNetworkTarget::af_inet();
         match |raw_net|::PosixNetworkTarget::sockaddr_has_len_byte() {
             true -> {
@@ -97,7 +97,7 @@ machine encode_sockaddr(
     machine encode_v6(
         addr: @|net|::EndpointAddress,
         out: @mutable SockAddrBuf
-    ) -> bool {
+    ) -> bool8 {
         let fam: i32 = |raw_net|::PosixNetworkTarget::af_inet6();
         match |raw_net|::PosixNetworkTarget::sockaddr_has_len_byte() {
             true -> {
@@ -202,7 +202,7 @@ machine family_domain(
 machine bytes_eq_lit(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition a.length == b.length {
         true -> walk(a, b, a.length),
@@ -213,7 +213,7 @@ machine bytes_eq_lit(
         a: @[u8],
         b: @[u8],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length && remaining <= a.length
         terminates by remaining {
         transition remaining > 0 {
@@ -228,7 +228,7 @@ machine bytes_eq_lit(
 }
 
 data Ipv4Parse [copy] {
-    ok: bool;
+    ok: bool8;
     octets: [u8; 4];
 }
 
@@ -253,7 +253,7 @@ machine parse_ipv4_literal(
         acc: u64,
         digits: u64,
         out: @mutable Ipv4Parse
-    ) -> bool
+    ) -> bool8
         requires slot < 4 && acc <= 255
         terminates by fuel {
         transition i < s.length && fuel > 0 {
@@ -544,7 +544,7 @@ public NetworkPosixProvider satisfies |net|::NetworkService {
         reaches |authority|::NetworkInitiateContact {
         mutable sa: SockAddrBuf;
         let fd: i32 = decode_fd(@socket.socket);
-        let ok_sa: bool = encode_sockaddr(@peer, @mutable sa);
+        let ok_sa: bool8 = encode_sockaddr(@peer, @mutable sa);
         transition fd >= 0 && ok_sa && sa.len <= 28 {
             true -> blocks? do_connect(socket, fd, @sa, peer),
             false -> close_and_fail(socket, fd)

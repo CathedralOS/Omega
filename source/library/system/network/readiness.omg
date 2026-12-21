@@ -10,26 +10,26 @@ public data Slot {
 }
 
 public data Events [copy] {
-    readable: bool;
-    writable: bool;
-    closed: bool;
-    failed: bool;
+    readable: bool8;
+    writable: bool8;
+    closed: bool8;
+    failed: bool8;
 }
 
 public boundary trait Readiness {
     machine set_nonblocking(
         socket: @mutable |net|::SocketHandle,
-        enabled: bool
-    ) -> bool
+        enabled: bool8
+    ) -> bool8
         reaches |authority|::Network;
 
     machine watch(
         slots: @mutable [Slot],
         index: u64,
         socket: @|net|::SocketHandle,
-        read: bool,
-        write: bool
-    ) -> bool
+        read: bool8,
+        write: bool8
+    ) -> bool8
         requires index < slots.length
         reaches none;
 
@@ -58,24 +58,24 @@ public boundary trait PollHost {
 
     machine in_progress(
         status: i32
-    ) -> bool
+    ) -> bool8
         reaches none;
 
     machine no_delay(
         socket: u64,
-        enabled: bool
-    ) -> bool
+        enabled: bool8
+    ) -> bool8
         reaches |authority|::Network;
 
     machine end_send(
         socket: u64
-    ) -> bool
+    ) -> bool8
         reaches |authority|::NetworkSend;
 
     machine set_mode(
         socket: u64,
         mode: @mutable u32
-    ) -> bool
+    ) -> bool8
         reaches |authority|::Network;
 
     machine poll(
@@ -175,15 +175,15 @@ public machine finish(
 
 public machine set_no_delay(
     flow: @|net|::ConnectedFlow,
-    enabled: bool
-) -> bool
+    enabled: bool8
+) -> bool8
     reaches |authority|::Network {
     PollHost::no_delay(flow.socket.handle, enabled)
 }
 
 public machine shutdown_write(
     flow: @|net|::ConnectedFlow
-) -> bool
+) -> bool8
     reaches |authority|::NetworkSend {
     PollHost::end_send(flow.socket.handle)
 }

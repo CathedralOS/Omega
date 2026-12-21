@@ -398,6 +398,6 @@ boundary trait PosixFilesystemTarget {
 public machine posix_terminated_path(
     path: @[u8],
     out: @mutable [u8]
-) -> bool {
+) -> bool8 {
     |terminated|::copy_terminated(path, out)
 }

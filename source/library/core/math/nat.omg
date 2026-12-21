@@ -58,7 +58,7 @@ public let Positive(value: Nat): |proof|::Type<0> = |proof|::Identity::<Nat>(sat
 public machine <= less_or_equal(
     left: Nat,
     right: Nat
-) -> bool {
+) -> bool8 {
     transition (saturating_sub(left, right)) {
         Nat::Zero -> true,
         Nat::Succ { prev } -> false

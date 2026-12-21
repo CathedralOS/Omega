@@ -110,7 +110,7 @@ public data EncodeContext<'storage, 'fields> {
     fields: @'fields mutable [EncodedField];
     used: u64;
     count: u64;
-    valid: bool;
+    valid: bool8;
     remaining_steps: u64;
 }
 
@@ -131,8 +131,8 @@ public data BlobRead<'input> {
 // raw words are not yet validated domain values.
 public data ScalarSlot [copy] {
     number: u64;
-    is_signed: bool;
-    is_payload: bool;
+    is_signed: bool8;
+    is_payload: bool8;
     start: u64;
     end: u64;
     minimum: i64;
@@ -144,7 +144,7 @@ public data ScalarSlot [copy] {
 public data ScalarPlanContext<'slots> {
     slots: @'slots mutable [ScalarSlot];
     count: u64;
-    valid: bool;
+    valid: bool8;
 }
 public data FrameRead {
     case Invalid;
@@ -155,7 +155,7 @@ public data FrameRead {
 // unsupported field cannot silently turn into a smaller valid bound.
 public data ScalarBound [copy] {
     bytes: u64;
-    valid: bool;
+    valid: bool8;
 }
 
 public data PackedRead {

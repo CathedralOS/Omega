@@ -233,7 +233,7 @@ machine close_if_valid(
 // --- UTF-8 to UTF-16LE encoders ---
 
 data U16Cursor [copy] {
-    ok: bool;
+    ok: bool8;
     pos: u64;
 }
 
@@ -305,7 +305,7 @@ machine push_scalar_32k(
 
 machine arg_needs_quotes(
     s: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition s.length == 0 {
         true -> true,
@@ -316,7 +316,7 @@ machine arg_needs_quotes(
         s: @[u8],
         i: u64,
         fuel: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         terminates by fuel {
         transition i < s.length && fuel > 0 {
@@ -339,7 +339,7 @@ machine append_quoted_arg(
     arg: @[u8]
 ) -> U16Cursor
     reaches none {
-    let quote: bool = arg_needs_quotes(arg);
+    let quote: bool8 = arg_needs_quotes(arg);
     transition quote {
         true -> {
             let c0: U16Cursor = push_u16_32k(buf, start_pos, 34);
@@ -471,7 +471,7 @@ machine encode_command_line(
     executable: @[u8],
     arguments: @[@[u8]],
     cmd: @mutable [u16; 32768]
-) -> bool
+) -> bool8
     reaches none {
     let c0: U16Cursor = append_quoted_arg(cmd, 0, executable);
     transition c0.ok {
@@ -484,7 +484,7 @@ machine encode_command_line(
         cmd: @mutable [u16; 32768],
         pos: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 127
         reaches none
         terminates by 127 - i {
@@ -527,7 +527,7 @@ machine ascii_lower(
 machine entry_matches_key_ci(
     entry: @[u8],
     key: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition entry.length > key.length {
         true ->
@@ -542,7 +542,7 @@ machine entry_matches_key_ci(
         entry: @[u8],
         key: @[u8],
         rem: u64
-    ) -> bool
+    ) -> bool8
         requires entry.length > key.length && rem <= key.length
         reaches none
         terminates by rem {
@@ -560,7 +560,7 @@ machine entry_matches_key_ci(
 machine env_has_key_ci(
     env: @[@[u8]],
     key: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     walk(env, key, env.length)
 
@@ -568,7 +568,7 @@ machine env_has_key_ci(
         env: @[@[u8]],
         key: @[u8],
         rem: u64
-    ) -> bool
+    ) -> bool8
         requires rem <= env.length
         reaches none
         terminates by rem {
@@ -735,7 +735,7 @@ machine append_inherited_env_var(
 machine encode_env_block_16k(
     env: @[@[u8]],
     dst: @mutable [u16; 16384]
-) -> bool
+) -> bool8
     reaches none {
     walk_entries(env, dst, 0, 0)
 
@@ -744,7 +744,7 @@ machine encode_env_block_16k(
         dst: @mutable [u16; 16384],
         i: u64,
         o: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 64
         reaches none
         terminates by 64 - i {
@@ -768,7 +768,7 @@ machine encode_env_block_16k(
         env: @[@[u8]],
         dst: @mutable [u16; 16384],
         o0: u64
-    ) -> bool
+    ) -> bool8
         requires o0 <= 16383
         reaches none {
         let o1: u64 = append_inherited_env_var(env, "TEMP", dst, o0);
@@ -920,7 +920,7 @@ machine copy_from_16k(
 
 machine setup_stream(
     mode: i32,
-    is_input: bool,
+    is_input: bool8,
     std_id: u32,
     sa_inherit: @[u64; 3]
 ) -> |pipes|::StreamPair
@@ -947,7 +947,7 @@ machine setup_stream(
     }
 
     machine open_nul(
-        is_input: bool,
+        is_input: bool8,
         sa_inherit: @[u64; 3]
     ) -> |pipes|::StreamPair
         blocks?
@@ -980,7 +980,7 @@ machine setup_stream(
 
 machine cleanup_stream_pair(
     p: |pipes|::StreamPair,
-    close_parent: bool
+    close_parent: bool8
 )
     reaches none {
     match p.close_child {
@@ -1060,7 +1060,7 @@ machine cleanup_process_and_job(
 machine configure_kill_on_close_job(
     job: u64,
     cpu_seconds: u32
-) -> bool
+) -> bool8
     reaches none {
     mutable limits: [u64; 18];
     // Offset 16 (element 2, low 32 bits) holds `BasicLimitInformation.LimitFlags`.
@@ -1077,14 +1077,14 @@ machine configure_kill_on_close_job(
 
 machine resume_thread_fully(
     thread: u64
-) -> bool
+) -> bool8
     reaches none {
     step(thread, 8)
 
     machine step(
         thread: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         terminates by remaining {
         transition remaining > 0 {
@@ -1154,7 +1154,7 @@ machine assign_and_resume_job(
             blocks? abort_suspended_process(proc_handle, thread_handle, job, err)
         },
         true -> {
-            let resumed: bool = resume_thread_fully(thread_handle);
+            let resumed: bool8 = resume_thread_fully(thread_handle);
             transition resumed {
                 false -> {
                     let raw_err: u32 = WindowsConsoleProcessIo::get_last_error();
@@ -1230,7 +1230,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
         blocks?
         reaches |authority|::ProgramLaunch {
         mutable cmd: [u16; 32768];
-        let cmd_ok: bool = encode_command_line(executable, arguments, @mutable cmd);
+        let cmd_ok: bool8 = encode_command_line(executable, arguments, @mutable cmd);
         transition cmd_ok {
             true -> blocks? with_cmd(@mutable cmd, working_directory, environment, stdin_mode, stdout_mode, stderr_mode, cpu_seconds),
             false -> fail_spawn(|raw_cp|::WIN_ERR_INVALID_PARAMETER)
@@ -1343,7 +1343,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
         ) -> |raw_cp|::WindowsSpawnRaw
             blocks?
             reaches |authority|::ProgramLaunch {
-            let custom_stdio: bool = s_in.close_child || s_out.close_child || s_err.close_child;
+            let custom_stdio: bool8 = s_in.close_child || s_out.close_child || s_err.close_child;
             mutable si: [u64; 13];
             si[0] = 104;
             match custom_stdio {
@@ -1359,8 +1359,8 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
                 true -> 1,
                 false -> 0
             };
-            let has_cwd: bool = working_directory.length > 0;
-            let has_env: bool = environment.length > 0;
+            let has_cwd: bool8 = working_directory.length > 0;
+            let has_env: bool8 = environment.length > 0;
             let base_flags: u32 = match has_env {
                 true -> (CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED),
                 false -> (CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED)
@@ -1443,8 +1443,8 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
             flags: u32,
             si: @[u64; 13],
             pi: @mutable [u64; 3],
-            has_cwd: bool,
-            has_env: bool
+            has_cwd: bool8,
+            has_env: bool8
         ) -> i32
             blocks?
             reaches |authority|::ProgramLaunch {
@@ -1461,7 +1461,7 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
             flags: u32,
             si: @[u64; 13],
             pi: @mutable [u64; 3],
-            has_cwd: bool
+            has_cwd: bool8
         ) -> i32
             blocks?
             reaches |authority|::ProgramLaunch {
@@ -1485,12 +1485,12 @@ public NativeWindowsConsoleProcess satisfies |raw_cp|::WindowsConsoleProcessHost
             flags: u32,
             si: @[u64; 13],
             pi: @mutable [u64; 3],
-            has_cwd: bool
+            has_cwd: bool8
         ) -> i32
             blocks?
             reaches |authority|::ProgramLaunch {
             mutable env_w: [u16; 16384];
-            let env_ok: bool = encode_env_block_16k(environment, @mutable env_w);
+            let env_ok: bool8 = encode_env_block_16k(environment, @mutable env_w);
             transition env_ok {
                 true ->
                     match has_cwd {
@@ -1676,14 +1676,14 @@ public ConsolePipeProbeWindowsProvider satisfies |cp|::PipeProbe {
         writer: @|cp|::PipeWriter,
         byte: u8,
         timeout_ms: u32
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |authority|::ProgramLaunch {
         // PIPE_NOWAIT would complete a full-pipe write immediately with zero
         // bytes. Allow exactly one pending transfer, then return to NOWAIT.
         transition writer.handle != 0 && |pipes|::set_mode(writer.handle, 0) != 0 {
             true -> {
-                let sent: bool = blocks? |pipes|::wait_for_pipes(child.handle, reader.handle, 0, writer.handle, byte, timeout_ms);
+                let sent: bool8 = blocks? |pipes|::wait_for_pipes(child.handle, reader.handle, 0, writer.handle, byte, timeout_ms);
                 _ = |pipes|::set_mode(writer.handle, 1);
                 sent
             },

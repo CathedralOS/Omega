@@ -131,7 +131,7 @@ public DarwinPages satisfies |pages|::NativePages {
     machine reclaim_zero_pages(
         base: u64,
         length: u64
-    ) -> bool
+    ) -> bool8
         reaches |vm|::OsPageMemory {
         false
     }
@@ -160,7 +160,7 @@ public DarwinPages satisfies |pages|::NativePages {
     machine writable(
         base: u64,
         length: u64
-    ) -> bool
+    ) -> bool8
         reaches |vm|::OsPageMemory {
         DarwinVirtualMemoryIo::mprotect(base, length, 3) == 0
     }
@@ -169,7 +169,7 @@ public DarwinPages satisfies |pages|::NativePages {
         base: u64,
         length: u64,
         protection: |pages|::Protection
-    ) -> bool
+    ) -> bool8
         reaches |vm|::OsPageMemory {
         transition protection {
             |pages|::Protection::Decommit -> DarwinVirtualMemoryIo::mprotect(base, length, 0) == 0 && DarwinVirtualMemoryIo::madvise(base, length, 4) == 0,
@@ -181,7 +181,7 @@ public DarwinPages satisfies |pages|::NativePages {
     machine release(
         base: u64,
         length: u64
-    ) -> bool
+    ) -> bool8
         reaches |vm|::OsPageMemory {
         DarwinVirtualMemoryIo::munmap(base, length) == 0
     }

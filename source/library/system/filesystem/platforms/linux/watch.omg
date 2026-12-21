@@ -194,7 +194,7 @@ public Notifications satisfies |watch|::DirectoryChanges {
         blocks?
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
         mutable bytes: [u8; 4096];
-        let encoded: bool = |raw|::posix_terminated_path(path as - |paths|::Path, @mutable bytes[..]);
+        let encoded: bool8 = |raw|::posix_terminated_path(path as - |paths|::Path, @mutable bytes[..]);
         bytes[4095] = 0;
         let native_path: [u8; 4096] in Terminated = bytes as + Terminated;
         transition encoded && path.length != 0 {
@@ -285,7 +285,7 @@ public Notifications satisfies |watch|::DirectoryChanges {
 
     machine close(
         watch: |watch|::Watch
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches none {
         let descriptor: i32 = watch.subscription.notification;

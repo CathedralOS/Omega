@@ -14,7 +14,7 @@ public WindowsX86_64CCalling satisfies |abi|::CallingPolicy {
         plan.state.permitted_transitive_use.instruction_pointer = true;
         plan.state.permitted_transitive_use.stack_pointer = true;
         plan.state.permitted_transitive_use.control_state = true;
-        let accepted: bool = windows_x64_c_signature(@signature, @mutable plan);
+        let accepted: bool8 = windows_x64_c_signature(@signature, @mutable plan);
         transition accepted {
             true -> |abi|::BoundaryPlanResult::Accepted { plan: plan },
             _ ->
@@ -36,7 +36,7 @@ data WinX64Classified [copy] {
 
 machine win_x64_is_power_of_two(
     alignment: u64
-) -> bool {
+) -> bool8 {
     alignment == 1 || alignment == 2 || alignment == 4 || alignment == 8 || alignment == 16 || alignment == 32 || alignment == 64 || alignment == 128
         || alignment == 256 || alignment == 512 || alignment == 1024 || alignment == 2048 || alignment == 4096 || alignment == 8192 || alignment == 16384
         || alignment == 32768
@@ -78,7 +78,7 @@ machine win_x64_sat_sub(
 
 machine win_x64_is_direct_int_size(
     byte_size: u64
-) -> bool {
+) -> bool8 {
     byte_size == 1 || byte_size == 2 || byte_size == 4 || byte_size == 8
 }
 
@@ -177,7 +177,7 @@ machine win_x64_classify_root(
 }
 
 data WinX64PlacementState [copy] {
-    ok: bool;
+    ok: bool8;
     slot: u64;
     copy_offset: u64;
 }
@@ -185,7 +185,7 @@ data WinX64PlacementState [copy] {
 machine windows_x64_c_signature(
     signature: @|abi|::BoundarySignature,
     plan: @mutable |abi|::BoundaryEntryPlan
-) -> bool {
+) -> bool8 {
     transition signature.parameter_count == signature.native_parameter_count && signature.parameter_count <= 32 && signature.callback_binder_count == 0
             && signature.callback_demand_count == 0 {
         true -> start(signature, plan),
@@ -195,7 +195,7 @@ machine windows_x64_c_signature(
     machine start(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan
-    ) -> bool
+    ) -> bool8
         requires signature.parameter_count <= 32 {
         plan.call.parameter_count = signature.parameter_count;
         plan.call.callback_materialization_count = 0;
@@ -211,7 +211,7 @@ machine windows_x64_c_signature(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
         st: @mutable WinX64PlacementState
-    ) -> bool
+    ) -> bool8
         requires signature.parameter_count <= 32 {
         win_x64_place_parameters(signature, plan, st, 0, 32);
         transition st.ok {
@@ -224,7 +224,7 @@ machine windows_x64_c_signature(
         plan: @mutable |abi|::BoundaryEntryPlan,
         st: @mutable WinX64PlacementState,
         count: u64
-    ) -> bool
+    ) -> bool8
         requires count <= 32 {
         let stack_slots: u64 = win_x64_sat_sub(st.slot, 4);
         transition stack_slots <= 32 {
@@ -238,7 +238,7 @@ machine windows_x64_c_signature(
         st: @mutable WinX64PlacementState,
         count: u64,
         stack_slots: u64
-    ) -> bool
+    ) -> bool8
         requires count <= 32, stack_slots <= 32 {
         st.copy_offset = 32 + stack_slots * 8;
         win_x64_reserve_indirect_copies(plan, st, 0, count, 32);
@@ -580,7 +580,7 @@ machine win_x64_reserve_indirect_copies(
 }
 
 data WinX64IndirectInfo [copy] {
-    has_copy: bool;
+    has_copy: bool8;
     byte_size: u64;
     alignment: u64;
 }
@@ -638,7 +638,7 @@ WindowsX64ScalarCalling satisfies |abi|::CallingPolicy {
         signature: |abi|::BoundarySignature
     ) -> |abi|::BoundaryPlanResult {
         mutable plan: |abi|::BoundaryEntryPlan = windows_x64_call_entry();
-        let accepted: bool = windows_x64_scalar_signature(@signature, @mutable plan);
+        let accepted: bool8 = windows_x64_scalar_signature(@signature, @mutable plan);
         transition accepted {
             true -> |abi|::BoundaryPlanResult::Accepted { plan: plan },
             _ ->
@@ -654,7 +654,7 @@ WindowsX64ScalarCalling satisfies |abi|::CallingPolicy {
 machine windows_x64_scalar_signature(
     signature: @|abi|::BoundarySignature,
     plan: @mutable |abi|::BoundaryEntryPlan
-) -> bool {
+) -> bool8 {
     transition signature.parameter_count == signature.native_parameter_count && signature.parameter_count <= 4 && signature.callback_binder_count == 0
             && signature.callback_demand_count == 0 {
         true -> completion(signature, plan),
@@ -664,7 +664,7 @@ machine windows_x64_scalar_signature(
     machine completion(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan
-    ) -> bool
+    ) -> bool8
         requires signature.parameter_count <= 4 {
         plan.call.parameter_count = signature.parameter_count;
         transition signature.has_result {
@@ -676,7 +676,7 @@ machine windows_x64_scalar_signature(
     machine result_index(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan
-    ) -> bool {
+    ) -> bool8 {
         transition signature.result < signature.shape_count && signature.result < 256 {
             true -> result_shape(signature, plan, @signature.shapes[signature.result]),
             _ -> false
@@ -687,7 +687,7 @@ machine windows_x64_scalar_signature(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
         shape: @|abi|::ValueShape
-    ) -> bool {
+    ) -> bool8 {
         transition shape.class {
             |abi|::ValueClass::Integer -> result_integer(signature, plan, shape),
             _ -> false
@@ -698,7 +698,7 @@ machine windows_x64_scalar_signature(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
         shape: @|abi|::ValueShape
-    ) -> bool {
+    ) -> bool8 {
         transition (shape.byte_size == 4 || shape.byte_size == 8) && shape.alignment == shape.byte_size {
             true -> result_place(signature, plan, shape),
             _ -> false
@@ -709,7 +709,7 @@ machine windows_x64_scalar_signature(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
         shape: @|abi|::ValueShape
-    ) -> bool {
+    ) -> bool8 {
         plan.call.has_result = true;
         plan.call.result = windows_x64_register_place(shape.byte_size, |abi|::MachineRegister::X86Rax);
         windows_x64_scalar_parameters(signature, plan, 0, 4)
@@ -721,7 +721,7 @@ machine windows_x64_scalar_parameters(
     plan: @mutable |abi|::BoundaryEntryPlan,
     ordinal: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         ordinal == signature.parameter_count -> true,
@@ -735,7 +735,7 @@ machine windows_x64_scalar_parameters(
         ordinal: u64,
         remaining: u64,
         root: u64
-    ) -> bool
+    ) -> bool8
         requires ordinal < 4, remaining > 0 {
         transition root < signature.shape_count && root < 256 {
             true -> shape(signature, plan, ordinal, remaining, @signature.shapes[root]),
@@ -749,7 +749,7 @@ machine windows_x64_scalar_parameters(
         ordinal: u64,
         remaining: u64,
         shape: @|abi|::ValueShape
-    ) -> bool
+    ) -> bool8
         requires ordinal < 4, remaining > 0 {
         transition shape.class {
             |abi|::ValueClass::Integer -> integer(signature, plan, ordinal, remaining, shape),
@@ -764,7 +764,7 @@ machine windows_x64_scalar_parameters(
         ordinal: u64,
         remaining: u64,
         shape: @|abi|::ValueShape
-    ) -> bool
+    ) -> bool8
         requires ordinal < 4, remaining > 0 {
         transition (shape.byte_size == 4 || shape.byte_size == 8) && shape.alignment == shape.byte_size {
             true -> place(signature, plan, ordinal, remaining, shape.byte_size),
@@ -778,7 +778,7 @@ machine windows_x64_scalar_parameters(
         ordinal: u64,
         remaining: u64,
         shape: @|abi|::ValueShape
-    ) -> bool
+    ) -> bool8
         requires ordinal < 4, remaining > 0 {
         transition shape.byte_size == 8 && shape.alignment == 8 {
             true -> place(signature, plan, ordinal, remaining, 8),
@@ -792,7 +792,7 @@ machine windows_x64_scalar_parameters(
         ordinal: u64,
         remaining: u64,
         bytes: u64
-    ) -> bool
+    ) -> bool8
         requires ordinal < 4, remaining > 0 {
         plan.call.parameters[ordinal] = windows_x64_register_place(bytes, windows_x64_scalar_argument_register(ordinal));
         windows_x64_scalar_parameters(signature, plan, ordinal + 1, remaining - 1)

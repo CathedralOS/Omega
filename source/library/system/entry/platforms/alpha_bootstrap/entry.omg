@@ -60,7 +60,7 @@ machine alpha_bootstrap_entry_plan(
     }
 
     machine build_plan(
-        storage: bool
+        storage: bool8
     ) -> |abi|::BoundaryPlanResult {
         mutable plan: |abi|::BoundaryEntryPlan;
         match storage {

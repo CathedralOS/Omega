@@ -101,7 +101,7 @@ machine windows_filesystem_open_with(
 
     machine create_mode(
         path: @[u8] in |paths|::Path,
-        truncate: bool,
+        truncate: bool8,
         desired: u32
     ) -> |filesystem|::OpenResult
         blocks? {
@@ -113,7 +113,7 @@ machine windows_filesystem_open_with(
 
     machine existing_mode(
         path: @[u8] in |paths|::Path,
-        truncate: bool,
+        truncate: bool8,
         desired: u32
     ) -> |filesystem|::OpenResult
         blocks? {

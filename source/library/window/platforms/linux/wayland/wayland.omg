@@ -100,7 +100,7 @@ public WaylandWindowHost satisfies |api|::WindowHost {
         window: @mutable |api|::Window,
         width: u32,
         height: u32
-    ) -> bool
+    ) -> bool8
         terminates? {
         wayland_open(window, width, height)
     }
@@ -108,7 +108,7 @@ public WaylandWindowHost satisfies |api|::WindowHost {
     machine poll(
         window: @mutable |api|::Window,
         event: @mutable |api|::Event
-    ) -> bool
+    ) -> bool8
         terminates? {
         poll_event(window, event)
     }
@@ -131,7 +131,7 @@ public WaylandWindowHost satisfies |api|::WindowHost {
     machine present(
         window: @mutable |api|::Window,
         pixels: @[u32]
-    ) -> bool
+    ) -> bool8
         terminates? {
         wayland_present(window, pixels)
     }
@@ -149,7 +149,7 @@ machine copy(
     path: @mutable [u8; 110],
     offset: u64,
     index: u64
-) -> bool
+) -> bool8
     terminates? {
     transition {
         index == source.length -> true,
@@ -163,7 +163,7 @@ machine copy(
 
 machine endpoint(
     path: @mutable [u8; 110]
-) -> bool
+) -> bool8
     terminates? {
     path[0] = 1;
     mutable name: [u8; 108];
@@ -188,7 +188,7 @@ machine endpoint(
 machine relative(
     name: @[u8],
     path: @mutable [u8; 110]
-) -> bool
+) -> bool8
     terminates? {
     mutable directory: [u8; 108];
     let variable: |arguments|::EnvironmentRead = |arguments|::ProcessEnvironmentReader::read_variable("XDG_RUNTIME_DIR", @mutable directory[..]);
@@ -211,7 +211,7 @@ machine relative(
 machine receive(
     window: @mutable |api|::Window,
     words: @mutable [u32; 1024],
-    wait: bool
+    wait: bool8
 ) -> i32 {
     let descriptor: i32 = window.descriptor;
     mutable entry: PollEntry = PollEntry { descriptor: descriptor, events: 1, ready: 0 };
@@ -253,7 +253,7 @@ machine receive(
 // surface 7, xdg_surface 8, toplevel 9, pool 10, buffers 11 and 12.
 machine discover(
     window: @mutable |api|::Window
-) -> bool
+) -> bool8
     terminates? {
     mutable packet: [u32; 64];
     packet[0] = 1;
@@ -268,7 +268,7 @@ machine discover(
 machine globals(
     window: @mutable |api|::Window,
     remaining: u64
-) -> bool
+) -> bool8
     terminates? {
     mutable words: [u32; 1024];
     let status: i32 = receive(window, @mutable words, true);
@@ -322,7 +322,7 @@ machine record_global(
 // role and commit WITHOUT a buffer to request initial configuration.
 machine configure(
     window: @mutable |api|::Window
-) -> bool {
+) -> bool8 {
     mutable packet: [u32; 64];
     packet[0] = 2;
     packet[1] = 0x280000;
@@ -383,13 +383,13 @@ public machine new_object(
 
 machine bind_globals(
     window: @mutable |api|::Window
-) -> bool {
+) -> bool8 {
     (window.seat == 0 || window.seat_id != 0 || bind_seat(window)) && (window.output_global == 0 || window.output_id != 0 || bind_output(window))
 }
 
 machine bind_output(
     window: @mutable |api|::Window
-) -> bool {
+) -> bool8 {
     mutable packet: [u32; 64];
     let identity: u32 = new_object(window);
     window.output_id = identity;
@@ -407,7 +407,7 @@ machine bind_output(
 
 machine bind_seat(
     window: @mutable |api|::Window
-) -> bool {
+) -> bool8 {
     let identity: u32 = new_object(window);
     window.seat_id = identity;
     mutable packet: [u32; 64];
@@ -427,7 +427,7 @@ machine reply(
     object: u32,
     opcode: u32,
     serial: u32
-) -> bool {
+) -> bool8 {
     mutable packet: [u32; 64];
     packet[0] = object;
     packet[1] = 0x000C0000 | opcode;
@@ -438,9 +438,9 @@ machine reply(
 machine pump(
     window: @mutable |api|::Window,
     event: @mutable |api|::Event,
-    wait: bool,
+    wait: bool8,
     remaining: u64
-) -> bool
+) -> bool8
     terminates? {
     mutable words: [u32; 1024];
     let status: i32 = receive(window, @mutable words, wait);
@@ -728,7 +728,7 @@ machine submit(
     window: @mutable |api|::Window,
     pixels: @[u32],
     slot: u64
-) -> bool
+) -> bool8
     requires slot < 2 {
     transition pixels.length > 0 && pixels.length <= 67108864 && pixels.length == (window.width as u64) * (window.height as u64) {
         true -> {
@@ -763,7 +763,7 @@ machine submit(
 public machine wayland_present(
     window: @mutable |api|::Window,
     pixels: @[u32]
-) -> bool {
+) -> bool8 {
     transition {
         window.backend != 1 || !window.configured -> false,
         !window.busy[0] -> submit(window, pixels, 0),
@@ -791,7 +791,7 @@ public machine wait_for_input(
 public machine poll_event(
     window: @mutable |api|::Window,
     event: @mutable |api|::Event
-) -> bool
+) -> bool8
     terminates? {
     event.kind = 0;
     transition {
@@ -838,7 +838,7 @@ public machine wayland_open(
     window: @mutable |api|::Window,
     width: u32,
     height: u32
-) -> bool
+) -> bool8
     terminates? {
     mutable path: [u8; 110];
     transition window.backend == 0 && width > 0 && width <= 8192 && height > 0 && height <= 8192 && endpoint(@mutable path) {
@@ -917,8 +917,8 @@ machine consume(
     let received: i64 = |transport|::InputTransport::receive(window.descriptor, @mutable header, flags);
     transition {
         header.size >= 20 && control.level == 1 && control.kind == 1 -> {
-            let first: bool = enqueue(window, control.descriptor);
-            let second: bool = control.length < 24 || enqueue(window, control.padding);
+            let first: bool8 = enqueue(window, control.descriptor);
+            let second: bool8 = control.length < 24 || enqueue(window, control.padding);
             match first && second && (header.flags & 8) == 0 && received == (length as i64) {
                 true -> 1,
                 false -> -1
@@ -935,7 +935,7 @@ machine consume(
 machine enqueue(
     window: @mutable |api|::Window,
     descriptor: i32
-) -> bool {
+) -> bool8 {
     transition {
         window.first_fd < 0 -> {
             window.first_fd = descriptor;
@@ -1003,8 +1003,8 @@ machine capabilities(
     available: u32
 ) {
     // If the seat is keyboard-only the keyboard must get the next ID.
-    let pointer: bool = window.pointer_id == 0 && (available & 1) != 0;
-    let keys: bool = window.keyboard_id == 0 && (available & 2) != 0;
+    let pointer: bool8 = window.pointer_id == 0 && (available & 1) != 0;
+    let keys: bool8 = window.keyboard_id == 0 && (available & 2) != 0;
     let pointer_id: u32 = match pointer {
         true -> new_object(window),
         false -> window.pointer_id

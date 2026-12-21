@@ -10,7 +10,7 @@ use calling/platforms/windows/x86_64/calling.omg as scalar;
 
 machine windows_filesystem_transfer_signature(
     signature: @|abi|::BoundarySignature
-) -> bool {
+) -> bool8 {
     transition signature.parameter_count == 4 && signature.native_parameter_count == 4 && signature.has_result && signature.callback_binder_count == 0
             && signature.callback_demand_count == 0 {
         true -> indices(signature),
@@ -19,7 +19,7 @@ machine windows_filesystem_transfer_signature(
 
     machine indices(
         signature: @|abi|::BoundarySignature
-    ) -> bool {
+    ) -> bool8 {
         transition signature.parameters[0] < 256 && signature.parameters[0] < signature.shape_count && signature.parameters[1] < 256 && signature.parameters[1] < signature.shape_count
                 && signature.parameters[2] < 256 && signature.parameters[2] < signature.shape_count && signature.parameters[3] < 256 && signature.parameters[3] < signature.shape_count
                 && signature.result < 256 && signature.result < signature.shape_count {
@@ -41,7 +41,7 @@ machine windows_filesystem_transfer_signature(
         transferred: @|abi|::ValueShape,
         overlapped: @|abi|::ValueShape,
         result: @|abi|::ValueShape
-    ) -> bool {
+    ) -> bool8 {
         transition windows_transfer_integer_shape(handle, 8) && windows_transfer_reference_shape(bytes, 16) && windows_transfer_reference_shape(transferred, 8)
                 && windows_transfer_integer_shape(overlapped, 8) && windows_transfer_integer_shape(result, 4) {
             true -> true,
@@ -92,7 +92,7 @@ machine windows_filesystem_transfer_entry(
 machine windows_transfer_integer_shape(
     shape: @|abi|::ValueShape,
     bytes: u64
-) -> bool {
+) -> bool8 {
     transition shape.class {
         |abi|::ValueClass::Integer -> (shape.byte_size == bytes && shape.alignment == bytes),
         _ -> false
@@ -102,7 +102,7 @@ machine windows_transfer_integer_shape(
 machine windows_transfer_reference_shape(
     shape: @|abi|::ValueShape,
     bytes: u64
-) -> bool {
+) -> bool8 {
     transition shape.class {
         |abi|::ValueClass::Reference -> (shape.byte_size == bytes && shape.alignment == 8),
         _ -> false

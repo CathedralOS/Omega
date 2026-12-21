@@ -5,14 +5,14 @@ data RecordFields {
     count: u64;
     fields: [|layout|::SchemaField; 64];
     order: [u64; 64];
-    c_abi: bool;
+    c_abi: bool8;
 }
 
 // Both policies align each field and round the extent up to the largest
 // alignment. C additionally restricts which field layouts may participate.
 public machine plan(
     schema: |layout|::Schema,
-    c_abi: bool
+    c_abi: bool8
 ) -> |layout|::LayoutPlan
     reaches none {
     mutable entries: [|layout|::FieldEntry; 64];
@@ -70,7 +70,7 @@ machine alignment_padding(
 // C needs an unnumbered schema and an independently represented child.
 machine c_field(
     field: @|layout|::SchemaField
-) -> bool
+) -> bool8
     reaches none {
     match field.identity in |option|::Optional::None {
         true ->

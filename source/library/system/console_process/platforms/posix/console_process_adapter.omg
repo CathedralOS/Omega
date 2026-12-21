@@ -107,14 +107,14 @@ machine decode_wait_status(
 
 machine all_slices_no_nul(
     items: @[@[u8]]
-) -> bool
+) -> bool8
     reaches none {
     walk(items, items.length)
 
     machine walk(
         items: @[@[u8]],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= items.length
         terminates by remaining {
         transition remaining > 0 {
@@ -138,7 +138,7 @@ machine spawn_checked(
 ) -> |cp|::SpawnOutcome
     blocks?
     reaches |authority|::ProgramLaunch {
-    let valid: bool = executable.length > 0 && |cp|::has_no_nul(executable) && |cp|::has_no_nul(working_directory) && arguments.length <= |cp|::CONSOLE_MAX_ARGS
+    let valid: bool8 = executable.length > 0 && |cp|::has_no_nul(executable) && |cp|::has_no_nul(working_directory) && arguments.length <= |cp|::CONSOLE_MAX_ARGS
         && environment.length <= |cp|::CONSOLE_MAX_ENV && all_slices_no_nul(arguments) && all_slices_no_nul(environment);
     transition valid {
         true -> blocks? do_spawn(executable, arguments, working_directory, environment, stdio, cpu_seconds),
@@ -458,7 +458,7 @@ public ConsolePipeProbePosixProvider satisfies |cp|::PipeProbe {
         writer: @|cp|::PipeWriter,
         byte: u8,
         timeout_ms: u32
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |authority|::ProgramLaunch {
         blocks? poll_pipes(reader, 0, writer.handle, timeout_ms);

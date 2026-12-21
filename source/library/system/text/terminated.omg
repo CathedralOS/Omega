@@ -7,7 +7,7 @@
 machine copy_terminated(
     input: @[u8],
     out: @mutable [u8]
-) -> bool {
+) -> bool8 {
     copy_from(input, out, 0, input.length);
     transition input.length < out.length {
         true -> (true),
@@ -16,7 +16,7 @@ machine copy_terminated(
 
     machine rejected(
         out: @mutable [u8]
-    ) -> bool {
+    ) -> bool8 {
         put_byte("", out, 0);
         transition {
             _ -> (false)

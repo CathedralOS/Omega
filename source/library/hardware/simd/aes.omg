@@ -34,8 +34,8 @@ public machine aes_decrypt_last_round(
 machine aes_round(
     state: @|simd|::Lanes<u8, 16>,
     round_key: @|simd|::Lanes<u8, 16>,
-    inverse: bool,
-    last_round: bool
+    inverse: bool8,
+    last_round: bool8
 ) -> |simd|::Lanes<u8, 16> {
     transition inverse {
         true -> decrypt(state, round_key, last_round),
@@ -46,7 +46,7 @@ machine aes_round(
 machine encrypt(
     state: @|simd|::Lanes<u8, 16>,
     round_key: @|simd|::Lanes<u8, 16>,
-    last_round: bool
+    last_round: bool8
 ) -> |simd|::Lanes<u8, 16> {
     let first_column_substituted: [u8; 4] = [
         substitute(state.values[0]),
@@ -101,7 +101,7 @@ machine encrypt(
 machine decrypt(
     state: @|simd|::Lanes<u8, 16>,
     round_key: @|simd|::Lanes<u8, 16>,
-    last_round: bool
+    last_round: bool8
 ) -> |simd|::Lanes<u8, 16> {
     let first_column_substituted: [u8; 4] = [
         inverse_substitute(state.values[0]),
@@ -155,7 +155,7 @@ machine decrypt(
 
 machine mix_intermediate_column(
     column: @[u8; 4],
-    last_round: bool
+    last_round: bool8
 ) -> [u8; 4] {
     transition last_round {
         true -> ($column),
@@ -165,7 +165,7 @@ machine mix_intermediate_column(
 
 machine inverse_mix_intermediate_column(
     column: @[u8; 4],
-    last_round: bool
+    last_round: bool8
 ) -> [u8; 4] {
     transition last_round {
         true -> ($column),

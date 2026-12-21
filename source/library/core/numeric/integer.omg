@@ -25,7 +25,7 @@ public machine width_bits<T>(
 }
 
 public machine is_signed<T>(
-) -> bool
+) -> bool8
     requires carrier::<T>().fixed_width && !carrier::<T>().qualified
     ensures result == carrier::<T>().signed {
     carrier::<T>().signed
@@ -35,14 +35,14 @@ public machine is_signed<T>(
 // whether it is an integer, whether it is signed, whether it has a fixed
 // width (as opposed to unbounded `i` or `u`), whether it carries any domain
 // or arithmetic-policy qualification, and its semantic bit width (`0u64` when
-// not fixed-width). Non-integer types (`bool`, `address`, floats, proof-only
+// not fixed-width). Non-integer types (`bool8`, `address`, floats, proof-only
 // `Int`/`Nat`, and nominal records) report `integer: false`. Transparent
 // aliases keep their underlying type's classification and qualification.
 public data Carrier [copy] {
-    integer: bool;
-    signed: bool;
-    fixed_width: bool;
-    qualified: bool;
+    integer: bool8;
+    signed: bool8;
+    fixed_width: bool8;
+    qualified: bool8;
     width_bits: u64;
 }
 
@@ -78,25 +78,25 @@ public machine bounds<T>(
 // families"). Each machine's `ensures` clause exposes the static fact from
 // `carrier<T>()` to callers.
 public machine is_integer<T>(
-) -> bool
+) -> bool8
     ensures result == carrier::<T>().integer {
     carrier::<T>().integer
 }
 
 public machine is_signed_integer<T>(
-) -> bool
+) -> bool8
     ensures result == (carrier::<T>().integer && carrier::<T>().signed) {
     carrier::<T>().integer && carrier::<T>().signed
 }
 
 public machine is_unsigned_integer<T>(
-) -> bool
+) -> bool8
     ensures result == (carrier::<T>().integer && !carrier::<T>().signed) {
     carrier::<T>().integer && !carrier::<T>().signed
 }
 
 public machine is_fixed_width_integer<T>(
-) -> bool
+) -> bool8
     ensures result == (carrier::<T>().integer && carrier::<T>().fixed_width) {
     carrier::<T>().integer && carrier::<T>().fixed_width
 }

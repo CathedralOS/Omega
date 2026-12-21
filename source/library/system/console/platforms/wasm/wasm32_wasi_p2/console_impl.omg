@@ -125,7 +125,7 @@ machine p2_copy_slice_to_4k(
 machine p2_write_stdout_chunk(
     ptr: u32,
     len: u32
-) -> bool
+) -> bool8
     reaches |process|::StandardOutput {
     mutable ret: [u32; 3];
     let ret_raw: u64 = address_of(@mutable ret) as u64;
@@ -146,7 +146,7 @@ machine p2_write_stdout_chunk(
     machine cleanup_err(
         err_disc: u32,
         err_handle: u32
-    ) -> bool
+    ) -> bool8
         reaches |process|::StandardOutput {
         match err_disc == 0u32 {
             true -> Wasm32WasiP2ConsoleIo::drop_error_stdout(err_handle),
@@ -159,7 +159,7 @@ machine p2_write_stdout_chunk(
 machine p2_write_stderr_chunk(
     ptr: u32,
     len: u32
-) -> bool
+) -> bool8
     reaches |process|::StandardError {
     mutable ret: [u32; 3];
     let ret_raw: u64 = address_of(@mutable ret) as u64;
@@ -180,7 +180,7 @@ machine p2_write_stderr_chunk(
     machine cleanup_err(
         err_disc: u32,
         err_handle: u32
-    ) -> bool
+    ) -> bool8
         reaches |process|::StandardError {
         match err_disc == 0u32 {
             true -> Wasm32WasiP2ConsoleIo::drop_error_stderr(err_handle),
@@ -192,7 +192,7 @@ machine p2_write_stderr_chunk(
 
 machine p2_write_stdout_all(
     rem: @[u8],
-    newline: bool
+    newline: bool8
 )
     terminates by rem -> Slice::Length
     reaches |process|::StandardOutput {
@@ -203,7 +203,7 @@ machine p2_write_stdout_all(
 
     machine emit_chunk(
         rem: @[u8],
-        newline: bool
+        newline: bool8
     )
         terminates by rem -> Slice::Length
         requires rem.length > 0u64
@@ -215,7 +215,7 @@ machine p2_write_stdout_all(
         mutable buf: [u8; 4096];
         p2_copy_slice_to_4k(@mutable buf, rem[0..take], 0u64);
         let buf_raw: u64 = address_of(@buf) as u64;
-        let ok: bool = match buf_raw != 0u64 && buf_raw <= 4294967295u64 {
+        let ok: bool8 = match buf_raw != 0u64 && buf_raw <= 4294967295u64 {
             true -> p2_write_stdout_chunk(buf_raw as u32, take as u32),
             false -> false
         };
@@ -229,7 +229,7 @@ machine p2_write_stdout_all(
     }
 
     machine maybe_nl(
-        newline: bool
+        newline: bool8
     )
         reaches |process|::StandardOutput {
         transition newline {
@@ -251,7 +251,7 @@ machine p2_write_byte_stdout(
     let b_raw: u64 = address_of(@b) as u64;
     transition b_raw != 0u64 && b_raw <= 4294967295u64 {
         true -> {
-            let _ok: bool = p2_write_stdout_chunk(b_raw as u32, 1u32);
+            let _ok: bool8 = p2_write_stdout_chunk(b_raw as u32, 1u32);
         },
         false -> {}
     }
@@ -259,7 +259,7 @@ machine p2_write_byte_stdout(
 
 machine p2_write_stderr_all(
     rem: @[u8],
-    newline: bool
+    newline: bool8
 )
     terminates by rem -> Slice::Length
     reaches |process|::StandardError {
@@ -270,7 +270,7 @@ machine p2_write_stderr_all(
 
     machine emit_chunk(
         rem: @[u8],
-        newline: bool
+        newline: bool8
     )
         terminates by rem -> Slice::Length
         requires rem.length > 0u64
@@ -282,7 +282,7 @@ machine p2_write_stderr_all(
         mutable buf: [u8; 4096];
         p2_copy_slice_to_4k(@mutable buf, rem[0..take], 0u64);
         let buf_raw: u64 = address_of(@buf) as u64;
-        let ok: bool = match buf_raw != 0u64 && buf_raw <= 4294967295u64 {
+        let ok: bool8 = match buf_raw != 0u64 && buf_raw <= 4294967295u64 {
             true -> p2_write_stderr_chunk(buf_raw as u32, take as u32),
             false -> false
         };
@@ -296,7 +296,7 @@ machine p2_write_stderr_all(
     }
 
     machine maybe_nl(
-        newline: bool
+        newline: bool8
     )
         reaches |process|::StandardError {
         transition newline {
@@ -318,7 +318,7 @@ machine p2_write_byte_stderr(
     let b_raw: u64 = address_of(@b) as u64;
     transition b_raw != 0u64 && b_raw <= 4294967295u64 {
         true -> {
-            let _ok: bool = p2_write_stderr_chunk(b_raw as u32, 1u32);
+            let _ok: bool8 = p2_write_stderr_chunk(b_raw as u32, 1u32);
         },
         false -> {}
     }
@@ -349,7 +349,7 @@ machine p2_write_stdout_loop(
         mutable buf: [u8; 4096];
         p2_copy_slice_to_4k(@mutable buf, rem[0..take], 0u64);
         let buf_raw: u64 = address_of(@buf) as u64;
-        let ok: bool = match buf_raw != 0u64 && buf_raw <= 4294967295u64 {
+        let ok: bool8 = match buf_raw != 0u64 && buf_raw <= 4294967295u64 {
             true -> p2_write_stdout_chunk(buf_raw as u32, take as u32),
             false -> false
         };
@@ -400,7 +400,7 @@ machine p2_write_stderr_loop(
         mutable buf: [u8; 4096];
         p2_copy_slice_to_4k(@mutable buf, rem[0..take], 0u64);
         let buf_raw: u64 = address_of(@buf) as u64;
-        let ok: bool = match buf_raw != 0u64 && buf_raw <= 4294967295u64 {
+        let ok: bool8 = match buf_raw != 0u64 && buf_raw <= 4294967295u64 {
             true -> p2_write_stderr_chunk(buf_raw as u32, take as u32),
             false -> false
         };

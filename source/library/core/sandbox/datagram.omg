@@ -5,7 +5,7 @@ use authority/network_authority.omg as authority;
 public boundary trait Datagram {
     machine send(
         bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches |authority|::NetworkSend
         blocks?;
 }

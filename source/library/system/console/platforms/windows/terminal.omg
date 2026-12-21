@@ -35,14 +35,14 @@ boundary trait Io {
 
 ConsoleTerminal satisfies |terminal|::TerminalInfo {
     machine input_is_terminal(
-    ) -> bool
+    ) -> bool8
         reaches |process|::StandardInput {
         mutable flags: u32;
         Io::input_mode(Io::standard_handle(-10), @mutable flags) != 0
     }
 
     machine output_is_terminal(
-    ) -> bool
+    ) -> bool8
         reaches |process|::StandardOutput {
         mutable flags: u32;
         Io::output_mode(Io::standard_handle(-11), @mutable flags) != 0
@@ -68,7 +68,7 @@ ConsoleTerminal satisfies |terminal|::TerminalInfo {
 ConsoleMode satisfies |terminal|::NativeMode {
     machine capture(
         state: @mutable |terminal|::State
-    ) -> bool
+    ) -> bool8
         reaches |terminal|::TerminalControl + |process|::StandardInput {
         Io::input_mode(Io::standard_handle(-10), @mutable state.input) != 0
     }
@@ -83,7 +83,7 @@ ConsoleMode satisfies |terminal|::NativeMode {
 
     machine apply(
         state: @|terminal|::State
-    ) -> bool
+    ) -> bool8
         reaches |terminal|::TerminalControl + |process|::StandardInput {
         Io::set_input(Io::standard_handle(-10), state.input) != 0
     }

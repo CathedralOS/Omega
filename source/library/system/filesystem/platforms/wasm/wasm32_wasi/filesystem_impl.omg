@@ -239,7 +239,7 @@ machine wasi32_fs_fd(
 }
 
 data Wasi32PathCopy [copy] {
-    ok: bool;
+    ok: bool8;
     len: u32;
 }
 
@@ -708,7 +708,7 @@ data Wasi32DirMeta {
     offset: u64;
     length: u64;
     position: i64;
-    finished: bool;
+    finished: bool8;
 }
 
 machine wasi32_fs_readdir_step(
@@ -886,7 +886,7 @@ machine wasi32_fs_readdir_step(
         meta.position = |numeric|::narrow_u64_to_i64_wrapping(next_cookie);
         transition name_start < 1024u64 && name_start <= 1022u64 {
             true -> {
-                let is_dot: bool = (namelen == 1u64 && records[name_start] == 46u8) || (namelen == 2u64 && records[name_start] == 46u8 && records[name_start + 1u64] == 46u8);
+                let is_dot: bool8 = (namelen == 1u64 && records[name_start] == 46u8) || (namelen == 2u64 && records[name_start] == 46u8 && records[name_start + 1u64] == 46u8);
                 transition is_dot {
                     true -> blocks? step_dir(fd, records, meta),
                     false -> build_dir_entry(records, name_start, namelen, dtype)
@@ -1244,7 +1244,7 @@ public Wasm32WasiFilesystem satisfies |filesystem|::Filesystem {
 
     machine exists(
         path: @[u8] in |paths|::Path
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |authority|::FilesystemMetadataQuery {
         let ex: |filesystem|::ExistsResult = blocks? wasi32_fs_try_exists(path);
@@ -1677,7 +1677,7 @@ public Wasm32WasiFilesystem satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::OpenResult
         blocks?
         reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
-        let conflict: bool = options.truncate && (!options.write || options.append) && !options.create_new;
+        let conflict: bool8 = options.truncate && (!options.write || options.append) && !options.create_new;
         transition conflict {
             true -> (|filesystem|::OpenResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }),
             false -> blocks? do_open_with(path, options)

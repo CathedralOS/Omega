@@ -51,7 +51,7 @@ data NttTable {
 data DecomposeResult [copy] {
     high_bits: u32;
     low_mod_q: u32;
-    low_positive: bool;
+    low_positive: bool8;
 }
 
 data Power2RoundResult [copy] {
@@ -335,7 +335,7 @@ machine poly_pointwise_mul(
 machine poly_norm_lt(
     poly: @Poly,
     bound: u32
-) -> bool
+) -> bool8
     reaches none {
     check_loop(poly, bound, 0u64)
 
@@ -343,7 +343,7 @@ machine poly_norm_lt(
         poly: @Poly,
         bound: u32,
         coeff_index: u64
-    ) -> bool
+    ) -> bool8
         requires coeff_index <= 256u64
         reaches none
         terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64) {
@@ -612,7 +612,7 @@ machine decompose(
 machine make_hint_coeff(
     z_coeff: u32,
     r_coeff: u32
-) -> bool
+) -> bool8
     requires z_coeff < 8380417u32 && r_coeff < 8380417u32
     reaches none {
     let r1: u32 = decompose(r_coeff).high_bits;
@@ -1251,7 +1251,7 @@ machine copy_bytes(
 machine slices_equal(
     left: @[u8],
     right: @[u8]
-) -> bool
+) -> bool8
     requires left.length == right.length
     reaches none {
     eq_loop(left, right, 0u64, 0u8)
@@ -1261,7 +1261,7 @@ machine slices_equal(
         right: @[u8],
         byte_index: u64,
         diff_acc: u8
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && byte_index <= left.length
         reaches none
         terminates by left.length - byte_index {
@@ -1657,20 +1657,20 @@ machine sign_with_mu(
 
         // z = y + INTT(c_hat * s1_hat); check ||z||_inf < gamma1 - beta.
         mutable z_vec: PolyVecL;
-        let z_ok: bool = compute_z_and_check(@c_poly, s1_hat, @y_vec, table, @mutable z_vec, 0u64);
+        let z_ok: bool8 = compute_z_and_check(@c_poly, s1_hat, @y_vec, table, @mutable z_vec, 0u64);
         transition z_ok {
             false -> attempt_loop(matrix_a, s1_hat, s2_hat, t0_hat, mu, rho_double_prime, table, signature, kappa +% 5u64),
             true -> {
                 // r = w - INTT(c_hat * s2_hat); check ||LowBits(r)||_inf < gamma2 - beta.
                 mutable r_vec: PolyVecK;
-                let r0_ok: bool = compute_r_and_check_low(@c_poly, s2_hat, @w_vec, table, @mutable r_vec, 0u64);
+                let r0_ok: bool8 = compute_r_and_check_low(@c_poly, s2_hat, @w_vec, table, @mutable r_vec, 0u64);
                 transition r0_ok {
                     false -> attempt_loop(matrix_a, s1_hat, s2_hat, t0_hat, mu, rho_double_prime, table, signature, kappa +% 5u64),
                     true -> {
                         // ct0 = INTT(c_hat * t0_hat); check ||ct0||_inf < gamma2, build hints <= omega.
                         mutable hint_buf: [u8; 61];
                         zero_hint_buf(@mutable hint_buf, 0u64);
-                        let hints_ok: bool = compute_ct0_and_hints(@c_poly, t0_hat, @r_vec, table, @mutable hint_buf, 0u64, 0u64);
+                        let hints_ok: bool8 = compute_ct0_and_hints(@c_poly, t0_hat, @r_vec, table, @mutable hint_buf, 0u64, 0u64);
                         transition hints_ok {
                             false -> attempt_loop(matrix_a, s1_hat, s2_hat, t0_hat, mu, rho_double_prime, table, signature, kappa +% 5u64),
                             true -> {
@@ -1731,7 +1731,7 @@ machine sign_with_mu(
         table: @NttTable,
         z_vec: @mutable PolyVecL,
         poly_index: u64
-    ) -> bool
+    ) -> bool8
         requires poly_index <= 5u64
         reaches none
         terminates by poly_index -> |nat|::Nat::IncreasingTo(5u64) {
@@ -1757,7 +1757,7 @@ machine sign_with_mu(
         table: @NttTable,
         r_vec: @mutable PolyVecK,
         poly_index: u64
-    ) -> bool
+    ) -> bool8
         requires poly_index <= 6u64
         reaches none
         terminates by poly_index -> |nat|::Nat::IncreasingTo(6u64) {
@@ -1779,7 +1779,7 @@ machine sign_with_mu(
     machine check_low_bits_poly(
         poly: @Poly,
         coeff_index: u64
-    ) -> bool
+    ) -> bool8
         requires coeff_index <= 256u64
         reaches none
         terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64) {
@@ -1819,7 +1819,7 @@ machine sign_with_mu(
         hint_buf: @mutable [u8; 61],
         poly_index: u64,
         hint_count: u64
-    ) -> bool
+    ) -> bool8
         requires poly_index <= 6u64 && hint_count <= 55u64
         reaches none
         terminates by poly_index -> |nat|::Nat::IncreasingTo(6u64) {
@@ -1907,7 +1907,7 @@ public machine sign(
     context: @[u8],
     rnd: @[u8; 32],
     signature: @mutable [u8; 3309]
-) -> bool
+) -> bool8
     reaches none
     terminates? {
     match context.length <= 255u64 {
@@ -1933,7 +1933,7 @@ machine verify_with_mu(
     pk: @[u8; 1952],
     mu: @[u8; 64],
     signature: @[u8; 3309]
-) -> bool
+) -> bool8
     reaches none
     terminates? {
     // Unpack z and validate ||z||_inf < gamma1 - beta.
@@ -1943,12 +1943,12 @@ machine verify_with_mu(
     unpack_z_poly(@signature[1328..1968], @mutable z_vec.polys[2]);
     unpack_z_poly(@signature[1968..2608], @mutable z_vec.polys[3]);
     unpack_z_poly(@signature[2608..3248], @mutable z_vec.polys[4]);
-    let z_ok: bool = check_z_norm(@z_vec, 0u64);
+    let z_ok: bool8 = check_z_norm(@z_vec, 0u64);
 
     // Unpack and strictly validate hints per FIPS 204 Algorithm 21.
     mutable hints: [u8; 1536];
     zero_hints(@mutable hints, 0u64);
-    let hints_ok: bool = unpack_hints(@signature[3248..3309], @mutable hints);
+    let hints_ok: bool8 = unpack_hints(@signature[3248..3309], @mutable hints);
 
     match z_ok && hints_ok {
         false -> false,
@@ -2001,7 +2001,7 @@ machine verify_with_mu(
     machine check_z_norm(
         z_vec: @PolyVecL,
         poly_index: u64
-    ) -> bool
+    ) -> bool8
         requires poly_index <= 5u64
         reaches none
         terminates by poly_index -> |nat|::Nat::IncreasingTo(5u64) {
@@ -2034,7 +2034,7 @@ machine verify_with_mu(
     machine unpack_hints(
         encoded: @[u8],
         hints: @mutable [u8; 1536]
-    ) -> bool
+    ) -> bool8
         requires encoded.length == 61u64
         reaches none {
         poly_loop(encoded, hints, 0u64, 0u64)
@@ -2044,7 +2044,7 @@ machine verify_with_mu(
             hints: @mutable [u8; 1536],
             poly_index: u64,
             cursor: u64
-        ) -> bool
+        ) -> bool8
             requires encoded.length == 61u64 && poly_index <= 6u64 && cursor <= 55u64
             reaches none
             terminates by poly_index -> |nat|::Nat::IncreasingTo(6u64) {
@@ -2071,8 +2071,8 @@ machine verify_with_mu(
             cursor: u64,
             limit: u64,
             prev_coeff: u64,
-            is_first: bool
-        ) -> bool
+            is_first: bool8
+        ) -> bool8
             requires encoded.length == 61u64 && poly_index < 6u64 && cursor <= limit && limit <= 55u64
             reaches none
             terminates by limit - cursor {
@@ -2095,7 +2095,7 @@ machine verify_with_mu(
         machine check_zero_tail(
             encoded: @[u8],
             cursor: u64
-        ) -> bool
+        ) -> bool8
             requires encoded.length == 61u64 && cursor <= 55u64
             reaches none
             terminates by cursor -> |nat|::Nat::IncreasingTo(55u64) {
@@ -2214,7 +2214,7 @@ public machine verify_internal(
     pk: @[u8; 1952],
     message: @[u8],
     signature: @[u8; 3309]
-) -> bool
+) -> bool8
     reaches none
     terminates? {
     mutable tr: [u8; 64];
@@ -2235,7 +2235,7 @@ public machine verify(
     message: @[u8],
     signature: @[u8; 3309],
     context: @[u8]
-) -> bool
+) -> bool8
     reaches none
     terminates? {
     match context.length <= 255u64 {

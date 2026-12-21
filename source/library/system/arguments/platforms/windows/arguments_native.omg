@@ -114,7 +114,7 @@ public WindowsProcessEnvironment satisfies |arguments|::ProcessEnvironmentReader
 machine contains_separator(
     name: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires index <= name.length
     terminates by name.length - index {
     transition {

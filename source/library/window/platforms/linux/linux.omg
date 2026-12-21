@@ -10,7 +10,7 @@ public LinuxWindowHost satisfies |api|::WindowHost {
         window: @mutable |api|::Window,
         width: u32,
         height: u32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition |wayland|::wayland_open(window, width, height) {
             true -> true,
@@ -21,7 +21,7 @@ public LinuxWindowHost satisfies |api|::WindowHost {
     machine poll(
         window: @mutable |api|::Window,
         event: @mutable |api|::Event
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition window.backend == 1 {
             true -> |wayland|::poll_event(window, event),
@@ -53,7 +53,7 @@ public LinuxWindowHost satisfies |api|::WindowHost {
     machine present(
         window: @mutable |api|::Window,
         pixels: @[u32]
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition window.backend == 1 {
             true -> |wayland|::wayland_present(window, pixels),
@@ -81,7 +81,7 @@ public X11WindowHost satisfies |api|::WindowHost {
         window: @mutable |api|::Window,
         width: u32,
         height: u32
-    ) -> bool
+    ) -> bool8
         terminates? {
         x_open(window, width, height)
     }
@@ -89,7 +89,7 @@ public X11WindowHost satisfies |api|::WindowHost {
     machine poll(
         window: @mutable |api|::Window,
         event: @mutable |api|::Event
-    ) -> bool
+    ) -> bool8
         terminates? {
         x_poll(window, event)
     }
@@ -112,7 +112,7 @@ public X11WindowHost satisfies |api|::WindowHost {
     machine present(
         window: @mutable |api|::Window,
         pixels: @[u32]
-    ) -> bool
+    ) -> bool8
         terminates? {
         x_present(window, pixels)
     }
@@ -130,7 +130,7 @@ machine setup(
     width: u32,
     height: u32,
     symbols: @|imports|::Symbols
-) -> bool {
+) -> bool8 {
     let display: u64 = |imports|::Calls::open_display(0, symbols);
     transition display == 0 {
         true -> false,
@@ -157,7 +157,7 @@ machine setup(
                     _ = |imports|::Calls::flush(display, symbols);
                     let screen_width: i32 = |imports|::Calls::display_width(display, screen, symbols);
                     let screen_height: i32 = |imports|::Calls::display_height(display, screen, symbols);
-                    let known: bool = screen_width > 0 && screen_height > 0;
+                    let known: bool8 = screen_width > 0 && screen_height > 0;
                     window.display_size.width = match known {
                         true -> screen_width as u64,
                         false -> 0
@@ -186,7 +186,7 @@ machine x_open(
     window: @mutable |api|::Window,
     width: u32,
     height: u32
-) -> bool {
+) -> bool8 {
     transition window.backend == 0 && width > 0 && height > 0 && width <= 8192 && height <= 8192 {
         false -> false,
         true -> {
@@ -260,7 +260,7 @@ machine x_wait(
 machine x_poll(
     window: @mutable |api|::Window,
     event: @mutable |api|::Event
-) -> bool {
+) -> bool8 {
     transition |api|::pending_text(@mutable window.input, event) {
         true -> true,
         false -> native_poll(window, event)
@@ -270,7 +270,7 @@ machine x_poll(
 machine native_poll(
     window: @mutable |api|::Window,
     event: @mutable |api|::Event
-) -> bool {
+) -> bool8 {
     transition window.cache {
         |imports|::Cache::Ready { symbols } -> {
             transition |imports|::Calls::pending(window.display, @symbols) > 0 {
@@ -321,7 +321,7 @@ machine native_poll(
 machine x_present(
     window: @|api|::Window,
     pixels: @[u32]
-) -> bool {
+) -> bool8 {
     transition window.cache {
         |imports|::Cache::Ready { symbols } -> {
             transition window.width > 0 && window.height > 0 && window.width <= 8192 && window.height <= 8192 && pixels.length != 0 && (window.width as u64) * (window.height as u64) == pixels.length {

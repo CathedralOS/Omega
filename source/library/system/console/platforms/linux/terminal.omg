@@ -53,14 +53,14 @@ boundary trait X86Io: |abi|::Calling<|views|::LinuxX86ByteViewCalling> {
 
 X86ConsoleTerminal satisfies |terminal|::TerminalInfo {
     machine input_is_terminal(
-    ) -> bool
+    ) -> bool8
         reaches |process|::StandardInput {
         mutable state: |terminal|::State;
         X86Io::input_mode(0, 21505, @mutable state) == 0
     }
 
     machine output_is_terminal(
-    ) -> bool
+    ) -> bool8
         reaches |process|::StandardOutput {
         mutable state: |terminal|::State;
         X86Io::output_mode(1, 21505, @mutable state) == 0
@@ -80,7 +80,7 @@ X86ConsoleTerminal satisfies |terminal|::TerminalInfo {
 X86ConsoleMode satisfies |terminal|::NativeMode {
     machine capture(
         state: @mutable |terminal|::State
-    ) -> bool
+    ) -> bool8
         reaches |terminal|::TerminalControl + |process|::StandardInput {
         X86Io::input_mode(0, 21505, state) == 0
     }
@@ -94,7 +94,7 @@ X86ConsoleMode satisfies |terminal|::NativeMode {
 
     machine apply(
         state: @|terminal|::State
-    ) -> bool
+    ) -> bool8
         reaches |terminal|::TerminalControl + |process|::StandardInput {
         X86Io::set_input(0, 21506, state) == 0
     }
@@ -136,14 +136,14 @@ boundary trait Arm64Io: |abi|::Calling<|views|::LinuxArm64ByteViewCalling> {
 
 Arm64ConsoleTerminal satisfies |terminal|::TerminalInfo {
     machine input_is_terminal(
-    ) -> bool
+    ) -> bool8
         reaches |process|::StandardInput {
         mutable state: |terminal|::State;
         Arm64Io::input_mode(0, 21505, @mutable state) == 0
     }
 
     machine output_is_terminal(
-    ) -> bool
+    ) -> bool8
         reaches |process|::StandardOutput {
         mutable state: |terminal|::State;
         Arm64Io::output_mode(1, 21505, @mutable state) == 0
@@ -163,7 +163,7 @@ Arm64ConsoleTerminal satisfies |terminal|::TerminalInfo {
 Arm64ConsoleMode satisfies |terminal|::NativeMode {
     machine capture(
         state: @mutable |terminal|::State
-    ) -> bool
+    ) -> bool8
         reaches |terminal|::TerminalControl + |process|::StandardInput {
         Arm64Io::input_mode(0, 21505, state) == 0
     }
@@ -177,7 +177,7 @@ Arm64ConsoleMode satisfies |terminal|::NativeMode {
 
     machine apply(
         state: @|terminal|::State
-    ) -> bool
+    ) -> bool8
         reaches |terminal|::TerminalControl + |process|::StandardInput {
         Arm64Io::set_input(0, 21506, state) == 0
     }

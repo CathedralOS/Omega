@@ -22,7 +22,7 @@ machine flags(
 public machine next_scalar(
     window: @mutable |api|::Window,
     event: @mutable |api|::Event
-) -> bool {
+) -> bool8 {
     transition window.text_index < window.text_length {
         false -> false,
         true -> {
@@ -64,7 +64,7 @@ machine key_event(
     event: @mutable |api|::Event,
     kind: u64,
     record: u64
-) -> bool {
+) -> bool8 {
     let code: u32 = |numeric|::narrow_u64_to_u32_wrapping(value(record, window.selectors.key)) & 65535;
     let usage: u32 = |input|::apple_position(code);
     event.kind = |input|::KEY;
@@ -129,7 +129,7 @@ machine milliseconds(
 public machine decode(
     window: @mutable |api|::Window,
     event: @mutable |api|::Event
-) -> bool {
+) -> bool8 {
     let record: u64 = window.mac.evt;
     let kind: u64 = value(record, window.selectors.kind);
     event.input.timestamp_ms = milliseconds(|native|::AppKitInput::timestamp(record, window.selectors.timestamp));

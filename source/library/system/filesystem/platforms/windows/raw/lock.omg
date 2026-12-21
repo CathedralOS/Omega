@@ -14,8 +14,8 @@ use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
 machine windows_filesystem_native_lock_file(
     handle: u64,
-    exclusive: bool,
-    nonblocking: bool
+    exclusive: bool8,
+    nonblocking: bool8
 ) -> i32
     blocks? {
     let duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent = blocks? |transfer|::windows_synchronous_duplicate(handle);
@@ -26,8 +26,8 @@ machine windows_filesystem_native_lock_file(
 
     machine flags(
         duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
-        exclusive: bool,
-        nonblocking: bool
+        exclusive: bool8,
+        nonblocking: bool8
     ) -> i32
         requires (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
         blocks? {
@@ -39,7 +39,7 @@ machine windows_filesystem_native_lock_file(
 
     machine exclusive_mode(
         duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
-        nonblocking: bool
+        nonblocking: bool8
     ) -> i32
         requires (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
         blocks? {
@@ -51,7 +51,7 @@ machine windows_filesystem_native_lock_file(
 
     machine shared_mode(
         duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
-        nonblocking: bool
+        nonblocking: bool8
     ) -> i32
         requires (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
         blocks? {

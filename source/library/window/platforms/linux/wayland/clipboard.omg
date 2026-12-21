@@ -32,7 +32,7 @@ boundary trait Clipboard {
 
 public machine watch(
     window: @mutable |api|::Window
-) -> bool {
+) -> bool8 {
     transition {
         window.backend != 1 || window.seat_id == 0 || window.selection.manager == 0 -> false,
         window.selection.device != 0 -> true,
@@ -64,7 +64,7 @@ public machine request(
             transition pair {
                 |pipes|::PipePairOutcome::Ok { reader, writer } -> {
                     let descriptor: i32 = |posix|::writer_descriptor(@writer);
-                    let sent: bool = descriptor >= 0 && receive(window, descriptor);
+                    let sent: bool8 = descriptor >= 0 && receive(window, descriptor);
                     _ = |pipes|::ConsoleProcessService::close_writer(writer);
                     transition sent {
                         true -> reader,
@@ -84,7 +84,7 @@ public machine request(
 machine receive(
     window: @|api|::Window,
     descriptor: i32
-) -> bool {
+) -> bool8 {
     mutable packet: [u32; 64];
     packet[0] = window.selection.offer;
     let length: u64 = match window.selection.mime == 2 {
@@ -157,7 +157,7 @@ machine prepare(
 // retained. Requests take their own writer from the next SELECTION_REQUEST.
 public machine claim(
     window: @mutable |api|::Window
-) -> bool {
+) -> bool8 {
     transition {
         window.backend != 1 || !window.selection.can_offer || window.seat_id == 0 || window.selection.manager == 0 -> false,
         window.selection.device != 0 -> publish(window),
@@ -179,8 +179,8 @@ public machine claim(
 // If neither is free, the caller must poll before trying again.
 machine publish(
     window: @mutable |api|::Window
-) -> bool {
-    let first: bool = window.selection.first_source == 0 || window.selection.first_free;
+) -> bool8 {
+    let first: bool8 = window.selection.first_source == 0 || window.selection.first_free;
     let previous: u32 = window.selection.active;
     let identity: u32 = match {
         first -> window.selection.first_source,

@@ -7,7 +7,7 @@ public data Mask<T, const N: u64> {
 }
 
 machine bool_to_u8_lane(
-    flag: bool
+    flag: bool8
 ) -> u8 {
     transition flag {
         true -> (255u8),
@@ -27,7 +27,7 @@ machine bit_to_u8_lane(
 }
 
 public machine splat_u8x16(
-    value: bool
+    value: bool8
 ) -> Mask<u8, 16> {
     let lane: u8 = bool_to_u8_lane(value);
     Mask {
@@ -59,7 +59,7 @@ public machine from_raw_u8x16(
 }
 
 public machine from_bools_u8x16(
-    flags: @[bool; 16]
+    flags: @[bool8; 16]
 ) -> Mask<u8, 16> {
     Mask {
         lanes: [
@@ -221,20 +221,20 @@ public machine from_bitmask_u8x16(
 
 public machine any_u8x16(
     mask: @Mask<u8, 16>
-) -> bool {
+) -> bool8 {
     to_bitmask_u8x16(mask) != 0u64
 }
 
 public machine all_u8x16(
     mask: @Mask<u8, 16>
-) -> bool {
+) -> bool8 {
     to_bitmask_u8x16(mask) == 65535u64
 }
 
 public machine test_u8x16(
     mask: @Mask<u8, 16>,
     index: u64
-) -> bool
+) -> bool8
     requires index < 16u64 {
     (mask.lanes[index] & 128u8) != 0u8
 }
@@ -283,7 +283,7 @@ asm machine select_u8x16_vpor(
 // --- Mask<u16, 8> ---
 
 machine bool_to_u16_lane(
-    flag: bool
+    flag: bool8
 ) -> u16 {
     transition flag {
         true -> (65535u16),
@@ -314,14 +314,14 @@ machine u16_lane_bit(
 }
 
 public machine splat_u16x8(
-    value: bool
+    value: bool8
 ) -> Mask<u16, 8> {
     let lane: u16 = bool_to_u16_lane(value);
     Mask { lanes: [lane, lane, lane, lane, lane, lane, lane, lane] }
 }
 
 public machine from_bools_u16x8(
-    flags: @[bool; 8]
+    flags: @[bool8; 8]
 ) -> Mask<u16, 8> {
     Mask {
         lanes: [
@@ -446,7 +446,7 @@ public machine from_bitmask_u16x8(
 
 public machine any_u16x8(
     mask: @Mask<u16, 8>
-) -> bool {
+) -> bool8 {
     mutable signed_lanes: [i16; 8];
     mutable bits: [u32; 1];
     vcast_u16x8_to_i16x8(@write signed_lanes, mask);
@@ -472,7 +472,7 @@ asm machine vsminv_i16x8(
 
 public machine all_u16x8(
     mask: @Mask<u16, 8>
-) -> bool {
+) -> bool8 {
     mutable signed_lanes: [i16; 8];
     mutable bits: [u32; 1];
     vcast_u16x8_to_i16x8(@write signed_lanes, mask);
@@ -491,7 +491,7 @@ asm machine vsmaxv_i16x8(
 public machine test_u16x8(
     mask: @Mask<u16, 8>,
     index: u64
-) -> bool
+) -> bool8
     requires index < 8u64 {
     (mask.lanes[index] & 32768u16) != 0u16
 }
@@ -583,7 +583,7 @@ asm machine vpor_i16x8(
 // --- Mask<u32, 4> (hardware-backed bitwise via u32x4 packed ops) ---
 
 machine bool_to_u32_lane(
-    flag: bool
+    flag: bool8
 ) -> u32 {
     transition flag {
         true -> (4294967295u32),
@@ -603,14 +603,14 @@ machine bit_to_u32_lane(
 }
 
 public machine splat_u32x4(
-    value: bool
+    value: bool8
 ) -> Mask<u32, 4> {
     let lane: u32 = bool_to_u32_lane(value);
     Mask { lanes: [lane, lane, lane, lane] }
 }
 
 public machine from_bools_u32x4(
-    flags: @[bool; 4]
+    flags: @[bool8; 4]
 ) -> Mask<u32, 4> {
     Mask {
         lanes: [
@@ -725,20 +725,20 @@ public machine from_bitmask_u32x4(
 
 public machine any_u32x4(
     mask: @Mask<u32, 4>
-) -> bool {
+) -> bool8 {
     to_bitmask_u32x4(mask) != 0u64
 }
 
 public machine all_u32x4(
     mask: @Mask<u32, 4>
-) -> bool {
+) -> bool8 {
     to_bitmask_u32x4(mask) == 15u64
 }
 
 public machine test_u32x4(
     mask: @Mask<u32, 4>,
     index: u64
-) -> bool
+) -> bool8
     requires index < 4u64 {
     (mask.lanes[index] & 2147483648u32) != 0u32
 }
@@ -858,7 +858,7 @@ asm machine vbslps(
 // --- Mask<u64, 2> ---
 
 machine bool_to_u64_lane(
-    flag: bool
+    flag: bool8
 ) -> u64 {
     transition flag {
         true -> (18446744073709551615u64),
@@ -911,14 +911,14 @@ machine select_one_f64(
 }
 
 public machine splat_u64x2(
-    value: bool
+    value: bool8
 ) -> Mask<u64, 2> {
     let lane: u64 = bool_to_u64_lane(value);
     Mask { lanes: [lane, lane] }
 }
 
 public machine from_bools_u64x2(
-    flags: @[bool; 2]
+    flags: @[bool8; 2]
 ) -> Mask<u64, 2> {
     Mask {
         lanes: [bool_to_u64_lane(flags[0]), bool_to_u64_lane(flags[1])]
@@ -989,20 +989,20 @@ public machine from_bitmask_u64x2(
 
 public machine any_u64x2(
     mask: @Mask<u64, 2>
-) -> bool {
+) -> bool8 {
     to_bitmask_u64x2(mask) != 0u64
 }
 
 public machine all_u64x2(
     mask: @Mask<u64, 2>
-) -> bool {
+) -> bool8 {
     to_bitmask_u64x2(mask) == 3u64
 }
 
 public machine test_u64x2(
     mask: @Mask<u64, 2>,
     index: u64
-) -> bool
+) -> bool8
     requires index < 2u64 {
     (mask.lanes[index] >> 63u64) != 0u64
 }
@@ -1141,7 +1141,7 @@ public machine join_u8x32(
 }
 
 public machine splat_u8x32(
-    value: bool
+    value: bool8
 ) -> Mask<u8, 32> {
     let half: Mask<u8, 16> = splat_u8x16(value);
     join_u8x32(@half, @half)
@@ -1214,20 +1214,20 @@ public machine from_bitmask_u8x32(
 
 public machine any_u8x32(
     mask: @Mask<u8, 32>
-) -> bool {
+) -> bool8 {
     to_bitmask_u8x32(mask) != 0u64
 }
 
 public machine all_u8x32(
     mask: @Mask<u8, 32>
-) -> bool {
+) -> bool8 {
     to_bitmask_u8x32(mask) == 4294967295u64
 }
 
 public machine test_u8x32(
     mask: @Mask<u8, 32>,
     index: u64
-) -> bool
+) -> bool8
     requires index < 32u64 {
     (mask.lanes[index] & 128u8) != 0u8
 }
@@ -1518,7 +1518,7 @@ public machine join_u8x64(
 }
 
 public machine splat_u8x64(
-    value: bool
+    value: bool8
 ) -> Mask<u8, 64> {
     let half: Mask<u8, 32> = splat_u8x32(value);
     join_u8x64(@half, @half)
@@ -1591,20 +1591,20 @@ public machine from_bitmask_u8x64(
 
 public machine any_u8x64(
     mask: @Mask<u8, 64>
-) -> bool {
+) -> bool8 {
     to_bitmask_u8x64(mask) != 0u64
 }
 
 public machine all_u8x64(
     mask: @Mask<u8, 64>
-) -> bool {
+) -> bool8 {
     to_bitmask_u8x64(mask) == 18446744073709551615u64
 }
 
 public machine test_u8x64(
     mask: @Mask<u8, 64>,
     index: u64
-) -> bool
+) -> bool8
     requires index < 64u64 {
     (mask.lanes[index] & 128u8) != 0u8
 }
@@ -1865,7 +1865,7 @@ public machine join_u32x8(
 }
 
 public machine splat_u32x8(
-    value: bool
+    value: bool8
 ) -> Mask<u32, 8> {
     let h: Mask<u32, 4> = splat_u32x4(value);
     join_u32x8(@h, @h)
@@ -1938,20 +1938,20 @@ public machine from_bitmask_u32x8(
 
 public machine any_u32x8(
     mask: @Mask<u32, 8>
-) -> bool {
+) -> bool8 {
     to_bitmask_u32x8(mask) != 0u64
 }
 
 public machine all_u32x8(
     mask: @Mask<u32, 8>
-) -> bool {
+) -> bool8 {
     to_bitmask_u32x8(mask) == 255u64
 }
 
 public machine test_u32x8(
     mask: @Mask<u32, 8>,
     index: u64
-) -> bool
+) -> bool8
     requires index < 8u64 {
     (mask.lanes[index] >> 31u32) != 0u32
 }
@@ -2127,7 +2127,7 @@ public machine join_u32x16(
 }
 
 public machine splat_u32x16(
-    value: bool
+    value: bool8
 ) -> Mask<u32, 16> {
     let h: Mask<u32, 8> = splat_u32x8(value);
     join_u32x16(@h, @h)
@@ -2200,20 +2200,20 @@ public machine from_bitmask_u32x16(
 
 public machine any_u32x16(
     mask: @Mask<u32, 16>
-) -> bool {
+) -> bool8 {
     to_bitmask_u32x16(mask) != 0u64
 }
 
 public machine all_u32x16(
     mask: @Mask<u32, 16>
-) -> bool {
+) -> bool8 {
     to_bitmask_u32x16(mask) == 65535u64
 }
 
 public machine test_u32x16(
     mask: @Mask<u32, 16>,
     index: u64
-) -> bool
+) -> bool8
     requires index < 16u64 {
     (mask.lanes[index] >> 31u32) != 0u32
 }
@@ -2398,7 +2398,7 @@ public machine join_u64x4(
 }
 
 public machine splat_u64x4(
-    value: bool
+    value: bool8
 ) -> Mask<u64, 4> {
     let h: Mask<u64, 2> = splat_u64x2(value);
     join_u64x4(@h, @h)
@@ -2474,20 +2474,20 @@ public machine from_bitmask_u64x4(
 
 public machine any_u64x4(
     mask: @Mask<u64, 4>
-) -> bool {
+) -> bool8 {
     to_bitmask_u64x4(mask) != 0u64
 }
 
 public machine all_u64x4(
     mask: @Mask<u64, 4>
-) -> bool {
+) -> bool8 {
     to_bitmask_u64x4(mask) == 15u64
 }
 
 public machine test_u64x4(
     mask: @Mask<u64, 4>,
     index: u64
-) -> bool
+) -> bool8
     requires index < 4u64 {
     (mask.lanes[index] >> 63u64) != 0u64
 }
@@ -2553,7 +2553,7 @@ public machine join_u64x8(
 }
 
 public machine splat_u64x8(
-    value: bool
+    value: bool8
 ) -> Mask<u64, 8> {
     let h: Mask<u64, 4> = splat_u64x4(value);
     join_u64x8(@h, @h)
@@ -2626,20 +2626,20 @@ public machine from_bitmask_u64x8(
 
 public machine any_u64x8(
     mask: @Mask<u64, 8>
-) -> bool {
+) -> bool8 {
     to_bitmask_u64x8(mask) != 0u64
 }
 
 public machine all_u64x8(
     mask: @Mask<u64, 8>
-) -> bool {
+) -> bool8 {
     to_bitmask_u64x8(mask) == 255u64
 }
 
 public machine test_u64x8(
     mask: @Mask<u64, 8>,
     index: u64
-) -> bool
+) -> bool8
     requires index < 8u64 {
     (mask.lanes[index] >> 63u64) != 0u64
 }

@@ -111,7 +111,7 @@ public machine key(
     window: @mutable |api|::Window,
     event: @mutable |api|::Event,
     code: u32,
-    pressed: bool
+    pressed: bool8
 ) {
     let usage: u32 = |input|::pc_position(code);
     event.kind = |input|::KEY;

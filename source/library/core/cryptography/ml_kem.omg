@@ -632,8 +632,8 @@ machine byte_encode_12(
 machine byte_decode_12(
     input: @[u8],
     poly: @mutable Poly,
-    strict_modulus: bool
-) -> bool
+    strict_modulus: bool8
+) -> bool8
     requires input.length == 384u64
     reaches none {
     unpack_loop(input, poly, strict_modulus, 0u64, true)
@@ -641,10 +641,10 @@ machine byte_decode_12(
     machine unpack_loop(
         input: @[u8],
         poly: @mutable Poly,
-        strict_modulus: bool,
+        strict_modulus: bool8,
         pair_index: u64,
-        all_valid: bool
-    ) -> bool
+        all_valid: bool8
+    ) -> bool8
         requires input.length == 384u64 && pair_index <= 128u64
         reaches none
         terminates by pair_index -> |nat|::Nat::IncreasingTo(128u64) {
@@ -656,7 +656,7 @@ machine byte_decode_12(
                 let b2: u32 = input[in_pos + 2u64] as u32;
                 let c0: u32 = b0 | ((b1 & 0x0fu32) <<% 8u32);
                 let c1: u32 = (b1 >> 4u32) | (b2 <<% 4u32);
-                let pair_ok: bool = !strict_modulus || (c0 < 3329u32 && c1 < 3329u32);
+                let pair_ok: bool8 = !strict_modulus || (c0 < 3329u32 && c1 < 3329u32);
                 poly.coeffs[2u64 * pair_index] = (c0 % 3329u32) as u16;
                 poly.coeffs[2u64 * pair_index + 1u64] = (c1 % 3329u32) as u16;
                 unpack_loop(input, poly, strict_modulus, pair_index + 1u64, all_valid && pair_ok)
@@ -1069,14 +1069,14 @@ machine k_pke_encrypt(
     randomness: @[u8],
     tables: @NttTables,
     ciphertext: @mutable [u8; 1088]
-) -> bool
+) -> bool8
     requires ek_pke.length == 1184u64 && message.length == 32u64 && randomness.length == 32u64
     reaches none
     terminates? {
     mutable t_vec: PolyVec;
-    let ok0: bool = byte_decode_12(ek_pke[0..384], @mutable t_vec.polys[0], true);
-    let ok1: bool = byte_decode_12(ek_pke[384..768], @mutable t_vec.polys[1], true);
-    let ok2: bool = byte_decode_12(ek_pke[768..1152], @mutable t_vec.polys[2], true);
+    let ok0: bool8 = byte_decode_12(ek_pke[0..384], @mutable t_vec.polys[0], true);
+    let ok1: bool8 = byte_decode_12(ek_pke[384..768], @mutable t_vec.polys[1], true);
+    let ok2: bool8 = byte_decode_12(ek_pke[768..1152], @mutable t_vec.polys[2], true);
     match ok0 && ok1 && ok2 {
         false -> false,
         true -> {
@@ -1238,7 +1238,7 @@ public machine encaps_internal(
     randomness_m: @[u8; 32],
     ciphertext: @mutable [u8; 1088],
     shared_secret: @mutable [u8; 32]
-) -> bool
+) -> bool8
     reaches none
     terminates? {
     let tables: NttTables = init_ntt_tables();
@@ -1252,7 +1252,7 @@ public machine encaps_internal(
     mutable g_out: [u8; 64];
     |sha3|::sha3_512(@g_input[..], @mutable g_out);
 
-    let ok: bool = k_pke_encrypt(@ek[..], @randomness_m[..], @g_out[32..64], @tables, ciphertext);
+    let ok: bool8 = k_pke_encrypt(@ek[..], @randomness_m[..], @g_out[32..64], @tables, ciphertext);
     match ok {
         true -> {
             copy_bytes(@g_out[..], 0u64, @mutable shared_secret[..], 0u64, 32u64);
@@ -1269,7 +1269,7 @@ public machine decaps(
     dk: @[u8; 2400],
     ciphertext: @[u8; 1088],
     shared_secret: @mutable [u8; 32]
-) -> bool
+) -> bool8
     reaches none
     terminates? {
     // FIPS 203 Section 7.3 decapsulation key hash check: H(dk[1152..2336]) == dk[2336..2368].
@@ -1299,7 +1299,7 @@ public machine decaps(
             |sha3|::squeeze(@mutable j_sponge, @mutable reject_secret[..]);
 
             mutable reencrypted: [u8; 1088];
-            let ok: bool = k_pke_encrypt(@dk[1152..2336], @candidate_m[..], @g_out[32..64], @tables, @mutable reencrypted);
+            let ok: bool8 = k_pke_encrypt(@dk[1152..2336], @candidate_m[..], @g_out[32..64], @tables, @mutable reencrypted);
             match ok {
                 false -> false,
                 true -> {

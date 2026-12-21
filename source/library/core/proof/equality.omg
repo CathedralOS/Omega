@@ -6,7 +6,7 @@ public trait Equatable<T> {
     machine equals(
         left: @T,
         right: @T
-    ) -> bool;
+    ) -> bool8;
 }
 
 // Proves that `equals(left, right)` holds only when `left` and `right` are

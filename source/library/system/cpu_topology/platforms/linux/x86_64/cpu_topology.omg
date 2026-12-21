@@ -243,7 +243,7 @@ machine first_sibling(
         length: u64
     ) -> u64
         requires length > 0u64, length <= 4096u64 {
-        let complete: bool = list[length - 1u64] == 10u8;
+        let complete: bool8 = list[length - 1u64] == 10u8;
         let id: CpuNumber = cpu_number(list, length, 0u64, 0u64, length);
         transition complete && id.next > 0u64 && id.next < length {
             true -> checked_id(list, id),
@@ -267,7 +267,7 @@ machine first_sibling(
 machine observe_core(
     scan: @mutable CoreScan,
     cpu: u64
-) -> bool
+) -> bool8
     reaches |filesystem|::FilesystemContentRead {
     let representative: u64 = first_sibling(cpu);
     transition representative <= cpu && representative < 65536u64 {
@@ -278,12 +278,12 @@ machine observe_core(
     machine record(
         scan: @mutable CoreScan,
         representative: u64
-    ) -> bool
+    ) -> bool8
         requires representative < 65536u64 {
         let index: u64 = representative / 64u64;
         let bit: u64 = 1u64 << (representative % 64u64);
         let word: u64 = scan.seen[index];
-        let fresh: bool = (word & bit) == 0u64;
+        let fresh: bool8 = (word & bit) == 0u64;
         scan.seen[index] = word | bit;
         let additional: u64 = match fresh {
             true -> 1u64,
@@ -300,11 +300,11 @@ machine observe_range(
     cpu: u64,
     last: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires cpu <= last, last < 65536u64
     reaches |filesystem|::FilesystemContentRead
     terminates by remaining {
-    let ok: bool = observe_core(scan, cpu);
+    let ok: bool8 = observe_core(scan, cpu);
     transition ok && cpu < last && remaining > 0u64 {
         true -> observe_range(scan, cpu + 1u64, last, remaining - 1u64),
         _ -> ok
@@ -318,7 +318,7 @@ machine online_ranges(
     at: u64,
     minimum: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires at < length, length <= 4096u64
     reaches |filesystem|::FilesystemContentRead
     terminates by remaining {
@@ -335,11 +335,11 @@ machine online_ranges(
         at: u64,
         first: CpuNumber,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires at < first.next, first.next < length, length <= 4096u64, first.value < 65536u64, remaining > 0u64
         reaches |filesystem|::FilesystemContentRead
         terminates by remaining {
-        let range: bool = bytes[first.next] == 45u8;
+        let range: bool8 = bytes[first.next] == 45u8;
         let last: CpuNumber = match range {
             true -> cpu_number(bytes, length, first.next + 1u64, 0u64, length),
             _ -> first
@@ -358,11 +358,11 @@ machine online_ranges(
         first: u64,
         last: CpuNumber,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires at < last.next, last.next < length, length <= 4096u64, first <= last.value, last.value < 65536u64, remaining > 0u64
         reaches |filesystem|::FilesystemContentRead
         terminates by remaining {
-        let ok: bool = observe_range(scan, first, last.value, last.value - first);
+        let ok: bool8 = observe_range(scan, first, last.value, last.value - first);
         let next: u64 = last.next + 1u64;
         let delimiter: u8 = bytes[last.next];
         transition ok && delimiter == 44u8 && next < length {
@@ -393,7 +393,7 @@ machine linux_physical_core_count(
         requires length > 0u64, length <= 4096u64
         reaches |filesystem|::FilesystemContentRead {
         mutable scan: CoreScan = CoreScan { .. };
-        let ok: bool = online_ranges(@mutable scan, online, length, 0u64, 0u64, length);
+        let ok: bool8 = online_ranges(@mutable scan, online, length, 0u64, 0u64, length);
         transition ok && scan.logical == logical && scan.physical > 0u64 {
             true -> scan.physical,
             _ -> logical

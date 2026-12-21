@@ -126,7 +126,7 @@ public machine named(
 machine ready(
     window: @|api|::Window,
     atoms: @Selection
-) -> bool {
+) -> bool8 {
     window.backend == 2 && window.display != 0 && window.handle != 0 && atoms.name != 0 && atoms.utf8 != 0 && atoms.targets != 0 && atoms.property != 0
 }
 
@@ -134,7 +134,7 @@ machine ready(
 public machine claim(
     window: @|api|::Window,
     atoms: @Selection
-) -> bool {
+) -> bool8 {
     transition ready(window, atoms) {
         true -> {
             _ = Transfer::own(window.display, atoms.name, window.handle, 0);
@@ -148,7 +148,7 @@ public machine claim(
 public machine request(
     window: @|api|::Window,
     atoms: @Selection
-) -> bool {
+) -> bool8 {
     transition ready(window, atoms) {
         true -> {
             _ = Transfer::delete_property(window.display, window.handle, atoms.property);
@@ -169,7 +169,7 @@ public machine respond(
     atoms: @Selection,
     event: @|api|::Event,
     text: @[u8]
-) -> bool {
+) -> bool8 {
     transition ready(window, atoms) && event.kind == |api|::SELECTION_REQUEST && event.selection.name == atoms.name && event.selection.requestor != 0 {
         true -> {
             let peer: u64 = event.selection.requestor;
@@ -178,7 +178,7 @@ public machine respond(
                 true -> target,
                 false -> event.selection.property
             };
-            let accepted: bool = publish(window.display, atoms, peer, target, property, text);
+            let accepted: bool8 = publish(window.display, atoms, peer, target, property, text);
             mutable reply: |x11|::Event;
             reply.words[0] = 31;
             reply.words[3] = window.display;
@@ -205,7 +205,7 @@ machine publish(
     target: u64,
     property: u64,
     text: @[u8]
-) -> bool {
+) -> bool8 {
     transition {
         target == atoms.targets -> {
             let targets: [u64; 2] = [atoms.targets, atoms.utf8];
