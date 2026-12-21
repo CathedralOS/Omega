@@ -409,6 +409,7 @@ machine cursor_argument(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
+    caller: u32,
     call: |ir|::LoweredInst,
     lower: |ir|::GuardSubject,
     upper: |ir|::GuardSubject,
@@ -426,7 +427,15 @@ machine cursor_argument(
         // Forwarding the same cursor needs no strict step. The separate
         // termination check still has to prove progress on a recursive cycle.
         row.op != |ir|::OP_ADD ->
-            |record_limits|::bounded_cursor(program, owner, upper.field, |bounds|::stable_local(program, cursor), branches, positive, negative, false),
+            |record_limits|::bounded_cursor(
+                program,
+                caller,
+                |bounds|::stable_local(program, cursor),
+                |record_limits|::CursorLimit::Field { record: owner, field: upper.field, strict: false },
+                branches,
+                positive,
+                negative
+            ),
         (row.imm_u64 != 0 && row.imm_u64 != 3) || id > verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[id - 1] -> false,
         _ -> {
             let base: u32 = match {
@@ -434,7 +443,15 @@ machine cursor_argument(
                 literal(program, verdict, row.arg_a, |types|::TYPE_U64, 1) -> row.arg_b,
                 _ -> 0
             };
-            |record_limits|::strict_cursor(program, owner, upper.field, |bounds|::stable_local(program, base), branches, positive, negative)
+            |record_limits|::bounded_cursor(
+                program,
+                caller,
+                |bounds|::stable_local(program, base),
+                |record_limits|::CursorLimit::Field { record: owner, field: upper.field, strict: true },
+                branches,
+                positive,
+                negative
+            )
         }
     }
 }
@@ -565,7 +582,7 @@ public machine admits(
                 embedded_sum_holds(program, verdict, caller_machine_idx, call, factor, addend, scale, endpoint),
             |ir|::ScalarGuard::Ordered { lower, upper } ->
                 ordered_arguments(program, history, verdict, block, call, guard.carrier, lower, upper) || (guard.carrier == |types|::TYPE_U64
-                    && cursor_argument(program, facts, verdict, call, lower, upper, branches, positive, negative)),
+                    && cursor_argument(program, facts, verdict, caller_machine_idx, call, lower, upper, branches, positive, negative)),
             |ir|::ScalarGuard::LengthBound { value, collection } if collection.field == 0 ->
                 guard.carrier == |types|::TYPE_U64 && !value.is_length && !collection.is_length && |record_limits|::proves(
                     program,
@@ -1448,6 +1465,88 @@ machine inherited_difference_bound(
     }
 }
 
+// A checked step can move the lower endpoint and shorten the remaining
+// length by the same amount. Recover the original operands, then require
+// the caller's bound for precisely this upper endpoint.
+machine shifted_difference_bound(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    machine_idx: u32,
+    remaining: u32,
+    start: u32,
+    upper: |ir|::GuardSubject
+) -> bool8 {
+    let rest: |ir|::LoweredInst = exact(program, verdict, remaining, |ir|::OP_SUB);
+    let next: |ir|::LoweredInst = exact(program, verdict, start, |ir|::OP_ADD);
+    transition {
+        rest.arg_b == 0 || next.arg_b == 0 -> false,
+        _ -> {
+            let base: u32 = before_step(program, verdict, next, rest.arg_b);
+            base != 0 && inherited_difference_bound(
+                program,
+                machine_idx,
+                |types|::TYPE_U64,
+                operand_subject(program, facts, rest.arg_a),
+                operand_subject(program, facts, base),
+                upper,
+                program.guard_count
+            )
+        }
+    }
+
+    machine exact(
+        program: @|ir|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        value: u32,
+        operation: u8
+    ) -> |ir|::LoweredInst {
+        let id: u32 = |bounds|::unique_immutable_init(program, value);
+        let index: u64 = id as u64;
+        let row: |ir|::LoweredInst = instruction(program, id);
+        match row.op == operation && row.type_id == |types|::TYPE_U64 && row.imm_u64 == 0 && index > 0 && index <= verdict.exact_arithmetic_proved.length
+                && verdict.exact_arithmetic_proved[index - 1] {
+            true -> row,
+            false -> |ir|::LoweredInst { .. }
+        }
+    }
+
+    machine remove(
+        program: @|ir|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        sum: |ir|::LoweredInst,
+        term: u32
+    ) -> u32 {
+        match {
+            same_scalar_operand(program, verdict, sum.arg_b, term) -> sum.arg_a,
+            same_scalar_operand(program, verdict, sum.arg_a, term) -> sum.arg_b,
+            _ -> 0
+        }
+    }
+
+    machine before_step(
+        program: @|ir|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        next: |ir|::LoweredInst,
+        consumed: u32
+    ) -> u32 {
+        let direct: u32 = remove(program, verdict, next, consumed);
+        transition direct != 0 {
+            true -> direct,
+            false -> {
+                // A split at a pivot spells the same step as
+                // (start + half) + 1 and remaining - (half + 1).
+                let sum: |ir|::LoweredInst = exact(program, verdict, consumed, |ir|::OP_ADD);
+                let first: u32 = remove(program, verdict, next, sum.arg_b);
+                match first != 0 {
+                    true -> remove(program, verdict, exact(program, verdict, first, |ir|::OP_ADD), sum.arg_a),
+                    false -> remove(program, verdict, exact(program, verdict, remove(program, verdict, next, sum.arg_a), |ir|::OP_ADD), sum.arg_b)
+                }
+            }
+        }
+    }
+}
+
 machine difference_bound_proved(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -1507,7 +1606,8 @@ machine difference_bound_proved(
         positive,
         negative,
         limit
-    ) || inherited_difference_bound(program, caller_machine_idx, carrier, v_subj, l_subj, u_subj, program.guard_count)
+    ) || inherited_difference_bound(program, caller_machine_idx, carrier, v_subj, l_subj, u_subj, program.guard_count) || (carrier == |types|::TYPE_U64
+        && !v_is_length && !l_is_length && shifted_difference_bound(program, facts, verdict, caller_machine_idx, v_arg, l_arg, u_subj))
 }
 
 public machine sum_bounded_by(

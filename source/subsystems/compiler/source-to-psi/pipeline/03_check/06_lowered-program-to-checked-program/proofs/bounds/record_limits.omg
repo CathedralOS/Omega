@@ -83,62 +83,132 @@ data Comparison [copy] {
 machine comparison(
     branch: |bounds|::Branch,
     yes: bool8,
-    no: bool8,
-    strict: bool8
+    no: bool8
 ) -> Comparison {
     let edge: |bounds|::Order = |bounds|::order(branch.op, yes, true);
     transition {
-        yes == no || edge.less == edge.greater || (strict && edge.equal) -> Comparison { .. },
+        yes == no || edge.less == edge.greater -> Comparison { .. },
         edge.less -> Comparison { low: branch.left_value, high: branch.right_value },
         _ -> Comparison { low: branch.right_value, high: branch.left_value }
     }
 }
 
-public machine strict_cursor(
+// A sum or a forwarded cursor may reach its endpoint. Indexing and
+// incrementing need a strict bound. Only the increment can use any field.
+public data CursorLimit [copy] {
+    case Field(record: u32, field: u32, strict: bool8);
+    case Step;
+}
+
+data CursorTest [copy] {
+    case AtMost;
+    case Below;
+    case ExcludesEndpoint;
+}
+
+public machine bounded_cursor(
     program: @|ir|::LoweredProgram,
-    owner_local: u32,
-    field: u32,
-    cursor_local: u32,
+    caller: u32,
+    cursor: u32,
+    goal: CursorLimit,
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet
 ) -> bool8 {
-    bounded_cursor(program, owner_local, field, cursor_local, branches, positive, negative, true)
-}
+    let id: u64 = cursor as u64;
+    transition {
+        id == 0 || id > program.locals.length || cursor > program.local_count || program.locals[id - 1].is_mutable || program.locals[id - 1].type_id != |types|::TYPE_U64 ->
+            false,
+        _ -> {
+            let direct: bool8 = match goal {
+                CursorLimit::Field { record, field, strict } -> {
+                    let test: CursorTest = match strict {
+                        true -> CursorTest::Below,
+                        false -> CursorTest::AtMost
+                    };
+                    u64_field(program, @program.types, record, field) && on_path(program, cursor, record, field, test, branches, positive, negative, 0)
+                },
+                CursorLimit::Step -> false
+            };
+            let indexed: bool8 = |ir|::guard_index_ready(program);
+            let first: u64 = match indexed {
+                true -> |ir|::first_guard_for_machine(program, caller),
+                false -> program.guard_count
+            };
+            direct || (caller != 0 && caller <= program.machine_count && program.guard_count <= program.guards.length && at_entry(
+                program,
+                caller,
+                cursor,
+                goal,
+                branches,
+                positive,
+                negative,
+                indexed,
+                first,
+                program.guard_count
+            ))
+        }
+    }
 
-// A non-strict bound suffices for a sum that may reach the end of
-// a slice. An index or a cursor increment needs the strict form.
-public machine bounded_cursor(
-    program: @|ir|::LoweredProgram,
-    owner_local: u32,
-    field: u32,
-    cursor_local: u32,
-    branches: @[|bounds|::Branch],
-    positive: @|bounds|::BlockSet,
-    negative: @|bounds|::BlockSet,
-    strict: bool8
-) -> bool8 {
-    cursor_local != 0 && u64_field(program, @program.types, owner_local, field) && scan(
-        program,
-        owner_local,
-        field,
-        cursor_local,
-        branches,
-        positive,
-        negative,
-        strict,
-        0
-    )
-
-    machine scan(
+    machine at_entry(
         program: @|ir|::LoweredProgram,
-        owner_local: u32,
-        field: u32,
-        cursor_local: u32,
+        caller: u32,
+        cursor: u32,
+        goal: CursorLimit,
         branches: @[|bounds|::Branch],
         positive: @|bounds|::BlockSet,
         negative: @|bounds|::BlockSet,
-        strict: bool8,
+        indexed: bool8,
+        slot: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            slot == 0 || slot > program.guard_count || slot > program.guards.length || remaining == 0 -> false,
+            _ -> {
+                let guard: |ir|::EntryGuard = program.guards[slot - 1];
+                let found: bool8 = guard.machine_id == caller && guard.carrier == |types|::TYPE_U64 && match guard.predicate {
+                    |ir|::ScalarGuard::Ordered { lower, upper } -> {
+                        let same: bool8 = match goal {
+                            CursorLimit::Field { record, field,.. } -> upper.local == record && upper.field == field,
+                            CursorLimit::Step -> true
+                        };
+                        let strict: bool8 = match goal {
+                            CursorLimit::Field { strict as required,.. } -> required,
+                            CursorLimit::Step -> true
+                        };
+                        same && lower.local == cursor && lower.field == 0 && !lower.is_length && !upper.is_length && u64_field(
+                            program,
+                            @program.types,
+                            upper.local,
+                            upper.field
+                        ) && (!strict || on_path(program, cursor, upper.local, upper.field, CursorTest::ExcludesEndpoint, branches, positive, negative, 0))
+                    },
+                    _ -> false
+                };
+                let next: u64 = match indexed {
+                    true -> |ir|::next_guard_for_machine(program, slot),
+                    false -> slot - 1
+                };
+                transition found {
+                    true -> true,
+                    false -> at_entry(program, caller, cursor, goal, branches, positive, negative, indexed, next, remaining - 1)
+                }
+            }
+        }
+    }
+
+    // A dominating != excludes the endpoint only if entry already
+    // established cursor <= record.field for those exact values.
+    machine on_path(
+        program: @|ir|::LoweredProgram,
+        cursor: u32,
+        record: u32,
+        field: u32,
+        test: CursorTest,
+        branches: @[|bounds|::Branch],
+        positive: @|bounds|::BlockSet,
+        negative: @|bounds|::BlockSet,
         slot: u64
     ) -> bool8
         requires slot <= branches.length
@@ -146,11 +216,30 @@ public machine bounded_cursor(
         transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
             false -> false,
             true -> {
-                let edge: Comparison = comparison(branches[slot], |bounds|::has_block(positive, slot), |bounds|::has_block(negative, slot), strict);
-                transition edge.low != 0 && instruction(program, edge.low).type_id == |types|::TYPE_U64 && |bounds|::stable_local(program, edge.low) == cursor_local
-                        && reads_field(program, edge.high, owner_local, field) {
+                let yes: bool8 = |bounds|::has_block(positive, slot);
+                let no: bool8 = |bounds|::has_block(negative, slot);
+                let branch: |bounds|::Branch = branches[slot];
+                let forward: bool8 = yes != no && |bounds|::stable_local(program, branch.left_value) == cursor && reads_field(
+                    program,
+                    branch.right_value,
+                    record,
+                    field
+                );
+                let reverse: bool8 = yes != no && |bounds|::stable_local(program, branch.right_value) == cursor && reads_field(
+                    program,
+                    branch.left_value,
+                    record,
+                    field
+                );
+                let edge: |bounds|::Order = |bounds|::order(branch.op, yes, forward);
+                let fits: bool8 = match test {
+                    CursorTest::AtMost -> (edge.less || edge.equal) && !edge.greater,
+                    CursorTest::Below -> edge.less && !edge.equal && !edge.greater,
+                    CursorTest::ExcludesEndpoint -> edge.less && !edge.equal
+                };
+                transition (forward || reverse) && fits {
                     true -> true,
-                    false -> scan(program, owner_local, field, cursor_local, branches, positive, negative, strict, slot + 1)
+                    false -> on_path(program, cursor, record, field, test, branches, positive, negative, slot + 1)
                 }
             }
         }
@@ -250,7 +339,7 @@ public machine proves(
         transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
             false -> false,
             true -> {
-                let edge: Comparison = comparison(branches[slot], |bounds|::has_block(positive, slot), |bounds|::has_block(negative, slot), false);
+                let edge: Comparison = comparison(branches[slot], |bounds|::has_block(positive, slot), |bounds|::has_block(negative, slot));
                 transition reads_field(program, edge.low, limit.record, limit.value) && measured(program, verdict, limit, edge.high) {
                     true -> true,
                     false -> scan(program, verdict, limit, branches, positive, negative, slot + 1)

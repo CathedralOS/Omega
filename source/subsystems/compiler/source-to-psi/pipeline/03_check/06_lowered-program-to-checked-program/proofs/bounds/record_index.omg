@@ -142,13 +142,16 @@ machine scan(
                         && value.field != 0 && value.field != pair.start && measured_slice(program, facts, program.machines[owner - 1], upper, purpose)
                         && |limits|::bounded_cursor(
                         program,
-                        pair.root,
-                        value.field,
+                        machine_idx,
                         pair.cursor,
+                        |limits|::CursorLimit::Field {
+                            record: pair.root,
+                            field: value.field,
+                            strict: purpose in Use::Index
+                        },
                         branches,
                         @dominators.positive,
-                        @dominators.negative,
-                        purpose in Use::Index
+                        @dominators.negative
                     ),
                 _ -> false
             };

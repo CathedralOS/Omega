@@ -7,10 +7,12 @@ use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use check_workspace.omg;
 use scalar_facts.omg;
+use {checked_program}/checked_program_verdict.omg as checks;
 
 machine order(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
     machine_idx: u32,
     block_idx: u32,
     inst: |ir|::LoweredInst,
@@ -30,6 +32,10 @@ machine order(
         _ -> {
             let rhs: u32 = |bounds|::unique_immutable_init(program, inst.arg_b);
             transition {
+                // A named exact step keeps the same order as its expression.
+                // In particular h < n permits n - used when used = h + 1.
+                edge.less && rhs != inst.arg_b && !|bounds|::relative(branches, @dominators.positive, @dominators.negative, left, |bounds|::operand(program, facts, verdict, rhs)).less ->
+                    |bounds|::Order { equal: true, greater: true, .. },
                 subtracts_remainder(program, inst, left, rhs) -> |bounds|::Order { greater: true, .. },
                 |guards|::proves_arithmetic_relation(block_idx, program, history, machine_idx, inst, program.guard_count) ->
                     |bounds|::Order { equal: true, greater: true, .. },

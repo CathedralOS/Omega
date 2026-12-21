@@ -350,6 +350,18 @@ machine producer(
     }
 }
 
+// For unsigned n, dividing by at least two strictly reduces n only
+// when n is positive. A midpoint proof supplies positivity separately.
+machine divides_by_at_least_two(
+    verdict: @|checked|::CheckedProgramVerdict,
+    value: |ir|::LoweredInst,
+    carrier: u32
+) -> bool8 {
+    let divisor: u64 = value.arg_b as u64;
+    value.op == |ir|::OP_DIV && value.imm_u64 == 0 && value.type_id == carrier && divisor > 0 && divisor <= verdict.ranges.length && verdict.ranges[divisor - 1].known
+        && verdict.ranges[divisor - 1].minimum >= 2i128
+}
+
 machine is_midpoint_of_rank(
     graph: @mutable CallGraph,
     program: @|ir|::LoweredProgram,
@@ -381,13 +393,10 @@ machine is_midpoint_of_rank(
                         true -> false,
                         false -> {
                             let div_inst: |ir|::LoweredInst = program.insts[div_slot];
-                            let divisor_id: u64 = div_inst.arg_b as u64;
                             let sub_id: u64 = immutable_producer(graph, program, div_inst.arg_a as u64);
                             let sub_slot: u64 = sub_id -| 1u64;
-                            transition div_inst.op != |ir|::OP_DIV || div_inst.imm_u64 != 0u64 || div_inst.type_id != source.carrier || divisor_id == 0u64
-                                    || divisor_id > verdict.ranges.length || !verdict.ranges[divisor_id - 1u64].known || verdict.ranges[divisor_id - 1u64].minimum < 2i128
-                                    || sub_id == 0u64 || sub_slot >= program.insts.length || sub_slot >= verdict.exact_arithmetic_proved.length
-                                    || !verdict.exact_arithmetic_proved[sub_slot] {
+                            transition !divides_by_at_least_two(verdict, div_inst, source.carrier) || sub_id == 0u64 || sub_slot >= program.insts.length
+                                    || sub_slot >= verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[sub_slot] {
                                 true -> false,
                                 false -> {
                                     let sub_inst: |ir|::LoweredInst = program.insts[sub_slot];
@@ -558,6 +567,8 @@ machine compare(
                     transition {
                         reads_rank(value, source) -> Comparison::NonIncreasing,
                         source.length -> compare_length(program, verdict, source, value),
+                        divides_by_at_least_two(verdict, value, source.carrier) && left > 0 && left <= program.insts.length && reads_rank(program.insts[left - 1], source) && left <= verdict.ranges.length && verdict.ranges[left - 1].known && verdict.ranges[left - 1].minimum > 0i128 ->
+                            Comparison::Decreasing,
                         value.op != |ir|::OP_SUB || value.imm_u64 > 3 || value.type_id != source.carrier || left == 0 || left > program.insts.length || right == 0 || right > program.insts.length ->
                             Comparison::Unknown,
                         !reads_rank(program.insts[left - 1], source) -> Comparison::Unknown,

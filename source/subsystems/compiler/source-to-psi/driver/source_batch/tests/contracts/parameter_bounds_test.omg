@@ -700,6 +700,41 @@ public machine test_record_span_requires_a_strict_cursor_and_the_same_endpoint()
     crashes? Trap {
     mutable workspace: |pipeline|::Stage06Workspace;
     expect(
+        "data Path [copy] { start: u64; len: u64; } machine read(s: @[u8], p: Path, q: Path, depth: u64) -> u8 requires p.start <= s.length && p.len <= s.length - p.start requires q.start <= s.length && q.len <= s.length - q.start requires depth <= p.len requires depth <= q.len terminates by p.len - depth { transition { depth == p.len && depth == q.len -> 1, depth == p.len -> 2, depth == q.len -> 3, _ -> { let a: u8 = s[p.start + depth]; let b: u8 = s[q.start + depth]; transition a == b { true -> read(s, p, q, depth + 1), false -> a } } } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { start: u64; len: u64; } machine read(s: @[u8], p: Path, q: Path, depth: u64) -> u8 requires p.start <= s.length && p.len <= s.length - p.start requires p.len >= depth { transition depth == p.len { true -> 0, false -> s[p.start + depth] } }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { start: u64; len: u64; } machine read(s: @[u8], p: Path, q: Path, depth: u64) -> u8 requires p.start <= s.length && p.len <= s.length - p.start requires depth <= p.len { transition depth == q.len { true -> 0, false -> s[p.start + depth] } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { start: u64; len: u64; } machine read(s: @[u8], p: Path, q: Path, depth: u64) -> u8 requires p.start <= s.length && p.len <= s.length - p.start requires depth <= p.len { transition depth == p.start { true -> 0, false -> s[p.start + depth] } }",
+        |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { start: u64; len: u64; } machine read(s: @[u8], p: Path, q: Path, depth: u64) -> u8 requires p.start <= s.length && p.len <= s.length - p.start { transition depth == p.len { true -> 0, false -> s[p.start + depth] } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { start: u64; len: u64; } machine read(s: @[u8], p: Path, q: Path, depth: u64) -> u64 requires depth <= p.len { transition depth == p.len { true -> 0, false -> depth + 2 } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
+        "data Path [copy] { start: u64; len: u64; } machine read(s: @[u8], p: Path, q: Path, depth: u64) -> u64 requires depth <= p.len { transition depth == q.len { true -> 0, false -> depth + 1 } }",
+        |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+        @mutable workspace
+    );
+    expect(
         "data Path { start: u64; len: u64; } machine run(s: @[u8], p: Path, depth: u64) -> u8 requires p.start <= s.length && p.len <= s.length - p.start && depth <= p.len terminates by p.start - depth { transition depth < p.len { true -> { let a: u8 = s[p.start + depth]; transition a == 0 { true -> run(s,p,depth+1), _ -> a } }, false -> 0 } } machine start(s: @[u8], p: Path) -> u8 { transition { p.start > s.length -> 0, p.len > s.length - p.start -> 0, _ -> run(s, p, 0) } }",
         |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
         @mutable workspace
@@ -859,6 +894,69 @@ public machine test_adjacent_read_requires_the_successor_inside_the_bound()
     expect(
         "machine peek(a: @[u8], b: @[u8], i: u64, n: u64) -> u8 requires i <= n && n <= b.length { transition i == n { true -> 0, false -> { let j: u64 = i + 1; transition j == n { true -> 0, false -> a[j] } } } }",
         |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS,
+        @mutable workspace
+    );
+}
+
+public machine test_remaining_length_follows_the_same_exact_step()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let overflow: u8 = |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
+    let precondition: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
+    expect("machine step(n:u64, h:u64) -> u64 { transition h < n { true -> { let j: u64 = h + 1; n - j }, false -> 0 } }", ok, @mutable workspace);
+    expect(
+        "machine step(a: @[u32], i: u64, n: u64) -> u64 requires i <= a.length requires n <= a.length - i { transition n == 0 { true -> 0, false -> { let h: u64 = n / 2; transition h < n && h <= a.length - i { true -> { let used: u64 = h + 1; n - used }, false -> 0 } } } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "machine step(n:u64, h:u64) -> u64 { transition h <= n && n < 100 { true -> { let j: u64 = h + 1; n - j }, false -> 0 } }",
+        overflow,
+        @mutable workspace
+    );
+    expect(
+        "machine step(n:u64, h:u64) -> u64 { transition h < n && n < 100 { true -> { let j: u64 = h + 2; n - j }, false -> 0 } }",
+        overflow,
+        @mutable workspace
+    );
+    expect(
+        "machine take(a: @[u32], i: u64, n: u64) requires i <= a.length && n <= a.length - i {} machine split(a: @[u32], i: u64, n: u64, k: u64) requires i <= a.length && n <= a.length - i { transition k < n && k <= a.length - i { true -> { let mid: u64 = i + k; transition mid < a.length { true -> { let next: u64 = mid + 1; let used: u64 = k + 1; let right: u64 = n - used; take(a, next, right); }, false -> {} } }, false -> {} } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "machine take(a: @[u32], i: u64, n: u64) requires i <= a.length && n <= a.length - i {} machine split(a: @[u32], i: u64, n: u64, k: u64) requires i <= a.length && n <= a.length - i { transition k < n && k <= a.length - i { true -> { let mid: u64 = i + k; transition mid < a.length { true -> { let next: u64 = mid + 1; let used: u64 = k + 1; let right: u64 = n - k; take(a, next, right); }, false -> {} } }, false -> {} } }",
+        precondition,
+        @mutable workspace
+    );
+    expect(
+        "machine take(a: @[u32], i: u64, n: u64) requires i <= a.length && n <= a.length - i {} machine split(a: @[u32], b: @[u32], i: u64, n: u64, k: u64) requires i <= a.length && n <= a.length - i { transition k < n && k <= a.length - i { true -> { let mid: u64 = i + k; transition mid < a.length { true -> { let next: u64 = mid + 1; let used: u64 = k + 1; let right: u64 = n - used; take(b, next, right); }, false -> {} } }, false -> {} } }",
+        precondition,
+        @mutable workspace
+    );
+}
+
+public machine test_positive_rank_division_requires_a_strictly_smaller_quotient()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let cycle: u8 = |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE;
+    expect("machine step(n: u64) -> u64 terminates by n { transition n == 0 { true -> 0, false -> step(n / 2) } }", ok, @mutable workspace);
+    expect("machine step(n: u64, k: u64) -> u64 terminates by n { transition n == 0 || k < 2 { true -> 0, false -> step(n / k, k) } }", ok, @mutable workspace);
+    expect(
+        "machine step(n: u64) -> u64 terminates by n { transition n == 0 { true -> 0, false -> { let half: u64 = n / 2; step(half) } } }",
+        ok,
+        @mutable workspace
+    );
+    expect("machine step(n: u64) -> u64 terminates by n { transition n == 0 { true -> 0, false -> step(n / 1) } }", cycle, @mutable workspace);
+    expect("machine step(n: u64) -> u64 terminates by n { step(n / 2) }", cycle, @mutable workspace);
+    expect("machine step(n: u64, k: u64) -> u64 terminates by n { transition n == 0 { true -> 0, false -> step(k / 2, k) } }", cycle, @mutable workspace);
+    expect(
+        "machine step(n: u64, k: u64) -> u64 terminates by n { transition n == 0 || k < 1 { true -> 0, false -> step(n / k, k) } }",
+        cycle,
         @mutable workspace
     );
 }
