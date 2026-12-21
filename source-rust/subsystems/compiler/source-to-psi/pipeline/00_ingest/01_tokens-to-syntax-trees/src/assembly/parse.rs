@@ -13,46 +13,50 @@ use syntax_trees::expression::ExpressionHandle;
 use syntax_trees::identifier::Identifier;
 use syntax_trees::statement::{
     AssemblyFactKind, AssemblyInstruction, AssemblyOperands, AuthoredAssembly,
-    AuthoredAssemblyBlock, StatementHandle, StatementNode,
+    AuthoredAssemblyBlock, StatementNode,
 };
 use tokens::{KeywordKind, PunctuationKind};
-
-fn store(
-    syntax: &mut SyntaxTrees,
-    source_span: source_text::SourceSpan,
-    contract: ParsedAsmContract,
-    blocks: Vec<AuthoredAssemblyBlock>,
-) -> HandleSpan<StatementHandle> {
-    let graph = syntax
-        .statements
-        .insert_authored_assembly(AuthoredAssembly {
-            source_span,
-            requires: contract.requires.into(),
-            ensures: contract.ensures.into(),
-            registers: contract.registers.into(),
-            blocks: blocks.into(),
-        });
-    let statement = syntax
-        .statements
-        .insert(StatementNode::AuthoredAssembly(graph));
-    let mut result = HandleSpan::empty();
-    result.push_contiguous(syntax.items.append_statement_handle(statement));
-    result
-}
 
 pub(crate) fn parse_machine_body<'tokens, 'source>(
     syntax: &mut SyntaxTrees,
     start: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, syntax_trees::item::MachineBody> {
+    // Contracts and instructions append operands and targets before the
+    // closing brace. Only a complete graph can retain those rows.
+    let checkpoint = syntax.append_checkpoint();
+    let (graph, rest) = parse_graph(syntax, start).inspect_err(|_| {
+        syntax.rewind_appended(checkpoint);
+    })?;
+    let graph_handle = syntax.statements.insert_authored_assembly(graph);
+    let statement = syntax
+        .statements
+        .insert(StatementNode::AuthoredAssembly(graph_handle));
+    let handle = syntax.items.append_statement_handle(statement);
+    Ok((
+        syntax_trees::item::MachineBody {
+            assembly_target_requirement: Default::default(),
+            statements: HandleSpan::from_parts(handle, 1),
+            nested_machines: HandleSpan::empty(),
+        },
+        rest,
+    ))
+}
+
+fn parse_graph<'tokens, 'source>(
+    syntax: &mut SyntaxTrees,
+    start: Input<'tokens, 'source>,
+) -> ParseResult<'tokens, 'source, AuthoredAssembly> {
     let (contract, input) = parse_asm_contract(syntax, start, true)?;
     refuse_root_ranking(&contract, start)?;
     let mut blocks = Vec::new();
     let rest = parse_machine_block(syntax, input, &mut blocks, None, None, Default::default())?;
     Ok((
-        syntax_trees::item::MachineBody {
-            assembly_target_requirement: Default::default(),
-            statements: store(syntax, start.source_span_until(rest), contract, blocks),
-            nested_machines: HandleSpan::empty(),
+        AuthoredAssembly {
+            source_span: start.source_span_until(rest),
+            requires: contract.requires.into(),
+            ensures: contract.ensures.into(),
+            registers: contract.registers.into(),
+            blocks: blocks.into(),
         },
         rest,
     ))

@@ -82,6 +82,9 @@ public machine parse_machine_body(
     transition index < table.statements.assembly.graphs.length && slot < table.statements.statements.length {
         false -> Result::Incomplete,
         true -> {
+            // Register initializers, facts and instruction operands share
+            // the surrounding expression and type pages.
+            let operands: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(table);
             mutable contract: |ir|::Contract;
             let owner: ContractOwner = ContractOwner::Entry { first_register: first.registers };
             let header: Result = read_contract(source, stream, cursor, generation, table, stack, @mutable contract, owner, |tokens|::COMPACT_MAX_TOKENS);
@@ -110,6 +113,7 @@ public machine parse_machine_body(
                     result
                 },
                 _ -> {
+                    |trees|::rewind_operand(table, operands);
                     table.statements.assembly.used = first;
                     result
                 }

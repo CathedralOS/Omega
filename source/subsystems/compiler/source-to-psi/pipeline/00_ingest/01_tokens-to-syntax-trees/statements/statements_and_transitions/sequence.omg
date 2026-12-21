@@ -85,9 +85,8 @@ public machine parse_assembly_body_with_stack(
     transition (first as u64) < table.statements.handles.length && first < 4294967295u32 {
         false -> Result::Incomplete,
         true -> {
-            transition read_assembly(source, stream, cursor, generation, table, ref_stack) {
-                ExpressionStep::Stop { result } -> result,
-                ExpressionStep::Parsed { rest } -> {
+            transition |assembly|::parse_machine_body(source, stream, cursor, generation, table, ref_stack) {
+                |assembly|::Result::Parsed { rest } -> {
                     transition append_handle(@mutable table.statements, row, generation) {
                         false -> Result::Incomplete,
                         true ->
@@ -100,28 +99,13 @@ public machine parse_assembly_body_with_stack(
                             }
                     }
                 },
-                _ -> Result::Incomplete
+                |assembly|::Result::Incomplete -> Result::Incomplete,
+                |assembly|::Result::Invalid { issue, site } -> Result::Refused { issue: Issue::Assembly { issue: issue }, site: site },
+                |assembly|::Result::Identifier { refusal } -> Result::Refused { issue: Issue::Identifier { refusal: refusal }, site: cursor },
+                |assembly|::Result::Expected { code, site } -> Result::Refused { issue: Issue::Expected { code: code }, site: site },
+                |assembly|::Result::Expression { error, site } -> Result::Refused { issue: Issue::Expression { error: error }, site: site }
             }
         }
-    }
-}
-
-machine read_assembly(
-    source: @[u8],
-    stream: @|tokens|::CompactTokenStream,
-    cursor: |input|::ParserCursor,
-    generation: u32,
-    table: @mutable |trees|::SyntaxTreeTables,
-    ref_stack: @mutable |refs|::Stack
-) -> ExpressionStep
-    crashes? Trap {
-    transition |assembly|::parse_machine_body(source, stream, cursor, generation, table, ref_stack) {
-        |assembly|::Result::Parsed { rest } -> ExpressionStep::Parsed { rest: rest },
-        |assembly|::Result::Incomplete -> ExpressionStep::Stop { result: Result::Incomplete },
-        |assembly|::Result::Invalid { issue, site } -> refused(Issue::Assembly { issue: issue }, site),
-        |assembly|::Result::Identifier { refusal } -> refused(Issue::Identifier { refusal: refusal }, cursor),
-        |assembly|::Result::Expected { code, site } -> refused(Issue::Expected { code: code }, site),
-        |assembly|::Result::Expression { error, site } -> refused(Issue::Expression { error: error }, site)
     }
 }
 
