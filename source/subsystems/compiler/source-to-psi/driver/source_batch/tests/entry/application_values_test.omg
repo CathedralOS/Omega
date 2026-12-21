@@ -311,8 +311,8 @@ public machine test_embedded_weight_must_cover_the_recursive_increment()
     satisfies ApplicationValueTests::run
     crashes? Trap {
     mutable work: |frontend|::Stage06Workspace;
-    let valid: @[u8] = "machine step(rest: u64, count: u64) -> u64 requires count <= 9 requires embed(rest) + embed(count) * 10 <= 99 terminates by rest { transition rest >= 10 { true -> step(rest - 10, count + 1), false -> count } } machine start(value: u64) -> u64 requires value <= 99 { step(value, 0) }";
-    let invalid: @[u8] = "machine step(rest: u64, count: u64) -> u64 requires count <= 9 requires embed(rest) + embed(count) * 10 <= 99 terminates by rest { transition rest >= 10 { true -> step(rest - 9, count + 1), false -> count } } machine start(value: u64) -> u64 requires value <= 99 { step(value, 0) }";
+    let valid: @[u8] = "machine step(rest: u64, count: u64) -> u64 requires count <= 9 requires embed(rest) + embed(count) * 10 <= 99 terminates by rest { transition rest >= 10 { true -> step(rest - 10, count + 1), false -> count } } machine start(value: u64) -> u64 { transition value <= 99 { true -> step(value, 0), false -> 0 } }";
+    let invalid: @[u8] = "machine step(rest: u64, count: u64) -> u64 requires count <= 9 requires embed(rest) + embed(count) * 10 <= 99 terminates by rest { transition rest >= 10 { true -> step(rest - 9, count + 1), false -> count } } machine start(value: u64) -> u64 { transition value <= 99 { true -> step(value, 0), false -> 0 } }";
     match |frontend|::parse_through_check_text(valid, @mutable work) {
         |frontend|::ParseThroughCheckResult::Complete -> {},
         _ -> {

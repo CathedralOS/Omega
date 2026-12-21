@@ -4429,13 +4429,10 @@ machine subject(
                                     let id: u64 = local as u64;
                                     match members.count == 1 && !|exprs|::has_application(application) && application.member.arena_index == 0
                                             && id > 0 && id <= program.locals.length && program.locals[id - 1].is_param && program.locals[id - 1].type_id != |tside|::TYPE_NONE
-                                            && program.locals[id - 1].type_id == |integer_carrier|::substitute(
-                                            resolved,
+                                            && program.locals[id - 1].type_id == |policies|::lower_type(
                                             typed,
-                                            @prepared.specs,
-                                            row,
-                                            typed.expr_types[slot]
-                                        ) {
+                                            |integer_carrier|::substitute(resolved, typed, @prepared.specs, row, typed.expr_types[slot])
+                                        ).carrier {
                                         true -> |ir|::GuardSubject { local: local, .. },
                                         false -> |ir|::GuardSubject { .. }
                                     }
