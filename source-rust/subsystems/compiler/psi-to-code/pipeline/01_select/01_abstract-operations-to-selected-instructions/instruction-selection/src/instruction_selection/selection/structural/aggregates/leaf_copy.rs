@@ -886,7 +886,7 @@ pub(crate) fn reseat(
         byte_offset: 0,
         elements: &[],
     };
-    if *streaming && builder.constraints.keys.streaming_copy.is_some() {
+    if *streaming && builder.constraints.streaming_copy.is_some() {
         return super::super::byte_copy::bulk(
             builder,
             crate::instruction_selection::selection::construction::scalar_graph::call_arguments::invocation_memory_origin(row),

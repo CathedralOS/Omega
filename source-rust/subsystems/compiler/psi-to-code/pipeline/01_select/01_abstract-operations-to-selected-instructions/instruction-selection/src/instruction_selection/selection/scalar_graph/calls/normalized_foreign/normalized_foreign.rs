@@ -107,12 +107,7 @@ pub(crate) fn emit_invocation(
     )
     .ok_or_else(|| SelectedInstructionError::custody())?;
     let key = constraint.key;
-    if !builder
-        .constraints
-        .keys
-        .call_normalized_foreign
-        .contains(&key)
-    {
+    if !builder.constraints.call_normalized_foreign.contains(&key) {
         return Err(SelectedInstructionError::custody());
     }
     crate::instruction_selection::selection::scalar_call_abi::normalized_foreign::validate(
@@ -209,11 +204,10 @@ pub(crate) fn emit_invocation(
         }
         let output = builder.register(value, site, scalar_type)?;
         let (kind, transfer_key) =
-            outgoing_float_transfer(scalar_type.as_checking(), &builder.constraints.keys)
-                .unwrap_or((
-                    SelectedInstructionKind::CopyI64,
-                    builder.constraints.keys.copy_i64,
-                ));
+            outgoing_float_transfer(scalar_type.as_checking(), builder.constraints).unwrap_or((
+                SelectedInstructionKind::CopyI64,
+                builder.constraints.copy_i64,
+            ));
         builder.registers[output.0 as usize].class = row(builder.catalog, transfer_key)?
             .operands
             .get(1)
@@ -320,7 +314,6 @@ pub(crate) fn emit_invocation(
             },
             builder
                 .constraints
-                .keys
                 .save_floating_control
                 .ok_or_else(|| SelectedInstructionError::custody())?,
             &[],
@@ -425,7 +418,6 @@ pub(crate) fn emit_invocation(
             },
             builder
                 .constraints
-                .keys
                 .restore_floating_control
                 .ok_or_else(|| SelectedInstructionError::custody())?,
             &[],
@@ -467,12 +459,12 @@ pub(crate) fn emit_invocation(
         let floating_transfer = if indirect_scalar {
             None
         } else {
-            incoming_float_transfer(result.scalar_type.as_checking(), &builder.constraints.keys)
+            incoming_float_transfer(result.scalar_type.as_checking(), builder.constraints)
         };
         let (kind, transfer_key) = floating_transfer.unwrap_or_else(|| {
             crate::instruction_selection::selection::scalar_call_abi::integer_carrier_transfer(
                 result.scalar_type,
-                &builder.constraints.keys,
+                builder.constraints,
             )
         });
         builder.emit(

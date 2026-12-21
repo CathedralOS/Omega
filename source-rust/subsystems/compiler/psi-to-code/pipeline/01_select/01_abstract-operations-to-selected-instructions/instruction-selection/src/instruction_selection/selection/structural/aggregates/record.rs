@@ -46,7 +46,6 @@ pub(crate) fn establish(
         let pointer = transport_register(builder, result.place, 0)?;
         let key = builder
             .constraints
-            .keys
             .byte_literal_image_address
             .ok_or_else(SelectedInstructionError::custody)?;
         builder.emit(
@@ -515,7 +514,7 @@ fn establish_in_fragments(
                 if builder.registers[register.0 as usize].class != builder.class
                     && crate::instruction_selection::selection::scalar_call_abi::incoming_float_transfer(
                         scalar.as_checking(),
-                        &builder.constraints.keys,
+                        builder.constraints,
                     )
                     .is_none()
                 {
@@ -573,7 +572,7 @@ fn establish_in_fragments(
                 let (kind, key) =
                     crate::instruction_selection::selection::scalar_call_abi::incoming_float_transfer(
                         scalar.as_checking(),
-                        &builder.constraints.keys,
+                        builder.constraints,
                     )
                     .ok_or_else(invalid)?;
                 let bits = transport_register(builder, result.place, frag_offset)?;
@@ -589,7 +588,7 @@ fn establish_in_fragments(
                     let (kind, key) =
                         crate::instruction_selection::selection::scalar_call_abi::incoming_float_transfer(
                             scalar.as_checking(),
-                            &builder.constraints.keys,
+                            builder.constraints,
                         )
                         .ok_or_else(invalid)?;
                     let bits = transport_register(builder, result.place, frag_offset)?;

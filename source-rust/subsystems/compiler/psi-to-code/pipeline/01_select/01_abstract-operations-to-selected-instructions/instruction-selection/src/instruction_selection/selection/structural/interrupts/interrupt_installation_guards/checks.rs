@@ -133,7 +133,7 @@ impl Checks<'_> {
     ) -> Result<VirtualRegisterId, SelectedInstructionError> {
         let result = transport_register(builder, place, offset)?;
         let (kind, key) = crate::instruction_selection::selection::scalar_call_abi::load_transfer(
-            &builder.constraints.keys,
+            builder.constraints,
             width,
             offset,
         )

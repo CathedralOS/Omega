@@ -196,9 +196,9 @@ pub(crate) fn returned(
             SelectedInstructionKind::ReturnUnit
         },
         if returned_pointer {
-            builder.constraints.keys.return_i64
+            builder.constraints.return_i64
         } else {
-            builder.constraints.keys.return_unit
+            builder.constraints.return_unit
         },
         if returned_pointer {
             std::slice::from_ref(&pointer)

@@ -1,12 +1,6 @@
-// Entry point for the `instruction_selection` module: we pair target register
-// constraints (`register_constraints`) with per-function lowering and validation
-// (`selection`) to turn a `BoundExecutionPlan` into a `SelectedInstructionPlan`.
-//
-// `register_constraints` scans live incoming parameters and pins them to the
-// fixed machine registers required by their calling convention or hardware
-// entry. `selection` then lowers every legalized function against those
-// constraints and validates the resulting selected instructions before handing
-// them downstream to register allocation.
+// Lower each legalized function against the validated target environment.
+// Bind live incoming parameters at their ABI or hardware entry locations
+// while constructing the function's virtual registers.
 
 // Scope boundary: this module consumes legalized operations and their stored
 // calling-convention plans; it does not recompute ABI layouts or allocate
@@ -23,7 +17,6 @@ macro_rules! failed_display {
 }
 
 pub(crate) use legalized_operations::{native_geometry, structural_inputs};
-mod register_constraints;
 #[path = "selection/selection.rs"]
 mod selection;
 

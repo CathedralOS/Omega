@@ -183,7 +183,6 @@ pub(crate) fn build(
         SelectedInstructionKind::HostedExitProcessI32,
         builder
             .constraints
-            .keys
             .hosted_exit_process_i32
             .ok_or(SelectedInstructionError::custody())?,
         &[input],
@@ -205,7 +204,7 @@ fn exit_after(
 ) -> Result<SelectedTerminator, SelectedInstructionError> {
     builder.emit(
         SelectedInstructionKind::Crash,
-        builder.constraints.keys.crash,
+        builder.constraints.crash,
         &[],
         SelectedInstructionProvenance::from_data(
             selected_instructions::SelectedInstructionProvenanceData {

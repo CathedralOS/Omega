@@ -316,7 +316,6 @@ pub(crate) fn stage_image(
             SelectedInstructionKind::ZeroBytes,
             builder
                 .constraints
-                .keys
                 .zero_bytes
                 .ok_or_else(|| failure("resident image target lacks exact byte zeroing"))?,
             &[pointer, count, cursor],
@@ -352,7 +351,6 @@ pub(crate) fn commit(
         SelectedInstructionKind::CopyBytes,
         builder
             .constraints
-            .keys
             .copy_bytes
             .ok_or_else(|| failure("resident initialization target lacks exact byte copy"))?,
         &[staged, backing, decision.copy_length, cursor, byte],

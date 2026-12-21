@@ -44,7 +44,7 @@ pub(crate) fn copy(
         && byte_size >= extent_copy::VECTOR128_MIN_BYTES
         && (use_zmm || use_ymm))
         .then(|| {
-            let keys = &builder.constraints.keys;
+            let keys = builder.constraints;
             if use_zmm {
                 Some((keys.packed_load_512?, keys.packed_store_512?))
             } else {
@@ -60,8 +60,8 @@ pub(crate) fn copy(
         ))
     .then(|| {
         Some((
-            builder.constraints.keys.packed_load_128?,
-            builder.constraints.keys.packed_store_128?,
+            builder.constraints.packed_load_128?,
+            builder.constraints.packed_store_128?,
         ))
     })
     .flatten();
@@ -198,7 +198,7 @@ pub(crate) fn copy(
         }
         let value = transport_register(builder, from.place, offset)?;
         access(builder, origin, &from, cursor, width_bytes, Written::None)?;
-        let (kind, key) = load_transfer(&builder.constraints.keys, width_bytes, displacement)
+        let (kind, key) = load_transfer(builder.constraints, width_bytes, displacement)
             .ok_or_else(SelectedInstructionError::custody)?;
         builder.emit(
             kind,
@@ -261,8 +261,8 @@ pub(crate) fn bulk(
         && byte_size == 32
         && builder.allow_vector128_copy
         && let (Some(load), Some(store)) = (
-            builder.constraints.keys.packed_load_128,
-            builder.constraints.keys.packed_store128_pair,
+            builder.constraints.packed_load_128,
+            builder.constraints.packed_store128_pair,
         )
     {
         let mut load_half = |offset: u32| {
@@ -304,12 +304,12 @@ pub(crate) fn bulk(
     let (kind, key) = if streaming {
         (
             SelectedInstructionKind::StreamingCopy,
-            builder.constraints.keys.streaming_copy,
+            builder.constraints.streaming_copy,
         )
     } else {
         (
             SelectedInstructionKind::CopyBytes,
-            builder.constraints.keys.copy_bytes,
+            builder.constraints.copy_bytes,
         )
     };
     let key = key.ok_or_else(|| {

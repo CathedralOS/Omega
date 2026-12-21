@@ -18,7 +18,7 @@ enum Kernel {
 
 struct Fixture {
     function: SelectedFunction,
-    constraints: SelectedSelectionConstraints,
+    constraints: SelectedConstraintKeys,
     catalog: PreparedRegisterConstraintCatalog,
 }
 
@@ -50,7 +50,7 @@ impl Fixture {
 fn fixture(input_bytes: u8, output_bytes: u8, kernel: Kernel) -> Fixture {
     let (mut function, _, constraints, catalog) =
         build_loop_fixture(NativeTarget::macos_arm64(), TestLoopKind::I32Mul);
-    let keys = &constraints.keys;
+    let keys = &constraints;
     let destination = VirtualRegisterId(0);
     let index = VirtualRegisterId(4);
     let class = function.virtual_registers[4].class;
@@ -314,7 +314,7 @@ fn widening_needs_exact_extensions_disjoint_narrow_sources_and_indexed_neon() {
         );
         make().assert_scalar(false);
         let mut missing = make();
-        missing.constraints.keys.packed_load64_zero_extend_indexed = None;
+        missing.constraints.packed_load64_zero_extend_indexed = None;
         missing.assert_scalar(true);
         let mut alias = make();
         alias.function.blocks[1].instructions[0].operands[0].virtual_register =
@@ -401,7 +401,7 @@ fn promoted_widening_proves_disjointness_from_the_callers_pointer_origins() {
         build_inst(
             copy,
             Kind::CopyI64,
-            constraints.keys.copy_i64,
+            constraints.copy_i64,
             &[source, alias],
             &catalog,
             function.blocks[0].instructions[0].provenance.clone(),
@@ -602,7 +602,7 @@ fn two_word_vectors_read_only_eight_bytes_before_the_scalar_remainder() {
         Kind::CompareI64Immediate {
             immediate: IntegerValue::Unsigned(11),
         },
-        sample.constraints.keys.compare_i64_immediate,
+        sample.constraints.compare_i64_immediate,
         &[compare.operands[0].virtual_register],
         &sample.catalog,
         compare.provenance.clone(),
@@ -649,7 +649,6 @@ fn missing_high_half_keeps_the_exact_single_vector_code() {
     let mut sample = fixture(1, 2, Kernel::Accumulate);
     sample
         .constraints
-        .keys
         .packed_widen_mul_add_high_u8x16_to_u16x8_reg = None;
     sample.select(true);
     assert!(

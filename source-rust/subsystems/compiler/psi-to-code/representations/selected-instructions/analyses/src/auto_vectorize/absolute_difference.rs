@@ -44,9 +44,9 @@ impl Operation {
 
     pub(super) fn binary(
         self,
-        constraints: &SelectedSelectionConstraints,
+        constraints: &SelectedConstraintKeys,
     ) -> Option<(Kind, RegisterConstraintKey)> {
-        let keys = &constraints.keys;
+        let keys = constraints;
         Some(match self {
             Self::Ordered(op) => (
                 Kind::PackedDifferenceReg { op },
@@ -60,17 +60,15 @@ impl Operation {
 
     pub(super) fn absolute(
         self,
-        constraints: &SelectedSelectionConstraints,
+        constraints: &SelectedConstraintKeys,
     ) -> Option<(Kind, RegisterConstraintKey)> {
         match self {
-            Self::WrappedHalfwords => Some((
-                Kind::PackedAbsI16x8Reg,
-                constraints.keys.packed_abs_i16x8_reg?,
-            )),
-            Self::WrappedWords => Some((
-                Kind::PackedAbsI32x4Reg,
-                constraints.keys.packed_abs_i32x4_reg?,
-            )),
+            Self::WrappedHalfwords => {
+                Some((Kind::PackedAbsI16x8Reg, constraints.packed_abs_i16x8_reg?))
+            }
+            Self::WrappedWords => {
+                Some((Kind::PackedAbsI32x4Reg, constraints.packed_abs_i32x4_reg?))
+            }
             Self::Ordered(_) | Self::SignedHalfwords => None,
         }
     }
@@ -316,7 +314,7 @@ pub(super) fn recognize(
     header: &SelectedBlock,
     blocks: &[SelectedBlockId],
     places: &MemoryPlaceIndex,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     x86: bool,
 ) -> Option<VectorizableLoop> {
     let (index, limit, entry) = match_header_branch(header, 0)?;

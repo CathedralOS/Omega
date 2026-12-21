@@ -244,7 +244,7 @@ pub(crate) fn transport(
     let mut registers = Vec::new();
     let copy_bytes_stack_key =
         (outgoing.is_some() && pointer.is_some() && descriptor_words.is_none())
-            .then_some(builder.constraints.keys.copy_bytes)
+            .then_some(builder.constraints.copy_bytes)
             .flatten();
     let vector256_stack_keys = (builder.allow_vector128_copy
         && outgoing.is_some()
@@ -256,8 +256,8 @@ pub(crate) fn transport(
         ))
     .then(|| {
         Some((
-            builder.constraints.keys.packed_load_256?,
-            builder.constraints.keys.packed_store_256?,
+            builder.constraints.packed_load_256?,
+            builder.constraints.packed_store_256?,
         ))
     })
     .flatten();
@@ -271,8 +271,8 @@ pub(crate) fn transport(
         ))
     .then(|| {
         Some((
-            builder.constraints.keys.packed_load_128?,
-            builder.constraints.keys.packed_store_128?,
+            builder.constraints.packed_load_128?,
+            builder.constraints.packed_store_128?,
         ))
     })
     .flatten();
@@ -517,7 +517,6 @@ pub(crate) fn transport(
             if let Some((src_ptr, src_disp)) = prepared_pointer {
                 let load128_key = builder
                     .constraints
-                    .keys
                     .packed_load_128
                     .ok_or_else(|| SelectedInstructionError::custody())?;
                 let value =
@@ -572,7 +571,6 @@ pub(crate) fn transport(
                 .ok_or_else(|| SelectedInstructionError::custody())?;
             let copy_key = builder
                 .constraints
-                .keys
                 .packed_copy_128_reg
                 .ok_or_else(|| SelectedInstructionError::custody())?;
             let output =
@@ -791,7 +789,7 @@ pub(crate) fn transport(
                     super::super::structural_case::register(builder, place, offset, 64, false)?;
                 builder.emit_integer(
                     selected_instructions::SelectedInstructionKind::WrappingShiftRightU64,
-                    builder.constraints.keys.shift_i64,
+                    builder.constraints.shift_i64,
                     &[input, count, shifted],
                     super::super::structural::provenance(operation),
                 )?;
@@ -806,7 +804,7 @@ pub(crate) fn transport(
                 )?;
                 builder.emit(
                     selected_instructions::SelectedInstructionKind::BitwiseAndI64,
-                    builder.constraints.keys.subtract_i64,
+                    builder.constraints.subtract_i64,
                     &[shifted, mask, output],
                     super::super::structural::provenance(operation),
                 )?;
@@ -921,7 +919,7 @@ fn argument_register(
     };
     let (kind, key) = outgoing_float_transfer(
         semantic_vocabulary::ScalarType::IeeeFloat(format),
-        &builder.constraints.keys,
+        builder.constraints,
     )
     .ok_or_else(|| SelectedInstructionError::custody())?;
     let output = super::super::structural_case::register(builder, place, byte_offset, 64, false)?;

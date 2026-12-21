@@ -312,12 +312,10 @@ fn scalar_argument_for_call(
     if bridge_float_to_vec128 {
         let copy_128_key = builder
             .constraints
-            .keys
             .packed_copy_128_reg
             .ok_or_else(invalid)?;
         let f64_to_vec_key = builder
             .constraints
-            .keys
             .float64_to_vector128
             .ok_or_else(invalid)?;
         let vec128_class = row(builder.catalog, copy_128_key)?
@@ -368,7 +366,7 @@ fn scalar_argument_for_call(
         let (kind, key) =
             crate::instruction_selection::selection::scalar_call_abi::outgoing_float_transfer(
                 scalar_type.as_checking(),
-                &builder.constraints.keys,
+                builder.constraints,
             )
             .ok_or_else(invalid)?;
         let f64_reg = builder.register(value, site, scalar_type)?;
@@ -450,7 +448,7 @@ fn scalar_argument_for_call(
     let output = if let Some((kind, key)) =
         crate::instruction_selection::selection::scalar_call_abi::outgoing_float_transfer(
             scalar_type.as_checking(),
-            &builder.constraints.keys,
+            builder.constraints,
         ) {
         let output = builder.register(value, site, scalar_type)?;
         builder.registers[output.0 as usize].class = row(builder.catalog, key)?

@@ -7,7 +7,7 @@ fn saturating_loop_fixture(
 ) -> (
     SelectedFunction,
     LegalizedStructuralContract,
-    SelectedSelectionConstraints,
+    SelectedConstraintKeys,
     PreparedRegisterConstraintCatalog,
 ) {
     use SelectedInstructionKind as Kind;
@@ -15,7 +15,7 @@ fn saturating_loop_fixture(
 
     let (mut function, structural, constraints, catalog) =
         build_loop_fixture(NativeTarget::macos_arm64(), TestLoopKind::TruncatedCopy);
-    let keys = &constraints.keys;
+    let keys = &constraints;
     let provenance = function.blocks[0].instructions[0].provenance.clone();
     let make = |id, kind, key, operands: &[VirtualRegisterId]| {
         build_inst(
@@ -176,7 +176,7 @@ fn saturating_stores_require_exact_signed_bounds_and_disjoint_word_loads() {
 
     for output_bytes in [2, 1] {
         let (original, structural, constraints, catalog) = saturating_loop_fixture(output_bytes);
-        let run = |function: &mut SelectedFunction, available: &SelectedSelectionConstraints| {
+        let run = |function: &mut SelectedFunction, available: &SelectedConstraintKeys| {
             vectorize_scalar_loops(
                 function,
                 Some(&structural),
@@ -240,8 +240,7 @@ fn saturating_stores_require_exact_signed_bounds_and_disjoint_word_loads() {
             output_bytes == 1
         );
 
-        let unchanged = |mut function: SelectedFunction,
-                         available: &SelectedSelectionConstraints| {
+        let unchanged = |mut function: SelectedFunction, available: &SelectedConstraintKeys| {
             let before = function.clone();
             run(&mut function, available);
             assert_eq!(function, before);
@@ -273,9 +272,9 @@ fn saturating_stores_require_exact_signed_bounds_and_disjoint_word_loads() {
 
         let mut unavailable = constraints.clone();
         if output_bytes == 2 {
-            unavailable.keys.packed_narrow_i32x4_to_i16x4_saturating_reg = None;
+            unavailable.packed_narrow_i32x4_to_i16x4_saturating_reg = None;
         } else {
-            unavailable.keys.packed_narrow_i16x8_to_u8x8_saturating_reg = None;
+            unavailable.packed_narrow_i16x8_to_u8x8_saturating_reg = None;
         }
         unchanged(original, &unavailable);
     }
@@ -287,7 +286,7 @@ fn only_an_invariant_choice_of_the_same_word_can_scale_before_saturation() {
     use selected_instructions::SelectI64Condition;
 
     let (mut original, structural, constraints, catalog) = saturating_loop_fixture(2);
-    let keys = &constraints.keys;
+    let keys = &constraints;
     let provenance = original.blocks[1].instructions[0].provenance.clone();
     let make = |id, kind, key, operands: &[VirtualRegisterId]| {
         build_inst(

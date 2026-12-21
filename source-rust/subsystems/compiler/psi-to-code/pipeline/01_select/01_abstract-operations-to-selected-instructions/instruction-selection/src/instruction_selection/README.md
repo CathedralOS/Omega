@@ -62,7 +62,16 @@ This stage binds the interrupt and callback groups that survived target lowering
 
 ## Target register environment
 
-The target supplies the register model, instruction constraints, and reservations. [Incoming register constraints](register_constraints.rs) tie each used parameter to its calling-convention register. For internal calls that may suspend, selection passes the execution owner in a private callee-saved register distinct from source arguments and indirect-callee registers; foreign calls use their declared ABI.
+The target supplies the register model, instruction constraints, and reservations.
+[Scalar selection](selection/scalar_graph/scalar_graph.rs) computes demand once
+per function and binds live inputs to views in the validated target environment.
+Ordinary parameters use their declared placements. The x86-64 syscall entry
+binds the saved return address and flags to RCX and R11.
+[Wide integer entry](selection/scalar_graph/wide_integer/abi.rs) uses the same
+views for indirect pointers and register chunks. For internal calls that may
+suspend, selection passes the execution owner in a private callee-saved
+register distinct from source arguments and indirect-callee registers.
+Foreign calls use their declared ABI.
 
 ## Ordinary selected control flow
 

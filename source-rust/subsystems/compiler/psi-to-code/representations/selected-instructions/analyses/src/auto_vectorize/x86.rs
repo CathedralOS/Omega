@@ -12,10 +12,10 @@ pub(super) fn plan(
     features: X86FeatureSet,
     memory: VectorMemory,
     xmm: RegisterClassId,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
 ) -> Option<(VectorMemory, RegisterClassId)> {
-    let keys = &constraints.keys;
+    let keys = constraints;
     let has_reduce = matches!(candidate.output, LoopOutput::Reduce(_));
     let reduce_mul = matches!(
         candidate.output,
@@ -183,12 +183,12 @@ pub(super) fn is_u8_sad(candidate: &VectorizableLoop, op: VectorBinaryOp) -> boo
 pub(super) fn widen_instruction(
     extension: widening::Extension,
     wide: bool,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
 ) -> Option<(SelectedInstructionKind, RegisterConstraintKey)> {
     use SelectedInstructionKind as Kind;
     use widening::Extension;
     if wide {
-        let key = constraints.keys.packed_splat_f32x8_reg?;
+        let key = constraints.packed_splat_f32x8_reg?;
         let kind = match extension {
             Extension::UnsignedByte => Kind::PackedWidenU8x16ToI16x16Reg,
             Extension::UnsignedByteToWord => Kind::PackedWidenU8x8ToI32x8Reg,
@@ -196,7 +196,7 @@ pub(super) fn widen_instruction(
         };
         return Some((kind, key));
     }
-    let key = constraints.keys.packed_copy_128_reg?;
+    let key = constraints.packed_copy_128_reg?;
     let operation = match extension {
         Extension::UnsignedByte => SseUnaryOp::ZeroExtendBytesToWords,
         Extension::UnsignedByteToWord => SseUnaryOp::ZeroExtendBytesToDoublewords,
@@ -208,7 +208,7 @@ pub(super) fn widen_instruction(
 pub(super) fn ordered_difference_ops(
     operation: absolute_difference::Operation,
     width: VectorWidth,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
 ) -> Option<(
     (SelectedInstructionKind, RegisterConstraintKey),
     (SelectedInstructionKind, RegisterConstraintKey),
@@ -218,7 +218,7 @@ pub(super) fn ordered_difference_ops(
     use absolute_difference::Operation;
     if width == VectorWidth::Bits512 {
         use selected_instructions::instructions::IntegerBinary512 as Binary;
-        let key = constraints.keys.packed_add_f32x16?;
+        let key = constraints.packed_add_f32x16?;
         let binary = |operation| (Kind::PackedIntegerBinary512 { operation }, key);
         let (maximum, minimum, subtract) = match operation {
             Operation::Ordered(PackedDifferenceOp::AbsDiffU8x16) => (
@@ -243,7 +243,7 @@ pub(super) fn ordered_difference_ops(
         return Some((binary(maximum), binary(minimum), binary(subtract)));
     }
     if width == VectorWidth::Bits256 {
-        let key = constraints.keys.packed_add_f32x8_reg?;
+        let key = constraints.packed_add_f32x8_reg?;
         let (max, min, sub) = match operation {
             Operation::Ordered(PackedDifferenceOp::AbsDiffU8x16) => (
                 Kind::PackedMaxU8x32Reg,
@@ -276,7 +276,7 @@ pub(super) fn ordered_difference_ops(
         };
         return Some(((max, key), (min, key), (sub, key)));
     }
-    let key = constraints.keys.packed_binary_128_tied_left_reg?;
+    let key = constraints.packed_binary_128_tied_left_reg?;
     let (max, min, sub) = match operation {
         Operation::Ordered(PackedDifferenceOp::AbsDiffU8x16) => (
             SseIntegerOp::MaxBytesUnsigned,
@@ -317,7 +317,7 @@ pub(super) fn ordered_difference_ops(
 pub(super) fn absolute_instruction(
     operation: absolute_difference::Operation,
     width: VectorWidth,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
 ) -> Option<(SelectedInstructionKind, RegisterConstraintKey)> {
     use SelectedInstructionKind as Kind;
     use absolute_difference::Operation;
@@ -330,18 +330,18 @@ pub(super) fn absolute_instruction(
         };
         return Some((
             Kind::PackedIntegerUnary512 { operation },
-            constraints.keys.packed_copy_512_reg?,
+            constraints.packed_copy_512_reg?,
         ));
     }
     if width == VectorWidth::Bits256 {
-        let key = constraints.keys.packed_copy_256_reg?;
+        let key = constraints.packed_copy_256_reg?;
         return match operation {
             Operation::WrappedHalfwords => Some((Kind::PackedAbsI16x16Reg, key)),
             Operation::WrappedWords => Some((Kind::PackedAbsI32x8Reg, key)),
             Operation::Ordered(_) | Operation::SignedHalfwords => None,
         };
     }
-    let key = constraints.keys.packed_copy_128_reg?;
+    let key = constraints.packed_copy_128_reg?;
     match operation {
         Operation::WrappedHalfwords => Some((
             Kind::PackedSseUnary128Reg {
@@ -462,21 +462,21 @@ impl VectorMemory {
     pub(super) fn binary(
         self,
         op: VectorBinaryOp,
-        constraints: &SelectedSelectionConstraints,
+        constraints: &SelectedConstraintKeys,
     ) -> Option<(SelectedInstructionKind, RegisterConstraintKey)> {
         if self.width == VectorWidth::Bits512 {
             return Some((
                 SelectedInstructionKind::PackedIntegerBinary512 {
                     operation: op.zmm_operation()?,
                 },
-                constraints.keys.packed_add_f32x16?,
+                constraints.packed_add_f32x16?,
             ));
         }
         if self.wide() {
             let kind = op.avx2_operation()?;
             let key = match op {
-                VectorBinaryOp::SubF32x4 => constraints.keys.packed_sub_f32x8_reg?,
-                VectorBinaryOp::MulF32x4 => constraints.keys.packed_mul_f32x8_reg?,
+                VectorBinaryOp::SubF32x4 => constraints.packed_sub_f32x8_reg?,
+                VectorBinaryOp::MulF32x4 => constraints.packed_mul_f32x8_reg?,
                 VectorBinaryOp::Difference { .. }
                 | VectorBinaryOp::SaturatingAddU8
                 | VectorBinaryOp::SaturatingSubU8
@@ -496,7 +496,7 @@ impl VectorMemory {
                 | VectorBinaryOp::BitAndU32x4
                 | VectorBinaryOp::BitOrU32x4
                 | VectorBinaryOp::BitXorU32x4
-                | VectorBinaryOp::AddF32x4 => constraints.keys.packed_add_f32x8_reg?,
+                | VectorBinaryOp::AddF32x4 => constraints.packed_add_f32x8_reg?,
             };
             return Some((kind, key));
         }
@@ -505,7 +505,7 @@ impl VectorMemory {
         {
             return Some((
                 SelectedInstructionKind::PackedSseBinary128Reg { operation },
-                constraints.keys.packed_binary_128_tied_left_reg?,
+                constraints.packed_binary_128_tied_left_reg?,
             ));
         }
         op.kind_and_key(constraints)

@@ -1307,7 +1307,7 @@ pub(crate) fn emit(
                 normalization,
                 crate::instruction_selection::selection::scalar_call_abi::normalization_constraint(
                     normalization,
-                    &constraints.keys,
+                    constraints,
                 ),
                 &[raw, output],
                 super::super::value_provenance(result.value),
@@ -1362,7 +1362,7 @@ pub(crate) fn emit(
                 let output = builder.register(result.value, result.definition_site, scalar_type)?;
                 builder.emit_integer(
                     SelectedInstructionKind::CopyI64,
-                    constraints.keys.copy_i64,
+                    constraints.copy_i64,
                     &[input, output],
                     operation_provenance(operation, vec![*left, *right, result.value]),
                 )?;
@@ -1388,7 +1388,7 @@ pub(crate) fn emit(
                     SelectedInstructionKind::BitwiseAndI64Mask {
                         width: folded.width,
                     },
-                    constraints.keys.extend_integer_word,
+                    constraints.extend_integer_word,
                     &[other_register, output],
                     merged_operation_provenance(
                         folded.folded_constant,
@@ -1417,7 +1417,7 @@ pub(crate) fn emit(
                 let output = builder.register(result.value, result.definition_site, scalar_type)?;
                 builder.emit_integer(
                     folded.kind,
-                    constraints.keys.extend_integer_word,
+                    constraints.extend_integer_word,
                     &[other_register, output],
                     merged_operation_provenance(
                         folded.folded_constant,
@@ -1451,7 +1451,7 @@ pub(crate) fn emit(
                     }
                     _ => SelectedInstructionKind::BitwiseAndI64,
                 },
-                constraints.keys.subtract_i64,
+                constraints.subtract_i64,
                 &[left_register, right_register, output],
                 operation_provenance(operation, vec![*left, *right, result.value]),
             )?;
@@ -1465,7 +1465,7 @@ pub(crate) fn emit(
             let raw = builder.register(result.value, result.definition_site, scalar_type)?;
             builder.emit_integer(
                 SelectedInstructionKind::BitwiseNotI64,
-                constraints.keys.copy_i64,
+                constraints.copy_i64,
                 &[input, raw],
                 operation_provenance(operation, vec![*operand, result.value]),
             )?;
@@ -1495,28 +1495,26 @@ pub(crate) fn emit(
             let (kind, constraint_key) = match (fixed.bits(), *bit_op) {
                 (64, semantic_vocabulary::ScalarBitOperation::TrailingZeros) => (
                     SelectedInstructionKind::TrailingZerosU64,
-                    constraints.keys.extend_integer_word,
+                    constraints.extend_integer_word,
                 ),
                 (32, semantic_vocabulary::ScalarBitOperation::TrailingZeros) => (
                     SelectedInstructionKind::TrailingZerosU32,
-                    constraints.keys.extend_integer_word,
+                    constraints.extend_integer_word,
                 ),
                 (64, semantic_vocabulary::ScalarBitOperation::LeadingZeros) => (
                     SelectedInstructionKind::LeadingZerosU64,
-                    constraints.keys.extend_integer_word,
+                    constraints.extend_integer_word,
                 ),
                 (32, semantic_vocabulary::ScalarBitOperation::LeadingZeros) => (
                     SelectedInstructionKind::LeadingZerosU32,
-                    constraints.keys.extend_integer_word,
+                    constraints.extend_integer_word,
                 ),
-                (64, semantic_vocabulary::ScalarBitOperation::SwapBytes) => (
-                    SelectedInstructionKind::SwapBytesU64,
-                    constraints.keys.copy_i64,
-                ),
-                (32, semantic_vocabulary::ScalarBitOperation::SwapBytes) => (
-                    SelectedInstructionKind::SwapBytesU32,
-                    constraints.keys.copy_i64,
-                ),
+                (64, semantic_vocabulary::ScalarBitOperation::SwapBytes) => {
+                    (SelectedInstructionKind::SwapBytesU64, constraints.copy_i64)
+                }
+                (32, semantic_vocabulary::ScalarBitOperation::SwapBytes) => {
+                    (SelectedInstructionKind::SwapBytesU32, constraints.copy_i64)
+                }
                 _ => return Err(invalid()),
             };
             let output = builder.register(result.value, result.definition_site, scalar_type)?;
@@ -1561,11 +1559,11 @@ pub(crate) fn emit(
                 Operator::Add | Operator::Subtract => saturating_add_or_subtract_selection(
                     *operator == Operator::Add,
                     carrier,
-                    &constraints.keys,
+                    constraints,
                 ),
                 Operator::Multiply => (
                     SelectedInstructionKind::SaturatingMultiply { carrier },
-                    saturating_multiply_selection(carrier, &constraints.keys),
+                    saturating_multiply_selection(carrier, constraints),
                     BinaryScratch::Signed,
                 ),
                 Operator::Divide {
@@ -1583,7 +1581,7 @@ pub(crate) fn emit(
                         carrier,
                         obligation,
                         accepted_fact,
-                        &constraints.keys,
+                        constraints,
                         environment.target().architecture,
                     )
                 }
@@ -1633,7 +1631,7 @@ pub(crate) fn emit(
             let provenance = operation_provenance(operation, vec![*left, *right, result.value]);
             if form.carrier.bits() == integer.bits() {
                 let output = builder.register(result.value, result.definition_site, scalar_type)?;
-                let constraint = trapping_constraint(*form, &constraints.keys)?;
+                let constraint = trapping_constraint(*form, constraints)?;
                 let [left_register, right_register] = binary_operands(
                     builder,
                     constraint,
@@ -1651,7 +1649,7 @@ pub(crate) fn emit(
             } else {
                 select_partial_trapping_binary(
                     builder,
-                    &constraints.keys,
+                    constraints,
                     result,
                     integer,
                     *form,
@@ -1683,7 +1681,7 @@ pub(crate) fn emit(
                 let scratch = instruction_scratch(builder, 2, IntegerSign::Unsigned)?;
                 builder.emit_integer(
                     SelectedInstructionKind::TrappingInteger { form: *form },
-                    trapping_constraint(*form, &constraints.keys)?,
+                    trapping_constraint(*form, constraints)?,
                     &[input, output, scratch],
                     provenance,
                 )?;
@@ -1691,7 +1689,7 @@ pub(crate) fn emit(
             } else {
                 select_partial_trapping_convert(
                     builder,
-                    &constraints.keys,
+                    constraints,
                     result,
                     integer,
                     *form,
@@ -1734,13 +1732,13 @@ pub(crate) fn emit(
                 }
                 let output = builder.register(result.value, result.definition_site, scalar_type)?;
                 let (kind, key) = if folded.shift == 0 {
-                    (SelectedInstructionKind::CopyI64, constraints.keys.copy_i64)
+                    (SelectedInstructionKind::CopyI64, constraints.copy_i64)
                 } else {
                     (
                         SelectedInstructionKind::ShiftRightU64Immediate {
                             shift: folded.shift,
                         },
-                        constraints.keys.extend_integer_word,
+                        constraints.extend_integer_word,
                     )
                 };
                 builder.emit_integer(
@@ -1789,8 +1787,7 @@ pub(crate) fn emit(
                 return Ok(output);
             }
             let selection = WrappingDivision::of(divides, integer);
-            let (kind, key) =
-                selection.kind_and_key(*obligation, *accepted_fact, &constraints.keys);
+            let (kind, key) = selection.kind_and_key(*obligation, *accepted_fact, constraints);
             let raw = builder.register(result.value, result.definition_site, scalar_type)?;
             let [left_register, right_register] = binary_operands(
                 builder,
@@ -1819,7 +1816,7 @@ pub(crate) fn emit(
                 }
             } else {
                 let output = builder.register(result.value, result.definition_site, scalar_type)?;
-                let (kind, key) = crate::instruction_selection::selection::scalar_call_abi::integer_carrier_transfer(scalar_type, &constraints.keys);
+                let (kind, key) = crate::instruction_selection::selection::scalar_call_abi::integer_carrier_transfer(scalar_type, constraints);
                 builder.emit_integer(
                     kind,
                     key,
@@ -1848,13 +1845,13 @@ pub(crate) fn emit(
                 }
                 let raw = builder.register(result.value, result.definition_site, scalar_type)?;
                 let (kind, key) = if folded.shift == 0 {
-                    (SelectedInstructionKind::CopyI64, constraints.keys.copy_i64)
+                    (SelectedInstructionKind::CopyI64, constraints.copy_i64)
                 } else {
                     (
                         SelectedInstructionKind::ShiftLeftI64Immediate {
                             shift: folded.shift,
                         },
-                        constraints.keys.extend_integer_word,
+                        constraints.extend_integer_word,
                     )
                 };
                 builder.emit_integer(
@@ -1887,16 +1884,13 @@ pub(crate) fn emit(
             let (kind, key) = match operation.kind {
                 LegalizedScalarInstructionKind::WrappingSubtract { .. } => (
                     SelectedInstructionKind::WrappingSubtractI64,
-                    constraints.keys.subtract_i64,
+                    constraints.subtract_i64,
                 ),
                 LegalizedScalarInstructionKind::WrappingMultiply { .. } => (
                     SelectedInstructionKind::WrappingMultiplyI64,
-                    constraints.keys.multiply_i64,
+                    constraints.multiply_i64,
                 ),
-                _ => (
-                    SelectedInstructionKind::WrappingAddI64,
-                    constraints.keys.add_i64,
-                ),
+                _ => (SelectedInstructionKind::WrappingAddI64, constraints.add_i64),
             };
             let raw = builder.register(result.value, result.definition_site, scalar_type)?;
             let [left_register, right_register] = binary_operands(
@@ -1959,27 +1953,27 @@ pub(crate) fn emit(
                     fixed_integer_word(count_type).ok_or_else(invalid)?;
                 }
                 let (kind, key) = if folded.shift == 0 {
-                    (SelectedInstructionKind::CopyI64, constraints.keys.copy_i64)
+                    (SelectedInstructionKind::CopyI64, constraints.copy_i64)
                 } else if left_shift {
                     (
                         SelectedInstructionKind::ShiftLeftI64Immediate {
                             shift: folded.shift,
                         },
-                        constraints.keys.extend_integer_word,
+                        constraints.extend_integer_word,
                     )
                 } else if signed {
                     (
                         SelectedInstructionKind::ShiftRightI64Immediate {
                             shift: folded.shift,
                         },
-                        constraints.keys.extend_integer_word,
+                        constraints.extend_integer_word,
                     )
                 } else {
                     (
                         SelectedInstructionKind::ShiftRightU64Immediate {
                             shift: folded.shift,
                         },
-                        constraints.keys.extend_integer_word,
+                        constraints.extend_integer_word,
                     )
                 };
                 let raw = builder.register(result.value, result.definition_site, scalar_type)?;
@@ -2038,7 +2032,7 @@ pub(crate) fn emit(
                     }
                 }
             };
-            let key = constraints.keys.shift_i64;
+            let key = constraints.shift_i64;
             let raw = builder.register(result.value, result.definition_site, scalar_type)?;
             let [value_register, count_register] = binary_operands(
                 builder,
@@ -2076,15 +2070,15 @@ pub(crate) fn emit(
                 architecture: environment.target().architecture,
                 add_i64_immediate: builder
                     .catalog
-                    .constraint(constraints.keys.add_i64_immediate)
+                    .constraint(constraints.add_i64_immediate)
                     .is_some(),
                 subtract_i64_immediate: builder
                     .catalog
-                    .constraint(constraints.keys.subtract_i64_immediate)
+                    .constraint(constraints.subtract_i64_immediate)
                     .is_some(),
                 compare_i64_immediate: builder
                     .catalog
-                    .constraint(constraints.keys.compare_i64_immediate)
+                    .constraint(constraints.compare_i64_immediate)
                     .is_some(),
             };
             if let Some(folded) =
@@ -2109,7 +2103,7 @@ pub(crate) fn emit(
                             obligation: *obligation,
                             accepted_fact: *accepted_fact,
                         },
-                        constraints.keys.add_i64_immediate,
+                        constraints.add_i64_immediate,
                     )
                 } else {
                     (
@@ -2118,7 +2112,7 @@ pub(crate) fn emit(
                             obligation: *obligation,
                             accepted_fact: *accepted_fact,
                         },
-                        constraints.keys.subtract_i64_immediate,
+                        constraints.subtract_i64_immediate,
                     )
                 };
                 builder.emit_integer(
@@ -2150,20 +2144,20 @@ pub(crate) fn emit(
                 }
                 let output = builder.register(result.value, result.definition_site, scalar_type)?;
                 let (kind, key) = if folded.shift == 0 {
-                    (SelectedInstructionKind::CopyI64, constraints.keys.copy_i64)
+                    (SelectedInstructionKind::CopyI64, constraints.copy_i64)
                 } else if folded.is_divide {
                     (
                         SelectedInstructionKind::ShiftRightU64Immediate {
                             shift: folded.shift,
                         },
-                        constraints.keys.extend_integer_word,
+                        constraints.extend_integer_word,
                     )
                 } else {
                     (
                         SelectedInstructionKind::ShiftLeftI64Immediate {
                             shift: folded.shift,
                         },
-                        constraints.keys.extend_integer_word,
+                        constraints.extend_integer_word,
                     )
                 };
                 builder.emit_integer(
@@ -2244,7 +2238,7 @@ pub(crate) fn emit(
                                 obligation: *obligation,
                                 accepted_fact: *accepted_fact,
                             },
-                            constraints.keys.divide_u64,
+                            constraints.divide_u64,
                         )
                     } else {
                         (
@@ -2252,7 +2246,7 @@ pub(crate) fn emit(
                                 obligation: *obligation,
                                 accepted_fact: *accepted_fact,
                             },
-                            constraints.keys.divide_i64,
+                            constraints.divide_i64,
                         )
                     }
                 }
@@ -2263,7 +2257,7 @@ pub(crate) fn emit(
                                 obligation: *obligation,
                                 accepted_fact: *accepted_fact,
                             },
-                            constraints.keys.remainder_u64,
+                            constraints.remainder_u64,
                         )
                     } else {
                         (
@@ -2271,7 +2265,7 @@ pub(crate) fn emit(
                                 obligation: *obligation,
                                 accepted_fact: *accepted_fact,
                             },
-                            constraints.keys.remainder_i64,
+                            constraints.remainder_i64,
                         )
                     }
                 }
@@ -2280,21 +2274,21 @@ pub(crate) fn emit(
                         obligation: *obligation,
                         accepted_fact: *accepted_fact,
                     },
-                    constraints.keys.add_i64,
+                    constraints.add_i64,
                 ),
                 legalized_operations::LegalizedExactIntegerOperator::Subtract => (
                     SelectedInstructionKind::ExactSubtractI64 {
                         obligation: *obligation,
                         accepted_fact: *accepted_fact,
                     },
-                    constraints.keys.subtract_i64,
+                    constraints.subtract_i64,
                 ),
                 legalized_operations::LegalizedExactIntegerOperator::Multiply => (
                     SelectedInstructionKind::ExactMultiplyI64 {
                         obligation: *obligation,
                         accepted_fact: *accepted_fact,
                     },
-                    constraints.keys.multiply_i64,
+                    constraints.multiply_i64,
                 ),
             };
             let output = builder.register(result.value, result.definition_site, scalar_type)?;
@@ -2372,7 +2366,7 @@ fn emit_folded_power_of_two_remainder(
     if let Some(width) = bitwise_and_mask_width(mask, builder.environment.target().architecture) {
         builder.emit_integer(
             SelectedInstructionKind::BitwiseAndI64Mask { width },
-            builder.constraints.keys.extend_integer_word,
+            builder.constraints.extend_integer_word,
             &[dividend_register, output],
             provenance,
         )?;
@@ -2386,7 +2380,7 @@ fn emit_folded_power_of_two_remainder(
     )?;
     builder.emit_integer(
         SelectedInstructionKind::BitwiseAndI64,
-        builder.constraints.keys.subtract_i64,
+        builder.constraints.subtract_i64,
         &[dividend_register, mask_register, output],
         provenance,
     )?;
@@ -2419,7 +2413,7 @@ fn power_of_two_remainder(
     if let Some(width) = bitwise_and_mask_width(mask, builder.environment.target().architecture) {
         builder.emit_integer(
             SelectedInstructionKind::BitwiseAndI64Mask { width },
-            builder.constraints.keys.extend_integer_word,
+            builder.constraints.extend_integer_word,
             &[left_register, output],
             provenance,
         )?;
@@ -2433,7 +2427,7 @@ fn power_of_two_remainder(
     )?;
     builder.emit_integer(
         SelectedInstructionKind::BitwiseAndI64,
-        builder.constraints.keys.subtract_i64,
+        builder.constraints.subtract_i64,
         &[left_register, mask_register, output],
         provenance,
     )?;

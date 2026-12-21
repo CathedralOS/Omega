@@ -6,8 +6,7 @@ use operation_evidence::provenance::{PsiProvenance, WorkSettlement};
 use selected_instructions::{
     SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedFunction,
     SelectedFunctionContracts, SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
-    SelectedInstructionProvenance, SelectedSelectionConstraints, SelectedSuccessor,
-    SelectedSuccessorRole, SelectedTerminator,
+    SelectedInstructionProvenance, SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator,
 };
 use semantic_vocabulary::{BlockId, EdgeId, MachineId};
 
@@ -66,11 +65,8 @@ fn contracts_single_predecessor_jump_chain_preserving_work_and_edges() {
         target::NativeTarget::macos_arm64(),
     )
     .expect("baseline target register environment");
-    let constraints = SelectedSelectionConstraints {
-        keys: env.selected_keys(),
-        fixed_inputs: Vec::new(),
-    };
-    let keys = &constraints.keys;
+    let constraints = env.selected_keys();
+    let keys = &constraints;
     let catalog = env.constraints();
     let blocks = vec![
         SelectedBlock {
@@ -148,11 +144,8 @@ fn threads_short_circuit_boolean_join_and_fuses_trailing_materialized_branch() {
         target::NativeTarget::macos_arm64(),
     )
     .expect("baseline target register environment");
-    let constraints = SelectedSelectionConstraints {
-        keys: env.selected_keys(),
-        fixed_inputs: Vec::new(),
-    };
-    let keys = &constraints.keys;
+    let constraints = env.selected_keys();
+    let keys = &constraints;
     let catalog = env.constraints();
     let gpr_class =
         crate::instruction_selection::selection::constraints::row(catalog, keys.copy_i64)
@@ -465,11 +458,8 @@ fn preserves_fallthrough_polarity_and_live_boolean_uses_when_fusing() {
         target::NativeTarget::macos_arm64(),
     )
     .expect("baseline target register environment");
-    let constraints = SelectedSelectionConstraints {
-        keys: env.selected_keys(),
-        fixed_inputs: Vec::new(),
-    };
-    let keys = &constraints.keys;
+    let constraints = env.selected_keys();
+    let keys = &constraints;
     let catalog = env.constraints();
     let gpr_class =
         crate::instruction_selection::selection::constraints::row(catalog, keys.copy_i64)
@@ -763,11 +753,8 @@ fn orders_edge_transfer_immediately_after_unconditional_jump_predecessor() {
         target::NativeTarget::macos_arm64(),
     )
     .expect("aarch64 env");
-    let constraints = SelectedSelectionConstraints {
-        keys: env.selected_keys(),
-        fixed_inputs: Vec::new(),
-    };
-    let keys = &constraints.keys;
+    let constraints = env.selected_keys();
+    let keys = &constraints;
     let catalog = env.constraints();
 
     let branch = |id: u32| {
@@ -937,11 +924,8 @@ fn forwards_entry_fixed_view_into_matching_first_call_and_respects_clobbers() {
         target::NativeTarget::macos_arm64(),
     )
     .expect("aarch64 env");
-    let constraints = SelectedSelectionConstraints {
-        keys: env.selected_keys(),
-        fixed_inputs: Vec::new(),
-    };
-    let keys = &constraints.keys;
+    let constraints = env.selected_keys();
+    let keys = &constraints;
     let catalog = env.constraints();
     let gpr_class =
         crate::instruction_selection::selection::constraints::row(catalog, keys.copy_i64)
@@ -1148,11 +1132,8 @@ fn forward_fixed_views_rewrites_post_call_result_copies_and_respects_unit_clobbe
     let env =
         register_environment::baseline_target_register_environment(target::NativeTarget::host())
             .expect("baseline target register environment");
-    let constraints = SelectedSelectionConstraints {
-        keys: env.selected_keys(),
-        fixed_inputs: Vec::new(),
-    };
-    let keys = &constraints.keys;
+    let constraints = env.selected_keys();
+    let keys = &constraints;
     let catalog = env.constraints();
     let gpr_class =
         crate::instruction_selection::selection::constraints::row(catalog, keys.copy_i64)
@@ -1471,11 +1452,8 @@ fn tail_duplicates_empty_return_in_leaf_function_and_skips_framed_function() {
     let env =
         register_environment::baseline_target_register_environment(target::NativeTarget::host())
             .expect("baseline target register environment");
-    let constraints = SelectedSelectionConstraints {
-        keys: env.selected_keys(),
-        fixed_inputs: Vec::new(),
-    };
-    let keys = &constraints.keys;
+    let constraints = env.selected_keys();
+    let keys = &constraints;
     let catalog = env.constraints();
     let gpr_class =
         crate::instruction_selection::selection::constraints::row(catalog, keys.copy_i64)
@@ -1767,11 +1745,11 @@ fn tail_duplicates_empty_return_in_leaf_function_and_skips_framed_function() {
 #[test]
 fn fuse_compare_zero_branches_fuses_on_aarch64_and_skips_nonzero_or_x86_64() {
     use selected_instructions::{
-        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedFunction,
-        SelectedFunctionContracts, SelectedInstructionId, SelectedInstructionKind,
-        SelectedInstructionProvenance, SelectedInstructionProvenanceData,
-        SelectedSelectionConstraints, SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator,
-        VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedConstraintKeys,
+        SelectedFunction, SelectedFunctionContracts, SelectedInstructionId,
+        SelectedInstructionKind, SelectedInstructionProvenance, SelectedInstructionProvenanceData,
+        SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator, VirtualRegister,
+        VirtualRegisterId, VirtualRegisterOrigin,
     };
     use semantic_vocabulary::{
         BlockId, EdgeId, IntegerSign, IntegerType, IntegerValue, MachineId, ScalarType, ValueId,
@@ -1784,16 +1762,13 @@ fn fuse_compare_zero_branches_fuses_on_aarch64_and_skips_nonzero_or_x86_64() {
                  branch_on_zero: bool|
      -> (
         SelectedFunction,
-        SelectedSelectionConstraints,
+        SelectedConstraintKeys,
         register_model::PreparedRegisterConstraintCatalog,
     ) {
         let env = register_environment::baseline_target_register_environment(target).unwrap();
         let catalog = env.constraints().clone();
         let keys = env.selected_keys();
-        let constraints = SelectedSelectionConstraints {
-            keys: keys.clone(),
-            fixed_inputs: Vec::new(),
-        };
+        let constraints = keys.clone();
         let gpr_class = super::row(&catalog, keys.copy_i64).unwrap().operands[0].class;
         let i64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
         let v_in = VirtualRegisterId(0);
@@ -1941,8 +1916,8 @@ fn fuse_compare_zero_branches_fuses_on_aarch64_and_skips_nonzero_or_x86_64() {
         instruction.operands[0].virtual_register,
         VirtualRegisterId(0)
     );
-    assert_eq!(instruction.constraint, c.keys.branch_if_zero.unwrap());
-    let expected_row = super::row(&cat, c.keys.branch_if_zero.unwrap()).unwrap();
+    assert_eq!(instruction.constraint, c.branch_if_zero.unwrap());
+    let expected_row = super::row(&cat, c.branch_if_zero.unwrap()).unwrap();
     assert_eq!(instruction.implicit_uses, expected_row.implicit_uses);
     assert_eq!(instruction.implicit_defs, expected_row.implicit_defs);
     assert_eq!(instruction.clobbers, expected_row.clobbers);
@@ -2012,10 +1987,7 @@ fn fuse_multiply_add_fuses_single_use_on_aarch64_and_skips_multi_use_or_x86_64()
         let env = register_environment::baseline_target_register_environment(target).unwrap();
         let catalog = env.constraints().clone();
         let keys = env.selected_keys();
-        let constraints = SelectedSelectionConstraints {
-            keys: keys.clone(),
-            fixed_inputs: Vec::new(),
-        };
+        let constraints = keys.clone();
         let gpr_class = super::row(&catalog, keys.copy_i64).unwrap().operands[0].class;
         let i64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
         let v = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
@@ -2159,7 +2131,7 @@ fn fuse_multiply_add_fuses_single_use_on_aarch64_and_skips_multi_use_or_x86_64()
     assert_eq!(fused.blocks[0].instructions.len(), 1);
     let inst = &fused.blocks[0].instructions[0];
     assert_eq!(inst.kind, SelectedInstructionKind::MultiplyAddI64);
-    assert_eq!(inst.constraint, c.keys.multiply_add_i64.unwrap());
+    assert_eq!(inst.constraint, c.multiply_add_i64.unwrap());
     assert_eq!(inst.operands.len(), 4);
     assert_eq!(inst.operands[0].virtual_register, VirtualRegisterId(0));
     assert_eq!(inst.operands[1].virtual_register, VirtualRegisterId(1));
@@ -2197,11 +2169,8 @@ fn promotes_surviving_threaded_edge_transfer_to_source_and_skips_case_dispatch_f
         target::NativeTarget::macos_arm64(),
     )
     .expect("baseline target register environment");
-    let constraints = SelectedSelectionConstraints {
-        keys: env.selected_keys(),
-        fixed_inputs: Vec::new(),
-    };
-    let keys = &constraints.keys;
+    let constraints = env.selected_keys();
+    let keys = &constraints;
     let catalog = env.constraints();
     let gpr_class =
         crate::instruction_selection::selection::constraints::row(catalog, keys.copy_i64)
@@ -2657,10 +2626,7 @@ fn fuses_complementary_shifts_into_rotate_right_and_skips_invalid_forms() {
         let env = register_environment::baseline_target_register_environment(native).unwrap();
         let catalog = env.constraints().clone();
         let keys = env.selected_keys();
-        let constraints = SelectedSelectionConstraints {
-            keys: keys.clone(),
-            fixed_inputs: Vec::new(),
-        };
+        let constraints = keys.clone();
         let gpr_class = super::row(&catalog, keys.copy_i64).unwrap().operands[0].class;
         let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
         let v = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
@@ -2829,10 +2795,7 @@ fn fuses_masked_32bit_shifts_into_rotate_right_i32_and_skips_unmasked() {
         let env = register_environment::baseline_target_register_environment(native).unwrap();
         let catalog = env.constraints().clone();
         let keys = env.selected_keys();
-        let constraints = SelectedSelectionConstraints {
-            keys: keys.clone(),
-            fixed_inputs: Vec::new(),
-        };
+        let constraints = keys.clone();
         let gpr_class = super::row(&catalog, keys.copy_i64).unwrap().operands[0].class;
         let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
         let v = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
@@ -3048,10 +3011,7 @@ fn fuse_multiply_add_guards_inlined_obligations_traps_work_and_settlements() {
             .unwrap();
     let catalog = env.constraints().clone();
     let keys = env.selected_keys();
-    let constraints = SelectedSelectionConstraints {
-        keys: keys.clone(),
-        fixed_inputs: Vec::new(),
-    };
+    let constraints = keys.clone();
     let gpr_class = row(&catalog, keys.copy_i64).unwrap().operands[0].class;
     let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
 
@@ -3299,10 +3259,7 @@ fn fuse_compare_zero_and_boolean_branch_guard_inlined_obligations_and_unclaimed_
             .unwrap();
     let catalog = env.constraints().clone();
     let keys = env.selected_keys();
-    let constraints = SelectedSelectionConstraints {
-        keys: keys.clone(),
-        fixed_inputs: Vec::new(),
-    };
+    let constraints = keys.clone();
     let gpr_class = row(&catalog, keys.copy_i64).unwrap().operands[0].class;
     let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
     let make_succ = |target: u32, src: u64| SelectedSuccessor {
@@ -3662,10 +3619,7 @@ fn fuse_multiply_add_and_rotate_right_rehome_scratch_origins_and_guard_overwrite
     .unwrap();
     let catalog = env.constraints().clone();
     let keys = env.selected_keys();
-    let constraints = SelectedSelectionConstraints {
-        keys: keys.clone(),
-        fixed_inputs: Vec::new(),
-    };
+    let constraints = keys.clone();
     let gpr_class = row(&catalog, keys.copy_i64).unwrap().operands[0].class;
     let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
     let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
@@ -4379,10 +4333,7 @@ fn jump_contraction_preserves_edge_settlements_and_blocks_parallel_copy_hazards(
         .unwrap();
     let catalog = env.constraints().clone();
     let keys = env.selected_keys();
-    let constraints = SelectedSelectionConstraints {
-        keys: keys.clone(),
-        fixed_inputs: Vec::new(),
-    };
+    let constraints = keys.clone();
     let gpr_class = row(&catalog, keys.copy_i64).unwrap().operands[0].class;
     let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
 

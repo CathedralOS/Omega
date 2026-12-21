@@ -110,13 +110,13 @@ pub(crate) fn emit(
     let tag = transport_register(builder, result.place, 0)?;
     builder.emit(
         SelectedInstructionKind::CompareI64,
-        builder.constraints.keys.compare_i64,
+        builder.constraints.compare_i64,
         &[bound_register, committed_register],
         provenance(row),
     )?;
     builder.emit(
         SelectedInstructionKind::MaterializeBooleanU64LessThan,
-        builder.constraints.keys.materialize_boolean,
+        builder.constraints.materialize_boolean,
         &[tag],
         provenance(row),
     )?;
@@ -200,7 +200,7 @@ fn emit_division(
         total,
         SelectedMemoryAccessRole::WriteLocal { slot },
     )?;
-    let zero_bytes = builder.constraints.keys.zero_bytes.ok_or_else(invalid)?;
+    let zero_bytes = builder.constraints.zero_bytes.ok_or_else(invalid)?;
     builder.emit(
         SelectedInstructionKind::ZeroBytes,
         zero_bytes,

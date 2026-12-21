@@ -64,11 +64,7 @@ pub(crate) fn read(
     let byte = transport_register(builder, place, 0)?;
     builder.emit(
         SelectedInstructionKind::LoadEncodedScalar,
-        builder
-            .constraints
-            .keys
-            .load_encoded_scalar
-            .ok_or(invalid())?,
+        builder.constraints.load_encoded_scalar.ok_or(invalid())?,
         &[address, codec, cursor, count, byte, output],
         provenance(row),
     )?;
@@ -106,11 +102,7 @@ pub(crate) fn write(
     let payload = transport_register(builder, place, 0)?;
     builder.emit(
         SelectedInstructionKind::StoreEncodedScalar,
-        builder
-            .constraints
-            .keys
-            .store_encoded_scalar
-            .ok_or(invalid())?,
+        builder.constraints.store_encoded_scalar.ok_or(invalid())?,
         &[address, codec, value_register, cursor, count, payload],
         operation_provenance,
     )?;

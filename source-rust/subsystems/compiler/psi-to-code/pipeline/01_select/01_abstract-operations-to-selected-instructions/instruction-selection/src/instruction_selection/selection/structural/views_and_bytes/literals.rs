@@ -50,7 +50,6 @@ pub(crate) fn establish(
         },
         builder
             .constraints
-            .keys
             .byte_literal_image_address
             .ok_or_else(|| invalid())?,
         &[backing],

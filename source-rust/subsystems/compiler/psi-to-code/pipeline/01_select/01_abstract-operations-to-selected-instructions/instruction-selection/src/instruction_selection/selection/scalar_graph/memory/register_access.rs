@@ -26,7 +26,6 @@ pub(crate) fn emit_prefetch(
         }
         let key = builder
             .constraints
-            .keys
             .prefetch_read
             .ok_or_else(|| SelectedInstructionError::unsupported_shape(function))?;
         let register =
@@ -51,7 +50,7 @@ pub(crate) fn emit(
         return Ok(false);
     };
     let operation = event.operation();
-    let keys = &builder.constraints.keys;
+    let keys = builder.constraints;
     let matches_carrier = |scalar, bits| {
         matches!(scalar, semantic_vocabulary::ClosedScalarType::Integer(integer)
         if !integer.is_address() && integer.bits() == bits && integer.sign() == IntegerSign::Unsigned)

@@ -121,9 +121,9 @@ use register_model::{
     RegisterOperandAccess,
 };
 use selected_instructions::{
-    IeeeFloatArithmeticOperation, SelectedFunction, SelectedInstruction, SelectedMemoryAccess,
-    SelectedMemoryAccessRole, SelectedSelectionConstraints, SelectedValueTransport,
-    VirtualRegister, VirtualRegisterOrigin, terminator_successors,
+    IeeeFloatArithmeticOperation, SelectedConstraintKeys, SelectedFunction, SelectedInstruction,
+    SelectedMemoryAccess, SelectedMemoryAccessRole, SelectedValueTransport, VirtualRegister,
+    VirtualRegisterOrigin, terminator_successors,
 };
 use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, IntegerType, ScalarType};
 
@@ -176,9 +176,9 @@ impl Op {
     fn packed(
         self,
         width: u32,
-        c: &SelectedSelectionConstraints,
+        c: &SelectedConstraintKeys,
     ) -> Option<(Kind, RegisterConstraintKey)> {
-        let k = &c.keys;
+        let k = c;
         Some(match (self, width) {
             (Self::Add, 1) => (Kind::PackedAddU8x16Reg, k.packed_add_u8x16_reg?),
             (Self::Add, 2) => (Kind::PackedAddI16x8Reg, k.packed_add_i16x8_reg?),
@@ -365,7 +365,7 @@ struct Window<'a> {
     block: &'a selected_instructions::SelectedBlock,
     rows: &'a [SelectedInstruction],
     facts: &'a Facts<'a>,
-    constraints: &'a SelectedSelectionConstraints,
+    constraints: &'a SelectedConstraintKeys,
     catalog: &'a PreparedRegisterConstraintCatalog,
     store: &'a SelectedMemoryAccess,
     dst: VirtualRegisterId,
@@ -467,7 +467,7 @@ impl Window<'_> {
                     kind: Kind::PackedLoad128 {
                         byte_offset: offset,
                     },
-                    key: self.constraints.keys.packed_load_128?,
+                    key: self.constraints.packed_load_128?,
                     inputs: [base, base],
                     input_count: 1,
                     scalar: index,
@@ -560,17 +560,17 @@ fn candidate(
     store: usize,
     facts: &Facts,
     catalog: &PreparedRegisterConstraintCatalog,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     tree_arena: &mut TreeArena,
 ) -> Option<Candidate> {
     let packed_load_row = crate::instruction_selection::selection::constraints::row(
         catalog,
-        constraints.keys.packed_load_128?,
+        constraints.packed_load_128?,
     )
     .ok()?;
     let packed_store_row = crate::instruction_selection::selection::constraints::row(
         catalog,
-        constraints.keys.packed_store_128?,
+        constraints.packed_store_128?,
     )
     .ok()?;
     if packed_load_row.operands.len() != 2
@@ -786,7 +786,7 @@ fn candidate(
         kind: Kind::PackedStore128 {
             byte_offset: offset,
         },
-        key: constraints.keys.packed_store_128?,
+        key: constraints.packed_store_128?,
         inputs: [base, first.operands[1].virtual_register],
         input_count: 2,
         scalar: store,
@@ -823,11 +823,11 @@ fn block_has_adjacent_slp_stores(block: &selected_instructions::SelectedBlock) -
 
 pub(crate) fn vectorize(
     function: &mut SelectedFunction,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
 ) -> Result<(), SelectedInstructionError> {
-    if constraints.keys.packed_load_128.is_none()
-        || constraints.keys.packed_store_128.is_none()
+    if constraints.packed_load_128.is_none()
+        || constraints.packed_store_128.is_none()
         || function.memory_accesses.len() < 6
     {
         return Ok(());
@@ -1270,7 +1270,7 @@ mod tests {
 
     type Fixture = (
         SelectedFunction,
-        SelectedSelectionConstraints,
+        SelectedConstraintKeys,
         PreparedRegisterConstraintCatalog,
     );
 
@@ -1307,10 +1307,7 @@ mod tests {
             _ => unreachable!(),
         };
         let catalog = env.constraints().clone();
-        let constraints = SelectedSelectionConstraints {
-            keys: k.clone(),
-            fixed_inputs: vec![],
-        };
+        let constraints = k.clone();
         let base = VirtualRegisterId(0);
         let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
         let class = crate::instruction_selection::selection::constraints::row(&catalog, k.add_i64)
@@ -1652,7 +1649,7 @@ mod tests {
                             format: IeeeFloatFormat::Binary32,
                         },
                     },
-                    c.keys.ieee_float_arithmetic.unwrap(),
+                    c.ieee_float_arithmetic.unwrap(),
                     &operands,
                     Default::default(),
                     &catalog,
@@ -1910,7 +1907,7 @@ mod tests {
         )
         .unwrap();
         let mut modified_catalog = catalog.catalog().clone();
-        let load_key = constraints.keys.packed_load_128.unwrap();
+        let load_key = constraints.packed_load_128.unwrap();
         modified_catalog
             .constraints
             .iter_mut()

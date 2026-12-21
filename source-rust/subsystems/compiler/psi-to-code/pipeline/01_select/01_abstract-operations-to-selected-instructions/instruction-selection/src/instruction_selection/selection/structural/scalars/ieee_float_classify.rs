@@ -47,7 +47,6 @@ pub(crate) fn establish(
     };
     let constraint = builder
         .constraints
-        .keys
         .for_semantic(MachineSemanticKind::NearestIeeeFloatArithmetic(form))
         .ok_or_else(invalid)?;
     let mut computation = provenance(row);

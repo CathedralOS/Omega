@@ -35,7 +35,6 @@ pub(crate) fn establish(
         },
         builder
             .constraints
-            .keys
             .byte_literal_image_address
             .ok_or_else(invalid)?,
         &[image],
@@ -43,7 +42,7 @@ pub(crate) fn establish(
     )?;
     // Copy the 3-word (24-byte) descriptor out of the read-only image into a local
     // slot so downstream field reads address it uniformly as a local place.
-    let load64 = builder.constraints.keys.load64.ok_or_else(invalid)?;
+    let load64 = builder.constraints.load64.ok_or_else(invalid)?;
     for offset in [0, 8, 16] {
         let word = transport_register(builder, result.place, offset)?;
         builder.emit(

@@ -59,7 +59,7 @@ pub(crate) fn establish(
             normalization,
             crate::instruction_selection::selection::scalar_call_abi::normalization_constraint(
                 normalization,
-                &builder.constraints.keys,
+                builder.constraints,
             ),
             &[observed, normalized],
             provenance(row),
@@ -82,14 +82,14 @@ pub(crate) fn establish(
             let zero = super::super::fragmented_scalar::constant(builder, row, result.place, 0)?;
             builder.emit(
                 SelectedInstructionKind::CompareI64,
-                builder.constraints.keys.compare_i64,
+                builder.constraints.compare_i64,
                 &[tag, one],
                 provenance(row),
             )?;
             let committed = transport_register(builder, result.place, 0)?;
             builder.emit(
                 SelectedInstructionKind::MaterializeBooleanEqual,
-                builder.constraints.keys.materialize_boolean,
+                builder.constraints.materialize_boolean,
                 &[committed],
                 provenance(row),
             )?;

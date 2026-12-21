@@ -72,7 +72,6 @@ pub(crate) fn emit(
         SelectedInstructionKind::HostedWriteByteI32 { slot },
         builder
             .constraints
-            .keys
             .hosted_write_byte_i32
             .ok_or_else(|| SelectedInstructionError::custody())?,
         &[input],

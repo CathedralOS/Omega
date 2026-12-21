@@ -126,7 +126,7 @@ fn jump(
 ) -> Result<(), SelectedInstructionError> {
     builder.emit(
         SelectedInstructionKind::Jump,
-        builder.constraints.keys.jump,
+        builder.constraints.jump,
         &[],
         super::super::structural::provenance(row),
     )?;
@@ -150,13 +150,13 @@ fn branch_on_nonzero(
 ) -> Result<(), SelectedInstructionError> {
     builder.emit(
         SelectedInstructionKind::CompareI64Zero,
-        builder.constraints.keys.compare_i64_zero,
+        builder.constraints.compare_i64_zero,
         &[predicate],
         super::super::structural::provenance(row),
     )?;
     builder.emit(
         SelectedInstructionKind::ConditionalBranchNonZero,
-        builder.constraints.keys.conditional_branch,
+        builder.constraints.conditional_branch,
         &[],
         super::super::structural::provenance(row),
     )?;

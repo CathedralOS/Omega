@@ -7,9 +7,9 @@ use crate::instruction_selection::selection::constraints::store_registers;
 use crate::instruction_selection::selection::edge_transfers::invalid;
 use register_model::PreparedRegisterConstraintCatalog;
 use selected_instructions::{
-    FrameStorageSlotId, LocalStorageSlotId, SelectedInstruction, SelectedInstructionId,
-    SelectedInstructionKind, SelectedMemoryAccess, SelectedMemoryAccessOrigin,
-    SelectedMemoryAccessRole, SelectedSelectionConstraints, VirtualRegister, VirtualRegisterOrigin,
+    FrameStorageSlotId, LocalStorageSlotId, SelectedConstraintKeys, SelectedInstruction,
+    SelectedInstructionId, SelectedInstructionKind, SelectedMemoryAccess,
+    SelectedMemoryAccessOrigin, SelectedMemoryAccessRole, VirtualRegister, VirtualRegisterOrigin,
 };
 use semantic_vocabulary::{EdgeId, PlaceId};
 
@@ -21,7 +21,7 @@ pub(crate) struct Emission<'state> {
     pub(crate) next_instruction: &'state mut usize, // Monotonic instruction ID counter shared across the bridge block.
     pub(crate) edge: EdgeId, // Psi edge stamped onto emitted provenance and memory accesses.
     pub(crate) environment: &'state register_environment::ValidatedTargetRegisterEnvironment,
-    pub(crate) constraints: &'state SelectedSelectionConstraints,
+    pub(crate) constraints: &'state SelectedConstraintKeys,
     pub(crate) catalog: &'state PreparedRegisterConstraintCatalog,
     pub(crate) allow_vector128_copy: bool,
     pub(crate) allow_vector512_copy: bool, // True only when the function already admitted ZMM loads and has structural bindings.
@@ -138,11 +138,7 @@ impl Emission<'_> {
     ) -> Result<(), SelectedInstructionError> {
         let function = self.function;
         let instruction_id = self.instruction_id()?;
-        let key = self
-            .constraints
-            .keys
-            .store64
-            .ok_or_else(|| invalid(function))?;
+        let key = self.constraints.store64.ok_or_else(|| invalid(function))?;
         let row = crate::instruction_selection::selection::constraints::row(self.catalog, key)?;
         let operands = store_registers(instruction_id, &[value], row, &mut *self.registers)?;
         self.instructions.push(

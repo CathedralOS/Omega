@@ -94,7 +94,7 @@ pub(crate) fn establish(
             obligation: *capacity_obligation,
             accepted_fact: *accepted_fact,
         },
-        builder.constraints.keys.add_i64,
+        builder.constraints.add_i64,
         &[left_length, right_length, length],
         evidence.clone(),
     )?;
@@ -229,7 +229,7 @@ fn copy(
     )?;
     builder.emit(
         SelectedInstructionKind::CopyBytes,
-        builder.constraints.keys.copy_bytes.ok_or(invalid())?,
+        builder.constraints.copy_bytes.ok_or(invalid())?,
         &[source_pointer, destination_pointer, count, cursor, byte],
         obligation_provenance(row, &[operand.length()], &[*capacity_obligation]),
     )

@@ -36,17 +36,16 @@ use crate::instruction_selection::selection::edge_transfers::instruction_count;
 use crate::instruction_selection::selection::edge_transfers::invalid;
 use register_model::PreparedRegisterConstraintCatalog;
 use selected_instructions::{
-    SelectedBlock, SelectedBlockId, SelectedInstructionId, SelectedInstructionKind,
-    SelectedInstructionProvenance, SelectedSelectionConstraints, SelectedSuccessor,
-    SelectedTerminator, VirtualRegister, VirtualRegisterOrigin, terminator_successors,
-    terminator_successors_mut,
+    SelectedBlock, SelectedBlockId, SelectedConstraintKeys, SelectedInstructionId,
+    SelectedInstructionKind, SelectedInstructionProvenance, SelectedSuccessor, SelectedTerminator,
+    VirtualRegister, VirtualRegisterOrigin, terminator_successors, terminator_successors_mut,
 };
 pub(crate) mod structural_case;
 
 pub(crate) fn prepare(
     function_index: usize,
     function: &mut SelectedFunction,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
     mut edge_work: Vec<super::EdgeWork>,
@@ -97,7 +96,7 @@ pub(crate) fn prepare(
     } else {
         BlockHeatAnalysis::empty()
     };
-    let copy_float64 = constraints.keys.copy_float64.and_then(|key| {
+    let copy_float64 = constraints.copy_float64.and_then(|key| {
         let class = crate::instruction_selection::selection::constraints::row(catalog, key)
             .ok()?
             .operands
@@ -195,7 +194,7 @@ pub(crate) fn prepare(
                 let jump = crate::instruction_selection::selection::constraints::instruction(
                     jump_id,
                     SelectedInstructionKind::Jump,
-                    constraints.keys.jump,
+                    constraints.jump,
                     &[],
                     SelectedInstructionProvenance::from_data(
                         selected_instructions::SelectedInstructionProvenanceData {
@@ -296,7 +295,7 @@ pub(crate) fn prepare(
                         {
                             (SelectedInstructionKind::CopyFloat64, key)
                         } else {
-                            (SelectedInstructionKind::CopyI64, constraints.keys.copy_i64)
+                            (SelectedInstructionKind::CopyI64, constraints.copy_i64)
                         };
                         instructions.push(
                             crate::instruction_selection::selection::constraints::instruction(
@@ -408,7 +407,7 @@ pub(crate) fn prepare(
             let jump = crate::instruction_selection::selection::constraints::instruction(
                 jump_id,
                 SelectedInstructionKind::Jump,
-                constraints.keys.jump,
+                constraints.jump,
                 &[],
                 SelectedInstructionProvenance::default(),
                 catalog,
@@ -1612,9 +1611,9 @@ mod tests {
         use operation_operands::values::{AbstractStructuralBinding, ValueBinding};
         use selected_instructions::{
             LocalStorageSlotId, SelectedAddressBase, SelectedFunction, SelectedFunctionContracts,
-            SelectedLocalStorageSlot, SelectedSelectionConstraints, SelectedStructuralBinding,
-            SelectedStructuralTransport, SelectedValueBinding, SelectedValueTransport,
-            VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+            SelectedLocalStorageSlot, SelectedStructuralBinding, SelectedStructuralTransport,
+            SelectedValueBinding, SelectedValueTransport, VirtualRegister, VirtualRegisterId,
+            VirtualRegisterOrigin,
         };
         use semantic_vocabulary::{
             IntegerSign, IntegerType, MachineId, PlaceId, ScalarType, ValueId,
@@ -1627,14 +1626,11 @@ mod tests {
         for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
             let environment =
                 register_environment::baseline_target_register_environment(target).unwrap();
-            let constraints = SelectedSelectionConstraints {
-                keys: environment.selected_keys(),
-                fixed_inputs: Vec::new(),
-            };
+            let constraints = environment.selected_keys();
             let catalog = environment.constraints();
             let gpr = crate::instruction_selection::selection::constraints::row(
                 catalog,
-                constraints.keys.copy_i64,
+                constraints.copy_i64,
             )
             .unwrap()
             .operands[0]
@@ -1654,7 +1650,7 @@ mod tests {
             let jump_inst = crate::instruction_selection::selection::constraints::instruction(
                 SelectedInstructionId(0),
                 SelectedInstructionKind::Jump,
-                constraints.keys.jump,
+                constraints.jump,
                 &[],
                 SelectedInstructionProvenance::default(),
                 catalog,
@@ -1663,7 +1659,7 @@ mod tests {
             let ret_inst = crate::instruction_selection::selection::constraints::instruction(
                 SelectedInstructionId(1),
                 SelectedInstructionKind::ReturnUnit,
-                constraints.keys.return_unit,
+                constraints.return_unit,
                 &[],
                 SelectedInstructionProvenance::default(),
                 catalog,

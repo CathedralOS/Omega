@@ -29,8 +29,8 @@ pub(crate) fn vector256_zero_keys(
         return None;
     }
     Some((
-        builder.constraints.keys.packed_materialize_zero_256?,
-        builder.constraints.keys.packed_store_256?,
+        builder.constraints.packed_materialize_zero_256?,
+        builder.constraints.packed_store_256?,
     ))
 }
 
@@ -46,8 +46,8 @@ pub(crate) fn vector128_zero_keys(
         return None;
     }
     Some((
-        builder.constraints.keys.packed_materialize_zero?,
-        builder.constraints.keys.packed_store_128?,
+        builder.constraints.packed_materialize_zero?,
+        builder.constraints.packed_store_128?,
     ))
 }
 
@@ -239,7 +239,6 @@ pub(crate) fn whole_home(
         SelectedInstructionKind::ZeroBytes,
         builder
             .constraints
-            .keys
             .zero_bytes
             .ok_or(SelectedInstructionError::custody())?,
         &[pointer, count, cursor],

@@ -34,7 +34,7 @@ pub(super) fn transform_loop(
     function: &mut SelectedFunction,
     lp: &VectorizableLoop,
     place_index: &MemoryPlaceIndex,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
     memory: VectorMemory,
     gpr_class: RegisterClassId,
@@ -64,7 +64,6 @@ pub(super) fn transform_loop(
     let vec128_class = row(
         catalog,
         constraints
-            .keys
             .packed_load_128
             .ok_or(VectorizationError::MalformedLoop)?,
     )?
@@ -213,7 +212,7 @@ pub(super) fn transform_loop(
             SelectedInstructionKind::MaterializeI64 {
                 value: IntegerValue::Unsigned(u128::from(value)),
             },
-            constraints.keys.materialize_i64,
+            constraints.materialize_i64,
             &[bound],
             catalog,
             op_prov.clone(),
@@ -237,7 +236,7 @@ pub(super) fn transform_loop(
         LoopLimit::Register(register) => build_inst(
             instruction,
             SelectedInstructionKind::CompareI64,
-            constraints.keys.compare_i64,
+            constraints.compare_i64,
             &[index, register],
             catalog,
             op_prov.clone(),
@@ -247,7 +246,7 @@ pub(super) fn transform_loop(
             SelectedInstructionKind::CompareI64Immediate {
                 immediate: IntegerValue::Unsigned(u128::from(value)),
             },
-            constraints.keys.compare_i64_immediate,
+            constraints.compare_i64_immediate,
             &[index],
             catalog,
             op_prov.clone(),
@@ -257,7 +256,7 @@ pub(super) fn transform_loop(
     let header_br = build_inst(
         alloc_inst(next_inst_id),
         SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual,
-        constraints.keys.conditional_branch,
+        constraints.conditional_branch,
         &[],
         catalog,
         op_prov.clone(),
@@ -321,7 +320,7 @@ pub(super) fn transform_loop(
         instructions.push(build_inst(
             subtract,
             SelectedInstructionKind::WrappingSubtractI64,
-            constraints.keys.subtract_i64,
+            constraints.subtract_i64,
             &[limit, lp.iv, remaining],
             catalog,
             op_prov.clone(),
@@ -331,7 +330,7 @@ pub(super) fn transform_loop(
             SelectedInstructionKind::CompareI64Immediate {
                 immediate: IntegerValue::Unsigned(u128::from(vl)),
             },
-            constraints.keys.compare_i64_immediate,
+            constraints.compare_i64_immediate,
             &[remaining],
             catalog,
             op_prov.clone(),
@@ -350,7 +349,7 @@ pub(super) fn transform_loop(
         let instruction = build_inst(
             alloc_inst(next_inst_id),
             SelectedInstructionKind::ConditionalBranchU64LessThan,
-            constraints.keys.conditional_branch,
+            constraints.conditional_branch,
             &[],
             catalog,
             op_prov.clone(),
@@ -388,7 +387,7 @@ pub(super) fn transform_loop(
                 instruction: build_inst(
                     alloc_inst(next_inst_id),
                     SelectedInstructionKind::ConditionalBranchU64GreaterOrEqual,
-                    constraints.keys.conditional_branch,
+                    constraints.conditional_branch,
                     &[],
                     catalog,
                     op_prov.clone(),
@@ -414,7 +413,7 @@ pub(super) fn transform_loop(
         instructions.push(build_inst(
             instruction,
             SelectedInstructionKind::ShiftLeftI64Immediate { shift },
-            constraints.keys.extend_integer_word,
+            constraints.extend_integer_word,
             &[index, offset],
             catalog,
             op_prov.clone(),
@@ -432,7 +431,7 @@ pub(super) fn transform_loop(
             SelectedInstructionKind::MaterializeI64 {
                 value: IntegerValue::Unsigned(u128::from(value)),
             },
-            constraints.keys.materialize_i64,
+            constraints.materialize_i64,
             &[register],
             catalog,
             op_prov.clone(),
@@ -462,7 +461,7 @@ pub(super) fn transform_loop(
                 preheader_insts.push(build_inst(
                     subtract,
                     SelectedInstructionKind::WrappingSubtractI64,
-                    constraints.keys.subtract_i64,
+                    constraints.subtract_i64,
                     &[end, lp.iv, remaining],
                     catalog,
                     op_prov.clone(),
@@ -486,7 +485,7 @@ pub(super) fn transform_loop(
             preheader_insts.push(build_inst(
                 instruction,
                 SelectedInstructionKind::ShiftRightU64Immediate { shift: group_shift },
-                constraints.keys.extend_integer_word,
+                constraints.extend_integer_word,
                 &[remaining, groups],
                 catalog,
                 op_prov.clone(),
@@ -510,7 +509,7 @@ pub(super) fn transform_loop(
                     SelectedInstructionKind::WrappingSubtractI64Immediate {
                         immediate: IntegerValue::Unsigned(u128::from(vl - 1)),
                     },
-                    constraints.keys.subtract_i64_immediate,
+                    constraints.subtract_i64_immediate,
                     &[limit, bound],
                     catalog,
                     op_prov.clone(),
@@ -571,7 +570,6 @@ pub(super) fn transform_loop(
                     instruction,
                     SelectedInstructionKind::AddressOffset { byte_offset },
                     constraints
-                        .keys
                         .address_offset
                         .ok_or(VectorizationError::MalformedLoop)?,
                     &[root, projected],
@@ -582,7 +580,6 @@ pub(super) fn transform_loop(
             }
             BasePointerSource::Descriptor { desc_vreg } => {
                 let load64_key = constraints
-                    .keys
                     .load64
                     .ok_or(VectorizationError::MalformedLoop)?;
                 let ld_id = alloc_inst(next_inst_id);
@@ -617,7 +614,7 @@ pub(super) fn transform_loop(
                             shift: address_shift,
                         }
                     },
-                    constraints.keys.add_i64,
+                    constraints.add_i64,
                     &[address, index, adjusted],
                     catalog,
                     op_prov.clone(),
@@ -631,7 +628,7 @@ pub(super) fn transform_loop(
     let preheader_jmp = build_inst(
         preheader_jmp_id,
         SelectedInstructionKind::Jump,
-        constraints.keys.jump,
+        constraints.jump,
         &[],
         catalog,
         op_prov.clone(),
@@ -679,7 +676,7 @@ pub(super) fn transform_loop(
             instructions.push(build_inst(
                 addition,
                 SelectedInstructionKind::WrappingAddI64,
-                constraints.keys.add_i64,
+                constraints.add_i64,
                 &[base_register, byte_off_vreg, address],
                 catalog,
                 op_prov.clone(),
@@ -700,7 +697,6 @@ pub(super) fn transform_loop(
                     if memory.x86 {
                         (
                             constraints
-                                .keys
                                 .packed_load32_indexed
                                 .ok_or(VectorizationError::MalformedLoop)?,
                             SelectedInstructionKind::PackedLoad32ScaledIndexed {
@@ -717,7 +713,6 @@ pub(super) fn transform_loop(
                 } else {
                     (
                         constraints
-                            .keys
                             .packed_load64_zero_extend_indexed
                             .ok_or(VectorizationError::MalformedLoop)?,
                         SelectedInstructionKind::PackedLoad64ZeroExtendIndexed {
@@ -731,7 +726,6 @@ pub(super) fn transform_loop(
             None if byte_count == 16 && memory.wide() => {
                 let loaded = push_vreg(function, vec128_class, vec128_ty, instruction, 2)?;
                 let key = constraints
-                    .keys
                     .packed_load32_indexed
                     .ok_or(VectorizationError::MalformedLoop)?;
                 let kind = SelectedInstructionKind::PackedLoad128Indexed {
@@ -781,7 +775,6 @@ pub(super) fn transform_loop(
                 value,
                 SelectedMemoryAccessRole::WritePlace,
                 constraints
-                    .keys
                     .packed_store64_indexed
                     .ok_or(VectorizationError::MalformedLoop)?,
                 SelectedInstructionKind::PackedStore64Indexed {
@@ -943,7 +936,7 @@ pub(super) fn transform_loop(
                     let (kind, key) = if memory.wide() {
                         (
                             SelectedInstructionKind::PackedSplatF32x8Reg,
-                            constraints.keys.packed_splat_f32x8_reg,
+                            constraints.packed_splat_f32x8_reg,
                         )
                     } else {
                         (
@@ -951,7 +944,7 @@ pub(super) fn transform_loop(
                                 operation:
                                     selected_instructions::instructions::SseUnaryOp::SplatFloat32,
                             },
-                            constraints.keys.packed_copy_128_reg,
+                            constraints.packed_copy_128_reg,
                         )
                     };
                     vec_preheader.instructions.push(build_inst(
@@ -977,7 +970,6 @@ pub(super) fn transform_loop(
                             instruction,
                             SelectedInstructionKind::Float32ToBits,
                             constraints
-                                .keys
                                 .float32_to_bits
                                 .ok_or(VectorizationError::MalformedLoop)?,
                             &[source, bits],
@@ -994,7 +986,7 @@ pub(super) fn transform_loop(
                             SelectedInstructionKind::MaterializeI64 {
                                 value: IntegerValue::Unsigned(u128::from(bits)),
                             },
-                            constraints.keys.materialize_i64,
+                            constraints.materialize_i64,
                             &[register],
                             catalog,
                             op_prov.clone(),
@@ -1008,12 +1000,12 @@ pub(super) fn transform_loop(
                 let (kind, key) = if zmm {
                     (
                         SelectedInstructionKind::PackedBroadcastGpr512 { lane_bytes },
-                        constraints.keys.packed_load_512,
+                        constraints.packed_load_512,
                     )
                 } else if memory.wide() {
                     (
                         SelectedInstructionKind::PackedBroadcastGpr256 { lane_bytes },
-                        constraints.keys.packed_load_256,
+                        constraints.packed_load_256,
                     )
                 } else {
                     (
@@ -1021,7 +1013,7 @@ pub(super) fn transform_loop(
                             lane_bytes,
                             half_width: false,
                         },
-                        constraints.keys.packed_broadcast_gpr,
+                        constraints.packed_broadcast_gpr,
                     )
                 };
                 vec_preheader.instructions.push(build_inst(
@@ -1040,7 +1032,6 @@ pub(super) fn transform_loop(
                         (
                             SelectedInstructionKind::PackedSadU8x32Reg,
                             constraints
-                                .keys
                                 .packed_add_f32x8_reg
                                 .ok_or(VectorizationError::MalformedLoop)?,
                         )
@@ -1051,7 +1042,6 @@ pub(super) fn transform_loop(
                                     selected_instructions::instructions::SseIntegerOp::SadUnsignedBytes,
                             },
                             constraints
-                                .keys
                                 .packed_binary_128_tied_left_reg
                                 .ok_or(VectorizationError::MalformedLoop)?,
                         )
@@ -1070,7 +1060,6 @@ pub(super) fn transform_loop(
                             instruction,
                             SelectedInstructionKind::PackedCopy128Reg,
                             constraints
-                                .keys
                                 .packed_copy_128_reg
                                 .ok_or(VectorizationError::MalformedLoop)?,
                             &[vlhs, scratch],
@@ -1118,7 +1107,6 @@ pub(super) fn transform_loop(
                             copy_id,
                             SelectedInstructionKind::PackedCopy128Reg,
                             constraints
-                                .keys
                                 .packed_copy_128_reg
                                 .ok_or(VectorizationError::MalformedLoop)?,
                             &[vlhs, copy_reg],
@@ -1156,7 +1144,6 @@ pub(super) fn transform_loop(
                             copy_id,
                             SelectedInstructionKind::PackedCopy128Reg,
                             constraints
-                                .keys
                                 .packed_copy_128_reg
                                 .ok_or(VectorizationError::MalformedLoop)?,
                             &[vlhs, copy_reg],
@@ -1206,7 +1193,6 @@ pub(super) fn transform_loop(
                         instruction,
                         SelectedInstructionKind::PackedCopy128Reg,
                         constraints
-                            .keys
                             .packed_copy_128_reg
                             .ok_or(VectorizationError::MalformedLoop)?,
                         &[vlhs, scratch],
@@ -1241,7 +1227,7 @@ pub(super) fn transform_loop(
     let mut stored = dag_vregs[lp.root];
     if let Some(narrow) = lp.narrow {
         use SelectedInstructionKind as Kind;
-        let keys = &constraints.keys;
+        let keys = constraints;
         let packed = |function: &mut SelectedFunction,
                       instructions: &mut Vec<SelectedInstruction>,
                       kind,
@@ -1421,7 +1407,7 @@ pub(super) fn transform_loop(
                     vec_preheader.instructions.push(build_inst(
                         instruction,
                         SelectedInstructionKind::BitwiseAndI64Mask { width: 5 },
-                        constraints.keys.extend_integer_word,
+                        constraints.extend_integer_word,
                         &[source, masked],
                         catalog,
                         op_prov.clone(),
@@ -1496,7 +1482,7 @@ pub(super) fn transform_loop(
     let iv_add_inst = build_inst(
         iv_add_id,
         SelectedInstructionKind::WrappingAddI64,
-        constraints.keys.add_i64,
+        constraints.add_i64,
         &[counter, step_register, iv_next_vreg],
         catalog,
         op_prov.clone(),
@@ -1507,7 +1493,7 @@ pub(super) fn transform_loop(
     let iv_copy_inst = build_inst(
         iv_copy_id,
         SelectedInstructionKind::CopyI64,
-        constraints.keys.copy_i64,
+        constraints.copy_i64,
         &[iv_next_vreg, counter],
         catalog,
         op_prov.clone(),
@@ -1520,7 +1506,7 @@ pub(super) fn transform_loop(
             instruction: build_inst(
                 alloc_inst(next_inst_id),
                 SelectedInstructionKind::Jump,
-                constraints.keys.jump,
+                constraints.jump,
                 &[],
                 catalog,
                 op_prov.clone(),
@@ -1534,7 +1520,7 @@ pub(super) fn transform_loop(
             build_inst(
                 alloc_inst(next_id),
                 kind,
-                constraints.keys.conditional_branch,
+                constraints.conditional_branch,
                 &[],
                 catalog,
                 op_prov.clone(),
@@ -1612,7 +1598,7 @@ pub(super) fn transform_loop(
                     instruction: build_inst(
                         alloc_inst(next_inst_id),
                         SelectedInstructionKind::Jump,
-                        constraints.keys.jump,
+                        constraints.jump,
                         &[],
                         catalog,
                         op_prov.clone(),

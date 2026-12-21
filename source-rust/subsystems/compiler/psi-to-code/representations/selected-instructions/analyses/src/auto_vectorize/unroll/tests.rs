@@ -157,10 +157,10 @@ fn selected_group_rewinds_one_full_group_and_keeps_exact_memory_widths() {
         let (mut function, structural, mut constraints, catalog) =
             build_loop_fixture(NativeTarget::macos_arm64(), TestLoopKind::I32Mul);
         if !load_pair {
-            constraints.keys.packed_load128_pair = None;
+            constraints.packed_load128_pair = None;
         }
         if !store_pair {
-            constraints.keys.packed_store128_pair = None;
+            constraints.packed_store128_pair = None;
         }
         let scalar = function.blocks[1].clone();
         vectorize_scalar_loops_with_policy(
@@ -279,7 +279,7 @@ fn fixed_group_tests_the_first_invalid_start_in_bytes() {
             SelectedInstructionKind::CompareI64Immediate {
                 immediate: IntegerValue::Unsigned(end.into()),
             },
-            constraints.keys.compare_i64_immediate,
+            constraints.compare_i64_immediate,
             &[compare.operands[0].virtual_register],
             &catalog,
             compare.provenance.clone(),

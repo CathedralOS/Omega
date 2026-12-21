@@ -8,7 +8,7 @@ pub(super) fn analyze_loop_at_header(
     function: &SelectedFunction,
     structural: Option<&target_vocabulary::LegalizedStructuralContract>,
     header_idx: usize,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     cfg_index_opt: &mut Option<LoopCfgIndex>,
     place_index_opt: &mut Option<MemoryPlaceIndex>,
     broadcast_classes: Option<BroadcastClasses>,
@@ -200,11 +200,9 @@ pub(super) fn analyze_loop_at_header(
     }
     let can_narrow = has_narrow_store
         && (constraints
-            .keys
             .packed_narrow_i32x4_to_i16x4_wrapping_reg
             .is_some()
             || constraints
-                .keys
                 .packed_narrow_i32x4_to_i16x4_saturating_reg
                 .is_some());
     let x86 = matches!(
@@ -246,8 +244,8 @@ pub(super) fn analyze_loop_at_header(
     if widening.is_some()
         && (!supports_extensions
             || broadcast_classes.is_none()
-            || constraints.keys.packed_load32_indexed.is_none()
-            || constraints.keys.packed_store32_indexed.is_none())
+            || constraints.packed_load32_indexed.is_none()
+            || constraints.packed_store32_indexed.is_none())
     {
         return Err("missing_neon_indexed_memory");
     }
@@ -270,8 +268,8 @@ pub(super) fn analyze_loop_at_header(
                 ..
             }
         ) || matches!(limit, LoopLimit::Constant(end) if !(4..=(u64::MAX >> 2)).contains(&end))
-            || constraints.keys.packed_load32_indexed.is_none()
-            || constraints.keys.packed_store32_indexed.is_none()
+            || constraints.packed_load32_indexed.is_none()
+            || constraints.packed_store32_indexed.is_none()
         {
             return Err("no_store");
         }
@@ -1057,8 +1055,8 @@ pub(super) fn analyze_loop_at_header(
                                 return None;
                             }
                             let shift = 32 - signed_lane_width(inst.kind)?;
-                            constraints.keys.packed_shift_left_u32x4_reg?;
-                            constraints.keys.packed_shift_right_i32x4_reg?;
+                            constraints.packed_shift_left_u32x4_reg?;
+                            constraints.packed_shift_right_i32x4_reg?;
                             dag.push(VecDagNode::SignExtend { input: node, shift });
                             node = dag.len() - 1;
                             saw_int_op = true;
@@ -1155,8 +1153,8 @@ pub(super) fn analyze_loop_at_header(
                             }
                             WordShift::Masked(register)
                         };
-                        constraints.keys.packed_shift_lanes_i16x8_reg?;
-                        constraints.keys.packed_broadcast_gpr?;
+                        constraints.packed_shift_lanes_i16x8_reg?;
+                        constraints.packed_broadcast_gpr?;
                         let input_node = *dag_of.get(&input.virtual_register)?;
                         if shifted_word
                             .replace((output.virtual_register, input_node, shift))
@@ -1434,21 +1432,17 @@ pub(super) fn analyze_loop_at_header(
                                 {
                                     return None;
                                 }
-                                constraints
-                                    .keys
-                                    .packed_narrow_i32x4_to_i16x4_saturating_reg?;
+                                constraints.packed_narrow_i32x4_to_i16x4_saturating_reg?;
                                 if byte_size == 1 {
-                                    constraints
-                                        .keys
-                                        .packed_narrow_i16x8_to_u8x8_saturating_reg?;
-                                    constraints.keys.packed_store32_indexed?;
+                                    constraints.packed_narrow_i16x8_to_u8x8_saturating_reg?;
+                                    constraints.packed_store32_indexed?;
                                 }
                                 (node, NarrowConversion::Saturating(range, scale_word))
                             } else {
                                 if byte_size != 2 || scale_word.is_some() {
                                     return None;
                                 }
-                                constraints.keys.packed_narrow_i32x4_to_i16x4_wrapping_reg?;
+                                constraints.packed_narrow_i32x4_to_i16x4_wrapping_reg?;
                                 match shifted_word {
                                     Some((result, node, shift)) if result == val_reg => {
                                         (node, NarrowConversion::Wrapping(Some(shift)))
@@ -1460,7 +1454,7 @@ pub(super) fn analyze_loop_at_header(
                                 }
                             };
                             if byte_size == 2 {
-                                constraints.keys.packed_store64_indexed?;
+                                constraints.packed_store64_indexed?;
                             }
                             let [
                                 VecDagNode::Load {
@@ -1504,7 +1498,7 @@ pub(super) fn analyze_loop_at_header(
                         let val_reg = inst.operands[1].virtual_register;
                         let (base, addr_place, shift) = *indexed_addr.get(&addr)?;
                         let base = if byte_offset != 0 {
-                            constraints.keys.address_offset?;
+                            constraints.address_offset?;
                             let BasePointerSource::Direct { ptr_vreg } = base else {
                                 return None;
                             };
@@ -1672,7 +1666,7 @@ pub(super) fn analyze_loop_at_header(
                 if widening.is_some() {
                     if *lane_bytes < elem_size
                         && u64::from(*lane_bytes) * domain.vector_lanes() == 8
-                        && constraints.keys.packed_load64_zero_extend_indexed.is_none()
+                        && constraints.packed_load64_zero_extend_indexed.is_none()
                     {
                         return Err("missing_indexed_half_vector_load");
                     }

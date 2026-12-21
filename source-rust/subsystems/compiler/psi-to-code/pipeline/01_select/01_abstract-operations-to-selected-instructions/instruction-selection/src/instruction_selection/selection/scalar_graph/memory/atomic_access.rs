@@ -47,7 +47,6 @@ pub(crate) fn emit(
     }
     let constraint = builder
         .constraints
-        .keys
         .for_semantic(MachineSemanticKind::AtomicAccess(form))
         .ok_or(SelectedInstructionError::AtomicFormUnavailable {
             target: builder.environment.target(),
@@ -251,7 +250,7 @@ pub(crate) fn emit(
                 normalization,
                 crate::instruction_selection::selection::scalar_call_abi::normalization_constraint(
                     normalization,
-                    &builder.constraints.keys,
+                    builder.constraints,
                 ),
                 &[raw, output],
                 super::super::value_provenance(result.value),

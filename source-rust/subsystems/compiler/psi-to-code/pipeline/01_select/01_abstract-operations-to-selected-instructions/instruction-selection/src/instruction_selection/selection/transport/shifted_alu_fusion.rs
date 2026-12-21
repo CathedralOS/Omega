@@ -5,8 +5,8 @@ use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::constraints::row;
 use register_model::{PreparedRegisterConstraintCatalog, RegisterOperandAccess};
 use selected_instructions::{
-    SelectedBlockId, SelectedFunction, SelectedInstructionId, SelectedInstructionKind,
-    SelectedInstructionProvenance, SelectedOperand, SelectedSelectionConstraints, ShiftDirection,
+    SelectedBlockId, SelectedConstraintKeys, SelectedFunction, SelectedInstructionId,
+    SelectedInstructionKind, SelectedInstructionProvenance, SelectedOperand, ShiftDirection,
     ShiftedAluOp, terminator_instruction, terminator_successors,
 };
 
@@ -127,13 +127,13 @@ fn block_has_shift_before_alu(instructions: &[selected_instructions::SelectedIns
 
 /// Fuse same-block single-use `Shift{Left,RightU,RightI}64Immediate` instructions
 /// into a following `Add`/`Subtract`/`Bitwise{And,Or,Xor}` on AArch64 (gated on
-/// `constraints.keys.multiply_add_i64.is_some()` so x86-64 is never rewritten).
+/// `constraints.multiply_add_i64.is_some()` so x86-64 is never rewritten).
 /// Runs after `fuse_rotate_right` so complementary shift pairs still collapse
 /// into `RotateRightI64Immediate` first.
 #[cfg(test)]
 pub(crate) fn fuse_shifted_alu(
     function: &mut SelectedFunction,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
 ) -> Result<(), SelectedInstructionError> {
     fuse_shifted_alu_inner(function, constraints, catalog, None)
@@ -141,7 +141,7 @@ pub(crate) fn fuse_shifted_alu(
 
 pub(crate) fn fuse_shifted_alu_with_register_flags(
     function: &mut SelectedFunction,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
     register_flags: &mut Vec<bool>,
 ) -> Result<(), SelectedInstructionError> {
@@ -150,14 +150,14 @@ pub(crate) fn fuse_shifted_alu_with_register_flags(
 
 fn fuse_shifted_alu_inner(
     function: &mut SelectedFunction,
-    constraints: &SelectedSelectionConstraints,
+    constraints: &SelectedConstraintKeys,
     catalog: &PreparedRegisterConstraintCatalog,
     register_flags: Option<&mut Vec<bool>>,
 ) -> Result<(), SelectedInstructionError> {
-    if constraints.keys.multiply_add_i64.is_none() {
+    if constraints.multiply_add_i64.is_none() {
         return Ok(());
     }
-    let add_key = constraints.keys.add_i64;
+    let add_key = constraints.add_i64;
     let add_row = row(catalog, add_key)?;
     if add_row.operands.len() != 3
         || add_row.operands[0].access != RegisterOperandAccess::Use
@@ -647,10 +647,10 @@ fn fuse_shifted_alu_inner(
 mod tests {
     use super::fuse_shifted_alu;
     use selected_instructions::{
-        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedFunction,
-        SelectedFunctionContracts, SelectedInstructionId, SelectedInstructionKind,
-        SelectedInstructionProvenance, SelectedSelectionConstraints, SelectedTerminator,
-        ShiftDirection, ShiftedAluOp, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedConstraintKeys,
+        SelectedFunction, SelectedFunctionContracts, SelectedInstructionId,
+        SelectedInstructionKind, SelectedInstructionProvenance, SelectedTerminator, ShiftDirection,
+        ShiftedAluOp, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
     };
     use semantic_vocabulary::{
         BlockId, EdgeId, IntegerSign, IntegerType, MachineId, ScalarType, ValueId,
@@ -666,16 +666,13 @@ mod tests {
         extra_use: bool,
     ) -> (
         SelectedFunction,
-        SelectedSelectionConstraints,
+        SelectedConstraintKeys,
         register_model::PreparedRegisterConstraintCatalog,
     ) {
         let env = register_environment::baseline_target_register_environment(target).unwrap();
         let catalog = env.constraints().clone();
         let keys = env.selected_keys();
-        let constraints = SelectedSelectionConstraints {
-            keys: keys.clone(),
-            fixed_inputs: Vec::new(),
-        };
+        let constraints = keys.clone();
         let gpr_class = super::row(&catalog, keys.copy_i64).unwrap().operands[0].class;
         let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
         let v = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {

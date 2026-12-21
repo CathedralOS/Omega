@@ -475,7 +475,7 @@ pub(crate) fn emit_multiply(
         let signed_product = x_ext == Some(IntegerSign::Signed)
             && x_ext == y_ext
             && e.builder.environment.target().architecture == target::Architecture::X86_64;
-        let key = e.builder.constraints.keys.remainder_u64;
+        let key = e.builder.constraints.remainder_u64;
         let (lo, hi) =
             if e.builder.environment.target().architecture == target::Architecture::X86_64 {
                 // MUL produces both halves. Copy out of the fixed registers

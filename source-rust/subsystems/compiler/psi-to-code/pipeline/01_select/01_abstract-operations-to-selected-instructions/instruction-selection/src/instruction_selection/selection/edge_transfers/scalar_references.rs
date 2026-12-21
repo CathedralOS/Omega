@@ -52,7 +52,7 @@ pub(crate) fn snapshot(
                     slot: FrameStorageSlotId::Local(slot),
                     byte_offset,
                 },
-                emission.constraints.keys.frame_address.ok_or_else(error)?,
+                emission.constraints.frame_address.ok_or_else(error)?,
                 &[],
                 place,
                 byte_offset,
@@ -65,12 +65,12 @@ pub(crate) fn snapshot(
                 let (kind, key) = if byte_offset == 0 {
                     (
                         SelectedInstructionKind::CopyI64,
-                        emission.constraints.keys.copy_i64,
+                        emission.constraints.copy_i64,
                     )
                 } else {
                     (
                         SelectedInstructionKind::AddressOffset { byte_offset },
-                        emission.constraints.keys.address_offset.ok_or_else(error)?,
+                        emission.constraints.address_offset.ok_or_else(error)?,
                     )
                 };
                 emission.emit(kind, key, &[register], place, byte_offset, None)?
@@ -78,7 +78,7 @@ pub(crate) fn snapshot(
         };
         let (address, codec) = match source {
             SelectedScalarReferenceSource::Descriptor => {
-                let load64 = emission.constraints.keys.load64.ok_or_else(error)?;
+                let load64 = emission.constraints.load64.ok_or_else(error)?;
                 let address = emission.emit(
                     SelectedInstructionKind::Load64 { byte_offset: 0 },
                     load64,
@@ -105,7 +105,7 @@ pub(crate) fn snapshot(
                     SelectedInstructionKind::MaterializeI64 {
                         value: IntegerValue::Unsigned(u128::from(codec)),
                     },
-                    emission.constraints.keys.materialize_i64,
+                    emission.constraints.materialize_i64,
                     &[],
                     place,
                     byte_offset,

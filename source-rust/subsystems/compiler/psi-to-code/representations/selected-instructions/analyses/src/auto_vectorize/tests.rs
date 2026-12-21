@@ -76,15 +76,12 @@ pub(super) fn build_loop_fixture(
 ) -> (
     SelectedFunction,
     LegalizedStructuralContract,
-    SelectedSelectionConstraints,
+    SelectedConstraintKeys,
     PreparedRegisterConstraintCatalog,
 ) {
     let env = register_environment::baseline_target_register_environment(target).unwrap();
     let keys = env.selected_keys();
-    let constraints = SelectedSelectionConstraints {
-        keys: keys.clone(),
-        fixed_inputs: Vec::new(),
-    };
+    let constraints = keys.clone();
     let catalog = env.constraints().clone();
     let gpr_class = row(&catalog, keys.add_i64).unwrap().operands[0].class;
     let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
@@ -1041,7 +1038,7 @@ fn neon_broadcasts_a_live_float_once_and_requires_the_bit_transfer() {
             let (mut function, structural, mut constraints, catalog) =
                 build_loop_fixture(NativeTarget::macos_arm64(), TestLoopKind::F32Add);
             let format = IeeeFloatFormat::Binary32;
-            let bridge_key = constraints.keys.float32_to_bits.unwrap();
+            let bridge_key = constraints.float32_to_bits.unwrap();
             let bridge_row = row(&catalog, bridge_key).unwrap();
             let mut coefficient = function.virtual_registers[3].clone();
             let source = VirtualRegisterId(function.virtual_registers.len() as u32);
@@ -1077,7 +1074,7 @@ fn neon_broadcasts_a_live_float_once_and_requires_the_bit_transfer() {
                 form: IeeeFloatArithmeticForm { operation, format },
             };
             if !transfer {
-                constraints.keys.float32_to_bits = None;
+                constraints.float32_to_bits = None;
             }
             let original = function.clone();
             vectorize_scalar_loops_with_policy(
@@ -1147,7 +1144,7 @@ fn unavailable_broadcasts_and_changing_coefficients_keep_the_scalar_loop() {
         let (mut function, structural, mut constraints, catalog) =
             build_loop_fixture(NativeTarget::macos_arm64(), TestLoopKind::I32Mul);
         if !has_key {
-            constraints.keys.packed_broadcast_gpr = None;
+            constraints.packed_broadcast_gpr = None;
         }
         let coefficient = VirtualRegisterId(source);
         set_uniform_operand(&mut function, 1, coefficient);
@@ -1261,7 +1258,7 @@ fn forwarded_and_literal_coefficients_must_have_one_reaching_definition() {
                     SelectedInstructionKind::MaterializeI64 {
                         value: IntegerValue::Signed(-10923),
                     },
-                    constraints.keys.materialize_i64,
+                    constraints.materialize_i64,
                     &[temporary],
                     &catalog,
                     provenance.clone(),
@@ -1270,7 +1267,7 @@ fn forwarded_and_literal_coefficients_must_have_one_reaching_definition() {
                 build_inst(
                     instruction,
                     SelectedInstructionKind::CopyI64,
-                    constraints.keys.copy_i64,
+                    constraints.copy_i64,
                     &[factor, temporary],
                     &catalog,
                     provenance.clone(),
@@ -1285,7 +1282,7 @@ fn forwarded_and_literal_coefficients_must_have_one_reaching_definition() {
                     build_inst(
                         SelectedInstructionId(instruction.0 + 1),
                         SelectedInstructionKind::CopyI64,
-                        constraints.keys.copy_i64,
+                        constraints.copy_i64,
                         &[index, temporary],
                         &catalog,
                         provenance,
@@ -1435,10 +1432,10 @@ fn dynamic_byte_offsets_require_indexed_rows_and_a_representable_end() {
             let (mut function, structural, mut constraints, catalog) =
                 build_loop_fixture(NativeTarget::macos_arm64(), kind);
             if !load {
-                constraints.keys.packed_load32_indexed = None;
+                constraints.packed_load32_indexed = None;
             }
             if !store {
-                constraints.keys.packed_store32_indexed = None;
+                constraints.packed_store32_indexed = None;
             }
             let scalar_body = function.blocks[1].clone();
             vectorize_scalar_loops_with_policy(
@@ -1519,7 +1516,7 @@ fn check_constant_loop(
             SelectedInstructionKind::CompareI64Immediate {
                 immediate: limit_value,
             },
-            constraints.keys.compare_i64_immediate,
+            constraints.compare_i64_immediate,
             &[compare.operands[0].virtual_register],
             &catalog,
             compare.provenance.clone(),
@@ -1538,7 +1535,7 @@ fn check_constant_loop(
         let setup = build_inst(
             instruction,
             SelectedInstructionKind::MaterializeI64 { value: limit_value },
-            constraints.keys.materialize_i64,
+            constraints.materialize_i64,
             &[compare.operands[1].virtual_register],
             &catalog,
             compare.provenance.clone(),
@@ -1746,7 +1743,7 @@ fn check_narrowing(target: NativeTarget, isa: LoopIsa) {
     use SelectedInstructionKind as Kind;
     let (mut original, structural, constraints, catalog) =
         build_loop_fixture(target, TestLoopKind::TruncatedCopy);
-    let keys = &constraints.keys;
+    let keys = &constraints;
     let destination = VirtualRegisterId(0);
     let source = VirtualRegisterId(1);
     let limit = VirtualRegisterId(3);
@@ -1849,7 +1846,7 @@ fn check_narrowing(target: NativeTarget, isa: LoopIsa) {
     original.memory_accesses[0].place = PlaceId::new(1).unwrap();
     original.memory_accesses[1].place = PlaceId::new(2).unwrap();
 
-    let run = |function: &mut SelectedFunction, available: &SelectedSelectionConstraints| {
+    let run = |function: &mut SelectedFunction, available: &SelectedConstraintKeys| {
         vectorize_scalar_loops(
             function,
             Some(&structural),
@@ -1952,7 +1949,7 @@ fn check_narrowing(target: NativeTarget, isa: LoopIsa) {
             (PlaceId::new(place).unwrap(), width)
         );
     }
-    let unchanged = |mut function: SelectedFunction, available: &SelectedSelectionConstraints| {
+    let unchanged = |mut function: SelectedFunction, available: &SelectedConstraintKeys| {
         let before = function.clone();
         run(&mut function, available);
         assert_eq!(function, before);
@@ -2031,10 +2028,10 @@ fn check_narrowing(target: NativeTarget, isa: LoopIsa) {
     unmasked.blocks[1].instructions[1].operands[1].virtual_register = limit;
     unchanged(unmasked, &constraints);
     let mut unavailable = constraints.clone();
-    unavailable.keys.packed_store64_indexed = None;
+    unavailable.packed_store64_indexed = None;
     unchanged(original.clone(), &unavailable);
     let mut unavailable = constraints.clone();
-    unavailable.keys.packed_narrow_i32x4_to_i16x4_wrapping_reg = None;
+    unavailable.packed_narrow_i32x4_to_i16x4_wrapping_reg = None;
     unchanged(original, &unavailable);
 }
 
@@ -2079,7 +2076,7 @@ fn check_signed_fields(target: NativeTarget, isa: LoopIsa) {
             Kind::AddressOffset {
                 byte_offset: source_offset,
             },
-            constraints.keys.address_offset.unwrap(),
+            constraints.address_offset.unwrap(),
             &[root, projected],
             &catalog,
             instruction.provenance.clone(),
@@ -2099,7 +2096,7 @@ fn check_signed_fields(target: NativeTarget, isa: LoopIsa) {
         Kind::CompareI64Immediate {
             immediate: IntegerValue::Unsigned(u128::from(end)),
         },
-        constraints.keys.compare_i64_immediate,
+        constraints.compare_i64_immediate,
         &[VirtualRegisterId(4)],
         &catalog,
         compare.provenance.clone(),
@@ -2135,7 +2132,7 @@ fn check_signed_fields(target: NativeTarget, isa: LoopIsa) {
                 byte_size: 4,
                 scale: 4,
             },
-            constraints.keys.store_indexed.unwrap(),
+            constraints.store_indexed.unwrap(),
             &[
                 root,
                 VirtualRegisterId(4),
@@ -2158,7 +2155,7 @@ fn check_signed_fields(target: NativeTarget, isa: LoopIsa) {
         let mut function = original.clone();
         let mut available = constraints.clone();
         if !shift_available {
-            available.keys.packed_shift_right_i32x4_reg = None;
+            available.packed_shift_right_i32x4_reg = None;
         }
         for instruction in &mut function.blocks[1].instructions {
             // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog in test mutation.

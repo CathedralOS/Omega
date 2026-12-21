@@ -366,11 +366,7 @@ fn byte_sequence_read(
         1 => {
             builder.emit(
                 SelectedInstructionKind::Load8Indexed,
-                builder
-                    .constraints
-                    .keys
-                    .load8_indexed
-                    .ok_or_else(|| invalid())?,
+                builder.constraints.load8_indexed.ok_or_else(|| invalid())?,
                 &[pointer, physical_index, output],
                 read_provenance,
             )?;
@@ -385,7 +381,7 @@ fn byte_sequence_read(
             )?;
             builder.emit(
                 SelectedInstructionKind::Load32 { byte_offset: 0 },
-                builder.constraints.keys.load32.ok_or_else(|| invalid())?,
+                builder.constraints.load32.ok_or_else(|| invalid())?,
                 &[address, output],
                 read_provenance,
             )?;
@@ -400,7 +396,7 @@ fn byte_sequence_read(
             )?;
             builder.emit(
                 SelectedInstructionKind::Load64 { byte_offset: 0 },
-                builder.constraints.keys.load64.ok_or_else(|| invalid())?,
+                builder.constraints.load64.ok_or_else(|| invalid())?,
                 &[address, output],
                 read_provenance,
             )?;
@@ -514,7 +510,7 @@ fn backing_index_for_view<'a>(
                 obligation,
                 accepted_fact,
             },
-            builder.constraints.keys.add_i64_immediate,
+            builder.constraints.add_i64_immediate,
             &[view.byte_offset, offset],
             crate::instruction_selection::selection::construction::scalar_graph::arithmetic::integer_arithmetic::merged_operation_provenance(
                 folded.folded_constant,
@@ -532,7 +528,7 @@ fn backing_index_for_view<'a>(
             obligation,
             accepted_fact,
         },
-        builder.constraints.keys.add_i64,
+        builder.constraints.add_i64,
         &[view.byte_offset, index_register, offset],
         obligation_provenance(row, &[index, length, view.root_length], &[obligation]),
     )?;
@@ -667,7 +663,6 @@ pub(crate) fn byte_predicate(
         },
         builder
             .constraints
-            .keys
             .scan_byte_sequence
             .ok_or_else(|| invalid())?,
         &[base, count, cursor, byte, output],
@@ -709,7 +704,6 @@ pub(crate) fn byte_equal(
         SelectedInstructionKind::CompareByteSequences,
         builder
             .constraints
-            .keys
             .compare_byte_sequences
             .ok_or_else(|| invalid())?,
         &[

@@ -242,11 +242,7 @@ pub(crate) fn replace(
     )?;
     builder.emit(
         SelectedInstructionKind::CopyBytes,
-        builder
-            .constraints
-            .keys
-            .copy_bytes
-            .ok_or_else(|| invalid())?,
+        builder.constraints.copy_bytes.ok_or_else(|| invalid())?,
         &[source_pointer, destination_pointer, count, cursor, byte],
         obligation_provenance(row, &[*length], &[*obligation]),
     )?;

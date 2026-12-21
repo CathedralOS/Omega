@@ -1,7 +1,5 @@
 use super::*;
-use selected_instructions::{
-    SelectedInstructionKind as Kind, SelectedSelectionConstraints, instructions::SseIntegerOp,
-};
+use selected_instructions::{SelectedInstructionKind as Kind, instructions::SseIntegerOp};
 use target::{X86FeatureSet, X86TargetFeature as Feature};
 
 fn scalar_map(
@@ -84,10 +82,7 @@ fn run(
         .with_auto_vectorization(true)
         .with_x86_deployment_features(features);
     let machine = FunctionMachineContext::new(function, &contracts, environment).unwrap();
-    let constraints = SelectedSelectionConstraints {
-        keys: environment.selected_keys(),
-        fixed_inputs: vec![],
-    };
+    let constraints = environment.selected_keys();
     slp::pack(
         function,
         environment,

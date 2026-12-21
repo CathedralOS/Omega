@@ -153,7 +153,6 @@ pub(crate) fn entry(
                         .ok_or_else(|| invalid())?;
                     let copy_key = builder
                         .constraints
-                        .keys
                         .packed_copy_128_reg
                         .ok_or_else(|| invalid())?;
                     let vec128_class =
@@ -433,7 +432,6 @@ fn retain_parameter_home(
         {
             let store128_key = builder
                 .constraints
-                .keys
                 .packed_store_128
                 .ok_or_else(|| invalid())?;
             crate::instruction_selection::selection::construction::scalar_graph::structural_case::memory(

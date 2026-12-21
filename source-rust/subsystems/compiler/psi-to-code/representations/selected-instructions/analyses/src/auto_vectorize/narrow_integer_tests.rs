@@ -46,9 +46,9 @@ fn narrow_maps_share_one_broadcast_across_paired_and_indexed_iterations() {
                 // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog in test fixture.
                 #[allow(clippy::wildcard_enum_match_arm)]
                 let key = match scalar {
-                    Kind::WrappingAddI64 => constraints.keys.add_i64,
-                    Kind::WrappingMultiplyI64 => constraints.keys.multiply_i64,
-                    _ => constraints.keys.subtract_i64,
+                    Kind::WrappingAddI64 => constraints.add_i64,
+                    Kind::WrappingMultiplyI64 => constraints.multiply_i64,
+                    _ => constraints.subtract_i64,
                 };
                 let [left, right, result] = operation.operands.as_slice() else {
                     panic!("expected a scalar binary operation");

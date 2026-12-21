@@ -56,7 +56,6 @@ pub(crate) fn emit(
     };
     let key = builder
         .constraints
-        .keys
         .for_semantic(selected_instructions::MachineSemanticKind::TrappingInteger(
             form,
         ))

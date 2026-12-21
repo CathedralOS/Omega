@@ -379,9 +379,9 @@ impl VectorMemory {
     pub(super) fn sign_extension(
         self,
         count: u8,
-        constraints: &SelectedSelectionConstraints,
+        constraints: &SelectedConstraintKeys,
     ) -> [(SelectedInstructionKind, Option<RegisterConstraintKey>); 2] {
-        let keys = &constraints.keys;
+        let keys = constraints;
         if self.width == VectorWidth::Bits512 {
             use selected_instructions::instructions::IntegerUnary512 as Unary;
             [Unary::LeftDword(count), Unary::RightArithmeticDword(count)].map(|operation| {

@@ -452,13 +452,13 @@ fn opened_argument(
     let direct = transport_register(builder, place, 0)?;
     builder.emit(
         I::CompareI64Zero,
-        builder.constraints.keys.compare_i64_zero,
+        builder.constraints.compare_i64_zero,
         &[codec],
         provenance(row),
     )?;
     builder.emit(
         I::MaterializeBooleanEqual,
-        builder.constraints.keys.materialize_boolean,
+        builder.constraints.materialize_boolean,
         &[direct],
         provenance(row),
     )?;

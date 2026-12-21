@@ -6,9 +6,8 @@ use register_model::{
     PreparedRegisterConstraintCatalog, RegisterConstraintKey, RegisterInstructionConstraint,
 };
 use selected_instructions::{
-    SelectedConstraintKeys, SelectedFixedInputConstraint, SelectedInstruction,
-    SelectedInstructionId, SelectedInstructionKind, SelectedInstructionProvenance, SelectedOperand,
-    VirtualRegisterId,
+    SelectedConstraintKeys, SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
+    SelectedInstructionProvenance, SelectedOperand, VirtualRegisterId,
 };
 
 pub(crate) fn instruction(
@@ -87,25 +86,6 @@ pub(crate) fn row(
     catalog
         .constraint(key)
         .ok_or(SelectedInstructionError::MissingConstraint(key))
-}
-
-pub(crate) fn fixed_input_constraint(
-    machine: semantic_vocabulary::MachineId,
-    source_value: semantic_vocabulary::ValueId,
-    parameter_index: usize,
-    register: target_vocabulary::MachineRegister,
-    inputs: &[SelectedFixedInputConstraint],
-) -> Option<&SelectedFixedInputConstraint> {
-    let mut matches = inputs.iter().filter(|input| {
-        input.machine == machine
-            && input.source_value == source_value
-            && input.parameter_index == parameter_index
-            && input.register == register
-    });
-    // Require a unique match; duplicate fixed-input constraints would make
-    // incoming parameter register binding ambiguous.
-    let first = matches.next()?;
-    matches.next().is_none().then_some(first)
 }
 
 pub(crate) fn store_registers(
