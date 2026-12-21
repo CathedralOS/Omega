@@ -2164,6 +2164,76 @@ public machine has_checked_application_entry(
     ) != 0
 }
 
+// A layout application selects a member of a particular implementation.
+// Follow that member's prepared specialization, even if a different plan
+// was lowered first. The interpreter binds the published structural IDs.
+public machine publish_selected_layout(
+    record: u32,
+    target: u8,
+    workspace: @Stage06Workspace,
+    publish_workspace: @mutable ApplicationPublicationWorkspace,
+    output: @mutable [u8]
+) -> ApplicationPublication
+    crashes? Trap {
+    publish_workspace.publication.boundaries.requests.entry_id = 0;
+    publish_workspace.publication.application_target = 0;
+    let selection: |tside|::RecordLayoutSelection = |tside|::select_record_layout(@workspace.resolved, @workspace.typed.pool, record);
+    let symbol: u32 = selection.plan_symbol;
+    let spec: u32 = |pside|::find_monomorphic_spec(@workspace.prepared.specs, symbol);
+    let id: u32 = |lpir|::find_machine_by_spec(@workspace.lowered, spec);
+    let index: u64 = (id as u64) -| 1;
+    transition {
+        target == 0 || symbol == |rside|::SYMBOL_NONE || spec == |pside|::SPEC_NONE -> ApplicationPublication { .. },
+        id == |lpir|::MACHINE_NONE || id > workspace.lowered.machine_count || index >= workspace.lowered.machines.length -> ApplicationPublication { .. },
+        _ -> {
+            let row: |lpir|::LoweredMachine = workspace.lowered.machines[index];
+            let context: u64 = (row.param_start as u64) + 1;
+            transition {
+                row.sym_id != symbol || row.spec_id != spec || row.param_count != 2 -> ApplicationPublication { .. },
+                context >= (workspace.lowered.local_count as u64) || context >= workspace.lowered.locals.length -> ApplicationPublication { .. },
+                _ -> {
+                    let ty: u32 = workspace.lowered.locals[context].type_id;
+                    let owner: u32 = |tside|::type_data_a(@workspace.typed.pool, ty);
+                    transition |tside|::type_kind(@workspace.typed.pool, ty) == |tside|::TY_KIND_DATA && |lpir|::record_for(@workspace.lowered, owner) in |lpir|::SourceRecord::Opaque {
+                        true -> publish_callable(id, symbol, target, workspace, publish_workspace, output),
+                        false -> ApplicationPublication { .. }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine publish_callable(
+    expected: u32,
+    symbol: u32,
+    target: u8,
+    workspace: @Stage06Workspace,
+    publish_workspace: @mutable ApplicationPublicationWorkspace,
+    output: @mutable [u8]
+) -> ApplicationPublication
+    crashes? Trap {
+    let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.resolved, target);
+    let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_checked_callable(
+        @workspace.resolved,
+        @workspace.typed,
+        @workspace.lowered,
+        @workspace.verdict,
+        @custody,
+        |stage07_canonical|::CallablePurpose::Application,
+        expected,
+        symbol,
+        @mutable publish_workspace.publication,
+        output
+    );
+    ApplicationPublication {
+        ok: published.result.ok && published.result.entry_machine_id == (expected as u64),
+        written: published.result.written,
+        entry_machine_id: published.result.entry_machine_id,
+        fingerprint: published.fingerprint
+    }
+}
+
 // A bound Linux CLI entry has one process argument. Resolve the original
 // free symbol again and require its exact checked specialization. Ordinary
 // source runs still select a nullary entry through publish_for_entry.
@@ -2193,27 +2263,7 @@ public machine publish_checked_cli_application(
                     ApplicationPublication { .. },
                 !|views|::shared_byte_list(@workspace.typed.pool, workspace.lowered.locals[parameter].type_id) -> ApplicationPublication { .. },
                 !direct_application(name_id, @entries[..], @workspace.parsed.roots, workspace, 0) -> ApplicationPublication { .. },
-                _ -> {
-                    let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.resolved, target);
-                    let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_checked_callable(
-                        @workspace.resolved,
-                        @workspace.typed,
-                        @workspace.lowered,
-                        @workspace.verdict,
-                        @custody,
-                        |stage07_canonical|::CallablePurpose::Application,
-                        expected as u32,
-                        symbol,
-                        @mutable publish_workspace.publication,
-                        output
-                    );
-                    ApplicationPublication {
-                        ok: published.result.ok && published.result.entry_machine_id == expected,
-                        written: published.result.written,
-                        entry_machine_id: published.result.entry_machine_id,
-                        fingerprint: published.fingerprint
-                    }
-                }
+                _ -> publish_callable(expected as u32, symbol, target, workspace, publish_workspace, output)
             }
         }
     }

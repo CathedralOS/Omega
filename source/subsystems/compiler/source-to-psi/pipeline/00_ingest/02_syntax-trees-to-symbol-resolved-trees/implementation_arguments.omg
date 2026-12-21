@@ -212,7 +212,7 @@ public machine argument(
     let owner: u64 = target as u64;
     let index: u64 = reference.arena_index as u64;
     transition {
-        !resolved.has_file_selection || owner == 0 || owner > |symbols|::MAX_SYMBOLS -> false,
+        owner == 0 || owner > |symbols|::MAX_SYMBOLS -> false,
         resolved.symbol_kind[owner - 1] != |symbols|::KIND_DATA && resolved.symbol_kind[owner - 1] != |symbols|::KIND_TRAIT -> false,
         reference.generation != tables.text.sources[0].generation || index == 0 || index > tables.type_references.count || index > tables.type_references.nodes.length || index > resolved.type_syms.length ->
             false,

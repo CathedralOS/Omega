@@ -3576,6 +3576,44 @@ public machine test_direct_recursion_cannot_hide_a_negative_array_element()
 
 // The prepared page is already gone when streaming starts. All the
 // selected record facts must come from the module-wide preparation table.
+public machine test_selected_layout_policy_publication()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    let source: @[u8] = "data Sample [copy] { value: u64; } boundary data Context; trait Layout<T> { machine plan(schema: Sample, target: Context) -> Sample reaches none; } boundary data Storage<T, const P: Layout<T>>; Other satisfies Layout<Sample> { machine plan(schema: Sample, target: Context) -> Sample { schema } } Selected satisfies Layout<Sample> { machine plan(schema: Sample, target: Context) -> Sample { schema } } data View = Storage<Sample, Selected>;";
+    check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let alias: u32 = named(@work.resolved, |side|::ROOT_SYMBOL, "View", |side|::KIND_TYPE_ALIAS);
+    let storage: u32 = named(@work.resolved, |side|::ROOT_SYMBOL, "Storage", |side|::KIND_DATA);
+    let owner: u32 = named(@work.resolved, |side|::ROOT_SYMBOL, "Selected", |side|::KIND_CONFORMANCE);
+    let member: u32 = named(@work.resolved, owner, "plan", |side|::KIND_MACHINE);
+    check(alias > 0 && alias <= work.typed.sym_types.length && storage > 0 && storage <= work.resolved.layout_types.length);
+    check(owner != 0 && member != 0 && work.lowered.machine_count == 2 && work.lowered.machines[1].sym_id == member);
+    let record: u32 = work.typed.sym_types[alias - 1];
+    check(record != |types|::TYPE_NONE);
+    check(!|envelope|::publish_selected_layout(record, 2, @work, @mutable publication, @mutable bytes[..]).ok);
+    // Supply the installed vocabulary fact on the otherwise local fixture.
+    work.resolved.layout_types[storage - 1] = |side|::LAYOUT_STORAGE;
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_selected_layout(record, 2, @work, @mutable publication, @mutable bytes[..]);
+    check(result.ok && result.entry_machine_id == 2 && result.written > 0 && result.written <= bytes.length);
+    work.lowered.machines[1].sym_id = work.lowered.machines[0].sym_id;
+    let stale: |envelope|::ApplicationPublication = |envelope|::publish_selected_layout(record, 2, @work, @mutable publication, @mutable bytes[..]);
+    check(!stale.ok && stale.written == 0 && stale.entry_machine_id == 0);
+    let wrong: @[u8] = "trait Layout<T> {} boundary data Storage<T, const P: Layout<T>>; Selected satisfies Layout<u8> {} data View = Storage<i8, Selected>;";
+    check(|envelope|::parse_through_check_text(wrong, @mutable work) in |envelope|::ParseThroughCheckResult::TypeRefused);
+    check(work.typed.refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+
+    machine named(
+        resolved: @|side|::ResolvedSyntaxSideTable,
+        owner: u32,
+        text: @[u8],
+        kind: u8
+    ) -> u32 {
+        |side|::find_child_by_name_and_kind(resolved, owner, |side|::lookup_name_id(@resolved.names, text), kind)
+    }
+}
+
 public machine test_prepared_layout_survives_record_lowering()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {

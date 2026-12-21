@@ -93,7 +93,7 @@ public machine prepare(
 ) {
     let first: u64 = arguments.start.arena_index as u64;
     transition {
-        !resolved.has_file_selection || arguments.count != 2 || !has_kind(resolved, owner, |symbols|::KIND_DATA) -> {},
+        arguments.count != 2 || !has_kind(resolved, owner, |symbols|::KIND_DATA) -> {},
         first == 0 || first >= tables.type_references.argument_count || first >= tables.type_references.arguments.length -> {},
         arguments.start.generation != tables.text.sources[0].generation -> {},
         _ -> {
