@@ -306,15 +306,28 @@ fn proof_nodes_equal(left: &ProofNode, right: &ProofNode) -> bool {
     proof_rules_equal(&left.rule, &right.rule)
 }
 
-// Short-circuit shared DAG subtrees by pointer identity so diamond graphs don't blow up exponentially.
-#[inline]
-fn push_pair<'a>(
-    stack: &mut PendingWork<(&'a ProofNode, &'a ProofNode)>,
-    left: &'a Arc<ProofNode>,
-    right: &'a Arc<ProofNode>,
-) {
-    if !Arc::ptr_eq(left, right) {
-        stack.push((left, right));
+struct Comparison<'a> {
+    pending: PendingWork<(&'a ProofNode, &'a ProofNode)>,
+    shared: arena::HandleKeyMap<(*const ProofNode, *const ProofNode), ()>,
+}
+
+impl<'a> Comparison<'a> {
+    fn push(&mut self, left: &'a Arc<ProofNode>, right: &'a Arc<ProofNode>) {
+        if Arc::ptr_eq(left, right) {
+            return;
+        }
+        // Two separate allocations can describe the same diamond. Queue
+        // each shared pair once, keeping both DAGs borrowed until we finish.
+        // Unique edges on a chain need no table entry.
+        if (Arc::strong_count(left) > 1 || Arc::strong_count(right) > 1)
+            && self
+                .shared
+                .insert((Arc::as_ptr(left), Arc::as_ptr(right)), ())
+                .is_some()
+        {
+            return;
+        }
+        self.pending.push((left, right));
     }
 }
 
@@ -322,14 +335,14 @@ fn proof_rules_equal(left: &ProofRule, right: &ProofRule) -> bool {
     if std::ptr::eq(left, right) {
         return true;
     }
-    let mut stack = PendingWork::new();
+    let mut stack = Comparison {
+        pending: PendingWork::new(),
+        shared: arena::HandleKeyMap::default(),
+    };
     if !compare_rules_step(left, right, &mut stack) {
         return false;
     }
-    while let Some((left, right)) = stack.pop() {
-        if std::ptr::eq(left, right) {
-            continue;
-        }
+    while let Some((left, right)) = stack.pending.pop() {
         if left.conclusion != right.conclusion {
             return false;
         }
@@ -343,7 +356,7 @@ fn proof_rules_equal(left: &ProofRule, right: &ProofRule) -> bool {
 fn compare_rules_step<'a>(
     left: &'a ProofRule,
     right: &'a ProofRule,
-    stack: &mut PendingWork<(&'a ProofNode, &'a ProofNode)>,
+    stack: &mut Comparison<'a>,
 ) -> bool {
     match (left, right) {
         (ProofRule::IntegerFloatExact, ProofRule::IntegerFloatExact)
@@ -360,12 +373,12 @@ fn compare_rules_step<'a>(
         ) => {
             match (left_computed, right_computed) {
                 (Some(left_computed), Some(right_computed)) => {
-                    push_pair(stack, left_computed, right_computed);
+                    stack.push(left_computed, right_computed);
                 }
                 (None, None) => {}
                 _ => return false,
             }
-            push_pair(stack, left_premise, right_premise);
+            stack.push(left_premise, right_premise);
             true
         }
         (
@@ -382,9 +395,9 @@ fn compare_rules_step<'a>(
                 return false;
             }
             for (left_eq, right_eq) in left_equalities.iter().zip(right_equalities.iter()).rev() {
-                push_pair(stack, left_eq, right_eq);
+                stack.push(left_eq, right_eq);
             }
-            push_pair(stack, left_premise, right_premise);
+            stack.push(left_premise, right_premise);
             true
         }
         (
@@ -433,7 +446,7 @@ fn compare_rules_step<'a>(
                 order: right_premise,
             },
         ) => {
-            push_pair(stack, left_premise, right_premise);
+            stack.push(left_premise, right_premise);
             true
         }
         (ProofRule::Primitive(left), ProofRule::Primitive(right)) => left == right,
@@ -451,7 +464,7 @@ fn compare_rules_step<'a>(
                 return false;
             }
             for (left_node, right_node) in left.iter().zip(right.iter()).rev() {
-                push_pair(stack, left_node, right_node);
+                stack.push(left_node, right_node);
             }
             true
         }
@@ -468,7 +481,7 @@ fn compare_rules_step<'a>(
             if left_index != right_index {
                 return false;
             }
-            push_pair(stack, left_conj, right_conj);
+            stack.push(left_conj, right_conj);
             true
         }
         (
@@ -484,7 +497,7 @@ fn compare_rules_step<'a>(
             if left_index != right_index {
                 return false;
             }
-            push_pair(stack, left_disjunct, right_disjunct);
+            stack.push(left_disjunct, right_disjunct);
             true
         }
         (
@@ -502,9 +515,9 @@ fn compare_rules_step<'a>(
             }
             for (left_branch, right_branch) in left_branches.iter().zip(right_branches.iter()).rev()
             {
-                push_pair(stack, left_branch, right_branch);
+                stack.push(left_branch, right_branch);
             }
-            push_pair(stack, left_disj, right_disj);
+            stack.push(left_disj, right_disj);
             true
         }
         (
@@ -587,8 +600,8 @@ fn compare_rules_step<'a>(
                 middle_to_right: right_b,
             },
         ) => {
-            push_pair(stack, left_b, right_b);
-            push_pair(stack, left_a, right_a);
+            stack.push(left_b, right_b);
+            stack.push(left_a, right_a);
             true
         }
         (
@@ -604,7 +617,7 @@ fn compare_rules_step<'a>(
             if left_addend != right_addend {
                 return false;
             }
-            push_pair(stack, left_relation, right_relation);
+            stack.push(left_relation, right_relation);
             true
         }
         (
@@ -619,9 +632,9 @@ fn compare_rules_step<'a>(
                 order: right_order,
             },
         ) => {
-            push_pair(stack, left_order, right_order);
-            push_pair(stack, left_larger, right_larger);
-            push_pair(stack, left_smaller, right_smaller);
+            stack.push(left_order, right_order);
+            stack.push(left_larger, right_larger);
+            stack.push(left_smaller, right_smaller);
             true
         }
         (
@@ -639,8 +652,8 @@ fn compare_rules_step<'a>(
             if left_endpoint != right_endpoint {
                 return false;
             }
-            push_pair(stack, left_equality, right_equality);
-            push_pair(stack, left_relation, right_relation);
+            stack.push(left_equality, right_equality);
+            stack.push(left_relation, right_relation);
             true
         }
         (
@@ -656,7 +669,7 @@ fn compare_rules_step<'a>(
             if left_witness != right_witness {
                 return false;
             }
-            push_pair(stack, left_root, right_root);
+            stack.push(left_root, right_root);
             true
         }
         (
@@ -686,8 +699,8 @@ fn compare_rules_step<'a>(
             if left_axiom != right_axiom {
                 return false;
             }
-            push_pair(stack, left_b, right_b);
-            push_pair(stack, left_a, right_a);
+            stack.push(left_b, right_b);
+            stack.push(left_a, right_a);
             true
         }
         (
@@ -703,7 +716,7 @@ fn compare_rules_step<'a>(
             if left_witness != right_witness {
                 return false;
             }
-            push_pair(stack, left_root, right_root);
+            stack.push(left_root, right_root);
             true
         }
         (
@@ -804,11 +817,11 @@ mod tests {
     }
 
     #[test]
-    fn deep_diamond_dag_proof_node_drops_on_one_mib_stack() {
-        run_on_small_stack(|| {
+    fn independent_diamonds_compare_and_drop_on_one_mib_stack() {
+        fn diamond(leaf: PrimitiveJudgment) -> Arc<ProofNode> {
             let mut node = Arc::new(ProofNode {
                 conclusion: Proposition::Truth,
-                rule: ProofRule::Primitive(PrimitiveJudgment::Truth),
+                rule: ProofRule::Primitive(leaf),
             });
             for _ in 0..DEEP_CHAIN {
                 node = Arc::new(ProofNode {
@@ -819,11 +832,39 @@ mod tests {
                     },
                 });
             }
-            let cloned = Arc::clone(&node);
-            assert_eq!(node, cloned);
-            drop(cloned);
-            drop(node);
+            node
+        }
+
+        run_on_small_stack(|| {
+            let left = diamond(PrimitiveJudgment::Truth);
+            let right = diamond(PrimitiveJudgment::Truth);
+            assert!(left == right);
+            assert!(left == Arc::clone(&left));
+            assert!(left != diamond(PrimitiveJudgment::ReflexiveEquality));
         });
+    }
+
+    #[test]
+    fn one_shared_premise_must_match_every_distinct_counterpart() {
+        let leaf = |kind| {
+            Arc::new(ProofNode {
+                conclusion: Proposition::Truth,
+                rule: ProofRule::Primitive(kind),
+            })
+        };
+        let common = leaf(PrimitiveJudgment::Truth);
+        let shared = ProofRule::ConjunctionIntroduction(vec![Arc::clone(&common), common]);
+        let distinct = ProofRule::ConjunctionIntroduction(vec![
+            leaf(PrimitiveJudgment::Truth),
+            leaf(PrimitiveJudgment::Truth),
+        ]);
+        let different = ProofRule::ConjunctionIntroduction(vec![
+            leaf(PrimitiveJudgment::ReflexiveEquality),
+            leaf(PrimitiveJudgment::Truth),
+        ]);
+        assert_eq!(shared, distinct);
+        assert_ne!(shared, different);
+        assert_ne!(different, shared);
     }
 
     #[test]
