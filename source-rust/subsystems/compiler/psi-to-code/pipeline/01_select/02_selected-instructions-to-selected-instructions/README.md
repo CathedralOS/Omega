@@ -14,6 +14,17 @@ retains intermediate plans to check how proofs cross the stage.
 
 The [packed operation table](src/selected_rewrites/vector_promotion/vector_promotion.rs) supplies operand widths and the promotion form. Slot planning and block rewriting resolve the same target keys. Block rewriting also checks addresses before passing the selected form to [instruction lowering](src/selected_rewrites/vector_promotion/vectors/packed_inst_promotion.rs).
 
+When automatic vectorization and packed promotion are enabled, the
+[straight-line pass](src/selected_rewrites/vector_promotion/vectors/slp.rs)
+walks back from consecutive stores through single-use arithmetic trees.
+For example, four word sums can read bytes 0–15 and 64–79 from one base
+and write bytes 128–143. Every instruction in the span must belong to the
+trees. Unknown pointer relationships, overlapping ranges, intervening calls
+and escaping results keep the original scalar code. The pass compares issue
+costs and uses the [packed forms](../../../representations/selected-instructions/analyses/src/auto_vectorize/straight_line.rs)
+proved for that block. It can use NEON or SSE2, AVX2 and AVX-512, with
+AVX-512BW required for byte and halfword lanes.
+
 A signed conversion helper can become a sign extension after inlining
 and packed promotion. When selection allowed automatic vectorization,
 promotion checks those newly exposed maps with the same
