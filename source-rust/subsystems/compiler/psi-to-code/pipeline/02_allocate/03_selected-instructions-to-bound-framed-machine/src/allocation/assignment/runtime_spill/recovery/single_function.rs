@@ -176,6 +176,7 @@ pub(crate) struct SingleFunctionRecovered {
     pub(super) recorded: Vec<PostAllocationSelectedTransformation>,
 }
 
+#[derive(Clone)]
 pub(crate) struct SingleFunctionRecoveryInput<'a> {
     pub(crate) function_index: usize,
     pub(crate) initial_program: selected_instructions::SelectedProgram,
@@ -221,29 +222,28 @@ pub(super) fn recover_with_callees(
     callees: Callees<'_>,
     search: selected_instruction_analyses::RecoverySearch,
 ) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
-    let SingleFunctionRecoveryInput {
-        function_index,
-        initial_program,
-        initial_facts,
-        initial_failure,
-        pending_pressure,
-        environment,
-        availability,
-        budget,
-    } = input;
-    let try_pass = |scope, allow_shared, priorities: &[VirtualRegisterId]| {
+    // A shortage chooses which recovery to try next. It must never be
+    // grounds for refusing a program. If no alternative works, run the
+    // original search from the same input with pruning disabled.
+    let mut skipped = false;
+    let result = try_scopes(&input, callees, search, Some(&mut skipped));
+    if result.is_err() && skipped {
+        return try_scopes(&input, callees, search, None);
+    }
+    result
+}
+
+fn try_scopes(
+    input: &SingleFunctionRecoveryInput<'_>,
+    callees: Callees<'_>,
+    search: selected_instruction_analyses::RecoverySearch,
+    mut skipped: Option<&mut bool>,
+) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
+    let pending_pressure = &input.pending_pressure;
+    let mut try_pass = |scope, allow_shared, priorities: &[VirtualRegisterId]| {
         let mut spilled = false;
         let result = recover_single_function_pass(
-            SingleFunctionRecoveryInput {
-                function_index,
-                initial_program: initial_program.clone(),
-                initial_facts: initial_facts.clone(),
-                initial_failure: initial_failure.clone(),
-                pending_pressure: pending_pressure.clone(),
-                environment,
-                availability,
-                budget,
-            },
+            input.clone(),
             RecoveryPassOptions {
                 scope,
                 callees,
@@ -252,10 +252,11 @@ pub(super) fn recover_with_callees(
                 search,
             },
             &mut spilled,
+            skipped.as_deref_mut(),
         );
         (result, spilled)
     };
-    let try_recovery = |scope, allow_shared| {
+    let mut try_recovery = |scope, allow_shared| {
         // Large backlogs often need the interfering-domain retry. Each
         // scope must score its own ordinary run before considering a plan.
         if (matches!(scope, RewriteScope::FailedDomain)
@@ -266,11 +267,11 @@ pub(super) fn recover_with_callees(
                 mode,
                 scope,
                 allow_shared,
-                &initial_program,
-                &initial_facts,
-                &initial_failure,
-                &pending_pressure,
-                environment,
+                &input.initial_program,
+                &input.initial_facts,
+                &input.initial_failure,
+                pending_pressure,
+                input.environment,
                 callees,
                 |priorities| try_pass(scope, allow_shared, priorities),
             );
@@ -297,36 +298,7 @@ pub(super) fn recover_with_callees(
                 crate::allocation::RegisterHomeError::NoCompatibleHome { .. },
             )),
             true,
-        ) => {
-            // The final retry disables shared spill slots. Compare like
-            // with like here too, preserving the ordinary result on ties.
-            if pending_pressure.len() >= frontier::MAX_STEPS
-                && frontier::Mode::selected(search).is_some()
-            {
-                return try_recovery(RewriteScope::InterferingDomains, false).0;
-            }
-            let mut retry_spilled = false;
-            recover_single_function_pass(
-                SingleFunctionRecoveryInput {
-                    function_index,
-                    initial_program,
-                    initial_facts,
-                    initial_failure: initial_failure.clone(),
-                    pending_pressure,
-                    environment,
-                    availability,
-                    budget,
-                },
-                RecoveryPassOptions {
-                    scope: RewriteScope::InterferingDomains,
-                    callees,
-                    allow_shared: false,
-                    priorities: &[],
-                    search,
-                },
-                &mut retry_spilled,
-            )
-        }
+        ) => try_recovery(RewriteScope::InterferingDomains, false).0,
         (Err(error), _) => Err(error),
     }
 }
@@ -417,6 +389,7 @@ fn recover_single_function_pass(
     input: SingleFunctionRecoveryInput<'_>,
     options: RecoveryPassOptions<'_>,
     performed_spill: &mut bool,
+    mut skipped: Option<&mut bool>,
 ) -> Result<SingleFunctionRecovered, RuntimeSpillAllocationError> {
     let SingleFunctionRecoveryInput {
         function_index: func_idx,
@@ -446,6 +419,7 @@ fn recover_single_function_pass(
     // Allow a trial to resolve the initial backlog, but bound additional
     // rewrites. The ordinary pass remains the fallback.
     let trial_limit = frontier::MAX_STEPS + pending_pressure.len().min(512);
+    let mut previous_pressure = Vec::new();
     let mut failure = initial_failure;
     let mut current = RuntimeSpillStepRewrite::Merged(initial_program);
     let mut analysis_source = current.clone();
@@ -515,6 +489,7 @@ fn recover_single_function_pass(
             return Err(RuntimeSpillAllocationError::Homes(failure));
         }
         let selected = current.selected();
+        let fresh_round = batch_indices.is_empty();
         let failure_function = match &failure {
             crate::allocation::RegisterHomeError::NoCompatibleHome { function, .. }
             | crate::allocation::RegisterHomeError::NoCommonCandidate { function, .. }
@@ -626,6 +601,38 @@ fn recover_single_function_pass(
                 environment.target().architecture,
             )
         });
+        // Only compare fresh probes. Queued spills retire victims before
+        // their rewrites change the interference graph.
+        if fresh_round
+            && allow_shared
+            && *performed_spill
+            && callees.is_none()
+            && priorities.is_empty()
+            && let Some(skipped) = skipped.as_deref_mut()
+            && matches!(
+                failure,
+                crate::allocation::RegisterHomeError::NoCompatibleHome { .. }
+            )
+        {
+            let repeated =
+                previous_pressure.split_last() == Some((&failure, pending_pressure.as_slice()));
+            if repeated
+                && let Some(index) = batch_indices.get(pressured).and_then(Option::as_ref)
+                && frontier::exhausted_pressure(
+                    &failure,
+                    &pending_pressure,
+                    roster,
+                    index,
+                    &current_facts.range_functions()[pressured],
+                    &current_facts.legality_functions()[pressured],
+                )
+            {
+                *skipped = true;
+                break;
+            }
+            previous_pressure.clone_from(&pending_pressure);
+            previous_pressure.push(failure.clone());
+        }
         if !priorities.is_empty() && roster.priorities.is_empty() {
             roster.priorities.extend_from_slice(priorities);
         }

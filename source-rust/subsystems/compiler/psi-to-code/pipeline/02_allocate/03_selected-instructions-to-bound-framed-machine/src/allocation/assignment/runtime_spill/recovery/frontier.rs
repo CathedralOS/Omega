@@ -98,6 +98,75 @@ fn seeds_for_search(
         .collect()
 }
 
+/// A failed home can have thousands of spillable neighbors while a smaller
+/// clique has already exhausted its spill candidates. Look only at
+/// singleton domains in the focused adjacency rows. Missing rows, wide
+/// masks and tied values simply leave the ordinary search running.
+pub(super) fn exhausted_pressure(
+    first: &RegisterHomeError,
+    pending: &[RegisterHomeError],
+    roster: &FunctionRoster,
+    index: &BatchFunctionIndex,
+    ranges: &FunctionLiveRanges,
+    legality: &FunctionAllocationLegality,
+) -> bool {
+    use crate::allocation::home_assignment::compute::{conflicts, domain};
+
+    // Limit work on high-degree nodes. Any clique found in this prefix
+    // also exists in the full graph.
+    const MAX_NEIGHBORS: usize = 512;
+    let retired_views = |register: Register| {
+        if roster.active_position(register).is_some()
+            || index.components.has_multiple_members(register)
+        {
+            return None;
+        }
+        let rows = &legality.virtual_registers;
+        let row = rows
+            .get(register.0 as usize)
+            .filter(|row| row.virtual_register == register)
+            .or_else(|| {
+                let position = rows
+                    .binary_search_by_key(&register, |row| row.virtual_register)
+                    .ok()?;
+                rows.get(position)
+            })?;
+        domain::inline_common_views(row)
+    };
+    for seed in std::iter::once(first)
+        .chain(pending.iter().rev())
+        .take(MAX_PEERS)
+        .filter_map(failed)
+    {
+        let Some(palette) = retired_views(seed) else {
+            continue;
+        };
+        let capacity = palette.count_ones() as usize;
+        if capacity >= MAX_PEERS {
+            continue;
+        }
+        let mut members = vec![seed];
+        for &neighbor in index
+            .register_neighbors(ranges, seed)
+            .iter()
+            .take(MAX_NEIGHBORS)
+        {
+            if let Some(views) = retired_views(neighbor)
+                && views & palette == views
+                && members.iter().all(|&member| {
+                    conflicts::registers_interfere(member, neighbor, &ranges.interference)
+                })
+            {
+                members.push(neighbor);
+                if members.len() > capacity {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// Start with the failed values. A greedy extension can miss a witness but
 /// every returned set has an ordinary interference edge for every pair.
 fn clique(adjacency: &[u64], seeds: &[usize], capacity: usize) -> Option<Vec<usize>> {
@@ -612,6 +681,89 @@ fn choose<Outcome>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exhausted_call_survivors_need_more_views_than_their_common_palette() {
+        use register_homes::{VirtualLegalitySpan, VirtualRegisterAllocationLegality};
+        use register_model::{RegisterClassId, RegisterViewId};
+        use selected_instructions::{LiveRangePoint, SelectedBlockId, VirtualInterference};
+        use semantic_vocabulary::MachineId;
+
+        // The self-host build had nine mutually interfering values across a
+        // call with six preserved views. Renumber just that induced subgraph.
+        let machine = MachineId::new(1).unwrap();
+        let check = |count: u32, active: u32, omit_edge: bool, extra_view: bool| {
+            let mut ranges = FunctionLiveRanges {
+                machine,
+                block_domains: Vec::new(),
+                virtual_registers: Vec::new(),
+                architectural_units: Vec::new(),
+                interference: Default::default(),
+                tied_pairs: Vec::new(),
+                edge_transfers: Vec::new(),
+                copy_affinities: Vec::new(),
+                early_clobbers: Vec::new(),
+                consecutive_tuples: Vec::new(),
+            };
+            for lower in 0..count {
+                for higher in lower + 1..count {
+                    if !omit_edge || (lower, higher) != (0, 1) {
+                        ranges.interference.push(VirtualInterference {
+                            lower: VirtualRegisterId(lower),
+                            higher: VirtualRegisterId(higher),
+                        });
+                    }
+                }
+            }
+            let legality = FunctionAllocationLegality {
+                machine,
+                virtual_registers: (0..count)
+                    .map(|register| VirtualRegisterAllocationLegality {
+                        virtual_register: VirtualRegisterId(register),
+                        class: RegisterClassId(0),
+                        spans: [8, if extra_view && register == 0 { 7 } else { 6 }]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(block, views)| VirtualLegalitySpan {
+                                block: SelectedBlockId(block as u32),
+                                start: LiveRangePoint(2 * block as u32),
+                                end: LiveRangePoint(2 * block as u32 + 2),
+                                candidates: (0..views)
+                                    .map(RegisterViewId)
+                                    .collect::<Vec<_>>()
+                                    .into(),
+                            })
+                            .collect(),
+                        early_clobber_points: Vec::new(),
+                        entry_transitions: Vec::new(),
+                    })
+                    .collect(),
+            };
+            let roster = FunctionRoster::new(
+                0,
+                (0..active)
+                    .map(|register| (0, VirtualRegisterId(register)))
+                    .collect(),
+            );
+            exhausted_pressure(
+                &RegisterHomeError::NoCompatibleHome {
+                    function: 0,
+                    register: count - 1,
+                },
+                &[],
+                &roster,
+                &BatchFunctionIndex::new(&ranges),
+                &ranges,
+                &legality,
+            )
+        };
+        assert!(check(9, 0, false, false));
+        assert!(check(7, 0, false, false));
+        assert!(!check(6, 0, false, false));
+        assert!(!check(7, 1, false, false));
+        assert!(!check(7, 0, true, false));
+        assert!(!check(7, 0, false, true));
+    }
 
     #[test]
     fn large_backlog_preserves_first_failure_and_bounds_search_in_retry_order() {

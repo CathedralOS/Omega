@@ -436,6 +436,14 @@ fn interval_bounds(
     Ok((first.start, last.end))
 }
 
+/// Only a complete inline set can bound the number of homes during recovery.
+pub(crate) fn inline_common_views(
+    register: &VirtualRegisterAllocationLegality,
+) -> Option<RegisterMask> {
+    let candidates = common_candidates_repr(0, register).ok()?;
+    candidates.overflow.is_empty().then_some(candidates.mask)
+}
+
 fn common_candidates_repr(
     function: usize,
     register: &VirtualRegisterAllocationLegality,
