@@ -4,53 +4,16 @@
 
 use {backend_register_model}/register_vocabulary.omg as rv;
 use operands.omg as op;
+use addressing.omg as memory;
 
 // MachineAlternativeChoiceRule tags.
 public const CHOICE_RULE_UNIQUE_APPLICABLE_IN_CATALOG_ORDER_V1: u8 = 0u8;
-
-// PhysicalAddressOperation tags matching instructions.rs.
-public const ADDR_NONE: u8 = 0u8;
-public const ADDR_ACCESSOR_SCALAR_ACCESS: u8 = 1u8;
-public const ADDR_SAVE_FLOATING_CONTROL: u8 = 2u8;
-public const ADDR_RESTORE_FLOATING_CONTROL: u8 = 3u8;
-public const ADDR_LOAD_PACKED: u8 = 4u8;
-public const ADDR_STORE_PACKED: u8 = 5u8;
-public const ADDR_HOSTED_WRITE_BYTE_I32: u8 = 7u8;
-public const ADDR_STORE: u8 = 8u8;
-public const ADDR_ADDRESS_OFFSET: u8 = 9u8;
-public const ADDR_LOAD_INDEXED: u8 = 12u8;
-public const ADDR_STORE_INDEXED: u8 = 13u8;
-public const ADDR_COMPARE_MEM_I64: u8 = 14u8;
-public const ADDR_COMPARE_MEM_I64_IMM: u8 = 15u8;
-public const ADDR_ADD_MEM_I64: u8 = 16u8;
-public const ADDR_LOAD64: u8 = 17u8;
-public const ADDR_LOAD8: u8 = 18u8;
-public const ADDR_LOAD16: u8 = 19u8;
-public const ADDR_LOAD32: u8 = 20u8;
-public const ADDR_STORE64: u8 = 21u8;
-public const ADDR_LOAD_FRAME: u8 = 22u8;
-public const ADDR_STORE_FRAME: u8 = 23u8;
-public const ADDR_FRAME_ADDRESS: u8 = 24u8;
-
-public data PhysicalAddressOperation [copy] {
-    kind: u8;
-    base_operand: u16;
-    index_operand: u16;
-    slot: u32;
-    byte_offset_u32: u32;
-    byte_offset_i32: i32;
-    byte_size: u8;
-    scale: u8;
-    mem_on_left: bool8;
-    form_or_width: u8;
-    contract: [u8; 32];
-}
 
 public data PostAllocationMachineInstruction [copy] {
     instruction_id: u32;
     alternative_index: u32;
     operands_range: |rv|::SliceRange;
-    address: PhysicalAddressOperation;
+    address: |memory|::PhysicalAddressOperation;
     implicit_unit_uses: |rv|::RegisterUnitList6;
     implicit_unit_defs: |rv|::RegisterUnitList6;
     implicit_unit_clobbers: |rv|::RegisterUnitList6;

@@ -4,6 +4,8 @@
 // 1:1 Omega port of:
 // - `selected-instructions/src/operations/instructions/effect_introspection.rs`
 // - `selected-instructions/src/operations/instructions/slot_introspection.rs`
+use {native_machine_forms}/instruction_forms.omg as forms;
+
 // --- MemoryEffect ---
 public const MEM_EFFECT_NONE: u8 = 0u8;
 public const MEM_EFFECT_READ: u8 = 1u8;
@@ -136,7 +138,7 @@ public const SIK_VECTOR_ZERO_BYTES: u16 = 75u16;
 public const SIK_SCAN_OR_COMPARE_MEM_READ: u16 = 76u16;
 public const SIK_ADD_MEM_I64: u16 = 77u16;
 
-// Pure register, float, packed, flag, trapping, and branch ops (78..111)
+// Pure register, float, packed, flag, trapping, and branch ops (78..110)
 public const SIK_SCALAR_FLOAT_REG: u16 = 78u16;
 public const SIK_COPY_FLOAT64: u16 = 79u16;
 public const SIK_PACKED_PURE_REG: u16 = 80u16;
@@ -171,6 +173,24 @@ public const SIK_BITWISE_OR_SHIFT_WRAP: u16 = 108u16;
 public const SIK_EXACT_SHIFT_OR_MULTIPLY_NO_DCE: u16 = 109u16;
 public const SIK_EXTEND_SWAP_OR_BITWISE_NOT: u16 = 110u16;
 
+// Distinct selected forms that share memory effects.
+public const SIK_LOAD8_INDEXED: u16 = 111u16;
+public const SIK_LOAD16_INDEXED: u16 = 112u16;
+public const SIK_LOAD32_INDEXED: u16 = 113u16;
+public const SIK_LOAD64_INDEXED: u16 = 114u16;
+public const SIK_COMPARE_MEM_I64: u16 = 115u16;
+public const SIK_COMPARE_MEM_I64_IMMEDIATE: u16 = 116u16;
+public const SIK_PACKED_LOAD_256_FRAME: u16 = 117u16;
+public const SIK_PACKED_LOAD_512_FRAME: u16 = 118u16;
+public const SIK_PACKED_STORE_256_FRAME: u16 = 119u16;
+public const SIK_PACKED_STORE_512_FRAME: u16 = 120u16;
+
+public machine known_instruction_tag(
+    tag: u16
+) -> bool8 {
+    tag >= SIK_INVOKE_NO_NORMAL && tag <= SIK_PACKED_STORE_512_FRAME
+}
+
 public data FrameStorageSlotId [copy] {
     kind: u8;
     local_kind: u8;
@@ -188,6 +208,14 @@ public data SelectedInstructionKindDesc [copy] {
     byte_offset: u32;
     byte_size: u8;
     image_ref_kind: u8;
+    // Indexed and memory ALU forms carry a signed displacement. Frame and
+    // ordinary pointer offsets use byte_offset.
+    displacement: i32;
+    scale: u8;
+    signed: bool8;
+    mem_on_left: bool8;
+    form: |forms|::AccessorScalarForm;
+    contract: [u8; 32];
 }
 
 public data InstructionEffect [copy] {
@@ -336,7 +364,7 @@ public machine instruction_effect(
                                 true -> mk_effect(MEM_EFFECT_CALL_OR_BARRIER, true, true, false, false, false, false, false, true, false, REMAT_NONE),
                                 false ->
                                     match (t >= SIK_STORE && t <= SIK_PACKED_STORE_32) || (t >= SIK_STORE8_FRAME && t <= SIK_STORE_FLOAT64_FRAME)
-                                            || (t >= SIK_PACKED_MEM_WRITE_OP && t <= SIK_STORE_INDEXED) {
+                                            || (t >= SIK_PACKED_MEM_WRITE_OP && t <= SIK_STORE_INDEXED) || t == SIK_PACKED_STORE_256_FRAME || t == SIK_PACKED_STORE_512_FRAME {
                                         true -> mk_effect(MEM_EFFECT_WRITE, false, false, false, false, false, false, false, false, false, REMAT_NONE),
                                         false ->
                                             match t >= SIK_RETURN_SCALAR && t <= SIK_RETURN_UNIT {
@@ -402,7 +430,8 @@ machine effect_reads_and_pure(
                 true -> mk_effect(MEM_EFFECT_READ, false, false, false, false, false, false, false, false, false, REMAT_READ_ONLY_PACKED_LOAD),
                 false ->
                     match (t >= SIK_LOAD8 && t <= SIK_PACKED_LOAD_32_ZERO_EXTEND) || (t >= SIK_LOAD8_FRAME && t <= SIK_LOAD_FLOAT64_FRAME) || (t >= SIK_PACKED_LOAD_NON_PTR
-                            && t <= SIK_LOAD_INDEXED) {
+                            && t <= SIK_LOAD_INDEXED) || (t >= SIK_LOAD8_INDEXED && t <= SIK_LOAD64_INDEXED) || t == SIK_PACKED_LOAD_256_FRAME
+                            || t == SIK_PACKED_LOAD_512_FRAME {
                         true -> mk_effect(MEM_EFFECT_READ, false, false, false, false, false, false, false, false, false, REMAT_NONE),
                         false ->
                             match t == SIK_PACKED_MATERIALIZE_ZERO {
@@ -500,7 +529,7 @@ machine effect_scalar_and_misc(
                     match t >= SIK_COPY_BYTES && t <= SIK_VECTOR_ZERO_BYTES {
                         true -> mk_effect(MEM_EFFECT_WRITE, false, true, false, false, false, false, false, t == SIK_STREAMING_COPY, false, REMAT_NONE),
                         false ->
-                            match t == SIK_SCAN_OR_COMPARE_MEM_READ || t == SIK_ADD_MEM_I64 {
+                            match t == SIK_SCAN_OR_COMPARE_MEM_READ || t == SIK_ADD_MEM_I64 || t == SIK_COMPARE_MEM_I64 || t == SIK_COMPARE_MEM_I64_IMMEDIATE {
                                 true -> mk_effect(MEM_EFFECT_READ, false, true, false, false, false, false, false, false, false, REMAT_NONE),
                                 false ->
                                     match t == SIK_MATERIALIZE_I64 {
@@ -890,100 +919,38 @@ machine mk_frame_slot_ref(
 public machine slot_ref(
     desc: SelectedInstructionKindDesc
 ) -> InstructionSlotRef {
-    let t: u16 = desc.tag;
-    match t == SIK_LOAD8_FRAME {
-        true -> mk_frame_slot_ref(desc.slot, desc.byte_offset, SLOT_ACCESS_LOAD, 1u8),
-        false ->
-            match t == SIK_LOAD16_FRAME {
-                true -> mk_frame_slot_ref(desc.slot, desc.byte_offset, SLOT_ACCESS_LOAD, 2u8),
-                false ->
-                    match t == SIK_LOAD32_FRAME {
-                        true -> mk_frame_slot_ref(desc.slot, desc.byte_offset, SLOT_ACCESS_LOAD, 4u8),
-                        false ->
-                            match t == SIK_LOAD64_FRAME || t == SIK_LOAD_FLOAT64_FRAME {
-                                true -> mk_frame_slot_ref(desc.slot, desc.byte_offset, SLOT_ACCESS_LOAD, 8u8),
-                                false ->
-                                    match t == SIK_PACKED_LOAD_128_FRAME {
-                                        true -> mk_frame_slot_ref(desc.slot, desc.byte_offset, SLOT_ACCESS_LOAD, 16u8),
-                                        false ->
-                                            match t == SIK_PACKED_LOAD_128_FRAME_PAIR {
-                                                true -> mk_frame_slot_ref(desc.slot, desc.byte_offset, SLOT_ACCESS_LOAD, 32u8),
-                                                false -> slot_ref_stores_and_local(desc)
-                                            }
-                                    }
-                            }
-                    }
-            }
-    }
+    describe_slot(desc.tag, desc.slot, desc.byte_offset)
 }
 
-machine slot_ref_stores_and_local(
-    desc: SelectedInstructionKindDesc
+machine describe_slot(
+    t: u16,
+    slot: FrameStorageSlotId,
+    offset: u32
 ) -> InstructionSlotRef {
-    let t: u16 = desc.tag;
-    match t == SIK_STORE8_FRAME {
-        true -> mk_frame_slot_ref(desc.slot, desc.byte_offset, SLOT_ACCESS_STORE, 1u8),
-        false ->
-            match t == SIK_STORE16_FRAME {
-                true -> mk_frame_slot_ref(desc.slot, desc.byte_offset, SLOT_ACCESS_STORE, 2u8),
-                false ->
-                    match t == SIK_STORE32_FRAME {
-                        true -> mk_frame_slot_ref(desc.slot, desc.byte_offset, SLOT_ACCESS_STORE, 4u8),
-                        false ->
-                            match t == SIK_STORE64 || t == SIK_STORE_FLOAT64_FRAME {
-                                true -> mk_frame_slot_ref(desc.slot, desc.byte_offset, SLOT_ACCESS_STORE, 8u8),
-                                false ->
-                                    match t == SIK_PACKED_STORE_128_FRAME {
-                                        true -> mk_frame_slot_ref(desc.slot, desc.byte_offset, SLOT_ACCESS_STORE, 16u8),
-                                        false ->
-                                            match t == SIK_PACKED_STORE_128_FRAME_PAIR {
-                                                true -> mk_frame_slot_ref(desc.slot, desc.byte_offset, SLOT_ACCESS_STORE, 32u8),
-                                                false ->
-                                                    match t == SIK_FRAME_ADDRESS {
-                                                        true -> mk_frame_slot_ref(desc.slot, desc.byte_offset, SLOT_ACCESS_ADDRESS, 0u8),
-                                                        false ->
-                                                            match t == SIK_SAVE_FLOATING_CONTROL {
-                                                                true ->
-                                                                    InstructionSlotRef {
-                                                                        kind: SLOT_REF_DEDICATED_LOCAL,
-                                                                        frame_access: FrameSlotAccess {
-                                                                            some: false,
-                                                                            slot: FrameStorageSlotId { kind: 0u8, local_kind: 0u8, slot_index: 0u32 },
-                                                                            byte_offset: 0u32,
-                                                                            access: FrameSlotAccessKind { kind: SLOT_ACCESS_NONE, byte_width: 0u8 }
-                                                                        },
-                                                                        dedicated_local: LocalStorageSlotId {
-                                                                            local_kind: desc.slot.local_kind,
-                                                                            slot_index: desc.slot.slot_index
-                                                                        },
-                                                                        dedicated_writes: true
-                                                                    },
-                                                                false ->
-                                                                    match t == SIK_HOSTED_WRITE_BYTE_I32 || t == SIK_RESTORE_FLOATING_CONTROL {
-                                                                        true ->
-                                                                            InstructionSlotRef {
-                                                                                kind: SLOT_REF_DEDICATED_LOCAL,
-                                                                                frame_access: FrameSlotAccess {
-                                                                                    some: false,
-                                                                                    slot: FrameStorageSlotId { kind: 0u8, local_kind: 0u8, slot_index: 0u32 },
-                                                                                    byte_offset: 0u32,
-                                                                                    access: FrameSlotAccessKind { kind: SLOT_ACCESS_NONE, byte_width: 0u8 }
-                                                                                },
-                                                                                dedicated_local: LocalStorageSlotId {
-                                                                                    local_kind: desc.slot.local_kind,
-                                                                                    slot_index: desc.slot.slot_index
-                                                                                },
-                                                                                dedicated_writes: false
-                                                                            },
-                                                                        false -> empty_slot_ref()
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    transition {
+        t == SIK_LOAD8_FRAME -> mk_frame_slot_ref(slot, offset, SLOT_ACCESS_LOAD, 1),
+        t == SIK_LOAD16_FRAME -> mk_frame_slot_ref(slot, offset, SLOT_ACCESS_LOAD, 2),
+        t == SIK_LOAD32_FRAME -> mk_frame_slot_ref(slot, offset, SLOT_ACCESS_LOAD, 4),
+        t == SIK_LOAD64_FRAME || t == SIK_LOAD_FLOAT64_FRAME -> mk_frame_slot_ref(slot, offset, SLOT_ACCESS_LOAD, 8),
+        t == SIK_PACKED_LOAD_128_FRAME -> mk_frame_slot_ref(slot, offset, SLOT_ACCESS_LOAD, 16),
+        t == SIK_PACKED_LOAD_128_FRAME_PAIR || t == SIK_PACKED_LOAD_256_FRAME -> mk_frame_slot_ref(slot, offset, SLOT_ACCESS_LOAD, 32),
+        t == SIK_PACKED_LOAD_512_FRAME -> mk_frame_slot_ref(slot, offset, SLOT_ACCESS_LOAD, 64),
+        t == SIK_STORE8_FRAME -> mk_frame_slot_ref(slot, offset, SLOT_ACCESS_STORE, 1),
+        t == SIK_STORE16_FRAME -> mk_frame_slot_ref(slot, offset, SLOT_ACCESS_STORE, 2),
+        t == SIK_STORE32_FRAME -> mk_frame_slot_ref(slot, offset, SLOT_ACCESS_STORE, 4),
+        t == SIK_STORE64 || t == SIK_STORE_FLOAT64_FRAME -> mk_frame_slot_ref(slot, offset, SLOT_ACCESS_STORE, 8),
+        t == SIK_PACKED_STORE_128_FRAME -> mk_frame_slot_ref(slot, offset, SLOT_ACCESS_STORE, 16),
+        t == SIK_PACKED_STORE_128_FRAME_PAIR || t == SIK_PACKED_STORE_256_FRAME -> mk_frame_slot_ref(slot, offset, SLOT_ACCESS_STORE, 32),
+        t == SIK_PACKED_STORE_512_FRAME -> mk_frame_slot_ref(slot, offset, SLOT_ACCESS_STORE, 64),
+        t == SIK_FRAME_ADDRESS -> mk_frame_slot_ref(slot, offset, SLOT_ACCESS_ADDRESS, 0),
+        t == SIK_SAVE_FLOATING_CONTROL || t == SIK_RESTORE_FLOATING_CONTROL || t == SIK_HOSTED_WRITE_BYTE_I32 ->
+            InstructionSlotRef {
+                kind: SLOT_REF_DEDICATED_LOCAL,
+                dedicated_local: LocalStorageSlotId { local_kind: slot.local_kind, slot_index: slot.slot_index },
+                dedicated_writes: t == SIK_SAVE_FLOATING_CONTROL,
+                ..
+            },
+        _ -> empty_slot_ref()
     }
 }
 
@@ -1074,13 +1041,7 @@ public machine remap_frame_slot_mut(
     new_slot: FrameStorageSlotId,
     new_byte_offset: u32
 ) -> bool8 {
-    let sr: InstructionSlotRef = slot_ref(SelectedInstructionKindDesc {
-        tag: desc.tag,
-        slot: desc.slot,
-        byte_offset: desc.byte_offset,
-        byte_size: desc.byte_size,
-        image_ref_kind: desc.image_ref_kind
-    });
+    let sr: InstructionSlotRef = describe_slot(desc.tag, desc.slot, desc.byte_offset);
     match sr.kind == SLOT_REF_FRAME {
         false -> false,
         true -> {
@@ -1095,13 +1056,7 @@ public machine remap_local_slot_mut(
     desc: @mutable SelectedInstructionKindDesc,
     new_local: LocalStorageSlotId
 ) -> bool8 {
-    let sr: InstructionSlotRef = slot_ref(SelectedInstructionKindDesc {
-        tag: desc.tag,
-        slot: desc.slot,
-        byte_offset: desc.byte_offset,
-        byte_size: desc.byte_size,
-        image_ref_kind: desc.image_ref_kind
-    });
+    let sr: InstructionSlotRef = describe_slot(desc.tag, desc.slot, desc.byte_offset);
     match sr.kind == SLOT_REF_DEDICATED_LOCAL {
         true -> {
             desc.slot.kind = FRAME_SLOT_LOCAL;
@@ -1126,7 +1081,7 @@ public machine remap_local_slot_mut(
 public machine is_external_effect_barrier_tag(
     tag: u16
 ) -> bool8 {
-    match tag == 0u16 || tag > SIK_EXTEND_SWAP_OR_BITWISE_NOT {
+    match !known_instruction_tag(tag) {
         true -> true,
         false -> (tag >= SIK_INVOKE_NO_NORMAL && tag <= SIK_PORT_WRITE) || tag == SIK_ACCESSOR_SCALAR_ACCESS
     }

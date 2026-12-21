@@ -4,6 +4,8 @@ use {backend_target}/target_profile.omg as tp;
 use {backend_register_model}/register_vocabulary.omg as rv;
 use operands.omg as op;
 use instructions.omg as inst;
+use addressing.omg as memory;
+use {selected_instruction_operations}/instructions/instruction_introspection.omg as ii;
 use adapters.omg as ad;
 use post_allocation_machine.omg as pame;
 use program.omg as prog;
@@ -545,4 +547,68 @@ public machine test_wired_all_post_allocation_machine_direct_modules(
     db[0u64] = 10u8;
     require_true(|pame|::pam_digest32_eq(@da, @da));
     require_true(!|pame|::pam_digest32_eq(@da, @db));
+}
+
+public machine test_physical_address_geometry(
+    bufs: @mutable PamTestBufs
+)
+    satisfies PostAllocationMachineTests::run
+    crashes? Trap {
+    mutable desc: |ii|::SelectedInstructionKindDesc = |ii|::SelectedInstructionKindDesc { tag: |ii|::SIK_LOAD16_INDEXED, .. };
+    require_true(invalid(|ii|::SelectedInstructionKindDesc { tag: 0,.. }));
+    require_true(invalid(|ii|::SelectedInstructionKindDesc { tag: 65535,.. }));
+    require_true(invalid(|ii|::SelectedInstructionKindDesc { tag: |ii|::SIK_COMPARE_MEM_I64_IMMEDIATE, byte_size: 4,.. }));
+    let cmp: |memory|::PhysicalAddressOperation = resolved(|ii|::SelectedInstructionKindDesc {
+        tag: |ii|::SIK_COMPARE_MEM_I64_IMMEDIATE,
+        byte_size: 1,
+        displacement: -9,
+        ..
+    });
+    require_true(cmp.kind == |memory|::AddressKind::CompareMemI64Immediate && cmp.byte_size == 1 && cmp.byte_offset == -9);
+    let natural: |memory|::PhysicalAddressOperation = resolved(desc);
+    require_true(natural.kind == |memory|::AddressKind::LoadIndexed && natural.byte_size == 2 && natural.scale == 2 && natural.index_operand == 1);
+    desc.tag = |ii|::SIK_LOAD_INDEXED;
+    desc.displacement = -9;
+    desc.byte_size = 4;
+    desc.scale = 8;
+    let indexed: |memory|::PhysicalAddressOperation = resolved(desc);
+    require_true(indexed.byte_offset == -9 && indexed.scale == 8 && indexed.byte_size == 4);
+    desc.scale = 3;
+    require_true(invalid(desc));
+    desc = |ii|::SelectedInstructionKindDesc { tag: |ii|::SIK_PACKED_LOAD_512_FRAME, byte_offset: 19, .. };
+    require_true(invalid(desc));
+    desc.slot.kind = |ii|::FRAME_SLOT_LOCAL;
+    desc.slot.local_kind = |ii|::LOCAL_SLOT_SPILL;
+    desc.slot.slot_index = 3;
+    let frame: |memory|::PhysicalAddressOperation = resolved(desc);
+    require_true(frame.kind == |memory|::AddressKind::LoadFrame && frame.byte_size == 64 && frame.byte_offset == 19 && frame.slot.slot_index == 3
+        && frame.slot.local_kind == |ii|::LOCAL_SLOT_SPILL);
+    desc = |ii|::SelectedInstructionKindDesc { tag: |ii|::SIK_ACCESSOR_SCALAR_ACCESS, .. };
+    require_true(invalid(desc));
+    desc.form.write = true;
+    desc.form.bytes = 4;
+    desc.contract[31] = 17;
+    let accessor: |memory|::PhysicalAddressOperation = resolved(desc);
+    require_true(accessor.kind == |memory|::AddressKind::AccessorScalarAccess && accessor.form.write && accessor.form.bytes == 4 && accessor.contract[31] == 17);
+
+    machine resolved(
+        desc: |ii|::SelectedInstructionKindDesc
+    ) -> |memory|::PhysicalAddressOperation
+        crashes? Trap {
+        match |memory|::resolve(desc) {
+            |memory|::Resolution::Valid { address } -> address,
+            |memory|::Resolution::Invalid -> {
+                crash Trap;
+            }
+        }
+    }
+
+    machine invalid(
+        desc: |ii|::SelectedInstructionKindDesc
+    ) -> bool8 {
+        match |memory|::resolve(desc) {
+            |memory|::Resolution::Valid { address } -> false,
+            |memory|::Resolution::Invalid -> true
+        }
+    }
 }

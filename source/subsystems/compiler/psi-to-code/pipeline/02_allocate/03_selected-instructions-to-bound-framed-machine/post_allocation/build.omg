@@ -1,8 +1,11 @@
+use {omega}/build/dependency.omg;
 use post_allocation_opt_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "post_allocation_opt" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/selected-instructions/operations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/post-allocation-machine" }));
     _ = builder.tests.group::<|test|::PostAllocationOptTests::run, |test|::run_post_allocation_opt_test>();
 }

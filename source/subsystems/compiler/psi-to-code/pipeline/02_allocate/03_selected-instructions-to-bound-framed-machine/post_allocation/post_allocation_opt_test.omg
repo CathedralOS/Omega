@@ -1,3 +1,5 @@
+use {post_allocation_machine}/addressing.omg as memory;
+use {selected_instruction_operations}/instructions/instruction_introspection.omg as ii;
 use unit_liveness.omg as ul;
 use plan.omg as pl;
 use optimization.omg as opt;
@@ -382,25 +384,23 @@ public machine test_build_instruction_plan_and_address_classification()
     let alts: [|pl|::AlternativeDesc; 1] = [|pl|::AlternativeDesc { family: 5u16, variant: 0u32, applicability: |pl|::AlternativeApplicability { kind: |pl|::APPL_AT_LEAST_ONE_NOT_ALIAS_VIEW, arg0: 0u16, arg1: 1u16, arg2: 0u16 } }];
     let hdr: |pl|::InstructionEffectHeader = |pl|::InstructionEffectHeader {
         instruction_id: 77u32,
-        kind_tag: |pl|::KIND_COMPARE_MEM_I64,
+        kind_tag: |ii|::SIK_COMPARE_MEM_I64,
         implicit_unit_uses_mask: 8u64,
         implicit_unit_defs_mask: 16u64,
         implicit_unit_clobbers_mask: 32u64
     };
-    let addr_in: |pl|::SelectedAddressInput = |pl|::SelectedAddressInput {
-        kind_tag: |pl|::KIND_COMPARE_MEM_I64,
-        slot: 0u32,
-        byte_offset: 24i64,
-        byte_size: 8u8,
-        scale: 0u8,
-        flag: true
+    let addr_in: |ii|::SelectedInstructionKindDesc = |ii|::SelectedInstructionKindDesc {
+        tag: |ii|::SIK_COMPARE_MEM_I64,
+        displacement: 24i32,
+        mem_on_left: true,
+        ..
     };
     mutable fps: [|pl|::PhysicalOperandFootprint; 2] = [|pl|::empty_footprint(), |pl|::empty_footprint()];
     let built: |pl|::BuiltInstructionPlan = |pl|::build_instruction_plan(77u32, addr_in, @sel_ops[..], hdr, @alts[..], @homes[..], @views[..], @mutable fps[..]);
     // Uses = implicit(8) | op0(1) | op1(2) = 11; Defs = implicit(16) | op1(2) = 18; Clobbers = 32.
     require_ok(built.status.error_code == |pl|::PLAN_OK && built.chosen_family == 5u16 && built.unit_uses_mask == 11u64 && built.unit_defs_mask == 18u64
-        && built.unit_clobbers_mask == 32u64 && built.address.kind == |pl|::ADDR_COMPARE_MEM_I64 && built.address.base_operand == 1u16 && built.address.byte_offset == 24i64
-        && built.address.flag && fps[1u64].has_write_semantics && fps[1u64].write_semantics == 1u8);
+        && built.unit_clobbers_mask == 32u64 && built.address.kind == |memory|::AddressKind::CompareMemI64 && built.address.base_operand == 1u16
+        && built.address.byte_offset == 24i64 && built.address.mem_on_left && fps[1u64].has_write_semantics && fps[1u64].write_semantics == 1u8);
     // Check fixed-view mismatch error.
     let bad_ops: [|pl|::SelectedOperandDesc; 1] = [|pl|::SelectedOperandDesc { operand: 0u16, virtual_register: 0u32, class_id: 0u16, access: |pl|::ACCESS_USE, has_fixed_view: true, fixed_view: 2u16 }];
     let bad_built: |pl|::BuiltInstructionPlan = |pl|::build_instruction_plan(
@@ -414,26 +414,27 @@ public machine test_build_instruction_plan_and_address_classification()
         @mutable fps[..]
     );
     require_ok(bad_built.status.error_code == |pl|::ERR_HOME_CLASS_MISMATCH);
-    // Check scaled indexed load and 32-byte paired frame store classifications.
-    let scaled: |pl|::PhysicalAddressOp = |pl|::physical_address_operation(|pl|::SelectedAddressInput {
-        kind_tag: |pl|::KIND_LOAD64_INDEXED,
-        slot: 0u32,
-        byte_offset: 0i64,
-        byte_size: 0u8,
-        scale: 0u8,
-        flag: false
-    });
-    let pair_store: |pl|::PhysicalAddressOp = |pl|::physical_address_operation(|pl|::SelectedAddressInput {
-        kind_tag: |pl|::KIND_PACKED_STORE128_FRAME_PAIR,
-        slot: 3u32,
-        byte_offset: -64i64,
-        byte_size: 0u8,
-        scale: 0u8,
-        flag: false
-    });
-    require_ok(scaled.kind == |pl|::ADDR_LOAD_INDEXED && scaled.base_operand == 0u16 && scaled.index_operand == 1u16 && scaled.byte_size == 8u8
-        && scaled.scale == 8u8 && scaled.byte_offset == 0i64 && pair_store.kind == |pl|::ADDR_STORE_FRAME && pair_store.slot == 3u32 && pair_store.byte_offset == -64i64
-        && pair_store.byte_size == 32u8);
+    mutable desc: |ii|::SelectedInstructionKindDesc = |ii|::SelectedInstructionKindDesc { tag: |ii|::SIK_LOAD64_INDEXED, .. };
+    mutable effect: |pl|::InstructionEffectHeader = hdr;
+    effect.kind_tag = desc.tag;
+    let scaled: |pl|::BuiltInstructionPlan = |pl|::build_instruction_plan(77, desc, @sel_ops[..], effect, @alts[..], @homes[..], @views[..], @mutable fps[..]);
+    require_ok(scaled.status.error_code == |pl|::PLAN_OK && scaled.address.kind == |memory|::AddressKind::LoadIndexed && scaled.address.base_operand == 0
+        && scaled.address.index_operand == 1 && scaled.address.byte_size == 8 && scaled.address.scale == 8 && scaled.address.byte_offset == 0);
+    desc = |ii|::SelectedInstructionKindDesc {
+        tag: |ii|::SIK_PACKED_STORE_128_FRAME_PAIR,
+        slot: |ii|::FrameStorageSlotId { kind: |ii|::FRAME_SLOT_LOCAL, slot_index: 3, .. },
+        byte_offset: 64,
+        ..
+    };
+    effect.kind_tag = desc.tag;
+    let pair: |pl|::BuiltInstructionPlan = |pl|::build_instruction_plan(77, desc, @sel_ops[..], effect, @alts[..], @homes[..], @views[..], @mutable fps[..]);
+    require_ok(pair.status.error_code == |pl|::PLAN_OK && pair.address.kind == |memory|::AddressKind::StoreFrame && pair.address.slot.slot_index == 3
+        && pair.address.byte_offset == 64 && pair.address.byte_size == 32);
+    desc = |ii|::SelectedInstructionKindDesc { tag: |ii|::SIK_LOAD_INDEXED, byte_size: 4, scale: 3, .. };
+    effect.kind_tag = desc.tag;
+    fps[0] = |pl|::empty_footprint();
+    let invalid: |pl|::BuiltInstructionPlan = |pl|::build_instruction_plan(77, desc, @sel_ops[..], effect, @alts[..], @homes[..], @views[..], @mutable fps[..]);
+    require_ok(invalid.status.error_code == |pl|::ERR_INSTRUCTION_MISMATCH && fps[0].read_units_mask == 0);
 }
 
 machine make_opt_baseline_form(
