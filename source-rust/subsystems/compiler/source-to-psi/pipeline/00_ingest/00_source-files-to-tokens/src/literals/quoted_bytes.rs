@@ -7,6 +7,20 @@ use source_text::Span;
 use crate::{ByteScanner, LexError};
 
 impl ByteScanner<'_> {
+    /// Both deferred indexes supply exactly one validated token spelling.
+    /// Keep the scanner bounded to that token, even at a chunk boundary.
+    #[inline]
+    pub(crate) fn decode_literal_bytes(spelling: &str, decoded_bytes: &mut Vec<u8>) -> Option<()> {
+        if !spelling.starts_with('"') {
+            return None;
+        }
+        decoded_bytes.clear();
+        ByteScanner::at(spelling, 1)
+            .scan_quoted(0, decoded_bytes)
+            .ok()?;
+        Some(())
+    }
+
     pub(crate) fn scan_quoted(
         &mut self,
         start: usize,

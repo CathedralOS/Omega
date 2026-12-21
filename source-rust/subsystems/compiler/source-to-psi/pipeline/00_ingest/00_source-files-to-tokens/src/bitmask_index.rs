@@ -134,11 +134,32 @@ impl<'mask_storage, 'source> BitmaskTokenCursor<'mask_storage, 'source> {
         Some((classify_token_span(self.source, span), span))
     }
 
-    /// Decodes the cooked bytes of a `TokenKind::StringLiteral` span into `out` on demand.
-    /// Returns `Some(())` for string literals and `None` for all other tokens.
+    /// Decode one complete indexed string literal. Invalid spans and other
+    /// token kinds leave the caller's buffer untouched.
     #[inline]
-    pub fn decode_literal_bytes(&self, span: Span, out: &mut Vec<u8>) -> Option<()> {
-        decode_quoted_span(self.source, span, out)
+    pub fn decode_literal_bytes(&self, span: Span, decoded_bytes: &mut Vec<u8>) -> Option<()> {
+        if self.source.as_bytes().get(span.start) != Some(&b'"') {
+            return None;
+        }
+
+        // The caller can pass a span from anywhere, including a quote in a
+        // comment. Seek to its start bit without moving the streaming cursor.
+        let chunk_index = span.start / 64;
+        let start_bit = 1u64 << (span.start % 64);
+        let starts = *self.masks.get(chunk_index)?;
+        if starts & start_bit == 0 {
+            return None;
+        }
+        let through_start = start_bit | (start_bit - 1);
+        let mut probe = Self {
+            next_chunk_index: chunk_index + 1,
+            current_mask: starts & !through_start,
+            ..*self
+        };
+        if probe.pop_next_token_byte_offset() != span.end {
+            return None;
+        }
+        ByteScanner::decode_literal_bytes(&self.source[span.start..span.end], decoded_bytes)
     }
 }
 
@@ -1466,20 +1487,6 @@ pub(crate) fn classify_token_span(source: &str, span: Span) -> TokenKind {
             TokenKind::Punctuation(punct)
         }
     }
-}
-
-/// On-demand string literal byte decoding for a valid token span.
-#[inline]
-pub(crate) fn decode_quoted_span(source: &str, span: Span, out: &mut Vec<u8>) -> Option<()> {
-    let bytes = source.as_bytes();
-    if bytes.get(span.start) != Some(&b'"') {
-        return None;
-    }
-    out.clear();
-    let mut sc = ByteScanner::at(source, span.start + 1);
-    sc.scan_quoted(span.start, out)
-        .expect("bitmask index already validated string literal");
-    Some(())
 }
 
 #[cfg(test)]

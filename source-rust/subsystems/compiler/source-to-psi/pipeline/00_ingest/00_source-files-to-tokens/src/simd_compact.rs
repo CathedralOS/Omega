@@ -8,10 +8,9 @@ use source_text::Span;
 use tokens::TokenKind;
 
 use crate::bitmask_index::{
-    byte_balanced_ranges, classify_token_span, decode_quoted_span, scan_bitmask_chunks,
-    scan_split_radix_chunks,
+    byte_balanced_ranges, classify_token_span, scan_bitmask_chunks, scan_split_radix_chunks,
 };
-use crate::{LexError, resolve_thread_count, simd};
+use crate::{ByteScanner, LexError, resolve_thread_count, simd};
 
 /// Reusable scratch buffer for [`lex_unit_simd_compact_offsets_reusing`].
 #[derive(Default)]
@@ -78,14 +77,17 @@ impl<'source> SimdCompactOffsets<'source> {
     }
 
     /// Decodes the cooked bytes of a `TokenKind::StringLiteral` at `token_index` into `decoded_bytes`.
-    /// Returns `Some(())` for string literals and `None` for all other tokens.
+    /// Missing indices and other token kinds leave the caller's buffer untouched.
     #[inline]
     pub fn decode_literal_bytes(
         &self,
         token_index: usize,
         decoded_bytes: &mut Vec<u8>,
     ) -> Option<()> {
-        decode_quoted_span(self.source, self.span(token_index), decoded_bytes)
+        if token_index >= self.len() {
+            return None;
+        }
+        ByteScanner::decode_literal_bytes(self.spelling(token_index), decoded_bytes)
     }
 
     /// Returns the backing `Vec<u32>` allocation to `scratch` for reuse across calls.
