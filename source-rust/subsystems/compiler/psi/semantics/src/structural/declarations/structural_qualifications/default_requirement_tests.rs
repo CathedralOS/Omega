@@ -30,7 +30,7 @@ fn ty(id: u64, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
     }
 }
 
-fn types(length: u64) -> Vec<StructuralTypeDeclaration> {
+pub(super) fn types(length: u64) -> Vec<StructuralTypeDeclaration> {
     vec![
         ty(
             1,
@@ -48,7 +48,7 @@ fn types(length: u64) -> Vec<StructuralTypeDeclaration> {
     ]
 }
 
-fn machine() -> TerminalMachine {
+pub(super) fn machine() -> TerminalMachine {
     let root = PlaceId::new(2).unwrap();
     let mut contract = MachineContract::empty(ContractId::new(1).unwrap());
     contract
