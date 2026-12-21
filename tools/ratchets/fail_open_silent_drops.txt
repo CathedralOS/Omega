@@ -790,7 +790,7 @@
 1 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/clauses/mathematics_and_predicates/mathematics.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/coverage/match_rows.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/proofs/callable_bounds.omg
-9 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/proofs/parameter_bounds.omg
+6 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/proofs/parameter_bounds.omg
 2 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/service_ceilings.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/boundary_checks.omg
 2 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/call_preconditions.omg
