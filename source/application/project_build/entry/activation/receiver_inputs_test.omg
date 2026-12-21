@@ -297,7 +297,7 @@ public machine test_disabled_flag_follows_the_executed_store(
         name_start: flag,
         name_len: 8,
         relevance: |fields|::TAG_RELEVANCE_RELEVANT,
-        field_type: |publish|::field_type_scalar(|publish|::PublishedScalarSpec { kind: |publish|::SCALAR_KIND_BOOL, width: 1 }),
+        field_type: |publish|::field_type_scalar(|publish|::PublishedScalarSpec { kind: |publish|::SCALAR_KIND_BOOL, width: 8 }),
         ..
     };
     buffers.input.structural_field_count = 5;
@@ -396,6 +396,10 @@ public machine test_declared_flag_requires_a_boolean_on_the_returned_root(
     check(|storage|::cell_set(@mutable buffers.vm, 4, path, |values|::bool_val(true)));
     check(finish_without_product(buffers, returned, |storage|::empty_path(), flag) in |receiver|::Invocation::InvalidReceiver);
     check(|storage|::cell_set(@mutable buffers.vm, 3, path, |values|::u64_val(1)));
+    check(finish_without_product(buffers, returned, |storage|::empty_path(), flag) in |receiver|::Invocation::InvalidReceiver);
+    mutable packed: |values|::ScalarVal = |values|::bool_val(true);
+    packed.width_bits = 1;
+    check(|storage|::cell_set(@mutable buffers.vm, 3, path, packed));
     check(finish_without_product(buffers, returned, |storage|::empty_path(), flag) in |receiver|::Invocation::InvalidReceiver);
     check(|storage|::cell_set(@mutable buffers.vm, 3, path, |values|::bool_val(true)));
     match finish_without_product(buffers, returned, |storage|::empty_path(), flag) {

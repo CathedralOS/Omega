@@ -350,6 +350,10 @@ public machine test_function_field_refuses_wrong_owners_shapes_storage_and_ticke
     buffers.vm.byte_arena_used = 12;
     |imports|::check(|storage|::cell_set(@mutable buffers.vm, 5, path(2, 14), |values|::u64_val(1)));
     |imports|::check(!commit(@f, buffers));
+    mutable packed: |values|::ScalarVal = |values|::bool_val(true);
+    packed.width_bits = 1;
+    |imports|::check(|storage|::cell_set(@mutable buffers.vm, 5, path(2, 14), packed));
+    |imports|::check(!commit(@f, buffers));
     |imports|::check(|storage|::cell_set(@mutable buffers.vm, 5, path(2, 14), |values|::bool_val(true)));
     buffers.vm.tmp_places[0].access = |tags|::ACCESS_SHARED_BORROW;
     |imports|::check(!commit(@f, buffers));

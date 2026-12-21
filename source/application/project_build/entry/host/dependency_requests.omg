@@ -1,6 +1,7 @@
 // Build's adapter for the source-selected synchronous calls in
 // build/evaluation/host/requests/requests.rs. The embedding supplies sites
 // from the checked entry, never by reading names from a saved artifact.
+use host/binding_arguments.omg as arguments;
 use host/binding_requests.omg as bindings;
 use host/native_sites.omg as native;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
@@ -13,7 +14,6 @@ use {build_inputs_declarations_and_library}/build_declarations.omg as declaratio
 use host/request_text.omg;
 use {omega_interpreter}/record_requests.omg as requests;
 use {omega_interpreter}/engine.omg;
-use {omega_interpreter}/instructions/values.omg;
 use {omega_interpreter}/memory/storage.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {psi_declaration_encoding}/tags.omg;
@@ -83,12 +83,6 @@ machine source_at(
             }
         }
     }
-}
-
-machine boolean(
-    value: |values|::ScalarVal
-) -> bool {
-    value.tag == |values|::VAL_BOOL && value.width_bits == 1 && value.sign == 0 && value.hi == 0 && value.lo <= 1
 }
 
 // Neither option handles nor delegated filesystems can be discarded as
@@ -223,8 +217,8 @@ machine issue(
             let locator: |storage|::PlaceBinding = vm.tmp_places[2];
             let start: u64 = host.used;
             transition {
-                source in Source::Unknown || !boolean(vm.tmp_scalars[0]) -> 0,
-                git && (call.scalar_count != 2 || call.structural_count != 7 || !boolean(vm.tmp_scalars[1])) -> 0,
+                source in Source::Unknown || !|arguments|::boolean(vm.tmp_scalars[0]) -> 0,
+                git && (call.scalar_count != 2 || call.structural_count != 7 || !|arguments|::boolean(vm.tmp_scalars[1])) -> 0,
                 !git && (call.scalar_count != 1 || call.structural_count != 5) -> 0,
                 !empty_record(vm, vm.tmp_places[options + 1], |tags|::ACCESS_SHARED_BORROW) -> 0,
                 vm.tmp_scalars[0].lo == 0 && alias.len != 0 -> 0,

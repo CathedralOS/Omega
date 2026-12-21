@@ -2,7 +2,7 @@
 // The interpreter materializes every scalar in its zeroed input. An absent
 // declaration defaults to enabled, but a lost declared cell is an error.
 use {omega_interpreter}/memory/storage.omg;
-use {omega_interpreter}/instructions/values.omg;
+use host/binding_arguments.omg as arguments;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as records;
 use {psi_declaration_encoding}/declarations/places.omg;
@@ -22,7 +22,7 @@ public machine flag(
         |records|::NamedField::Found { value } ->
             match value.field_type {
                 |fields|::FieldType::Scalar { value as scalar } ->
-                    match scalar.tag == |places|::SCALAR_BOOLEAN && value.header.identity != 0 {
+                    match |places|::boolean_width(scalar) == |places|::BOOLEAN_STORAGE_BITS && value.header.identity != 0 {
                         true -> Selection::Declared {
                                 path: |storage|::path_append(parent, |storage|::SEG_KIND_FIELD, value.header.identity as u64)
                             },
@@ -75,10 +75,9 @@ public machine read(
         Selection::Declared { path } -> {
             let cell: |storage|::ScalarLookupResult = |storage|::cell_get(vm, root, path);
             transition {
-                !cell.found || cell.val.tag != |values|::VAL_BOOL || cell.val.width_bits != 1 || cell.val.sign != 0 || cell.val.hi != 0 -> Setting::Invalid,
+                !cell.found || !|arguments|::boolean(cell.val) -> Setting::Invalid,
                 cell.val.lo == 0 -> Setting::Clear,
-                cell.val.lo == 1 -> Setting::Set,
-                _ -> Setting::Invalid
+                _ -> Setting::Set
             }
         }
     }
