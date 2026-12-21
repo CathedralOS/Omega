@@ -1383,6 +1383,64 @@ mod tests {
     }
 
     #[test]
+    fn only_checked_non_suspending_providers_without_guest_entries_are_synchronous() {
+        use super::super::synchronous_foreign_call;
+        use terminal_psi::{
+            CheckedBoundaryCallable, CheckedBoundaryExecution, CheckedMachineDeclaration,
+        };
+
+        let mut boundary = declaration(Vec::new(), BoundaryMachineResult::Unit);
+        assert!(!synchronous_foreign_call(&boundary));
+        boundary.declaration = Some(CheckedBoundaryCallable {
+            service_declaration: [1; 32],
+            source: CheckedMachineDeclaration {
+                crypto_round: None,
+                machine: boundary.owner.clone(),
+                state: boundary.owner.clone(),
+                semantic_declaration: boundary.identity,
+                parameter_types: Vec::new(),
+                callable: boundary.identity,
+                result_type: boundary.identity,
+                contract: [2; 32],
+                published_may_suspend: false,
+                published_may_block: false,
+                specialization: None,
+            },
+            execution: CheckedBoundaryExecution::Provider,
+            method_arguments: Vec::new(),
+        });
+        assert!(synchronous_foreign_call(&boundary));
+        boundary
+            .declaration
+            .as_mut()
+            .unwrap()
+            .source
+            .published_may_block = true;
+        assert!(synchronous_foreign_call(&boundary));
+        boundary
+            .declaration
+            .as_mut()
+            .unwrap()
+            .source
+            .published_may_suspend = true;
+        assert!(!synchronous_foreign_call(&boundary));
+        boundary
+            .declaration
+            .as_mut()
+            .unwrap()
+            .source
+            .published_may_suspend = false;
+        boundary
+            .published_synchronous_entries
+            .push(semantic_vocabulary::ServiceId::new(1).unwrap());
+        assert!(!synchronous_foreign_call(&boundary));
+        boundary.published_synchronous_entries.clear();
+        boundary.declaration.as_mut().unwrap().execution =
+            CheckedBoundaryExecution::NumericPrimitive;
+        assert!(!synchronous_foreign_call(&boundary));
+    }
+
+    #[test]
     fn platform_admission_requires_consent_and_checks_the_full_ceiling() {
         use super::super::host_services::{PlatformService, admit_platform_services};
         use crate::execution::TerminalNativeServiceDelegation::{MatchingHost, Unprovided};
@@ -1390,7 +1448,7 @@ mod tests {
         let mut boundary = declaration(Vec::new(), BoundaryMachineResult::Unit);
         let service = semantic_vocabulary::ServiceId::new(1).unwrap();
         for platform in [PlatformService::Gui, PlatformService::Network] {
-            let admit = |boundary, delegation| {
+            let admit = |boundary: &BoundaryMachineDeclaration, delegation| {
                 admit_platform_services(&module, boundary, delegation, platform)
             };
             assert!(admit(&boundary, Unprovided).is_err());

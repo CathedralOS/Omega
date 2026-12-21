@@ -698,6 +698,19 @@ impl InstalledAdapters {
     }
 }
 
+// A synchronous host call may block the calling thread. It cannot suspend
+// the guest or enter another guest service. Never infer either guarantee
+// from an OS locator, target, or WASI operation. A missing checked callable
+// contributes no fact to the serial verifier.
+fn synchronous_foreign_call(declaration: &terminal_psi::BoundaryMachineDeclaration) -> bool {
+    declaration.completion == BoundaryCompletion::NormalReturn
+        && declaration.published_synchronous_entries.is_empty()
+        && declaration.declaration.as_ref().is_some_and(|checked| {
+            checked.execution == terminal_psi::CheckedBoundaryExecution::Provider
+                && !checked.source.published_may_suspend
+        })
+}
+
 pub(super) fn bind<'host>(
     program: &TerminalProgram,
     instance: &mut impl HostBindingTarget<'host>,
@@ -844,19 +857,14 @@ pub(super) fn bind<'host>(
                 // Adapters are tried in priority order; the first one that
                 // admits the binding takes the slot, and an adapter error stops
                 // the search.
+                let synchronous = synchronous_foreign_call(declaration);
                 macro_rules! bind_admitted {
                     ($admission:expr) => {
                         if let Some(adapter) = $admission? {
                             instance.bind_import(*slot, adapter)?;
-                            continue;
-                        }
-                    };
-                }
-                macro_rules! bind_reviewed {
-                    ($class:ident, $admission:expr) => {
-                        if let Some(adapter) = $admission? {
-                            instance.bind_import(*slot, adapter)?;
-                            installed.$class.push(*slot);
+                            if synchronous {
+                                installed.synchronous.push(*slot);
+                            }
                             continue;
                         }
                     };
@@ -867,66 +875,42 @@ pub(super) fn bind<'host>(
                     &[][..],
                     TerminalRuntimeHostProvisions::borrowed_storage_layouts,
                 );
-                if let Some(adapter) = process::LinuxCommandLineImport::admit(
+                bind_admitted!(process::LinuxCommandLineImport::admit(
                     program,
                     declaration,
                     binding,
                     layouts,
                     &context.guest_arguments,
                     std::sync::Arc::clone(&linux_argument_files),
-                )? {
-                    instance.bind_import(*slot, adapter)?;
-                    // This installation owns the cursor table. These adapters
-                    // use immutable guest arguments, never host file I/O or
-                    // guest callbacks. Only the installed adapter earns a fact.
-                    if binding
-                        .system_call()
-                        .is_some_and(|call| call.target == TargetProfile::LinuxX64)
-                    {
-                        installed.synchronous.push(*slot);
-                    }
-                    continue;
-                }
-                bind_reviewed!(
-                    synchronous,
-                    process::MacosCommandLineImport::admit(
-                        program,
-                        declaration,
-                        binding,
-                        layouts,
-                        &context.guest_arguments,
-                    )
-                );
-                bind_reviewed!(
-                    synchronous,
-                    topology::SystemTopologyImport::admit(
-                        program,
-                        declaration,
-                        binding,
-                        layouts,
-                        std::sync::Arc::clone(&linux_topology_files),
-                    )
-                );
-                bind_reviewed!(
-                    descriptors,
-                    filesystem::linux::LinuxFilesystemImport::admit(
-                        &context.filesystem,
-                        program,
-                        declaration,
-                        binding,
-                        layouts,
-                    )
-                );
-                bind_reviewed!(
-                    descriptors,
-                    filesystem::private_posix::ConfinedPosixLibcImport::admit(
-                        &context.filesystem,
-                        program,
-                        declaration,
-                        binding,
-                        layouts,
-                    )
-                );
+                ));
+                bind_admitted!(process::MacosCommandLineImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    layouts,
+                    &context.guest_arguments,
+                ));
+                bind_admitted!(topology::SystemTopologyImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    layouts,
+                    std::sync::Arc::clone(&linux_topology_files),
+                ));
+                bind_admitted!(filesystem::linux::LinuxFilesystemImport::admit(
+                    &context.filesystem,
+                    program,
+                    declaration,
+                    binding,
+                    layouts,
+                ));
+                bind_admitted!(filesystem::private_posix::ConfinedPosixLibcImport::admit(
+                    &context.filesystem,
+                    program,
+                    declaration,
+                    binding,
+                    layouts,
+                ));
                 let admit_stdio = |allow_get_last_error| {
                     io::windows_stdio::WindowsStdIoImport::admit(
                         program,
@@ -943,38 +927,34 @@ pub(super) fn bind<'host>(
                 let stdio = if let Some(adapter) = admit_stdio(false)? {
                     Some(adapter)
                 } else {
-                    bind_reviewed!(
-                        descriptors,
-                        filesystem::WindowsFilesystemImport::admit(
-                            &context.filesystem,
-                            program,
-                            declaration,
-                            binding,
-                            layouts,
-                        )
-                    );
-                    admit_stdio(true)?
-                };
-                if let Some(adapter) = stdio {
-                    let descriptor = adapter.uses_host_descriptor();
-                    instance.bind_import(*slot, adapter)?;
-                    if descriptor {
-                        installed.descriptors.push(*slot);
-                    } else {
-                        installed.synchronous.push(*slot);
-                    }
-                    continue;
-                }
-                bind_reviewed!(
-                    descriptors,
-                    filesystem::DarwinFilesystemImport::admit(
+                    bind_admitted!(filesystem::WindowsFilesystemImport::admit(
                         &context.filesystem,
                         program,
                         declaration,
                         binding,
                         layouts,
-                    )
-                );
+                    ));
+                    admit_stdio(true)?
+                };
+                if let Some(adapter) = stdio {
+                    let descriptor = adapter.uses_host_descriptor();
+                    instance.bind_import(*slot, adapter)?;
+                    if synchronous {
+                        if descriptor {
+                            installed.descriptors.push(*slot);
+                        } else {
+                            installed.synchronous.push(*slot);
+                        }
+                    }
+                    continue;
+                }
+                bind_admitted!(filesystem::DarwinFilesystemImport::admit(
+                    &context.filesystem,
+                    program,
+                    declaration,
+                    binding,
+                    layouts,
+                ));
                 let filesystem =
                     context
                         .filesystem
@@ -997,38 +977,31 @@ pub(super) fn bind<'host>(
                         )
                     })?;
                     instance.bind_import(*slot, adapter)?;
-                    installed.descriptors.push(*slot);
+                    if synchronous {
+                        installed.descriptors.push(*slot);
+                    }
                     continue;
                 }
-                bind_reviewed!(
-                    synchronous,
-                    c_integer_word::CIntegerWordImport::admit(
-                        program,
-                        declaration,
-                        binding,
-                        application,
-                    )
-                );
-                bind_reviewed!(
-                    synchronous,
-                    allocation::AllocationImport::admit(
-                        program,
-                        declaration,
-                        binding,
-                        application,
-                        std::sync::Arc::clone(allocations),
-                        emulates_allocation,
-                    )
-                );
-                bind_reviewed!(
-                    synchronous,
-                    virtual_memory::VirtualMemoryImport::admit(
-                        program,
-                        declaration,
-                        binding,
-                        std::sync::Arc::clone(allocations),
-                    )
-                );
+                bind_admitted!(c_integer_word::CIntegerWordImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    application,
+                ));
+                bind_admitted!(allocation::AllocationImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    application,
+                    std::sync::Arc::clone(allocations),
+                    emulates_allocation,
+                ));
+                bind_admitted!(virtual_memory::VirtualMemoryImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    std::sync::Arc::clone(allocations),
+                ));
                 if let Some(adapter) = clock::ClockImport::admit(
                     program,
                     declaration,
@@ -1039,17 +1012,14 @@ pub(super) fn bind<'host>(
                     let timer = adapter.is_timer_wait();
                     let synchronous_read = adapter.is_synchronous_read();
                     instance.bind_import(*slot, adapter)?;
-                    if timer {
+                    if synchronous && timer {
                         installed.timers.push(*slot);
-                    } else if synchronous_read {
+                    } else if synchronous && synchronous_read {
                         installed.synchronous.push(*slot);
                     }
                     continue;
                 }
-                // Record the actual winning adapter, after ABI checks and
-                // binding. Another adapter matching the same locator must
-                // never inherit the descriptor contract.
-                if let Some(adapter) = descriptor_io::DescriptorIoImport::admit(
+                bind_admitted!(descriptor_io::DescriptorIoImport::admit(
                     program,
                     declaration,
                     binding,
@@ -1057,70 +1027,51 @@ pub(super) fn bind<'host>(
                     input.as_ref().cloned(),
                     output.clone(),
                     &context.filesystem,
-                )? {
-                    instance.bind_import(*slot, adapter)?;
-                    installed.descriptors.push(*slot);
-                    continue;
-                }
-                bind_reviewed!(
-                    synchronous,
-                    affine_transform::AffineTransformImport::admit(
-                        program,
-                        declaration,
-                        binding,
-                        application,
-                    )
-                );
-                bind_reviewed!(
-                    synchronous,
-                    integer_division::IntegerDivisionImport::admit(
-                        program,
-                        declaration,
-                        binding,
-                        application,
-                    )
-                );
-                bind_reviewed!(
-                    synchronous,
-                    integer_parsing::IntegerParsingImport::admit(
-                        program,
-                        declaration,
-                        binding,
-                        layouts,
-                    )
-                );
-                bind_reviewed!(
-                    synchronous,
-                    c_string_length::CStringLengthImport::admit(
-                        program,
-                        declaration,
-                        binding,
-                        layouts,
-                    )
-                );
-                bind_reviewed!(
-                    synchronous,
-                    network_address::NetworkAddressImport::admit(
-                        declaration,
-                        binding,
-                        application,
-                        std::sync::Arc::clone(addresses),
-                    )
-                );
+                ));
+                bind_admitted!(affine_transform::AffineTransformImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    application,
+                ));
+                bind_admitted!(integer_division::IntegerDivisionImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    application,
+                ));
+                bind_admitted!(integer_parsing::IntegerParsingImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    layouts,
+                ));
+                bind_admitted!(c_string_length::CStringLengthImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    layouts,
+                ));
+                bind_admitted!(network_address::NetworkAddressImport::admit(
+                    declaration,
+                    binding,
+                    application,
+                    std::sync::Arc::clone(addresses),
+                ));
                 // The admitted _setmode adapter updates only its private mode table.
-                bind_reviewed!(
-                    synchronous,
-                    descriptor_mode::DescriptorModeImport::admit(declaration, binding)
-                );
+                bind_admitted!(descriptor_mode::DescriptorModeImport::admit(
+                    declaration,
+                    binding
+                ));
                 // These identity queries return directly without waiting or calling guest code.
-                bind_reviewed!(
-                    synchronous,
-                    process::LinuxProcessIdentityImport::admit(declaration, binding)
-                );
-                bind_reviewed!(
-                    synchronous,
-                    process::HostedProcessIdentityImport::admit(declaration, binding)
-                );
+                bind_admitted!(process::LinuxProcessIdentityImport::admit(
+                    declaration,
+                    binding
+                ));
+                bind_admitted!(process::HostedProcessIdentityImport::admit(
+                    declaration,
+                    binding
+                ));
                 bind_admitted!(macos_gui::MacosGuiImport::admit(
                     program,
                     context.native.services(),
@@ -1142,43 +1093,28 @@ pub(super) fn bind<'host>(
                     binding,
                     layouts,
                 ));
-                bind_reviewed!(
-                    synchronous,
-                    process::WindowsCommandLineImport::admit(
-                        program,
-                        declaration,
-                        binding,
-                        layouts,
-                        &context.guest_arguments,
-                    )
-                );
-                if let Some(adapter) = wasm::WasmImportAdapter::admit(
+                bind_admitted!(process::WindowsCommandLineImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    layouts,
+                    &context.guest_arguments,
+                ));
+                bind_admitted!(wasm::WasmImportAdapter::admit(
                     declaration,
                     binding,
                     std::rc::Rc::clone(&wasm_state),
-                )? {
-                    let synchronization = adapter.synchronization();
-                    instance.bind_import(*slot, adapter)?;
-                    match synchronization {
-                        wasm::Synchronization::Timer => installed.timers.push(*slot),
-                        wasm::Synchronization::Descriptor => installed.descriptors.push(*slot),
-                        wasm::Synchronization::Local => installed.synchronous.push(*slot),
-                    }
-                    continue;
-                }
-                bind_reviewed!(
-                    synchronous,
-                    native_provider::NativeImport::admit(
-                        program,
-                        declaration,
-                        binding,
-                        provisions,
-                        &context.native,
-                        filesystem,
-                        input.as_ref().cloned(),
-                        output.clone(),
-                    )
-                );
+                ));
+                bind_admitted!(native_provider::NativeImport::admit(
+                    program,
+                    declaration,
+                    binding,
+                    provisions,
+                    &context.native,
+                    filesystem,
+                    input.as_ref().cloned(),
+                    output.clone(),
+                ));
                 let qualification = if context.filesystem.is_mapped() {
                     " under the granted directories"
                 } else {
