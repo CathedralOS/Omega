@@ -1,0 +1,57 @@
+// Fact: Matching a field in a borrowed slice uses the window base, element stride and payload offset across loop backedges.
+// Expected exit: 0
+
+data Amount [copy] {
+    case Count(word: u64);
+    case Pair(left: u64, right: u64);
+}
+
+data Row [copy] {
+    key: u64;
+    amount: Amount;
+}
+
+machine sum(
+    rows: @[Row],
+    index: u64,
+    total: u64
+) -> u64
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index == rows.length {
+        true -> total,
+        false -> {
+            let value: u64 = match rows[index].amount {
+                Amount::Count { word } -> word,
+                Amount::Pair { left, right } -> left +| right
+            };
+            sum(rows, index + 1, total +| value)
+        }
+    }
+}
+
+machine second(
+    rows: @mutable [Row]
+) -> u64
+    requires rows.length >= 2 {
+    match rows[1].amount {
+        Amount::Count { word } -> word,
+        Amount::Pair { left, right } -> left +| right
+    }
+}
+
+machine main()
+    crashes? Trap {
+    mutable rows: [Row; 4];
+    rows[0].amount = Amount::Count { word: 90 };
+    rows[1].amount = Amount::Pair { left: 30, right: 5 };
+    rows[2].amount = Amount::Count { word: 7 };
+    rows[3].amount = Amount::Count { word: 100 };
+    let selected: u64 = second(@mutable rows[1..3]);
+    match selected == 7 && sum(@rows[1..3], 0, 0) == 42 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}

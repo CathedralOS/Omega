@@ -73,6 +73,7 @@ pub(crate) fn build(
     {
         return Err(invalid());
     }
+    let mut remaining_slots = pointer_slots.as_slice();
     let mut dispatch_source = match subject {
         legalized_operations::LegalizedStructuralCaseSource::OperationResult {
             operation,
@@ -110,13 +111,21 @@ pub(crate) fn build(
         | legalized_operations::LegalizedStructuralCaseSource::BorrowedParameter {
             declaration,
         } => {
-            let pointer = builder
-                .transport
-                .pointers
-                .iter()
-                .find(|(stored, _)| *stored == declaration.place)
-                .map(|(_, pointer)| *pointer)
-                .ok_or_else(|| invalid())?;
+            let pointer = if let Some([data, _]) = builder.transport.slice_words(declaration.place) {
+                // Direct slice arguments already carry the backing pointer. Only
+                // memory-resident descriptors need the initial pointer load.
+                let (root, tail) = remaining_slots.split_first().ok_or_else(invalid)?;
+                if root.byte_offset != 0 || root.index_start != 0 || root.index_end != 0 || root.scalar_descriptor {
+                    return Err(invalid());
+                }
+                remaining_slots = tail;
+                data
+            } else {
+                builder.transport.pointers.iter()
+                    .find(|(stored, _)| *stored == declaration.place)
+                    .map(|(_, pointer)| *pointer)
+                    .ok_or_else(invalid)?
+            };
             selected_instructions::SelectedCaseDispatchSource::Borrowed {
                 place: declaration.place,
                 pointer,
@@ -183,7 +192,7 @@ pub(crate) fn build(
             subject.place(),
             pointer,
             indices,
-            pointer_slots,
+            remaining_slots,
         )?;
         let pointer = super::super::structural::runtime_address::scale_at_site(
             builder,
