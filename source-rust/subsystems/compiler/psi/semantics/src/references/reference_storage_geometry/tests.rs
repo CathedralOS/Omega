@@ -366,13 +366,16 @@ fn schema_geometry_source_keeps_arrays_and_selected_realizations_exact() {
             &UnselectedRecordStorage,
         )
     };
-    assert_eq!(
-        reference_field_representation_width(
-            module.types.structural_types.iter(),
-            &StructuralFieldType::Scalar(ScalarType::Boolean)
-        ),
-        Some(1),
-    );
+    for bits in [1, 8, 13, 64] {
+        let width = semantic_vocabulary::BooleanWidth::new(bits).expect("valid Boolean width");
+        assert_eq!(
+            reference_field_representation_width(
+                module.types.structural_types.iter(),
+                &StructuralFieldType::Scalar(ScalarType::BooleanBits(width)),
+            ),
+            Some(bits),
+        );
+    }
     assert_eq!(
         reference_field_representation_width(
             module.types.structural_types.iter(),

@@ -41,7 +41,6 @@
 2 source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/signature.rs
 4 source-rust/subsystems/compiler/psi/semantics/src/access/access_lifecycles/access_lifecycles.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/access/access_lifecycles/result_contract.rs
-1 source-rust/subsystems/compiler/psi/semantics/src/access/accessor_scalar_boundaries.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/analysis/call_origins.rs
 4 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/case_flow/case_flow.rs
 1 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/case_flow/result.rs
