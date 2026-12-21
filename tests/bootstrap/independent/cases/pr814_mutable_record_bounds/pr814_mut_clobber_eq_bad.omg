@@ -1,0 +1,11 @@
+data R [copy] { cursor: u64; }
+
+machine bad(cur: R, other: u64) -> R
+    ensures result.cursor == cur.cursor
+    reaches none {
+    mutable failed: R = cur;
+    failed.cursor = other;
+    failed
+}
+
+machine main() -> u8 { 42 }

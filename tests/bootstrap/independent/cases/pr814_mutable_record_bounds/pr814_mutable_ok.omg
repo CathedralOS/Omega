@@ -1,0 +1,71 @@
+data R [copy] { status: u8; cursor: u64; file_count: u64; member_count: u64; }
+
+machine copy_only(limit: u64, cur: R) -> R
+    requires cur.cursor <= limit
+    ensures result.cursor <= limit && result.file_count == cur.file_count && result.member_count == cur.member_count
+    reaches none {
+    mutable adv: R = cur;
+    adv
+}
+
+machine fail_copy(cur: R, status: u8) -> R
+    ensures result.cursor == cur.cursor && result.file_count == cur.file_count && result.member_count == cur.member_count
+    reaches none {
+    mutable failed: R = cur;
+    failed.status = status;
+    failed
+}
+
+machine write_and_match(
+    flag: bool8,
+    cond1: bool8,
+    limit: u64,
+    next_cur: u64,
+    files: @mutable [u8],
+    members: @mutable [u8],
+    cur: R
+) -> R
+    requires limit <= 100u64 && cur.cursor <= limit && next_cur <= limit
+    requires cur.file_count <= files.length && cur.member_count <= members.length
+    ensures result.cursor <= limit && result.file_count <= files.length && result.member_count <= members.length
+    reaches none {
+    mutable adv: R = cur;
+    adv.cursor = next_cur;
+    adv.member_count = match flag && cur.member_count < members.length {
+        true -> {
+            members[cur.member_count] = 1u8;
+            cur.member_count + 1u64
+        },
+        false -> cur.member_count
+    };
+    transition {
+        cond1 -> adv,
+        cur.file_count < files.length -> {
+            files[cur.file_count] = 2u8;
+            adv.file_count = cur.file_count + 1u64;
+            adv
+        },
+        _ -> fail_copy(cur, 1u8)
+    }
+}
+
+machine upper_param_field(cur: R, status: u8) -> R
+    ensures result.cursor <= cur.cursor && result.member_count <= cur.member_count
+    reaches none {
+    mutable adv: R = cur;
+    adv.status = status;
+    adv
+}
+
+machine main() -> u8 {
+    mutable files: [u8; 4];
+    mutable members: [u8; 4];
+    let cur: R = R { status: 0u8, cursor: 1u64, file_count: 1u64, member_count: 1u64 };
+    let a: R = copy_only(4u64, cur);
+    let b: R = write_and_match(true, false, 4u64, 2u64, @mutable files[..], @mutable members[..], cur);
+    let c: R = upper_param_field(b, 3u8);
+    transition a.cursor == 1u64 && c.cursor == 2u64 && c.file_count == 2u64 && c.member_count == 2u64 {
+        true -> 42,
+        false -> 1
+    }
+}

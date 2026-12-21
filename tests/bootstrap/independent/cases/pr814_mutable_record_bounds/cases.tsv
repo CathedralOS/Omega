@@ -1,0 +1,6 @@
+pr814_mutable_ok	exit	42
+pr814_mut_bad_write_bad	refuse	2	132	bound
+pr814_mut_alias_guard_bad	refuse	2	101	bound
+pr814_mut_uninit_bad	refuse	2	73	bound
+pr814_mut_clobber_eq_bad	refuse	2	81	bound
+pr814_mut_sibling_leak_bad	refuse	2	123	bound
