@@ -2106,7 +2106,7 @@ public machine test_budget_propagation_and_timeout_refusal_reports()
         0u64,
         "",
         "runner timed out",
-        "",
+        "cccc",
         "",
         ""
     );
@@ -2115,6 +2115,9 @@ public machine test_budget_propagation_and_timeout_refusal_reports()
         false -> require_true(false),
         true -> {
             let report_text: @[u8] = @timeout_slice[0..timeout_report.length];
+            require_true(|byte_buffer|::bytes_find_from(report_text, "\"source_sha256\": \"aaaa\",", 0u64) in |byte_buffer|::FindOutcome::Found);
+            require_true(|byte_buffer|::bytes_find_from(report_text, "\"stdin_sha256\": \"bbbb\",", 0u64) in |byte_buffer|::FindOutcome::Found);
+            require_true(|byte_buffer|::bytes_find_from(report_text, "\"gamma_host_sha256\": \"cccc\",", 0u64) in |byte_buffer|::FindOutcome::Found);
             require_true(|byte_buffer|::bytes_find_from(report_text, "\"result\": \"timeout\"", 0u64) in |byte_buffer|::FindOutcome::Found);
             require_true(|byte_buffer|::bytes_find_from(report_text, "\"seconds_per_invocation\": 12", 0u64) in |byte_buffer|::FindOutcome::Found);
             require_true(|byte_buffer|::bytes_find_from(report_text, "\"compiler.response\"", 0u64) in |byte_buffer|::FindOutcome::Missing)

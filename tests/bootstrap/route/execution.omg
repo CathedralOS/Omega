@@ -2068,7 +2068,7 @@ public machine format_route_report_json_full(
         crashes? Abort {
         transition text.length > 0u64 {
             false -> move buffer,
-            true -> push_text(push_text(push_text(push_text(move buffer, ",\n  \""), key), "\": \""), text)
+            true -> push_escaped_json_string(push_text(push_text(push_text(move buffer, ",\n  \""), key), "\": \""), text)
         }
     }
 
@@ -5695,111 +5695,104 @@ machine execute_simple_step_kind(
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort {
-    transition step_kind == |route_plan|::STEP_REBUILD_GAMMA {
-        true -> SimpleStepOutcome {
+    transition {
+        step_kind == |route_plan|::STEP_REBUILD_GAMMA ->
+            SimpleStepOutcome {
                 known: true,
                 ok: blocks? |compiled_requests|::reconstruct_evaluators(repo_root, work_dir, options.seconds)
             },
-        false -> {
-            transition step_kind == |route_plan|::STEP_ASSEMBLE_EPSILON_CLOSURE {
+        step_kind == |route_plan|::STEP_ASSEMBLE_EPSILON_CLOSURE ->
+            blocks? assemble_closure(repo_root, work_dir, artifact_name, "bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources", ""),
+        step_kind == |route_plan|::STEP_ASSEMBLE_DELTA_COMPILER ->
+            blocks? assemble_closure(
+                repo_root,
+                work_dir,
+                artifact_name,
+                "bootstrap/delta/compiler/implementation/implementation.gamma.sources",
+                "bootstrap/delta/compiler/delta_compiler.gamma"
+            ),
+        step_kind == |route_plan|::STEP_ASSEMBLE_DELTA_SUPPORT ->
+            blocks? assemble_closure(repo_root, work_dir, artifact_name, "bootstrap/delta/compiler/support/support.gamma.sources", ""),
+        step_kind == |route_plan|::STEP_ASSEMBLE_DIRECT_DELTA -> {
+            let materialized: |byte_buffer|::BufferGrowOutcome = blocks? |delta_interp_lib|::materialize_interpreter_source(
+                repo_root,
+                options.profile,
+                open_buffer_or_abort(65536u64)
+            );
+            SimpleStepOutcome {
+                known: true,
+                ok: blocks? write_grow_outcome_to_work(work_dir, artifact_name, move materialized)
+            }
+        },
+        step_kind == |route_plan|::STEP_PACK_COMPACT_DELTA -> SimpleStepOutcome {
+                known: true,
+                ok: blocks? step_pack_compact_delta(repo_root, work_dir)
+            },
+        step_kind == |route_plan|::STEP_SELECT_EVALUATOR_DELTA ->
+            SimpleStepOutcome {
+                known: true,
+                ok: blocks? step_select_evaluator_delta(repo_root, work_dir, artifact_name)
+            },
+        _ -> blocks? execute_simple_step_kind_part2(repo_root, options, work_dir, step_kind, target_mode, artifact_name, input_ref)
+    }
+}
+
+// The packer writes the closure and reads that same file back. Give it the
+// planned artifact path so later steps consume precisely the file it checked.
+machine assemble_closure(
+    repo_root: @[u8],
+    work_dir: @[u8],
+    artifact_name: @[u8],
+    manifest: @[u8],
+    prefix: @[u8]
+) -> SimpleStepOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::FilesystemMetadataQuery
+    crashes? Trap
+    crashes? Abort {
+    let joined: |byte_buffer|::BufferGrowOutcome = |source_files|::join_path(
+        work_dir,
+        artifact_name,
+        open_buffer_or_abort(work_dir.length +| artifact_name.length +| 8u64)
+    );
+    let ok: bool8 = match move joined {
+        |byte_buffer|::BufferGrowOutcome::Failed { buffer } -> {
+            |byte_buffer|::buffer_close(move buffer);
+            false
+        },
+        |byte_buffer|::BufferGrowOutcome::Ok { buffer as path } -> {
+            let raw: @[u8] = |memory_run|::Run::as_slice::<u8 in |byte_buffer|::Placement, u8>(@path.run);
+            let saved: bool8 = match path.length > 0u64 && path.length <= raw.length {
+                false -> false,
                 true -> {
                     let packed: |source_files|::ReadFileOutcome = blocks? |compiled_requests|::pack_source_closure(
                         repo_root,
                         |compiled_requests|::TARGET_LINUX_X64,
-                        "bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources",
-                        "",
-                        false,
-                        "",
+                        manifest,
+                        @raw[0..path.length],
+                        prefix.length > 0u64,
+                        prefix,
                         open_buffer_or_abort(65536u64)
                     );
-                    SimpleStepOutcome {
-                        known: true,
-                        ok: blocks? write_read_outcome_to_work(work_dir, artifact_name, move packed)
-                    }
-                },
-                false -> {
-                    transition step_kind == |route_plan|::STEP_ASSEMBLE_DELTA_COMPILER {
-                        true -> {
-                            let packed: |source_files|::ReadFileOutcome = blocks? |compiled_requests|::pack_source_closure(
-                                repo_root,
-                                |compiled_requests|::TARGET_LINUX_X64,
-                                "bootstrap/delta/compiler/implementation/implementation.gamma.sources",
-                                "",
-                                true,
-                                "bootstrap/delta/compiler/delta_compiler.gamma",
-                                open_buffer_or_abort(65536u64)
-                            );
-                            SimpleStepOutcome {
-                                known: true,
-                                ok: blocks? write_read_outcome_to_work(work_dir, artifact_name, move packed)
-                            }
+                    match move packed {
+                        |source_files|::ReadFileOutcome::Failed { buffer } -> {
+                            |byte_buffer|::buffer_close(move buffer);
+                            false
                         },
-                        false -> {
-                            transition step_kind == |route_plan|::STEP_ASSEMBLE_DELTA_SUPPORT {
-                                true -> {
-                                    let packed: |source_files|::ReadFileOutcome = blocks? |compiled_requests|::pack_source_closure(
-                                        repo_root,
-                                        |compiled_requests|::TARGET_LINUX_X64,
-                                        "bootstrap/delta/compiler/support/support.gamma.sources",
-                                        "",
-                                        false,
-                                        "",
-                                        open_buffer_or_abort(32768u64)
-                                    );
-                                    SimpleStepOutcome {
-                                        known: true,
-                                        ok: blocks? write_read_outcome_to_work(work_dir, artifact_name, move packed)
-                                    }
-                                },
-                                false -> {
-                                    transition step_kind == |route_plan|::STEP_ASSEMBLE_DIRECT_DELTA {
-                                        true -> {
-                                            let mat_outcome: |byte_buffer|::BufferGrowOutcome = blocks? |delta_interp_lib|::materialize_interpreter_source(
-                                                repo_root,
-                                                options.profile,
-                                                open_buffer_or_abort(65536u64)
-                                            );
-                                            SimpleStepOutcome {
-                                                known: true,
-                                                ok: blocks? write_grow_outcome_to_work(work_dir, artifact_name, move mat_outcome)
-                                            }
-                                        },
-                                        false -> {
-                                            transition step_kind == |route_plan|::STEP_PACK_COMPACT_DELTA {
-                                                true -> SimpleStepOutcome {
-                                                        known: true,
-                                                        ok: blocks? step_pack_compact_delta(repo_root, work_dir)
-                                                    },
-                                                false -> {
-                                                    transition step_kind == |route_plan|::STEP_SELECT_EVALUATOR_DELTA {
-                                                        true ->
-                                                            SimpleStepOutcome {
-                                                                known: true,
-                                                                ok: blocks? step_select_evaluator_delta(repo_root, work_dir, artifact_name)
-                                                            },
-                                                        false ->
-                                                            blocks? execute_simple_step_kind_part2(
-                                                                repo_root,
-                                                                options,
-                                                                work_dir,
-                                                                step_kind,
-                                                                target_mode,
-                                                                artifact_name,
-                                                                input_ref
-                                                            )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        |source_files|::ReadFileOutcome::Ok { buffer } -> {
+                            let present: bool8 = buffer.length > 0u64;
+                            |byte_buffer|::buffer_close(move buffer);
+                            present
                         }
                     }
                 }
-            }
+            };
+            |byte_buffer|::buffer_close(move path);
+            saved
         }
-    }
+    };
+    SimpleStepOutcome { known: true, ok: ok }
 }
 
 machine execute_simple_step_kind_part2(
