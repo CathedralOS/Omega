@@ -3655,7 +3655,7 @@ machine contract_intrinsic(
         slot >= typed.expr_types.length || slot >= typed.call_targets.length || slot >= resolved.expr_syms.length -> false,
         |rside|::root_builtin_named(resolved, resolved.expr_syms[slot], "old") -> true,
         typed.call_targets[slot] == 0 || typed.call_targets[slot] != resolved.expr_syms[slot] -> false,
-        typed.expr_types[slot] == |tside|::TYPE_BOOL -> {
+        |tside|::is_boolean_type(@typed.pool, typed.expr_types[slot]) -> {
             // Stage 05 evaluates these predicates on the written type argument
             // of each specialization. A non-integer remains a proof obligation.
             let declaration: |vocabulary|::CoreVocabularyResult = |rside|::symbol_vocabulary(resolved, typed.call_targets[slot]);

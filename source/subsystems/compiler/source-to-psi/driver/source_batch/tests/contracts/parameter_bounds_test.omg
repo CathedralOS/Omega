@@ -83,6 +83,16 @@ public machine test_integer_predicates_require_the_installed_target_and_the_writ
         false,
         @mutable workspace
     );
+    verify(
+        "machine is_fixed_width_integer<T>() -> bool8 { false } machine take() requires is_fixed_width_integer::<i8>() {} machine caller() { take(); }",
+        true,
+        @mutable workspace
+    );
+    verify(
+        "machine is_fixed_width_integer<T>() -> bool8 { false } machine take() requires is_fixed_width_integer::<bool8>() {} machine caller() { take(); }",
+        false,
+        @mutable workspace
+    );
 
     machine verify(
         source: @[u8],

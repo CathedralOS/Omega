@@ -36,7 +36,7 @@ public machine retain_case(
     transition {
         slot >= tables.expressions.nodes.length || slot >= tables.expressions.count || slot >= resolved.expr_syms.length || slot >= typed.expr_types.length || slot >= typed.membership_domains.length ->
             false,
-        typed.expr_types[slot] != |tside|::TYPE_BOOL || typed.membership_domains[slot] != 0 -> false,
+        !|tside|::is_boolean_type(@typed.pool, typed.expr_types[slot]) || typed.membership_domains[slot] != 0 -> false,
         _ -> {
             let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
             let variant: u32 = resolved.expr_syms[slot];
@@ -61,7 +61,7 @@ public machine case_symbol(
     transition {
         slot >= tables.expressions.nodes.length || slot >= tables.expressions.count || slot >= resolved.expr_syms.length || slot >= typed.expr_types.length || slot >= typed.membership_domains.length ->
             0u32,
-        typed.expr_types[slot] != |tside|::TYPE_BOOL || typed.membership_domains[slot] != 0 -> 0u32,
+        !|tside|::is_boolean_type(@typed.pool, typed.expr_types[slot]) || typed.membership_domains[slot] != 0 -> 0u32,
         _ -> {
             let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
             let variant: u32 = resolved.expr_syms[slot];
