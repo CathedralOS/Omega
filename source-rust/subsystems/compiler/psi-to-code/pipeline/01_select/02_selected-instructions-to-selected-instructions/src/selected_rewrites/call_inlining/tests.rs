@@ -6151,3 +6151,33 @@ fn inline_and_simplify_records_inlined_callee_and_preserves_callee_provenance() 
         "expected cloned callee obligations to survive in inlined_obligations"
     );
 }
+
+#[test]
+fn independent_callers_share_the_final_callee_and_publish_in_traversal_order() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+            .unwrap();
+    let CallerAndCallee { caller, callee, .. } = caller_and_callee(&environment);
+    let mut second = caller.clone();
+    second.machine = MachineId::new(900).unwrap();
+    let expected = [second.machine, caller.machine];
+    let run = |workers| {
+        worker_budget::ExecutionBudget::with_workers(workers)
+            .unwrap()
+            .run(|| {
+                let mut functions = [second.clone(), callee.clone(), caller.clone()];
+                let outcome = inline_and_simplify(&mut functions, &environment, |_| false).unwrap();
+                assert_eq!(outcome.pruned_candidates, [false, true, false]);
+                assert_eq!(
+                    outcome
+                        .inlined_callees
+                        .iter()
+                        .map(|site| site.caller)
+                        .collect::<Vec<_>>(),
+                    expected
+                );
+                (functions, outcome.inlined_callees)
+            })
+    };
+    assert_eq!(run(1), run(4));
+}

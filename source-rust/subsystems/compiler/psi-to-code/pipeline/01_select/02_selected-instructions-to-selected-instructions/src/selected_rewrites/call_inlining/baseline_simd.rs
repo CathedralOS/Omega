@@ -11,7 +11,8 @@ use super::{
 };
 use crate::selected_rewrites::structural_rewrites::StructuralRewriteError;
 use crate::selected_rewrites::vector_promotion::{
-    function_has_packed_op, promote_packed_functions, supports_target,
+    fold_constant_branches_in_function, function_has_packed_op, promote_packed_functions,
+    supports_target,
 };
 use optimization_core::{Optimization, OptimizationSelections};
 use register_environment::ValidatedTargetRegisterEnvironment;
@@ -51,27 +52,19 @@ impl MachineIndex {
     }
 }
 
-pub(super) fn borrow_caller_and_callee(
-    functions: &mut [SelectedFunction],
-    caller_idx: usize,
-    callee_idx: usize,
-) -> (&mut SelectedFunction, &SelectedFunction) {
-    assert_ne!(caller_idx, callee_idx);
-    if caller_idx < callee_idx {
-        let (left, right) = functions.split_at_mut(callee_idx);
-        (&mut left[caller_idx], &right[0])
-    } else {
-        let (left, right) = functions.split_at_mut(caller_idx);
-        (&mut right[0], &left[callee_idx])
-    }
+struct InlineSchedule {
+    order: Vec<usize>,
+    in_cycle: Vec<bool>,
+    costs: Vec<super::CalleeCost>,
+    batches: Vec<Vec<usize>>,
 }
 
 /// Orders functions bottom-up (callees before callers) via Tarjan SCCs, marks cyclic ones,
 /// and counts direct internal call sites targeting each function.
-pub(super) fn compute_bottom_up_order(
+fn compute_bottom_up_order(
     functions: &[SelectedFunction],
     machines: &MachineIndex,
-) -> (Vec<usize>, Vec<bool>, Vec<super::CalleeCost>) {
+) -> InlineSchedule {
     const UNVISITED: usize = usize::MAX;
     let lookup_machine = |machine: MachineId| machines.function(machine);
     let n = functions.len();
@@ -181,7 +174,29 @@ pub(super) fn compute_bottom_up_order(
             strongconnect(v, &mut state);
         }
     }
-    (state.order, state.in_cycle, costs)
+    // Edges into recursive components cannot be expanded. Ignoring just
+    // those edges leaves a DAG in which each caller follows its callees.
+    let mut depth = vec![0usize; n];
+    let mut batches = Vec::<Vec<usize>>::new();
+    for &caller in &state.order {
+        let level = edge_targets[edge_offsets[caller]..edge_offsets[caller + 1]]
+            .iter()
+            .filter(|&&callee| !state.in_cycle[callee])
+            .map(|&callee| depth[callee] + 1)
+            .max()
+            .unwrap_or_default();
+        depth[caller] = level;
+        if level == batches.len() {
+            batches.push(Vec::new());
+        }
+        batches[level].push(caller);
+    }
+    InlineSchedule {
+        order: state.order,
+        in_cycle: state.in_cycle,
+        costs,
+        batches,
+    }
 }
 
 pub(super) fn total_instructions(function: &SelectedFunction) -> usize {
@@ -261,7 +276,7 @@ pub(super) fn build_inline_env<'a>(
 pub(super) fn inline_with_policy(
     functions: &mut [SelectedFunction],
     environment: &ValidatedTargetRegisterEnvironment,
-    has_assembly_return: impl Fn(MachineId) -> bool,
+    has_assembly_return: impl Fn(MachineId) -> bool + Sync,
     explicit_inlining: bool,
 ) -> Result<InlineOutcome, StructuralRewriteError> {
     if functions.is_empty() {
@@ -280,147 +295,176 @@ pub(super) fn inline_with_policy(
     };
     // Inlining never changes any function's `machine`, so one index serves all lookups.
     let machines = MachineIndex::new(functions);
-    let (order, in_cycle, costs) = compute_bottom_up_order(functions, &machines);
+    let InlineSchedule {
+        order,
+        in_cycle,
+        costs,
+        batches,
+    } = compute_bottom_up_order(functions, &machines);
     let callee_eligible = |caller: &SelectedFunction, callee: &SelectedFunction, index: usize| {
         explicit_inlining || is_baseline_simd_candidate(caller, callee, &costs[index], environment)
     };
-    let mut inlined = if explicit_inlining {
-        vec![false; functions.len()]
-    } else {
-        Vec::new()
-    };
-    let mut inlined_callees = Vec::new();
 
-    for caller_idx in order {
-        // Skip callers with normalized foreign calls to preserve Stage 09 return-transport spans.
-        if !functions[caller_idx].normalized_foreign_calls.is_empty() {
-            continue;
-        }
-        let next_call_site: u32 = functions[caller_idx]
-            .local_storage_slots
-            .iter()
-            .filter_map(|slot| match slot.id {
-                selected_instructions::LocalStorageSlotId::Inlined { call_site, .. } => {
-                    call_site.checked_add(1)
-                }
-                selected_instructions::LocalStorageSlotId::Spill { .. }
-                | selected_instructions::LocalStorageSlotId::Boundary { .. }
-                | selected_instructions::LocalStorageSlotId::Structural { .. }
-                | selected_instructions::LocalStorageSlotId::StructuralParameter { .. }
-                | selected_instructions::LocalStorageSlotId::StructuralBlockParameter { .. }
-                | selected_instructions::LocalStorageSlotId::EdgeSnapshot { .. }
-                | selected_instructions::LocalStorageSlotId::StructuralCallArgument { .. }
-                | selected_instructions::LocalStorageSlotId::InvocationArgument { .. }
-                | selected_instructions::LocalStorageSlotId::InvocationResult { .. }
-                | selected_instructions::LocalStorageSlotId::BoundaryResult { .. }
-                | selected_instructions::LocalStorageSlotId::WideScalar { .. }
-                | selected_instructions::LocalStorageSlotId::WideScratch { .. } => None,
-            })
-            .max()
-            .unwrap_or(0);
-        let mut growth = super::CallerGrowth {
-            next_call_site,
-            ..Default::default()
-        };
-        let mut caller_inlined_any = false;
-        let mut block_idx = 0;
-        while block_idx < functions[caller_idx].blocks.len() {
-            let mut inlined_any = false;
-            let inst_count = functions[caller_idx].blocks[block_idx].instructions.len();
-            for inst_pos in 0..inst_count {
-                let Some(SelectedCallTarget::Machine(callee_machine)) =
-                    call_target_at(&functions[caller_idx].blocks[block_idx].instructions[inst_pos])
-                else {
-                    continue;
-                };
-                let Some(callee_idx) = machines.function(callee_machine) else {
-                    continue;
-                };
-                // Keep callees with assembly returns un-inlined; they observe the real exit ABI.
-                if callee_idx == caller_idx
-                    || in_cycle[callee_idx]
-                    || has_assembly_return(callee_machine)
-                {
-                    continue;
-                }
-                let (caller, callee) = borrow_caller_and_callee(functions, caller_idx, callee_idx);
-                if !callee_eligible(caller, callee, callee_idx) {
-                    continue;
-                }
-                if let Some(record) = try_inline_call_site_with_record(
-                    caller,
-                    callee,
-                    block_idx,
-                    CallSitePosition::Body(inst_pos),
-                    &costs[callee_idx],
-                    &mut growth,
-                    &env,
-                )? {
-                    inlined_any = true;
-                    caller_inlined_any = true;
-                    inlined_callees.push(record);
-                    if explicit_inlining {
-                        inlined[callee_idx] = true;
-                    }
-                    break;
-                }
+    // A caller can only expand non-cyclic callees, including calls copied
+    // from an expansion. Every such callee is complete in an earlier batch.
+    // Keep each caller's growth accounting and call-site order local.
+    let mut records = vec![Vec::new(); functions.len()];
+    for batch in batches {
+        let rewrite = |&caller_idx: &usize| {
+            let mut body = functions[caller_idx].clone();
+            let caller = &mut body;
+            let mut inlined_callees = Vec::new();
+            // Preserve Stage 09 return-transport spans.
+            if !caller.normalized_foreign_calls.is_empty() {
+                return Ok((caller_idx, body, inlined_callees));
             }
-            if !inlined_any
-                && let SelectedTerminator::TailCall { instruction, .. } =
-                    &functions[caller_idx].blocks[block_idx].terminator
-                && let SelectedInstructionKind::TailCall {
-                    target: SelectedCallTarget::Machine(callee_machine),
-                } = instruction.kind
-                && let Some(callee_idx) = machines.function(callee_machine)
-                && callee_idx != caller_idx
-                && !in_cycle[callee_idx]
-                && !has_assembly_return(callee_machine)
-            {
-                let (caller, callee) = borrow_caller_and_callee(functions, caller_idx, callee_idx);
-                if callee_eligible(caller, callee, callee_idx)
-                    && let Some(record) = try_inline_call_site_with_record(
+            let next_call_site: u32 = caller
+                .local_storage_slots
+                .iter()
+                .filter_map(|slot| match slot.id {
+                    selected_instructions::LocalStorageSlotId::Inlined { call_site, .. } => {
+                        call_site.checked_add(1)
+                    }
+                    selected_instructions::LocalStorageSlotId::Spill { .. }
+                    | selected_instructions::LocalStorageSlotId::Boundary { .. }
+                    | selected_instructions::LocalStorageSlotId::Structural { .. }
+                    | selected_instructions::LocalStorageSlotId::StructuralParameter { .. }
+                    | selected_instructions::LocalStorageSlotId::StructuralBlockParameter {
+                        ..
+                    }
+                    | selected_instructions::LocalStorageSlotId::EdgeSnapshot { .. }
+                    | selected_instructions::LocalStorageSlotId::StructuralCallArgument {
+                        ..
+                    }
+                    | selected_instructions::LocalStorageSlotId::InvocationArgument { .. }
+                    | selected_instructions::LocalStorageSlotId::InvocationResult { .. }
+                    | selected_instructions::LocalStorageSlotId::BoundaryResult { .. }
+                    | selected_instructions::LocalStorageSlotId::WideScalar { .. }
+                    | selected_instructions::LocalStorageSlotId::WideScratch { .. } => None,
+                })
+                .max()
+                .unwrap_or(0);
+            let mut growth = super::CallerGrowth {
+                next_call_site,
+                ..Default::default()
+            };
+            let mut block_idx = 0;
+            while block_idx < caller.blocks.len() {
+                let mut inlined_any = false;
+                let inst_count = caller.blocks[block_idx].instructions.len();
+                for inst_pos in 0..inst_count {
+                    let Some(SelectedCallTarget::Machine(callee_machine)) =
+                        call_target_at(&caller.blocks[block_idx].instructions[inst_pos])
+                    else {
+                        continue;
+                    };
+                    let Some(callee_idx) = machines.function(callee_machine) else {
+                        continue;
+                    };
+                    // Keep callees with assembly returns un-inlined; they observe the real exit ABI.
+                    if callee_idx == caller_idx
+                        || in_cycle[callee_idx]
+                        || has_assembly_return(callee_machine)
+                    {
+                        continue;
+                    }
+                    let callee = &functions[callee_idx];
+                    if !callee_eligible(caller, callee, callee_idx) {
+                        continue;
+                    }
+                    if let Some(record) = try_inline_call_site_with_record(
                         caller,
                         callee,
                         block_idx,
-                        CallSitePosition::TailCall,
+                        CallSitePosition::Body(inst_pos),
                         &costs[callee_idx],
                         &mut growth,
                         &env,
-                    )?
-                {
-                    inlined_any = true;
-                    caller_inlined_any = true;
-                    inlined_callees.push(record);
-                    if explicit_inlining {
-                        inlined[callee_idx] = true;
+                    )? {
+                        inlined_any = true;
+                        inlined_callees.push(record);
+                        break;
                     }
                 }
+                if !inlined_any
+                    && let SelectedTerminator::TailCall { instruction, .. } =
+                        &caller.blocks[block_idx].terminator
+                    && let SelectedInstructionKind::TailCall {
+                        target: SelectedCallTarget::Machine(callee_machine),
+                    } = instruction.kind
+                    && let Some(callee_idx) = machines.function(callee_machine)
+                    && callee_idx != caller_idx
+                    && !in_cycle[callee_idx]
+                    && !has_assembly_return(callee_machine)
+                {
+                    let callee = &functions[callee_idx];
+                    if callee_eligible(caller, callee, callee_idx)
+                        && let Some(record) = try_inline_call_site_with_record(
+                            caller,
+                            callee,
+                            block_idx,
+                            CallSitePosition::TailCall,
+                            &costs[callee_idx],
+                            &mut growth,
+                            &env,
+                        )?
+                    {
+                        inlined_any = true;
+                        inlined_callees.push(record);
+                    }
+                }
+                if !inlined_any {
+                    block_idx += 1;
+                }
             }
-            if !inlined_any {
-                block_idx += 1;
+            if explicit_inlining || !inlined_callees.is_empty() {
+                fold_edge_transfer_chains(caller, &edge_copy_rows)?;
+                merge_single_predecessor_blocks(caller);
+                if explicit_inlining
+                    && fold_constant_branches_in_function(caller, environment, false)
+                {
+                    super::thread_trivial_jump_blocks(caller);
+                    fold_edge_transfer_chains(caller, &edge_copy_rows)?;
+                    merge_single_predecessor_blocks(caller);
+                    super::thread_trivial_jump_blocks(caller);
+                }
+                if fold_branchless_float_minmax_diamonds(caller, environment) {
+                    merge_single_predecessor_blocks(caller);
+                }
+                cancel_float_bit_roundtrips(caller);
+                selected_instructions::compaction::prune_dead_metadata(caller);
+                renumber_function(caller);
             }
+            Ok::<_, StructuralRewriteError>((caller_idx, body, inlined_callees))
+        };
+        let results = if batch.len() > 1 && worker_budget::current_workers() > 1 {
+            use worker_budget::prelude::*;
+            batch
+                .par_iter()
+                .map(rewrite)
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            batch.iter().map(rewrite).collect::<Result<Vec<_>, _>>()?
+        };
+        for (index, body, sites) in results {
+            functions[index] = body;
+            records[index] = sites;
         }
-        if explicit_inlining || caller_inlined_any {
-            fold_edge_transfer_chains(&mut functions[caller_idx], &edge_copy_rows)?;
-            merge_single_predecessor_blocks(&mut functions[caller_idx]);
-            if explicit_inlining
-                && crate::selected_rewrites::vector_promotion::fold_constant_branches_in_function(
-                    &mut functions[caller_idx],
-                    environment,
-                    false,
-                )
-            {
-                super::thread_trivial_jump_blocks(&mut functions[caller_idx]);
-                fold_edge_transfer_chains(&mut functions[caller_idx], &edge_copy_rows)?;
-                merge_single_predecessor_blocks(&mut functions[caller_idx]);
-                super::thread_trivial_jump_blocks(&mut functions[caller_idx]);
-            }
-            if fold_branchless_float_minmax_diamonds(&mut functions[caller_idx], environment) {
-                merge_single_predecessor_blocks(&mut functions[caller_idx]);
-            }
-            cancel_float_bit_roundtrips(&mut functions[caller_idx]);
-            selected_instructions::compaction::prune_dead_metadata(&mut functions[caller_idx]);
-            renumber_function(&mut functions[caller_idx]);
+    }
+
+    // Publish in the original Tarjan order, independently of batch boundaries.
+    let inlined_callees: Vec<_> = order
+        .into_iter()
+        .flat_map(|index| std::mem::take(&mut records[index]))
+        .collect();
+    let mut inlined = Vec::new();
+    if explicit_inlining {
+        inlined.resize(functions.len(), false);
+        for record in &inlined_callees {
+            let index = machines
+                .function(record.callee)
+                .expect("inlined internal callee");
+            inlined[index] = true;
         }
     }
     if explicit_inlining && inlined.contains(&true) {

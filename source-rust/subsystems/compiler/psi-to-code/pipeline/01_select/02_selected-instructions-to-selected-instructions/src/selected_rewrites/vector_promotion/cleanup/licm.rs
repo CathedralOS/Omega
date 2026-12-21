@@ -271,6 +271,20 @@ fn packed_vec_load_info(
     Some((offset, u32::try_from(width).ok()?))
 }
 
+fn is_vector_transfer(kind: &SelectedInstructionKind, features: X86FeatureSet) -> bool {
+    can_hoist_zmm_broadcast(kind, features)
+        || matches!(
+            kind,
+            SelectedInstructionKind::PackedBroadcastGpr { .. }
+                | SelectedInstructionKind::PackedBroadcastGpr256 { .. }
+                | SelectedInstructionKind::PackedFromGpr64Pair
+                | SelectedInstructionKind::PackedFromGpr64ZeroExtend
+                | SelectedInstructionKind::Float64ToVector128
+                | SelectedInstructionKind::BitsToFloat32
+                | SelectedInstructionKind::BitsToFloat64
+        )
+}
+
 fn can_hoist_zmm_broadcast(kind: &SelectedInstructionKind, features: X86FeatureSet) -> bool {
     let SelectedInstructionKind::PackedBroadcastGpr512 { lane_bytes } = kind else {
         return false;
@@ -2250,11 +2264,21 @@ fn hoist_invariants(
         // consumers (invariant `PackedLoad*` or GPR->vector transfers) inside this
         // loop. Hoisting such a producer into the preheader adds zero live GPRs
         // inside the loop because it dies immediately at its preheader consumer.
-        // Skip the whole-function scan when `vec_headroom == 0`, since no ephemeral
-        // vector consumer can be hoisted into the preheader anyway.
+        // Only uses inside this loop can populate the consumer table.
+        // Check for a candidate before visiting every use outside the loop.
         non_ephemeral_gprs.clear();
         ephemeral_vec_consumers.clear();
-        if vec_headroom > 0 {
+        if vec_headroom > 0
+            && ordered_blocks.iter().any(|&index| {
+                function.blocks[index]
+                    .instructions
+                    .iter()
+                    .any(|instruction| {
+                        packed_vec_load_info(&instruction.kind, features).is_some()
+                            || is_vector_transfer(&instruction.kind, features)
+                    })
+            })
+        {
             for (b_idx, block) in function.blocks.iter().enumerate() {
                 let block_in_loop = in_loop[b_idx];
                 let can_transfer_to_term = block_in_loop
@@ -2371,19 +2395,7 @@ fn hoist_invariants(
                             continue;
                         }
                     }
-                    if consumer_meta_ok
-                        && (can_hoist_zmm_broadcast(&inst.kind, features)
-                            || matches!(
-                                inst.kind,
-                                SelectedInstructionKind::PackedBroadcastGpr { .. }
-                                    | SelectedInstructionKind::PackedBroadcastGpr256 { .. }
-                                    | SelectedInstructionKind::PackedFromGpr64Pair
-                                    | SelectedInstructionKind::PackedFromGpr64ZeroExtend
-                                    | SelectedInstructionKind::Float64ToVector128
-                                    | SelectedInstructionKind::BitsToFloat32
-                                    | SelectedInstructionKind::BitsToFloat64
-                            ))
-                    {
+                    if consumer_meta_ok && is_vector_transfer(&inst.kind, features) {
                         let all_uses = EphemeralVecTransferUses::from_operands(&inst.operands);
                         for &u in all_uses.as_slice() {
                             if gpr_vregs.contains_key(u.0) {

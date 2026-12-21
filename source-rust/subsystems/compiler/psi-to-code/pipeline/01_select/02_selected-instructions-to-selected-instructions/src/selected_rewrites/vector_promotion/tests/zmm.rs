@@ -501,3 +501,24 @@ fn independent_average_quarters_preserve_all_four_results() {
 
 #[path = "verify_simd_lowering.rs"]
 mod verify;
+
+#[test]
+fn late_feature_checks_respect_entry_proofs_after_an_unproved_body() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+            .unwrap();
+    let function = binary_pair(Kind::PackedMinU8x32Reg, false);
+    let contracts = native_contracts(environment.target(), function.machine);
+    let mut contexts = MachineContexts::new(&contracts, &environment);
+    let entry = X86FeatureSet::from_feature(Feature::Avx512f);
+    for (features, expected) in [(entry, true), (X86FeatureSet::EMPTY, false), (entry, true)] {
+        let enabled = contexts
+            .for_feature(&function, features, Feature::Avx512f)
+            .is_some_and(|machine| {
+                machine
+                    .x86_features_at_block(function.entry_block)
+                    .contains(Feature::Avx512f)
+            });
+        assert_eq!(enabled, expected);
+    }
+}

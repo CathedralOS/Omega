@@ -526,7 +526,7 @@ pub(crate) struct InlineOutcome {
 pub(crate) fn inline_and_simplify(
     functions: &mut [SelectedFunction],
     environment: &ValidatedTargetRegisterEnvironment,
-    has_assembly_return: impl Fn(MachineId) -> bool,
+    has_assembly_return: impl Fn(MachineId) -> bool + Sync,
 ) -> Result<InlineOutcome, StructuralRewriteError> {
     baseline_simd::inline_with_policy(functions, environment, has_assembly_return, true)
 }
@@ -992,14 +992,14 @@ struct InlineFootprint {
 #[derive(Clone)]
 pub(super) struct CalleeCost {
     sites: usize,
-    estimate: std::cell::OnceCell<Option<InlineFootprint>>,
+    estimate: std::sync::OnceLock<Option<InlineFootprint>>,
 }
 
 impl CalleeCost {
     pub(super) fn new(sites: usize) -> Self {
         Self {
             sites,
-            estimate: std::cell::OnceCell::new(),
+            estimate: std::sync::OnceLock::new(),
         }
     }
 
