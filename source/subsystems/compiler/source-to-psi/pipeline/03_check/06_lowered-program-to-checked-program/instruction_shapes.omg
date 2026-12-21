@@ -451,7 +451,7 @@ machine arguments_match(
                         },
                         ArgumentTypes::Payload { receiver, first } -> {
                             let at: u64 = first +| offset;
-                            transition at < program.fields.length && at < program.field_count {
+                            match at < program.fields.length && at < program.field_count {
                                 false -> false,
                                 true -> {
                                     let field: |lpir|::SourceField = program.fields[at];

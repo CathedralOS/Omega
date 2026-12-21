@@ -6764,6 +6764,13 @@ public machine test_constructor_establishes_only_its_own_payload_equality()
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.admitted);
+
+    // Keep the two values equal. The second field still requires a u64.
+    program.insts[1].type_id = |tside|::TYPE_U32;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE && verdict.refusal.inst_index == constructed);
+
+    program.insts[1].type_id = |tside|::TYPE_U64;
     program.insts[1].imm_u64 = 16;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.refusal.inst_index == constructed);
