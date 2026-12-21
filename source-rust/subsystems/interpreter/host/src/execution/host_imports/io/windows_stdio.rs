@@ -44,12 +44,36 @@ const ERROR_INVALID_HANDLE: u32 = 6;
 const ERROR_INVALID_PARAMETER: u32 = 87;
 const ERROR_BROKEN_PIPE: u32 = 109;
 
-#[derive(Clone, Copy)]
-enum WindowsStdIoOperation {
-    GetStdHandle,
-    GetLastError,
-    ReadFile,
-    WriteFile,
+// The modeled provider declares each export once, together with the Core
+// authorities it implements. GetLastError only reads invocation-local state.
+macro_rules! standard_streams {
+    ($library:literal { $($operation:ident => [$($service:ident),*]),+ $(,)? }) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        enum WindowsStdIoOperation { $($operation),+ }
+
+        impl WindowsStdIoOperation {
+            fn resolve(library: &[u8], export: &[u8]) -> Option<Self> {
+                if library != $library { return None; }
+                $(if export == stringify!($operation).as_bytes() {
+                    return Some(Self::$operation);
+                })+
+                None
+            }
+
+            fn services(self) -> &'static [CoreVocabulary] {
+                match self { $(Self::$operation => &[$($service),*]),+ }
+            }
+        }
+    };
+}
+
+standard_streams! {
+    b"kernel32.dll" {
+        GetStdHandle => [StandardInputService, StandardOutputService, StandardErrorService],
+        GetLastError => [],
+        ReadFile => [StandardInputService],
+        WriteFile => [StandardOutputService, StandardErrorService],
+    }
 }
 
 impl WindowsStdIoOperation {
@@ -73,16 +97,7 @@ impl WindowsStdIoOperation {
         let ForeignLocatorCandidate::PeByName { library, export } = locator.locator() else {
             return None;
         };
-        if library.as_slice() != b"kernel32.dll" {
-            return None;
-        }
-        match export.as_slice() {
-            b"GetStdHandle" => Some(Self::GetStdHandle),
-            b"GetLastError" => Some(Self::GetLastError),
-            b"ReadFile" => Some(Self::ReadFile),
-            b"WriteFile" => Some(Self::WriteFile),
-            _ => None,
-        }
+        Self::resolve(library, export)
     }
 }
 
@@ -182,44 +197,18 @@ impl<'input> WindowsStdIoImport<'input> {
         let Some(operation) = WindowsStdIoOperation::from_binding(binding) else {
             return Ok(None);
         };
-        match operation {
-            WindowsStdIoOperation::GetStdHandle => {
-                if !reaches_only_stdio(
-                    program,
-                    declaration,
-                    &[
-                        StandardInputService,
-                        StandardOutputService,
-                        StandardErrorService,
-                    ],
-                ) {
-                    return Ok(None);
-                }
+        let services = operation.services();
+        if services.is_empty() {
+            if !allow_get_last_error || declaration.reach_beyond_owning_supply().next().is_some() {
+                return Ok(None);
             }
-            WindowsStdIoOperation::ReadFile => {
-                if !reaches_only_stdio(program, declaration, &[StandardInputService]) {
-                    return Ok(None);
-                }
-            }
-            WindowsStdIoOperation::WriteFile => {
-                if !reaches_only_stdio(
-                    program,
-                    declaration,
-                    &[StandardOutputService, StandardErrorService],
-                ) {
-                    return Ok(None);
-                }
-            }
-            // Only declarations reaching StandardInput/Output/Error (never
-            // Filesystem*) are admitted here; GetLastError is a fallback when
-            // WindowsFilesystemImport did not claim it.
-            WindowsStdIoOperation::GetLastError => {
-                if !allow_get_last_error
-                    || declaration.reach_beyond_owning_supply().next().is_some()
-                {
-                    return Ok(None);
-                }
-            }
+        } else if !reaches_only_stdio(program, declaration, services) {
+            return Ok(None);
+        }
+        if !declaration.published_synchronous_entries.is_empty() {
+            return Err(TerminalRuntimeError::InvalidProvision(
+                "Windows stdio cannot invoke guest entries",
+            ));
         }
 
         let invalid = super::super::unprovisioned(
@@ -633,6 +622,23 @@ mod tests {
         ServiceDeclaration, TerminalIdentityTableBuilder, TerminalModule,
         core_marker_service_application,
     };
+
+    #[test]
+    fn windows_stdio_requires_provider_export_and_matching_service() {
+        use WindowsStdIoOperation as Operation;
+        assert_eq!(
+            Operation::resolve(b"kernel32.dll", b"ReadFile"),
+            Some(Operation::ReadFile)
+        );
+        assert_eq!(Operation::resolve(b"other.dll", b"ReadFile"), None);
+        assert_eq!(Operation::resolve(b"kernel32.dll", b"MyReadFile"), None);
+        assert_eq!(Operation::ReadFile.services(), &[StandardInputService]);
+        assert!(
+            !Operation::WriteFile
+                .services()
+                .contains(&StandardInputService)
+        );
+    }
 
     #[test]
     fn windows_stdio_distinguishes_private_state_from_descriptor_io() {

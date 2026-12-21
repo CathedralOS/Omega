@@ -1,3 +1,4 @@
+use native_provider_runtime::host_storage::COCOA_RECT;
 // We admit and dispatch macOS AppKit, Objective-C, CoreGraphics, and
 // CoreFoundation GUI/image boundary imports through `native-provider-runtime`'s
 // validated Darwin wrappers so `terminal-runtime` stays `#![forbid(unsafe_code)]`.
@@ -24,78 +25,22 @@ use super::TerminalRuntimeError;
 #[cfg(target_os = "macos")]
 use super::borrowed_storage::{CapturedStorage, StorageTransfer};
 
-const APPKIT_INSTALL_NAME: &[u8] = b"/System/Library/Frameworks/AppKit.framework/AppKit";
-const OBJC_INSTALL_NAME: &[u8] = b"/usr/lib/libobjc.A.dylib";
-const CORE_GRAPHICS_INSTALL_NAME: &[u8] =
-    b"/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics";
-const CORE_FOUNDATION_INSTALL_NAME: &[u8] =
-    b"/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum MacosGuiSymbol {
-    NsApplicationLoad,
-    ObjcGetClass,
-    SelRegisterName,
-    ObjcMsgSend,
-    ObjcAutoreleasePoolPush,
-    ObjcAutoreleasePoolPop,
-    CgColorSpaceCreateDeviceRgb,
-    CgColorSpaceRelease,
-    CgEventSourceKeyState,
-    CfDataCreate,
-    CfRelease,
-    CgDataProviderCreateWithCfData,
-    CgDataProviderRelease,
-    CgImageRelease,
-    CgImageCreate,
-}
-
-impl MacosGuiSymbol {
-    fn select(locator: &NormalizedForeignLocator) -> Option<Self> {
-        if !matches!(
-            locator.target(),
-            TargetProfile::MacosArm64 | TargetProfile::MacosX64
-        ) {
-            return None;
-        }
-        let ForeignLocatorCandidate::MachODylibSymbol {
-            install_name,
-            symbol,
-        } = locator.locator()
-        else {
-            return None;
-        };
-        match (install_name.as_slice(), symbol.as_slice()) {
-            (APPKIT_INSTALL_NAME, b"_NSApplicationLoad") => Some(Self::NsApplicationLoad),
-            (OBJC_INSTALL_NAME, b"_objc_getClass") => Some(Self::ObjcGetClass),
-            (OBJC_INSTALL_NAME, b"_sel_registerName") => Some(Self::SelRegisterName),
-            (OBJC_INSTALL_NAME, b"_objc_msgSend") => Some(Self::ObjcMsgSend),
-            (OBJC_INSTALL_NAME, b"_objc_autoreleasePoolPush") => {
-                Some(Self::ObjcAutoreleasePoolPush)
-            }
-            (OBJC_INSTALL_NAME, b"_objc_autoreleasePoolPop") => Some(Self::ObjcAutoreleasePoolPop),
-            (CORE_GRAPHICS_INSTALL_NAME, b"_CGColorSpaceCreateDeviceRGB") => {
-                Some(Self::CgColorSpaceCreateDeviceRgb)
-            }
-            (CORE_GRAPHICS_INSTALL_NAME, b"_CGColorSpaceRelease") => {
-                Some(Self::CgColorSpaceRelease)
-            }
-            (CORE_GRAPHICS_INSTALL_NAME, b"_CGEventSourceKeyState") => {
-                Some(Self::CgEventSourceKeyState)
-            }
-            (CORE_FOUNDATION_INSTALL_NAME, b"_CFDataCreate") => Some(Self::CfDataCreate),
-            (CORE_FOUNDATION_INSTALL_NAME, b"_CFRelease") => Some(Self::CfRelease),
-            (CORE_GRAPHICS_INSTALL_NAME, b"_CGDataProviderCreateWithCFData") => {
-                Some(Self::CgDataProviderCreateWithCfData)
-            }
-            (CORE_GRAPHICS_INSTALL_NAME, b"_CGDataProviderRelease") => {
-                Some(Self::CgDataProviderRelease)
-            }
-            (CORE_GRAPHICS_INSTALL_NAME, b"_CGImageRelease") => Some(Self::CgImageRelease),
-            (CORE_GRAPHICS_INSTALL_NAME, b"_CGImageCreate") => Some(Self::CgImageCreate),
-            _ => None,
-        }
+use native_provider_runtime::MacosGuiSymbol;
+fn select(locator: &NormalizedForeignLocator) -> Option<MacosGuiSymbol> {
+    if !matches!(
+        locator.target(),
+        TargetProfile::MacosArm64 | TargetProfile::MacosX64
+    ) {
+        return None;
     }
+    let ForeignLocatorCandidate::MachODylibSymbol {
+        install_name,
+        symbol,
+    } = locator.locator()
+    else {
+        return None;
+    };
+    MacosGuiSymbol::resolve(install_name, symbol)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,7 +126,7 @@ impl MacosGuiImport {
         let Some(locator) = binding.foreign_import_locator() else {
             return Ok(None);
         };
-        let Some(symbol) = MacosGuiSymbol::select(locator) else {
+        let Some(symbol) = select(locator) else {
             return Ok(None);
         };
         if Some(locator.target()) != TargetProfile::host_if_supported() {
@@ -212,8 +157,8 @@ impl MacosGuiImport {
         let mut layouts = Vec::new();
         let require_layout = |argument_index: usize,
                               access: StructuralAccess,
-                              minimum_bytes: u64,
-                              exact_bytes: Option<u64>,
+                              minimum_bytes: usize,
+                              exact_bytes: Option<usize>,
                               layouts: &mut Vec<NativeBorrowedStorageLayout>|
          -> Result<(), TerminalRuntimeError> {
             let formal = declaration
@@ -225,8 +170,8 @@ impl MacosGuiImport {
             }
             let layout =
                 find_layout(storage_layouts, formal.structural_type).ok_or_else(mismatch)?;
-            if u64::from(layout.byte_size) < minimum_bytes
-                || exact_bytes.is_some_and(|exact| u64::from(layout.byte_size) != exact)
+            if (layout.byte_size as usize) < minimum_bytes
+                || exact_bytes.is_some_and(|exact| (layout.byte_size as usize) != exact)
             {
                 return Err(mismatch());
             }
@@ -253,13 +198,7 @@ impl MacosGuiImport {
                 {
                     return Err(mismatch());
                 }
-                require_layout(
-                    0,
-                    StructuralAccess::SharedBorrow,
-                    256,
-                    Some(256),
-                    &mut layouts,
-                )?;
+                require_layout(0, StructuralAccess::SharedBorrow, 1, None, &mut layouts)?;
                 aggregate_arguments = &SINGLE_STORAGE_ARGUMENT;
                 if symbol == MacosGuiSymbol::ObjcGetClass {
                     MacosGuiOperation::ObjcGetClass
@@ -307,7 +246,13 @@ impl MacosGuiImport {
                         ]
                     && declaration.result == BoundaryMachineResult::Scalar(u64_scalar.into())
                 {
-                    require_layout(0, StructuralAccess::Owned, 32, Some(32), &mut layouts)?;
+                    require_layout(
+                        0,
+                        StructuralAccess::Owned,
+                        COCOA_RECT,
+                        Some(COCOA_RECT),
+                        &mut layouts,
+                    )?;
                     aggregate_arguments = &SINGLE_STORAGE_ARGUMENT;
                     MacosGuiOperation::ObjcMsgSendRectRecord
                 } else if declaration.scalar_parameters
@@ -651,7 +596,7 @@ impl TerminalEffectHandler for MacosGuiImport {
                         &storage_buffers[slot..=slot],
                         StructuralAccess::SharedBorrow,
                         Some(&self.layouts[0]),
-                        256,
+                        self.layouts[0].byte_size as usize,
                         StorageTransfer::Observe,
                     )?;
                     result_u64(macos_gui::objc_get_class(&name_buffer.bytes).map_err(map_error)?)
@@ -663,7 +608,7 @@ impl TerminalEffectHandler for MacosGuiImport {
                         &storage_buffers[slot..=slot],
                         StructuralAccess::SharedBorrow,
                         Some(&self.layouts[0]),
-                        256,
+                        self.layouts[0].byte_size as usize,
                         StorageTransfer::Observe,
                     )?;
                     result_u64(macos_gui::sel_register_name(&name_buffer.bytes).map_err(map_error)?)
@@ -712,12 +657,12 @@ impl TerminalEffectHandler for MacosGuiImport {
                         &storage_buffers[slot..=slot],
                         StructuralAccess::Owned,
                         Some(&self.layouts[0]),
-                        32,
+                        COCOA_RECT,
                         StorageTransfer::Observe,
                     )?;
-                    let raw_rect: [u8; 32] = rect_buffer
+                    let raw_rect: [u8; COCOA_RECT] = rect_buffer
                         .bytes
-                        .get(..32)
+                        .get(..COCOA_RECT)
                         .and_then(|slice| slice.try_into().ok())
                         .ok_or_else(invalid)?;
                     result_u64(
@@ -885,39 +830,39 @@ mod tests {
     #[test]
     fn selects_exact_macos_gui_and_image_symbols_and_rejects_unrelated_locators() {
         assert_eq!(
-            MacosGuiSymbol::select(&macho_locator(
-                APPKIT_INSTALL_NAME,
+            select(&macho_locator(
+                b"/System/Library/Frameworks/AppKit.framework/AppKit",
                 b"_NSApplicationLoad",
                 TargetProfile::MacosArm64
             )),
             Some(MacosGuiSymbol::NsApplicationLoad)
         );
         assert_eq!(
-            MacosGuiSymbol::select(&macho_locator(
-                OBJC_INSTALL_NAME,
+            select(&macho_locator(
+                b"/usr/lib/libobjc.A.dylib",
                 b"_objc_msgSend",
                 TargetProfile::MacosX64
             )),
             Some(MacosGuiSymbol::ObjcMsgSend)
         );
         assert_eq!(
-            MacosGuiSymbol::select(&macho_locator(
-                CORE_FOUNDATION_INSTALL_NAME,
+            select(&macho_locator(
+                b"/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
                 b"_CFDataCreate",
                 TargetProfile::MacosArm64
             )),
             Some(MacosGuiSymbol::CfDataCreate)
         );
         assert_eq!(
-            MacosGuiSymbol::select(&macho_locator(
-                CORE_GRAPHICS_INSTALL_NAME,
+            select(&macho_locator(
+                b"/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
                 b"_CGImageCreate",
                 TargetProfile::MacosArm64
             )),
             Some(MacosGuiSymbol::CgImageCreate)
         );
         assert_eq!(
-            MacosGuiSymbol::select(&macho_locator(
+            select(&macho_locator(
                 b"/usr/lib/libSystem.B.dylib",
                 b"_dlsym",
                 TargetProfile::MacosArm64
@@ -925,8 +870,8 @@ mod tests {
             None
         );
         assert_eq!(
-            MacosGuiSymbol::select(&macho_locator(
-                OBJC_INSTALL_NAME,
+            select(&macho_locator(
+                b"/usr/lib/libobjc.A.dylib",
                 b"_objc_allocateClassPair",
                 TargetProfile::MacosArm64
             )),

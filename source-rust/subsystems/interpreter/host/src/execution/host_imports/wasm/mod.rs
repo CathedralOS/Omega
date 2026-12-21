@@ -16,6 +16,7 @@
 // escapes, absolute paths, and `:` drive/stream prefixes before touching any
 // backend.
 
+mod admission;
 mod fs;
 mod intrinsics;
 mod wasi_p1;
@@ -519,11 +520,13 @@ pub(in crate::execution::host_imports) struct WasmImportAdapter<'host> {
     boundary: semantic_vocabulary::BoundaryMachineId,
     signature: TerminalImportSignature,
     kind: WasmImportKind,
+    access: admission::DescriptorAccess,
     state: Rc<RefCell<WasmHostState<'host>>>,
 }
 
 impl<'host> WasmImportAdapter<'host> {
     pub(in crate::execution::host_imports) fn admit(
+        program: &terminal_interpreter::TerminalProgram,
         declaration: &BoundaryMachineDeclaration,
         binding: &NormalizedForeignCallBinding,
         state: Rc<RefCell<WasmHostState<'host>>>,
@@ -563,11 +566,18 @@ impl<'host> WasmImportAdapter<'host> {
                 "WasmImport declaration must use scalar parameters and a scalar or unit result",
             ));
         }
-        let signature = TerminalImportSignature::from(declaration);
+        let access = kind.admit_services(
+            program.module(),
+            declaration,
+            locator.target(),
+            &state.borrow(),
+        )?;
+        let signature = super::host_services::admit_platform_call(program, declaration, binding)?;
         Ok(Some(Self {
             boundary: declaration.id,
             signature,
             kind,
+            access,
             state,
         }))
     }
@@ -639,6 +649,7 @@ impl terminal_interpreter::TerminalEffectHandler for WasmImportAdapter<'_> {
                 "wasm import scalar argument count does not match admitted declaration",
             ));
         }
+        self.access.check(arguments)?;
         let mut state = self.state.borrow_mut();
         match self.kind {
             WasmImportKind::WasiP1(op) => op.execute(&mut state, guest_memory, arguments),
@@ -1255,6 +1266,7 @@ mod tests {
                 result_reference_regions: Vec::new(),
                 result_lifetimes: None,
             },
+            access: admission::DescriptorAccess::Independent,
             kind: WasmImportKind::WasiP2(wasi_p2::WasiP2Op::CliGetStdout),
             state: Rc::new(RefCell::new(private_wasm_state())),
         };

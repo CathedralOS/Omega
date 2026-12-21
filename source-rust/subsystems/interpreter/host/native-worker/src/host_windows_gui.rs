@@ -1,3 +1,60 @@
+windows_provider! { WindowsGuiOp {
+"user32" {
+        CreateWindowExA => fn CreateWindowExA(
+            dw_ex_style: u32,
+            lp_class_name: *const u8,
+            lp_window_name: *const u8,
+            dw_style: u32,
+            x: i32,
+            y: i32,
+            n_width: i32,
+            n_height: i32,
+            hwnd_parent: usize,
+            h_menu: usize,
+            h_instance: usize,
+            lp_param: *const core::ffi::c_void,
+        ) -> usize;
+        GetForegroundWindow => fn GetForegroundWindow() -> usize;
+        IsWindow => fn IsWindow(hwnd: usize) -> i32;
+        DestroyWindow => fn DestroyWindow(hwnd: usize) -> i32;
+        PeekMessageA => fn PeekMessageA(
+            lp_msg: *mut u8,
+            hwnd: usize,
+            w_msg_filter_min: u32,
+            w_msg_filter_max: u32,
+            w_remove_msg: u32,
+        ) -> i32;
+        TranslateMessage => fn TranslateMessage(lp_msg: *const u8) -> i32;
+        DispatchMessageA => fn DispatchMessageA(lp_msg: *const u8) -> isize;
+        GetAsyncKeyState => fn GetAsyncKeyState(v_key: i32) -> i16;
+        AdjustWindowRectEx => fn AdjustWindowRectEx(
+            lp_rect: *mut u8,
+            dw_style: u32,
+            b_menu: i32,
+            dw_ex_style: u32,
+        ) -> i32;
+        GetDC => fn GetDC(hwnd: usize) -> usize;
+        ReleaseDC => fn ReleaseDC(hwnd: usize, hdc: usize) -> i32;
+        GetClientRect => fn GetClientRect(hwnd: usize, lp_rect: *mut u8) -> i32;
+}
+"gdi32" {
+        StretchDIBits => fn StretchDIBits(
+            hdc: usize,
+            x_dest: i32,
+            y_dest: i32,
+            dest_width: i32,
+            dest_height: i32,
+            x_src: i32,
+            y_src: i32,
+            src_width: i32,
+            src_height: i32,
+            lp_bits: *const core::ffi::c_void,
+            lp_bmi: *const core::ffi::c_void,
+            i_usage: u32,
+            rop: u32,
+        ) -> i32;
+}
+} }
 // Validated Win32 `user32`/`gdi32` host wrappers for `terminal-runtime`'s
 // modeled Windows GUI import adapter.
 
@@ -20,7 +77,7 @@ fn validate_create_window_ex_a_inputs(
 // handing a Win64 `MSG` pointer to `user32`.
 #[cfg(any(windows, test))]
 #[inline]
-fn pack_win64_message(message_bytes: &[u8; 48]) -> [u64; 6] {
+fn pack_win64_message(message_bytes: &[u8; crate::host_storage::WINDOWS_MESSAGE]) -> [u64; 6] {
     let mut aligned = [0u64; 6];
     for (slot, &chunk) in aligned.iter_mut().zip(message_bytes.as_chunks::<8>().0) {
         *slot = u64::from_le_bytes(chunk);
@@ -30,7 +87,10 @@ fn pack_win64_message(message_bytes: &[u8; 48]) -> [u64; 6] {
 
 #[cfg(any(windows, test))]
 #[inline]
-fn unpack_win64_message(aligned: &[u64; 6], message_bytes: &mut [u8; 48]) {
+fn unpack_win64_message(
+    aligned: &[u64; 6],
+    message_bytes: &mut [u8; crate::host_storage::WINDOWS_MESSAGE],
+) {
     for (slot, chunk) in aligned.iter().zip(message_bytes.as_chunks_mut::<8>().0) {
         *chunk = slot.to_le_bytes();
     }
@@ -39,7 +99,7 @@ fn unpack_win64_message(aligned: &[u64; 6], message_bytes: &mut [u8; 48]) {
 // Copy guest bytes into 4-byte-aligned `i32`s before passing a Win32 `RECT` pointer.
 #[cfg(any(windows, test))]
 #[inline]
-fn pack_win32_rect(rect_bytes: &[u8; 16]) -> [i32; 4] {
+fn pack_win32_rect(rect_bytes: &[u8; crate::host_storage::WINDOWS_RECT]) -> [i32; 4] {
     let mut aligned = [0i32; 4];
     for (slot, &chunk) in aligned.iter_mut().zip(rect_bytes.as_chunks::<4>().0) {
         *slot = i32::from_le_bytes(chunk);
@@ -49,7 +109,7 @@ fn pack_win32_rect(rect_bytes: &[u8; 16]) -> [i32; 4] {
 
 #[cfg(any(windows, test))]
 #[inline]
-fn unpack_win32_rect(aligned: &[i32; 4], rect_bytes: &mut [u8; 16]) {
+fn unpack_win32_rect(aligned: &[i32; 4], rect_bytes: &mut [u8; crate::host_storage::WINDOWS_RECT]) {
     for (slot, chunk) in aligned.iter().zip(rect_bytes.as_chunks_mut::<4>().0) {
         *chunk = slot.to_le_bytes();
     }
@@ -68,7 +128,7 @@ fn validate_stretch_dibits_inputs(
     if usage != 0 {
         return Err("StretchDIBits modeled host adapter requires DIB_RGB_COLORS");
     }
-    if info.len() < 40 {
+    if info.len() < crate::host_storage::BITMAP_HEADER {
         return Err("StretchDIBits requires at least a 40-byte BITMAPINFOHEADER");
     }
     if source_x < 0 || source_y < 0 || source_width <= 0 || source_height <= 0 {
@@ -85,7 +145,11 @@ fn validate_stretch_dibits_inputs(
     let colors_used = u32::from_le_bytes(info[32..36].try_into().unwrap());
     let header_bytes = usize::try_from(header_size)
         .ok()
-        .filter(|&size| size >= 40 && size <= info.len() && size.is_multiple_of(4))
+        .filter(|&size| {
+            size >= crate::host_storage::BITMAP_HEADER
+                && size <= info.len()
+                && size.is_multiple_of(4)
+        })
         .ok_or("StretchDIBits BITMAPINFOHEADER biSize exceeds or misaligns borrowed info buffer")?;
     if width <= 0 || height == 0 || planes != 1 || bit_count != 32 || compression != 0 {
         return Err("StretchDIBits modeled host adapter requires a 32bpp BI_RGB bitmap");
@@ -119,71 +183,17 @@ fn validate_stretch_dibits_inputs(
 
 #[cfg(windows)]
 pub mod windows_gui {
+    use super::{
+        AdjustWindowRectEx, CreateWindowExA, DestroyWindow, DispatchMessageA, GetAsyncKeyState,
+        GetClientRect, GetDC, GetForegroundWindow, IsWindow, PeekMessageA, ReleaseDC,
+        StretchDIBits, TranslateMessage,
+    };
     use core::ffi::c_void;
 
     use super::{
         pack_win32_rect, pack_win64_message, unpack_win32_rect, unpack_win64_message,
         validate_create_window_ex_a_inputs, validate_stretch_dibits_inputs,
     };
-
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn CreateWindowExA(
-            dw_ex_style: u32,
-            lp_class_name: *const u8,
-            lp_window_name: *const u8,
-            dw_style: u32,
-            x: i32,
-            y: i32,
-            n_width: i32,
-            n_height: i32,
-            hwnd_parent: usize,
-            h_menu: usize,
-            h_instance: usize,
-            lp_param: *const c_void,
-        ) -> usize;
-        fn GetForegroundWindow() -> usize;
-        fn IsWindow(hwnd: usize) -> i32;
-        fn DestroyWindow(hwnd: usize) -> i32;
-        fn PeekMessageA(
-            lp_msg: *mut u8,
-            hwnd: usize,
-            w_msg_filter_min: u32,
-            w_msg_filter_max: u32,
-            w_remove_msg: u32,
-        ) -> i32;
-        fn TranslateMessage(lp_msg: *const u8) -> i32;
-        fn DispatchMessageA(lp_msg: *const u8) -> isize;
-        fn GetAsyncKeyState(v_key: i32) -> i16;
-        fn AdjustWindowRectEx(
-            lp_rect: *mut u8,
-            dw_style: u32,
-            b_menu: i32,
-            dw_ex_style: u32,
-        ) -> i32;
-        fn GetDC(hwnd: usize) -> usize;
-        fn ReleaseDC(hwnd: usize, hdc: usize) -> i32;
-        fn GetClientRect(hwnd: usize, lp_rect: *mut u8) -> i32;
-    }
-
-    #[link(name = "gdi32")]
-    unsafe extern "system" {
-        fn StretchDIBits(
-            hdc: usize,
-            x_dest: i32,
-            y_dest: i32,
-            dest_width: i32,
-            dest_height: i32,
-            x_src: i32,
-            y_src: i32,
-            src_width: i32,
-            src_height: i32,
-            lp_bits: *const c_void,
-            lp_bmi: *const c_void,
-            i_usage: u32,
-            rop: u32,
-        ) -> i32;
-    }
 
     pub fn create_window_ex_a(
         ex_style: u32,
@@ -242,7 +252,7 @@ pub mod windows_gui {
     }
 
     pub fn peek_message_a(
-        msg: &mut [u8; 48],
+        msg: &mut [u8; crate::host_storage::WINDOWS_MESSAGE],
         hwnd: u64,
         min: u32,
         max: u32,
@@ -257,13 +267,13 @@ pub mod windows_gui {
         Ok(result)
     }
 
-    pub fn translate_message(msg: &[u8; 48]) -> i32 {
+    pub fn translate_message(msg: &[u8; crate::host_storage::WINDOWS_MESSAGE]) -> i32 {
         let aligned = pack_win64_message(msg);
         // SAFETY: `aligned` is an 8-byte-aligned 48-byte Win64 MSG buffer.
         unsafe { TranslateMessage(aligned.as_ptr().cast::<u8>()) }
     }
 
-    pub fn dispatch_message_a(msg: &[u8; 48]) -> i64 {
+    pub fn dispatch_message_a(msg: &[u8; crate::host_storage::WINDOWS_MESSAGE]) -> i64 {
         let aligned = pack_win64_message(msg);
         // SAFETY: `aligned` is an 8-byte-aligned 48-byte Win64 MSG buffer.
         unsafe { DispatchMessageA(aligned.as_ptr().cast::<u8>()) as i64 }
@@ -274,7 +284,12 @@ pub mod windows_gui {
         i32::from(unsafe { GetAsyncKeyState(vkey as i32) })
     }
 
-    pub fn adjust_window_rect_ex(rect: &mut [u8; 16], style: u32, menu: i32, ex_style: u32) -> i32 {
+    pub fn adjust_window_rect_ex(
+        rect: &mut [u8; crate::host_storage::WINDOWS_RECT],
+        style: u32,
+        menu: i32,
+        ex_style: u32,
+    ) -> i32 {
         let mut aligned = pack_win32_rect(rect);
         // SAFETY: `aligned` is a 4-byte-aligned 16-byte Win32 RECT buffer.
         let result =
@@ -296,7 +311,10 @@ pub mod windows_gui {
         Ok(unsafe { ReleaseDC(hwnd, hdc) })
     }
 
-    pub fn get_client_rect(hwnd: u64, rect: &mut [u8; 16]) -> Result<i32, &'static str> {
+    pub fn get_client_rect(
+        hwnd: u64,
+        rect: &mut [u8; crate::host_storage::WINDOWS_RECT],
+    ) -> Result<i32, &'static str> {
         let hwnd = usize::try_from(hwnd).map_err(|_| "window handle exceeds usize")?;
         let mut aligned = pack_win32_rect(rect);
         // SAFETY: `aligned` is a 4-byte-aligned 16-byte Win32 RECT buffer.

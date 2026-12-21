@@ -4,31 +4,23 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use language_core::sealed_intrinsics::WasmOperation;
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
 use terminal_interpreter::{
     TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
     TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult, TerminalImportAdapter,
-    TerminalImportSignature, TerminalProgram, TerminalScalarValue, TerminalStorageContents,
+    TerminalImportSignature, TerminalScalarValue, TerminalStorageContents,
 };
 use terminal_psi::{BoundaryMachineDeclaration, BoundaryMachineResult};
 
 use super::super::TerminalRuntimeError;
 use super::{WasmHostState, i32_result, wasi_sleep_ns};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum WasmIntrinsicKind {
-    MemoryGrow { is_32bit: bool },
-    Wait32,
-    Wait64,
-    AtomicWait64,
-    Notify,
-    AtomicNotify,
-}
-
 pub(in crate::execution::host_imports) struct WasmIntrinsicImport<'host> {
     boundary: semantic_vocabulary::BoundaryMachineId,
     signature: TerminalImportSignature,
-    kind: WasmIntrinsicKind,
+    operation: WasmOperation,
+    is_32bit: bool,
     state: Rc<RefCell<WasmHostState<'host>>>, // Shared with WASI adapters for allocation and clock state.
 }
 
@@ -41,35 +33,40 @@ impl<'host> WasmIntrinsicImport<'host> {
         root: Option<semantic_vocabulary::MachineId>,
         slot: semantic_vocabulary::BoundaryMachineId,
     ) -> bool {
-        match self.kind {
-            WasmIntrinsicKind::MemoryGrow { .. }
-            | WasmIntrinsicKind::Notify
-            | WasmIntrinsicKind::AtomicNotify => true,
-            WasmIntrinsicKind::Wait32 => {
+        match self.operation {
+            WasmOperation::MemoryGrow
+            | WasmOperation::AtomicNotify
+            | WasmOperation::AtomicCellNotify => true,
+            WasmOperation::AtomicWait32 => {
                 root.is_some_and(|entry| module.wait_is_immediate(entry, slot, 32))
             }
-            WasmIntrinsicKind::Wait64 | WasmIntrinsicKind::AtomicWait64 => {
+            WasmOperation::AtomicWait64 | WasmOperation::AtomicCellWait64 => {
                 root.is_some_and(|entry| module.wait_is_immediate(entry, slot, 64))
             }
         }
     }
 
     pub(in crate::execution::host_imports) fn admit(
-        program: &TerminalProgram,
+        module: &terminal_psi::TerminalModule,
         declaration: &BoundaryMachineDeclaration,
-        is_32bit: bool,
         state: Rc<RefCell<WasmHostState<'host>>>,
     ) -> Result<Self, TerminalRuntimeError> {
-        let identity = program
-            .module()
-            .identities
-            .text(declaration.identity)
-            .unwrap_or("");
-        Self::admit_with_identity(identity, declaration, is_32bit, state)
+        let (operation, target) =
+            terminal_semantics::logical_providers::selected_wasm_operation(module, declaration)
+                .map_err(|reason| {
+                    TerminalRuntimeError::missing("runtime-wasm-intrinsic", reason)
+                })?;
+        let profile = target::TargetProfile::from_canonical_target_name(target)
+            .map_err(|_| TerminalRuntimeError::InvalidProvision("unknown WebAssembly profile"))?;
+        let is_32bit = !profile.is_64bit_wasm();
+        let service = (operation != WasmOperation::MemoryGrow)
+            .then_some(language_core::core_vocabulary::CoreVocabulary::WaitWakeService);
+        super::super::host_services::admit_services(module, declaration, service)?;
+        Self::admit_operation(operation, declaration, is_32bit, state)
     }
 
-    fn admit_with_identity(
-        identity: &str,
+    fn admit_operation(
+        operation: WasmOperation,
         declaration: &BoundaryMachineDeclaration,
         is_32bit: bool,
         state: Rc<RefCell<WasmHostState<'host>>>,
@@ -91,44 +88,31 @@ impl<'host> WasmIntrinsicImport<'host> {
                 .map_err(|_| TerminalRuntimeError::InvalidProvision("invalid i32 type"))?,
         );
 
-        let kind = if declaration.structural_parameters.is_empty()
-            && declaration.scalar_parameters == [u64_t]
-            && declaration.result == BoundaryMachineResult::Scalar(i64_t.into())
+        let (storage_count, parameters, result): (usize, &[ScalarType], ScalarType) =
+            match operation {
+                WasmOperation::MemoryGrow => (0, &[u64_t], i64_t),
+                WasmOperation::AtomicWait32 => (1, &[u32_t, i64_t], i32_t),
+                WasmOperation::AtomicWait64 | WasmOperation::AtomicCellWait64 => {
+                    (1, &[u64_t, i64_t], i32_t)
+                }
+                WasmOperation::AtomicNotify | WasmOperation::AtomicCellNotify => {
+                    (1, &[u32_t], i32_t)
+                }
+            };
+        if declaration.structural_parameters.len() != storage_count
+            || declaration.scalar_parameters != parameters
+            || declaration.result != BoundaryMachineResult::Scalar(result.into())
         {
-            WasmIntrinsicKind::MemoryGrow { is_32bit }
-        } else if declaration.structural_parameters.len() == 1
-            && declaration.scalar_parameters == [u32_t, i64_t]
-            && declaration.result == BoundaryMachineResult::Scalar(i32_t.into())
-        {
-            WasmIntrinsicKind::Wait32
-        } else if declaration.structural_parameters.len() == 1
-            && declaration.scalar_parameters == [u64_t, i64_t]
-            && declaration.result == BoundaryMachineResult::Scalar(i32_t.into())
-        {
-            if identity.contains("atomic_wait64") {
-                WasmIntrinsicKind::AtomicWait64
-            } else {
-                WasmIntrinsicKind::Wait64
-            }
-        } else if declaration.structural_parameters.len() == 1
-            && declaration.scalar_parameters == [u32_t]
-            && declaration.result == BoundaryMachineResult::Scalar(i32_t.into())
-        {
-            if identity.contains("atomic_notify") {
-                WasmIntrinsicKind::AtomicNotify
-            } else {
-                WasmIntrinsicKind::Notify
-            }
-        } else {
             return Err(TerminalRuntimeError::InvalidProvision(
                 "wasm intrinsic declaration does not match any supported WasmMemory/WasmThreads operation",
             ));
-        };
+        }
 
         Ok(Self {
             boundary: declaration.id,
             signature: TerminalImportSignature::from(declaration),
-            kind,
+            operation,
+            is_32bit,
             state,
         })
     }
@@ -159,13 +143,13 @@ impl TerminalEffectHandler for WasmIntrinsicImport<'_> {
         let args: &[usize] = if boundary != self.boundary {
             &[]
         } else {
-            match self.kind {
-                WasmIntrinsicKind::MemoryGrow { .. } => &[],
-                WasmIntrinsicKind::Wait32
-                | WasmIntrinsicKind::Wait64
-                | WasmIntrinsicKind::AtomicWait64
-                | WasmIntrinsicKind::Notify
-                | WasmIntrinsicKind::AtomicNotify => &[0],
+            match self.operation {
+                WasmOperation::MemoryGrow => &[],
+                WasmOperation::AtomicWait32
+                | WasmOperation::AtomicWait64
+                | WasmOperation::AtomicCellWait64
+                | WasmOperation::AtomicNotify
+                | WasmOperation::AtomicCellNotify => &[0],
             }
         };
         terminal_interpreter::TerminalCallStorageRequirements {
@@ -231,8 +215,8 @@ impl TerminalEffectHandler for WasmIntrinsicImport<'_> {
                 "wasm intrinsic structural argument count does not match admitted declaration",
             ));
         }
-        match self.kind {
-            WasmIntrinsicKind::MemoryGrow { is_32bit } => {
+        match self.operation {
+            WasmOperation::MemoryGrow => {
                 if !storage.is_empty() {
                     return Err(TerminalEffectRejection::new(
                         "WasmMemory::grow_pages expects no structural buffers",
@@ -243,7 +227,8 @@ impl TerminalEffectHandler for WasmIntrinsicImport<'_> {
                 let mut allocs = state.allocations.lock().map_err(|_| {
                     TerminalEffectRejection::new("wasm allocation ledger lock poisoned")
                 })?;
-                let old_pages = allocs.wasm_grow_pages(delta, is_32bit, site.boundary.get())?;
+                let old_pages =
+                    allocs.wasm_grow_pages(delta, self.is_32bit, site.boundary.get())?;
                 let i64_t = IntegerType::new(IntegerSign::Signed, 64)
                     .map_err(|_| TerminalEffectRejection::new("invalid i64 type"))?;
                 Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
@@ -251,19 +236,19 @@ impl TerminalEffectHandler for WasmIntrinsicImport<'_> {
                     value: IntegerValue::Signed(i128::from(old_pages)),
                 }))
             }
-            WasmIntrinsicKind::Wait32 => {
+            WasmOperation::AtomicWait32 => {
                 let current = read_storage_word(storage, 32)?;
                 let expected = u64::from(exact_u32(arguments, 0)?);
                 let timeout_ns = exact_i64(arguments, 1)?;
                 self.wait_word(current, expected, timeout_ns)
             }
-            WasmIntrinsicKind::Wait64 | WasmIntrinsicKind::AtomicWait64 => {
+            WasmOperation::AtomicWait64 | WasmOperation::AtomicCellWait64 => {
                 let current = read_storage_word(storage, 64)?;
                 let expected = exact_u64(arguments, 0)?;
                 let timeout_ns = exact_i64(arguments, 1)?;
                 self.wait_word(current, expected, timeout_ns)
             }
-            WasmIntrinsicKind::Notify | WasmIntrinsicKind::AtomicNotify => {
+            WasmOperation::AtomicNotify | WasmOperation::AtomicCellNotify => {
                 let _ = read_storage_word(storage, 64)?;
                 let _count = exact_u32(arguments, 0)?;
                 i32_result(0)
@@ -537,6 +522,107 @@ mod tests {
     }
 
     #[test]
+    fn wasi_admission_rejects_missing_authority_and_wrong_preview() {
+        use super::super::{WasmImportKind, wasi_p1::WasiP1Op, wasi_p2::WasiP2Op};
+        use target::TargetProfile;
+        let module = TerminalModule::declarations();
+        let import = declaration(
+            1,
+            "user",
+            Vec::new(),
+            Vec::new(),
+            BoundaryMachineResult::Unit,
+        );
+        let state = test_state();
+        let state = state.borrow();
+        let copy = WasmImportKind::WasiP2(WasiP2Op::CabiCopyBytes);
+        assert!(
+            copy.admit_services(&module, &import, TargetProfile::Wasm32WasiP2, &state)
+                .is_ok()
+        );
+        assert!(
+            copy.admit_services(&module, &import, TargetProfile::Wasm32Wasi, &state)
+                .is_err()
+        );
+        assert!(
+            WasmImportKind::WasiP1(WasiP1Op::FdWrite)
+                .admit_services(&module, &import, TargetProfile::Wasm32Wasi, &state)
+                .is_err()
+        );
+        assert!(
+            WasmImportKind::WasiP2(WasiP2Op::CliGetStdout)
+                .admit_services(&module, &import, TargetProfile::Wasm32WasiP2, &state)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn user_traits_cannot_claim_atomic_operations_by_spelling() {
+        let unsigned =
+            |bits| ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, bits).unwrap());
+        let signed =
+            |bits| ScalarType::Integer(IntegerType::new(IntegerSign::Signed, bits).unwrap());
+        for (name, parameters) in [
+            (
+                "User::atomic_wait64_wrapper",
+                vec![unsigned(64), signed(64)],
+            ),
+            ("User_atomic_notify::notify", vec![unsigned(32)]),
+        ] {
+            let mut module = TerminalModule::declarations();
+            let mut identities = module.identities.into_builder();
+            let mut user = declaration(
+                1,
+                name,
+                vec![StructuralParameterDeclaration {
+                    place: PlaceId::new(1).unwrap(),
+                    position: 0,
+                    structural_type: StructuralTypeId::new(1).unwrap(),
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    access: StructuralAccess::SharedBorrow,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                }],
+                parameters,
+                BoundaryMachineResult::Scalar(signed(32).into()),
+            );
+            user.kind = BoundaryRequirementKind::Trait;
+            user.identity = identities.intern(name);
+            user.owning_service = Some(semantic_vocabulary::ServiceId::new(1).unwrap());
+            module
+                .interfaces
+                .services
+                .push(terminal_psi::ServiceDeclaration {
+                    id: user.owning_service.unwrap(),
+                    identity: identities.intern("User"),
+                    parents: Vec::new(),
+                });
+            user.declaration = Some(terminal_psi::CheckedBoundaryCallable {
+                service_declaration: [1; 32],
+                source: terminal_psi::CheckedMachineDeclaration {
+                    crypto_round: None,
+                    machine: user.owner.clone(),
+                    state: user.owner.clone(),
+                    semantic_declaration: user.identity,
+                    parameter_types: Vec::new(),
+                    callable: user.identity,
+                    result_type: identities.intern("i32"),
+                    contract: [2; 32],
+                    published_may_suspend: false,
+                    published_may_block: user.scalar_parameters.len() == 2,
+                    specialization: None,
+                },
+                execution: terminal_psi::CheckedBoundaryExecution::Provider,
+                method_arguments: Vec::new(),
+            });
+            module.identities = identities.build();
+            module.interfaces.boundary_machines.push(user.clone());
+            assert!(WasmIntrinsicImport::admit(&module, &user, test_state()).is_err());
+        }
+    }
+
+    #[test]
     fn admit_rejects_grow_pages_with_malformed_signature() {
         let i32_t = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 32).unwrap());
         let u64_t = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
@@ -550,8 +636,8 @@ mod tests {
             BoundaryMachineResult::Scalar(i64_t.into()),
         );
         assert!(
-            WasmIntrinsicImport::admit_with_identity(
-                "WasmMemory::grow_pages",
+            WasmIntrinsicImport::admit_operation(
+                WasmOperation::MemoryGrow,
                 &wrong_param,
                 true,
                 test_state()
@@ -567,8 +653,8 @@ mod tests {
             BoundaryMachineResult::Scalar(i32_t.into()),
         );
         assert!(
-            WasmIntrinsicImport::admit_with_identity(
-                "WasmMemory::grow_pages",
+            WasmIntrinsicImport::admit_operation(
+                WasmOperation::MemoryGrow,
                 &wrong_result,
                 true,
                 test_state()
@@ -584,8 +670,8 @@ mod tests {
             BoundaryMachineResult::Scalar(i64_t.into()),
         );
         assert!(
-            WasmIntrinsicImport::admit_with_identity(
-                "WasmMemory::grow_pages",
+            WasmIntrinsicImport::admit_operation(
+                WasmOperation::MemoryGrow,
                 &valid,
                 true,
                 test_state()
@@ -662,8 +748,8 @@ mod tests {
             vec![ScalarType::Integer(u32_t), ScalarType::Integer(i64_t)],
             BoundaryMachineResult::Scalar(ScalarType::Integer(i32_t).into()),
         );
-        let mut import = WasmIntrinsicImport::admit_with_identity(
-            "WasmThreads::wait32",
+        let mut import = WasmIntrinsicImport::admit_operation(
+            WasmOperation::AtomicWait32,
             &decl,
             true,
             test_state(),
@@ -775,8 +861,8 @@ mod tests {
             vec![ScalarType::Integer(u64_t)],
             BoundaryMachineResult::Scalar(ScalarType::Integer(i64_t).into()),
         );
-        let mut grow_import = WasmIntrinsicImport::admit_with_identity(
-            "WasmMemory::grow_pages",
+        let mut grow_import = WasmIntrinsicImport::admit_operation(
+            WasmOperation::MemoryGrow,
             &grow_decl,
             true,
             test_state(),

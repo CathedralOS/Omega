@@ -723,23 +723,6 @@ pub(super) fn bind<'host>(
     let clock = &context.clock;
     let addresses = &context.addresses;
     let allocations = &context.allocations;
-    let wasm_is_32bit = provisions.is_some_and(|p| {
-        p.host().iter().any(|item| {
-            matches!(
-                &item.realization,
-                BoundarySettlementRealization::NormalizedForeignCall(b)
-                    if b.foreign_import_locator()
-                        .is_some_and(|loc| loc.target().is_wasm() && !matches!(loc.target(), TargetProfile::Wasm64Wasi | TargetProfile::Wasm64Freestanding))
-            )
-        })
-    }) || program.module().types.structural_types.iter().any(|decl| {
-        matches!(
-            decl.shape,
-            terminal_psi::StructuralTypeShape::PrimitiveScalar(
-                semantic_vocabulary::ScalarType::Integer(int)
-            ) if int.is_address() && int.bits() == Some(32)
-        )
-    });
     let wasm_state = std::rc::Rc::new(std::cell::RefCell::new(wasm::WasmHostState::new(
         output.clone(),
         input.clone(),
@@ -823,9 +806,8 @@ pub(super) fn bind<'host>(
                             "wasm intrinsic provision names no demanded import",
                         ))?;
                 let adapter = wasm::WasmIntrinsicImport::admit(
-                    program,
+                    program.module(),
                     declaration,
-                    wasm_is_32bit,
                     std::rc::Rc::clone(&wasm_state),
                 )?;
                 let synchronous =
@@ -843,13 +825,19 @@ pub(super) fn bind<'host>(
                         .ok_or(TerminalRuntimeError::InvalidProvision(
                             "foreign host provision names no demanded import",
                         ))?;
-                if !provisions.is_some_and(|provisions| {
-                    provisions.matches_host_requirement(
-                        declaration,
-                        binding,
-                        &program.module().identities,
-                    )
-                }) {
+                if !declaration.declaration.as_ref().is_some_and(|checked| {
+                    checked.execution == terminal_psi::CheckedBoundaryExecution::Provider
+                        && checked.source.contract != [0; 32]
+                        && checked.source.callable == declaration.identity
+                }) || !binding.has_valid_entry_mechanism()
+                    || !provisions.is_some_and(|provisions| {
+                        provisions.matches_host_requirement(
+                            declaration,
+                            binding,
+                            &program.module().identities,
+                        )
+                    })
+                {
                     return Err(TerminalRuntimeError::InvalidProvision(
                         "foreign host binding does not match its admitted requirement row",
                     ));
@@ -1102,6 +1090,7 @@ pub(super) fn bind<'host>(
                     context.guest_arguments.as_deref().unwrap_or_default(),
                 ));
                 bind_admitted!(wasm::WasmImportAdapter::admit(
+                    program,
                     declaration,
                     binding,
                     std::rc::Rc::clone(&wasm_state),

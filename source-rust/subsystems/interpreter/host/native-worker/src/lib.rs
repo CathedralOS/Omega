@@ -22,16 +22,56 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::wildcard_enum_match_arm)]
 
+// Fixed buffers crossing the safe native wrappers. Variable-length slices
+// use the admitted Psi storage layout instead.
+pub mod host_storage {
+    pub const WINDOWS_MESSAGE: usize = size_of::<[u64; 6]>();
+    pub const WINDOWS_RECT: usize = size_of::<[i32; 4]>();
+    pub const COCOA_RECT: usize = size_of::<[f64; 4]>();
+    pub const BITMAP_HEADER: usize = 40;
+    pub const WINSOCK_STARTUP: usize = 512;
+    pub const SOCKET_ADDRESS: usize = 28;
+    pub const SOCKET_INTEGER: usize = size_of::<i32>();
+}
+
 mod host_clock;
 #[path = "host_filesystem/host_filesystem.rs"]
 mod host_filesystem;
-#[cfg(any(target_os = "macos", test))]
 mod host_macos_gui;
+pub use host_macos_gui::MacosGuiSymbol;
 mod host_process;
-#[cfg(any(windows, test))]
+// Each provider declares its linked functions and import coordinates together.
+// The portable matcher remains available for admission on non-Windows hosts.
+macro_rules! windows_provider {
+    ($operation:ident { $($library:literal { $($variant:ident => fn $name:ident $arguments:tt -> $result:ty;)+ })+ }) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum $operation { $($($variant,)+)+ }
+
+        impl $operation {
+            pub fn resolve(library: &[u8], export: &[u8]) -> Option<Self> {
+                $(
+                    if library == concat!($library, ".dll").as_bytes() {
+                        $(if export == stringify!($name).as_bytes() { return Some(Self::$variant); })+
+                    }
+                )+
+                None
+            }
+        }
+
+        $(
+            #[cfg(windows)]
+            #[link(name = $library)]
+            unsafe extern "system" {
+                $(pub(super) fn $name $arguments -> $result;)+
+            }
+        )+
+    };
+}
+
 mod host_windows_gui;
-#[cfg(any(windows, test))]
 mod host_windows_network;
+pub use host_windows_gui::WindowsGuiOp;
+pub use host_windows_network::WindowsNetworkOp;
 mod ipc;
 #[path = "private_filesystem/private_filesystem.rs"]
 mod private_filesystem;
