@@ -1067,6 +1067,12 @@ fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes(
         access_policy: Some(closed_plan),
     }];
     let op_boundary = make_boundary(op_boundary_id, op_name, vec![table_param.clone()]);
+    // The selector names formal zero. An empty signature has no such formal.
+    let empty_boundary = make_boundary(op_boundary_id, op_name, Vec::new());
+    assert_eq!(
+        function_field::resolve_function_field(&base, &empty_boundary, &evaluated).unwrap_err(),
+        "function table formal is outside the boundary signature"
+    );
     base.interfaces.boundary_machines = vec![op_boundary.clone()];
     base.machines = vec![make_machine(
         helper_machine_id,

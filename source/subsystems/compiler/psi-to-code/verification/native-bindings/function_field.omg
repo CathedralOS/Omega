@@ -158,96 +158,40 @@ public machine select_table_formal(
     parameter_order: @[u8],
     structural_params: @[StructuralParamSlot]
 ) -> TableFormalSelection {
-    match !requirement_matches {
-        true -> TableFormalSelection {
-                status: SEL_ERR_REQ_MISMATCH,
-                formal: 0u32,
-                structural_lane: 0u64,
-                structural_type: 0u32
-            },
-        _ ->
-            match declaration_position > U32_MAX_AS_U64 || declaration_position >= parameter_order.length {
-                true -> TableFormalSelection {
-                        status: SEL_ERR_OUT_OF_RANGE,
-                        formal: 0u32,
-                        structural_lane: 0u64,
-                        structural_type: 0u32
-                    },
-                _ ->
-                    match parameter_order[declaration_position] != PARAM_KIND_STRUCTURAL {
-                        true -> TableFormalSelection {
-                                status: SEL_ERR_NOT_STRUCTURAL,
-                                formal: 0u32,
-                                structural_lane: 0u64,
-                                structural_type: 0u32
-                            },
-                        _ ->
-                            match all_parameter_kinds_valid(parameter_order, 0u64) {
-                                false -> TableFormalSelection {
-                                        status: SEL_ERR_INVALID_PARAM_KIND,
-                                        formal: 0u32,
-                                        structural_lane: 0u64,
-                                        structural_type: 0u32
-                                    },
-                                _ -> {
-                                    let lane: u64 = count_structural(parameter_order, declaration_position, 0u64, 0u64);
-                                    match lane < structural_params.length && (structural_params[lane].position as u64) == lane && structural_params[lane].is_readable_borrow {
-                                        false ->
-                                            TableFormalSelection {
-                                                status: SEL_ERR_NOT_READABLE_BORROW,
-                                                formal: 0u32,
-                                                structural_lane: 0u64,
-                                                structural_type: 0u32
-                                            },
-                                        _ ->
-                                            TableFormalSelection {
-                                                status: SEL_OK,
-                                                formal: declaration_position as u32,
-                                                structural_lane: lane,
-                                                structural_type: structural_params[lane].structural_type
-                                            }
-                                    }
-                                }
-                            }
-                    }
-            }
+    transition {
+        !requirement_matches -> TableFormalSelection { status: SEL_ERR_REQ_MISMATCH, .. },
+        declaration_position > U32_MAX_AS_U64 || declaration_position >= parameter_order.length -> TableFormalSelection { status: SEL_ERR_OUT_OF_RANGE, .. },
+        parameter_order[declaration_position] != PARAM_KIND_STRUCTURAL -> TableFormalSelection { status: SEL_ERR_NOT_STRUCTURAL, .. },
+        _ -> select_lane(parameter_order, structural_params, declaration_position as u32, 0u64, 0u64)
     }
 
-    machine all_parameter_kinds_valid(
+    // Count only structural arguments before the formal, but validate every
+    // tag, including the suffix. Rust represents these tags with an enum.
+    machine select_lane(
         order: @[u8],
-        i: u64
-    ) -> bool8
-        requires i <= order.length
-        terminates by order.length - i {
-        transition i < order.length {
-            true -> {
-                let kind: u8 = order[i];
-                match kind == PARAM_KIND_SCALAR || kind == PARAM_KIND_STRUCTURAL {
-                    true -> all_parameter_kinds_valid(order, i + 1u64),
-                    _ -> false
+        parameters: @[StructuralParamSlot],
+        formal: u32,
+        index: u64,
+        lane: u64
+    ) -> TableFormalSelection
+        requires lane <= index && index <= order.length
+        terminates by order.length - index {
+        transition {
+            index == order.length -> {
+                transition {
+                    lane >= parameters.length || (parameters[lane].position as u64) != lane || !parameters[lane].is_readable_borrow ->
+                        TableFormalSelection { status: SEL_ERR_NOT_READABLE_BORROW, .. },
+                    _ -> TableFormalSelection {
+                            status: SEL_OK,
+                            formal: formal,
+                            structural_lane: lane,
+                            structural_type: parameters[lane].structural_type
+                        }
                 }
             },
-            _ -> true
-        }
-    }
-
-    machine count_structural(
-        order: @[u8],
-        limit: u64,
-        i: u64,
-        acc: u64
-    ) -> u64
-        requires limit <= order.length && i <= limit && acc <= i
-        terminates by limit - i {
-        transition i < limit {
-            true -> {
-                let next_acc: u64 = match order[i] == PARAM_KIND_STRUCTURAL {
-                    true -> acc + 1u64,
-                    _ -> acc
-                };
-                count_structural(order, limit, i + 1u64, next_acc)
-            },
-            _ -> acc
+            order[index] == PARAM_KIND_STRUCTURAL && index < (formal as u64) -> select_lane(order, parameters, formal, index + 1u64, lane + 1u64),
+            order[index] == PARAM_KIND_SCALAR || order[index] == PARAM_KIND_STRUCTURAL -> select_lane(order, parameters, formal, index + 1u64, lane),
+            _ -> TableFormalSelection { status: SEL_ERR_INVALID_PARAM_KIND, .. }
         }
     }
 }
