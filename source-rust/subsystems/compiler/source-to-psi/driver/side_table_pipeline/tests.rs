@@ -61,16 +61,20 @@ fn checked_asm_popfq_requires_the_builtin_machine_control_service() {
         "../../../../../../samples/spec/language/checked_asm_flag_restore/local/main.omg"
     );
     check_additive_pipeline(source).unwrap_or_else(|errors| panic!("{errors:?}"));
-    let denied = source.replace("reaches MachineControl", "reaches none");
-    let errors = check_additive_pipeline(&denied)
-        .err()
-        .expect("popfq requires authority");
-    assert!(
-        errors.iter().any(|error| error
-            .message
-            .contains("assembly operation reaches MachineControl outside")),
-        "{errors:?}"
-    );
+    for denied in [
+        source.replace("reaches MachineControl", "reaches none"),
+        format!("public boundary trait MachineControl {{}}\n{source}"),
+    ] {
+        let errors = check_additive_pipeline(&denied)
+            .err()
+            .expect("popfq requires the authenticated machine control service");
+        assert!(
+            errors.iter().any(|error| error
+                .message
+                .contains("assembly operation reaches MachineControl outside")),
+            "{errors:?}"
+        );
+    }
 }
 
 #[test]
