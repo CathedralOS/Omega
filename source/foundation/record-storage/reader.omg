@@ -296,7 +296,7 @@ public machine rr_finish(
     }
 }
 
-// Debit shared allocation & element budgets only after complete frame + EOF check.
+// Debit shared allocation & element budgets monotonically and atomically after complete frame + EOF check.
 public machine rr_commit_budget(
     r: @RecordReader,
     bytes: @[u8],
@@ -304,12 +304,31 @@ public machine rr_commit_budget(
 ) -> |lim|::RecordStatus {
     let fin: |lim|::RecordStatus = rr_finish(r, bytes);
     match fin.code == |lim|::REC_OK {
-        true -> {
-            shared_limits.allocation = r.remaining_allocation;
-            shared_limits.elements = r.remaining_elements;
-            fin
-        },
-        _ -> fin
+        false -> fin,
+        true ->
+            match r.remaining_allocation <= r.limits.allocation {
+                false -> |lim|::status_err(|lim|::REC_ERR_ALLOC_LIMIT, r.position),
+                true ->
+                    match r.remaining_elements <= r.limits.elements {
+                        false -> |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, r.position),
+                        true -> {
+                            let consumed_allocation: u64 = r.limits.allocation - r.remaining_allocation;
+                            let consumed_elements: u64 = r.limits.elements - r.remaining_elements;
+                            match consumed_allocation <= shared_limits.allocation {
+                                false -> |lim|::status_err(|lim|::REC_ERR_ALLOC_LIMIT, r.position),
+                                true ->
+                                    match consumed_elements <= shared_limits.elements {
+                                        false -> |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, r.position),
+                                        true -> {
+                                            shared_limits.allocation = shared_limits.allocation - consumed_allocation;
+                                            shared_limits.elements = shared_limits.elements - consumed_elements;
+                                            fin
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
     }
 }
 

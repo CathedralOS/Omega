@@ -786,7 +786,7 @@ public machine sort_keyed_entries_in_place(
                 match idx > 0u64 {
                     false -> entries_already_sorted(blob, entries, count, idx + 1u64),
                     true ->
-                        match compare_key_spans(blob, entries[idx - 1u64].key_span, entries[idx].key_span) > 0i8 {
+                        match entry_less_than(blob, entries[idx], entries[idx - 1u64]) {
                             true -> false,
                             false -> entries_already_sorted(blob, entries, count, idx + 1u64)
                         }
