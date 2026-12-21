@@ -1,0 +1,26 @@
+data Answer {
+    value: u8;
+}
+
+machine select(enabled: bool, left: bool) -> u8 {
+    transition enabled {
+        true -> {
+            let result: Answer = match left {
+                true -> {
+                    let first: u8 = 42u8;
+                    first
+                },
+                _ -> {
+                    let second: u8 = 21u8;
+                    second
+                }
+            };
+            result.value
+        },
+        _ -> 0u8
+    }
+}
+
+public machine main() -> u8 {
+    select(true, true)
+}

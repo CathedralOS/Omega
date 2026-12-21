@@ -447,16 +447,19 @@ data OmegaScalarCompiler {
     place_writable: [i32; 65536];
     place_fields: [i32; 65536];
     loan_access: [i32; 16384];
-    // 0 ordinary argument loan; 1 indexed-access adaptation/reborrow scope.
+    // 0 ordinary loan, 1 reborrow, 2 staged argument, 3 local mutable subrange.
     loan_context: [i32; 16384];
     loan_roots: [i32; 16384];
     loan_offsets: [i32; 16384];
     loan_sizes: [i32; 16384];
     loan_count: i32;
+    terminal_subrange_limit: i32;
     staging_call_arguments: i32;
     reading_copy_value: i32;
-    // Whole owned inputs consumed by moves in the current state.
+    // Owned roots and field ranges consumed by moves in the current state.
     moved_roots: [i32; 32768];
+    moved_offsets: [i32; 32768];
+    moved_extents: [i32; 32768];
     moved_count: i32;
     index_plans: [OmegaIndexPlan; 65536];
     literal_value: i32;
@@ -596,11 +599,13 @@ data OmegaScalarCompiler {
     // a trailing transition run inside a non-tail CaseArmBody expression.
     value_transition_type: i32;
     value_transition_done: i32;
-    // Per-match call-effect rewind marks for top-level MatchTest/MatchOtherwise/MatchEnd.
+    // Per-match call-effect and move rewind marks for top-level MatchTest/MatchOtherwise/MatchEnd.
     match_effect_depth: i32;
     match_effect_tests: [i32; 64];
     match_effect_starts: [i32; 64];
     match_effect_mids: [i32; 64];
+    match_move_starts: [i32; 64];
+    match_move_mids: [i32; 64];
 }
 
 machine OmegaScalarCompiler::span_equals(
@@ -3295,7 +3300,7 @@ machine OmegaScalarCompiler::check_value(
     }
     machine checked_call(call: OmegaCallExpressionSyntax, target: i32) {
         transition self.check_ordinary_call(source, state_index, before, target, call.first_argument,
-            call.argument_count, call.start, call.acknowledgements, -1) {
+            call.argument_count, call.start, call.acknowledgements, -1, self.value_tail_expr == expression) {
             1 -> retain(OmegaCheckedValueKind::Call, target)
             _ -> 0
         }
@@ -3850,7 +3855,9 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine relational_ceiling(row: OmegaBinaryExpressionSyntax, width: i32) {
-        transition (self.variable_sum_fact(state_index, OmegaSumQuery::Fits(
+        transition (self.call_difference_sum(state_index, row.left, row.right, width) == 1) ||
+            (self.call_difference_sum(state_index, row.right, row.left, width) == 1) ||
+            (self.variable_sum_fact(state_index, OmegaSumQuery::Fits(
             self.sum_operand(state_index, row.left), self.sum_operand(state_index, row.right), width)) == 1) ||
             (self.variable_sum_upper_slot(source, state_index, before, row.left, row.right,
                 self.value_guard.condition, self.value_guard.truth, 0, width) >= 0) ||
@@ -4065,7 +4072,11 @@ machine OmegaScalarCompiler::check_value(
     }
     machine subword_add_bounds(row: OmegaBinaryExpressionSyntax) {
         let width: i32 = omega_unsigned_width(expected);
-        transition (self.prove_subword_sum_fits(source, state_index, before, row.left, row.right,
+        transition ((self.value_guard.condition >= 0) && (self.guard_implies(
+            OmegaGuardGoal::SumWithinCarrier(row.left, row.right, width), self.value_guard.condition, self.value_guard.truth) == 1)) ||
+            (self.statement_arm_stable_goal(state_index, before,
+                OmegaGuardGoal::SumWithinCarrier(row.left, row.right, width)) == 1) ||
+            (self.prove_subword_sum_fits(source, state_index, before, row.left, row.right,
             omega_subword_ceiling(width),
             self.value_guard.condition, self.value_guard.truth) == 1) ||
             (self.variable_sum_fact(state_index, OmegaSumQuery::Fits(
@@ -5130,7 +5141,7 @@ machine OmegaScalarCompiler::check_terminal_target(
     machine value_target(row: OmegaTransitionStatementSyntax, expected: i32) {
         transition row.target_kind {
             OmegaTransitionTargetKind::Result -> value_result(row.result_expression, expected)
-            OmegaTransitionTargetKind::Block{first, end} -> self.check_transition_body(source, owner, state_index, first, end)
+            OmegaTransitionTargetKind::Block{first, end} -> self.check_transition_body(source, owner, state_index, first, end, row.target.start)
             _ -> reject(row.target.start)
         }
     }
@@ -5145,7 +5156,7 @@ machine OmegaScalarCompiler::check_terminal_target(
         transition row.target_kind {
             OmegaTransitionTargetKind::Result -> self.check_arm_value(source, owner, state_index, before, row.result_expression, 1, row.target.start)
             OmegaTransitionTargetKind::Machine -> target(row)
-            OmegaTransitionTargetKind::Block{first, end} -> self.check_transition_body(source, owner, state_index, first, end)
+            OmegaTransitionTargetKind::Block{first, end} -> self.check_transition_body(source, owner, state_index, first, end, row.target.start)
             OmegaTransitionTargetKind::Terminal -> unit(row.target.start)
         }
     }
@@ -5197,7 +5208,7 @@ machine OmegaScalarCompiler::check_terminal_target(
         }
     }
     machine arguments(row: OmegaTransitionStatementSyntax, target: i32) {
-        transition self.check_value_arguments(source, owner, state_index, before,
+        transition self.check_transfer_arguments(source, owner, state_index, before,
             row.first_argument, row.argument_count, target, 0) {
             1 -> exit_contract(row, target)
             _ -> 0
@@ -7278,6 +7289,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine push_match_effects_commit(index: i32, state_index: i32, offset: i32, statement: i32, d: i32) {
         self.match_effect_tests[d] = statement;
         self.match_effect_starts[d] = self.call_effects.count;
+        self.match_move_starts[d] = self.moved_count;
         self.match_effect_mids[d] = -1;
         self.match_effect_depth = d + 1;
         transition true { true -> next_statement(index, state_index, offset + 1) }
@@ -7291,6 +7303,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine rewind_match_otherwise(index: i32, state_index: i32, offset: i32, d: i32) {
         self.match_effect_mids[d] = self.call_effects.count;
+        self.match_move_mids[d] = self.moved_count;
+        self.rewind_moved_arm(self.match_move_starts[d]);
         self.call_effects.rewind_arm(self.match_effect_starts[d]);
         transition true { true -> next_statement(index, state_index, offset + 1) }
     }
@@ -7309,6 +7323,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine unrewind_match_effects(index: i32, state_index: i32, offset: i32, start: i32, mid: i32) {
+        let depth: i32 = self.match_effect_depth;
+        self.unrewind_moved_arm(self.match_move_starts[depth], self.match_move_mids[depth]);
         self.call_effects.unrewind_arm(start, mid);
         transition true { true -> next_statement(index, state_index, offset + 1) }
     }
@@ -10468,12 +10484,9 @@ machine OmegaScalarCompiler::check_place_syntax(
     machine ordinary(row: OmegaExpressionSyntax, name: OmegaRelativeSpan) {
         let cell: i32 = self.value_cell(source, state_index, before, name.start, name.end);
         transition cell >= 0 {
-            true -> live_binding(row, cell)
+            true -> binding(row, cell)
             _ -> missing(name.start)
         }
-    }
-    machine live_binding(row: OmegaExpressionSyntax, cell: i32) {
-        transition self.root_live(cell) { 1 -> binding(row, cell) _ -> 0 }
     }
     machine binding(row: OmegaExpressionSyntax, cell: i32) {
         self.place_roots[expression] = cell;
@@ -10657,12 +10670,12 @@ machine OmegaScalarCompiler::check_place_syntax(
     machine selected_field(field: i32) {
         self.place_types[expression] = self.field_types[field];
         self.place_extent[expression] = self.field_extents[field];
-        return 1;
+        return self.range_live(self.place_roots[expression], self.place_offsets[expression], self.place_extent[expression]);
     }
     machine retain(kind: i32) {
         self.place_types[expression] = kind;
         self.place_extent[expression] = self.type_size(source, kind);
-        return 1;
+        return self.root_live(self.place_roots[expression]);
     }
     machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
     machine missing(coordinate: i32) { self.record_reject(-1, 4, coordinate); return 0; }
@@ -10684,7 +10697,7 @@ machine OmegaScalarCompiler::backing_available(@mutable self, root_slot: i32, of
 machine OmegaScalarCompiler::check_backing(
     @mutable self, root_slot: i32, offset: i32, extent: i32, access: i32, tag_read: i32
 ) -> i32 {
-    transition self.root_live(root_slot) { 1 -> metadata_check(extent) _ -> 0 }
+    transition self.range_live(root_slot, offset, extent) { 1 -> metadata_check(extent) _ -> 0 }
     // Reading `.length` of a live slice observes immutable descriptor metadata,
     // never its backing elements.
     machine metadata_check(size: i32) {
@@ -10702,6 +10715,7 @@ machine OmegaScalarCompiler::check_backing(
     }
     machine root(index: i32, size: i32) {
         transition (self.loan_roots[index] == root_slot) &&
+            ((index >= self.terminal_subrange_limit) || (self.loan_context[index] != 3)) &&
             ((access >= 1) || (self.loan_access[index] >= 1)) &&
             ((access != 0) || (self.reading_copy_value == 0) || (self.loan_context[index] != 2)) {
             true -> overlap(index, size)
@@ -14086,7 +14100,7 @@ machine OmegaScalarCompiler::prove_place_bound(
         }
     }
     machine slice_extent_floor(index: i32, bound: OmegaEntryBound, term: i32, relation: OmegaSumRelation) {
-        let min_val: i32 = self.equation_term_unsigned_min(term, 8) + omega_sum_entails(relation, OmegaSumRelation::Strict);
+        let min_val: i32 = self.entry_term_unsigned_min(state_index, term, 8) + omega_sum_entails(relation, OmegaSumRelation::Strict);
         transition (minimum > 0) && (maximum < 0) && (omega_unsigned_width(kind) > 0) &&
             (bound.root == root) && (bound.offset == offset) && (field < 0) && (min_val >= minimum) {
             true -> 1

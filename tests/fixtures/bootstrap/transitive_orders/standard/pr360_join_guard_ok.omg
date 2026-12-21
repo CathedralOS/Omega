@@ -1,0 +1,26 @@
+machine step(values: @mutable [u32], used: u64, write: bool) -> u8
+    requires used <= values.length {
+    42u8
+}
+
+machine fill(values: @mutable [u32], used: u64, write: bool) -> u8
+    requires used <= values.length {
+    transition write && used >= values.length {
+        true -> 0u8,
+        false -> {
+            let next: u64 = match write {
+                true -> {
+                    values[used] = 1u32;
+                    used + 1u64
+                },
+                false -> used
+            };
+            step(values, next, write)
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable values: [u32; 1];
+    fill(@mutable values[..], 0u64, true)
+}

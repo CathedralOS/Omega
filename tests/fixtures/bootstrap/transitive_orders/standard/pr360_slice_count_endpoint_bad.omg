@@ -1,0 +1,26 @@
+machine count(row: @mutable [u32], index: u64, kept: u64) -> u64
+    requires row.length > 0u64 && index <= row.length && kept < row.length
+    ensures result <= row.length {
+    index
+}
+
+machine merge(entries: @mutable [u32], start: u64, end: u64) -> u64
+    requires start <= end && end <= entries.length
+    ensures result <= end - start {
+    let length: u64 = end - start;
+    transition end > 1u64 {
+        true -> {
+            let sub: @mutable [u32] = @mutable entries[0u64..end];
+            count(sub, 1u64, 0u64)
+        },
+        _ -> length
+    }
+}
+
+public machine main() -> u8 {
+    mutable values: [u32; 2] = [0u32, 0u32];
+    match merge(@mutable values[..], 0u64, 2u64) == 1u64 {
+        true -> 42u8,
+        _ -> 0u8
+    }
+}

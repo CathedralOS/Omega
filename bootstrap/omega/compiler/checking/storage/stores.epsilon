@@ -240,6 +240,7 @@ machine OmegaScalarCompiler::check_sum_transfer(@mutable self, source: @[u8], ow
         self.value_befores[expression] = before;
         self.value_kinds[expression] = OmegaCheckedValueKind::Place;
         self.moved_roots[self.moved_count] = root;
+        self.moved_extents[self.moved_count] = 0;
         self.moved_count = self.moved_count + 1;
         return 1;
     }

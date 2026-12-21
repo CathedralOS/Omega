@@ -2961,38 +2961,57 @@ machine OmegaScalarCompiler::guard_shifted_sub_order(
 machine OmegaScalarCompiler::same_unsigned_term(@mutable self, a: i32, b: i32) -> i32 {
     transition self.same_unsigned_atom(a, b) {
         1 -> 1
-        _ -> mul_a(self.unwrap_unsigned_widening(a), self.unwrap_unsigned_widening(b))
+        _ -> sources(self.immutable_value_source(a), self.immutable_value_source(b))
     }
-    machine mul_a(wa: i32, wb: i32) {
+    // Compare one nested operation. Only substitute stable immutable snapshots,
+    // and keep the leaves atomic so proof search stays bounded.
+    machine sources(left: i32, right: i32) {
+        transition ((left == a) || (self.stable_predicate(self.value_states[a], left) == 1)) &&
+            ((right == b) || (self.stable_predicate(self.value_states[b], right) == 1)) {
+            true -> term_a(self.unwrap_unsigned_widening(left), self.unwrap_unsigned_widening(right))
+            _ -> 0
+        }
+    }
+    machine term_a(wa: i32, wb: i32) {
         transition self.value_kinds[wa] {
-            OmegaCheckedValueKind::ExactWordArithmetic -> mul_b(wa, wb)
-            OmegaCheckedValueKind::WidthBoundArithmetic -> mul_b(wa, wb)
+            OmegaCheckedValueKind::ExactSubtraction -> term_b(wa, wb)
+            OmegaCheckedValueKind::ExactWordArithmetic -> term_b(wa, wb)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> term_b(wa, wb)
             _ -> 0
         }
     }
-    machine mul_b(wa: i32, wb: i32) {
+    machine term_b(wa: i32, wb: i32) {
         transition self.value_kinds[wb] {
-            OmegaCheckedValueKind::ExactWordArithmetic -> mul_cmp(wa, wb)
-            OmegaCheckedValueKind::WidthBoundArithmetic -> mul_cmp(wa, wb)
+            OmegaCheckedValueKind::ExactSubtraction -> term_cmp(wa, wb)
+            OmegaCheckedValueKind::ExactWordArithmetic -> term_cmp(wa, wb)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> term_cmp(wa, wb)
             _ -> 0
         }
     }
-    machine mul_cmp(wa: i32, wb: i32) {
+    machine term_cmp(wa: i32, wb: i32) {
         let row_a: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[wa].payload0];
         let row_b: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[wb].payload0];
         transition (omega_unsigned_width(self.cell_types[98304 + wa]) > 0) &&
             (self.cell_types[98304 + wa] == self.cell_types[98304 + wb]) {
-            true -> mul_op_a(row_a, row_b)
+            true -> term_op_a(row_a, row_b)
             _ -> 0
         }
     }
-    machine mul_op_a(row_a: OmegaBinaryExpressionSyntax, row_b: OmegaBinaryExpressionSyntax) {
+    machine term_op_a(row_a: OmegaBinaryExpressionSyntax, row_b: OmegaBinaryExpressionSyntax) {
         transition row_a.operator {
-            OmegaBinaryOperatorKind::Multiply -> mul_op_b(row_a, row_b)
+            OmegaBinaryOperatorKind::Subtract -> difference(row_a, row_b)
+            OmegaBinaryOperatorKind::Multiply -> term_op_b(row_a, row_b)
             _ -> 0
         }
     }
-    machine mul_op_b(row_a: OmegaBinaryExpressionSyntax, row_b: OmegaBinaryExpressionSyntax) {
+    machine difference(row_a: OmegaBinaryExpressionSyntax, row_b: OmegaBinaryExpressionSyntax) {
+        transition row_b.operator {
+            OmegaBinaryOperatorKind::Subtract -> (self.same_unsigned_atom(row_a.left, row_b.left) == 1) &&
+                (self.same_unsigned_atom(row_a.right, row_b.right) == 1)
+            _ -> 0
+        }
+    }
+    machine term_op_b(row_a: OmegaBinaryExpressionSyntax, row_b: OmegaBinaryExpressionSyntax) {
         transition row_b.operator {
             OmegaBinaryOperatorKind::Multiply -> ((self.same_unsigned_atom(row_a.left, row_b.left) == 1) &&
                 (self.same_unsigned_atom(row_a.right, row_b.right) == 1)) ||

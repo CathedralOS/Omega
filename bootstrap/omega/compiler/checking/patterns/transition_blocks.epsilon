@@ -240,8 +240,10 @@ machine OmegaScalarCompiler::check_arm_value(@mutable self, source: @[u8], owner
     machine unsupported() { self.record_incomplete(4, at); return 0; }
 }
 
+// Nested match ranges start after a test or an otherwise marker. Carry the
+// owning transition coordinate through both arms, independent of their layout.
 machine OmegaScalarCompiler::check_transition_body(@mutable self, source: @[u8], owner: i32,
-    state: i32, first: i32, end: i32) -> i32 {
+    state: i32, first: i32, end: i32, target_start: i32) -> i32 {
     let base: i32 = self.parser.machine_states[self.local_state_row(state)].first_statement;
     let outer: OmegaBranchFact = self.value_guard;
     let outer_first: i32 = self.first_operand_fact;
@@ -249,7 +251,7 @@ machine OmegaScalarCompiler::check_transition_body(@mutable self, source: @[u8],
     let outer_stmt_state: i32 = self.active_stmt_state;
     let outer_stmt_before: i32 = self.active_stmt_before;
     let ok: i32 = self.check_transition_statements(source, owner, state, base, first, end,
-        self.active_branch_facts_stable(state));
+        self.active_branch_facts_stable(state), target_start);
     self.active_stmt_state = outer_stmt_state;
     self.active_stmt_before = outer_stmt_before;
     self.restore_branch_scope(outer, outer_first, outer_count);
@@ -261,7 +263,7 @@ machine OmegaScalarCompiler::check_transition_body(@mutable self, source: @[u8],
 // before the next statement. An effectful operand may already have changed
 // mutable storage before it is read.
 machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: @[u8], owner: i32,
-    state: i32, base: i32, first: i32, end: i32, initial_stable: i32) -> i32 {
+    state: i32, base: i32, first: i32, end: i32, initial_stable: i32, target_start: i32) -> i32 {
     transition true { true -> statement(first, initial_stable) }
     machine statement(index: i32, stable: i32) {
         self.active_stmt_state = state;
@@ -477,22 +479,26 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
         let saved_first: i32 = self.first_operand_fact;
         let saved_count: i32 = self.operand_fact_count;
         let saved_effects: i32 = self.call_effects.count;
+        let saved_moves: i32 = self.moved_count;
         let saved_loans: i32 = self.loan_count;
-        let ok_true: i32 = self.check_transition_statements(source, owner, state, base, index + 1, oth, post_stable);
+        let ok_true: i32 = self.check_transition_statements(source, owner, state, base, index + 1, oth, post_stable, target_start);
         let true_end_effects: i32 = self.call_effects.count;
         self.loan_count = saved_loans;
         self.restore_branch_scope(saved_guard, saved_first, saved_count);
         transition ok_true {
-            1 -> test_else(oth, mend, post_stable, saved_guard, saved_first, saved_count, saved_effects, true_end_effects, saved_loans)
+            1 -> test_else(oth, mend, post_stable, saved_guard, saved_first, saved_count, saved_effects, true_end_effects, saved_loans, saved_moves)
             _ -> 0
         }
     }
     machine test_else(oth: i32, mend: i32, post_stable: i32,
         saved_guard: OmegaBranchFact, saved_first: i32, saved_count: i32,
-        saved_effects: i32, true_end_effects: i32, saved_loans: i32) {
+        saved_effects: i32, true_end_effects: i32, saved_loans: i32, saved_moves: i32) {
         self.call_effects.rewind_arm(saved_effects);
-        let ok_false: i32 = self.check_transition_statements(source, owner, state, base, oth + 1, mend, post_stable);
+        let true_end_moves: i32 = self.moved_count;
+        self.rewind_moved_arm(saved_moves);
+        let ok_false: i32 = self.check_transition_statements(source, owner, state, base, oth + 1, mend, post_stable, target_start);
         self.call_effects.unrewind_arm(saved_effects, true_end_effects);
+        self.unrewind_moved_arm(saved_moves, true_end_moves);
         self.loan_count = saved_loans;
         self.restore_branch_scope(saved_guard, saved_first, saved_count);
         transition ok_false {
@@ -532,7 +538,7 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
     machine tail_result(index: i32, next_stable: i32, expression: i32) {
         let ok: i32 = self.check_arm_value(source, owner, state,
             index - base, expression, self.arm_returns_result(index),
-            self.parser.transition_statements[self.parser.statements[first - 1].item_index].target.start);
+            target_start);
         transition next_stable {
             1 -> advance(index, 1, ok)
             _ -> after_statement_value(index, ok)
@@ -597,7 +603,7 @@ machine OmegaScalarCompiler::check_transition_statements(@mutable self, source: 
         return 0;
     }
     machine unsupported() {
-        self.record_incomplete(4, self.parser.transition_statements[self.parser.statements[first - 1].item_index].target.start);
+        self.record_incomplete(4, target_start);
         return 0;
     }
 }

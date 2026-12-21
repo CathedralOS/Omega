@@ -1,0 +1,26 @@
+data Item {
+    value: u8;
+}
+
+data Box {
+    item: Item;
+}
+
+machine choose(first: bool, second: bool) -> Box {
+    let item: Item = Item { value: 42u8 };
+    match first {
+        true -> Box { item: item },
+        false -> {
+            let other: Item = Item { value: 0u8 };
+            match second {
+                true -> Box { item: other },
+                false -> Box { item: item }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let result: Box = choose(false, false);
+    result.item.value
+}

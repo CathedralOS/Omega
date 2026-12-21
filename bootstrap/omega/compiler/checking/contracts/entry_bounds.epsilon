@@ -3133,7 +3133,8 @@ machine OmegaScalarCompiler::prove_call_bounds(
     }
     machine length_subrange_nonempty(index: i32, bound: OmegaEntryBound, argument: i32, sub: OmegaSliceSubrange) {
         transition (bound.minimum == 1) && (bound.maximum < 0) && (sub.start >= 0) && (sub.end >= 0) &&
-            (self.prove_actual_scalar_order(source, state_index, before, sub.start, sub.end, guard, truth, 1) == 1) {
+            ((self.prove_actual_scalar_order(source, state_index, before, sub.start, sub.end, guard, truth, 1) == 1) ||
+             (self.stable_subrange_floor(state_index, before, sub.start, sub.end, 1, guard, truth) == 1)) {
             true -> requirement(index + 1)
             _ -> known(index, bound, self.known_slice_length(source, argument))
         }

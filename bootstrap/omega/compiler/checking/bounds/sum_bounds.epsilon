@@ -3221,3 +3221,45 @@ machine OmegaScalarCompiler::sum_upper_at_most(
         }
     }
 }
+
+// If a call guarantees result <= high - low, adding that same low value
+// fits the carrier of high. Require a stable actual even for an inline call.
+machine OmegaScalarCompiler::call_difference_sum(
+    @mutable self, state: i32, base: i32, count: i32, width: i32
+) -> i32 {
+    let origin: i32 = self.immutable_value_source(count);
+    transition self.value_kinds[origin] {
+        OmegaCheckedValueKind::Call -> call(self.value_payloads[origin],
+            self.parser.call_expressions[self.parser.expressions[origin].payload0])
+        _ -> 0
+    }
+    machine call(callee: i32, row: OmegaCallExpressionSyntax) {
+        transition (callee >= 0) && (callee < self.program_state_count()) {
+            true -> scan(row, self.result_field_bound_first[callee], self.result_field_bound_count[callee])
+            _ -> 0
+        }
+    }
+    machine scan(row: OmegaCallExpressionSyntax, cursor: i32, remaining: i32) {
+        transition remaining > 0 {
+            true -> inspect(row, cursor, remaining, self.result_field_bounds[cursor])
+            _ -> 0
+        }
+    }
+    machine inspect(row: OmegaCallExpressionSyntax, cursor: i32, remaining: i32, bound: OmegaResultFieldBound) {
+        transition (bound.field == -1) && (bound.is_slice_len == 38) && (bound.guard_value == 0) &&
+            (bound.outer_field >= 0) && (bound.outer_field < row.argument_count) &&
+            (bound.param_offset >= 0) && (bound.param_offset < row.argument_count) {
+            true -> operands(row, cursor, remaining, self.parser.call_arguments[row.first_argument + bound.outer_field],
+                self.parser.call_arguments[row.first_argument + bound.param_offset])
+            _ -> scan(row, cursor + 1, remaining - 1)
+        }
+    }
+    machine operands(row: OmegaCallExpressionSyntax, cursor: i32, remaining: i32, high: i32, low: i32) {
+        transition (omega_unsigned_width(self.cell_types[98304 + high]) == width) &&
+            (omega_unsigned_width(self.cell_types[98304 + low]) == width) &&
+            (self.stable_predicate(state, low) == 1) && (self.same_unsigned_value(base, low) == 1) {
+            true -> 1
+            _ -> scan(row, cursor + 1, remaining - 1)
+        }
+    }
+}

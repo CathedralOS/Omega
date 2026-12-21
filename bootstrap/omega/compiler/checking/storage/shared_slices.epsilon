@@ -3736,13 +3736,32 @@ machine OmegaScalarCompiler::joined_match_arm_meets_bound(
         OmegaMatchBound::ScalarLower{lower, strict} ->
             self.prove_actual_scalar_order(source, state_index, before, lower, value, -1, 0, strict)
         OmegaMatchBound::SliceLength{slot, strict} ->
-            self.prove_index_at_length(source, state_index, before, value, slot, -1, 0, strict)
+            slice(slot, strict)
         OmegaMatchBound::LiteralSet{lit_first, lit_count} ->
             self.prove_literal_set(source, state_index, before, value, lit_first, lit_count, -1, 0)
         OmegaMatchBound::Signed{has_min, minimum, has_max, maximum} ->
             self.prove_signed_range(source, state_index, before, value, has_min, minimum, has_max, maximum, -1, 0)
         OmegaMatchBound::SignedI64{lo_low, lo_high, hi_low, hi_high} ->
             self.prove_signed_i64_window(source, state_index, before, value, lo_low, lo_high, hi_low, hi_high, -1, 0, 8)
+    }
+    // Reuse the active guard only for a stable result and descriptor. Resolve
+    // its boolean prerequisites at the producing arm, before the join.
+    machine slice(slot: i32, strict: i32) {
+        transition (self.active_stmt_state == state_index) && (self.value_guard.condition >= 0) &&
+            (self.stable_predicate(state_index, value) == 1) &&
+            (self.stable_predicate(state_index, self.value_guard.condition) == 1) {
+            true -> guarded_slice(slot, strict, self.arm_query_state, self.arm_query_before)
+            _ -> self.prove_index_at_length(source, state_index, before, value, slot, -1, 0, strict)
+        }
+    }
+    machine guarded_slice(slot: i32, strict: i32, saved_state: i32, saved_before: i32) {
+        self.arm_query_state = state_index;
+        self.arm_query_before = before;
+        let proved: i32 = self.prove_index_at_length(source, state_index, before, value, slot,
+            self.value_guard.condition, self.value_guard.truth, strict);
+        self.arm_query_state = saved_state;
+        self.arm_query_before = saved_before;
+        return proved;
     }
 }
 
@@ -5407,7 +5426,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         }
     }
     machine check_extent_minimum(cursor: i32, row: OmegaEntryBound, term: i32, relation: OmegaSumRelation) {
-        let min_len: i32 = self.equation_term_unsigned_min(term, 8) + omega_sum_entails(relation, OmegaSumRelation::Strict);
+        let min_len: i32 = self.entry_term_unsigned_min(state_index, term, 8) + omega_sum_entails(relation, OmegaSumRelation::Strict);
         transition (row.root == slot) && (row.offset == 8) && (row.field < 0) && (min_len >= strict) &&
             ((self.prove_bound(source, state_index, before, index, 0, min_len - strict, guard, truth) == 1) ||
              (self.prove_word_ceiling(source, state_index, before, index, min_len - strict, 0, guard, truth) == 1)) {
@@ -5910,7 +5929,8 @@ machine OmegaScalarCompiler::prove_within_subrange_diff(
         }
     }
     machine check_guard(need: i32) {
-        transition (guard >= 0) && (self.cond_implies_diff_floor(state, index, sub_end, sub_start, need, guard, truth, 8) == 1) {
+        transition (self.stable_subrange_floor(state, before, sub_start, sub_end, need, guard, truth) == 1) ||
+            ((guard >= 0) && (self.cond_implies_diff_floor(state, index, sub_end, sub_start, need, guard, truth, 8) == 1)) {
             true -> 1
             _ -> walk_arms(need)
         }
@@ -9290,4 +9310,16 @@ machine OmegaScalarCompiler::guard_diff_for_slice_cap(
         return (self.slice_length_operand(srow.left, slice_slot) == 1) &&
             (self.same_unsigned_or_place(srow.right, ubase) == 1);
     }
+}
+
+// A captured range has the guarded difference only while both endpoints
+// denote the same values. A negative request denotes a nonliteral index.
+machine OmegaScalarCompiler::stable_subrange_floor(
+    @mutable self, state: i32, before: i32, start: i32, end: i32, minimum: i32, guard: i32, truth: i32
+) -> i32 {
+    let goal: OmegaGuardGoal = OmegaGuardGoal::DiffFloor(state, end, start, minimum);
+    return (minimum >= 0) && (start >= 0) && (end >= 0) &&
+        (self.stable_predicate(state, start) == 1) && (self.stable_predicate(state, end) == 1) &&
+        (((guard >= 0) && (self.guard_implies(goal, guard, truth) == 1)) ||
+         (self.statement_arm_stable_goal(state, before, goal) == 1));
 }

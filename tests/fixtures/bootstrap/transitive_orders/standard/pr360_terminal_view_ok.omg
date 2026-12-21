@@ -1,0 +1,28 @@
+machine fill(entries: @mutable [u64], index: u64, count: u64) -> u64
+    requires index <= count && count <= 64u64 && entries.length >= count * 8u64
+    terminates by count - index {
+    transition index < count {
+        true -> {
+            let base: u64 = index * 8u64;
+            transition entries.length >= 8u64 && base <= entries.length - 8u64 {
+                true -> {
+                    let end: u64 = base + 8u64;
+                    let slot: @mutable [u64] = @mutable entries[base..end];
+                    let value: u64 = slot[1u64];
+                    slot[1u64] = value;
+                    fill(entries, index + 1u64, count)
+                },
+                _ -> 0u64
+            }
+        },
+        _ -> 42u64
+    }
+}
+
+public machine main() -> u8 {
+    mutable entries: [u64; 8];
+    match fill(@mutable entries[..], 0u64, 1u64) == 42u64 {
+        true -> 42u8,
+        false -> 0u8
+    }
+}
