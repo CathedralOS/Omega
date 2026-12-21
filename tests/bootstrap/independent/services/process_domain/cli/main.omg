@@ -1,0 +1,1301 @@
+use {compiled_bootstrap}/requests.omg as requests_lib;
+use {compiler_cases}/alpha_stamp.omg as stamp_lib;
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {compiler_cases}/sources.omg as source_lib;
+use {construct_host}/cli_io.omg;
+use {construct_host}/git_ops.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {omega}/language/core/authority/process_authority.omg as process_auth;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {services_host}/runner.omg;
+use {services_lib}/deployment_suites.omg as suites;
+use {services_lib}/packet_helpers.omg as helpers;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg as stderr_console;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Native CLI for `process_domain.py`: validates CLI options first, resolves
+// deployment case (from `DEPLOYMENTS` aliases or standalone suites), writes
+// `constructor.epsilon`, `deployment.input`, `other.input`, `changed-last-byte.input`,
+// and optionally runs against `--constructor` or `--evaluator`.
+data ProcessDomainOptions [linear] {
+    valid: bool;
+    show_help: bool;
+    list_deployments: bool;
+    use_constructor: bool;
+    use_evaluator: bool;
+    timeout_seconds: u64;
+    output_dir: |buffer_lib|::ByteBuffer;
+    deployment_name: |buffer_lib|::ByteBuffer;
+    runner_path: |buffer_lib|::ByteBuffer;
+    repo_root: |buffer_lib|::ByteBuffer;
+    error_message: |buffer_lib|::ByteBuffer;
+}
+
+machine close_options(
+    options: ProcessDomainOptions
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let ProcessDomainOptions {
+        valid as _,
+        show_help as _,
+        list_deployments as _,
+        use_constructor as _,
+        use_evaluator as _,
+        timeout_seconds as _,
+        output_dir,
+        deployment_name,
+        runner_path,
+        repo_root,
+        error_message
+    } = move options;
+    |buffer_lib|::buffer_close(move output_dir);
+    |buffer_lib|::buffer_close(move deployment_name);
+    |buffer_lib|::buffer_close(move runner_path);
+    |buffer_lib|::buffer_close(move repo_root);
+    |buffer_lib|::buffer_close(move error_message);
+}
+
+machine replace_text(
+    target: |buffer_lib|::ByteBuffer,
+    text: @[u8]
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    mutable active: |buffer_lib|::ByteBuffer = move target;
+    |buffer_lib|::buffer_clear(@mutable active);
+    transition |buffer_lib|::buffer_push_slice(move active, text) {
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> move grown,
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
+    }
+}
+
+machine resolve_deployment_alias(
+    requested: @[u8]
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |buffer_lib|::bytes_equal(requested, "construction-tables") {
+        true -> |helpers|::open_buffer_from_slice("construction-source-tables"),
+        false ->
+            match |buffer_lib|::bytes_equal(requested, "construction-input") {
+                true -> |helpers|::open_buffer_from_slice("construction-input-reader"),
+                false ->
+                    match |buffer_lib|::bytes_equal(requested, "selected") {
+                        true -> |helpers|::open_buffer_from_slice("build-selection-grants-no-domain"),
+                        false ->
+                            match |buffer_lib|::bytes_equal(requested, "current-package-successor") {
+                                true -> |helpers|::open_buffer_from_slice("build-current-package-successor"),
+                                false ->
+                                    match |buffer_lib|::bytes_equal(requested, "unselected") {
+                                        true -> |helpers|::open_buffer_from_slice("build-missing-provider-no-domain"),
+                                        false ->
+                                            match |buffer_lib|::bytes_equal(requested, "called-helper") {
+                                                true -> |helpers|::open_buffer_from_slice("build-called-helper"),
+                                                false ->
+                                                    match |buffer_lib|::bytes_equal(requested, "hosted-helper") {
+                                                        true -> |helpers|::open_buffer_from_slice("build-hosted-helper"),
+                                                        false ->
+                                                            match |buffer_lib|::bytes_equal(requested, "unreached-helper") {
+                                                                true -> |helpers|::open_buffer_from_slice("build-unreached-helper"),
+                                                                false -> |helpers|::open_buffer_from_slice(requested)
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine main()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    transition |cli_io|::collect_all_arguments() {
+        |cli_io|::ArgumentCollectOutcome::Failed { table } -> {
+            |cli_io|::argument_table_close(move table);
+            |stderr_console|::ErrorConsole::write_line("failed reading CLI arguments");
+            |process_exit|::ProcessExit::exit_process(2)
+        },
+        |cli_io|::ArgumentCollectOutcome::Ok { table } -> {
+            let init_opts: ProcessDomainOptions = ProcessDomainOptions {
+                valid: true,
+                show_help: false,
+                list_deployments: false,
+                use_constructor: false,
+                use_evaluator: false,
+                timeout_seconds: 120u64,
+                output_dir: |helpers|::open_buffer_from_slice(""),
+                deployment_name: |helpers|::open_buffer_from_slice("selected"),
+                runner_path: |helpers|::open_buffer_from_slice(""),
+                repo_root: |helpers|::open_buffer_from_slice(""),
+                error_message: |helpers|::open_buffer_from_slice("")
+            };
+            let arg_total: u64 = |cli_io|::argument_table_count(@table);
+            let parsed: ProcessDomainOptions = parse_args(@table, 0u64, arg_total, move init_opts);
+            |cli_io|::argument_table_close(move table);
+            blocks? dispatch(move parsed)
+        }
+    }
+
+    machine parse_args(
+        table: @|cli_io|::ArgumentTable,
+        arg_index: u64,
+        arg_total: u64,
+        options: ProcessDomainOptions
+    ) -> ProcessDomainOptions
+        requires arg_index <= arg_total
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_total - arg_index {
+        transition arg_index == arg_total || !options.valid || options.show_help {
+            true -> finalize_validation(move options),
+            false -> {
+                let scratch: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
+                match |cli_io|::argument_table_copy_at(table, arg_index, move scratch) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        fail_option(move options, "failed copying CLI argument")
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as argument_buffer } -> {
+                        let two_token: bool = is_two_token_flag(@argument_buffer);
+                        let next_opts: ProcessDomainOptions = consume_single_arg(table, arg_index, arg_total, @argument_buffer, move options);
+                        |buffer_lib|::buffer_close(move argument_buffer);
+                        let remaining: u64 = arg_total - arg_index;
+                        let next_two: bool = take_two_step(two_token, @next_opts, arg_index, arg_total);
+                        match next_two && remaining >= 2u64 {
+                            true -> parse_args(table, arg_index + 2u64, arg_total, move next_opts),
+                            false -> parse_args(table, arg_index + 1u64, arg_total, move next_opts)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine parse_positive_u64(
+        text: @[u8]
+    ) -> u64
+        reaches none {
+        transition text.length == 0u64 {
+            true -> 0u64,
+            false -> accumulate_digits(text, 0u64, 0u64)
+        }
+
+        machine accumulate_digits(
+            digits: @[u8],
+            cursor: u64,
+            accumulated: u64
+        ) -> u64
+            requires cursor <= digits.length
+            reaches none
+            terminates by digits.length - cursor {
+            transition cursor == digits.length {
+                true -> accumulated,
+                false -> {
+                    let byte_value: u8 = digits[cursor];
+                    match byte_value >= 48u8 && byte_value <= 57u8 {
+                        false -> 0u64,
+                        true -> {
+                            let digit_value: u64 = (byte_value - 48u8) as u64;
+                            let maximum_before_multiply: u64 = (18446744073709551615u64 - digit_value) / 10u64;
+                            match accumulated <= maximum_before_multiply {
+                                false -> 0u64,
+                                true -> accumulate_digits(digits, cursor + 1u64, (accumulated *| 10u64) +| digit_value)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine is_two_token_flag(
+        argument_buffer: @|buffer_lib|::ByteBuffer
+    ) -> bool
+        reaches none {
+        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@argument_buffer.run);
+        let argument_length: u64 = argument_buffer.length;
+        transition argument_length <= storage.length {
+            false -> false,
+            true -> {
+                let flag_slice: @[u8] = @storage[0..argument_length];
+                |buffer_lib|::bytes_equal(flag_slice, "--deployment") || |buffer_lib|::bytes_equal(flag_slice, "--constructor") || |buffer_lib|::bytes_equal(
+                    flag_slice,
+                    "--evaluator"
+                ) || |buffer_lib|::bytes_equal(flag_slice, "--repo-root") || |buffer_lib|::bytes_equal(flag_slice, "--seconds")
+            }
+        }
+    }
+
+    machine take_two_step(
+        two_token: bool,
+        options: @ProcessDomainOptions,
+        arg_index: u64,
+        arg_total: u64
+    ) -> bool
+        reaches none {
+        two_token && options.valid && !options.show_help && !options.list_deployments && arg_index +| 2u64 <= arg_total
+    }
+
+    machine finalize_validation(
+        options: ProcessDomainOptions
+    ) -> ProcessDomainOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let missing_out: bool = options.valid && !options.show_help && !options.list_deployments && options.output_dir.length == 0u64;
+        let both_runners: bool = options.valid && options.use_constructor && options.use_evaluator;
+        transition both_runners {
+            true -> fail_option(move options, "--constructor and --evaluator are mutually exclusive"),
+            false ->
+                match missing_out {
+                    true -> fail_option(move options, "output directory argument is required"),
+                    false -> move options
+                }
+        }
+    }
+
+    machine fail_option(
+        options: ProcessDomainOptions,
+        message: @[u8]
+    ) -> ProcessDomainOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let ProcessDomainOptions {
+            valid as _,
+            show_help,
+            list_deployments,
+            use_constructor,
+            use_evaluator,
+            timeout_seconds,
+            output_dir,
+            deployment_name,
+            runner_path,
+            repo_root,
+            error_message
+        } = move options;
+        ProcessDomainOptions {
+            valid: false,
+            show_help: show_help,
+            list_deployments: list_deployments,
+            use_constructor: use_constructor,
+            use_evaluator: use_evaluator,
+            timeout_seconds: timeout_seconds,
+            output_dir: move output_dir,
+            deployment_name: move deployment_name,
+            runner_path: move runner_path,
+            repo_root: move repo_root,
+            error_message: replace_text(move error_message, message)
+        }
+    }
+
+    machine consume_single_arg(
+        table: @|cli_io|::ArgumentTable,
+        arg_index: u64,
+        arg_total: u64,
+        argument_buffer: @|buffer_lib|::ByteBuffer,
+        options: ProcessDomainOptions
+    ) -> ProcessDomainOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@argument_buffer.run);
+        let len_value: u64 = argument_buffer.length;
+        transition len_value <= storage.length {
+            false -> fail_option(move options, "corrupt CLI argument slice"),
+            true -> {
+                let arg: @[u8] = @storage[0..len_value];
+                match |buffer_lib|::bytes_equal(arg, "-h") || |buffer_lib|::bytes_equal(arg, "--help") {
+                    true -> set_show_help(move options),
+                    false ->
+                        match |buffer_lib|::bytes_equal(arg, "--list") {
+                            true -> set_list_mode(move options),
+                            false ->
+                                match arg.length > 0u64 && arg[0] == 45u8 {
+                                    true -> parse_value_flag(table, arg_index, arg_total, arg, move options),
+                                    false ->
+                                        match options.output_dir.length == 0u64 {
+                                            true -> set_output_dir(move options, arg),
+                                            false -> fail_option(move options, "unexpected extra positional argument")
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine parse_value_flag(
+        table: @|cli_io|::ArgumentTable,
+        arg_index: u64,
+        arg_total: u64,
+        flag: @[u8],
+        options: ProcessDomainOptions
+    ) -> ProcessDomainOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let has_next: bool = arg_index +| 1u64 < arg_total;
+        transition has_next {
+            false -> fail_option(move options, "unrecognized or incomplete CLI flag"),
+            true -> {
+                let value_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
+                match |cli_io|::argument_table_copy_at(table, arg_index +| 1u64, move value_init) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        fail_option(move options, "failed copying flag value")
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as value_buffer } -> {
+                        let updated: ProcessDomainOptions = apply_flag_value(flag, @value_buffer, move options);
+                        |buffer_lib|::buffer_close(move value_buffer);
+                        move updated
+                    }
+                }
+            }
+        }
+    }
+
+    machine apply_flag_value(
+        flag: @[u8],
+        value_buffer: @|buffer_lib|::ByteBuffer,
+        options: ProcessDomainOptions
+    ) -> ProcessDomainOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@value_buffer.run);
+        let len_value: u64 = value_buffer.length;
+        transition len_value <= storage.length {
+            false -> fail_option(move options, "corrupt CLI value slice"),
+            true -> {
+                let value: @[u8] = @storage[0..len_value];
+                let ProcessDomainOptions {
+                    valid,
+                    show_help,
+                    list_deployments,
+                    use_constructor,
+                    use_evaluator,
+                    timeout_seconds,
+                    output_dir,
+                    deployment_name,
+                    runner_path,
+                    repo_root,
+                    error_message
+                } = move options;
+                match |buffer_lib|::bytes_equal(flag, "--deployment") {
+                    true ->
+                        ProcessDomainOptions {
+                            valid: valid,
+                            show_help: show_help,
+                            list_deployments: list_deployments,
+                            use_constructor: use_constructor,
+                            use_evaluator: use_evaluator,
+                            timeout_seconds: timeout_seconds,
+                            output_dir: move output_dir,
+                            deployment_name: replace_text(move deployment_name, value),
+                            runner_path: move runner_path,
+                            repo_root: move repo_root,
+                            error_message: move error_message
+                        },
+                    false ->
+                        match |buffer_lib|::bytes_equal(flag, "--constructor") {
+                            true ->
+                                ProcessDomainOptions {
+                                    valid: valid,
+                                    show_help: show_help,
+                                    list_deployments: list_deployments,
+                                    use_constructor: true,
+                                    use_evaluator: use_evaluator,
+                                    timeout_seconds: timeout_seconds,
+                                    output_dir: move output_dir,
+                                    deployment_name: move deployment_name,
+                                    runner_path: replace_text(move runner_path, value),
+                                    repo_root: move repo_root,
+                                    error_message: move error_message
+                                },
+                            false ->
+                                match |buffer_lib|::bytes_equal(flag, "--evaluator") {
+                                    true ->
+                                        ProcessDomainOptions {
+                                            valid: valid,
+                                            show_help: show_help,
+                                            list_deployments: list_deployments,
+                                            use_constructor: use_constructor,
+                                            use_evaluator: true,
+                                            timeout_seconds: timeout_seconds,
+                                            output_dir: move output_dir,
+                                            deployment_name: move deployment_name,
+                                            runner_path: replace_text(move runner_path, value),
+                                            repo_root: move repo_root,
+                                            error_message: move error_message
+                                        },
+                                    false ->
+                                        match |buffer_lib|::bytes_equal(flag, "--repo-root") {
+                                            true ->
+                                                ProcessDomainOptions {
+                                                    valid: valid,
+                                                    show_help: show_help,
+                                                    list_deployments: list_deployments,
+                                                    use_constructor: use_constructor,
+                                                    use_evaluator: use_evaluator,
+                                                    timeout_seconds: timeout_seconds,
+                                                    output_dir: move output_dir,
+                                                    deployment_name: move deployment_name,
+                                                    runner_path: move runner_path,
+                                                    repo_root: replace_text(move repo_root, value),
+                                                    error_message: move error_message
+                                                },
+                                            false ->
+                                                match |buffer_lib|::bytes_equal(flag, "--seconds") {
+                                                    true -> {
+                                                        let parsed_seconds: u64 = parse_positive_u64(value);
+                                                        match parsed_seconds == 0u64 {
+                                                            true ->
+                                                                ProcessDomainOptions {
+                                                                    valid: false,
+                                                                    show_help: show_help,
+                                                                    list_deployments: list_deployments,
+                                                                    use_constructor: use_constructor,
+                                                                    use_evaluator: use_evaluator,
+                                                                    timeout_seconds: timeout_seconds,
+                                                                    output_dir: move output_dir,
+                                                                    deployment_name: move deployment_name,
+                                                                    runner_path: move runner_path,
+                                                                    repo_root: move repo_root,
+                                                                    error_message: replace_text(move error_message, "invalid --seconds value")
+                                                                },
+                                                            false ->
+                                                                ProcessDomainOptions {
+                                                                    valid: valid,
+                                                                    show_help: show_help,
+                                                                    list_deployments: list_deployments,
+                                                                    use_constructor: use_constructor,
+                                                                    use_evaluator: use_evaluator,
+                                                                    timeout_seconds: parsed_seconds,
+                                                                    output_dir: move output_dir,
+                                                                    deployment_name: move deployment_name,
+                                                                    runner_path: move runner_path,
+                                                                    repo_root: move repo_root,
+                                                                    error_message: move error_message
+                                                                }
+                                                        }
+                                                    },
+                                                    false ->
+                                                        ProcessDomainOptions {
+                                                            valid: false,
+                                                            show_help: show_help,
+                                                            list_deployments: list_deployments,
+                                                            use_constructor: use_constructor,
+                                                            use_evaluator: use_evaluator,
+                                                            timeout_seconds: timeout_seconds,
+                                                            output_dir: move output_dir,
+                                                            deployment_name: move deployment_name,
+                                                            runner_path: move runner_path,
+                                                            repo_root: move repo_root,
+                                                            error_message: replace_text(move error_message, "unrecognized CLI flag")
+                                                        }
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine set_show_help(
+        options: ProcessDomainOptions
+    ) -> ProcessDomainOptions
+        reaches none {
+        let ProcessDomainOptions {
+            valid,
+            show_help as _,
+            list_deployments,
+            use_constructor,
+            use_evaluator,
+            timeout_seconds,
+            output_dir,
+            deployment_name,
+            runner_path,
+            repo_root,
+            error_message
+        } = move options;
+        ProcessDomainOptions {
+            valid: valid,
+            show_help: true,
+            list_deployments: list_deployments,
+            use_constructor: use_constructor,
+            use_evaluator: use_evaluator,
+            timeout_seconds: timeout_seconds,
+            output_dir: move output_dir,
+            deployment_name: move deployment_name,
+            runner_path: move runner_path,
+            repo_root: move repo_root,
+            error_message: move error_message
+        }
+    }
+
+    machine set_list_mode(
+        options: ProcessDomainOptions
+    ) -> ProcessDomainOptions
+        reaches none {
+        let ProcessDomainOptions {
+            valid,
+            show_help,
+            list_deployments as _,
+            use_constructor,
+            use_evaluator,
+            timeout_seconds,
+            output_dir,
+            deployment_name,
+            runner_path,
+            repo_root,
+            error_message
+        } = move options;
+        ProcessDomainOptions {
+            valid: valid,
+            show_help: show_help,
+            list_deployments: true,
+            use_constructor: use_constructor,
+            use_evaluator: use_evaluator,
+            timeout_seconds: timeout_seconds,
+            output_dir: move output_dir,
+            deployment_name: move deployment_name,
+            runner_path: move runner_path,
+            repo_root: move repo_root,
+            error_message: move error_message
+        }
+    }
+
+    machine set_output_dir(
+        options: ProcessDomainOptions,
+        path: @[u8]
+    ) -> ProcessDomainOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let ProcessDomainOptions {
+            valid,
+            show_help,
+            list_deployments,
+            use_constructor,
+            use_evaluator,
+            timeout_seconds,
+            output_dir,
+            deployment_name,
+            runner_path,
+            repo_root,
+            error_message
+        } = move options;
+        ProcessDomainOptions {
+            valid: valid,
+            show_help: show_help,
+            list_deployments: list_deployments,
+            use_constructor: use_constructor,
+            use_evaluator: use_evaluator,
+            timeout_seconds: timeout_seconds,
+            output_dir: replace_text(move output_dir, path),
+            deployment_name: move deployment_name,
+            runner_path: move runner_path,
+            repo_root: move repo_root,
+            error_message: move error_message
+        }
+    }
+
+    machine dispatch(
+        options: ProcessDomainOptions
+    )
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition options.show_help {
+            true -> {
+                close_options(move options);
+                |console|::Console::write_line("usage: process_domain OUTPUT [--deployment NAME] [--constructor EXE | --evaluator EXE] [--seconds N] [--repo-root PATH] [--list]");
+                |process_exit|::ProcessExit::exit_process(0)
+            },
+            false ->
+                match options.valid {
+                    false -> {
+                        |cli_io|::stderr_write_buffer_line(@options.error_message);
+                        close_options(move options);
+                        |process_exit|::ProcessExit::exit_process(2)
+                    },
+                    true -> blocks? execute_process_domain(move options)
+                }
+        }
+    }
+
+    machine execute_process_domain(
+        options: ProcessDomainOptions
+    )
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let root_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
+        let explicit_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.repo_root.run);
+        let explicit_len: u64 = options.repo_root.length;
+        transition explicit_len <= explicit_storage.length {
+            false -> {
+                |buffer_lib|::buffer_close(move root_init);
+                close_options(move options);
+                |stderr_console|::ErrorConsole::write_line("failed reading repo root");
+                |process_exit|::ProcessExit::exit_process(1)
+            },
+            true -> blocks? run_with_resolved_root(blocks? |cli_io|::resolve_repo_root_buffer(@explicit_storage[0..explicit_len], move root_init), move options)
+        }
+    }
+
+    machine run_with_resolved_root(
+        root_res: |source_lib|::RootOutcome,
+        options: ProcessDomainOptions
+    )
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        match move root_res {
+            |source_lib|::RootOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                close_options(move options);
+                |stderr_console|::ErrorConsole::write_line("cannot locate Omega repository root");
+                |process_exit|::ProcessExit::exit_process(1)
+            },
+            |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
+                let exit_code: i32 = blocks? execute_in_root(@root_buffer, @options);
+                |buffer_lib|::buffer_close(move root_buffer);
+                close_options(move options);
+                |process_exit|::ProcessExit::exit_process(exit_code)
+            }
+        }
+    }
+
+    machine execute_in_root(
+        root_buffer: @|buffer_lib|::ByteBuffer,
+        options: @ProcessDomainOptions
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_buffer.run);
+        let dep_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.deployment_name.run);
+        let out_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.output_dir.run);
+        let run_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.runner_path.run);
+        let root_len: u64 = root_buffer.length;
+        let dep_len: u64 = options.deployment_name.length;
+        let out_len: u64 = options.output_dir.length;
+        let run_len: u64 = options.runner_path.length;
+        let bounds_ok: bool = root_len <= root_storage.length && dep_len <= dep_storage.length && out_len <= out_storage.length && run_len <= run_storage.length;
+        transition bounds_ok {
+            false -> 1i32,
+            true -> {
+                let resolved_buffer: |buffer_lib|::ByteBuffer = resolve_deployment_alias(@dep_storage[0..dep_len]);
+                let resolved_exit: i32 = blocks? execute_with_resolved_buffer(
+                    @root_storage[0..root_len],
+                    @resolved_buffer,
+                    @out_storage[0..out_len],
+                    @run_storage[0..run_len],
+                    options.list_deployments,
+                    options.use_constructor,
+                    options.use_evaluator,
+                    options.timeout_seconds
+                );
+                |buffer_lib|::buffer_close(move resolved_buffer);
+                resolved_exit
+            }
+        }
+    }
+
+    machine execute_with_resolved_buffer(
+        repo_root: @[u8],
+        resolved_buffer: @|buffer_lib|::ByteBuffer,
+        out_dir: @[u8],
+        runner_path: @[u8],
+        list_deployments: bool,
+        use_constructor: bool,
+        use_evaluator: bool,
+        timeout_seconds: u64
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let resolved_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@resolved_buffer.run);
+        let resolved_len: u64 = resolved_buffer.length;
+        transition resolved_len <= resolved_storage.length {
+            false -> 1i32,
+            true ->
+                blocks? perform_generation_and_run(
+                    repo_root,
+                    @resolved_storage[0..resolved_len],
+                    out_dir,
+                    runner_path,
+                    list_deployments,
+                    use_constructor,
+                    use_evaluator,
+                    timeout_seconds
+                )
+        }
+    }
+
+    machine perform_generation_and_run(
+        repo_root: @[u8],
+        resolved_name: @[u8],
+        out_dir: @[u8],
+        runner_path: @[u8],
+        list_deployments: bool,
+        use_constructor: bool,
+        use_evaluator: bool,
+        timeout_seconds: u64
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let bank: |runner|::HostFixtureBank = blocks? |runner|::load_services_fixture_bank(repo_root);
+        let exit_code: i32 = match list_deployments {
+            true -> list_all_names(@bank),
+            false -> blocks? emit_and_verify(repo_root, @bank, resolved_name, out_dir, runner_path, use_constructor, use_evaluator, timeout_seconds)
+        };
+        |runner|::host_fixture_bank_close(move bank);
+        exit_code
+    }
+
+    machine list_all_names(
+        bank: @|runner|::HostFixtureBank
+    ) -> i32
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput
+        crashes? Trap
+        crashes? Abort {
+        let total: u64 = |runner|::total_deployment_case_count();
+        print_loop(bank, 0u64, total);
+        0i32
+
+        machine print_loop(
+            bank: @|runner|::HostFixtureBank,
+            index: u64,
+            total: u64
+        )
+            requires index <= total
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput
+            crashes? Trap
+            crashes? Abort
+            terminates by total - index {
+            transition index == total {
+                true -> {},
+                false -> {
+                    let entry: |suites|::DeploymentCase = |runner|::build_case_by_global_index(bank, index);
+                    let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@entry.case_name.run);
+                    let len_value: u64 = entry.case_name.length;
+                    match len_value <= storage.length {
+                        false -> {},
+                        true -> |console|::Console::write_line(@storage[0..len_value])
+                    };
+                    |suites|::deployment_case_close(move entry);
+                    print_loop(bank, index + 1u64, total)
+                }
+            }
+        }
+    }
+
+    machine emit_and_verify(
+        repo_root: @[u8],
+        bank: @|runner|::HostFixtureBank,
+        resolved_name: @[u8],
+        out_dir: @[u8],
+        runner_path: @[u8],
+        use_constructor: bool,
+        use_evaluator: bool,
+        timeout_seconds: u64
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let selected: |suites|::DeploymentCase = |runner|::find_case_by_name(bank, resolved_name);
+        transition selected.valid {
+            false -> {
+                |suites|::deployment_case_close(move selected);
+                |stderr_console|::ErrorConsole::write_line("unknown deployment name");
+                2i32
+            },
+            true -> {
+                // Only create output directory after all CLI inputs & deployment selection validate!
+                transition blocks? |source_lib|::host_ensure_dir(out_dir) {
+                    false -> {
+                        |suites|::deployment_case_close(move selected);
+                        |stderr_console|::ErrorConsole::write_line("failed creating output directory");
+                        1i32
+                    },
+                    true -> {
+                        let run_ok: bool = blocks? emit_and_verify_with_packs(
+                            repo_root,
+                            bank,
+                            out_dir,
+                            runner_path,
+                            use_constructor,
+                            use_evaluator,
+                            timeout_seconds,
+                            @selected
+                        );
+                        |suites|::deployment_case_close(move selected);
+                        match run_ok {
+                            true -> {
+                                |console|::Console::write_line("ok");
+                                0i32
+                            },
+                            false -> 1i32
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_and_verify_with_packs(
+        repo_root: @[u8],
+        bank: @|runner|::HostFixtureBank,
+        out_dir: @[u8],
+        runner_path: @[u8],
+        use_constructor: bool,
+        use_evaluator: bool,
+        timeout_seconds: u64,
+        selected: @|suites|::DeploymentCase
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        match blocks? |runner|::pack_sources_manifest(repo_root, "bootstrap/omega/compiler/omega_compiler.epsilon.sources") {
+            |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                false
+            },
+            |source_lib|::ReadFileOutcome::Ok { buffer as omega_library_buffer } -> {
+                let outcome_ok: bool = blocks? emit_with_omega_library(
+                    repo_root,
+                    bank,
+                    out_dir,
+                    runner_path,
+                    use_constructor,
+                    use_evaluator,
+                    timeout_seconds,
+                    selected,
+                    @omega_library_buffer
+                );
+                |buffer_lib|::buffer_close(move omega_library_buffer);
+                outcome_ok
+            }
+        }
+    }
+
+    machine emit_with_omega_library(
+        repo_root: @[u8],
+        bank: @|runner|::HostFixtureBank,
+        out_dir: @[u8],
+        runner_path: @[u8],
+        use_constructor: bool,
+        use_evaluator: bool,
+        timeout_seconds: u64,
+        selected: @|suites|::DeploymentCase,
+        omega_library_buffer: @|buffer_lib|::ByteBuffer
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let omega_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@omega_library_buffer.run);
+        let omega_length: u64 = omega_library_buffer.length;
+        let construct_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.construct_omega_epsilon.run);
+        let construct_length: u64 = bank.construct_omega_epsilon.length;
+        let selected_packet_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@selected.wire_packet.run);
+        let selected_packet_length: u64 = selected.wire_packet.length;
+        let selected_roots_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@selected.roots_bytes.run);
+        let selected_roots_length: u64 = selected.roots_bytes.length;
+        let in_bounds: bool = omega_length <= omega_storage.length && construct_length <= construct_storage.length && selected_packet_length <= selected_packet_storage.length
+            && selected_roots_length <= selected_roots_storage.length;
+        transition in_bounds {
+            false -> false,
+            true -> {
+                let omega_library_bytes: @[u8] = @omega_storage[0..omega_length];
+                let construct_entry_bytes: @[u8] = @construct_storage[0..construct_length];
+                let approved_bytes: @[u8] = @selected_packet_storage[0..selected_packet_length];
+                let roots_bytes: @[u8] = @selected_roots_storage[0..selected_roots_length];
+                let wrote_omega: bool = blocks? write_relative_file(out_dir, "omega.epsilon", omega_library_bytes);
+                let wrote_deployment: bool = blocks? write_relative_file(out_dir, "deployment.input", approved_bytes);
+                let embedding_outcome: |buffer_lib|::BufferGrowOutcome = |helpers|::build_constructor_embedding(
+                    omega_library_bytes,
+                    construct_entry_bytes,
+                    approved_bytes,
+                    roots_bytes
+                );
+                let wrote_constructor: bool = match move embedding_outcome {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        false
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as constructor_buffer } -> {
+                        let ctor_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@constructor_buffer.run);
+                        let ctor_length: u64 = constructor_buffer.length;
+                        let saved: bool = match ctor_length <= ctor_storage.length {
+                            false -> false,
+                            true -> blocks? write_relative_file(out_dir, "constructor.epsilon", @ctor_storage[0..ctor_length])
+                        };
+                        |buffer_lib|::buffer_close(move constructor_buffer);
+                        saved
+                    }
+                };
+                let other_case: |suites|::DeploymentCase = |runner|::find_case_by_name(bank, "build-entry-without-selection");
+                let changed_buffer: |buffer_lib|::ByteBuffer = build_changed_last_byte(approved_bytes);
+                let wrote_variants: bool = blocks? write_variant_inputs(out_dir, @other_case, @changed_buffer);
+                let base_ok: bool = wrote_omega && wrote_deployment && wrote_constructor && other_case.valid && wrote_variants;
+                let final_ok: bool = match base_ok && (use_constructor || use_evaluator) {
+                    false -> base_ok,
+                    true ->
+                        blocks? run_with_evaluator_pack(
+                            repo_root,
+                            out_dir,
+                            runner_path,
+                            use_evaluator,
+                            timeout_seconds,
+                            omega_library_bytes,
+                            construct_entry_bytes,
+                            selected,
+                            @other_case,
+                            @changed_buffer
+                        )
+                };
+                |suites|::deployment_case_close(move other_case);
+                |buffer_lib|::buffer_close(move changed_buffer);
+                final_ok
+            }
+        }
+    }
+
+    machine build_changed_last_byte(
+        approved_bytes: @[u8]
+    ) -> |buffer_lib|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let copy_buffer: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice(approved_bytes);
+        transition copy_buffer.length == 0u64 {
+            true -> move copy_buffer,
+            false -> {
+                let last_index: u64 = copy_buffer.length - 1u64;
+                let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@copy_buffer.run);
+                match last_index < storage.length {
+                    false -> move copy_buffer,
+                    true -> {
+                        let flipped_byte: u8 = storage[last_index] ^ 1u8;
+                        let prefix_slice: @[u8] = @storage[0..last_index];
+                        let next_buffer: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice(prefix_slice);
+                        |buffer_lib|::buffer_close(move copy_buffer);
+                        match |buffer_lib|::buffer_push_byte(move next_buffer, flipped_byte) {
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as finished } -> move finished,
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_variant_inputs(
+        out_dir: @[u8],
+        other_case: @|suites|::DeploymentCase,
+        changed_buffer: @|buffer_lib|::ByteBuffer
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let other_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@other_case.wire_packet.run);
+        let other_length: u64 = other_case.wire_packet.length;
+        let changed_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@changed_buffer.run);
+        let changed_length: u64 = changed_buffer.length;
+        transition other_length <= other_storage.length && changed_length <= changed_storage.length {
+            false -> false,
+            true -> {
+                let wrote_other: bool = blocks? write_relative_file(out_dir, "other.input", @other_storage[0..other_length]);
+                let wrote_changed: bool = blocks? write_relative_file(out_dir, "changed-last-byte.input", @changed_storage[0..changed_length]);
+                wrote_other && wrote_changed
+            }
+        }
+    }
+
+    machine run_with_evaluator_pack(
+        repo_root: @[u8],
+        out_dir: @[u8],
+        runner_path: @[u8],
+        use_evaluator: bool,
+        timeout_seconds: u64,
+        omega_library_bytes: @[u8],
+        construct_entry_bytes: @[u8],
+        selected: @|suites|::DeploymentCase,
+        other_case: @|suites|::DeploymentCase,
+        changed_buffer: @|buffer_lib|::ByteBuffer
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        match use_evaluator {
+            false -> blocks? run_all_three_deployments(repo_root, out_dir, runner_path, false, "", "", timeout_seconds, selected, other_case, changed_buffer),
+            true -> {
+                match blocks? |runner|::pack_sources_manifest(repo_root, "bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources") {
+                    |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        false
+                    },
+                    |source_lib|::ReadFileOutcome::Ok { buffer as evaluator_buffer } -> {
+                        let driver_outcome: |buffer_lib|::BufferGrowOutcome = |runner|::build_omega_construct_driver(omega_library_bytes, construct_entry_bytes);
+                        let ran_ok: bool = match move driver_outcome {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |buffer_lib|::buffer_close(move kept);
+                                false
+                            },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as driver_buffer } -> {
+                                let step_ok: bool = blocks? run_evaluator_buffers(
+                                    repo_root,
+                                    out_dir,
+                                    runner_path,
+                                    timeout_seconds,
+                                    @evaluator_buffer,
+                                    @driver_buffer,
+                                    selected,
+                                    other_case,
+                                    changed_buffer
+                                );
+                                |buffer_lib|::buffer_close(move driver_buffer);
+                                step_ok
+                            }
+                        };
+                        |buffer_lib|::buffer_close(move evaluator_buffer);
+                        ran_ok
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_evaluator_buffers(
+        repo_root: @[u8],
+        out_dir: @[u8],
+        runner_path: @[u8],
+        timeout_seconds: u64,
+        evaluator_buffer: @|buffer_lib|::ByteBuffer,
+        driver_buffer: @|buffer_lib|::ByteBuffer,
+        selected: @|suites|::DeploymentCase,
+        other_case: @|suites|::DeploymentCase,
+        changed_buffer: @|buffer_lib|::ByteBuffer
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let eval_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@evaluator_buffer.run);
+        let eval_length: u64 = evaluator_buffer.length;
+        let driver_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@driver_buffer.run);
+        let driver_length: u64 = driver_buffer.length;
+        transition eval_length <= eval_storage.length && driver_length <= driver_storage.length {
+            false -> false,
+            true -> {
+                let evaluator_slice: @[u8] = @eval_storage[0..eval_length];
+                let driver_slice: @[u8] = @driver_storage[0..driver_length];
+                let wrote_eval: bool = blocks? write_relative_file(out_dir, "evaluator.delta", evaluator_slice);
+                match wrote_eval {
+                    false -> false,
+                    true ->
+                        blocks? run_all_three_deployments(
+                            repo_root,
+                            out_dir,
+                            runner_path,
+                            true,
+                            evaluator_slice,
+                            driver_slice,
+                            timeout_seconds,
+                            selected,
+                            other_case,
+                            changed_buffer
+                        )
+                }
+            }
+        }
+    }
+
+    machine run_all_three_deployments(
+        repo_root: @[u8],
+        out_dir: @[u8],
+        runner_path: @[u8],
+        is_evaluator: bool,
+        evaluator_bytes: @[u8],
+        compiler_driver_bytes: @[u8],
+        timeout_seconds: u64,
+        selected: @|suites|::DeploymentCase,
+        other_case: @|suites|::DeploymentCase,
+        changed_buffer: @|buffer_lib|::ByteBuffer
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let selected_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@selected.wire_packet.run);
+        let selected_length: u64 = selected.wire_packet.length;
+        let expected_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@selected.expected_bytes.run);
+        let expected_length: u64 = selected.expected_bytes.length;
+        let other_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@other_case.wire_packet.run);
+        let other_length: u64 = other_case.wire_packet.length;
+        let changed_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@changed_buffer.run);
+        let changed_length: u64 = changed_buffer.length;
+        let bounds_ok: bool = selected_length <= selected_storage.length && expected_length <= expected_storage.length && other_length <= other_storage.length
+            && changed_length <= changed_storage.length;
+        transition bounds_ok {
+            false -> false,
+            true -> {
+                let invocation: |runner|::RunnerInvocationOutcome = blocks? |runner|::invoke_runner_bytes(
+                    runner_path,
+                    is_evaluator,
+                    evaluator_bytes,
+                    compiler_driver_bytes,
+                    @selected_storage[0..selected_length],
+                    timeout_seconds
+                );
+                let { ok as invoke_ok, stdout_buffer } = move invocation;
+                let main_ok: bool = match invoke_ok {
+                    false -> false,
+                    true -> blocks? verify_main_stdout(repo_root, out_dir, @stdout_buffer, selected, @expected_storage[0..expected_length], timeout_seconds)
+                };
+                |buffer_lib|::buffer_close(move stdout_buffer);
+                mutable empty_selection_refusal: [u8; 5] = [0u8, 3u8, 0u8, 0u8, 0u8];
+                let other_ok: bool = blocks? |runner|::execute_raw_request_expecting(
+                    runner_path,
+                    is_evaluator,
+                    evaluator_bytes,
+                    compiler_driver_bytes,
+                    @other_storage[0..other_length],
+                    @empty_selection_refusal[..],
+                    timeout_seconds
+                );
+                let changed_ok: bool = blocks? |runner|::execute_raw_request_expecting(
+                    runner_path,
+                    is_evaluator,
+                    evaluator_bytes,
+                    compiler_driver_bytes,
+                    @changed_storage[0..changed_length],
+                    @empty_selection_refusal[..],
+                    timeout_seconds
+                );
+                main_ok && other_ok && changed_ok
+            }
+        }
+    }
+
+    machine verify_main_stdout(
+        repo_root: @[u8],
+        out_dir: @[u8],
+        stdout_buffer: @|buffer_lib|::ByteBuffer,
+        selected: @|suites|::DeploymentCase,
+        expected_slice: @[u8],
+        timeout_seconds: u64
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let obs_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stdout_buffer.run);
+        let obs_length: u64 = stdout_buffer.length;
+        transition obs_length <= obs_storage.length {
+            false -> false,
+            true -> {
+                let observed_slice: @[u8] = @obs_storage[0..obs_length];
+                let wrote_out: bool = blocks? write_relative_file(out_dir, "deployment.out", observed_slice);
+                let wrote_tape: bool = match selected.expected_kind != |suites|::EXPECT_REFUSAL && observed_slice.length > 5u64 {
+                    true -> blocks? write_relative_file(out_dir, "exit.tape", @observed_slice[5..observed_slice.length]),
+                    false -> true
+                };
+                let verified_main: bool = match |stamp_lib|::seed_cache_open() {
+                    |stamp_lib|::SeedCacheOutcome::Failed -> false,
+                    |stamp_lib|::SeedCacheOutcome::Ok { cache as seed_cache } -> {
+                        let target_kind: u8 = blocks? |requests_lib|::detect_native_target();
+                        let verify_outcome: |runner|::TapeVerifyOutcome = blocks? |runner|::verify_compiled_output_with_cache(
+                            repo_root,
+                            out_dir,
+                            target_kind,
+                            move seed_cache,
+                            observed_slice,
+                            selected.expected_kind,
+                            selected.expected_exit,
+                            expected_slice,
+                            timeout_seconds
+                        );
+                        let { passed, cache as returned_cache } = move verify_outcome;
+                        |stamp_lib|::seed_cache_close(move returned_cache);
+                        passed
+                    }
+                };
+                wrote_out && wrote_tape && verified_main
+            }
+        }
+    }
+
+    machine write_relative_file(
+        out_dir: @[u8],
+        file_name: @[u8],
+        contents: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let path_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
+        match |source_lib|::join_path(out_dir, file_name, move path_init) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                false
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_path } -> {
+                let path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@full_path.run);
+                let path_length: u64 = full_path.length;
+                let wrote: bool = match path_length <= path_storage.length {
+                    false -> false,
+                    true -> blocks? |git_ops|::write_host_file_exact(@path_storage[0..path_length], contents)
+                };
+                |buffer_lib|::buffer_close(move full_path);
+                wrote
+            }
+        }
+    }
+}

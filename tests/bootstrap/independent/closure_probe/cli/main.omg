@@ -1,0 +1,2075 @@
+use {compiled_bootstrap}/process.omg as process_lib;
+use {compiled_bootstrap}/requests.omg as requests_lib;
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {compiler_cases}/sources.omg as source_lib;
+use {construct_host}/capture.omg as capture_lib;
+use {construct_host}/cli_io.omg;
+use {construct_host}/deployment_verify.omg as verify_lib;
+use {construct_host}/git_ops.omg;
+use {construct_host}/request_framing.omg as framing_lib;
+use {construct_lib}/hosted_graph.omg;
+use {construct_lib}/probe_ladder.omg;
+use {construct_lib}/wire_v2.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {omega}/language/core/authority/process_authority.omg as process_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg as stderr_console;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg as filesystem_paths;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Native CLI for progressive closure & probe-ladder verification over hosted
+// builds (`closure_probe.py` replacement).
+data ProbeOptions [linear] {
+    valid: bool;
+    show_help: bool;
+    check_ladder: bool;
+    seconds: u64;
+    repo_root: |buffer_lib|::ByteBuffer;
+    target_package: |buffer_lib|::ByteBuffer;
+    constructor_path: |buffer_lib|::ByteBuffer;
+    selected_packages_nul: |buffer_lib|::ByteBuffer;
+    error_message: |buffer_lib|::ByteBuffer;
+}
+
+machine close_options(
+    options: ProbeOptions
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let ProbeOptions {
+        valid as _,
+        show_help as _,
+        check_ladder as _,
+        seconds as _,
+        repo_root,
+        target_package,
+        constructor_path,
+        selected_packages_nul,
+        error_message
+    } = move options;
+    |buffer_lib|::buffer_close(move repo_root);
+    |buffer_lib|::buffer_close(move target_package);
+    |buffer_lib|::buffer_close(move constructor_path);
+    |buffer_lib|::buffer_close(move selected_packages_nul);
+    |buffer_lib|::buffer_close(move error_message);
+}
+
+machine open_text(
+    text: @[u8]
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |buffer_lib|::buffer_open(256u64) {
+        |buffer_lib|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer } ->
+            match text.length == 0u64 {
+                true -> move buffer,
+                false ->
+                    match |buffer_lib|::buffer_push_slice(move buffer, text) {
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> move grown,
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
+                    }
+            }
+    }
+}
+
+machine replace_text(
+    target: |buffer_lib|::ByteBuffer,
+    text: @[u8]
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    mutable cleared: |buffer_lib|::ByteBuffer = move target;
+    |buffer_lib|::buffer_clear(@mutable cleared);
+    transition |buffer_lib|::buffer_push_slice(move cleared, text) {
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> move grown,
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
+    }
+}
+
+machine append_nul_item(
+    target: |buffer_lib|::ByteBuffer,
+    item: @[u8]
+) -> |buffer_lib|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |buffer_lib|::buffer_push_slice(move target, item) {
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_item } -> |buffer_lib|::buffer_push_slice(move with_item, "\x00")
+    }
+}
+
+machine nul_list_contains(
+    nul_bytes: @[u8],
+    needle: @[u8]
+) -> bool
+    reaches none {
+    transition nul_bytes.length == 0u64 {
+        true -> true,
+        false -> scan_entry(nul_bytes, needle, 0u64)
+    }
+
+    machine scan_entry(
+        nul_bytes: @[u8],
+        needle: @[u8],
+        cursor: u64
+    ) -> bool
+        requires cursor <= nul_bytes.length
+        reaches none
+        terminates by nul_bytes.length - cursor {
+        transition cursor == nul_bytes.length {
+            true -> false,
+            false -> {
+                let end_pos: u64 = find_nul(nul_bytes, cursor);
+                let next_cursor: u64 = match end_pos < nul_bytes.length {
+                    true -> end_pos + 1u64,
+                    false -> end_pos
+                };
+                transition |buffer_lib|::bytes_equal(@nul_bytes[cursor..end_pos], needle) {
+                    true -> true,
+                    false -> scan_entry(nul_bytes, needle, next_cursor)
+                }
+            }
+        }
+    }
+
+    machine find_nul(
+        nul_bytes: @[u8],
+        cursor: u64
+    ) -> u64
+        requires cursor <= nul_bytes.length
+        ensures result >= cursor && result <= nul_bytes.length
+        reaches none
+        terminates by nul_bytes.length - cursor {
+        transition cursor == nul_bytes.length {
+            true -> cursor,
+            false ->
+                match nul_bytes[cursor] == 0u8 {
+                    true -> cursor,
+                    false -> find_nul(nul_bytes, cursor + 1u64)
+                }
+        }
+    }
+}
+
+machine main()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    transition |cli_io|::collect_all_arguments() {
+        |cli_io|::ArgumentCollectOutcome::Failed { table } -> {
+            |cli_io|::argument_table_close(move table);
+            |stderr_console|::ErrorConsole::write_line("failed reading process arguments");
+            |process_exit|::ProcessExit::exit_process(2)
+        },
+        |cli_io|::ArgumentCollectOutcome::Ok { table } -> {
+            let defaults: ProbeOptions = ProbeOptions {
+                valid: true,
+                show_help: false,
+                check_ladder: true,
+                seconds: 90u64,
+                repo_root: open_text(""),
+                target_package: open_text("omega"),
+                constructor_path: open_text(""),
+                selected_packages_nul: open_text(""),
+                error_message: open_text("")
+            };
+            let arg_count: u64 = |cli_io|::argument_table_count(@table);
+            let parsed: ProbeOptions = parse_loop(@table, arg_count, 0u64, move defaults);
+            |cli_io|::argument_table_close(move table);
+            blocks? dispatch(move parsed)
+        }
+    }
+
+    machine parse_loop(
+        table: @|cli_io|::ArgumentTable,
+        arg_count: u64,
+        index: u64,
+        options: ProbeOptions
+    ) -> ProbeOptions
+        requires index <= arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index {
+        transition index == arg_count {
+            true -> move options,
+            false -> {
+                let scratch: |buffer_lib|::ByteBuffer = open_text("");
+                match |cli_io|::argument_table_copy_at(table, index, move scratch) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        fail_parse(move options, "failed reading CLI argument")
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as flag_buffer } -> {
+                        let flag_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@flag_buffer.run);
+                        let flag_len: u64 = flag_buffer.length;
+                        transition flag_len <= flag_storage.length {
+                            false -> {
+                                |buffer_lib|::buffer_close(move flag_buffer);
+                                fail_parse(move options, "corrupt CLI flag slice")
+                            },
+                            true -> handle_flag(table, arg_count, index, move flag_buffer, move options)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine handle_flag(
+        table: @|cli_io|::ArgumentTable,
+        arg_count: u64,
+        index: u64,
+        flag_buffer: |buffer_lib|::ByteBuffer,
+        options: ProbeOptions
+    ) -> ProbeOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index {
+        let flag_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@flag_buffer.run);
+        let flag_len: u64 = flag_buffer.length;
+        transition flag_len <= flag_storage.length {
+            false -> {
+                |buffer_lib|::buffer_close(move flag_buffer);
+                fail_parse(move options, "corrupt flag slice")
+            },
+            true -> {
+                let flag: @[u8] = @flag_storage[0..flag_len];
+                let is_long_help: bool = |buffer_lib|::bytes_equal(flag, "--help");
+                let is_short_help: bool = |buffer_lib|::bytes_equal(flag, "-h");
+                let is_check_only: bool = |buffer_lib|::bytes_equal(flag, "--check-only");
+                transition is_long_help || is_short_help {
+                    true -> {
+                        |buffer_lib|::buffer_close(move flag_buffer);
+                        set_help(move options)
+                    },
+                    false ->
+                        match is_check_only {
+                            true -> {
+                                |buffer_lib|::buffer_close(move flag_buffer);
+                                parse_loop(table, arg_count, index + 1u64, move options)
+                            },
+                            false -> {
+                                let has_value: bool = index + 1u64 < arg_count;
+                                transition has_value {
+                                    false -> {
+                                        |buffer_lib|::buffer_close(move flag_buffer);
+                                        fail_parse(move options, "unknown flag or missing required value")
+                                    },
+                                    true -> {
+                                        let option_value_init: |buffer_lib|::ByteBuffer = open_text("");
+                                        match |cli_io|::argument_table_copy_at(table, index + 1u64, move option_value_init) {
+                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                |buffer_lib|::buffer_close(move kept);
+                                                |buffer_lib|::buffer_close(move flag_buffer);
+                                                fail_parse(move options, "failed reading option value")
+                                            },
+                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as option_value_buffer } -> {
+                                                let option_value_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@option_value_buffer.run);
+                                                let option_value_length: u64 = option_value_buffer.length;
+                                                transition option_value_length <= option_value_storage.length {
+                                                    false -> {
+                                                        |buffer_lib|::buffer_close(move option_value_buffer);
+                                                        |buffer_lib|::buffer_close(move flag_buffer);
+                                                        fail_parse(move options, "corrupt option value slice")
+                                                    },
+                                                    true -> {
+                                                        let updated: ProbeOptions = apply_value(
+                                                            move options,
+                                                            flag,
+                                                            @option_value_storage[0..option_value_length]
+                                                        );
+                                                        |buffer_lib|::buffer_close(move option_value_buffer);
+                                                        |buffer_lib|::buffer_close(move flag_buffer);
+                                                        match updated.valid {
+                                                            false -> move updated,
+                                                            true -> parse_loop(table, arg_count, index + 2u64, move updated)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine set_help(
+        options: ProbeOptions
+    ) -> ProbeOptions
+        reaches none {
+        let ProbeOptions {
+            valid as _,
+            show_help as _,
+            check_ladder,
+            seconds,
+            repo_root,
+            target_package,
+            constructor_path,
+            selected_packages_nul,
+            error_message
+        } = move options;
+        ProbeOptions {
+            valid: true,
+            show_help: true,
+            check_ladder: check_ladder,
+            seconds: seconds,
+            repo_root: move repo_root,
+            target_package: move target_package,
+            constructor_path: move constructor_path,
+            selected_packages_nul: move selected_packages_nul,
+            error_message: move error_message
+        }
+    }
+
+    machine fail_parse(
+        options: ProbeOptions,
+        message: @[u8]
+    ) -> ProbeOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let ProbeOptions {
+            valid as _,
+            show_help,
+            check_ladder,
+            seconds,
+            repo_root,
+            target_package,
+            constructor_path,
+            selected_packages_nul,
+            error_message
+        } = move options;
+        ProbeOptions {
+            valid: false,
+            show_help: show_help,
+            check_ladder: check_ladder,
+            seconds: seconds,
+            repo_root: move repo_root,
+            target_package: move target_package,
+            constructor_path: move constructor_path,
+            selected_packages_nul: move selected_packages_nul,
+            error_message: replace_text(move error_message, message)
+        }
+    }
+
+    machine apply_value(
+        options: ProbeOptions,
+        flag: @[u8],
+        argument_value: @[u8]
+    ) -> ProbeOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let ProbeOptions {
+            valid,
+            show_help,
+            check_ladder,
+            seconds,
+            repo_root,
+            target_package,
+            constructor_path,
+            selected_packages_nul,
+            error_message
+        } = move options;
+        transition |buffer_lib|::bytes_equal(flag, "--repo-root") {
+            true ->
+                ProbeOptions {
+                    valid: valid,
+                    show_help: show_help,
+                    check_ladder: check_ladder,
+                    seconds: seconds,
+                    repo_root: replace_text(move repo_root, argument_value),
+                    target_package: move target_package,
+                    constructor_path: move constructor_path,
+                    selected_packages_nul: move selected_packages_nul,
+                    error_message: move error_message
+                },
+            false ->
+                match |buffer_lib|::bytes_equal(flag, "--target") {
+                    true ->
+                        ProbeOptions {
+                            valid: valid,
+                            show_help: show_help,
+                            check_ladder: check_ladder,
+                            seconds: seconds,
+                            repo_root: move repo_root,
+                            target_package: replace_text(move target_package, argument_value),
+                            constructor_path: move constructor_path,
+                            selected_packages_nul: move selected_packages_nul,
+                            error_message: move error_message
+                        },
+                    false ->
+                        match |buffer_lib|::bytes_equal(flag, "--constructor") {
+                            true ->
+                                ProbeOptions {
+                                    valid: valid,
+                                    show_help: show_help,
+                                    check_ladder: check_ladder,
+                                    seconds: seconds,
+                                    repo_root: move repo_root,
+                                    target_package: move target_package,
+                                    constructor_path: replace_text(move constructor_path, argument_value),
+                                    selected_packages_nul: move selected_packages_nul,
+                                    error_message: move error_message
+                                },
+                            false ->
+                                match |buffer_lib|::bytes_equal(flag, "--package") {
+                                    true ->
+                                        match |probe_ladder|::is_valid_ladder_package_selection(argument_value) {
+                                            false ->
+                                                ProbeOptions {
+                                                    valid: false,
+                                                    show_help: show_help,
+                                                    check_ladder: check_ladder,
+                                                    seconds: seconds,
+                                                    repo_root: move repo_root,
+                                                    target_package: move target_package,
+                                                    constructor_path: move constructor_path,
+                                                    selected_packages_nul: move selected_packages_nul,
+                                                    error_message: replace_text(move error_message, "invalid --package choice")
+                                                },
+                                            true ->
+                                                match append_nul_item(move selected_packages_nul, argument_value) {
+                                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                        ProbeOptions {
+                                                            valid: false,
+                                                            show_help: show_help,
+                                                            check_ladder: check_ladder,
+                                                            seconds: seconds,
+                                                            repo_root: move repo_root,
+                                                            target_package: move target_package,
+                                                            constructor_path: move constructor_path,
+                                                            selected_packages_nul: move kept,
+                                                            error_message: replace_text(move error_message, "failed recording --package")
+                                                        },
+                                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_pkgs } ->
+                                                        ProbeOptions {
+                                                            valid: valid,
+                                                            show_help: show_help,
+                                                            check_ladder: check_ladder,
+                                                            seconds: seconds,
+                                                            repo_root: move repo_root,
+                                                            target_package: move target_package,
+                                                            constructor_path: move constructor_path,
+                                                            selected_packages_nul: move next_pkgs,
+                                                            error_message: move error_message
+                                                        }
+                                                }
+                                        },
+                                    false ->
+                                        match |buffer_lib|::bytes_equal(flag, "--seconds") {
+                                            true ->
+                                                match |buffer_lib|::parse_u64(argument_value) {
+                                                    |buffer_lib|::ParseU64Outcome::Ok { value } ->
+                                                        match value > 0u64 {
+                                                            true ->
+                                                                ProbeOptions {
+                                                                    valid: valid,
+                                                                    show_help: show_help,
+                                                                    check_ladder: check_ladder,
+                                                                    seconds: value,
+                                                                    repo_root: move repo_root,
+                                                                    target_package: move target_package,
+                                                                    constructor_path: move constructor_path,
+                                                                    selected_packages_nul: move selected_packages_nul,
+                                                                    error_message: move error_message
+                                                                },
+                                                            false ->
+                                                                ProbeOptions {
+                                                                    valid: false,
+                                                                    show_help: show_help,
+                                                                    check_ladder: check_ladder,
+                                                                    seconds: seconds,
+                                                                    repo_root: move repo_root,
+                                                                    target_package: move target_package,
+                                                                    constructor_path: move constructor_path,
+                                                                    selected_packages_nul: move selected_packages_nul,
+                                                                    error_message: replace_text(move error_message, "--seconds must be positive")
+                                                                }
+                                                        },
+                                                    |buffer_lib|::ParseU64Outcome::Invalid ->
+                                                        ProbeOptions {
+                                                            valid: false,
+                                                            show_help: show_help,
+                                                            check_ladder: check_ladder,
+                                                            seconds: seconds,
+                                                            repo_root: move repo_root,
+                                                            target_package: move target_package,
+                                                            constructor_path: move constructor_path,
+                                                            selected_packages_nul: move selected_packages_nul,
+                                                            error_message: replace_text(move error_message, "invalid integer for --seconds")
+                                                        }
+                                                },
+                                            false ->
+                                                ProbeOptions {
+                                                    valid: false,
+                                                    show_help: show_help,
+                                                    check_ladder: check_ladder,
+                                                    seconds: seconds,
+                                                    repo_root: move repo_root,
+                                                    target_package: move target_package,
+                                                    constructor_path: move constructor_path,
+                                                    selected_packages_nul: move selected_packages_nul,
+                                                    error_message: replace_text(move error_message, "unrecognized CLI flag")
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine dispatch(
+        options: ProbeOptions
+    )
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition options.show_help {
+            true -> {
+                close_options(move options);
+                |console|::Console::write_line("usage: closure_probe [--help] [--repo-root PATH] [--target PKG] [--check-only] [--constructor PATH] [--package PKG]... [--seconds N]");
+                |process_exit|::ProcessExit::exit_process(0)
+            },
+            false ->
+                match options.valid {
+                    false -> {
+                        |cli_io|::stderr_write_buffer_line(@options.error_message);
+                        close_options(move options);
+                        |process_exit|::ProcessExit::exit_process(2)
+                    },
+                    true -> blocks? execute_probe(move options)
+                }
+        }
+    }
+
+    machine execute_probe(
+        options: ProbeOptions
+    )
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let ladder_ok: bool = check_ladder_rungs(0u64);
+        transition ladder_ok {
+            false -> {
+                close_options(move options);
+                |stderr_console|::ErrorConsole::write_line("probe ladder self-check failed");
+                |process_exit|::ProcessExit::exit_process(1)
+            },
+            true -> blocks? probe_repo_closure(move options)
+        }
+    }
+
+    machine check_ladder_rungs(
+        rung_index: u64
+    ) -> bool
+        requires rung_index <= |probe_ladder|::LADDER_RUNG_COUNT
+        reaches none
+        terminates by |probe_ladder|::LADDER_RUNG_COUNT - rung_index {
+        transition rung_index == |probe_ladder|::LADDER_RUNG_COUNT {
+            true -> |probe_ladder|::standalone_request_consistent(1u64, 0u64, 1u64, 1u64, 1u64),
+            false -> {
+                let name: @[u8] = |probe_ladder|::ladder_package_name(rung_index);
+                match name.length > 0u64 {
+                    false -> false,
+                    true -> check_ladder_rungs(rung_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine probe_repo_closure(
+        options: ProbeOptions
+    )
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let root_init: |buffer_lib|::ByteBuffer = open_text("");
+        let explicit_root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.repo_root.run);
+        let explicit_root_len: u64 = options.repo_root.length;
+        transition explicit_root_len <= explicit_root_storage.length {
+            false -> {
+                |buffer_lib|::buffer_close(move root_init);
+                close_options(move options);
+                |stderr_console|::ErrorConsole::write_line("failed resolving repository root");
+                |process_exit|::ProcessExit::exit_process(1)
+            },
+            true ->
+                blocks? finish_probe_with_root(
+                    blocks? |cli_io|::resolve_repo_root_buffer(@explicit_root_storage[0..explicit_root_len], move root_init),
+                    move options
+                )
+        }
+    }
+
+    machine finish_probe_with_root(
+        root_res: |source_lib|::RootOutcome,
+        options: ProbeOptions
+    )
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        match move root_res {
+            |source_lib|::RootOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                close_options(move options);
+                |stderr_console|::ErrorConsole::write_line("failed resolving repository root");
+                |process_exit|::ProcessExit::exit_process(1)
+            },
+            |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
+                let code: i32 = blocks? run_probe_mode(@root_buffer, @options);
+                |buffer_lib|::buffer_close(move root_buffer);
+                close_options(move options);
+                |process_exit|::ProcessExit::exit_process(code)
+            }
+        }
+    }
+
+    machine run_probe_mode(
+        root_buffer: @|buffer_lib|::ByteBuffer,
+        options: @ProbeOptions
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_buffer.run);
+        let target_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.target_package.run);
+        let ctor_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.constructor_path.run);
+        let sel_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.selected_packages_nul.run);
+        let root_len: u64 = root_buffer.length;
+        let target_len: u64 = options.target_package.length;
+        let ctor_len: u64 = options.constructor_path.length;
+        let sel_len: u64 = options.selected_packages_nul.length;
+        transition root_len <= root_storage.length && target_len <= target_storage.length && ctor_len <= ctor_storage.length && sel_len <= sel_storage.length {
+            false -> 1i32,
+            true -> {
+                let root_slice: @[u8] = @root_storage[0..root_len];
+                let target_slice: @[u8] = @target_storage[0..target_len];
+                let ctor_slice: @[u8] = @ctor_storage[0..ctor_len];
+                let sel_slice: @[u8] = @sel_storage[0..sel_len];
+                match blocks? |verify_lib|::load_historical_construct_graph(root_slice, "") {
+                    |hosted_graph|::HostedGraphBuildOutcome::Failed -> 1i32,
+                    |hosted_graph|::HostedGraphBuildOutcome::Ok { graph as active_graph } ->
+                        match blocks? |git_ops|::hosted_imports_read(root_slice, "", false) {
+                            |git_ops|::BytesOutcome::Failed -> {
+                                |hosted_graph|::hosted_graph_close(move active_graph);
+                                1i32
+                            },
+                            |git_ops|::BytesOutcome::Ok { bytes as imports_buffer } -> {
+                                let imp_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@imports_buffer.run);
+                                let imp_len: u64 = imports_buffer.length;
+                                transition imp_len <= imp_storage.length {
+                                    false -> {
+                                        |buffer_lib|::buffer_close(move imports_buffer);
+                                        |hosted_graph|::hosted_graph_close(move active_graph);
+                                        1i32
+                                    },
+                                    true -> {
+                                        let imp_slice: @[u8] = @imp_storage[0..imp_len];
+                                        let code: i32 = match ctor_slice.length > 0u64 {
+                                            true ->
+                                                blocks? run_ladder_constructor_sweep(
+                                                    root_slice,
+                                                    @active_graph,
+                                                    imp_slice,
+                                                    ctor_slice,
+                                                    sel_slice,
+                                                    options.seconds
+                                                ),
+                                            false -> blocks? run_closure_capture(root_slice, @active_graph, target_slice, imp_slice, sel_slice)
+                                        };
+                                        |buffer_lib|::buffer_close(move imports_buffer);
+                                        |hosted_graph|::hosted_graph_close(move active_graph);
+                                        code
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine run_closure_capture(
+        root_slice: @[u8],
+        active_graph: @|hosted_graph|::HostedGraph,
+        target_slice: @[u8],
+        imp_slice: @[u8],
+        selected_packages_nul: @[u8]
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let first_pkg: @[u8] = first_nul_slice(selected_packages_nul);
+        transition first_pkg.length == 0u64 {
+            true -> blocks? capture_for_exact_target(root_slice, active_graph, target_slice, imp_slice),
+            false -> blocks? check_selected_rungs(root_slice, active_graph, imp_slice, selected_packages_nul, 0u64, false)
+        }
+    }
+
+    machine check_selected_rungs(
+        root_slice: @[u8],
+        active_graph: @|hosted_graph|::HostedGraph,
+        imp_slice: @[u8],
+        selected_packages_nul: @[u8],
+        rung_index: u64,
+        checked_any: bool
+    ) -> i32
+        requires rung_index <= |probe_ladder|::LADDER_RUNG_COUNT
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition rung_index == |probe_ladder|::LADDER_RUNG_COUNT {
+            true ->
+                match checked_any {
+                    true -> 0i32,
+                    false -> 1i32
+                },
+            false -> {
+                let rung_name: @[u8] = |probe_ladder|::ladder_package_name(rung_index);
+                let rung_basename: @[u8] = |probe_ladder|::ladder_package_basename(rung_index);
+                let included: bool = nul_list_contains(selected_packages_nul, rung_name) || nul_list_contains(selected_packages_nul, rung_basename);
+                transition included {
+                    false -> blocks? check_selected_rungs(root_slice, active_graph, imp_slice, selected_packages_nul, rung_index + 1u64, checked_any),
+                    true ->
+                        match blocks? build_rung_packet(root_slice, active_graph, imp_slice, rung_index, open_text("")) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_packet } -> {
+                                |buffer_lib|::buffer_close(move kept_packet);
+                                1i32
+                            },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as rung_packet } -> {
+                                let emitted_code: i32 = emit_closure_manifest(@rung_packet, rung_name);
+                                |buffer_lib|::buffer_close(move rung_packet);
+                                transition emitted_code == 0i32 {
+                                    false -> emitted_code,
+                                    true -> blocks? check_selected_rungs(root_slice, active_graph, imp_slice, selected_packages_nul, rung_index + 1u64, true)
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine capture_for_exact_target(
+        root_slice: @[u8],
+        active_graph: @|hosted_graph|::HostedGraph,
+        effective_target: @[u8],
+        imp_slice: @[u8]
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        match blocks? |capture_lib|::capture_deployment_packet(
+                root_slice,
+                "",
+                active_graph,
+                effective_target,
+                |wire_v2|::PURPOSE_EXECUTABLE,
+                true,
+                "",
+                "entry_start",
+                imp_slice
+            ) {
+            |capture_lib|::CapturePacketOutcome::Failed { packet as unused_pkt, detail } -> {
+                |buffer_lib|::buffer_close(move unused_pkt);
+                |cli_io|::stderr_write_buffer_line(@detail);
+                |buffer_lib|::buffer_close(move detail);
+                1i32
+            },
+            |capture_lib|::CapturePacketOutcome::Ok { packet, detail as unused_detail } -> {
+                |buffer_lib|::buffer_close(move unused_detail);
+                let emitted_code: i32 = emit_closure_manifest(@packet, effective_target);
+                |buffer_lib|::buffer_close(move packet);
+                emitted_code
+            }
+        }
+    }
+
+    machine first_nul_slice(
+        nul_bytes: @[u8]
+    ) -> @[u8]
+        reaches none {
+        scan_first(nul_bytes, 0u64)
+
+        machine scan_first(
+            nul_bytes: @[u8],
+            cursor: u64
+        ) -> @[u8]
+            requires cursor <= nul_bytes.length
+            reaches none
+            terminates by nul_bytes.length - cursor {
+            transition cursor == nul_bytes.length {
+                true -> @nul_bytes[0..0],
+                false ->
+                    match nul_bytes[cursor] == 0u8 {
+                        true -> @nul_bytes[0..cursor],
+                        false -> scan_first(nul_bytes, cursor + 1u64)
+                    }
+            }
+        }
+    }
+
+    machine run_ladder_constructor_sweep(
+        root_slice: @[u8],
+        active_graph: @|hosted_graph|::HostedGraph,
+        imp_slice: @[u8],
+        ctor_slice: @[u8],
+        selected_packages_nul: @[u8],
+        seconds: u64
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        |console|::Console::write_line("package                  pkgs units     bytes compile         Alpha           offset  source:byte");
+        mutable counters: [u64; 3] = [0u64, 0u64, 0u64]; // ran_total, compiled_total, passed_total
+        let hist_init: |buffer_lib|::ByteBuffer = open_text("");
+        let hist_after: |buffer_lib|::ByteBuffer = blocks? sweep_rungs(
+            root_slice,
+            active_graph,
+            imp_slice,
+            ctor_slice,
+            selected_packages_nul,
+            seconds,
+            0u64,
+            @mutable counters,
+            move hist_init
+        );
+        print_summary_and_histogram(@mutable counters, @hist_after);
+        |buffer_lib|::buffer_close(move hist_after);
+        let ran_total: u64 = counters[0];
+        let passed_total: u64 = counters[2];
+        match ran_total > 0u64 && passed_total == ran_total {
+            true -> 0i32,
+            false -> 1i32
+        }
+    }
+
+    machine sweep_rungs(
+        root_slice: @[u8],
+        active_graph: @|hosted_graph|::HostedGraph,
+        imp_slice: @[u8],
+        ctor_slice: @[u8],
+        selected_packages_nul: @[u8],
+        timeout_seconds: u64,
+        rung_index: u64,
+        counters: @mutable [u64; 3],
+        histogram: |buffer_lib|::ByteBuffer
+    ) -> |buffer_lib|::ByteBuffer
+        requires rung_index <= |probe_ladder|::LADDER_RUNG_COUNT
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition rung_index == |probe_ladder|::LADDER_RUNG_COUNT {
+            true -> move histogram,
+            false -> {
+                let rung_name: @[u8] = |probe_ladder|::ladder_package_name(rung_index);
+                let rung_basename: @[u8] = |probe_ladder|::ladder_package_basename(rung_index);
+                let included: bool = nul_list_contains(selected_packages_nul, rung_name) || nul_list_contains(selected_packages_nul, rung_basename);
+                transition included {
+                    false ->
+                        blocks? sweep_rungs(
+                            root_slice,
+                            active_graph,
+                            imp_slice,
+                            ctor_slice,
+                            selected_packages_nul,
+                            timeout_seconds,
+                            rung_index + 1u64,
+                            counters,
+                            move histogram
+                        ),
+                    true -> {
+                        let next_hist: |buffer_lib|::ByteBuffer = blocks? probe_single_rung(
+                            root_slice,
+                            active_graph,
+                            imp_slice,
+                            ctor_slice,
+                            rung_index,
+                            timeout_seconds,
+                            counters,
+                            move histogram
+                        );
+                        blocks? sweep_rungs(
+                            root_slice,
+                            active_graph,
+                            imp_slice,
+                            ctor_slice,
+                            selected_packages_nul,
+                            timeout_seconds,
+                            rung_index + 1u64,
+                            counters,
+                            move next_hist
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine probe_single_rung(
+        root_slice: @[u8],
+        active_graph: @|hosted_graph|::HostedGraph,
+        imp_slice: @[u8],
+        ctor_slice: @[u8],
+        rung_index: u64,
+        timeout_seconds: u64,
+        counters: @mutable [u64; 3],
+        histogram: |buffer_lib|::ByteBuffer
+    ) -> |buffer_lib|::ByteBuffer
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let pkg_name: @[u8] = |probe_ladder|::ladder_package_name(rung_index);
+        counters[0] = counters[0] +| 1u64;
+        let pkt_init: |buffer_lib|::ByteBuffer = open_text("");
+        let built_pkt: |buffer_lib|::BufferGrowOutcome = blocks? build_rung_packet(root_slice, active_graph, imp_slice, rung_index, move pkt_init);
+        match move built_pkt {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                print_rung_error_line(pkg_name, "FAIL(build)");
+                move histogram
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as packet_buffer } -> {
+                let packet_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet_buffer.run);
+                let next_hist: |buffer_lib|::ByteBuffer = match packet_buffer.length <= packet_backing.length {
+                    false -> move histogram,
+                    true ->
+                        blocks? invoke_constructor_for_rung(
+                            active_graph,
+                            pkg_name,
+                            ctor_slice,
+                            @packet_backing[0..packet_buffer.length],
+                            timeout_seconds,
+                            counters,
+                            move histogram
+                        )
+                };
+                |buffer_lib|::buffer_close(move packet_buffer);
+                move next_hist
+            }
+        }
+    }
+
+    machine rung_entry_unit(
+        rung_index: u64
+    ) -> @[u8]
+        reaches none {
+        match rung_index {
+            0u64 -> "source_text.omg",
+            1u64 -> "standalone_request.omg",
+            2u64 -> "native_layouts.omg",
+            3u64 -> "callable_contracts.omg",
+            4u64 -> "product_declarations.omg",
+            5u64 -> "issuer.omg",
+            6u64 -> "tape.omg",
+            7u64 -> "source-syntax/source_syntax.omg",
+            _ -> "alpha_entry.omg"
+        }
+    }
+
+    machine rung_driver_source(
+        root_slice: @[u8],
+        rung_index: u64,
+        output: |buffer_lib|::ByteBuffer
+    ) -> |buffer_lib|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let entry_file: @[u8] = rung_entry_unit(rung_index);
+        let second_import: @[u8] = match rung_index == 6u64 {
+            true -> "use {subject}/encoding.omg;\n",
+            false -> ""
+        };
+        let effect_clause: @[u8] = match rung_index == 7u64 {
+            true -> " crashes? Trap",
+            false -> ""
+        };
+        let header_1: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move output, "use {subject}/");
+        let header_2: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_1, entry_file);
+        let header_3: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_2, " as subject;\n");
+        let header_4: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_3, second_import);
+        let header_with_sig: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_4, "public machine main() -> u8");
+        let header_with_effect: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_with_sig, effect_clause);
+        let header_5: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_with_effect, " {\n    ");
+        let body_res: |buffer_lib|::BufferGrowOutcome = match rung_index {
+            0u64 -> append_grow_slice(move header_5, "match |subject|::span_len(|subject|::span_new(1u64, 43u64)) == 42u64"),
+            1u64 -> blocks? append_standalone_request_check(root_slice, move header_5),
+            2u64 ->
+                append_grow_slice(
+                    move header_5,
+                    "mutable ids: [u64; 2] = [1u64, 2u64];\n    match |subject|::validate_ordered_record_inventory(@ids[0..2], @ids[0..2]) == 0u32"
+                ),
+            3u64 ->
+                append_grow_slice(
+                    move header_5,
+                    "mutable ids: [u64; 2] = [1u64, 2u64];\n    mutable selected: [bool; 1] = [false];\n    mutable scratch: [u64; 1];\n    match |subject|::validate_body_decl_contract_disjointness(\n        @ids[0..1], @selected[0..1], @ids[1..2], @mutable scratch[0..1]) == 0u32"
+                ),
+            4u64 -> append_grow_slice(move header_5, "match |subject|::operation_admitted_here(2u8) && !|subject|::operation_admitted_here(4u8)"),
+            5u64 -> append_grow_slice(move header_5, "match |subject|::issuer_is_valid(|subject|::binder())"),
+            6u64 -> append_rung6_check(move header_5),
+            7u64 ->
+                append_grow_slice(
+                    move header_5,
+                    "mutable workspace: |subject|::ParsedText;\n    let source: @[u8] = \"machine answer() -> u8 { 42u8 }\";\n    let parsed: |subject|::ParseResult = |subject|::parse_scalar_page(source, 0u32, 1u32, @mutable workspace);\n    match parsed in |subject|::ParseResult::Complete"
+                ),
+            _ -> append_grow_slice(move header_5, "match |subject|::ALPHA_EXIT_COMPLETE == 0i32")
+        };
+        append_grow_slice(move body_res, " { true -> 42u8, _ -> 1u8 }\n}\n")
+    }
+
+    machine append_grow_slice(
+        outcome: |buffer_lib|::BufferGrowOutcome,
+        bytes: @[u8]
+    ) -> |buffer_lib|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match move outcome {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer } -> |buffer_lib|::buffer_push_slice(move buffer, bytes)
+        }
+    }
+
+    machine append_grow_u64(
+        outcome: |buffer_lib|::BufferGrowOutcome,
+        number_value: u64
+    ) -> |buffer_lib|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match move outcome {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer } -> |buffer_lib|::buffer_push_u64_decimal(move buffer, number_value)
+        }
+    }
+
+    machine append_rung6_check(
+        outcome: |buffer_lib|::BufferGrowOutcome
+    ) -> |buffer_lib|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let step_1: |buffer_lib|::BufferGrowOutcome = append_grow_slice(
+            move outcome,
+            "mutable out: [u8; 31];\n    out[0] = 77u8;\n    let invalid: |encoding|::Outcome = |encoding|::encode_entry_stub(10u64, @mutable out[..]);\n    let short: |encoding|::Outcome = |encoding|::encode_entry_stub(513u64, @mutable out[..30]);\n    let untouched: bool = out[0] == 77u8;\n    out[29] = 77u8;\n    out[30] = 77u8;\n    let ready: bool = match |encoding|::encode_entry_stub(513u64, @mutable out[..]) {\n        |encoding|::Outcome::Ready { length } -> length == 31u64,\n        _ -> false\n    };\n    match |subject|::RET == 20u8 && invalid in |encoding|::Outcome::Unsupported &&\n        short in |encoding|::Outcome::BufferTooSmall && untouched &&\n"
+        );
+        append_grow_slice(
+            move step_1,
+            "        ready && out[0] == 1u8 && out[1] == 1u8 && out[10] == 1u8 && out[11] == 2u8 &&\n        out[20] == 19u8 && out[21] == 1u8 && out[22] == 2u8 &&\n        out[29] == 0u8 && out[30] == 0u8"
+        )
+    }
+
+    machine read_file_by_metadata(
+        file_path: @[u8]
+    ) -> |source_lib|::ReadFileOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_obs|::no_nul(file_path) {
+            false -> |source_lib|::ReadFileOutcome::Failed { buffer: open_text("") },
+            true -> blocks? read_sized_request(file_path)
+        }
+
+        machine read_sized_request(
+            file_path: @[u8]
+        ) -> |source_lib|::ReadFileOutcome
+            requires |byte_obs|::no_nul(file_path)
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort {
+            transition blocks? |filesystem|::Filesystem::metadata_path(file_path as + |filesystem_paths|::Path) {
+                |filesystem|::MetadataResult::Error { .. } -> |source_lib|::ReadFileOutcome::Failed { buffer: open_text("") },
+                |filesystem|::MetadataResult::Ok { meta } -> {
+                    let exact_bytes: u64 = match meta.length > 0i64 {
+                        true -> meta.length as u64,
+                        false -> 0u64
+                    };
+                    match |buffer_lib|::buffer_open(exact_bytes) {
+                        |buffer_lib|::BufferOpenOutcome::Failed -> |source_lib|::ReadFileOutcome::Failed { buffer: open_text("") },
+                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as sized_init } -> blocks? |process_lib|::read_host_file_exact(file_path, move sized_init)
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_standalone_request_check(
+        root_slice: @[u8],
+        outcome: |buffer_lib|::BufferGrowOutcome
+    ) -> |buffer_lib|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        match move outcome {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as output_buffer } -> {
+                match blocks? |framing_lib|::join_path_segment(root_slice, "tests/bootstrap/interpreted/omega-request/request.bin", open_text("")) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_p } -> {
+                        |buffer_lib|::buffer_close(move kept_p);
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output_buffer }
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as request_path_buffer } -> {
+                        let request_path_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@request_path_buffer.run);
+                        transition request_path_buffer.length <= request_path_backing.length {
+                            false -> {
+                                |buffer_lib|::buffer_close(move request_path_buffer);
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output_buffer }
+                            },
+                            true -> {
+                                let req_read: |source_lib|::ReadFileOutcome = blocks? read_file_by_metadata(@request_path_backing[0..request_path_buffer.length]);
+                                |buffer_lib|::buffer_close(move request_path_buffer);
+                                match move req_read {
+                                    |source_lib|::ReadFileOutcome::Failed { buffer as kept_req } -> {
+                                        |buffer_lib|::buffer_close(move kept_req);
+                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output_buffer }
+                                    },
+                                    |source_lib|::ReadFileOutcome::Ok { buffer as request_bytes_buffer } -> {
+                                        let built: |buffer_lib|::BufferGrowOutcome = emit_request_driver_from_buffer(@request_bytes_buffer, move output_buffer);
+                                        |buffer_lib|::buffer_close(move request_bytes_buffer);
+                                        move built
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine emit_request_driver_from_buffer(
+            request_bytes_buffer: @|buffer_lib|::ByteBuffer,
+            output_buffer: |buffer_lib|::ByteBuffer
+        ) -> |buffer_lib|::BufferGrowOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let request_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@request_bytes_buffer.run);
+            transition request_bytes_buffer.length <= request_backing.length {
+                false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output_buffer },
+                true -> emit_request_driver_body(@request_backing[0..request_bytes_buffer.length], move output_buffer)
+            }
+        }
+
+        machine emit_request_driver_body(
+            req_bytes: @[u8],
+            output_buffer: |buffer_lib|::ByteBuffer
+        ) -> |buffer_lib|::BufferGrowOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let expected_ocout: [u8; 40] = [
+                255u8,
+                79u8,
+                67u8,
+                79u8,
+                85u8,
+                84u8,
+                1u8,
+                0u8,
+                1u8,
+                1u8,
+                0u8,
+                0u8,
+                1u8,
+                0u8,
+                0u8,
+                0u8,
+                3u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0u8
+            ];
+            transition req_bytes.length >= 4u64 {
+                false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output_buffer },
+                true -> {
+                    let last_offset: u64 = req_bytes.length - 1u64;
+                    let restored_byte: u64 = req_bytes[last_offset] as u64;
+                    let flipped_byte: u64 = (req_bytes[last_offset] ^ 1u8) as u64;
+                    let header_step_01: |buffer_lib|::BufferGrowOutcome = append_grow_slice(
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer: move output_buffer },
+                        "mutable request: [u8; "
+                    );
+                    let header_step_02: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move header_step_01, req_bytes.length);
+                    let header_step_03: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_step_02, "] = [");
+                    let header_step_04: |buffer_lib|::BufferGrowOutcome = append_u8_csv(move header_step_03, req_bytes, 0u64);
+                    let header_step_05: |buffer_lib|::BufferGrowOutcome = append_grow_slice(
+                        move header_step_04,
+                        "];\n    let valid: |subject|::RequestStructureResult = |subject|::check_ocreq_structure(@request[..]);\n    let bound: |subject|::Binding = |subject|::check_commitment(@request[..], valid);\n    request["
+                    );
+                    let header_step_commit_a: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move header_step_05, last_offset);
+                    let header_step_commit_b: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_step_commit_a, "] = ");
+                    let header_step_commit_c: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move header_step_commit_b, flipped_byte);
+                    let header_step_commit_d: |buffer_lib|::BufferGrowOutcome = append_grow_slice(
+                        move header_step_commit_c,
+                        "u8;\n    let mismatch: bool = match |subject|::check_commitment(@request[..], valid) {\n        |subject|::Binding::Mismatch { offset } -> offset == "
+                    );
+                    let header_step_commit_e: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move header_step_commit_d, last_offset);
+                    let header_step_commit_f: |buffer_lib|::BufferGrowOutcome = append_grow_slice(
+                        move header_step_commit_e,
+                        "u64,\n        _ -> false\n    };\n    request["
+                    );
+                    let header_step_commit_g: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move header_step_commit_f, last_offset);
+                    let header_step_commit_h: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_step_commit_g, "] = ");
+                    let header_step_commit_i: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move header_step_commit_h, restored_byte);
+                    let header_step_commit_j: |buffer_lib|::BufferGrowOutcome = append_grow_slice(
+                        move header_step_commit_i,
+                        "u8;\n    request[3] = 88u8;\n    let bad: |subject|::RequestStructureResult = |subject|::check_ocreq_structure(@request[..]);\n    mutable response: [u8; 40] = ["
+                    );
+                    let header_step_06: |buffer_lib|::BufferGrowOutcome = append_repeated_u8_csv(move header_step_commit_j, 170u64, 40u64, 0u64);
+                    let header_step_07: |buffer_lib|::BufferGrowOutcome = append_grow_slice(
+                        move header_step_06,
+                        "];\n    let result: |subject|::OcoutEncodeResult = |subject|::encode_ocout_frame(\n        @mutable response[..], bad.outcome_tag, bad.outcome_space, bad.outcome_code,\n        bad.malformed_offset, 0u32, 0u32, 0u64, 0u64);\n    match valid.complete && valid.package_count == 1u32 && valid.root_role == |subject|::ROLE_APPLICATION &&\n        valid.product == |subject|::PRODUCT_ALPHA_BOOTSTRAP_TAPE &&\n        bound in |subject|::Binding::Bound && mismatch &&\n        !bad.complete && bad.has_malformed_offset && bad.malformed_offset == 3u64 &&\n        result.encoded && result.length == 40u64 &&\n        "
+                    );
+                    append_expected_frame_checks(move header_step_07, @expected_ocout[..], 0u64)
+                }
+            }
+        }
+
+        machine append_u8_csv(
+            outcome: |buffer_lib|::BufferGrowOutcome,
+            bytes: @[u8],
+            byte_index: u64
+        ) -> |buffer_lib|::BufferGrowOutcome
+            requires byte_index <= bytes.length
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            terminates by bytes.length - byte_index {
+            transition byte_index == bytes.length {
+                true -> move outcome,
+                false -> {
+                    let sep_res: |buffer_lib|::BufferGrowOutcome = match byte_index == 0u64 {
+                        true -> move outcome,
+                        false -> append_grow_slice(move outcome, ", ")
+                    };
+                    let value_push_result: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move sep_res, bytes[byte_index] as u64);
+                    let suf_res: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move value_push_result, "u8");
+                    append_u8_csv(move suf_res, bytes, byte_index + 1u64)
+                }
+            }
+        }
+
+        machine append_repeated_u8_csv(
+            outcome: |buffer_lib|::BufferGrowOutcome,
+            byte_literal: u64,
+            count: u64,
+            item_index: u64
+        ) -> |buffer_lib|::BufferGrowOutcome
+            requires item_index <= count
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            terminates by count - item_index {
+            transition item_index == count {
+                true -> move outcome,
+                false -> {
+                    let sep_res: |buffer_lib|::BufferGrowOutcome = match item_index == 0u64 {
+                        true -> move outcome,
+                        false -> append_grow_slice(move outcome, ", ")
+                    };
+                    let value_push_result: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move sep_res, byte_literal);
+                    let suf_res: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move value_push_result, "u8");
+                    append_repeated_u8_csv(move suf_res, byte_literal, count, item_index + 1u64)
+                }
+            }
+        }
+
+        machine append_expected_frame_checks(
+            outcome: |buffer_lib|::BufferGrowOutcome,
+            expected: @[u8],
+            byte_index: u64
+        ) -> |buffer_lib|::BufferGrowOutcome
+            requires byte_index <= expected.length
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            terminates by expected.length - byte_index {
+            transition byte_index == expected.length {
+                true -> move outcome,
+                false -> {
+                    let sep_res: |buffer_lib|::BufferGrowOutcome = match byte_index == 0u64 {
+                        true -> move outcome,
+                        false -> append_grow_slice(move outcome, " &&\n        ")
+                    };
+                    let summary_step_01: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move sep_res, "response[");
+                    let summary_step_02: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move summary_step_01, byte_index);
+                    let summary_step_03: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move summary_step_02, "] == ");
+                    let summary_step_04: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move summary_step_03, expected[byte_index] as u64);
+                    let summary_step_05: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move summary_step_04, "u8");
+                    append_expected_frame_checks(move summary_step_05, expected, byte_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine build_rung_packet(
+        root_slice: @[u8],
+        active_graph: @|hosted_graph|::HostedGraph,
+        imp_slice: @[u8],
+        rung_index: u64,
+        output: |buffer_lib|::ByteBuffer
+    ) -> |buffer_lib|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let subj_name: @[u8] = |probe_ladder|::ladder_package_name(rung_index);
+        let include_core: bool = rung_index == 1u64 || rung_index >= 5u64;
+        match blocks? rung_driver_source(root_slice, rung_index, open_text("")) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_drv } -> {
+                |buffer_lib|::buffer_close(move kept_drv);
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as driver_buffer } -> {
+                let driver_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@driver_buffer.run);
+                let drv_len: u64 = driver_buffer.length;
+                transition drv_len <= driver_backing.length {
+                    false -> {
+                        |buffer_lib|::buffer_close(move driver_buffer);
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+                    },
+                    true -> {
+                        let cap_res: |capture_lib|::CapturePacketOutcome = blocks? |capture_lib|::capture_probe_driver_packet(
+                            root_slice,
+                            active_graph,
+                            subj_name,
+                            include_core,
+                            @driver_backing[0..drv_len],
+                            imp_slice
+                        );
+                        |buffer_lib|::buffer_close(move driver_buffer);
+                        match move cap_res {
+                            |capture_lib|::CapturePacketOutcome::Failed { packet as unused_pkt, detail } -> {
+                                |buffer_lib|::buffer_close(move unused_pkt);
+                                |buffer_lib|::buffer_close(move detail);
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output }
+                            },
+                            |capture_lib|::CapturePacketOutcome::Ok { packet, detail as unused_detail } -> {
+                                |buffer_lib|::buffer_close(move unused_detail);
+                                let copied: |buffer_lib|::BufferGrowOutcome = append_packet_buffer(@packet, move output);
+                                |buffer_lib|::buffer_close(move packet);
+                                move copied
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_packet_buffer(
+        packet: @|buffer_lib|::ByteBuffer,
+        output: |buffer_lib|::ByteBuffer
+    ) -> |buffer_lib|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let packet_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet.run);
+        transition packet.length <= packet_backing.length {
+            false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output },
+            true -> |buffer_lib|::buffer_push_slice(move output, @packet_backing[0..packet.length])
+        }
+    }
+
+    machine invoke_constructor_for_rung(
+        active_graph: @|hosted_graph|::HostedGraph,
+        pkg_name: @[u8],
+        ctor_slice: @[u8],
+        pkt_slice: @[u8],
+        timeout_seconds: u64,
+        counters: @mutable [u64; 3],
+        histogram: |buffer_lib|::ByteBuffer
+    ) -> |buffer_lib|::ByteBuffer
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let view: |verify_lib|::PacketView = |verify_lib|::parse_packet_view(pkt_slice);
+        let empty_list: [@[u8]; 1] = [""];
+        let run_res: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_process(
+            ctor_slice,
+            @empty_list[0..0],
+            ".",
+            @empty_list[0..0],
+            pkt_slice,
+            timeout_seconds
+        );
+        let next_hist: |buffer_lib|::ByteBuffer = observe_constructor_run(active_graph, pkt_slice, @view, pkg_name, @run_res, counters, move histogram);
+        |process_lib|::process_run_result_close(move run_res);
+        move next_hist
+    }
+
+    machine observe_constructor_run(
+        active_graph: @|hosted_graph|::HostedGraph,
+        pkt_slice: @[u8],
+        view: @|verify_lib|::PacketView,
+        pkg_name: @[u8],
+        run_res: @|process_lib|::ProcessRunResult,
+        counters: @mutable [u64; 3],
+        histogram: |buffer_lib|::ByteBuffer
+    ) -> |buffer_lib|::ByteBuffer
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput
+        crashes? Trap
+        crashes? Abort {
+        let output_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_res.stdout_buffer.run);
+        let out_len: u64 = run_res.stdout_buffer.length;
+        let has_valid_out: bool = run_res.ok && run_res.exited && run_res.exit_code == 0u32 && out_len <= output_backing.length;
+        let dec: |wire_v2|::EpsilonOutcome = match has_valid_out {
+            true -> |wire_v2|::decode_epsilon_observation(@output_backing[0..out_len]),
+            false ->
+                |wire_v2|::EpsilonOutcome {
+                    has_header: false,
+                    frame_ok: false,
+                    exit_code: -1i32,
+                    has_source_offset: false,
+                    source_offset: 0u32,
+                    tape_start: 0u64,
+                    tape_end: 0u64
+                }
+        };
+        let compiled_ok: bool = has_valid_out && dec.has_header && dec.frame_ok && dec.exit_code == 0i32 && dec.tape_end > dec.tape_start && dec.tape_end <= out_len;
+        let has_blocker_offset: bool = has_valid_out && (dec.has_source_offset || (dec.exit_code == 3i32 && out_len == 5u64));
+        let alpha_outcome: |buffer_lib|::ByteBuffer = match compiled_ok {
+            false -> open_text("-"),
+            true -> {
+                counters[1] = counters[1] +| 1u64;
+                execute_rung_tape(@output_backing[dec.tape_start..dec.tape_end], counters)
+            }
+        };
+        let compile_label: |buffer_lib|::ByteBuffer = format_compile_label(run_res, has_valid_out, compiled_ok, @dec);
+        let next_hist: |buffer_lib|::ByteBuffer = match has_blocker_offset && dec.has_source_offset {
+            true -> record_histogram_offset(move histogram, dec.source_offset as u64),
+            false -> move histogram
+        };
+        let sources_line: |buffer_lib|::ByteBuffer = match has_blocker_offset && dec.has_source_offset {
+            true -> format_offset_locations(active_graph, pkt_slice, view, dec.source_offset as u64),
+            false -> open_text("-")
+        };
+        print_full_rung_row_buffers(
+            pkg_name,
+            view.package_count,
+            view.unit_count,
+            pkt_slice.length,
+            @compile_label,
+            @alpha_outcome,
+            has_blocker_offset && dec.has_source_offset,
+            dec.source_offset as u64,
+            @sources_line
+        );
+        |buffer_lib|::buffer_close(move alpha_outcome);
+        |buffer_lib|::buffer_close(move compile_label);
+        |buffer_lib|::buffer_close(move sources_line);
+        move next_hist
+    }
+
+    machine append_buffer_or_fallback(
+        outcome: |buffer_lib|::BufferGrowOutcome,
+        source_buffer: @|buffer_lib|::ByteBuffer,
+        fallback: @[u8]
+    ) -> |buffer_lib|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_buffer.run);
+        transition source_buffer.length <= storage.length {
+            true -> append_grow_slice(move outcome, @storage[0..source_buffer.length]),
+            false -> append_grow_slice(move outcome, fallback)
+        }
+    }
+
+    machine print_full_rung_row_buffers(
+        pkg_name: @[u8],
+        pkg_count: u64,
+        unit_count: u64,
+        byte_count: u64,
+        compile_buffer: @|buffer_lib|::ByteBuffer,
+        alpha_buffer: @|buffer_lib|::ByteBuffer,
+        has_offset: bool,
+        offset_value: u64,
+        sources_buffer: @|buffer_lib|::ByteBuffer
+    )
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput
+        crashes? Trap
+        crashes? Abort {
+        let header_step_01: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(open_text(""), pkg_name);
+        let header_step_02: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_step_01, " | ");
+        let header_step_03: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move header_step_02, pkg_count);
+        let header_step_04: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_step_03, " | ");
+        let header_step_05: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move header_step_04, unit_count);
+        let header_step_06: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_step_05, " | ");
+        let header_step_07: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move header_step_06, byte_count);
+        let header_step_08: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_step_07, " | ");
+        let header_step_09: |buffer_lib|::BufferGrowOutcome = append_buffer_or_fallback(move header_step_08, compile_buffer, "ERROR");
+        let header_step_10: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_step_09, " | ");
+        let header_step_11: |buffer_lib|::BufferGrowOutcome = append_buffer_or_fallback(move header_step_10, alpha_buffer, "-");
+        let header_step_12: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_step_11, " | ");
+        let header_step_13: |buffer_lib|::BufferGrowOutcome = match has_offset {
+            true -> append_grow_u64(move header_step_12, offset_value),
+            false -> append_grow_slice(move header_step_12, "-")
+        };
+        let header_step_14: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_step_13, " | ");
+        let header_step_15: |buffer_lib|::BufferGrowOutcome = append_buffer_or_fallback(move header_step_14, sources_buffer, "-");
+        let header_step_16: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_step_15, "\n");
+        match move header_step_16 {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as row_buffer } -> {
+                |cli_io|::stdout_write_buffer(@row_buffer);
+                |buffer_lib|::buffer_close(move row_buffer);
+            }
+        }
+    }
+
+    machine execute_rung_tape(
+        tape_bytes: @[u8],
+        counters: @mutable [u64; 3]
+    ) -> |buffer_lib|::ByteBuffer
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let vm_outcome: |requests_lib|::AlphaVmOutcome = |requests_lib|::execute_alpha_tape_vm(tape_bytes, "");
+        let {
+            ok as vm_ok,
+            exit_code,
+            signaled,
+            signal_number as _,
+            stdout_buffer
+        } = move vm_outcome;
+        let out_len: u64 = stdout_buffer.length;
+        |buffer_lib|::buffer_close(move stdout_buffer);
+        match vm_ok && !signaled && exit_code == 42u32 && out_len == 0u64 {
+            true -> {
+                counters[2] = counters[2] +| 1u64;
+                open_text("PASS(42)")
+            },
+            false -> {
+                let summary_step_01: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(open_text(""), "FAIL(exit=");
+                let summary_step_02: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move summary_step_01, exit_code as u64);
+                let summary_step_03: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move summary_step_02, ",stdout=");
+                let summary_step_04: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move summary_step_03, out_len);
+                let summary_step_05: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move summary_step_04, "B)");
+                match move summary_step_05 {
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
+                }
+            }
+        }
+    }
+
+    machine format_compile_label(
+        run_res: @|process_lib|::ProcessRunResult,
+        has_valid_out: bool,
+        compiled_ok: bool,
+        dec: @|wire_v2|::EpsilonOutcome
+    ) -> |buffer_lib|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition compiled_ok {
+            true -> open_text("PASS"),
+            false ->
+                match !run_res.ok {
+                    true -> open_text("TIMEOUT"),
+                    false ->
+                        match !has_valid_out {
+                            true -> {
+                                let summary_step_01: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(open_text(""), "FAIL(host=");
+                                let summary_step_02: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move summary_step_01, run_res.exit_code as u64);
+                                let summary_step_03: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move summary_step_02, ")");
+                                match move summary_step_03 {
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
+                                }
+                            },
+                            false -> {
+                                let code_value: u64 = match dec.exit_code >= 0i32 {
+                                    true -> dec.exit_code as u64,
+                                    false -> 255u64
+                                };
+                                let summary_step_01: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(open_text(""), "FAIL(");
+                                let summary_step_02: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move summary_step_01, code_value);
+                                let summary_step_03: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move summary_step_02, ")");
+                                match move summary_step_03 {
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine record_histogram_offset(
+        histogram: |buffer_lib|::ByteBuffer,
+        offset_value: u64
+    ) -> |buffer_lib|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        mutable active: |buffer_lib|::ByteBuffer = move histogram;
+        let entry_count: u64 = active.length / 16u64;
+        let storage: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable active.run);
+        let found: bool = match active.length <= storage.length {
+            true -> increment_existing(storage, active.length, offset_value, 0u64, entry_count),
+            false -> false
+        };
+        transition found {
+            true -> move active,
+            false ->
+                match |buffer_lib|::buffer_push_u64_le(move active, offset_value) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as mid } ->
+                        match |buffer_lib|::buffer_push_u64_le(move mid, 1u64) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> move grown
+                        }
+                }
+        }
+
+        machine increment_existing(
+            storage: @mutable [u8],
+            byte_length: u64,
+            offset_value: u64,
+            entry_index: u64,
+            entry_count: u64
+        ) -> bool
+            requires entry_index <= entry_count
+            reaches none
+            terminates by entry_count - entry_index {
+            transition entry_index == entry_count {
+                true -> false,
+                false -> {
+                    let row_off: u64 = entry_index *| 16u64;
+                    let cnt_off: u64 = row_off +| 8u64;
+                    transition storage.length >= 8u64 && row_off <= storage.length - 8u64 && cnt_off <= storage.length - 8u64 && byte_length >= 16u64
+                            && row_off <= byte_length - 16u64 && cnt_off <= byte_length - 8u64 && byte_length <= storage.length {
+                        false -> false,
+                        true -> {
+                            let existing_offset: u64 = read_u64_mut_le(storage, row_off);
+                            match existing_offset == offset_value {
+                                false -> increment_existing(storage, byte_length, offset_value, entry_index + 1u64, entry_count),
+                                true -> {
+                                    let prev_count: u64 = read_u64_mut_le(storage, cnt_off);
+                                    write_u64_mut_le(storage, cnt_off, prev_count +| 1u64);
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine read_u64_mut_le(
+        storage: @mutable [u8],
+        byte_offset: u64
+    ) -> u64
+        requires storage.length >= 8u64 && byte_offset <= storage.length - 8u64
+        reaches none {
+        (storage[byte_offset] as u64) | ((storage[byte_offset + 1u64] as u64) << 8u64) | ((storage[byte_offset + 2u64] as u64) << 16u64) | ((storage[byte_offset + 3u64] as u64) << 24u64) | ((storage[byte_offset + 4u64] as u64) << 32u64) | ((storage[byte_offset + 5u64] as u64) << 40u64) | ((storage[byte_offset + 6u64] as u64) << 48u64) | ((storage[byte_offset + 7u64] as u64) << 56u64)
+    }
+
+    machine write_u64_mut_le(
+        storage: @mutable [u8],
+        byte_offset: u64,
+        word_value: u64
+    )
+        requires storage.length >= 8u64 && byte_offset <= storage.length - 8u64
+        reaches none {
+        storage[byte_offset] = (word_value & 255u64) as u8;
+        storage[byte_offset + 1u64] = ((word_value >> 8u64) & 255u64) as u8;
+        storage[byte_offset + 2u64] = ((word_value >> 16u64) & 255u64) as u8;
+        storage[byte_offset + 3u64] = ((word_value >> 24u64) & 255u64) as u8;
+        storage[byte_offset + 4u64] = ((word_value >> 32u64) & 255u64) as u8;
+        storage[byte_offset + 5u64] = ((word_value >> 40u64) & 255u64) as u8;
+        storage[byte_offset + 6u64] = ((word_value >> 48u64) & 255u64) as u8;
+        storage[byte_offset + 7u64] = ((word_value >> 56u64) & 255u64) as u8;
+    }
+
+    machine format_offset_locations(
+        active_graph: @|hosted_graph|::HostedGraph,
+        pkt_slice: @[u8],
+        view: @|verify_lib|::PacketView,
+        target_offset: u64
+    ) -> |buffer_lib|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let out_init: |buffer_lib|::ByteBuffer = open_text("");
+        transition view.valid && target_offset <= view.arena_length {
+            false -> move out_init,
+            true -> scan_units_for_offset(active_graph, pkt_slice, view, target_offset, 0u64, view.unit_count, move out_init)
+        }
+
+        machine scan_units_for_offset(
+            active_graph: @|hosted_graph|::HostedGraph,
+            pkt_slice: @[u8],
+            view: @|verify_lib|::PacketView,
+            rel_offset: u64,
+            unit_index: u64,
+            unit_count: u64,
+            output: |buffer_lib|::ByteBuffer
+        ) -> |buffer_lib|::ByteBuffer
+            requires unit_index <= unit_count
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            terminates by unit_count - unit_index {
+            transition unit_index == unit_count {
+                true -> move output,
+                false -> {
+                    let row_offset: u64 = view.unit_offset +| (unit_index *| |wire_v2|::UNIT_ROW_BYTES);
+                    transition row_offset <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 20u64 && row_offset <= pkt_slice.length - 20u64 {
+                        false -> move output,
+                        true -> {
+                            let pkg_index: u64 = |buffer_lib|::read_u32_le(pkt_slice, row_offset) as u64;
+                            let body_start: u64 = |buffer_lib|::read_u32_le(pkt_slice, row_offset + 4u64) as u64;
+                            let body_end: u64 = |buffer_lib|::read_u32_le(pkt_slice, row_offset + 8u64) as u64;
+                            let path_start: u64 = |buffer_lib|::read_u32_le(pkt_slice, row_offset + 12u64) as u64;
+                            let path_end: u64 = |buffer_lib|::read_u32_le(pkt_slice, row_offset + 16u64) as u64;
+                            let abs_path_start: u64 = view.arena_offset +| path_start;
+                            let abs_path_end: u64 = view.arena_offset +| path_end;
+                            let hit: bool = body_start <= rel_offset && rel_offset <= body_end && path_start < path_end && abs_path_start <= abs_path_end
+                                && abs_path_end <= pkt_slice.length;
+                            let next_output: |buffer_lib|::ByteBuffer = match hit {
+                                false -> move output,
+                                true ->
+                                    append_location_hit(
+                                        active_graph,
+                                        pkt_slice,
+                                        view,
+                                        pkg_index,
+                                        @pkt_slice[abs_path_start..abs_path_end],
+                                        rel_offset - body_start,
+                                        move output
+                                    )
+                            };
+                            scan_units_for_offset(active_graph, pkt_slice, view, rel_offset, unit_index + 1u64, unit_count, move next_output)
+                        }
+                    }
+                }
+            }
+        }
+
+        machine append_location_hit(
+            active_graph: @|hosted_graph|::HostedGraph,
+            pkt_slice: @[u8],
+            view: @|verify_lib|::PacketView,
+            pkg_index: u64,
+            unit_rel: @[u8],
+            byte_in_unit: u64,
+            output: |buffer_lib|::ByteBuffer
+        ) -> |buffer_lib|::ByteBuffer
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let prefix_res: |buffer_lib|::BufferGrowOutcome = match output.length == 0u64 {
+                true -> |buffer_lib|::buffer_push_slice(move output, ""),
+                false -> |buffer_lib|::buffer_push_slice(move output, ", ")
+            };
+            let with_origin: |buffer_lib|::BufferGrowOutcome = match pkg_index == 0u64 {
+                true -> append_grow_slice(move prefix_res, "<driver>"),
+                false -> append_package_unit_origin(active_graph, pkt_slice, view, pkg_index, unit_rel, move prefix_res)
+            };
+            let with_colon: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move with_origin, ":");
+            let with_offset: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move with_colon, byte_in_unit);
+            match move with_offset {
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
+            }
+        }
+
+        machine append_package_unit_origin(
+            active_graph: @|hosted_graph|::HostedGraph,
+            pkt_slice: @[u8],
+            view: @|verify_lib|::PacketView,
+            pkg_index: u64,
+            unit_rel: @[u8],
+            output_res: |buffer_lib|::BufferGrowOutcome
+        ) -> |buffer_lib|::BufferGrowOutcome
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let row_off: u64 = view.package_offset +| (pkg_index *| |wire_v2|::PACKAGE_ROW_BYTES);
+            transition pkg_index < view.package_count && row_off <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 12u64 && row_off <= pkt_slice.length - 12u64 {
+                false -> append_grow_slice(move output_res, unit_rel),
+                true -> {
+                    let name_start: u64 = view.arena_offset +| (|buffer_lib|::read_u32_le(pkt_slice, row_off) as u64);
+                    let name_end: u64 = view.arena_offset +| (|buffer_lib|::read_u32_le(pkt_slice, row_off + 4u64) as u64);
+                    transition name_start <= name_end && name_end <= pkt_slice.length {
+                        false -> append_grow_slice(move output_res, unit_rel),
+                        true -> {
+                            let graph_index_signed: i64 = |hosted_graph|::hosted_graph_find_package(active_graph, @pkt_slice[name_start..name_end]);
+                            transition graph_index_signed < 0i64 {
+                                true -> append_grow_slice(move output_res, unit_rel),
+                                false -> {
+                                    match |hosted_graph|::hosted_graph_copy_package_root(active_graph, graph_index_signed as u64, open_text("")) {
+                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                            |buffer_lib|::buffer_close(move kept);
+                                            append_grow_slice(move output_res, unit_rel)
+                                        },
+                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as root_buffer } -> {
+                                            let root_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_buffer.run);
+                                            let next_res: |buffer_lib|::BufferGrowOutcome = match root_buffer.length <= root_backing.length {
+                                                true -> {
+                                                    let step_r: |buffer_lib|::BufferGrowOutcome = append_grow_slice(
+                                                        move output_res,
+                                                        @root_backing[0..root_buffer.length]
+                                                    );
+                                                    let step_s: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move step_r, "/");
+                                                    append_grow_slice(move step_s, unit_rel)
+                                                },
+                                                false -> append_grow_slice(move output_res, unit_rel)
+                                            };
+                                            |buffer_lib|::buffer_close(move root_buffer);
+                                            move next_res
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine print_rung_error_line(
+        pkg_name: @[u8],
+        status_label: @[u8]
+    )
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput
+        crashes? Trap
+        crashes? Abort {
+        print_full_rung_row(pkg_name, 0u64, 0u64, 0u64, status_label, "-", false, 0u64, "-");
+    }
+
+    machine print_full_rung_row(
+        pkg_name: @[u8],
+        pkg_count: u64,
+        unit_count: u64,
+        byte_count: u64,
+        compile_label: @[u8],
+        alpha_label: @[u8],
+        has_offset: bool,
+        offset_value: u64,
+        sources_slice: @[u8]
+    )
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput
+        crashes? Trap
+        crashes? Abort {
+        let header_step_01: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(open_text(""), pkg_name);
+        let header_step_02: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_step_01, " | ");
+        let header_step_03: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move header_step_02, pkg_count);
+        let header_step_04: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_step_03, " | ");
+        let header_step_05: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move header_step_04, unit_count);
+        let header_step_06: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_step_05, " | ");
+        let header_step_07: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move header_step_06, byte_count);
+        let header_step_08: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_step_07, " | ");
+        let header_step_09: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_step_08, compile_label);
+        let header_step_10: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_step_09, " | ");
+        let header_step_11: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_step_10, alpha_label);
+        let header_step_12: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_step_11, " | ");
+        let header_step_13: |buffer_lib|::BufferGrowOutcome = match has_offset {
+            true -> append_grow_u64(move header_step_12, offset_value),
+            false -> append_grow_slice(move header_step_12, "-")
+        };
+        let header_step_14: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_step_13, " | ");
+        let header_step_15: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_step_14, sources_slice);
+        let header_step_16: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move header_step_15, "\n");
+        match move header_step_16 {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as row_buffer } -> {
+                |cli_io|::stdout_write_buffer(@row_buffer);
+                |buffer_lib|::buffer_close(move row_buffer);
+            }
+        }
+    }
+
+    machine print_summary_and_histogram(
+        counters: @mutable [u64; 3],
+        histogram: @|buffer_lib|::ByteBuffer
+    )
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput
+        crashes? Trap
+        crashes? Abort {
+        let ran_total: u64 = counters[0];
+        let compiled_total: u64 = counters[1];
+        let passed_total: u64 = counters[2];
+        let summary_step_01: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(open_text(""), "Compiled ");
+        let summary_step_02: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move summary_step_01, compiled_total);
+        let summary_step_03: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move summary_step_02, "/");
+        let summary_step_04: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move summary_step_03, ran_total);
+        let summary_step_05: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move summary_step_04, "  Alpha passed ");
+        let summary_step_06: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move summary_step_05, passed_total);
+        let summary_step_07: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move summary_step_06, "/");
+        let summary_step_08: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move summary_step_07, compiled_total);
+        let summary_step_09: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move summary_step_08, "\nBlocker offset  Count\n");
+        match move summary_step_09 {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as header_buffer } -> {
+                |cli_io|::stdout_write_buffer(@header_buffer);
+                |buffer_lib|::buffer_close(move header_buffer);
+            }
+        };
+        let history_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@histogram.run);
+        let entry_count: u64 = histogram.length / 16u64;
+        transition entry_count == 0u64 || histogram.length > history_backing.length {
+            true -> {
+                |console|::Console::write_line("No offsets reported");
+            },
+            false -> emit_histogram_rows(@history_backing[0..histogram.length], 0u64, entry_count)
+        }
+
+        machine emit_histogram_rows(
+            hist_slice: @[u8],
+            entry_index: u64,
+            entry_count: u64
+        )
+            requires entry_index <= entry_count
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput
+            crashes? Trap
+            crashes? Abort
+            terminates by entry_count - entry_index {
+            transition entry_index == entry_count {
+                true -> {},
+                false -> {
+                    let row_off: u64 = entry_index *| 16u64;
+                    let cnt_off: u64 = row_off +| 8u64;
+                    transition hist_slice.length >= 16u64 && row_off <= hist_slice.length - 16u64 && cnt_off <= hist_slice.length - 8u64 {
+                        false -> {},
+                        true -> {
+                            let offset_entry_value: u64 = |buffer_lib|::read_u64_le(hist_slice, row_off);
+                            let count_value: u64 = |buffer_lib|::read_u64_le(hist_slice, cnt_off);
+                            let rung_one: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_u64_decimal(open_text(""), offset_entry_value);
+                            let rung_two: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move rung_one, "  ");
+                            let rung_three: |buffer_lib|::BufferGrowOutcome = append_grow_u64(move rung_two, count_value);
+                            let rung_four: |buffer_lib|::BufferGrowOutcome = append_grow_slice(move rung_three, "\n");
+                            match move rung_four {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                    |buffer_lib|::buffer_close(move kept);
+                                },
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as line_buffer } -> {
+                                    |cli_io|::stdout_write_buffer(@line_buffer);
+                                    |buffer_lib|::buffer_close(move line_buffer);
+                                }
+                            };
+                            emit_histogram_rows(hist_slice, entry_index + 1u64, entry_count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_closure_manifest(
+        packet_buffer: @|buffer_lib|::ByteBuffer,
+        target_slice: @[u8]
+    ) -> i32
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput
+        crashes? Trap
+        crashes? Abort {
+        let pkt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet_buffer.run);
+        let pkt_len: u64 = packet_buffer.length;
+        transition pkt_len <= pkt_storage.length {
+            false -> 1i32,
+            true -> {
+                let out_init: |buffer_lib|::ByteBuffer = open_text("");
+                transition |capture_lib|::format_packet_manifest_json(@pkt_storage[0..pkt_len], target_slice, move out_init) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        1i32
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as json_buffer } -> {
+                        |cli_io|::stdout_write_buffer(@json_buffer);
+                        |buffer_lib|::buffer_close(move json_buffer);
+                        0i32
+                    }
+                }
+            }
+        }
+    }
+}

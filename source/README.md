@@ -36,11 +36,12 @@ suppliers of each package. For example, the [application entry](application/proj
 registers the [host request package](subsystems/compiler/build/evaluation/host/requests/build.omg),
 so `build_host_requests` belongs under `build_entry`.
 
-Run the [capture tests](../tests/bootstrap/independent/test_construct.py)
+Run the [capture tests](../tests/bootstrap/independent/construct/tests_cli/build.omg)
 from the repository root to check paths, package names and registrations.
 
 ```sh
-python3 -B -m unittest discover -s tests/bootstrap/independent -p test_construct.py
+omega run --tests tests/bootstrap/independent/construct/lib/build.omg
+omega build tests/bootstrap/independent/construct/tests_cli/build.omg
 ```
 
 ## Package responsibilities

@@ -1,0 +1,2387 @@
+use packet_helpers.omg as helpers;
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {construct_lib}/wire_v2.omg;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Pure packet & expectation constructors for `ordinary_test_requirements`,
+// `fixture_satisfactions`, `build_designators`, `sealed_providers`,
+// `stream_primitives`, `terminal_provider_selection`, and `byte_input_cases`.
+public const EXPECT_EXIT: u32 = 0u32;
+public const EXPECT_REFUSAL: u32 = 1u32;
+public const EXPECT_TRAP: u32 = 2u32;
+public const EXPECT_STREAMS: u32 = 3u32;
+
+public data DeploymentCase [linear] {
+    valid: bool;
+    case_name: |buffer_lib|::ByteBuffer;
+    wire_packet: |buffer_lib|::ByteBuffer;
+    roots_bytes: |buffer_lib|::ByteBuffer;
+    expected_kind: u32;
+    expected_exit: i32;
+    expected_bytes: |buffer_lib|::ByteBuffer;
+}
+
+public machine deployment_case_close(
+    case_entry: DeploymentCase
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let DeploymentCase {
+        valid as _,
+        case_name,
+        wire_packet,
+        roots_bytes,
+        expected_kind as _,
+        expected_exit as _,
+        expected_bytes
+    } = move case_entry;
+    |buffer_lib|::buffer_close(move case_name);
+    |buffer_lib|::buffer_close(move wire_packet);
+    |buffer_lib|::buffer_close(move roots_bytes);
+    |buffer_lib|::buffer_close(move expected_bytes);
+}
+
+public machine invalid_deployment_case(
+) -> DeploymentCase
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    DeploymentCase {
+        valid: false,
+        case_name: |helpers|::open_buffer_from_slice(""),
+        wire_packet: |helpers|::open_buffer_from_slice(""),
+        roots_bytes: |helpers|::open_buffer_from_slice(""),
+        expected_kind: EXPECT_EXIT,
+        expected_exit: 0i32,
+        expected_bytes: |helpers|::open_buffer_from_slice("")
+    }
+}
+
+public machine build_exit_case(
+    name: @[u8],
+    packet_result: |helpers|::PacketBuildOutcome,
+    roots: @[u8],
+    exit_code: i32
+) -> DeploymentCase
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match move packet_result {
+        |helpers|::PacketBuildOutcome::Failed { detail } -> {
+            |buffer_lib|::buffer_close(move detail);
+            invalid_deployment_case()
+        },
+        |helpers|::PacketBuildOutcome::Ok { packet } ->
+            DeploymentCase {
+                valid: true,
+                case_name: |helpers|::open_buffer_from_slice(name),
+                wire_packet: move packet,
+                roots_bytes: |helpers|::open_buffer_from_slice(roots),
+                expected_kind: EXPECT_EXIT,
+                expected_exit: exit_code,
+                expected_bytes: |helpers|::open_buffer_from_slice("")
+            }
+    }
+}
+
+public machine build_trap_case(
+    name: @[u8],
+    packet_result: |helpers|::PacketBuildOutcome,
+    roots: @[u8]
+) -> DeploymentCase
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match move packet_result {
+        |helpers|::PacketBuildOutcome::Failed { detail } -> {
+            |buffer_lib|::buffer_close(move detail);
+            invalid_deployment_case()
+        },
+        |helpers|::PacketBuildOutcome::Ok { packet } ->
+            DeploymentCase {
+                valid: true,
+                case_name: |helpers|::open_buffer_from_slice(name),
+                wire_packet: move packet,
+                roots_bytes: |helpers|::open_buffer_from_slice(roots),
+                expected_kind: EXPECT_TRAP,
+                expected_exit: 0i32,
+                expected_bytes: |helpers|::open_buffer_from_slice("")
+            }
+    }
+}
+
+public machine build_streams_case(
+    name: @[u8],
+    packet_result: |helpers|::PacketBuildOutcome,
+    roots: @[u8]
+) -> DeploymentCase
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match move packet_result {
+        |helpers|::PacketBuildOutcome::Failed { detail } -> {
+            |buffer_lib|::buffer_close(move detail);
+            invalid_deployment_case()
+        },
+        |helpers|::PacketBuildOutcome::Ok { packet } ->
+            DeploymentCase {
+                valid: true,
+                case_name: |helpers|::open_buffer_from_slice(name),
+                wire_packet: move packet,
+                roots_bytes: |helpers|::open_buffer_from_slice(roots),
+                expected_kind: EXPECT_STREAMS,
+                expected_exit: 42i32,
+                expected_bytes: |helpers|::open_buffer_from_slice("")
+            }
+    }
+}
+
+public machine build_unit_refusal_case(
+    name: @[u8],
+    packet_result: |helpers|::PacketBuildOutcome,
+    roots: @[u8],
+    refusal_code: u32,
+    unit_index: u64,
+    unit_source: @[u8],
+    token: @[u8],
+    from_end: bool
+) -> DeploymentCase
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match move packet_result {
+        |helpers|::PacketBuildOutcome::Failed { detail } -> {
+            |buffer_lib|::buffer_close(move detail);
+            invalid_deployment_case()
+        },
+        |helpers|::PacketBuildOutcome::Ok { packet } -> {
+            let expected_refusal: |buffer_lib|::ByteBuffer = compute_unit_refusal(@packet, refusal_code, unit_index, unit_source, token, from_end);
+            let refusal_ok: bool = expected_refusal.length == 9u64;
+            transition refusal_ok {
+                false -> {
+                    |buffer_lib|::buffer_close(move packet);
+                    |buffer_lib|::buffer_close(move expected_refusal);
+                    invalid_deployment_case()
+                },
+                true ->
+                    DeploymentCase {
+                        valid: true,
+                        case_name: |helpers|::open_buffer_from_slice(name),
+                        wire_packet: move packet,
+                        roots_bytes: |helpers|::open_buffer_from_slice(roots),
+                        expected_kind: EXPECT_REFUSAL,
+                        expected_exit: 0i32,
+                        expected_bytes: move expected_refusal
+                    }
+            }
+        }
+    }
+
+    machine compute_unit_refusal(
+        packet: @|buffer_lib|::ByteBuffer,
+        refusal_code: u32,
+        unit_index: u64,
+        unit_source: @[u8],
+        token: @[u8],
+        from_end: bool
+    ) -> |buffer_lib|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let packet_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet.run);
+        let packet_len: u64 = packet.length;
+        transition packet_len <= packet_storage.length {
+            false -> |helpers|::open_buffer_from_slice(""),
+            true -> {
+                let packet_slice: @[u8] = @packet_storage[0..packet_len];
+                let unit_start: i64 = |helpers|::unit_source_arena_start(packet_slice, unit_index);
+                let token_offset: i64 = match from_end {
+                    true -> |helpers|::find_last_substring_index(unit_source, token),
+                    false -> |helpers|::find_substring_index(unit_source, token)
+                };
+                transition unit_start >= 0i64 && token_offset >= 0i64 {
+                    false -> |helpers|::open_buffer_from_slice(""),
+                    true -> {
+                        let combined: u64 = (unit_start as u64) +| (token_offset as u64);
+                        match combined >= (unit_start as u64) && combined <= 0xFFFFFFFFu64 {
+                            false -> |helpers|::open_buffer_from_slice(""),
+                            true -> |helpers|::build_refusal_bytes(refusal_code, combined as u32)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine build_arena_refusal_case(
+    name: @[u8],
+    packet_result: |helpers|::PacketBuildOutcome,
+    roots: @[u8],
+    refusal_code: u32,
+    outer_token: @[u8],
+    inner_token: @[u8],
+    from_end: bool
+) -> DeploymentCase
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match move packet_result {
+        |helpers|::PacketBuildOutcome::Failed { detail } -> {
+            |buffer_lib|::buffer_close(move detail);
+            invalid_deployment_case()
+        },
+        |helpers|::PacketBuildOutcome::Ok { packet } -> {
+            let expected_refusal: |buffer_lib|::ByteBuffer = compute_arena_refusal(@packet, refusal_code, outer_token, inner_token, from_end);
+            let refusal_ok: bool = expected_refusal.length == 9u64;
+            transition refusal_ok {
+                false -> {
+                    |buffer_lib|::buffer_close(move packet);
+                    |buffer_lib|::buffer_close(move expected_refusal);
+                    invalid_deployment_case()
+                },
+                true ->
+                    DeploymentCase {
+                        valid: true,
+                        case_name: |helpers|::open_buffer_from_slice(name),
+                        wire_packet: move packet,
+                        roots_bytes: |helpers|::open_buffer_from_slice(roots),
+                        expected_kind: EXPECT_REFUSAL,
+                        expected_exit: 0i32,
+                        expected_bytes: move expected_refusal
+                    }
+            }
+        }
+    }
+
+    machine compute_arena_refusal(
+        packet: @|buffer_lib|::ByteBuffer,
+        refusal_code: u32,
+        outer_token: @[u8],
+        inner_token: @[u8],
+        from_end: bool
+    ) -> |buffer_lib|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let packet_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet.run);
+        let packet_len: u64 = packet.length;
+        transition packet_len <= packet_storage.length {
+            false -> |helpers|::open_buffer_from_slice(""),
+            true -> {
+                let packet_slice: @[u8] = @packet_storage[0..packet_len];
+                let base_offset: i64 = |helpers|::arena_substring_offset(packet_slice, outer_token, false);
+                let inner_offset: i64 = match inner_token.length == 0u64 {
+                    true -> 0i64,
+                    false ->
+                        match from_end {
+                            true -> |helpers|::find_last_substring_index(outer_token, inner_token),
+                            false -> |helpers|::find_substring_index(outer_token, inner_token)
+                        }
+                };
+                transition base_offset >= 0i64 && inner_offset >= 0i64 {
+                    false -> |helpers|::open_buffer_from_slice(""),
+                    true -> {
+                        let combined: u64 = (base_offset as u64) +| (inner_offset as u64);
+                        match combined >= (base_offset as u64) && combined <= 0xFFFFFFFFu64 {
+                            false -> |helpers|::open_buffer_from_slice(""),
+                            true -> |helpers|::build_refusal_bytes(refusal_code, combined as u32)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine suite_ordinary_test_requirements_count(
+) -> u64
+    reaches none {
+    8u64
+}
+
+public machine suite_ordinary_test_requirements_case(
+    case_index: u64
+) -> DeploymentCase
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let requirement: @[u8] = "public trait Checks { machine run() crashes? Trap terminates?; }";
+    let entry: @[u8] = "public machine entry_start()->u8{42}";
+    let build_text: @[u8] = "use test.omg as app; use requirements.omg as groups;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};_ = builder.tests.group::<|groups|::Checks::run>();Build::bind(builder,alpha_bootstrap::ProgramEntry,|app|::entry_start);}";
+    let base_decl: @[u8] = "machine exercise() satisfies |checks|::Checks::run crashes? Trap terminates? {}";
+    match case_index {
+        0u64 -> assemble_ordinary("ordinary-test-declared", base_decl, false, 0u32, ""),
+        1u64 -> assemble_ordinary("ordinary-test-stronger", "machine exercise() satisfies |checks|::Checks::run {}", false, 0u32, ""),
+        2u64 ->
+            assemble_ordinary(
+                "ordinary-test-absent-alias",
+                "machine exercise() satisfies |missing|::Checks::run crashes? Trap terminates? {}",
+                true,
+                1u32,
+                "|missing|"
+            ),
+        3u64 ->
+            assemble_ordinary(
+                "ordinary-test-wrong-member",
+                "machine exercise() satisfies |checks|::Checks::missing crashes? Trap terminates? {}",
+                true,
+                1u32,
+                "missing"
+            ),
+        4u64 ->
+            assemble_ordinary(
+                "ordinary-test-parameter",
+                "machine exercise(arg:u8) satisfies |checks|::Checks::run crashes? Trap terminates? {}",
+                true,
+                1u32,
+                "machine exercise"
+            ),
+        5u64 ->
+            assemble_ordinary(
+                "ordinary-test-result",
+                "machine exercise()->u8 satisfies |checks|::Checks::run crashes? Trap terminates? {7}",
+                true,
+                1u32,
+                "machine exercise"
+            ),
+        6u64 ->
+            assemble_ordinary(
+                "ordinary-test-wider-crash",
+                "machine exercise() satisfies |checks|::Checks::run crashes? Abort terminates? {}",
+                true,
+                1u32,
+                "Abort"
+            ),
+        7u64 ->
+            assemble_ordinary(
+                "ordinary-test-ill-typed-body",
+                "machine exercise() satisfies |checks|::Checks::run crashes? Trap terminates? {let bad:u8=true;}",
+                true,
+                1u32,
+                "true"
+            ),
+        _ -> invalid_deployment_case()
+    }
+
+    machine assemble_ordinary(
+        name: @[u8],
+        decl_text: @[u8],
+        is_refusal: bool,
+        refusal_code: u32,
+        refusal_token: @[u8]
+    ) -> DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let requirement_source: @[u8] = "public trait Checks { machine run() crashes? Trap terminates?; }";
+        let build_source: @[u8] = "use test.omg as app; use requirements.omg as groups;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};_ = builder.tests.group::<|groups|::Checks::run>();Build::bind(builder,alpha_bootstrap::ProgramEntry,|app|::entry_start);}";
+        let author_buffer: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("use requirements.omg as checks;public machine entry_start()->u8{42}\n");
+        match |buffer_lib|::buffer_push_slice(move author_buffer, decl_text) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                invalid_deployment_case()
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_author } -> {
+                let case_res: DeploymentCase = encode_ordinary_from_author(
+                    name,
+                    @full_author,
+                    requirement_source,
+                    build_source,
+                    is_refusal,
+                    refusal_code,
+                    refusal_token
+                );
+                |buffer_lib|::buffer_close(move full_author);
+                move case_res
+            }
+        }
+    }
+
+    machine encode_ordinary_from_author(
+        name: @[u8],
+        author_buffer: @|buffer_lib|::ByteBuffer,
+        requirement_source: @[u8],
+        build_source: @[u8],
+        is_refusal: bool,
+        refusal_code: u32,
+        refusal_token: @[u8]
+    ) -> DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let author_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@author_buffer.run);
+        let author_len: u64 = author_buffer.length;
+        transition author_len <= author_storage.length {
+            false -> invalid_deployment_case(),
+            true -> {
+                let author_slice: @[u8] = @author_storage[0..author_len];
+                let packages: [|helpers|::PackageSpec; 1] = [|helpers|::PackageSpec { package_name: "app", package_role: 0u32 }];
+                let edges: [|helpers|::EdgeSpec; 0] = [];
+                let units: [|helpers|::UnitSpec; 2] = [
+                    |helpers|::UnitSpec {
+                        owner: 0u32,
+                        relative_path: "test.omg",
+                        source_bytes: author_slice
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 0u32,
+                        relative_path: "requirements.omg",
+                        source_bytes: requirement_source
+                    }
+                ];
+                let build_sources: [|helpers|::UnitSpec; 1] = [|helpers|::UnitSpec { owner: 0u32, relative_path: "build.omg", source_bytes: build_source }];
+                let build_entries: [|helpers|::BuildEntrySpec; 1] = [|helpers|::BuildEntrySpec { owner: 0u32, build_source_index: 0u32 }];
+                let packet_res: |helpers|::PacketBuildOutcome = |helpers|::encode_packet(
+                    @packages[..],
+                    @edges[..],
+                    @units[..],
+                    0u32,
+                    "entry_start",
+                    @build_sources[..],
+                    @build_entries[..],
+                    |wire_v2|::PURPOSE_EXECUTABLE,
+                    true
+                );
+                match is_refusal {
+                    false -> build_exit_case(name, move packet_res, "", 42i32),
+                    true -> build_unit_refusal_case(name, move packet_res, "", refusal_code, 0u64, author_slice, refusal_token, false)
+                }
+            }
+        }
+    }
+}
+
+public machine suite_fixture_satisfactions_count(
+) -> u64
+    reaches none {
+    4u64
+}
+
+public machine suite_fixture_satisfactions_case(
+    case_index: u64
+) -> DeploymentCase
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match case_index {
+        0u64 ->
+            assemble_fixture(
+                "mutable-satisfaction-call",
+                "machine observe(x:@mutable |cell|::Cell,y:@mutable |extra|::Extra) satisfies |groups|::Checks::run crashes? Trap terminates?",
+                false,
+                ""
+            ),
+        1u64 ->
+            assemble_fixture(
+                "mutable-satisfaction-swapped",
+                "machine observe(x:@mutable |extra|::Extra,y:@mutable |cell|::Cell) satisfies |groups|::Checks::run crashes? Trap terminates?",
+                false,
+                "x:@"
+            ),
+        2u64 ->
+            assemble_fixture(
+                "mutable-satisfaction-shared",
+                "machine observe(x:@ |cell|::Cell,y:@mutable |extra|::Extra) satisfies |groups|::Checks::run crashes? Trap terminates?",
+                false,
+                "x:@"
+            ),
+        3u64 ->
+            assemble_fixture(
+                "mutable-satisfaction-wrong-file",
+                "machine observe(x:@mutable |extra|::Cell,y:@mutable |extra|::Extra) satisfies |groups|::Checks::run crashes? Trap terminates?",
+                true,
+                "x:@"
+            ),
+        _ -> invalid_deployment_case()
+    }
+
+    machine assemble_fixture(
+        name: @[u8],
+        offered_header: @[u8],
+        duplicate_cell_in_extra: bool,
+        refusal_token: @[u8]
+    ) -> DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let imports: @[u8] = "use cell.omg as cell;use extra.omg as extra;use checks.omg as groups;";
+        let body_entry: @[u8] = "{x.value=y.value;}public machine entry_start()->u8 crashes? Trap {mutable left:|cell|::Cell;mutable right:|extra|::Extra;right.value=42;observe(@mutable left,@mutable right);left.value}";
+        let step_one: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice(imports);
+        match |buffer_lib|::buffer_push_slice(move step_one, offered_header) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                invalid_deployment_case()
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } ->
+                match |buffer_lib|::buffer_push_slice(move step_two, body_entry) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        invalid_deployment_case()
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as user_buffer } -> {
+                        let case_res: DeploymentCase = encode_fixture(name, @user_buffer, duplicate_cell_in_extra, refusal_token);
+                        |buffer_lib|::buffer_close(move user_buffer);
+                        move case_res
+                    }
+                }
+        }
+    }
+
+    machine encode_fixture(
+        name: @[u8],
+        user_buffer: @|buffer_lib|::ByteBuffer,
+        duplicate_cell_in_extra: bool,
+        refusal_token: @[u8]
+    ) -> DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let user_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@user_buffer.run);
+        let user_len: u64 = user_buffer.length;
+        transition user_len <= user_storage.length {
+            false -> invalid_deployment_case(),
+            true -> {
+                let user_slice: @[u8] = @user_storage[0..user_len];
+                let cell_source: @[u8] = "public data Cell { value:u8; }";
+                let extra_source: @[u8] = "public data Extra { value:u8; }";
+                let combined_extra: @[u8] = "public data Extra { value:u8; }public data Cell { value:u8; }";
+                let chosen_extra: @[u8] = match duplicate_cell_in_extra {
+                    true -> combined_extra,
+                    false -> extra_source
+                };
+                let requirement_source: @[u8] = "use cell.omg as storage; use extra.omg as state;public trait Checks { machine run(first:@mutable |storage|::Cell,second:@mutable |state|::Extra) crashes? Trap terminates?; }";
+                let build_source: @[u8] = "use main.omg as app;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::bind(builder,alpha_bootstrap::ProgramEntry,|app|::entry_start);}";
+                let packages: [|helpers|::PackageSpec; 1] = [|helpers|::PackageSpec { package_name: "app", package_role: 0u32 }];
+                let edges: [|helpers|::EdgeSpec; 0] = [];
+                let units: [|helpers|::UnitSpec; 4] = [
+                    |helpers|::UnitSpec {
+                        owner: 0u32,
+                        relative_path: "main.omg",
+                        source_bytes: user_slice
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 0u32,
+                        relative_path: "checks.omg",
+                        source_bytes: requirement_source
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 0u32,
+                        relative_path: "cell.omg",
+                        source_bytes: cell_source
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 0u32,
+                        relative_path: "extra.omg",
+                        source_bytes: chosen_extra
+                    }
+                ];
+                let build_sources: [|helpers|::UnitSpec; 1] = [|helpers|::UnitSpec { owner: 0u32, relative_path: "build.omg", source_bytes: build_source }];
+                let build_entries: [|helpers|::BuildEntrySpec; 1] = [|helpers|::BuildEntrySpec { owner: 0u32, build_source_index: 0u32 }];
+                let packet_res: |helpers|::PacketBuildOutcome = |helpers|::encode_packet(
+                    @packages[..],
+                    @edges[..],
+                    @units[..],
+                    0u32,
+                    "entry_start",
+                    @build_sources[..],
+                    @build_entries[..],
+                    |wire_v2|::PURPOSE_EXECUTABLE,
+                    true
+                );
+                match refusal_token.length == 0u64 {
+                    true -> build_exit_case(name, move packet_res, "", 42i32),
+                    false -> build_unit_refusal_case(name, move packet_res, "", 1u32, 0u64, user_slice, refusal_token, false)
+                }
+            }
+        }
+    }
+}
+
+public machine suite_build_designators_count(
+) -> u64
+    reaches none {
+    28u64
+}
+
+public machine suite_build_designators_case(
+    case_index: u64
+) -> DeploymentCase
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let main_source: @[u8] = "public machine entry_start()->u8{42}";
+    let imports: @[u8] = "use main.omg as app; use checks.omg as checks;";
+    let group: @[u8] = "builder.tests.group::<|checks|::Checks::exercise>();";
+    let reg: @[u8] = "_ = builder.tests.group::<|checks|::Checks::exercise>();";
+    let invalid_reg: @[u8] = "_ = builder.tests.group::<|checks|::Checks::missing>();";
+    let named: @[u8] = "let host_tests: TestGroup = builder.tests.group::<|checks|::Checks::exercise>();";
+    let tag: @[u8] = "TestGroup::tag(host_tests, \"storage\");";
+    let priv: @[u8] = "host_tests.inputs.private_filesystem = true;";
+    match case_index {
+        0u64 -> build_many_bodies_case(),
+        1u64 -> build_ill_typed_body_case(),
+        2u64 -> build_group_case("test-group-reached", reg, "", 0u32, ""),
+        3u64 -> build_group_case("test-group-inactive", "", reg, 0u32, ""),
+        4u64 -> build_group_case("test-group-missing", invalid_reg, "", 1u32, "|checks|::Checks::missing"),
+        5u64 -> build_group_case("test-group-inactive-missing", "", invalid_reg, 1u32, "|checks|::Checks::missing"),
+        6u64 ->
+            build_group_case(
+                "test-group-duplicate",
+                "_ = builder.tests.group::<|checks|::Checks::exercise>();_ = builder.tests.group::<|checks|::Checks::exercise>();",
+                "",
+                1u32,
+                "builder.tests.group"
+            ),
+        7u64 ->
+            build_group_case(
+                "test-group-wrong-adapter",
+                "_ = builder.tests.group::<|checks|::Checks::exercise, |checks|::Checks>();",
+                "",
+                1u32,
+                "|checks|::Checks>"
+            ),
+        8u64 -> build_group_case("test-group-named", named, "", 0u32, ""),
+        9u64 ->
+            build_group_case(
+                "test-group-tagged",
+                "let host_tests: TestGroup = builder.tests.group::<|checks|::Checks::exercise>();TestGroup::tag(host_tests, \"storage\");",
+                "",
+                0u32,
+                ""
+            ),
+        10u64 ->
+            build_group_case(
+                "test-group-tag-inactive",
+                "",
+                "let host_tests: TestGroup = builder.tests.group::<|checks|::Checks::exercise>();TestGroup::tag(host_tests, \"storage\");",
+                0u32,
+                ""
+            ),
+        11u64 ->
+            build_group_case(
+                "test-group-tag-nul",
+                "let host_tests: TestGroup = builder.tests.group::<|checks|::Checks::exercise>();TestGroup::tag(host_tests, \"x\\0\");",
+                "",
+                1u32,
+                "\"x\\0\""
+            ),
+        12u64 ->
+            build_group_case(
+                "test-group-tag-invalid-utf8",
+                "let host_tests: TestGroup = builder.tests.group::<|checks|::Checks::exercise>();TestGroup::tag(host_tests, \"\\xff\");",
+                "",
+                1u32,
+                "\"\\xff\""
+            ),
+        13u64 ->
+            build_group_case(
+                "test-group-tag-empty",
+                "let host_tests: TestGroup = builder.tests.group::<|checks|::Checks::exercise>();TestGroup::tag(host_tests, \"\");",
+                "",
+                1u32,
+                "\"\""
+            ),
+        14u64 -> build_group_case("test-group-tag-out-of-scope", named, tag, 2u32, imports),
+        15u64 ->
+            build_group_case(
+                "test-group-private-filesystem",
+                "let host_tests: TestGroup = builder.tests.group::<|checks|::Checks::exercise>();host_tests.inputs.private_filesystem = true;",
+                "",
+                0u32,
+                ""
+            ),
+        16u64 ->
+            build_group_case(
+                "test-group-private-filesystem-false",
+                "let host_tests: TestGroup = builder.tests.group::<|checks|::Checks::exercise>();host_tests.inputs.private_filesystem = false;",
+                "",
+                0u32,
+                ""
+            ),
+        17u64 ->
+            build_group_case(
+                "test-group-private-filesystem-inactive",
+                "",
+                "let host_tests: TestGroup = builder.tests.group::<|checks|::Checks::exercise>();host_tests.inputs.private_filesystem = true;",
+                0u32,
+                ""
+            ),
+        18u64 ->
+            build_group_case(
+                "test-group-named-missing",
+                "let host_tests: TestGroup = builder.tests.group::<|checks|::Checks::missing>();host_tests.inputs.private_filesystem = true;",
+                "",
+                1u32,
+                "|checks|::Checks::missing"
+            ),
+        19u64 ->
+            build_group_case(
+                "test-group-named-duplicate",
+                "_ = builder.tests.group::<|checks|::Checks::exercise>();let host_tests: TestGroup = builder.tests.group::<|checks|::Checks::exercise>();host_tests.inputs.private_filesystem = true;",
+                "",
+                1u32,
+                "builder.tests.group"
+            ),
+        20u64 ->
+            build_group_case("test-group-wrong-annotation", "let host_tests: bool = builder.tests.group::<|checks|::Checks::exercise>();", "", 2u32, imports),
+        21u64 -> build_group_case("test-group-forged", "let host_tests: TestGroup = true;host_tests.inputs.private_filesystem = true;", "", 2u32, imports),
+        22u64 ->
+            build_group_case(
+                "test-group-shadowed",
+                "let TestGroup: TestGroup = builder.tests.group::<|checks|::Checks::exercise>();TestGroup.inputs.private_filesystem = true;",
+                "",
+                2u32,
+                imports
+            ),
+        23u64 ->
+            build_group_case(
+                "test-group-alias",
+                "let host_tests: TestGroup = builder.tests.group::<|checks|::Checks::exercise>();let copy: TestGroup = host_tests;copy.inputs.private_filesystem = true;",
+                "",
+                2u32,
+                imports
+            ),
+        24u64 -> build_group_case("test-group-out-of-scope", named, priv, 2u32, imports),
+        25u64 ->
+            build_group_case(
+                "test-group-wrong-field",
+                "let host_tests: TestGroup = builder.tests.group::<|checks|::Checks::exercise>();host_tests.inputs.filesystem = true;",
+                "",
+                2u32,
+                imports
+            ),
+        26u64 ->
+            build_group_case(
+                "test-group-wrong-type",
+                "let host_tests: TestGroup = builder.tests.group::<|checks|::Checks::exercise>();host_tests.inputs.private_filesystem = 1;",
+                "",
+                2u32,
+                imports
+            ),
+        27u64 ->
+            build_group_case(
+                "test-group-nonliteral",
+                "let host_tests: TestGroup = builder.tests.group::<|checks|::Checks::exercise>();host_tests.inputs.private_filesystem = true == true;",
+                "",
+                2u32,
+                imports
+            ),
+        _ -> invalid_deployment_case()
+    }
+
+    machine build_ill_typed_body_case(
+    ) -> DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let broken_source: @[u8] = "public machine wrong()->u8{true}";
+        let build_source: @[u8] = "use main.omg as app; machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};Build::bind(builder,alpha_bootstrap::ProgramEntry,|app|::entry_start);}";
+        let packages: [|helpers|::PackageSpec; 1] = [|helpers|::PackageSpec { package_name: "app", package_role: 0u32 }];
+        let edges: [|helpers|::EdgeSpec; 0] = [];
+        let units: [|helpers|::UnitSpec; 2] = [
+            |helpers|::UnitSpec {
+                owner: 0u32,
+                relative_path: "main.omg",
+                source_bytes: "public machine entry_start()->u8{42}"
+            },
+            |helpers|::UnitSpec {
+                owner: 0u32,
+                relative_path: "part0.omg",
+                source_bytes: broken_source
+            }
+        ];
+        let build_sources: [|helpers|::UnitSpec; 1] = [|helpers|::UnitSpec { owner: 0u32, relative_path: "build.omg", source_bytes: build_source }];
+        let build_entries: [|helpers|::BuildEntrySpec; 1] = [|helpers|::BuildEntrySpec { owner: 0u32, build_source_index: 0u32 }];
+        let packet_res: |helpers|::PacketBuildOutcome = |helpers|::encode_packet(
+            @packages[..],
+            @edges[..],
+            @units[..],
+            0u32,
+            "entry_start",
+            @build_sources[..],
+            @build_entries[..],
+            |wire_v2|::PURPOSE_EXECUTABLE,
+            true
+        );
+        build_unit_refusal_case("ill-typed-product-body", move packet_res, "", 1u32, 1u64, broken_source, "true", false)
+    }
+
+    machine build_many_bodies_case(
+    ) -> DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let build_source: @[u8] = "use main.omg as app; machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"large\"};Build::bind(builder,alpha_bootstrap::ProgramEntry,|app|::entry_start);}";
+        let open_enc: |wire_v2|::EncoderOpenResult = |wire_v2|::encoder_open();
+        match move open_enc {
+            |wire_v2|::EncoderOpenResult::Failed -> invalid_deployment_case(),
+            |wire_v2|::EncoderOpenResult::Ok { encoder } ->
+                match |wire_v2|::encoder_add_package(move encoder, "large", 0u32) {
+                    |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> {
+                        |wire_v2|::encoder_close(move bad);
+                        invalid_deployment_case()
+                    },
+                    |wire_v2|::EncoderStepResult::Ok { encoder as pkg_enc } ->
+                        match |wire_v2|::encoder_add_unit(move pkg_enc, 0u32, "public machine entry_start()->u8{42}", "main.omg") {
+                            |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> {
+                                |wire_v2|::encoder_close(move bad);
+                                invalid_deployment_case()
+                            },
+                            |wire_v2|::EncoderStepResult::Ok { encoder as unit_enc } -> add_part_units(move unit_enc, 0u64, build_source)
+                        }
+                }
+        }
+    }
+
+    machine add_part_units(
+        encoder: |wire_v2|::DeploymentEncoder,
+        part_index: u64,
+        build_source: @[u8]
+    ) -> DeploymentCase
+        requires part_index <= 20u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by 20u64 - part_index {
+        transition part_index == 20u64 {
+            true ->
+                match |wire_v2|::encoder_add_build_source(move encoder, 0u32, "build.omg", build_source) {
+                    |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> {
+                        |wire_v2|::encoder_close(move bad);
+                        invalid_deployment_case()
+                    },
+                    |wire_v2|::EncoderStepResult::Ok { encoder as bs_enc } ->
+                        match |wire_v2|::encoder_add_build_entry(move bs_enc, 0u32, 0u32) {
+                            |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> {
+                                |wire_v2|::encoder_close(move bad);
+                                invalid_deployment_case()
+                            },
+                            |wire_v2|::EncoderStepResult::Ok { encoder as be_enc } ->
+                                match |wire_v2|::encoder_set_entry(move be_enc, 0u32, "entry_start") {
+                                    |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> {
+                                        |wire_v2|::encoder_close(move bad);
+                                        invalid_deployment_case()
+                                    },
+                                    |wire_v2|::EncoderStepResult::Ok { encoder as ready } ->
+                                        match |wire_v2|::encoder_encode(move ready, |wire_v2|::PURPOSE_EXECUTABLE, false) {
+                                            |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> {
+                                                |wire_v2|::encoder_close(move bad);
+                                                invalid_deployment_case()
+                                            },
+                                            |wire_v2|::EncoderStepResult::Ok { encoder as finished } -> finish_large_packet(move finished)
+                                        }
+                                }
+                        }
+                },
+            false -> append_single_part(move encoder, part_index, build_source)
+        }
+    }
+
+    machine finish_large_packet(
+        finished: |wire_v2|::DeploymentEncoder
+    ) -> DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let pkt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@finished.packet_buffer.run);
+        let pkt_len: u64 = finished.packet_buffer.length;
+        transition pkt_len <= pkt_storage.length {
+            false -> {
+                |wire_v2|::encoder_close(move finished);
+                invalid_deployment_case()
+            },
+            true -> {
+                let copy_buffer: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice(@pkt_storage[0..pkt_len]);
+                |wire_v2|::encoder_close(move finished);
+                build_exit_case("many-product-bodies", |helpers|::PacketBuildOutcome::Ok { packet: move copy_buffer }, "", 42i32)
+            }
+        }
+    }
+
+    machine append_single_part(
+        encoder: |wire_v2|::DeploymentEncoder,
+        part_index: u64,
+        build_source: @[u8]
+    ) -> DeploymentCase
+        requires part_index < 20u64
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by 20u64 - part_index {
+        let path_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("part");
+        let path_with_num: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_u64_decimal(move path_init, part_index);
+        match move path_with_num {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                |wire_v2|::encoder_close(move encoder);
+                invalid_deployment_case()
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_step } ->
+                match |buffer_lib|::buffer_push_slice(move path_step, ".omg") {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        |wire_v2|::encoder_close(move encoder);
+                        invalid_deployment_case()
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
+                        let part_buffer: |buffer_lib|::ByteBuffer = build_part_source(part_index);
+                        let path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_buffer.run);
+                        let part_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@part_buffer.run);
+                        let path_len: u64 = path_buffer.length;
+                        let part_len: u64 = part_buffer.length;
+                        transition path_len <= path_storage.length && part_len <= part_storage.length {
+                            false -> {
+                                |buffer_lib|::buffer_close(move path_buffer);
+                                |buffer_lib|::buffer_close(move part_buffer);
+                                |wire_v2|::encoder_close(move encoder);
+                                invalid_deployment_case()
+                            },
+                            true -> {
+                                let step: |wire_v2|::EncoderStepResult = |wire_v2|::encoder_add_unit(
+                                    move encoder,
+                                    0u32,
+                                    @part_storage[0..part_len],
+                                    @path_storage[0..path_len]
+                                );
+                                |buffer_lib|::buffer_close(move path_buffer);
+                                |buffer_lib|::buffer_close(move part_buffer);
+                                match move step {
+                                    |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> {
+                                        |wire_v2|::encoder_close(move bad);
+                                        invalid_deployment_case()
+                                    },
+                                    |wire_v2|::EncoderStepResult::Ok { encoder as next } -> add_part_units(move next, part_index + 1u64, build_source)
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine build_part_source(
+        part_index: u64
+    ) -> |buffer_lib|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let call_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("noop_");
+        match |buffer_lib|::buffer_push_u64_decimal(move call_init, part_index) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_num } ->
+                match |buffer_lib|::buffer_push_slice(move with_num, "();") {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as call_buffer } -> {
+                        let part_step_one: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("machine noop_");
+                        match |buffer_lib|::buffer_push_u64_decimal(move part_step_one, part_index) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |buffer_lib|::buffer_close(move call_buffer);
+                                move kept
+                            },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } ->
+                                match |buffer_lib|::buffer_push_slice(move step_two, "(){} machine exercise_") {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                        |buffer_lib|::buffer_close(move call_buffer);
+                                        move kept
+                                    },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_three } ->
+                                        match |buffer_lib|::buffer_push_u64_decimal(move step_three, part_index) {
+                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                |buffer_lib|::buffer_close(move call_buffer);
+                                                move kept
+                                            },
+                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_four } ->
+                                                match |buffer_lib|::buffer_push_slice(move step_four, "(){") {
+                                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                        |buffer_lib|::buffer_close(move call_buffer);
+                                                        move kept
+                                                    },
+                                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_five } ->
+                                                        append_call_repeats(move step_five, move call_buffer)
+                                                }
+                                        }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine append_call_repeats(
+        target: |buffer_lib|::ByteBuffer,
+        call_buffer: |buffer_lib|::ByteBuffer
+    ) -> |buffer_lib|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let call_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@call_buffer.run);
+        let call_len: u64 = call_buffer.length;
+        transition call_len <= call_storage.length {
+            false -> {
+                |buffer_lib|::buffer_close(move call_buffer);
+                move target
+            },
+            true -> {
+                let repeated: |buffer_lib|::BufferGrowOutcome = |helpers|::buffer_push_repeated(move target, @call_storage[0..call_len], 850u64);
+                |buffer_lib|::buffer_close(move call_buffer);
+                match move repeated {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } ->
+                        match |buffer_lib|::buffer_push_slice(move grown, "}") {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as finished } -> move finished
+                        }
+                }
+            }
+        }
+    }
+
+    machine build_group_case(
+        name: @[u8],
+        call_body: @[u8],
+        helper_body: @[u8],
+        refusal_code: u32,
+        refusal_token: @[u8]
+    ) -> DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let start_buffer: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("use main.omg as app; use checks.omg as checks;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};");
+        match |buffer_lib|::buffer_push_slice(move start_buffer, call_body) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                invalid_deployment_case()
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } ->
+                match |buffer_lib|::buffer_push_slice(move step_two, "Build::bind(builder,alpha_bootstrap::ProgramEntry,|app|::entry_start);}") {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        invalid_deployment_case()
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_three } ->
+                        append_optional_helper(name, move step_three, helper_body, refusal_code, refusal_token)
+                }
+        }
+    }
+
+    machine append_optional_helper(
+        name: @[u8],
+        build_buffer: |buffer_lib|::ByteBuffer,
+        helper_body: @[u8],
+        refusal_code: u32,
+        refusal_token: @[u8]
+    ) -> DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match helper_body.length == 0u64 {
+            true -> {
+                let case_res: DeploymentCase = encode_group_packet(name, @build_buffer, refusal_code, refusal_token);
+                |buffer_lib|::buffer_close(move build_buffer);
+                move case_res
+            },
+            false ->
+                match |buffer_lib|::buffer_push_slice(move build_buffer, "machine unused(builder:@mutable BuildPlan){") {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        invalid_deployment_case()
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
+                        match |buffer_lib|::buffer_push_slice(move step_one, helper_body) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |buffer_lib|::buffer_close(move kept);
+                                invalid_deployment_case()
+                            },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } ->
+                                match |buffer_lib|::buffer_push_slice(move step_two, "}") {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                        |buffer_lib|::buffer_close(move kept);
+                                        invalid_deployment_case()
+                                    },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_build } -> {
+                                        let case_res: DeploymentCase = encode_group_packet(name, @full_build, refusal_code, refusal_token);
+                                        |buffer_lib|::buffer_close(move full_build);
+                                        move case_res
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine encode_group_packet(
+        name: @[u8],
+        build_buffer: @|buffer_lib|::ByteBuffer,
+        refusal_code: u32,
+        refusal_token: @[u8]
+    ) -> DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let build_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@build_buffer.run);
+        let build_len: u64 = build_buffer.length;
+        transition build_len <= build_storage.length {
+            false -> invalid_deployment_case(),
+            true -> {
+                let build_slice: @[u8] = @build_storage[0..build_len];
+                let packages: [|helpers|::PackageSpec; 1] = [|helpers|::PackageSpec { package_name: "app", package_role: 0u32 }];
+                let edges: [|helpers|::EdgeSpec; 0] = [];
+                let units: [|helpers|::UnitSpec; 2] = [
+                    |helpers|::UnitSpec {
+                        owner: 0u32,
+                        relative_path: "main.omg",
+                        source_bytes: "public machine entry_start()->u8{42}"
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 0u32,
+                        relative_path: "checks.omg",
+                        source_bytes: "public trait Checks { machine exercise(); }"
+                    }
+                ];
+                let build_sources: [|helpers|::UnitSpec; 1] = [|helpers|::UnitSpec { owner: 0u32, relative_path: "build.omg", source_bytes: build_slice }];
+                let build_entries: [|helpers|::BuildEntrySpec; 1] = [|helpers|::BuildEntrySpec { owner: 0u32, build_source_index: 0u32 }];
+                let packet_res: |helpers|::PacketBuildOutcome = |helpers|::encode_packet(
+                    @packages[..],
+                    @edges[..],
+                    @units[..],
+                    0u32,
+                    "entry_start",
+                    @build_sources[..],
+                    @build_entries[..],
+                    |wire_v2|::PURPOSE_EXECUTABLE,
+                    true
+                );
+                match refusal_token.length == 0u64 {
+                    true -> build_exit_case(name, move packet_res, "", 42i32),
+                    false -> build_arena_refusal_case(name, move packet_res, "", refusal_code, build_slice, refusal_token, true)
+                }
+            }
+        }
+    }
+}
+
+public machine suite_sealed_providers_count(
+) -> u64
+    reaches none {
+    6u64
+}
+
+public machine suite_sealed_providers_case(
+    case_index: u64,
+    wasm_primitives_bytes: @[u8],
+    wait_wake_bytes: @[u8],
+    default_build_bytes: @[u8],
+    primitives_bindings_bytes: @[u8]
+) -> DeploymentCase
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let memory_tok: @[u8] = "WasmMemoryNativeProvider";
+    let threads_tok: @[u8] = "WasmThreadsNativeProvider";
+    match case_index {
+        0u64 -> assemble_sealed("sealed-wasm", primitives_bindings_bytes, wasm_primitives_bytes, wait_wake_bytes, default_build_bytes, ""),
+        1u64 -> {
+            let pad_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice(primitives_bindings_bytes);
+            match |helpers|::buffer_push_repeated(move pad_init, " ", 32768u64) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |buffer_lib|::buffer_close(move kept);
+                    invalid_deployment_case()
+                },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as padded } ->
+                    assemble_sealed_from_bindings("sealed-indexed", move padded, wasm_primitives_bytes, wait_wake_bytes, default_build_bytes, "")
+            }
+        },
+        2u64 -> {
+            let mutated: |buffer_lib|::ByteBuffer = |helpers|::open_replaced_first(primitives_bindings_bytes, "wasm64_wasi", "alpha_bootstrap");
+            assemble_sealed_from_bindings("sealed-wrong-target", move mutated, wasm_primitives_bytes, wait_wake_bytes, default_build_bytes, memory_tok)
+        },
+        3u64 -> {
+            let mutated: |buffer_lib|::ByteBuffer = |helpers|::open_replaced_all(primitives_bindings_bytes, "wasm32_wasi_p2", "linux_x86_64");
+            assemble_sealed_from_bindings("sealed-foreign-target", move mutated, wasm_primitives_bytes, wait_wake_bytes, default_build_bytes, memory_tok)
+        },
+        4u64 -> {
+            let mutated: |buffer_lib|::ByteBuffer = |helpers|::open_replaced_all(wasm_primitives_bytes, "delta_pages: u64", "delta_pages: i64");
+            assemble_sealed_from_core("sealed-wrong-signature", primitives_bindings_bytes, move mutated, wait_wake_bytes, default_build_bytes, memory_tok)
+        },
+        5u64 -> {
+            let mutated: |buffer_lib|::ByteBuffer = |helpers|::open_replaced_all(wait_wake_bytes, "blocks?", "blocks false");
+            assemble_sealed_from_wait("sealed-wrong-reach", primitives_bindings_bytes, wasm_primitives_bytes, move mutated, default_build_bytes, threads_tok)
+        },
+        _ -> invalid_deployment_case()
+    }
+
+    machine assemble_sealed_from_bindings(
+        name: @[u8],
+        bindings_buffer: |buffer_lib|::ByteBuffer,
+        core_bytes: @[u8],
+        wait_bytes: @[u8],
+        default_build_bytes: @[u8],
+        refusal_token: @[u8]
+    ) -> DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let result: DeploymentCase = call_with_slice(name, @bindings_buffer, core_bytes, wait_bytes, default_build_bytes, refusal_token);
+        |buffer_lib|::buffer_close(move bindings_buffer);
+        move result
+
+        machine call_with_slice(
+            name: @[u8],
+            bindings_ref: @|buffer_lib|::ByteBuffer,
+            core_bytes: @[u8],
+            wait_bytes: @[u8],
+            default_build_bytes: @[u8],
+            refusal_token: @[u8]
+        ) -> DeploymentCase
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bindings_ref.run);
+            let len_value: u64 = bindings_ref.length;
+            transition len_value <= storage.length {
+                false -> invalid_deployment_case(),
+                true -> assemble_sealed(name, @storage[0..len_value], core_bytes, wait_bytes, default_build_bytes, refusal_token)
+            }
+        }
+    }
+
+    machine assemble_sealed_from_core(
+        name: @[u8],
+        bindings_bytes: @[u8],
+        core_buffer: |buffer_lib|::ByteBuffer,
+        wait_bytes: @[u8],
+        default_build_bytes: @[u8],
+        refusal_token: @[u8]
+    ) -> DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let result: DeploymentCase = call_with_slice(name, bindings_bytes, @core_buffer, wait_bytes, default_build_bytes, refusal_token);
+        |buffer_lib|::buffer_close(move core_buffer);
+        move result
+
+        machine call_with_slice(
+            name: @[u8],
+            bindings_bytes: @[u8],
+            core_ref: @|buffer_lib|::ByteBuffer,
+            wait_bytes: @[u8],
+            default_build_bytes: @[u8],
+            refusal_token: @[u8]
+        ) -> DeploymentCase
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@core_ref.run);
+            let len_value: u64 = core_ref.length;
+            transition len_value <= storage.length {
+                false -> invalid_deployment_case(),
+                true -> assemble_sealed(name, bindings_bytes, @storage[0..len_value], wait_bytes, default_build_bytes, refusal_token)
+            }
+        }
+    }
+
+    machine assemble_sealed_from_wait(
+        name: @[u8],
+        bindings_bytes: @[u8],
+        core_bytes: @[u8],
+        wait_buffer: |buffer_lib|::ByteBuffer,
+        default_build_bytes: @[u8],
+        refusal_token: @[u8]
+    ) -> DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let result: DeploymentCase = call_with_slice(name, bindings_bytes, core_bytes, @wait_buffer, default_build_bytes, refusal_token);
+        |buffer_lib|::buffer_close(move wait_buffer);
+        move result
+
+        machine call_with_slice(
+            name: @[u8],
+            bindings_bytes: @[u8],
+            core_bytes: @[u8],
+            wait_ref: @|buffer_lib|::ByteBuffer,
+            default_build_bytes: @[u8],
+            refusal_token: @[u8]
+        ) -> DeploymentCase
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@wait_ref.run);
+            let len_value: u64 = wait_ref.length;
+            transition len_value <= storage.length {
+                false -> invalid_deployment_case(),
+                true -> assemble_sealed(name, bindings_bytes, core_bytes, @storage[0..len_value], default_build_bytes, refusal_token)
+            }
+        }
+    }
+
+    machine assemble_sealed(
+        name: @[u8],
+        bindings_bytes: @[u8],
+        core_bytes: @[u8],
+        wait_bytes: @[u8],
+        default_build_bytes: @[u8],
+        refusal_token: @[u8]
+    ) -> DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let app_build: @[u8] = "use main.omg as program; use {omega}/build/dependency.omg;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};_ = Build::dependency(builder,|dependency|::from_source(Source::Bundled{name:\"system\"}));Build::bind(builder,alpha_bootstrap::ProgramEntry,|program|::entry_start);}";
+        let sys_build: @[u8] = "use virtual_memory/platforms/wasm/primitives_bindings.omg as wasm;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:\"system\"};|wasm|::configure(builder);}";
+        let program: @[u8] = "public machine entry_start() -> u8 reaches none {42}";
+        let packages: [|helpers|::PackageSpec; 3] = [
+            |helpers|::PackageSpec { package_name: "app", package_role: 0u32 },
+            |helpers|::PackageSpec { package_name: "system", package_role: 2u32 },
+            |helpers|::PackageSpec { package_name: "core", package_role: 1u32 }
+        ];
+        let edges: [|helpers|::EdgeSpec; 1] = [|helpers|::EdgeSpec { owner: 0u32, target: 1u32, alias_name: "system" }];
+        let units: [|helpers|::UnitSpec; 4] = [
+            |helpers|::UnitSpec {
+                owner: 0u32,
+                relative_path: "main.omg",
+                source_bytes: program
+            },
+            |helpers|::UnitSpec {
+                owner: 2u32,
+                relative_path: "wasm_primitives.omg",
+                source_bytes: core_bytes
+            },
+            |helpers|::UnitSpec {
+                owner: 2u32,
+                relative_path: "concurrency/wait_wake.omg",
+                source_bytes: wait_bytes
+            },
+            |helpers|::UnitSpec {
+                owner: 1u32,
+                relative_path: "virtual_memory/platforms/wasm/primitives_bindings.omg",
+                source_bytes: bindings_bytes
+            }
+        ];
+        let build_sources: [|helpers|::UnitSpec; 3] = [
+            |helpers|::UnitSpec {
+                owner: 0u32,
+                relative_path: "build.omg",
+                source_bytes: app_build
+            },
+            |helpers|::UnitSpec {
+                owner: 1u32,
+                relative_path: "build.omg",
+                source_bytes: sys_build
+            },
+            |helpers|::UnitSpec {
+                owner: 2u32,
+                relative_path: "defaults/build.omg",
+                source_bytes: default_build_bytes
+            }
+        ];
+        let build_entries: [|helpers|::BuildEntrySpec; 3] = [
+            |helpers|::BuildEntrySpec { owner: 0u32, build_source_index: 0u32 },
+            |helpers|::BuildEntrySpec { owner: 1u32, build_source_index: 1u32 },
+            |helpers|::BuildEntrySpec { owner: 2u32, build_source_index: 2u32 }
+        ];
+        let packet_res: |helpers|::PacketBuildOutcome = |helpers|::encode_packet(
+            @packages[..],
+            @edges[..],
+            @units[..],
+            0u32,
+            "entry_start",
+            @build_sources[..],
+            @build_entries[..],
+            |wire_v2|::PURPOSE_EXECUTABLE,
+            true
+        );
+        let roots: @[u8] = "pkg/app\x00pkg/system\x00pkg/core\x00";
+        match refusal_token.length == 0u64 {
+            true -> build_exit_case(name, move packet_res, roots, 42i32),
+            false -> build_unit_refusal_case(name, move packet_res, roots, 2u32, 1u64, core_bytes, refusal_token, false)
+        }
+    }
+}
+
+public machine suite_stream_primitives_count(
+) -> u64
+    reaches none {
+    6u64
+}
+
+public machine suite_stream_primitives_case(
+    case_index: u64,
+    authority_bytes: @[u8],
+    primitives_bytes: @[u8],
+    default_build_bytes: @[u8]
+) -> DeploymentCase
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let program: @[u8] = "use {omega}/language/core/authority/process_authority.omg as process;use {omega}/language/core/alpha_primitives.omg as p;public machine entry_start()->u8 reaches |process|::StandardInput + |process|::StandardOutput blocks? {let word:i32=blocks? |p|::AlphaConsoleReadBytePrimitive();|p|::AlphaConsoleWriteBytePrimitive(65u8);transition word == -1 {true -> 42, _ -> 43}}";
+    let supplier: @[u8] = "use console/console.omg;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:\"system\"};Build::select_provider::<|console|::Console,|console|::AlphaConsole>(builder,alpha_bootstrap);}";
+    match case_index {
+        0u64 -> assemble_stream("stream-bytes", program, supplier, primitives_bytes, authority_bytes, default_build_bytes, false, 0u32, 0u64, ""),
+        1u64 -> {
+            let relay: @[u8] = "use {omega}/language/core/authority/process_authority.omg as process;use {omega}/language/core/alpha_primitives.omg as p;public machine entry_start() reaches |process|::StandardOutput {relay();}machine relay() reaches |process|::StandardOutput {|p|::AlphaConsoleWriteBytePrimitive(65u8);}";
+            let linux_sup: |buffer_lib|::ByteBuffer = |helpers|::open_replaced_all(supplier, "alpha_bootstrap", "linux_x86_64");
+            assemble_stream_build(
+                "stream-other-target",
+                relay,
+                move linux_sup,
+                primitives_bytes,
+                authority_bytes,
+                default_build_bytes,
+                2u32,
+                0u64,
+                "public machine entry_start"
+            )
+        },
+        2u64 -> {
+            let bad_prim: |buffer_lib|::ByteBuffer = |helpers|::open_replaced_all(primitives_bytes, "byte: u8", "byte: i8");
+            assemble_stream_core(
+                "stream-wrong-declaration",
+                program,
+                supplier,
+                move bad_prim,
+                authority_bytes,
+                default_build_bytes,
+                1u32,
+                3u64,
+                "AlphaConsoleWriteBytePrimitive"
+            )
+        },
+        3u64 -> {
+            let bad_prog: |buffer_lib|::ByteBuffer = |helpers|::open_replaced_all(program, "blocks? |p|", "|p|");
+            assemble_stream_prog(
+                "stream-missing-acknowledgement",
+                move bad_prog,
+                supplier,
+                primitives_bytes,
+                authority_bytes,
+                default_build_bytes,
+                1u32,
+                0u64,
+                "|p|::AlphaConsoleReadBytePrimitive"
+            )
+        },
+        4u64 -> {
+            let bad_prog: |buffer_lib|::ByteBuffer = |helpers|::open_replaced_all(program, "|process|::StandardInput + ", "");
+            assemble_stream_prog(
+                "stream-missing-input-reach",
+                move bad_prog,
+                supplier,
+                primitives_bytes,
+                authority_bytes,
+                default_build_bytes,
+                1u32,
+                0u64,
+                "|p|::AlphaConsoleReadBytePrimitive"
+            )
+        },
+        5u64 -> {
+            let bad_prog: |buffer_lib|::ByteBuffer = |helpers|::open_replaced_all(program, "65u8", "true");
+            assemble_stream_prog("stream-wrong-byte", move bad_prog, supplier, primitives_bytes, authority_bytes, default_build_bytes, 1u32, 0u64, "true")
+        },
+        _ -> invalid_deployment_case()
+    }
+
+    machine assemble_stream_prog(
+        name: @[u8],
+        program_buffer: |buffer_lib|::ByteBuffer,
+        build_bytes: @[u8],
+        core_bytes: @[u8],
+        authority_bytes: @[u8],
+        default_build_bytes: @[u8],
+        refusal_code: u32,
+        refusal_unit: u64,
+        refusal_token: @[u8]
+    ) -> DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let result: DeploymentCase = call_with_slice(
+            name,
+            @program_buffer,
+            build_bytes,
+            core_bytes,
+            authority_bytes,
+            default_build_bytes,
+            refusal_code,
+            refusal_unit,
+            refusal_token
+        );
+        |buffer_lib|::buffer_close(move program_buffer);
+        move result
+
+        machine call_with_slice(
+            name: @[u8],
+            prog_ref: @|buffer_lib|::ByteBuffer,
+            build_bytes: @[u8],
+            core_bytes: @[u8],
+            authority_bytes: @[u8],
+            default_build_bytes: @[u8],
+            refusal_code: u32,
+            refusal_unit: u64,
+            refusal_token: @[u8]
+        ) -> DeploymentCase
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@prog_ref.run);
+            let byte_length_value: u64 = prog_ref.length;
+            transition byte_length_value <= storage.length {
+                false -> invalid_deployment_case(),
+                true ->
+                    assemble_stream(
+                        name,
+                        @storage[0..byte_length_value],
+                        build_bytes,
+                        core_bytes,
+                        authority_bytes,
+                        default_build_bytes,
+                        true,
+                        refusal_code,
+                        refusal_unit,
+                        refusal_token
+                    )
+            }
+        }
+    }
+
+    machine assemble_stream_build(
+        name: @[u8],
+        prog_bytes: @[u8],
+        build_buffer: |buffer_lib|::ByteBuffer,
+        core_bytes: @[u8],
+        authority_bytes: @[u8],
+        default_build_bytes: @[u8],
+        refusal_code: u32,
+        refusal_unit: u64,
+        refusal_token: @[u8]
+    ) -> DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let result: DeploymentCase = call_with_slice(
+            name,
+            prog_bytes,
+            @build_buffer,
+            core_bytes,
+            authority_bytes,
+            default_build_bytes,
+            refusal_code,
+            refusal_unit,
+            refusal_token
+        );
+        |buffer_lib|::buffer_close(move build_buffer);
+        move result
+
+        machine call_with_slice(
+            name: @[u8],
+            prog_bytes: @[u8],
+            build_ref: @|buffer_lib|::ByteBuffer,
+            core_bytes: @[u8],
+            authority_bytes: @[u8],
+            default_build_bytes: @[u8],
+            refusal_code: u32,
+            refusal_unit: u64,
+            refusal_token: @[u8]
+        ) -> DeploymentCase
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@build_ref.run);
+            let byte_length_value: u64 = build_ref.length;
+            transition byte_length_value <= storage.length {
+                false -> invalid_deployment_case(),
+                true ->
+                    assemble_stream(
+                        name,
+                        prog_bytes,
+                        @storage[0..byte_length_value],
+                        core_bytes,
+                        authority_bytes,
+                        default_build_bytes,
+                        true,
+                        refusal_code,
+                        refusal_unit,
+                        refusal_token
+                    )
+            }
+        }
+    }
+
+    machine assemble_stream_core(
+        name: @[u8],
+        prog_bytes: @[u8],
+        build_bytes: @[u8],
+        core_buffer: |buffer_lib|::ByteBuffer,
+        authority_bytes: @[u8],
+        default_build_bytes: @[u8],
+        refusal_code: u32,
+        refusal_unit: u64,
+        refusal_token: @[u8]
+    ) -> DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let result: DeploymentCase = call_with_slice(
+            name,
+            prog_bytes,
+            build_bytes,
+            @core_buffer,
+            authority_bytes,
+            default_build_bytes,
+            refusal_code,
+            refusal_unit,
+            refusal_token
+        );
+        |buffer_lib|::buffer_close(move core_buffer);
+        move result
+
+        machine call_with_slice(
+            name: @[u8],
+            prog_bytes: @[u8],
+            build_bytes: @[u8],
+            core_ref: @|buffer_lib|::ByteBuffer,
+            authority_bytes: @[u8],
+            default_build_bytes: @[u8],
+            refusal_code: u32,
+            refusal_unit: u64,
+            refusal_token: @[u8]
+        ) -> DeploymentCase
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@core_ref.run);
+            let byte_length_value: u64 = core_ref.length;
+            transition byte_length_value <= storage.length {
+                false -> invalid_deployment_case(),
+                true ->
+                    assemble_stream(
+                        name,
+                        prog_bytes,
+                        build_bytes,
+                        @storage[0..byte_length_value],
+                        authority_bytes,
+                        default_build_bytes,
+                        true,
+                        refusal_code,
+                        refusal_unit,
+                        refusal_token
+                    )
+            }
+        }
+    }
+
+    machine assemble_stream(
+        name: @[u8],
+        prog_bytes: @[u8],
+        build_bytes: @[u8],
+        core_bytes: @[u8],
+        authority_bytes: @[u8],
+        default_build_bytes: @[u8],
+        is_refusal: bool,
+        refusal_code: u32,
+        refusal_unit: u64,
+        refusal_token: @[u8]
+    ) -> DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let app_build: @[u8] = "use main.omg as program; use {omega}/build/dependency.omg;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};_ = Build::dependency(builder,|dependency|::from_source(Source::Bundled{name:\"system\"}));Build::bind(builder,alpha_bootstrap::ProgramEntry,|program|::entry_start);}";
+        let console_source: @[u8] = "use {omega}/language/core/authority/process_authority.omg as process;public data ByteRead { case Eof; case Byte(value:i32); case Error; }public boundary trait Console { machine read_byte()->ByteRead reaches |process|::StandardInput blocks?;machine write_byte(value:i32) reaches |process|::StandardOutput; }public AlphaConsole satisfies Console {machine read_byte()->ByteRead reaches |process|::StandardInput blocks? {ByteRead::Eof}machine write_byte(value:i32) reaches |process|::StandardOutput {} }";
+        let packages: [|helpers|::PackageSpec; 3] = [
+            |helpers|::PackageSpec { package_name: "app", package_role: 0u32 },
+            |helpers|::PackageSpec { package_name: "system", package_role: 2u32 },
+            |helpers|::PackageSpec { package_name: "core", package_role: 1u32 }
+        ];
+        let edges: [|helpers|::EdgeSpec; 1] = [|helpers|::EdgeSpec { owner: 0u32, target: 1u32, alias_name: "system" }];
+        let units: [|helpers|::UnitSpec; 4] = [
+            |helpers|::UnitSpec {
+                owner: 0u32,
+                relative_path: "main.omg",
+                source_bytes: prog_bytes
+            },
+            |helpers|::UnitSpec {
+                owner: 1u32,
+                relative_path: "console/console.omg",
+                source_bytes: console_source
+            },
+            |helpers|::UnitSpec {
+                owner: 2u32,
+                relative_path: "authority/process_authority.omg",
+                source_bytes: authority_bytes
+            },
+            |helpers|::UnitSpec {
+                owner: 2u32,
+                relative_path: "alpha_primitives.omg",
+                source_bytes: core_bytes
+            }
+        ];
+        let build_sources: [|helpers|::UnitSpec; 3] = [
+            |helpers|::UnitSpec {
+                owner: 0u32,
+                relative_path: "build.omg",
+                source_bytes: app_build
+            },
+            |helpers|::UnitSpec {
+                owner: 1u32,
+                relative_path: "build.omg",
+                source_bytes: build_bytes
+            },
+            |helpers|::UnitSpec {
+                owner: 2u32,
+                relative_path: "defaults/build.omg",
+                source_bytes: default_build_bytes
+            }
+        ];
+        let build_entries: [|helpers|::BuildEntrySpec; 3] = [
+            |helpers|::BuildEntrySpec { owner: 0u32, build_source_index: 0u32 },
+            |helpers|::BuildEntrySpec { owner: 1u32, build_source_index: 1u32 },
+            |helpers|::BuildEntrySpec { owner: 2u32, build_source_index: 2u32 }
+        ];
+        let packet_res: |helpers|::PacketBuildOutcome = |helpers|::encode_packet(
+            @packages[..],
+            @edges[..],
+            @units[..],
+            0u32,
+            "entry_start",
+            @build_sources[..],
+            @build_entries[..],
+            |wire_v2|::PURPOSE_EXECUTABLE,
+            true
+        );
+        let roots: @[u8] = "pkg/app\x00pkg/system\x00pkg/core\x00";
+        match is_refusal {
+            false -> build_streams_case(name, move packet_res, roots),
+            true ->
+                match refusal_unit == 0u64 {
+                    true -> build_unit_refusal_case(name, move packet_res, roots, refusal_code, refusal_unit, prog_bytes, refusal_token, false),
+                    false -> build_unit_refusal_case(name, move packet_res, roots, refusal_code, refusal_unit, core_bytes, refusal_token, false)
+                }
+        }
+    }
+}
+
+public machine suite_byte_input_count(
+) -> u64
+    reaches none {
+    31u64
+}
+
+public machine suite_byte_input_case(
+    case_index: u64,
+    console_omg_bytes: @[u8]
+) -> DeploymentCase
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let declaration_buffer: |buffer_lib|::ByteBuffer = extract_byte_read_decl(console_omg_bytes);
+    let result: DeploymentCase = call_with_decl(case_index, @declaration_buffer);
+    |buffer_lib|::buffer_close(move declaration_buffer);
+    move result
+
+    machine call_with_decl(
+        case_index: u64,
+        decl_ref: @|buffer_lib|::ByteBuffer
+    ) -> DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@decl_ref.run);
+        let decl_len: u64 = decl_ref.length;
+        transition decl_len > 0u64 && decl_len <= storage.length {
+            false -> invalid_deployment_case(),
+            true -> dispatch_byte_input(case_index, @storage[0..decl_len])
+        }
+    }
+
+    machine extract_byte_read_decl(
+        console_omg_bytes: @[u8]
+    ) -> |buffer_lib|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let start_pos: i64 = |helpers|::find_substring_index(console_omg_bytes, "public data ByteRead");
+        transition start_pos < 0i64 {
+            true -> |helpers|::open_buffer_from_slice(""),
+            false -> {
+                let start_off: u64 = start_pos as u64;
+                transition start_off <= console_omg_bytes.length {
+                    false -> |helpers|::open_buffer_from_slice(""),
+                    true -> {
+                        let end_rel: i64 = |helpers|::find_substring_index(@console_omg_bytes[start_off..console_omg_bytes.length], "\n}");
+                        transition end_rel < 0i64 {
+                            true -> |helpers|::open_buffer_from_slice(""),
+                            false -> {
+                                let end_off: u64 = start_off +| (end_rel as u64) +| 2u64;
+                                transition start_off <= end_off && end_off <= console_omg_bytes.length {
+                                    false -> |helpers|::open_buffer_from_slice(""),
+                                    true -> {
+                                        let base_buffer: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice(@console_omg_bytes[start_off..end_off]);
+                                        match |buffer_lib|::buffer_push_byte(move base_buffer, 10u8) {
+                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as full } -> move full
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine make_base_program(
+        decl_slice: @[u8],
+        input_text: @[u8],
+        expect_text: @[u8],
+        eof_text: @[u8]
+    ) -> |buffer_lib|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let decoder: @[u8] = "\nmachine decode(word:i32)->ByteRead crashes? Trap {\n    transition word == -1 {true -> eof(), _ -> check(word)}\n    machine eof()->ByteRead {ByteRead::Eof}\n    machine check(word:i32)->ByteRead crashes? Trap {\n        transition word >= 0 && word <= 255 {true -> byte(word), _ -> invalid()}\n    }\n    machine byte(word:i32)->ByteRead requires word >= 0 && word <= 255 {\n        ByteRead::Byte {value:word}\n    }\n    machine invalid()->ByteRead crashes Trap {crash Trap;}\n}\n";
+        let template: @[u8] = "\npublic machine main()->u8 crashes? Trap {\n    let result:ByteRead=decode(INPUT);\n    transition result {ByteRead::Eof -> eof(), ByteRead::Byte {value} -> byte(value), ByteRead::Error -> failed()}\n    machine eof()->u8 {EOF}\n    machine failed()->u8 crashes Trap {crash Trap;}\n    machine byte(word:i32)->u8 requires word >= 0 && word <= 255 {\n        transition word == EXPECT {true -> 42, _ -> 0}\n    }\n}\n";
+        let step_a: |buffer_lib|::ByteBuffer = |helpers|::open_replaced_all(template, "INPUT", input_text);
+        let step_b: |buffer_lib|::ByteBuffer = replace_from_buffer(move step_a, "EXPECT", expect_text);
+        let step_c: |buffer_lib|::ByteBuffer = replace_from_buffer(move step_b, "EOF", eof_text);
+        let combined: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice(decl_slice);
+        let joined_a: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move combined, decoder);
+        match move joined_a {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move step_c);
+                move kept
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_dec } -> append_template_buffer(move with_dec, move step_c)
+        }
+    }
+
+    machine replace_from_buffer(
+        source_buffer: |buffer_lib|::ByteBuffer,
+        needle: @[u8],
+        replacement: @[u8]
+    ) -> |buffer_lib|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let out: |buffer_lib|::ByteBuffer = call_replace(@source_buffer, needle, replacement);
+        |buffer_lib|::buffer_close(move source_buffer);
+        move out
+
+        machine call_replace(
+            source_ref: @|buffer_lib|::ByteBuffer,
+            needle: @[u8],
+            replacement: @[u8]
+        ) -> |buffer_lib|::ByteBuffer
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_ref.run);
+            let byte_length_value: u64 = source_ref.length;
+            transition byte_length_value <= storage.length {
+                false -> |helpers|::open_buffer_from_slice(""),
+                true -> |helpers|::open_replaced_all(@storage[0..byte_length_value], needle, replacement)
+            }
+        }
+    }
+
+    machine append_template_buffer(
+        target: |buffer_lib|::ByteBuffer,
+        suffix_buffer: |buffer_lib|::ByteBuffer
+    ) -> |buffer_lib|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let result: |buffer_lib|::ByteBuffer = append_ref(move target, @suffix_buffer);
+        |buffer_lib|::buffer_close(move suffix_buffer);
+        move result
+
+        machine append_ref(
+            target: |buffer_lib|::ByteBuffer,
+            suffix_ref: @|buffer_lib|::ByteBuffer
+        ) -> |buffer_lib|::ByteBuffer
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@suffix_ref.run);
+            let byte_length_value: u64 = suffix_ref.length;
+            transition byte_length_value <= storage.length {
+                false -> move target,
+                true ->
+                    match |buffer_lib|::buffer_push_slice(move target, @storage[0..byte_length_value]) {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as full } -> move full
+                    }
+            }
+        }
+    }
+
+    machine dispatch_byte_input(
+        case_index: u64,
+        decl_slice: @[u8]
+    ) -> DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let consumer: @[u8] = "byte(word:i32)->u8 requires word >= 0 && word <= 255";
+        match case_index {
+            0u64 -> encode_buffer_case("byte-input-eof", make_base_program(decl_slice, "-1", "0", "42"), false, 0u32, "", 42i32),
+            1u64 -> encode_buffer_case("byte-input-zero", make_base_program(decl_slice, "0", "0", "0"), false, 0u32, "", 42i32),
+            2u64 -> encode_buffer_case("byte-input-high", make_base_program(decl_slice, "255", "255", "0"), false, 0u32, "", 42i32),
+            3u64 -> encode_buffer_case("byte-input-below", make_base_program(decl_slice, "-2", "0", "0"), true, 0u32, "", 0i32),
+            4u64 -> encode_buffer_case("byte-input-above", make_base_program(decl_slice, "256", "256", "0"), true, 0u32, "", 0i32),
+            5u64 -> {
+                let step_one: |buffer_lib|::ByteBuffer = replace_from_buffer(make_base_program(decl_slice, "42", "42", "0"), "ByteRead", "Result");
+                let step_two: |buffer_lib|::ByteBuffer = replace_from_buffer(move step_one, "::Byte", "::Item");
+                let step_three: |buffer_lib|::ByteBuffer = replace_from_buffer(move step_two, "case Byte(", "case Item(");
+                let step_four: |buffer_lib|::ByteBuffer = replace_from_buffer(move step_three, "value", "number");
+                encode_buffer_case("byte-input-renamed", move step_four, false, 0u32, "", 42i32)
+            },
+            6u64 ->
+                encode_buffer_case(
+                    "byte-input-consumer-floor",
+                    replace_from_buffer(make_base_program(decl_slice, "42", "42", "0"), consumer, "byte(word:i32)->u8 requires word >= 0"),
+                    false,
+                    0u32,
+                    "",
+                    42i32
+                ),
+            7u64 ->
+                encode_buffer_case(
+                    "byte-input-consumer-ceiling",
+                    replace_from_buffer(make_base_program(decl_slice, "42", "42", "0"), consumer, "byte(word:i32)->u8 requires word <= 255"),
+                    false,
+                    0u32,
+                    "",
+                    42i32
+                ),
+            8u64 ->
+                encode_buffer_case(
+                    "byte-input-consumer-wider",
+                    replace_from_buffer(make_base_program(decl_slice, "42", "42", "0"), consumer, "byte(word:i32)->u8 requires word >= -1 && word <= 256"),
+                    false,
+                    0u32,
+                    "",
+                    42i32
+                ),
+            9u64 ->
+                encode_buffer_case(
+                    "byte-input-consumer-stricter-floor",
+                    replace_from_buffer(make_base_program(decl_slice, "42", "42", "0"), consumer, "byte(word:i32)->u8 requires word >= 1"),
+                    false,
+                    2u32,
+                    "byte(value)",
+                    0i32
+                ),
+            10u64 ->
+                encode_buffer_case(
+                    "byte-input-consumer-stricter-ceiling",
+                    replace_from_buffer(make_base_program(decl_slice, "42", "42", "0"), consumer, "byte(word:i32)->u8 requires word <= 254"),
+                    false,
+                    2u32,
+                    "byte(value)",
+                    0i32
+                ),
+            11u64 ->
+                encode_buffer_case(
+                    "byte-input-consumer-negative-ceiling",
+                    replace_from_buffer(make_base_program(decl_slice, "42", "42", "0"), consumer, "byte(word:i32)->u8 requires word <= -1"),
+                    false,
+                    2u32,
+                    "byte(value)",
+                    0i32
+                ),
+            12u64 ->
+                encode_buffer_case(
+                    "byte-input-binding-alias",
+                    replace_from_buffer(make_base_program(decl_slice, "42", "42", "0"), "Byte {value} -> byte(value)", "Byte {value as item} -> byte(item)"),
+                    false,
+                    0u32,
+                    "",
+                    42i32
+                ),
+            13u64 ->
+                encode_buffer_case(
+                    "byte-input-seven-bit",
+                    replace_from_buffer(make_base_program(decl_slice, "42", "42", "0"), "<= 255", "<= 127"),
+                    false,
+                    0u32,
+                    "",
+                    42i32
+                ),
+            14u64 ->
+                encode_buffer_case(
+                    "byte-input-nine-bit",
+                    replace_from_buffer(
+                        make_base_program(decl_slice, "42", "42", "0"),
+                        decl_slice,
+                        "public data ByteRead requires (self in ByteRead::Eof) || (self in ByteRead::Error) || ((self in ByteRead::Byte) && (self.value >= 0 && self.value <= 511)) { case Eof; case Byte(value: i32); case Error; }\n"
+                    ),
+                    false,
+                    2u32,
+                    "byte(value)",
+                    0i32
+                ),
+            15u64 ->
+                encode_buffer_case(
+                    "byte-input-guard-lower",
+                    replace_from_buffer(make_base_program(decl_slice, "42", "42", "0"), "word >= 0 && word <= 255 {true", "word <= 255 {true"),
+                    false,
+                    2u32,
+                    "byte(word)",
+                    0i32
+                ),
+            16u64 ->
+                encode_buffer_case(
+                    "byte-input-guard-upper",
+                    replace_from_buffer(make_base_program(decl_slice, "42", "42", "0"), "word >= 0 && word <= 255 {true", "word >= 0 {true"),
+                    false,
+                    2u32,
+                    "byte(word)",
+                    0i32
+                ),
+            17u64 ->
+                encode_buffer_case(
+                    "byte-input-requires-lower",
+                    replace_from_buffer(
+                        make_base_program(decl_slice, "42", "42", "0"),
+                        "->ByteRead requires word >= 0 && word <= 255",
+                        "->ByteRead requires word <= 255"
+                    ),
+                    false,
+                    2u32,
+                    "machine decode",
+                    0i32
+                ),
+            18u64 ->
+                encode_buffer_case(
+                    "byte-input-requires-upper",
+                    replace_from_buffer(
+                        make_base_program(decl_slice, "42", "42", "0"),
+                        "->ByteRead requires word >= 0 && word <= 255",
+                        "->ByteRead requires word >= 0"
+                    ),
+                    false,
+                    2u32,
+                    "machine decode",
+                    0i32
+                ),
+            19u64 -> encode_slice_case("byte-input-invalid--1", decl_slice, "public machine main(){let r:ByteRead=ByteRead::Byte{value:-1};}", 1u32, "-1"),
+            20u64 -> encode_slice_case("byte-input-invalid-256", decl_slice, "public machine main(){let r:ByteRead=ByteRead::Byte{value:256};}", 1u32, "256"),
+            21u64 ->
+                encode_buffer_case(
+                    "byte-input-owner",
+                    append_string_buffer(
+                        replace_from_buffer(|helpers|::open_buffer_from_slice(decl_slice), "self in ByteRead::Eof", "self in Other::Eof"),
+                        "data Other {case Eof;}public machine main(){}"
+                    ),
+                    false,
+                    2u32,
+                    "public data",
+                    0i32
+                ),
+            22u64 ->
+                encode_buffer_case(
+                    "byte-input-omitted-case",
+                    append_string_buffer(
+                        replace_from_buffer(|helpers|::open_buffer_from_slice(decl_slice), "case Eof;", "case More;case Eof;"),
+                        "public machine main(){}"
+                    ),
+                    false,
+                    2u32,
+                    "public data",
+                    0i32
+                ),
+            23u64 -> {
+                let step_one: |buffer_lib|::ByteBuffer = replace_from_buffer(
+                    |helpers|::open_buffer_from_slice(decl_slice),
+                    "self.value >= 0",
+                    "self.other >= 0"
+                );
+                let step_two: |buffer_lib|::ByteBuffer = replace_from_buffer(move step_one, "Byte(value: i32)", "Byte(value: i32, other: i32)");
+                encode_buffer_case("byte-input-wrong-field", append_string_buffer(move step_two, "public machine main(){}"), false, 2u32, "public data", 0i32)
+            },
+            24u64 ->
+                encode_slice_case(
+                    "byte-input-affine-copy",
+                    decl_slice,
+                    "public machine main(){let r:ByteRead=ByteRead::Eof;let duplicate:ByteRead=r;}",
+                    2u32,
+                    "public machine"
+                ),
+            25u64 -> {
+                let unrestricted: |buffer_lib|::ByteBuffer = replace_from_buffer(
+                    |helpers|::open_buffer_from_slice(decl_slice),
+                    " && (self.value >= 0 && self.value <= 255)",
+                    ""
+                );
+                let case_out: DeploymentCase = encode_unbounded_binding_case(decl_slice, @unrestricted);
+                |buffer_lib|::buffer_close(move unrestricted);
+                move case_out
+            },
+            26u64 -> encode_multifile_byte_input_case("byte-input-files-forward", decl_slice, false, false, false, false, false, 42i32),
+            27u64 -> encode_multifile_byte_input_case("byte-input-files-forward-wrong-owner", decl_slice, true, false, false, false, false, 0i32),
+            28u64 -> encode_multifile_byte_input_case("byte-input-files-unreachable-invalid-case", decl_slice, false, true, false, false, false, 0i32),
+            29u64 -> encode_multifile_byte_input_case("byte-input-files-bad-guard", decl_slice, false, false, true, false, false, 0i32),
+            30u64 -> encode_multifile_byte_input_case("byte-input-files-forbidden-crash", decl_slice, false, false, false, true, false, 0i32),
+            _ -> invalid_deployment_case()
+        }
+    }
+
+    machine encode_unbounded_binding_case(
+        decl_slice: @[u8],
+        unrestricted_ref: @|buffer_lib|::ByteBuffer
+    ) -> DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@unrestricted_ref.run);
+        let unrestricted_len: u64 = unrestricted_ref.length;
+        transition unrestricted_len <= storage.length {
+            false -> invalid_deployment_case(),
+            true -> {
+                let prog: |buffer_lib|::ByteBuffer = replace_from_buffer(
+                    make_base_program(decl_slice, "42", "42", "0"),
+                    decl_slice,
+                    @storage[0..unrestricted_len]
+                );
+                encode_buffer_case("byte-input-unbounded-binding", move prog, false, 2u32, "byte(value)", 0i32)
+            }
+        }
+    }
+
+    machine encode_multifile_byte_input_case(
+        name: @[u8],
+        decl_slice: @[u8],
+        wrong_owner: bool,
+        invalid_broad: bool,
+        bad_guard: bool,
+        forbidden_crash: bool,
+        unused_flag: bool,
+        exit_code: i32
+    ) -> DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let base_app: |buffer_lib|::ByteBuffer = append_string_buffer(|helpers|::open_buffer_from_slice("use {api}/result.omg;\n"), "");
+        let byte_decoder_source: @[u8] = "\nmachine decode(word:i32)->|result|::ByteRead crashes? Trap {\n    transition word == -1 {true -> eof(), _ -> check(word)}\n    machine eof()->|result|::ByteRead {|result|::ByteRead::Eof}\n    machine check(word:i32)->|result|::ByteRead crashes? Trap {\n        transition word >= 0 && word <= 255 {true -> byte(word), _ -> invalid()}\n    }\n    machine byte(word:i32)->|result|::ByteRead requires word >= 0 && word <= 255 {\n        |result|::ByteRead::Byte {value:word}\n    }\n    machine invalid()->|result|::ByteRead crashes Trap {crash Trap;}\n}\n\npublic machine main()->u8 crashes? Trap {\n    let result:|result|::ByteRead=decode(255);\n    transition result {|result|::ByteRead::Eof -> eof(), |result|::ByteRead::Byte {value} -> byte(value), |result|::ByteRead::Error -> failed()}\n    machine eof()->u8 {0}\n    machine failed()->u8 crashes Trap {crash Trap;}\n    machine byte(word:i32)->u8 requires word >= 0 && word <= 255 {\n        transition word == 255 {true -> 42, _ -> 0}\n    }\n}\n";
+        let app_step_one: |buffer_lib|::ByteBuffer = append_string_buffer(move base_app, byte_decoder_source);
+        let app_step_two: |buffer_lib|::ByteBuffer = match wrong_owner {
+            true -> replace_from_buffer(move app_step_one, "{api}/result.omg", "{strict}/strict.omg as result"),
+            false -> move app_step_one
+        };
+        let app_step_three: |buffer_lib|::ByteBuffer = match bad_guard {
+            true -> replace_from_buffer(move app_step_two, "word >= 0 && word <= 255 {true", "word <= 255 {true"),
+            false -> move app_step_two
+        };
+        let app_buffer: |buffer_lib|::ByteBuffer = match forbidden_crash {
+            true -> replace_from_buffer(move app_step_three, "public machine main()->u8 crashes? Trap", "public machine main()->u8"),
+            false -> move app_step_three
+        };
+        let broad_buffer: |buffer_lib|::ByteBuffer = match invalid_broad {
+            true -> replace_from_buffer(|helpers|::open_buffer_from_slice(decl_slice), "self in ByteRead::Eof", "self in ByteRead::Missing"),
+            false -> |helpers|::open_buffer_from_slice(decl_slice)
+        };
+        let tighter_buffer: |buffer_lib|::ByteBuffer = replace_from_buffer(|helpers|::open_buffer_from_slice(decl_slice), "<= 255", "<= 10");
+        let outcome: DeploymentCase = finish_multifile_byte_input(
+            name,
+            @app_buffer,
+            @broad_buffer,
+            @tighter_buffer,
+            wrong_owner,
+            invalid_broad,
+            bad_guard,
+            forbidden_crash,
+            exit_code
+        );
+        |buffer_lib|::buffer_close(move tighter_buffer);
+        |buffer_lib|::buffer_close(move broad_buffer);
+        |buffer_lib|::buffer_close(move app_buffer);
+        move outcome
+    }
+
+    machine finish_multifile_byte_input(
+        name: @[u8],
+        app_ref: @|buffer_lib|::ByteBuffer,
+        broad_ref: @|buffer_lib|::ByteBuffer,
+        tighter_ref: @|buffer_lib|::ByteBuffer,
+        wrong_owner: bool,
+        invalid_broad: bool,
+        bad_guard: bool,
+        forbidden_crash: bool,
+        exit_code: i32
+    ) -> DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let app_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@app_ref.run);
+        let broad_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@broad_ref.run);
+        let tighter_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@tighter_ref.run);
+        let app_len: u64 = app_ref.length;
+        let broad_len: u64 = broad_ref.length;
+        let tighter_len: u64 = tighter_ref.length;
+        transition app_len <= app_storage.length && broad_len <= broad_storage.length && tighter_len <= tighter_storage.length {
+            false -> invalid_deployment_case(),
+            true -> {
+                let app_slice: @[u8] = @app_storage[0..app_len];
+                let broad_slice: @[u8] = @broad_storage[0..broad_len];
+                let tighter_slice: @[u8] = @tighter_storage[0..tighter_len];
+                let packages: [|helpers|::PackageSpec; 3] = [
+                    |helpers|::PackageSpec { package_name: "app", package_role: 0u32 },
+                    |helpers|::PackageSpec { package_name: "broad", package_role: 0u32 },
+                    |helpers|::PackageSpec { package_name: "other", package_role: 0u32 }
+                ];
+                let edges: [|helpers|::EdgeSpec; 2] = [
+                    |helpers|::EdgeSpec { owner: 0u32, target: 1u32, alias_name: "api" },
+                    |helpers|::EdgeSpec { owner: 0u32, target: 2u32, alias_name: "strict" }
+                ];
+                let units: [|helpers|::UnitSpec; 3] = [
+                    |helpers|::UnitSpec {
+                        owner: 0u32,
+                        relative_path: "main.omg",
+                        source_bytes: app_slice
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 1u32,
+                        relative_path: "result.omg",
+                        source_bytes: broad_slice
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 2u32,
+                        relative_path: "strict.omg",
+                        source_bytes: tighter_slice
+                    }
+                ];
+                let build_sources: [|helpers|::UnitSpec; 0] = [];
+                let build_entries: [|helpers|::BuildEntrySpec; 0] = [];
+                let packet_res: |helpers|::PacketBuildOutcome = |helpers|::encode_packet(
+                    @packages[..],
+                    @edges[..],
+                    @units[..],
+                    0u32,
+                    "main",
+                    @build_sources[..],
+                    @build_entries[..],
+                    |wire_v2|::PURPOSE_EXECUTABLE,
+                    false
+                );
+                match !wrong_owner && !invalid_broad && !bad_guard && !forbidden_crash {
+                    true -> build_exit_case(name, move packet_res, "", exit_code),
+                    false -> {
+                        let refusal_unit: u64 = match invalid_broad {
+                            true -> 1u64,
+                            false -> 0u64
+                        };
+                        let unit_slice: @[u8] = match invalid_broad {
+                            true -> broad_slice,
+                            false -> app_slice
+                        };
+                        let marker: @[u8] = match wrong_owner {
+                            true -> "machine decode",
+                            false ->
+                                match invalid_broad {
+                                    true -> "public data",
+                                    false ->
+                                        match bad_guard {
+                                            true -> "byte(word)",
+                                            false -> "public machine main"
+                                        }
+                                }
+                        };
+                        build_unit_refusal_case(name, move packet_res, "", 2u32, refusal_unit, unit_slice, marker, false)
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_string_buffer(
+        target: |buffer_lib|::ByteBuffer,
+        suffix: @[u8]
+    ) -> |buffer_lib|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |buffer_lib|::buffer_push_slice(move target, suffix) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as full } -> move full
+        }
+    }
+
+    machine encode_slice_case(
+        name: @[u8],
+        prefix: @[u8],
+        suffix: @[u8],
+        refusal_code: u32,
+        refusal_token: @[u8]
+    ) -> DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let buffer_full: |buffer_lib|::ByteBuffer = append_string_buffer(|helpers|::open_buffer_from_slice(prefix), suffix);
+        encode_buffer_case(name, move buffer_full, false, refusal_code, refusal_token, 0i32)
+    }
+
+    machine encode_buffer_case(
+        name: @[u8],
+        source_buffer: |buffer_lib|::ByteBuffer,
+        is_trap: bool,
+        refusal_code: u32,
+        refusal_token: @[u8],
+        exit_code: i32
+    ) -> DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let out: DeploymentCase = call_with_slice(name, @source_buffer, is_trap, refusal_code, refusal_token, exit_code);
+        |buffer_lib|::buffer_close(move source_buffer);
+        move out
+
+        machine call_with_slice(
+            name: @[u8],
+            source_ref: @|buffer_lib|::ByteBuffer,
+            is_trap: bool,
+            refusal_code: u32,
+            refusal_token: @[u8],
+            exit_code: i32
+        ) -> DeploymentCase
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_ref.run);
+            let byte_length_value: u64 = source_ref.length;
+            transition byte_length_value <= storage.length {
+                false -> invalid_deployment_case(),
+                true -> {
+                    let source_slice: @[u8] = @storage[0..byte_length_value];
+                    let packages: [|helpers|::PackageSpec; 1] = [|helpers|::PackageSpec { package_name: "app", package_role: 0u32 }];
+                    let edges: [|helpers|::EdgeSpec; 0] = [];
+                    let units: [|helpers|::UnitSpec; 1] = [|helpers|::UnitSpec { owner: 0u32, relative_path: "main.omg", source_bytes: source_slice }];
+                    let build_sources: [|helpers|::UnitSpec; 0] = [];
+                    let build_entries: [|helpers|::BuildEntrySpec; 0] = [];
+                    let packet_res: |helpers|::PacketBuildOutcome = |helpers|::encode_packet(
+                        @packages[..],
+                        @edges[..],
+                        @units[..],
+                        0u32,
+                        "main",
+                        @build_sources[..],
+                        @build_entries[..],
+                        |wire_v2|::PURPOSE_EXECUTABLE,
+                        false
+                    );
+                    match is_trap {
+                        true -> build_trap_case(name, move packet_res, ""),
+                        false ->
+                            match refusal_token.length == 0u64 {
+                                true -> build_exit_case(name, move packet_res, "", exit_code),
+                                false -> build_unit_refusal_case(name, move packet_res, "", refusal_code, 0u64, source_slice, refusal_token, false)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

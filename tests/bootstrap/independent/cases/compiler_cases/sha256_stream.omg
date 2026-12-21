@@ -1,0 +1,556 @@
+use buffer.omg as buffer_mod;
+use {omega}/language/core/numeric/numeric_conversion.omg as convert;
+use {omega}/language/core/numeric/numeric_policy.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+// Arbitrary-length streaming SHA-256 (FIPS 180-4) and lowercase hex helpers.
+// Compresses 64-byte blocks incrementally with zero fixed message-length cap.
+public data Sha256Stream {
+    hash_state: [u32 in |numeric_policy|::Wrapping; 8];
+    word_schedule: [u32 in |numeric_policy|::Wrapping; 64];
+    block: [u8; 64];
+    block_length: u64;
+    total_bytes: u64 in |numeric_policy|::Wrapping;
+    out32: [u8; 32];
+}
+
+machine sha256_round_k(
+    round_index: u64
+) -> u32 in |numeric_policy|::Wrapping
+    requires round_index < 64u64 {
+    let table: [u32; 64] = [
+        1116352408u32,
+        1899447441u32,
+        3049323471u32,
+        3921009573u32,
+        961987163u32,
+        1508970993u32,
+        2453635748u32,
+        2870763221u32,
+        3624381080u32,
+        310598401u32,
+        607225278u32,
+        1426881987u32,
+        1925078388u32,
+        2162078206u32,
+        2614888103u32,
+        3248222580u32,
+        3835390401u32,
+        4022224774u32,
+        264347078u32,
+        604807628u32,
+        770255983u32,
+        1249150122u32,
+        1555081692u32,
+        1996064986u32,
+        2554220882u32,
+        2821834349u32,
+        2952996808u32,
+        3210313671u32,
+        3336571891u32,
+        3584528711u32,
+        113926993u32,
+        338241895u32,
+        666307205u32,
+        773529912u32,
+        1294757372u32,
+        1396182291u32,
+        1695183700u32,
+        1986661051u32,
+        2177026350u32,
+        2456956037u32,
+        2730485921u32,
+        2820302411u32,
+        3259730800u32,
+        3345764771u32,
+        3516065817u32,
+        3600352804u32,
+        4094571909u32,
+        275423344u32,
+        430227734u32,
+        506948616u32,
+        659060556u32,
+        883997877u32,
+        958139571u32,
+        1322822218u32,
+        1537002063u32,
+        1747873779u32,
+        1955562222u32,
+        2024104815u32,
+        2227730452u32,
+        2361852424u32,
+        2428436474u32,
+        2756734187u32,
+        3204031479u32,
+        3329325298u32
+    ];
+    table[round_index] as + |numeric_policy|::Wrapping
+}
+
+machine compress_block(
+    state: @mutable Sha256Stream
+) {
+    load_words(state, 0u64);
+    extend_words(state, 16u64);
+    run_rounds(
+        state,
+        0u64,
+        state.hash_state[0],
+        state.hash_state[1],
+        state.hash_state[2],
+        state.hash_state[3],
+        state.hash_state[4],
+        state.hash_state[5],
+        state.hash_state[6],
+        state.hash_state[7]
+    );
+
+    machine load_words(
+        state: @mutable Sha256Stream,
+        word_index: u64
+    )
+        requires word_index <= 16u64
+        terminates by 16u64 - word_index {
+        transition word_index < 16u64 {
+            true -> {
+                let offset0: u64 = word_index * 4u64;
+                let offset1: u64 = offset0 +| 1u64;
+                let offset2: u64 = offset0 +| 2u64;
+                let offset3: u64 = offset0 +| 3u64;
+                let assembled: u32 in |numeric_policy|::Wrapping = ((state.block[offset0] as u32 + |numeric_policy|::Wrapping) << 24) | ((state.block[offset1] as u32 + |numeric_policy|::Wrapping) << 16) | ((state.block[offset2] as u32 + |numeric_policy|::Wrapping) << 8) | (state.block[offset3] as u32 + |numeric_policy|::Wrapping);
+                state.word_schedule[word_index] = assembled;
+                transition {
+                    _ -> load_words(state, word_index + 1u64)
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine extend_words(
+        state: @mutable Sha256Stream,
+        word_index: u64
+    )
+        requires word_index >= 16u64 && word_index <= 64u64
+        terminates by 64u64 - word_index {
+        transition word_index < 64u64 {
+            true -> {
+                let slot_m16: u64 = word_index - 16u64;
+                let slot_m15: u64 = word_index - 15u64;
+                let slot_m7: u64 = word_index - 7u64;
+                let slot_m2: u64 = word_index - 2u64;
+                let sample_first: u32 in |numeric_policy|::Wrapping = state.word_schedule[slot_m15];
+                let sample_second: u32 in |numeric_policy|::Wrapping = state.word_schedule[slot_m2];
+                let sigma_zero: u32 in |numeric_policy|::Wrapping = ((sample_first >> 7) | (sample_first << 25)) ^ ((sample_first >> 18) | (sample_first << 14)) ^ (sample_first >> 3);
+                let sigma_one: u32 in |numeric_policy|::Wrapping = ((sample_second >> 17) | (sample_second << 15)) ^ ((sample_second >> 19) | (sample_second << 13)) ^ (sample_second >> 10);
+                state.word_schedule[word_index] = state.word_schedule[slot_m16] + sigma_zero + state.word_schedule[slot_m7] + sigma_one;
+                transition {
+                    _ -> extend_words(state, word_index + 1u64)
+                }
+            },
+            false -> {}
+        }
+    }
+
+    machine run_rounds(
+        state: @mutable Sha256Stream,
+        round_index: u64,
+        state_a: u32 in |numeric_policy|::Wrapping,
+        state_b: u32 in |numeric_policy|::Wrapping,
+        state_c: u32 in |numeric_policy|::Wrapping,
+        state_d: u32 in |numeric_policy|::Wrapping,
+        state_e: u32 in |numeric_policy|::Wrapping,
+        state_f: u32 in |numeric_policy|::Wrapping,
+        state_g: u32 in |numeric_policy|::Wrapping,
+        state_h: u32 in |numeric_policy|::Wrapping
+    )
+        requires round_index <= 64u64
+        terminates by 64u64 - round_index {
+        transition round_index < 64u64 {
+            true -> {
+                let sigma_one: u32 in |numeric_policy|::Wrapping = ((state_e >> 6) | (state_e << 26)) ^ ((state_e >> 11) | (state_e << 21)) ^ ((state_e >> 25) | (state_e << 7));
+                let choose: u32 in |numeric_policy|::Wrapping = state_g ^ (state_e & (state_f ^ state_g));
+                let round_constant: u32 in |numeric_policy|::Wrapping = sha256_round_k(round_index);
+                let temp_one: u32 in |numeric_policy|::Wrapping = state_h + sigma_one + choose + round_constant + state.word_schedule[round_index];
+                let sigma_zero: u32 in |numeric_policy|::Wrapping = ((state_a >> 2) | (state_a << 30)) ^ ((state_a >> 13) | (state_a << 19)) ^ ((state_a >> 22) | (state_a << 10));
+                let majority: u32 in |numeric_policy|::Wrapping = (state_a & state_b) ^ (state_a & state_c) ^ (state_b & state_c);
+                let temp_two: u32 in |numeric_policy|::Wrapping = sigma_zero + majority;
+                transition {
+                    _ -> run_rounds(state, round_index + 1u64, temp_one + temp_two, state_a, state_b, state_c, state_d + temp_one, state_e, state_f, state_g)
+                }
+            },
+            false -> {
+                state.hash_state[0] = state.hash_state[0] + state_a;
+                state.hash_state[1] = state.hash_state[1] + state_b;
+                state.hash_state[2] = state.hash_state[2] + state_c;
+                state.hash_state[3] = state.hash_state[3] + state_d;
+                state.hash_state[4] = state.hash_state[4] + state_e;
+                state.hash_state[5] = state.hash_state[5] + state_f;
+                state.hash_state[6] = state.hash_state[6] + state_g;
+                state.hash_state[7] = state.hash_state[7] + state_h;
+            }
+        }
+    }
+}
+
+public machine sha256_init(
+    state: @mutable Sha256Stream
+) {
+    state.hash_state[0] = 1779033703u32 as + |numeric_policy|::Wrapping;
+    state.hash_state[1] = 3144134277u32 as + |numeric_policy|::Wrapping;
+    state.hash_state[2] = 1013904242u32 as + |numeric_policy|::Wrapping;
+    state.hash_state[3] = 2773480762u32 as + |numeric_policy|::Wrapping;
+    state.hash_state[4] = 1359893119u32 as + |numeric_policy|::Wrapping;
+    state.hash_state[5] = 2600822924u32 as + |numeric_policy|::Wrapping;
+    state.hash_state[6] = 528734635u32 as + |numeric_policy|::Wrapping;
+    state.hash_state[7] = 1541459225u32 as + |numeric_policy|::Wrapping;
+    state.block_length = 0u64;
+    state.total_bytes = 0u64 as + |numeric_policy|::Wrapping;
+}
+
+public machine sha256_stream_open(
+) -> Sha256Stream {
+    mutable state: Sha256Stream;
+    sha256_init(@mutable state);
+    state
+}
+
+machine zero_block_range(
+    state: @mutable Sha256Stream,
+    cursor: u64,
+    limit: u64
+)
+    requires cursor <= limit && limit <= 64u64
+    terminates by limit - cursor {
+    transition cursor < limit {
+        true -> {
+            state.block[cursor] = 0u8;
+            transition {
+                _ -> zero_block_range(state, cursor + 1u64, limit)
+            }
+        },
+        false -> {}
+    }
+}
+
+machine stage_direct_block(
+    state: @mutable Sha256Stream,
+    bytes: @[u8],
+    base_offset: u64,
+    slot_index: u64
+)
+    requires slot_index <= 64u64 && bytes.length >= 64u64 && base_offset <= bytes.length - 64u64
+    terminates by 64u64 - slot_index {
+    transition slot_index < 64u64 {
+        true -> {
+            let source_index: u64 = base_offset +| slot_index;
+            transition source_index < bytes.length {
+                true -> {
+                    state.block[slot_index] = bytes[source_index];
+                    transition {
+                        _ -> stage_direct_block(state, bytes, base_offset, slot_index + 1u64)
+                    }
+                },
+                false -> {}
+            }
+        },
+        false -> {}
+    }
+}
+
+public machine sha256_update(
+    state: @mutable Sha256Stream,
+    bytes: @[u8]
+) {
+    feed(state, bytes, 0u64);
+
+    machine feed(
+        state: @mutable Sha256Stream,
+        bytes: @[u8],
+        offset: u64
+    )
+        requires offset <= bytes.length
+        terminates by bytes.length - offset {
+        transition offset < bytes.length {
+            true -> {
+                transition state.block_length == 0u64 && bytes.length - offset >= 64u64 {
+                    true -> {
+                        let base_limit: u64 = bytes.length - 64u64;
+                        transition bytes.length >= 64u64 && offset <= base_limit {
+                            true -> {
+                                stage_direct_block(state, bytes, offset, 0u64);
+                                compress_block(state);
+                                state.total_bytes = state.total_bytes + 64u64;
+                                transition {
+                                    _ -> feed(state, bytes, offset + 64u64)
+                                }
+                            },
+                            false -> {}
+                        }
+                    },
+                    false -> {
+                        let slot: u64 = state.block_length;
+                        transition slot < 64u64 {
+                            true -> {
+                                state.block[slot] = bytes[offset];
+                                state.total_bytes = state.total_bytes + 1u64;
+                                let next_length: u64 = slot + 1u64;
+                                transition next_length == 64u64 {
+                                    true -> {
+                                        state.block_length = 0u64;
+                                        compress_block(state);
+                                        transition {
+                                            _ -> feed(state, bytes, offset + 1u64)
+                                        }
+                                    },
+                                    false -> {
+                                        state.block_length = next_length;
+                                        transition {
+                                            _ -> feed(state, bytes, offset + 1u64)
+                                        }
+                                    }
+                                }
+                            },
+                            false -> {
+                                // Defensive reset if called with an uninitialized struct.
+                                state.block_length = 0u64;
+                            }
+                        }
+                    }
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+machine serialize_digest_words(
+    state: @mutable Sha256Stream,
+    word_index: u64
+)
+    requires word_index <= 8u64
+    terminates by 8u64 - word_index {
+    transition word_index < 8u64 {
+        true -> {
+            let word_value: u32 in |numeric_policy|::Wrapping = state.hash_state[word_index];
+            let base_out: u64 = word_index * 4u64;
+            let out_one: u64 = base_out +| 1u64;
+            let out_two: u64 = base_out +| 2u64;
+            let out_three: u64 = base_out +| 3u64;
+            state.out32[base_out] = |convert|::narrow_u32_to_u8_wrapping((word_value >> 24) as - |numeric_policy|::Wrapping);
+            state.out32[out_one] = |convert|::narrow_u32_to_u8_wrapping((word_value >> 16) as - |numeric_policy|::Wrapping);
+            state.out32[out_two] = |convert|::narrow_u32_to_u8_wrapping((word_value >> 8) as - |numeric_policy|::Wrapping);
+            state.out32[out_three] = |convert|::narrow_u32_to_u8_wrapping(word_value as - |numeric_policy|::Wrapping);
+            transition {
+                _ -> serialize_digest_words(state, word_index + 1u64)
+            }
+        },
+        false -> {}
+    }
+}
+
+public machine sha256_finish(
+    state: @mutable Sha256Stream
+) {
+    let bit_length: u64 in |numeric_policy|::Wrapping = state.total_bytes * 8u64;
+    let initial_length: u64 = state.block_length;
+    transition initial_length < 64u64 {
+        true -> {
+            state.block[initial_length] = 0x80u8;
+            let after_marker: u64 = initial_length + 1u64;
+            pad_tail(state, after_marker);
+            state.block[56] = |convert|::narrow_u64_to_u8_wrapping((bit_length >> 56) as - |numeric_policy|::Wrapping);
+            state.block[57] = |convert|::narrow_u64_to_u8_wrapping((bit_length >> 48) as - |numeric_policy|::Wrapping);
+            state.block[58] = |convert|::narrow_u64_to_u8_wrapping((bit_length >> 40) as - |numeric_policy|::Wrapping);
+            state.block[59] = |convert|::narrow_u64_to_u8_wrapping((bit_length >> 32) as - |numeric_policy|::Wrapping);
+            state.block[60] = |convert|::narrow_u64_to_u8_wrapping((bit_length >> 24) as - |numeric_policy|::Wrapping);
+            state.block[61] = |convert|::narrow_u64_to_u8_wrapping((bit_length >> 16) as - |numeric_policy|::Wrapping);
+            state.block[62] = |convert|::narrow_u64_to_u8_wrapping((bit_length >> 8) as - |numeric_policy|::Wrapping);
+            state.block[63] = |convert|::narrow_u64_to_u8_wrapping(bit_length as - |numeric_policy|::Wrapping);
+            compress_block(state);
+            state.block_length = 0u64;
+            serialize_digest_words(state, 0u64);
+        },
+        false -> {
+            // Unreachable invariant breach; clear output bytes rather than returning stale state.
+            zero_digest(state, 0u64);
+        }
+    }
+
+    machine pad_tail(
+        state: @mutable Sha256Stream,
+        after_marker: u64
+    )
+        requires after_marker <= 64u64 {
+        transition after_marker <= 56u64 {
+            true -> {
+                zero_block_range(state, after_marker, 56u64);
+            },
+            false -> {
+                zero_block_range(state, after_marker, 64u64);
+                compress_block(state);
+                zero_block_range(state, 0u64, 56u64);
+            }
+        }
+    }
+
+    machine zero_digest(
+        state: @mutable Sha256Stream,
+        digest_index: u64
+    )
+        requires digest_index <= 32u64
+        terminates by 32u64 - digest_index {
+        transition digest_index < 32u64 {
+            true -> {
+                state.out32[digest_index] = 0u8;
+                transition {
+                    _ -> zero_digest(state, digest_index + 1u64)
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine sha256_digest_slice(
+    bytes: @[u8],
+    out32: @mutable [u8; 32]
+) {
+    mutable state: Sha256Stream = sha256_stream_open();
+    sha256_update(@mutable state, bytes);
+    sha256_finish(@mutable state);
+    copy_out(@state, out32, 0u64);
+
+    machine copy_out(
+        state: @Sha256Stream,
+        out32: @mutable [u8; 32],
+        byte_index: u64
+    )
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index {
+        transition byte_index < 32u64 {
+            true -> {
+                out32[byte_index] = state.out32[byte_index];
+                transition {
+                    _ -> copy_out(state, out32, byte_index + 1u64)
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+machine lower_hex_nibble(
+    nibble: u8
+) -> u8 {
+    let table: @[u8] = "0123456789abcdef";
+    let masked: u64 = (nibble & 0x0Fu8) as u64;
+    transition masked < 16u64 {
+        true -> table[masked],
+        false -> 48u8
+    }
+}
+
+public machine digest_to_lower_hex(
+    digest: @[u8; 32],
+    out_hex: @mutable [u8; 64]
+) {
+    encode_loop(digest, out_hex, 0u64);
+
+    machine encode_loop(
+        digest: @[u8; 32],
+        out_hex: @mutable [u8; 64],
+        byte_index: u64
+    )
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index {
+        transition byte_index < 32u64 {
+            true -> {
+                let byte_value: u8 = digest[byte_index];
+                let high_slot: u64 = byte_index * 2u64;
+                let low_slot: u64 = high_slot +| 1u64;
+                out_hex[high_slot] = lower_hex_nibble((byte_value >> 4) & 0x0Fu8);
+                out_hex[low_slot] = lower_hex_nibble(byte_value & 0x0Fu8);
+                transition {
+                    _ -> encode_loop(digest, out_hex, byte_index + 1u64)
+                }
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine sha256_hex_slice(
+    bytes: @[u8],
+    out_hex: @mutable [u8; 64]
+) {
+    mutable digest: [u8; 32];
+    sha256_digest_slice(bytes, @mutable digest);
+    digest_to_lower_hex(@digest, out_hex);
+}
+
+public machine append_sha256_hex(
+    bytes: @[u8],
+    output: |buffer_mod|::ByteBuffer
+) -> |buffer_mod|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    mutable hex_storage: [u8; 64];
+    sha256_hex_slice(bytes, @mutable hex_storage);
+    |buffer_mod|::buffer_push_slice(move output, @hex_storage[..])
+}
+
+public machine is_lower_hex_64(
+    text: @[u8]
+) -> bool {
+    transition text.length == 64u64 {
+        true -> scan(text, 0u64),
+        false -> false
+    }
+
+    machine scan(
+        text: @[u8],
+        offset: u64
+    ) -> bool
+        requires text.length == 64u64 && offset <= 64u64
+        terminates by 64u64 - offset {
+        transition offset < 64u64 {
+            true -> {
+                let byte_value: u8 = text[offset];
+                let is_digit: bool = byte_value >= 48u8 && byte_value <= 57u8;
+                let is_hex_lower: bool = byte_value >= 97u8 && byte_value <= 102u8;
+                transition is_digit || is_hex_lower {
+                    true -> scan(text, offset + 1u64),
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+}
+
+public machine digests_equal(
+    left: @[u8; 32],
+    right: @[u8; 32]
+) -> bool {
+    scan(left, right, 0u64)
+
+    machine scan(
+        left: @[u8; 32],
+        right: @[u8; 32],
+        offset: u64
+    ) -> bool
+        requires offset <= 32u64
+        terminates by 32u64 - offset {
+        transition offset < 32u64 {
+            true -> {
+                transition left[offset] == right[offset] {
+                    true -> scan(left, right, offset + 1u64),
+                    false -> false
+                }
+            },
+            false -> true
+        }
+    }
+}

@@ -1,0 +1,677 @@
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {compiler_cases}/sha256_stream.omg;
+use {omega}/language/core/cryptography/blake3.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Pure Alpha OCREQ V1 identity, tree/snapshot hashing, and multi-package
+// request framing matching `tests/bootstrap/independent/construct.py` and
+// `tests/bootstrap/conformance/vectors.py`.
+public const OCREQ_SUBJECT_LIMIT: u64 = 201326592u64; // 192 MiB
+public const OCREQ_MAX_PACKAGES: u64 = 2048u64;
+public const OCREQ_MAX_EDGES: u64 = 8192u64;
+public const OCREQ_MAX_FILES: u64 = 8192u64;
+
+public const LINEAGE_GITHUB: u8 = 0u8;
+public const LINEAGE_GITLAB: u8 = 1u8;
+public const LINEAGE_GIT: u8 = 2u8;
+public const LINEAGE_WORKSPACE: u8 = 3u8;
+public const LINEAGE_EXTERNAL_LOCAL: u8 = 4u8;
+public const LINEAGE_BUNDLED: u8 = 5u8;
+
+public const SNAPSHOT_ENTRY_DIR: u32 = 1u32;
+public const SNAPSHOT_ENTRY_FILE: u32 = 2u32;
+
+machine hash_u64_be(
+    hasher: @mutable |blake3|::Hasher,
+    value: u64
+)
+    reaches none {
+    let encoded: [u8; 8] = [
+        ((value >> 56u64) & 255u64) as u8,
+        ((value >> 48u64) & 255u64) as u8,
+        ((value >> 40u64) & 255u64) as u8,
+        ((value >> 32u64) & 255u64) as u8,
+        ((value >> 24u64) & 255u64) as u8,
+        ((value >> 16u64) & 255u64) as u8,
+        ((value >> 8u64) & 255u64) as u8,
+        (value & 255u64) as u8
+    ];
+    |blake3|::update_slice(hasher, @encoded[..]);
+}
+
+public machine hash_field_be(
+    hasher: @mutable |blake3|::Hasher,
+    payload: @[u8]
+)
+    reaches none {
+    hash_u64_be(hasher, payload.length);
+    |blake3|::update_slice(hasher, payload);
+}
+
+machine read_u32_slice_field(
+    lineage: @[u8],
+    cursor: u64,
+    out_start: @mutable [u64; 1],
+    out_end: @mutable [u64; 1],
+    out_next: @mutable [u64; 1]
+) -> bool
+    reaches none {
+    let total_len: u64 = lineage.length;
+    transition total_len >= 4u64 && cursor <= total_len - 4u64 {
+        false -> false,
+        true -> {
+            let field_len: u64 = |buffer_lib|::read_u32_le(lineage, cursor) as u64;
+            let body_start: u64 = cursor + 4u64;
+            let end_pos: u64 = body_start +| field_len;
+            transition end_pos >= body_start && end_pos <= total_len {
+                false -> false,
+                true -> {
+                    out_start[0] = body_start;
+                    out_end[0] = end_pos;
+                    out_next[0] = end_pos;
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine blake3_package_key(
+    name: @[u8],
+    lineage_payload: @[u8],
+    digest_out: @mutable [u8; 32]
+) -> bool
+    reaches none {
+    transition lineage_payload.length == 0u64 {
+        true -> false,
+        false -> {
+            mutable hasher: |blake3|::Hasher = |blake3|::init();
+            hash_field_be(@mutable hasher, "omega-package-key-identity-v1");
+            hash_field_be(@mutable hasher, name);
+            let family: u8 = lineage_payload[0];
+            transition family {
+                0u8 -> finish_package_key(hash_github(@mutable hasher, lineage_payload), @hasher, digest_out),
+                1u8 -> finish_package_key(hash_gitlab(@mutable hasher, lineage_payload), @hasher, digest_out),
+                2u8 -> finish_package_key(hash_git(@mutable hasher, lineage_payload), @hasher, digest_out),
+                3u8 -> finish_package_key(hash_scoped(@mutable hasher, lineage_payload, "workspace"), @hasher, digest_out),
+                4u8 -> finish_package_key(hash_scoped(@mutable hasher, lineage_payload, "external-local"), @hasher, digest_out),
+                5u8 -> finish_package_key(hash_scoped(@mutable hasher, lineage_payload, "bundled"), @hasher, digest_out),
+                _ -> false
+            }
+        }
+    }
+
+    machine finish_package_key(
+        ok: bool,
+        hasher: @|blake3|::Hasher,
+        digest_out: @mutable [u8; 32]
+    ) -> bool
+        reaches none {
+        transition ok {
+            false -> false,
+            true -> {
+                let final_digest: [u8; 32] = |blake3|::finalize(hasher);
+                copy_digest32(@final_digest, digest_out);
+                true
+            }
+        }
+    }
+
+    machine copy_digest32(
+        source: @[u8; 32],
+        destination: @mutable [u8; 32]
+    )
+        reaches none {
+        copy_step(source, destination, 0u64)
+
+        machine copy_step(
+            source: @[u8; 32],
+            destination: @mutable [u8; 32],
+            byte_index: u64
+        )
+            requires byte_index <= 32u64
+            reaches none
+            terminates by 32u64 - byte_index {
+            transition byte_index == 32u64 {
+                true -> {},
+                false -> {
+                    destination[byte_index] = source[byte_index];
+                    copy_step(source, destination, byte_index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine hash_github(
+        hasher: @mutable |blake3|::Hasher,
+        lineage: @[u8]
+    ) -> bool
+        requires lineage.length >= 1u64
+        reaches none {
+        hash_field_be(hasher, "github");
+        mutable start_a: [u64; 1] = [0u64];
+        mutable end_a: [u64; 1] = [0u64];
+        mutable next_a: [u64; 1] = [0u64];
+        transition read_u32_slice_field(lineage, 1u64, @mutable start_a, @mutable end_a, @mutable next_a) {
+            false -> false,
+            true -> {
+                let first_start: u64 = start_a[0];
+                let first_end: u64 = end_a[0];
+                let next_cursor_zero: u64 = next_a[0];
+                transition first_start <= first_end && first_end <= lineage.length {
+                    false -> false,
+                    true -> {
+                        hash_field_be(hasher, @lineage[first_start..first_end]);
+                        transition read_u32_slice_field(lineage, next_cursor_zero, @mutable start_a, @mutable end_a, @mutable next_a) {
+                            false -> false,
+                            true -> {
+                                let step_one: u64 = start_a[0];
+                                let encoder_one: u64 = end_a[0];
+                                let next_cursor_one: u64 = next_a[0];
+                                transition step_one <= encoder_one && encoder_one <= lineage.length && next_cursor_one == lineage.length {
+                                    false -> false,
+                                    true -> {
+                                        hash_field_be(hasher, @lineage[step_one..encoder_one]);
+                                        true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine hash_gitlab(
+        hasher: @mutable |blake3|::Hasher,
+        lineage: @[u8]
+    ) -> bool
+        requires lineage.length >= 1u64
+        reaches none {
+        hash_field_be(hasher, "gitlab");
+        mutable start_a: [u64; 1] = [0u64];
+        mutable end_a: [u64; 1] = [0u64];
+        mutable next_a: [u64; 1] = [0u64];
+        transition read_u32_slice_field(lineage, 1u64, @mutable start_a, @mutable end_a, @mutable next_a) {
+            false -> false,
+            true -> {
+                let first_start: u64 = start_a[0];
+                let first_end: u64 = end_a[0];
+                let next_cursor_zero: u64 = next_a[0];
+                transition first_start <= first_end && first_end <= lineage.length && next_cursor_zero == lineage.length {
+                    false -> false,
+                    true -> {
+                        hash_field_be(hasher, @lineage[first_start..first_end]);
+                        true
+                    }
+                }
+            }
+        }
+    }
+
+    machine hash_scoped(
+        hasher: @mutable |blake3|::Hasher,
+        lineage: @[u8],
+        tag: @[u8]
+    ) -> bool
+        requires lineage.length >= 1u64
+        reaches none {
+        hash_field_be(hasher, tag);
+        let lineage_length: u64 = lineage.length;
+        transition lineage_length >= 33u64 {
+            false -> false,
+            true -> {
+                hash_field_be(hasher, @lineage[1u64..33u64]);
+                mutable start_a: [u64; 1] = [0u64];
+                mutable end_a: [u64; 1] = [0u64];
+                mutable next_a: [u64; 1] = [0u64];
+                transition read_u32_slice_field(lineage, 33u64, @mutable start_a, @mutable end_a, @mutable next_a) {
+                    false -> false,
+                    true -> {
+                        let first_start: u64 = start_a[0];
+                        let first_end: u64 = end_a[0];
+                        let next_cursor_zero: u64 = next_a[0];
+                        transition first_start <= first_end && first_end <= lineage_length && next_cursor_zero == lineage_length {
+                            false -> false,
+                            true -> {
+                                hash_field_be(hasher, @lineage[first_start..first_end]);
+                                true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine hash_git(
+        hasher: @mutable |blake3|::Hasher,
+        lineage: @[u8]
+    ) -> bool
+        requires lineage.length >= 1u64
+        reaches none {
+        let lineage_length: u64 = lineage.length;
+        transition lineage_length >= 3u64 {
+            false -> false,
+            true -> {
+                let transport_code: u8 = lineage[1];
+                let transport_ok: bool = transport_code <= 2u8;
+                transition transport_ok {
+                    false -> false,
+                    true -> {
+                        hash_field_be(hasher, "git");
+                        match transport_code {
+                            0u8 -> hash_field_be(hasher, "https"),
+                            1u8 -> hash_field_be(hasher, "ssh-url"),
+                            _ -> hash_field_be(hasher, "scp-like")
+                        };
+                        let has_user: u8 = lineage[2];
+                        let user_marker: [u8; 1] = [has_user];
+                        |blake3|::update_slice(hasher, @user_marker[..]);
+                        hash_git_user_and_tail(hasher, lineage, has_user)
+                    }
+                }
+            }
+        }
+    }
+
+    machine hash_git_user_and_tail(
+        hasher: @mutable |blake3|::Hasher,
+        lineage: @[u8],
+        has_user: u8
+    ) -> bool
+        requires lineage.length >= 3u64
+        reaches none {
+        let lineage_length: u64 = lineage.length;
+        transition has_user == 1u8 {
+            false -> hash_git_host_and_tail(hasher, lineage, 3u64),
+            true -> {
+                mutable field_start: [u64; 1] = [0u64];
+                mutable field_end: [u64; 1] = [0u64];
+                mutable next_cursor: [u64; 1] = [0u64];
+                transition read_u32_slice_field(lineage, 3u64, @mutable field_start, @mutable field_end, @mutable next_cursor) {
+                    false -> false,
+                    true -> {
+                        let us0: u64 = field_start[0];
+                        let ue0: u64 = field_end[0];
+                        let uc0: u64 = next_cursor[0];
+                        transition us0 <= ue0 && ue0 <= lineage_length {
+                            false -> false,
+                            true -> {
+                                hash_field_be(hasher, @lineage[us0..ue0]);
+                                hash_git_host_and_tail(hasher, lineage, uc0)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine hash_git_host_and_tail(
+        hasher: @mutable |blake3|::Hasher,
+        lineage: @[u8],
+        cursor: u64
+    ) -> bool
+        reaches none {
+        let lineage_length: u64 = lineage.length;
+        mutable field_start: [u64; 1] = [0u64];
+        mutable field_end: [u64; 1] = [0u64];
+        mutable next_cursor: [u64; 1] = [0u64];
+        transition read_u32_slice_field(lineage, cursor, @mutable field_start, @mutable field_end, @mutable next_cursor) {
+            false -> false,
+            true -> {
+                let hs0: u64 = field_start[0];
+                let he0: u64 = field_end[0];
+                let hc0: u64 = next_cursor[0];
+                transition hs0 <= he0 && he0 <= lineage_length && hc0 < lineage_length {
+                    false -> false,
+                    true -> {
+                        hash_field_be(hasher, @lineage[hs0..he0]);
+                        let has_port: u8 = lineage[hc0];
+                        let after_flag: u64 = hc0 + 1u64;
+                        let port_marker: [u8; 1] = [has_port];
+                        |blake3|::update_slice(hasher, @port_marker[..]);
+                        transition has_port == 1u8 {
+                            false -> hash_git_repo_path(hasher, lineage, after_flag),
+                            true -> {
+                                transition lineage_length >= 2u64 && after_flag <= lineage_length - 2u64 {
+                                    false -> false,
+                                    true -> {
+                                        let low_byte: u64 = lineage[after_flag] as u64;
+                                        let high_byte: u64 = lineage[after_flag + 1u64] as u64;
+                                        let port_value: u64 = low_byte + (high_byte * 256u64);
+                                        hash_u16_decimal_field(hasher, port_value);
+                                        hash_git_repo_path(hasher, lineage, after_flag + 2u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine hash_git_repo_path(
+        hasher: @mutable |blake3|::Hasher,
+        lineage: @[u8],
+        cursor: u64
+    ) -> bool
+        reaches none {
+        let lineage_length: u64 = lineage.length;
+        mutable field_start: [u64; 1] = [0u64];
+        mutable field_end: [u64; 1] = [0u64];
+        mutable next_cursor: [u64; 1] = [0u64];
+        transition read_u32_slice_field(lineage, cursor, @mutable field_start, @mutable field_end, @mutable next_cursor) {
+            false -> false,
+            true -> {
+                let rs0: u64 = field_start[0];
+                let re0: u64 = field_end[0];
+                let rc0: u64 = next_cursor[0];
+                transition rs0 <= re0 && re0 <= lineage_length && rc0 == lineage_length {
+                    false -> false,
+                    true -> {
+                        hash_field_be(hasher, @lineage[rs0..re0]);
+                        true
+                    }
+                }
+            }
+        }
+    }
+
+    machine hash_u16_decimal_field(
+        hasher: @mutable |blake3|::Hasher,
+        value: u64
+    )
+        requires value <= 65535u64
+        reaches none {
+        mutable digits: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
+        transition value == 0u64 {
+            true -> hash_field_be(hasher, "0"),
+            false -> {
+                let digit_start: u64 = fill_decimal_reverse(@mutable digits, 5u64, value);
+                hash_field_be(hasher, @digits[digit_start..5u64])
+            }
+        }
+
+        machine fill_decimal_reverse(
+            digits: @mutable [u8; 5],
+            write_pos: u64,
+            remaining: u64
+        ) -> u64
+            requires write_pos <= 5u64 && remaining <= 65535u64
+            ensures result <= 5u64
+            reaches none
+            terminates by remaining {
+            transition remaining == 0u64 || write_pos == 0u64 {
+                true -> write_pos,
+                false -> {
+                    let next_pos: u64 = write_pos - 1u64;
+                    digits[next_pos] = (48u64 + (remaining % 10u64)) as u8;
+                    fill_decimal_reverse(digits, next_pos, remaining / 10u64)
+                }
+            }
+        }
+    }
+}
+
+public machine compare_digest32(
+    left: @[u8; 32],
+    right: @[u8; 32]
+) -> i32
+    reaches none {
+    compare_step(left, right, 0u64)
+
+    machine compare_step(
+        left: @[u8; 32],
+        right: @[u8; 32],
+        byte_index: u64
+    ) -> i32
+        requires byte_index <= 32u64
+        reaches none
+        terminates by 32u64 - byte_index {
+        transition byte_index == 32u64 {
+            true -> 0i32,
+            false ->
+                match left[byte_index] < right[byte_index] {
+                    true -> -1i32,
+                    false ->
+                        match left[byte_index] > right[byte_index] {
+                            true -> 1i32,
+                            false -> compare_step(left, right, byte_index + 1u64)
+                        }
+                }
+        }
+    }
+}
+
+public machine digest32_to_hex(
+    digest: @[u8; 32],
+    hex_out: @mutable [u8; 64]
+)
+    reaches none {
+    hex_step(digest, hex_out, 0u64)
+
+    machine hex_nibble_char(
+        nibble: u8
+    ) -> u8
+        requires nibble < 16u8
+        reaches none {
+        match nibble < 10u8 {
+            true -> 48u8 + nibble,
+            false -> 87u8 + nibble
+        }
+    }
+
+    machine hex_step(
+        digest: @[u8; 32],
+        hex_out: @mutable [u8; 64],
+        byte_index: u64
+    )
+        requires byte_index <= 32u64
+        reaches none
+        terminates by 32u64 - byte_index {
+        transition byte_index == 32u64 {
+            true -> {},
+            false -> {
+                let current: u8 = digest[byte_index];
+                let out_pos: u64 = byte_index * 2u64;
+                hex_out[out_pos] = hex_nibble_char((current >> 4u8) & 15u8);
+                hex_out[out_pos + 1u64] = hex_nibble_char(current & 15u8);
+                hex_step(digest, hex_out, byte_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine bundled_content_digest(
+    tree_digest: @[u8; 32],
+    content_out: @mutable [u8; 32]
+)
+    reaches none {
+    mutable hex_buffer: [u8; 64];
+    digest32_to_hex(tree_digest, @mutable hex_buffer);
+    mutable hasher: |blake3|::Hasher = |blake3|::init();
+    hash_field_be(@mutable hasher, "omega-source-content-v1");
+    hash_field_be(@mutable hasher, @hex_buffer[..]);
+    let computed: [u8; 32] = |blake3|::finalize(@hasher);
+    copy_out(@computed, content_out, 0u64);
+
+    machine copy_out(
+        source: @[u8; 32],
+        destination: @mutable [u8; 32],
+        index: u64
+    )
+        requires index <= 32u64
+        reaches none
+        terminates by 32u64 - index {
+        transition index == 32u64 {
+            true -> {},
+            false -> {
+                destination[index] = source[index];
+                copy_out(source, destination, index + 1u64)
+            }
+        }
+    }
+}
+
+public machine tree_hash_begin(
+    entry_count: u64
+) -> |blake3|::Hasher
+    reaches none {
+    mutable hasher: |blake3|::Hasher = |blake3|::init();
+    |blake3|::update_slice(@mutable hasher, "omega-source-tree-v4\x00");
+    let count_le: [u8; 8] = [
+        (entry_count & 255u64) as u8,
+        ((entry_count >> 8u64) & 255u64) as u8,
+        ((entry_count >> 16u64) & 255u64) as u8,
+        ((entry_count >> 24u64) & 255u64) as u8,
+        ((entry_count >> 32u64) & 255u64) as u8,
+        ((entry_count >> 40u64) & 255u64) as u8,
+        ((entry_count >> 48u64) & 255u64) as u8,
+        ((entry_count >> 56u64) & 255u64) as u8
+    ];
+    |blake3|::update_slice(@mutable hasher, @count_le[..]);
+    hasher
+}
+
+public machine tree_hash_directory_entry(
+    hasher: @mutable |blake3|::Hasher,
+    relative_path: @[u8]
+)
+    reaches none {
+    |blake3|::update_slice(hasher, "entry");
+    let path_len: u64 = relative_path.length;
+    let len_le: [u8; 8] = [
+        (path_len & 255u64) as u8,
+        ((path_len >> 8u64) & 255u64) as u8,
+        ((path_len >> 16u64) & 255u64) as u8,
+        ((path_len >> 24u64) & 255u64) as u8,
+        ((path_len >> 32u64) & 255u64) as u8,
+        ((path_len >> 40u64) & 255u64) as u8,
+        ((path_len >> 48u64) & 255u64) as u8,
+        ((path_len >> 56u64) & 255u64) as u8
+    ];
+    |blake3|::update_slice(hasher, @len_le[..]);
+    |blake3|::update_slice(hasher, relative_path);
+    |blake3|::update_slice(hasher, "directory\x6d\x01"); // 0o555 = 0x016d LE
+}
+
+public machine tree_hash_file_entry(
+    hasher: @mutable |blake3|::Hasher,
+    relative_path: @[u8],
+    executable: bool,
+    contents: @[u8]
+)
+    reaches none {
+    |blake3|::update_slice(hasher, "entry");
+    let path_len: u64 = relative_path.length;
+    let path_len_le: [u8; 8] = [
+        (path_len & 255u64) as u8,
+        ((path_len >> 8u64) & 255u64) as u8,
+        ((path_len >> 16u64) & 255u64) as u8,
+        ((path_len >> 24u64) & 255u64) as u8,
+        ((path_len >> 32u64) & 255u64) as u8,
+        ((path_len >> 40u64) & 255u64) as u8,
+        ((path_len >> 48u64) & 255u64) as u8,
+        ((path_len >> 56u64) & 255u64) as u8
+    ];
+    |blake3|::update_slice(hasher, @path_len_le[..]);
+    |blake3|::update_slice(hasher, relative_path);
+    let exec_byte: u8 = match executable {
+        true -> 1u8,
+        false -> 0u8
+    };
+    let data_len: u64 = contents.length;
+    let file_header: [u8; 13] = [
+        102u8,
+        105u8,
+        108u8,
+        101u8,
+        exec_byte,
+        (data_len & 255u64) as u8,
+        ((data_len >> 8u64) & 255u64) as u8,
+        ((data_len >> 16u64) & 255u64) as u8,
+        ((data_len >> 24u64) & 255u64) as u8,
+        ((data_len >> 32u64) & 255u64) as u8,
+        ((data_len >> 40u64) & 255u64) as u8,
+        ((data_len >> 48u64) & 255u64) as u8,
+        ((data_len >> 56u64) & 255u64) as u8
+    ];
+    |blake3|::update_slice(hasher, @file_header[..]);
+    |blake3|::update_slice(hasher, contents);
+}
+
+public machine ocreq_frame_subject(
+    subject_bytes: @[u8],
+    product: u32,
+    target_profile: @[u8],
+    output: |buffer_lib|::ByteBuffer
+) -> |buffer_lib|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let subj_len: u64 = subject_bytes.length;
+    let prof_len: u64 = target_profile.length;
+    transition subj_len <= OCREQ_SUBJECT_LIMIT && prof_len <= 4294967251u64 {
+        false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output },
+        true -> {
+            mutable hasher: |blake3|::Hasher = |blake3|::init();
+            |blake3|::update_slice(@mutable hasher, "omega.ocreq.subject.blake3.v1\x00");
+            |blake3|::update_slice(@mutable hasher, subject_bytes);
+            let commitment: [u8; 32] = |blake3|::finalize(@hasher);
+            let invocation_len: u32 = (4u64 + 4u64 + prof_len + 4u64 + 32u64) as u32;
+            mutable active: |buffer_lib|::ByteBuffer = move output;
+            |buffer_lib|::buffer_clear(@mutable active);
+            transition |buffer_lib|::buffer_push_slice(move active, "OCREQ\x01\x00\x00") {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
+                    match |buffer_lib|::buffer_push_u32_le(move step_one, subj_len as u32) {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } ->
+                            match |buffer_lib|::buffer_push_u32_le(move step_two, invocation_len) {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_three } ->
+                                    match |buffer_lib|::buffer_push_slice(move step_three, subject_bytes) {
+                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_four } ->
+                                            match |buffer_lib|::buffer_push_u32_le(move step_four, product) {
+                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_five } ->
+                                                    match |buffer_lib|::buffer_push_u32_le(move step_five, prof_len as u32) {
+                                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_six } ->
+                                                            match |buffer_lib|::buffer_push_slice(move step_six, target_profile) {
+                                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_seven } ->
+                                                                    match |buffer_lib|::buffer_push_u32_le(move step_seven, 0u32) {
+                                                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_eight } ->
+                                                                            |buffer_lib|::buffer_push_slice(move step_eight, @commitment[..])
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine compute_sha256_bytes(
+    data: @[u8],
+    digest_out: @mutable [u8; 32]
+) -> bool
+    reaches none {
+    |sha256_stream|::sha256_digest_slice(data, digest_out);
+    true
+}

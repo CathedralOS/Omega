@@ -1,0 +1,1285 @@
+use replay_workflow.omg;
+use {compiled_bootstrap}/process.omg as process_lib;
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {compiler_cases}/sources.omg as source_lib;
+use {construct_host}/capture.omg as capture_lib;
+use {construct_host}/cli_io.omg;
+use {construct_host}/deployment_verify.omg as verify_lib;
+use {construct_host}/git_ops.omg;
+use {construct_lib}/hosted_graph.omg;
+use {construct_lib}/wire_v2.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {omega}/language/core/authority/process_authority.omg as process_auth;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg as stderr_console;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Native CLI for replaying historical hosted Omega builds from pinned Git
+// revisions (`replay_hosted_build.py` replacement).
+data ReplayOptions [linear] {
+    valid: bool;
+    show_help: bool;
+    verify_only: bool;
+    test_group_requests: bool;
+    dependency_reach: bool;
+    positional_count: u64;
+    revision: |buffer_lib|::ByteBuffer;
+    output_dir: |buffer_lib|::ByteBuffer;
+    repo_root: |buffer_lib|::ByteBuffer;
+    target_package: |buffer_lib|::ByteBuffer;
+    epsilon_path: |buffer_lib|::ByteBuffer;
+    extract_dir: |buffer_lib|::ByteBuffer;
+    plan_runner_path: |buffer_lib|::ByteBuffer;
+    reader_path: |buffer_lib|::ByteBuffer;
+    omega_tool_path: |buffer_lib|::ByteBuffer;
+    prepare_commit: |buffer_lib|::ByteBuffer;
+    error_message: |buffer_lib|::ByteBuffer;
+}
+
+machine close_options(
+    options: ReplayOptions
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let ReplayOptions {
+        valid as _,
+        show_help as _,
+        verify_only as _,
+        test_group_requests as _,
+        dependency_reach as _,
+        positional_count as _,
+        revision,
+        output_dir,
+        repo_root,
+        target_package,
+        epsilon_path,
+        extract_dir,
+        plan_runner_path,
+        reader_path,
+        omega_tool_path,
+        prepare_commit,
+        error_message
+    } = move options;
+    |buffer_lib|::buffer_close(move revision);
+    |buffer_lib|::buffer_close(move output_dir);
+    |buffer_lib|::buffer_close(move repo_root);
+    |buffer_lib|::buffer_close(move target_package);
+    |buffer_lib|::buffer_close(move epsilon_path);
+    |buffer_lib|::buffer_close(move extract_dir);
+    |buffer_lib|::buffer_close(move plan_runner_path);
+    |buffer_lib|::buffer_close(move reader_path);
+    |buffer_lib|::buffer_close(move omega_tool_path);
+    |buffer_lib|::buffer_close(move prepare_commit);
+    |buffer_lib|::buffer_close(move error_message);
+}
+
+machine open_text(
+    text: @[u8]
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |buffer_lib|::buffer_open(256u64) {
+        |buffer_lib|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer } ->
+            match text.length == 0u64 {
+                true -> move buffer,
+                false ->
+                    match |buffer_lib|::buffer_push_slice(move buffer, text) {
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> move grown,
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
+                    }
+            }
+    }
+}
+
+machine replace_text(
+    target: |buffer_lib|::ByteBuffer,
+    text: @[u8]
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    mutable cleared: |buffer_lib|::ByteBuffer = move target;
+    |buffer_lib|::buffer_clear(@mutable cleared);
+    transition |buffer_lib|::buffer_push_slice(move cleared, text) {
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> move grown,
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
+    }
+}
+
+machine main()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    transition |cli_io|::collect_all_arguments() {
+        |cli_io|::ArgumentCollectOutcome::Failed { table } -> {
+            |cli_io|::argument_table_close(move table);
+            |stderr_console|::ErrorConsole::write_line("failed reading process arguments");
+            |process_exit|::ProcessExit::exit_process(2)
+        },
+        |cli_io|::ArgumentCollectOutcome::Ok { table } -> {
+            let defaults: ReplayOptions = ReplayOptions {
+                valid: true,
+                show_help: false,
+                verify_only: false,
+                test_group_requests: false,
+                dependency_reach: false,
+                positional_count: 0u64,
+                revision: open_text("HEAD"),
+                output_dir: open_text(""),
+                repo_root: open_text(""),
+                target_package: open_text("omega"),
+                epsilon_path: open_text(""),
+                extract_dir: open_text(""),
+                plan_runner_path: open_text(""),
+                reader_path: open_text(""),
+                omega_tool_path: open_text("omega"),
+                prepare_commit: open_text(""),
+                error_message: open_text("")
+            };
+            let arg_count: u64 = |cli_io|::argument_table_count(@table);
+            let parsed: ReplayOptions = parse_loop(@table, arg_count, 0u64, move defaults);
+            |cli_io|::argument_table_close(move table);
+            let validated: ReplayOptions = validate_replay_options(move parsed);
+            blocks? dispatch(move validated)
+        }
+    }
+
+    machine validate_replay_options(
+        options: ReplayOptions
+    ) -> ReplayOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition options.show_help || !options.valid {
+            true -> move options,
+            false ->
+                match options.positional_count == 1u64 {
+                    true -> fail_parse(move options, "positional invocation requires both <revision> and <output>"),
+                    false ->
+                        match options.output_dir.length > 0u64 && !options.verify_only && options.plan_runner_path.length == 0u64 {
+                            true -> fail_parse(move options, "--plan-runner is required when replaying into an output directory"),
+                            false -> move options
+                        }
+                }
+        }
+    }
+
+    machine parse_loop(
+        table: @|cli_io|::ArgumentTable,
+        arg_count: u64,
+        index: u64,
+        options: ReplayOptions
+    ) -> ReplayOptions
+        requires index <= arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index {
+        transition index == arg_count {
+            true -> move options,
+            false -> {
+                let scratch: |buffer_lib|::ByteBuffer = open_text("");
+                match |cli_io|::argument_table_copy_at(table, index, move scratch) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        fail_parse(move options, "failed reading CLI argument")
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as flag_buffer } -> {
+                        let flag_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@flag_buffer.run);
+                        let flag_len: u64 = flag_buffer.length;
+                        transition flag_len <= flag_storage.length {
+                            false -> {
+                                |buffer_lib|::buffer_close(move flag_buffer);
+                                fail_parse(move options, "corrupt CLI flag slice")
+                            },
+                            true -> handle_flag(table, arg_count, index, move flag_buffer, move options)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine handle_flag(
+        table: @|cli_io|::ArgumentTable,
+        arg_count: u64,
+        index: u64,
+        flag_buffer: |buffer_lib|::ByteBuffer,
+        options: ReplayOptions
+    ) -> ReplayOptions
+        requires index < arg_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_count - index {
+        let flag_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@flag_buffer.run);
+        let flag_len: u64 = flag_buffer.length;
+        transition flag_len <= flag_storage.length {
+            false -> {
+                |buffer_lib|::buffer_close(move flag_buffer);
+                fail_parse(move options, "corrupt flag slice")
+            },
+            true -> {
+                let flag: @[u8] = @flag_storage[0..flag_len];
+                let is_help: bool = |buffer_lib|::bytes_equal(flag, "--help") || |buffer_lib|::bytes_equal(flag, "-h");
+                let is_verify_only: bool = |buffer_lib|::bytes_equal(flag, "--verify-only");
+                let is_tgr: bool = |buffer_lib|::bytes_equal(flag, "--test-group-requests");
+                let is_reach: bool = |buffer_lib|::bytes_equal(flag, "--dependency-reach");
+                transition is_help {
+                    true -> {
+                        |buffer_lib|::buffer_close(move flag_buffer);
+                        set_help(move options)
+                    },
+                    false ->
+                        match is_verify_only || is_tgr || is_reach {
+                            true -> {
+                                let updated: ReplayOptions = apply_bool_flag(move options, is_verify_only, is_tgr, is_reach);
+                                |buffer_lib|::buffer_close(move flag_buffer);
+                                parse_loop(table, arg_count, index + 1u64, move updated)
+                            },
+                            false -> {
+                                let is_flag: bool = flag.length > 0u64 && flag[0] == 45u8;
+                                transition is_flag {
+                                    false -> {
+                                        let updated: ReplayOptions = apply_positional(move options, flag);
+                                        |buffer_lib|::buffer_close(move flag_buffer);
+                                        match updated.valid {
+                                            false -> move updated,
+                                            true -> parse_loop(table, arg_count, index + 1u64, move updated)
+                                        }
+                                    },
+                                    true -> {
+                                        let has_value: bool = index + 1u64 < arg_count;
+                                        transition has_value {
+                                            false -> {
+                                                |buffer_lib|::buffer_close(move flag_buffer);
+                                                fail_parse(move options, "unknown flag or missing required value")
+                                            },
+                                            true -> {
+                                                let value_init: |buffer_lib|::ByteBuffer = open_text("");
+                                                match |cli_io|::argument_table_copy_at(table, index + 1u64, move value_init) {
+                                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                        |buffer_lib|::buffer_close(move kept);
+                                                        |buffer_lib|::buffer_close(move flag_buffer);
+                                                        fail_parse(move options, "failed reading option value")
+                                                    },
+                                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as option_value_buffer } -> {
+                                                        let option_value_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@option_value_buffer.run);
+                                                        let option_value_length: u64 = option_value_buffer.length;
+                                                        transition option_value_length <= option_value_storage.length {
+                                                            false -> {
+                                                                |buffer_lib|::buffer_close(move option_value_buffer);
+                                                                |buffer_lib|::buffer_close(move flag_buffer);
+                                                                fail_parse(move options, "corrupt option value slice")
+                                                            },
+                                                            true -> {
+                                                                let updated: ReplayOptions = apply_value(
+                                                                    move options,
+                                                                    flag,
+                                                                    @option_value_storage[0..option_value_length]
+                                                                );
+                                                                |buffer_lib|::buffer_close(move option_value_buffer);
+                                                                |buffer_lib|::buffer_close(move flag_buffer);
+                                                                match updated.valid {
+                                                                    false -> move updated,
+                                                                    true -> parse_loop(table, arg_count, index + 2u64, move updated)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine set_help(
+        options: ReplayOptions
+    ) -> ReplayOptions
+        reaches none {
+        let ReplayOptions {
+            valid as _,
+            show_help as _,
+            verify_only,
+            test_group_requests,
+            dependency_reach,
+            positional_count,
+            revision,
+            output_dir,
+            repo_root,
+            target_package,
+            epsilon_path,
+            extract_dir,
+            plan_runner_path,
+            reader_path,
+            omega_tool_path,
+            prepare_commit,
+            error_message
+        } = move options;
+        ReplayOptions {
+            valid: true,
+            show_help: true,
+            verify_only: verify_only,
+            test_group_requests: test_group_requests,
+            dependency_reach: dependency_reach,
+            positional_count: positional_count,
+            revision: move revision,
+            output_dir: move output_dir,
+            repo_root: move repo_root,
+            target_package: move target_package,
+            epsilon_path: move epsilon_path,
+            extract_dir: move extract_dir,
+            plan_runner_path: move plan_runner_path,
+            reader_path: move reader_path,
+            omega_tool_path: move omega_tool_path,
+            prepare_commit: move prepare_commit,
+            error_message: move error_message
+        }
+    }
+
+    machine apply_bool_flag(
+        options: ReplayOptions,
+        is_verify_only: bool,
+        is_tgr: bool,
+        is_reach: bool
+    ) -> ReplayOptions
+        reaches none {
+        let ReplayOptions {
+            valid,
+            show_help,
+            verify_only,
+            test_group_requests,
+            dependency_reach,
+            positional_count,
+            revision,
+            output_dir,
+            repo_root,
+            target_package,
+            epsilon_path,
+            extract_dir,
+            plan_runner_path,
+            reader_path,
+            omega_tool_path,
+            prepare_commit,
+            error_message
+        } = move options;
+        ReplayOptions {
+            valid: valid,
+            show_help: show_help,
+            verify_only: verify_only || is_verify_only,
+            test_group_requests: test_group_requests || is_tgr,
+            dependency_reach: dependency_reach || is_reach,
+            positional_count: positional_count,
+            revision: move revision,
+            output_dir: move output_dir,
+            repo_root: move repo_root,
+            target_package: move target_package,
+            epsilon_path: move epsilon_path,
+            extract_dir: move extract_dir,
+            plan_runner_path: move plan_runner_path,
+            reader_path: move reader_path,
+            omega_tool_path: move omega_tool_path,
+            prepare_commit: move prepare_commit,
+            error_message: move error_message
+        }
+    }
+
+    machine apply_positional(
+        options: ReplayOptions,
+        token: @[u8]
+    ) -> ReplayOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let ReplayOptions {
+            valid,
+            show_help,
+            verify_only,
+            test_group_requests,
+            dependency_reach,
+            positional_count,
+            revision,
+            output_dir,
+            repo_root,
+            target_package,
+            epsilon_path,
+            extract_dir,
+            plan_runner_path,
+            reader_path,
+            omega_tool_path,
+            prepare_commit,
+            error_message
+        } = move options;
+        transition positional_count {
+            0u64 ->
+                ReplayOptions {
+                    valid: valid,
+                    show_help: show_help,
+                    verify_only: verify_only,
+                    test_group_requests: test_group_requests,
+                    dependency_reach: dependency_reach,
+                    positional_count: 1u64,
+                    revision: replace_text(move revision, token),
+                    output_dir: move output_dir,
+                    repo_root: move repo_root,
+                    target_package: move target_package,
+                    epsilon_path: move epsilon_path,
+                    extract_dir: move extract_dir,
+                    plan_runner_path: move plan_runner_path,
+                    reader_path: move reader_path,
+                    omega_tool_path: move omega_tool_path,
+                    prepare_commit: move prepare_commit,
+                    error_message: move error_message
+                },
+            1u64 ->
+                ReplayOptions {
+                    valid: valid,
+                    show_help: show_help,
+                    verify_only: verify_only,
+                    test_group_requests: test_group_requests,
+                    dependency_reach: dependency_reach,
+                    positional_count: 2u64,
+                    revision: move revision,
+                    output_dir: replace_text(move output_dir, token),
+                    repo_root: move repo_root,
+                    target_package: move target_package,
+                    epsilon_path: move epsilon_path,
+                    extract_dir: move extract_dir,
+                    plan_runner_path: move plan_runner_path,
+                    reader_path: move reader_path,
+                    omega_tool_path: move omega_tool_path,
+                    prepare_commit: move prepare_commit,
+                    error_message: move error_message
+                },
+            _ ->
+                ReplayOptions {
+                    valid: false,
+                    show_help: show_help,
+                    verify_only: verify_only,
+                    test_group_requests: test_group_requests,
+                    dependency_reach: dependency_reach,
+                    positional_count: positional_count +| 1u64,
+                    revision: move revision,
+                    output_dir: move output_dir,
+                    repo_root: move repo_root,
+                    target_package: move target_package,
+                    epsilon_path: move epsilon_path,
+                    extract_dir: move extract_dir,
+                    plan_runner_path: move plan_runner_path,
+                    reader_path: move reader_path,
+                    omega_tool_path: move omega_tool_path,
+                    prepare_commit: move prepare_commit,
+                    error_message: replace_text(move error_message, "unexpected extra positional argument")
+                }
+        }
+    }
+
+    machine fail_parse(
+        options: ReplayOptions,
+        message: @[u8]
+    ) -> ReplayOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let ReplayOptions {
+            valid as _,
+            show_help,
+            verify_only,
+            test_group_requests,
+            dependency_reach,
+            positional_count,
+            revision,
+            output_dir,
+            repo_root,
+            target_package,
+            epsilon_path,
+            extract_dir,
+            plan_runner_path,
+            reader_path,
+            omega_tool_path,
+            prepare_commit,
+            error_message
+        } = move options;
+        ReplayOptions {
+            valid: false,
+            show_help: show_help,
+            verify_only: verify_only,
+            test_group_requests: test_group_requests,
+            dependency_reach: dependency_reach,
+            positional_count: positional_count,
+            revision: move revision,
+            output_dir: move output_dir,
+            repo_root: move repo_root,
+            target_package: move target_package,
+            epsilon_path: move epsilon_path,
+            extract_dir: move extract_dir,
+            plan_runner_path: move plan_runner_path,
+            reader_path: move reader_path,
+            omega_tool_path: move omega_tool_path,
+            prepare_commit: move prepare_commit,
+            error_message: replace_text(move error_message, message)
+        }
+    }
+
+    machine apply_value(
+        options: ReplayOptions,
+        flag: @[u8],
+        argument_value: @[u8]
+    ) -> ReplayOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let ReplayOptions {
+            valid,
+            show_help,
+            verify_only,
+            test_group_requests,
+            dependency_reach,
+            positional_count,
+            revision,
+            output_dir,
+            repo_root,
+            target_package,
+            epsilon_path,
+            extract_dir,
+            plan_runner_path,
+            reader_path,
+            omega_tool_path,
+            prepare_commit,
+            error_message
+        } = move options;
+        transition |buffer_lib|::bytes_equal(flag, "--revision") {
+            true ->
+                ReplayOptions {
+                    valid: valid,
+                    show_help: show_help,
+                    verify_only: verify_only,
+                    test_group_requests: test_group_requests,
+                    dependency_reach: dependency_reach,
+                    positional_count: positional_count,
+                    revision: replace_text(move revision, argument_value),
+                    output_dir: move output_dir,
+                    repo_root: move repo_root,
+                    target_package: move target_package,
+                    epsilon_path: move epsilon_path,
+                    extract_dir: move extract_dir,
+                    plan_runner_path: move plan_runner_path,
+                    reader_path: move reader_path,
+                    omega_tool_path: move omega_tool_path,
+                    prepare_commit: move prepare_commit,
+                    error_message: move error_message
+                },
+            false ->
+                match |buffer_lib|::bytes_equal(flag, "--repo-root") {
+                    true ->
+                        ReplayOptions {
+                            valid: valid,
+                            show_help: show_help,
+                            verify_only: verify_only,
+                            test_group_requests: test_group_requests,
+                            dependency_reach: dependency_reach,
+                            positional_count: positional_count,
+                            revision: move revision,
+                            output_dir: move output_dir,
+                            repo_root: replace_text(move repo_root, argument_value),
+                            target_package: move target_package,
+                            epsilon_path: move epsilon_path,
+                            extract_dir: move extract_dir,
+                            plan_runner_path: move plan_runner_path,
+                            reader_path: move reader_path,
+                            omega_tool_path: move omega_tool_path,
+                            prepare_commit: move prepare_commit,
+                            error_message: move error_message
+                        },
+                    false ->
+                        match |buffer_lib|::bytes_equal(flag, "--target") {
+                            true ->
+                                ReplayOptions {
+                                    valid: valid,
+                                    show_help: show_help,
+                                    verify_only: verify_only,
+                                    test_group_requests: test_group_requests,
+                                    dependency_reach: dependency_reach,
+                                    positional_count: positional_count,
+                                    revision: move revision,
+                                    output_dir: move output_dir,
+                                    repo_root: move repo_root,
+                                    target_package: replace_text(move target_package, argument_value),
+                                    epsilon_path: move epsilon_path,
+                                    extract_dir: move extract_dir,
+                                    plan_runner_path: move plan_runner_path,
+                                    reader_path: move reader_path,
+                                    omega_tool_path: move omega_tool_path,
+                                    prepare_commit: move prepare_commit,
+                                    error_message: move error_message
+                                },
+                            false ->
+                                match |buffer_lib|::bytes_equal(flag, "--epsilon") {
+                                    true ->
+                                        ReplayOptions {
+                                            valid: valid,
+                                            show_help: show_help,
+                                            verify_only: verify_only,
+                                            test_group_requests: test_group_requests,
+                                            dependency_reach: dependency_reach,
+                                            positional_count: positional_count,
+                                            revision: move revision,
+                                            output_dir: move output_dir,
+                                            repo_root: move repo_root,
+                                            target_package: move target_package,
+                                            epsilon_path: replace_text(move epsilon_path, argument_value),
+                                            extract_dir: move extract_dir,
+                                            plan_runner_path: move plan_runner_path,
+                                            reader_path: move reader_path,
+                                            omega_tool_path: move omega_tool_path,
+                                            prepare_commit: move prepare_commit,
+                                            error_message: move error_message
+                                        },
+                                    false ->
+                                        match |buffer_lib|::bytes_equal(flag, "--extract-dir") {
+                                            true ->
+                                                ReplayOptions {
+                                                    valid: valid,
+                                                    show_help: show_help,
+                                                    verify_only: verify_only,
+                                                    test_group_requests: test_group_requests,
+                                                    dependency_reach: dependency_reach,
+                                                    positional_count: positional_count,
+                                                    revision: move revision,
+                                                    output_dir: move output_dir,
+                                                    repo_root: move repo_root,
+                                                    target_package: move target_package,
+                                                    epsilon_path: move epsilon_path,
+                                                    extract_dir: replace_text(move extract_dir, argument_value),
+                                                    plan_runner_path: move plan_runner_path,
+                                                    reader_path: move reader_path,
+                                                    omega_tool_path: move omega_tool_path,
+                                                    prepare_commit: move prepare_commit,
+                                                    error_message: move error_message
+                                                },
+                                            false ->
+                                                apply_replay_hosted_flag(
+                                                    flag,
+                                                    argument_value,
+                                                    valid,
+                                                    show_help,
+                                                    verify_only,
+                                                    test_group_requests,
+                                                    dependency_reach,
+                                                    positional_count,
+                                                    move revision,
+                                                    move output_dir,
+                                                    move repo_root,
+                                                    move target_package,
+                                                    move epsilon_path,
+                                                    move extract_dir,
+                                                    move plan_runner_path,
+                                                    move reader_path,
+                                                    move omega_tool_path,
+                                                    move prepare_commit,
+                                                    move error_message
+                                                )
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine apply_replay_hosted_flag(
+        flag: @[u8],
+        argument_value: @[u8],
+        valid: bool,
+        show_help: bool,
+        verify_only: bool,
+        test_group_requests: bool,
+        dependency_reach: bool,
+        positional_count: u64,
+        revision: |buffer_lib|::ByteBuffer,
+        output_dir: |buffer_lib|::ByteBuffer,
+        repo_root: |buffer_lib|::ByteBuffer,
+        target_package: |buffer_lib|::ByteBuffer,
+        epsilon_path: |buffer_lib|::ByteBuffer,
+        extract_dir: |buffer_lib|::ByteBuffer,
+        plan_runner_path: |buffer_lib|::ByteBuffer,
+        reader_path: |buffer_lib|::ByteBuffer,
+        omega_tool_path: |buffer_lib|::ByteBuffer,
+        prepare_commit: |buffer_lib|::ByteBuffer,
+        error_message: |buffer_lib|::ByteBuffer
+    ) -> ReplayOptions
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |buffer_lib|::bytes_equal(flag, "--plan-runner") {
+            true ->
+                ReplayOptions {
+                    valid: valid,
+                    show_help: show_help,
+                    verify_only: verify_only,
+                    test_group_requests: test_group_requests,
+                    dependency_reach: dependency_reach,
+                    positional_count: positional_count,
+                    revision: move revision,
+                    output_dir: move output_dir,
+                    repo_root: move repo_root,
+                    target_package: move target_package,
+                    epsilon_path: move epsilon_path,
+                    extract_dir: move extract_dir,
+                    plan_runner_path: replace_text(move plan_runner_path, argument_value),
+                    reader_path: move reader_path,
+                    omega_tool_path: move omega_tool_path,
+                    prepare_commit: move prepare_commit,
+                    error_message: move error_message
+                },
+            false ->
+                match |buffer_lib|::bytes_equal(flag, "--reader") {
+                    true ->
+                        ReplayOptions {
+                            valid: valid,
+                            show_help: show_help,
+                            verify_only: verify_only,
+                            test_group_requests: test_group_requests,
+                            dependency_reach: dependency_reach,
+                            positional_count: positional_count,
+                            revision: move revision,
+                            output_dir: move output_dir,
+                            repo_root: move repo_root,
+                            target_package: move target_package,
+                            epsilon_path: move epsilon_path,
+                            extract_dir: move extract_dir,
+                            plan_runner_path: move plan_runner_path,
+                            reader_path: replace_text(move reader_path, argument_value),
+                            omega_tool_path: move omega_tool_path,
+                            prepare_commit: move prepare_commit,
+                            error_message: move error_message
+                        },
+                    false ->
+                        match |buffer_lib|::bytes_equal(flag, "--omega") {
+                            true ->
+                                ReplayOptions {
+                                    valid: valid,
+                                    show_help: show_help,
+                                    verify_only: verify_only,
+                                    test_group_requests: test_group_requests,
+                                    dependency_reach: dependency_reach,
+                                    positional_count: positional_count,
+                                    revision: move revision,
+                                    output_dir: move output_dir,
+                                    repo_root: move repo_root,
+                                    target_package: move target_package,
+                                    epsilon_path: move epsilon_path,
+                                    extract_dir: move extract_dir,
+                                    plan_runner_path: move plan_runner_path,
+                                    reader_path: move reader_path,
+                                    omega_tool_path: replace_text(move omega_tool_path, argument_value),
+                                    prepare_commit: move prepare_commit,
+                                    error_message: move error_message
+                                },
+                            false ->
+                                match |buffer_lib|::bytes_equal(flag, "--prepare-selected-constructor") {
+                                    true ->
+                                        ReplayOptions {
+                                            valid: valid,
+                                            show_help: show_help,
+                                            verify_only: verify_only,
+                                            test_group_requests: test_group_requests,
+                                            dependency_reach: dependency_reach,
+                                            positional_count: positional_count,
+                                            revision: move revision,
+                                            output_dir: move output_dir,
+                                            repo_root: move repo_root,
+                                            target_package: move target_package,
+                                            epsilon_path: move epsilon_path,
+                                            extract_dir: move extract_dir,
+                                            plan_runner_path: move plan_runner_path,
+                                            reader_path: move reader_path,
+                                            omega_tool_path: move omega_tool_path,
+                                            prepare_commit: replace_text(move prepare_commit, argument_value),
+                                            error_message: move error_message
+                                        },
+                                    false ->
+                                        ReplayOptions {
+                                            valid: false,
+                                            show_help: show_help,
+                                            verify_only: verify_only,
+                                            test_group_requests: test_group_requests,
+                                            dependency_reach: dependency_reach,
+                                            positional_count: positional_count,
+                                            revision: move revision,
+                                            output_dir: move output_dir,
+                                            repo_root: move repo_root,
+                                            target_package: move target_package,
+                                            epsilon_path: move epsilon_path,
+                                            extract_dir: move extract_dir,
+                                            plan_runner_path: move plan_runner_path,
+                                            reader_path: move reader_path,
+                                            omega_tool_path: move omega_tool_path,
+                                            prepare_commit: move prepare_commit,
+                                            error_message: replace_text(move error_message, "unrecognized CLI flag")
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine dispatch(
+        options: ReplayOptions
+    )
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition options.show_help {
+            true -> {
+                close_options(move options);
+                |console|::Console::write_line("usage: replay_hosted_build [--help] [--revision REV] [--repo-root PATH] [--target PKG] [--epsilon EXE] [--extract-dir DIR] [--verify-only] | [REVISION OUTPUT_DIR --plan-runner EXE [--reader EXE] [--omega PATH] [--test-group-requests] [--dependency-reach] [--prepare-selected-constructor COMMIT]]");
+                |process_exit|::ProcessExit::exit_process(0)
+            },
+            false ->
+                match options.valid {
+                    false -> {
+                        |cli_io|::stderr_write_buffer_line(@options.error_message);
+                        close_options(move options);
+                        |process_exit|::ProcessExit::exit_process(2)
+                    },
+                    true -> blocks? execute_replay(move options)
+                }
+        }
+    }
+
+    machine execute_replay(
+        options: ReplayOptions
+    )
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let root_init: |buffer_lib|::ByteBuffer = open_text("");
+        let explicit_root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.repo_root.run);
+        let explicit_root_len: u64 = options.repo_root.length;
+        transition explicit_root_len <= explicit_root_storage.length {
+            false -> {
+                |buffer_lib|::buffer_close(move root_init);
+                close_options(move options);
+                |stderr_console|::ErrorConsole::write_line("failed resolving repository root");
+                |process_exit|::ProcessExit::exit_process(1)
+            },
+            true ->
+                blocks? finish_replay_with_root(
+                    blocks? |cli_io|::resolve_repo_root_buffer(@explicit_root_storage[0..explicit_root_len], move root_init),
+                    move options
+                )
+        }
+    }
+
+    machine finish_replay_with_root(
+        root_res: |source_lib|::RootOutcome,
+        options: ReplayOptions
+    )
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        match move root_res {
+            |source_lib|::RootOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                close_options(move options);
+                |stderr_console|::ErrorConsole::write_line("failed resolving repository root");
+                |process_exit|::ProcessExit::exit_process(1)
+            },
+            |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
+                let exit_code: i32 = blocks? run_against_repo(@root_buffer, @options);
+                |buffer_lib|::buffer_close(move root_buffer);
+                close_options(move options);
+                |process_exit|::ProcessExit::exit_process(exit_code)
+            }
+        }
+    }
+
+    machine run_against_repo(
+        root_buffer: @|buffer_lib|::ByteBuffer,
+        options: @ReplayOptions
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_buffer.run);
+        let rev_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.revision.run);
+        let target_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.target_package.run);
+        let eps_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.epsilon_path.run);
+        let ext_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.extract_dir.run);
+        let out_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.output_dir.run);
+        let runner_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.plan_runner_path.run);
+        let reader_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.reader_path.run);
+        let omega_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.omega_tool_path.run);
+        let prep_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@options.prepare_commit.run);
+        let bounds_ok: bool = root_buffer.length <= root_storage.length && options.revision.length <= rev_storage.length && options.target_package.length <= target_storage.length
+            && options.epsilon_path.length <= eps_storage.length && options.extract_dir.length <= ext_storage.length && options.output_dir.length <= out_storage.length
+            && options.plan_runner_path.length <= runner_storage.length && options.reader_path.length <= reader_storage.length && options.omega_tool_path.length <= omega_storage.length
+            && options.prepare_commit.length <= prep_storage.length;
+        transition bounds_ok {
+            false -> 1i32,
+            true -> {
+                let root_slice: @[u8] = @root_storage[0..root_buffer.length];
+                let rev_slice: @[u8] = @rev_storage[0..options.revision.length];
+                let target_slice: @[u8] = @target_storage[0..options.target_package.length];
+                let eps_slice: @[u8] = @eps_storage[0..options.epsilon_path.length];
+                let ext_slice: @[u8] = @ext_storage[0..options.extract_dir.length];
+                let out_slice: @[u8] = @out_storage[0..options.output_dir.length];
+                let runner_slice: @[u8] = @runner_storage[0..options.plan_runner_path.length];
+                let reader_slice: @[u8] = @reader_storage[0..options.reader_path.length];
+                let omega_slice: @[u8] = @omega_storage[0..options.omega_tool_path.length];
+                let prep_slice: @[u8] = @prep_storage[0..options.prepare_commit.length];
+                match blocks? |git_ops|::resolve_revision(root_slice, rev_slice) {
+                    |git_ops|::BytesOutcome::Failed -> {
+                        |stderr_console|::ErrorConsole::write_line("failed resolving historical git revision");
+                        1i32
+                    },
+                    |git_ops|::BytesOutcome::Ok { bytes as resolved_rev_buffer } -> {
+                        let resolved_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@resolved_rev_buffer.run);
+                        let resolved_len: u64 = resolved_rev_buffer.length;
+                        transition resolved_len <= resolved_storage.length {
+                            false -> {
+                                |buffer_lib|::buffer_close(move resolved_rev_buffer);
+                                1i32
+                            },
+                            true -> {
+                                let exit_code: i32 = blocks? execute_pinned(
+                                    root_slice,
+                                    @resolved_storage[0..resolved_len],
+                                    target_slice,
+                                    eps_slice,
+                                    ext_slice,
+                                    out_slice,
+                                    runner_slice,
+                                    reader_slice,
+                                    omega_slice,
+                                    prep_slice,
+                                    options.verify_only,
+                                    options.test_group_requests,
+                                    options.dependency_reach
+                                );
+                                |buffer_lib|::buffer_close(move resolved_rev_buffer);
+                                exit_code
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine execute_pinned(
+        root_slice: @[u8],
+        pinned_rev: @[u8],
+        target_slice: @[u8],
+        eps_slice: @[u8],
+        ext_slice: @[u8],
+        out_slice: @[u8],
+        runner_slice: @[u8],
+        reader_slice: @[u8],
+        omega_slice: @[u8],
+        prep_slice: @[u8],
+        verify_only: bool,
+        test_group_requests: bool,
+        dependency_reach: bool
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let should_extract_opt: bool = !verify_only && out_slice.length == 0u64 && ext_slice.length > 0u64;
+        let extract_ok: bool = match should_extract_opt {
+            false -> true,
+            true -> {
+                let subpaths: [@[u8]; 2] = ["source", "source/library"];
+                blocks? |git_ops|::extract_revision_archive(root_slice, pinned_rev, ext_slice, @subpaths[..])
+            }
+        };
+        transition extract_ok {
+            false -> {
+                |stderr_console|::ErrorConsole::write_line("failed extracting historical git archive into --extract-dir");
+                1i32
+            },
+            true ->
+                match blocks? |verify_lib|::load_historical_construct_graph(root_slice, pinned_rev) {
+                    |hosted_graph|::HostedGraphBuildOutcome::Failed -> {
+                        |stderr_console|::ErrorConsole::write_line("failed parsing historical construct.py graph");
+                        1i32
+                    },
+                    |hosted_graph|::HostedGraphBuildOutcome::Ok { graph as historical_graph } ->
+                        match blocks? |git_ops|::hosted_imports_read(root_slice, pinned_rev, true) {
+                            |git_ops|::BytesOutcome::Failed -> {
+                                |hosted_graph|::hosted_graph_close(move historical_graph);
+                                |stderr_console|::ErrorConsole::write_line("failed reading historical hosted-imports.sources");
+                                1i32
+                            },
+                            |git_ops|::BytesOutcome::Ok { bytes as imports_buffer } -> {
+                                let imp_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@imports_buffer.run);
+                                let imp_len: u64 = imports_buffer.length;
+                                transition imp_len <= imp_storage.length {
+                                    false -> {
+                                        |buffer_lib|::buffer_close(move imports_buffer);
+                                        |hosted_graph|::hosted_graph_close(move historical_graph);
+                                        1i32
+                                    },
+                                    true -> {
+                                        let code: i32 = blocks? run_capture_verify_observe(
+                                            root_slice,
+                                            pinned_rev,
+                                            @historical_graph,
+                                            target_slice,
+                                            @imp_storage[0..imp_len],
+                                            eps_slice,
+                                            out_slice,
+                                            runner_slice,
+                                            reader_slice,
+                                            omega_slice,
+                                            prep_slice,
+                                            verify_only,
+                                            test_group_requests,
+                                            dependency_reach
+                                        );
+                                        |buffer_lib|::buffer_close(move imports_buffer);
+                                        |hosted_graph|::hosted_graph_close(move historical_graph);
+                                        code
+                                    }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine run_capture_verify_observe(
+        root_slice: @[u8],
+        pinned_rev: @[u8],
+        historical_graph: @|hosted_graph|::HostedGraph,
+        target_slice: @[u8],
+        imports_slice: @[u8],
+        eps_slice: @[u8],
+        out_slice: @[u8],
+        runner_slice: @[u8],
+        reader_slice: @[u8],
+        omega_slice: @[u8],
+        prep_slice: @[u8],
+        verify_only: bool,
+        test_group_requests: bool,
+        dependency_reach: bool
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        match blocks? |capture_lib|::capture_deployment_packet(
+                root_slice,
+                pinned_rev,
+                historical_graph,
+                target_slice,
+                |wire_v2|::PURPOSE_EXECUTABLE,
+                true,
+                "",
+                "entry_start",
+                imports_slice
+            ) {
+            |capture_lib|::CapturePacketOutcome::Failed { packet as unused_pkt, detail } -> {
+                |buffer_lib|::buffer_close(move unused_pkt);
+                |cli_io|::stderr_write_buffer_line(@detail);
+                |buffer_lib|::buffer_close(move detail);
+                1i32
+            },
+            |capture_lib|::CapturePacketOutcome::Ok { packet, detail as unused_detail } -> {
+                |buffer_lib|::buffer_close(move unused_detail);
+                let pkt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet.run);
+                let pkt_len: u64 = packet.length;
+                transition pkt_len <= pkt_storage.length {
+                    false -> {
+                        |buffer_lib|::buffer_close(move packet);
+                        1i32
+                    },
+                    true -> {
+                        let code: i32 = blocks? verify_and_maybe_run(
+                            @pkt_storage[0..pkt_len],
+                            root_slice,
+                            pinned_rev,
+                            historical_graph,
+                            target_slice,
+                            imports_slice,
+                            eps_slice,
+                            out_slice,
+                            runner_slice,
+                            reader_slice,
+                            omega_slice,
+                            prep_slice,
+                            verify_only,
+                            test_group_requests,
+                            dependency_reach
+                        );
+                        |buffer_lib|::buffer_close(move packet);
+                        code
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_and_maybe_run(
+        pkt_slice: @[u8],
+        root_slice: @[u8],
+        pinned_rev: @[u8],
+        historical_graph: @|hosted_graph|::HostedGraph,
+        target_slice: @[u8],
+        imports_slice: @[u8],
+        eps_slice: @[u8],
+        out_slice: @[u8],
+        runner_slice: @[u8],
+        reader_slice: @[u8],
+        omega_slice: @[u8],
+        prep_slice: @[u8],
+        verify_only: bool,
+        test_group_requests: bool,
+        dependency_reach: bool
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let verify_res: |verify_lib|::VerifyOutcome = blocks? |verify_lib|::verify_deployment_packet(
+            pkt_slice,
+            root_slice,
+            pinned_rev,
+            true,
+            imports_slice,
+            true,
+            historical_graph
+        );
+        let |verify_lib|::VerifyOutcome { passed as verify_passed, detail as verify_detail } = move verify_res;
+        transition verify_passed {
+            false -> {
+                |cli_io|::stderr_write_buffer_line(@verify_detail);
+                |buffer_lib|::buffer_close(move verify_detail);
+                1i32
+            },
+            true -> {
+                |buffer_lib|::buffer_close(move verify_detail);
+                let reader_ok: bool = match reader_slice.length > 0u64 {
+                    false -> true,
+                    true -> blocks? check_reader_drw2(reader_slice, pkt_slice)
+                };
+                transition reader_ok {
+                    false -> {
+                        |stderr_console|::ErrorConsole::write_line("--reader refused selected deployment packet");
+                        1i32
+                    },
+                    true ->
+                        match out_slice.length > 0u64 && !verify_only {
+                            true ->
+                                blocks? |replay_workflow|::run_full_replay_workflow(
+                                    pkt_slice,
+                                    root_slice,
+                                    pinned_rev,
+                                    historical_graph,
+                                    imports_slice,
+                                    out_slice,
+                                    runner_slice,
+                                    reader_slice,
+                                    omega_slice,
+                                    prep_slice,
+                                    test_group_requests,
+                                    dependency_reach
+                                ),
+                            false -> {
+                                let json_init: |buffer_lib|::ByteBuffer = open_text("");
+                                match |capture_lib|::format_packet_manifest_json(pkt_slice, target_slice, move json_init) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                        |buffer_lib|::buffer_close(move kept);
+                                        1i32
+                                    },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as json_buffer } -> {
+                                        |cli_io|::stdout_write_buffer(@json_buffer);
+                                        |buffer_lib|::buffer_close(move json_buffer);
+                                        match !verify_only && eps_slice.length > 0u64 {
+                                            false -> 0i32,
+                                            true -> blocks? observe_seed(eps_slice, pkt_slice)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_reader_drw2(
+        reader_path: @[u8],
+        pkt_slice: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let empty_list: [@[u8]; 1] = [""];
+        let run_res: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_process(
+            reader_path,
+            @empty_list[0..0],
+            ".",
+            @empty_list[0..0],
+            pkt_slice,
+            30u64
+        );
+        let output_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@run_res.stdout_buffer.run);
+        let ok: bool = run_res.ok && run_res.exited && run_res.exit_code == 0u32 && run_res.stdout_buffer.length >= 12u64 && run_res.stdout_buffer.length <= output_backing.length
+            && |buffer_lib|::bytes_equal(@output_backing[0..4], "DRW2");
+        |process_lib|::process_run_result_close(move run_res);
+        ok
+    }
+
+    machine observe_seed(
+        eps_slice: @[u8],
+        pkt_slice: @[u8]
+    ) -> i32
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort {
+        let obs: |capture_lib|::ReplayObservationOutcome = blocks? |capture_lib|::observe_epsilon_binary(eps_slice, pkt_slice, 120u64);
+        let passed: bool = obs.ok;
+        |capture_lib|::replay_observation_close(move obs);
+        match passed {
+            true -> 0i32,
+            false -> {
+                |stderr_console|::ErrorConsole::write_line("epsilon replay observation failed");
+                1i32
+            }
+        }
+    }
+}

@@ -1,0 +1,392 @@
+use request_projection.omg as projection;
+use stage_checks.omg;
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {services_lib}/packet_helpers.omg as helpers;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Pure `hosted_lib` unit tests executed under `omega run --tests`.
+public trait HostedTests {
+    machine run()
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine push_u32_word(
+    target_buffer: |buffer_lib|::ByteBuffer,
+    value: u32
+) -> |buffer_lib|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let encoded: [u8; 4] = [
+        (value & 255u32) as u8,
+        ((value >> 8u32) & 255u32) as u8,
+        ((value >> 16u32) & 255u32) as u8,
+        ((value >> 24u32) & 255u32) as u8
+    ];
+    |buffer_lib|::buffer_push_slice(move target_buffer, @encoded[..])
+}
+
+machine must_push_u32(
+    target_buffer: |buffer_lib|::ByteBuffer,
+    value: u32
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition push_u32_word(move target_buffer, value) {
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> move grown,
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+            |buffer_lib|::buffer_close(move kept);
+            crash Trap;
+        }
+    }
+}
+
+public machine test_scope_and_canonical_paths()
+    satisfies HostedTests::run
+    reaches none
+    crashes? Trap {
+    require_true(|stage_checks|::HOSTED_SCOPE_COUNT == 13u64);
+    require_true(|stage_checks|::is_in_hosted_scope("source/application/main.omg"));
+    require_true(|stage_checks|::is_in_hosted_scope("source/library/system/virtual_memory.omg"));
+    require_true(!|stage_checks|::is_in_hosted_scope("source/library/core/mod.omg"));
+    require_true(|stage_checks|::is_canonical_relative_path("product.omg"));
+    require_true(|stage_checks|::is_canonical_relative_path("targets/linux_x86_64/mod.omg"));
+    require_true(!|stage_checks|::is_canonical_relative_path(""));
+    require_true(!|stage_checks|::is_canonical_relative_path("/abs.omg"));
+    require_true(!|stage_checks|::is_canonical_relative_path("a/../b.omg"));
+    require_true(!|stage_checks|::is_canonical_relative_path("a//b.omg"));
+    require_true(!|stage_checks|::is_canonical_relative_path("a\\b.omg"));
+}
+
+public machine test_driver_hook_splicing()
+    satisfies HostedTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let entry: @[u8] = "begin; 1 -> final_stage(row, prepared, self.run_scoped_build(source, row, application)); end;";
+    let hook: @[u8] = "1 -> final_stage(row, prepared, self.run_scoped_build(source, row, application))";
+    let ok_res: |buffer_lib|::BufferGrowOutcome = |projection|::splice_unique_driver_hook(
+        "lib;",
+        entry,
+        hook,
+        "1 -> self.observe_hosted_builds(source, prepared, row)",
+        "stage;",
+        "req;",
+        ""
+    );
+    match move ok_res {
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+            |buffer_lib|::buffer_close(move kept);
+            crash Trap;
+        },
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as spliced } -> {
+            |buffer_lib|::buffer_close(move spliced);
+        }
+    };
+    let dup_entry: @[u8] = "1 -> final_stage(row, prepared, self.run_scoped_build(source, row, application)) 1 -> final_stage(row, prepared, self.run_scoped_build(source, row, application))";
+    let dup_res: |buffer_lib|::BufferGrowOutcome = |projection|::splice_unique_driver_hook(
+        "lib;",
+        dup_entry,
+        hook,
+        "1 -> self.observe_hosted_builds(source, prepared, row)",
+        "stage;",
+        "",
+        ""
+    );
+    match move dup_res {
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as unexpected } -> {
+            |buffer_lib|::buffer_close(move unexpected);
+            crash Trap;
+        },
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+            |buffer_lib|::buffer_close(move kept);
+        }
+    };
+}
+
+public machine test_optimization_control_verification()
+    satisfies HostedTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let hosted_successor: @[u8] = "machine build(builder:@mutable BuildPlan){ Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup); }";
+    let controls: |stage_checks|::OptimizationControlPack = |stage_checks|::build_optimization_controls(hosted_successor, "app");
+    let obs_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
+    let obs_final: |buffer_lib|::ByteBuffer = append_synthetic_opt_cases(move obs_init, 0u64);
+    let obs_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@obs_final.run);
+    let obs_length: u64 = obs_final.length;
+    let verified: bool = match obs_length <= obs_storage.length {
+        false -> false,
+        true -> |stage_checks|::verify_optimization_observations(@controls, @obs_storage[0..obs_length], 2u32)
+    };
+    |buffer_lib|::buffer_close(move obs_final);
+    |stage_checks|::optimization_control_pack_close(move controls);
+    require_true(verified);
+
+    machine append_synthetic_opt_cases(
+        obs_buffer: |buffer_lib|::ByteBuffer,
+        case_index: u64
+    ) -> |buffer_lib|::ByteBuffer
+        requires case_index <= |stage_checks|::OPTIMIZATION_CONTROL_COUNT
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by |stage_checks|::OPTIMIZATION_CONTROL_COUNT - case_index {
+        transition case_index == |stage_checks|::OPTIMIZATION_CONTROL_COUNT {
+            true -> move obs_buffer,
+            false -> {
+                let accepted: u32 = match case_index == 0u64 || case_index == 1u64 || case_index == 2u64 || case_index == 4u64 {
+                    true -> 1u32,
+                    false -> 0u32
+                };
+                let tag_count: u32 = match case_index == 0u64 || case_index == 1u64 || case_index == 4u64 || case_index == 11u64 {
+                    true -> 1u32,
+                    false -> 0u32
+                };
+                let first_offset: u32 = match case_index {
+                    0u64 -> 43u32,
+                    1u64 -> 165u32,
+                    4u64 -> 137u32,
+                    11u64 -> 100u32,
+                    _ -> 0u32
+                };
+                let with_accepted: |buffer_lib|::ByteBuffer = must_push_u32(move obs_buffer, accepted);
+                let with_name_end: |buffer_lib|::ByteBuffer = must_push_u32(move with_accepted, 3u32);
+                let with_registrations: |buffer_lib|::ByteBuffer = must_push_u32(move with_name_end, 0u32);
+                let with_first_coord: |buffer_lib|::ByteBuffer = must_push_u32(move with_registrations, first_offset);
+                let with_tag_count: |buffer_lib|::ByteBuffer = must_push_u32(move with_first_coord, tag_count);
+                let with_tag: |buffer_lib|::ByteBuffer = match tag_count == 1u32 {
+                    true -> must_push_u32(move with_tag_count, 1u32),
+                    false -> move with_tag_count
+                };
+                append_synthetic_opt_cases(move with_tag, case_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_test_group_control_verification()
+    satisfies HostedTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let controls: |stage_checks|::TestGroupControlPack = |stage_checks|::build_test_group_controls("app");
+    let obs_zero: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
+    // Case 0: single
+    let after_single_accepted: |buffer_lib|::ByteBuffer = must_push_u32(move obs_zero, 1u32);
+    let after_single_count: |buffer_lib|::ByteBuffer = must_push_u32(move after_single_accepted, 1u32);
+    let after_single_author_lo: |buffer_lib|::ByteBuffer = must_push_u32(move after_single_count, 34u32);
+    let after_single_author_hi: |buffer_lib|::ByteBuffer = must_push_u32(move after_single_author_lo, 39u32);
+    let after_single_op_lo: |buffer_lib|::ByteBuffer = must_push_u32(move after_single_author_hi, 69u32);
+    let after_single_op_hi: |buffer_lib|::ByteBuffer = must_push_u32(move after_single_op_lo, 117u32);
+    let after_single_req_lo: |buffer_lib|::ByteBuffer = must_push_u32(move after_single_op_hi, 91u32);
+    let after_single_req_hi: |buffer_lib|::ByteBuffer = must_push_u32(move after_single_req_lo, 114u32);
+    let after_single_fix_lo: |buffer_lib|::ByteBuffer = must_push_u32(move after_single_req_hi, 0u32);
+    let after_single_fix_hi: |buffer_lib|::ByteBuffer = must_push_u32(move after_single_fix_lo, 0u32);
+    // Case 1: adapter
+    let after_adapter_accepted: |buffer_lib|::ByteBuffer = must_push_u32(move after_single_fix_hi, 1u32);
+    let after_adapter_count: |buffer_lib|::ByteBuffer = must_push_u32(move after_adapter_accepted, 1u32);
+    let after_adapter_author_lo: |buffer_lib|::ByteBuffer = must_push_u32(move after_adapter_count, 96u32);
+    let after_adapter_author_hi: |buffer_lib|::ByteBuffer = must_push_u32(move after_adapter_author_lo, 105u32);
+    let after_adapter_op_lo: |buffer_lib|::ByteBuffer = must_push_u32(move after_adapter_author_hi, 139u32);
+    let after_adapter_op_hi: |buffer_lib|::ByteBuffer = must_push_u32(move after_adapter_op_lo, 207u32);
+    let after_adapter_req_lo: |buffer_lib|::ByteBuffer = must_push_u32(move after_adapter_op_hi, 161u32);
+    let after_adapter_req_hi: |buffer_lib|::ByteBuffer = must_push_u32(move after_adapter_req_lo, 184u32);
+    let after_adapter_fix_lo: |buffer_lib|::ByteBuffer = must_push_u32(move after_adapter_req_hi, 186u32);
+    let after_adapter_fix_hi: |buffer_lib|::ByteBuffer = must_push_u32(move after_adapter_fix_lo, 204u32);
+    // Case 2: inactive (accepted=1, count=0)
+    let after_inactive_accepted: |buffer_lib|::ByteBuffer = must_push_u32(move after_adapter_fix_hi, 1u32);
+    let after_inactive_count: |buffer_lib|::ByteBuffer = must_push_u32(move after_inactive_accepted, 0u32);
+    // Cases 3..7: rejected (accepted=0, count=0)
+    let obs_done: |buffer_lib|::ByteBuffer = append_rejected_group_tail(move after_inactive_count, 5u64);
+    let obs_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@obs_done.run);
+    let obs_length: u64 = obs_done.length;
+    let verified: bool = match obs_length <= obs_storage.length {
+        false -> false,
+        true -> |stage_checks|::verify_test_group_observations(@controls, @obs_storage[0..obs_length])
+    };
+    |buffer_lib|::buffer_close(move obs_done);
+    |stage_checks|::test_group_control_pack_close(move controls);
+    require_true(verified);
+
+    machine append_rejected_group_tail(
+        obs_buffer: |buffer_lib|::ByteBuffer,
+        remaining: u64
+    ) -> |buffer_lib|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> move obs_buffer,
+            false -> {
+                let after_zero_accept: |buffer_lib|::ByteBuffer = must_push_u32(move obs_buffer, 0u32);
+                let after_zero_count: |buffer_lib|::ByteBuffer = must_push_u32(move after_zero_accept, 0u32);
+                append_rejected_group_tail(move after_zero_count, remaining - 1u64)
+            }
+        }
+    }
+}
+
+public machine test_observation_headers()
+    satisfies HostedTests::run
+    reaches none
+    crashes? Trap {
+    let preparing_source: @[u8] = "product.omg|system|";
+    let valid_preparing: [u8; 25] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        11u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        12u8,
+        0u8,
+        0u8,
+        0u8,
+        18u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    require_true(|projection|::verify_preparing_root_bytes(@valid_preparing[..], preparing_source, "product.omg"));
+    require_true(!|projection|::verify_preparing_root_bytes(@valid_preparing[..], preparing_source, "other.omg"));
+    let scoped_header: [u8; 17] = [
+        0u8,
+        42u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    require_true(|projection|::verify_scoped_observer_header(@scoped_header[..], 2u64, 1u64));
+    require_true(!|projection|::verify_scoped_observer_header(@scoped_header[..], 2u64, 0u64));
+    let join_header: [u8; 53] = [
+        0u8,
+        42u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    require_true(|projection|::verify_test_group_join_header(@join_header[..], 1u64));
+    require_true(!|projection|::verify_test_group_join_header(@join_header[..], 2u64));
+}
+
+public machine test_posix_relpath()
+    satisfies HostedTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    require_true(|projection|::run_posix_relpath_test());
+}
+
+public machine test_json_helpers()
+    satisfies HostedTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    require_true(|projection|::run_json_helpers_test());
+}
+
+public machine test_sha_part()
+    satisfies HostedTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    require_true(|projection|::run_sha_part_test());
+}
+
+public machine test_packet_projection_and_reach_suite()
+    satisfies HostedTests::run
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    require_true(|projection|::run_packet_projection_self_test());
+}

@@ -1,0 +1,211 @@
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {compiler_cases}/fixtures.omg as fixtures_lib;
+use {compiler_cases}/runner.omg as case_runner;
+use {compiler_cases}/sources.omg as source_lib;
+use {construct_host}/cli_io.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {omega}/language/core/authority/process_authority.omg as process_auth;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {services_host}/runner.omg;
+use {services_lib}/deployment_suites.omg as suites;
+use {services_lib}/packet_helpers.omg as helpers;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg as stderr_console;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// End-to-end host verification of all 10 `services/*.py` suites, authored
+// `compiler_cases` fixtures, `construct_omega.epsilon` embedding, and `process_domain` lookup.
+machine main()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let root_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
+    match blocks? |cli_io|::resolve_repo_root_buffer("", move root_init) {
+        |source_lib|::RootOutcome::Failed { buffer as kept } -> {
+            |buffer_lib|::buffer_close(move kept);
+            |stderr_console|::ErrorConsole::write_line("services_tests_cli: cannot resolve repo root");
+            |process_exit|::ProcessExit::exit_process(1)
+        },
+        |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
+            let ok: bool = blocks? run_all_checks(@root_buffer);
+            |buffer_lib|::buffer_close(move root_buffer);
+            transition ok {
+                true -> {
+                    |console|::Console::write_line("services_tests_cli: all 10 suites + fixtures + embedding passed");
+                    |process_exit|::ProcessExit::exit_process(0)
+                },
+                false -> {
+                    |stderr_console|::ErrorConsole::write_line("services_tests_cli: verification failed");
+                    |process_exit|::ProcessExit::exit_process(1)
+                }
+            }
+        }
+    }
+
+    machine run_all_checks(
+        root_buffer: @|buffer_lib|::ByteBuffer
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+        crashes? Trap
+        crashes? Abort {
+        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_buffer.run);
+        let len_value: u64 = root_buffer.length;
+        transition len_value <= storage.length {
+            false -> false,
+            true -> blocks? check_with_root(@storage[0..len_value])
+        }
+    }
+
+    machine check_with_root(
+        repo_root: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+        crashes? Trap
+        crashes? Abort {
+        let bank: |runner|::HostFixtureBank = blocks? |runner|::load_services_fixture_bank(repo_root);
+        let count_ok: bool = |runner|::total_deployment_case_count() == 541u64;
+        let cases_ok: bool = verify_all_deployment_cases(@bank, 0u64, |runner|::total_deployment_case_count());
+        let embed_ok: bool = verify_embedding_and_lookup(@bank);
+        |runner|::host_fixture_bank_close(move bank);
+        let authored_ok: bool = blocks? verify_authored_suites(repo_root);
+        count_ok && cases_ok && embed_ok && authored_ok
+    }
+
+    machine verify_all_deployment_cases(
+        bank: @|runner|::HostFixtureBank,
+        case_index: u64,
+        total_count: u64
+    ) -> bool
+        requires case_index <= total_count
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort
+        terminates by total_count - case_index {
+        transition case_index == total_count {
+            true -> true,
+            false -> {
+                let candidate: |suites|::DeploymentCase = |runner|::build_case_by_global_index(bank, case_index);
+                let ok: bool = |runner|::verify_case_packet_invariants(@candidate);
+                match ok {
+                    true -> {},
+                    false -> {
+                        |stderr_console|::ErrorConsole::write("services_tests_cli: failed deployment case ");
+                        |cli_io|::stderr_write_buffer_line(@candidate.case_name);
+                    }
+                };
+                |suites|::deployment_case_close(move candidate);
+                transition ok {
+                    false -> false,
+                    true -> verify_all_deployment_cases(bank, case_index + 1u64, total_count)
+                }
+            }
+        }
+    }
+
+    machine verify_embedding_and_lookup(
+        bank: @|runner|::HostFixtureBank
+    ) -> bool
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        let lookup_case: |suites|::DeploymentCase = |runner|::find_case_by_name(bank, "build-selection-grants-no-domain");
+        let lookup_ok: bool = lookup_case.valid;
+        let eps_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@bank.construct_omega_epsilon.run);
+        let pkt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@lookup_case.wire_packet.run);
+        let eps_len: u64 = bank.construct_omega_epsilon.length;
+        let pkt_len: u64 = lookup_case.wire_packet.length;
+        let embed_ok: bool = match lookup_ok && eps_len <= eps_storage.length && pkt_len <= pkt_storage.length {
+            false -> false,
+            true -> {
+                let embedded: |buffer_lib|::BufferGrowOutcome = |helpers|::build_constructor_embedding(
+                    "// compiler library\n",
+                    @eps_storage[0..eps_len],
+                    @pkt_storage[0..pkt_len],
+                    ""
+                );
+                match move embedded {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        false
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as full } -> {
+                        let non_empty: bool = full.length > eps_len;
+                        |buffer_lib|::buffer_close(move full);
+                        non_empty
+                    }
+                }
+            }
+        };
+        |suites|::deployment_case_close(move lookup_case);
+        lookup_ok && embed_ok
+    }
+
+    machine verify_authored_suites(
+        repo_root: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
+        crashes? Trap
+        crashes? Abort {
+        transition |case_runner|::case_store_open() {
+            |case_runner|::CaseStoreOutcome::Failed -> false,
+            |case_runner|::CaseStoreOutcome::Ok { store as store_init } -> {
+                let first_load: |fixtures_lib|::LoadSuiteOutcome = blocks? |fixtures_lib|::load_relative_suite(
+                    repo_root,
+                    "tests/fixtures/bootstrap/compiler_cases/service_identity",
+                    0u32,
+                    move store_init
+                );
+                match move first_load {
+                    |fixtures_lib|::LoadSuiteOutcome::Failed { store } -> {
+                        |case_runner|::case_store_close(move store);
+                        false
+                    },
+                    |fixtures_lib|::LoadSuiteOutcome::Ok { store as store_one } -> {
+                        let second_load: |fixtures_lib|::LoadSuiteOutcome = blocks? |fixtures_lib|::load_relative_suite(
+                            repo_root,
+                            "tests/fixtures/bootstrap/compiler_cases/terminal_call_arguments",
+                            0u32,
+                            move store_one
+                        );
+                        match move second_load {
+                            |fixtures_lib|::LoadSuiteOutcome::Failed { store } -> {
+                                |case_runner|::case_store_close(move store);
+                                false
+                            },
+                            |fixtures_lib|::LoadSuiteOutcome::Ok { store as store_two } -> {
+                                let third_load: |fixtures_lib|::LoadSuiteOutcome = blocks? |fixtures_lib|::load_relative_suite(
+                                    repo_root,
+                                    "tests/fixtures/bootstrap/compiler_cases/byte_conversion_refusals",
+                                    0u32,
+                                    move store_two
+                                );
+                                match move third_load {
+                                    |fixtures_lib|::LoadSuiteOutcome::Failed { store } -> {
+                                        |case_runner|::case_store_close(move store);
+                                        false
+                                    },
+                                    |fixtures_lib|::LoadSuiteOutcome::Ok { store as final_store } -> {
+                                        let count_ok: bool = final_store.count > 0u64;
+                                        |case_runner|::case_store_close(move final_store);
+                                        count_ok
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

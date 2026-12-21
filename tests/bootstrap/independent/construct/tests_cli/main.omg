@@ -1,0 +1,1524 @@
+use {compiled_bootstrap}/process.omg as process_lib;
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {compiler_cases}/sha256_stream.omg;
+use {compiler_cases}/sources.omg as source_lib;
+use {construct_host}/capture.omg as capture_lib;
+use {construct_host}/cli_io.omg;
+use {construct_host}/deployment_verify.omg as verify_lib;
+use {construct_host}/git_ops.omg;
+use {construct_lib}/alpha_ocreq.omg;
+use {construct_lib}/hosted_graph.omg;
+use {construct_lib}/literal_parser.omg;
+use {construct_lib}/space_runs.omg;
+use {construct_lib}/wire_v2.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {omega}/language/core/authority/process_authority.omg as process_auth;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {omega}/language/core/process/process_exit.omg;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/console/console.omg;
+use {system}/console/stderr.omg as stderr_console;
+use {system}/filesystem/filesystem.omg;
+use {system}/filesystem/filesystem_host.omg as filesystem_paths;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Host-side integration & wire v2 scale/mutation test suite replacing
+// `deployment_source_rows/test.py` and host tests in `test_construct.py`.
+data ParsedU8Byte [copy] {
+    ok: bool;
+    byte_value: u8;
+    next_cursor: u64;
+}
+
+machine open_text(
+    text: @[u8]
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |buffer_lib|::buffer_open(1024u64) {
+        |buffer_lib|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer } ->
+            match text.length == 0u64 {
+                true -> move buffer,
+                false ->
+                    match |buffer_lib|::buffer_push_slice(move buffer, text) {
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> move grown,
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
+                    }
+            }
+    }
+}
+
+machine fail_with(
+    message: @[u8]
+) -> bool
+    reaches |process_auth|::StandardError {
+    |stderr_console|::ErrorConsole::write_line(message);
+    false
+}
+
+machine main()
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let literal_ok: bool = test_literal_parser_and_malformed_packets();
+    let adversarial_ok: bool = test_adversarial_literal_parser();
+    let observed_ok: bool = test_observed_product_graph_validation();
+    let scale_ok: bool = test_scale_ceiling_packet();
+    let space_ok: bool = test_space_runs_and_specialize();
+    let ocreq_ok: bool = test_alpha_ocreq_host();
+    let location_ok: bool = test_locate_reported_location_boundaries();
+    let repo_ok: bool = blocks? test_repository_capture_and_verify();
+    let verify_ok: bool = blocks? test_deployment_origins_and_drw2_parity();
+    let git_ok: bool = blocks? test_temporary_git_revision_roundtrip();
+    transition literal_ok && adversarial_ok && observed_ok && scale_ok && space_ok && ocreq_ok && location_ok && repo_ok && verify_ok && git_ok {
+        true -> {
+            |console|::Console::write_line("construct_tests_cli: all 10 suites passed");
+            |process_exit|::ProcessExit::exit_process(0)
+        },
+        false -> {
+            |stderr_console|::ErrorConsole::write_line("construct_tests_cli: test failure");
+            |process_exit|::ProcessExit::exit_process(1)
+        }
+    }
+}
+
+machine build_minimal_v2_packet(
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |wire_v2|::encoder_open() {
+        |wire_v2|::EncoderOpenResult::Failed -> {
+            crash Trap;
+        },
+        |wire_v2|::EncoderOpenResult::Ok { encoder as step_zero } ->
+            match |wire_v2|::encoder_add_package(move step_zero, "omega", |wire_v2|::ROLE_CORE) {
+                |wire_v2|::EncoderStepResult::Failed { encoder as kept } -> {
+                    |wire_v2|::encoder_close(move kept);
+                    open_text("")
+                },
+                |wire_v2|::EncoderStepResult::Ok { encoder as step_one } ->
+                    match |wire_v2|::encoder_add_unit(move step_one, 0u32, "machine entry_start() {}\n", "main.omg") {
+                        |wire_v2|::EncoderStepResult::Failed { encoder as kept } -> {
+                            |wire_v2|::encoder_close(move kept);
+                            open_text("")
+                        },
+                        |wire_v2|::EncoderStepResult::Ok { encoder as step_two } ->
+                            match |wire_v2|::encoder_add_build_source(move step_two, 0u32, "build.omg", "machine build(plan: @mutable BuildPlan) {}\n") {
+                                |wire_v2|::EncoderStepResult::Failed { encoder as kept } -> {
+                                    |wire_v2|::encoder_close(move kept);
+                                    open_text("")
+                                },
+                                |wire_v2|::EncoderStepResult::Ok { encoder as step_three } ->
+                                    match |wire_v2|::encoder_add_build_entry(move step_three, 0u32, 0u32) {
+                                        |wire_v2|::EncoderStepResult::Failed { encoder as kept } -> {
+                                            |wire_v2|::encoder_close(move kept);
+                                            open_text("")
+                                        },
+                                        |wire_v2|::EncoderStepResult::Ok { encoder as step_four } ->
+                                            match |wire_v2|::encoder_set_entry(move step_four, 0u32, "entry_start") {
+                                                |wire_v2|::EncoderStepResult::Failed { encoder as kept } -> {
+                                                    |wire_v2|::encoder_close(move kept);
+                                                    open_text("")
+                                                },
+                                                |wire_v2|::EncoderStepResult::Ok { encoder as step_five } ->
+                                                    match |wire_v2|::encoder_encode(move step_five, |wire_v2|::PURPOSE_EXECUTABLE, false) {
+                                                        |wire_v2|::EncoderStepResult::Failed { encoder as kept } -> {
+                                                            |wire_v2|::encoder_close(move kept);
+                                                            open_text("")
+                                                        },
+                                                        |wire_v2|::EncoderStepResult::Ok { encoder as done_enc } -> {
+                                                            let out_init: |buffer_lib|::ByteBuffer = open_text("");
+                                                            let pkt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@done_enc.packet_buffer.run);
+                                                            let pkt_len: u64 = done_enc.packet_buffer.length;
+                                                            transition pkt_len <= pkt_storage.length {
+                                                                false -> {
+                                                                    |wire_v2|::encoder_close(move done_enc);
+                                                                    move out_init
+                                                                },
+                                                                true -> {
+                                                                    let copied: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(
+                                                                        move out_init,
+                                                                        @pkt_storage[0..pkt_len]
+                                                                    );
+                                                                    |wire_v2|::encoder_close(move done_enc);
+                                                                    match copied {
+                                                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+                                                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine test_literal_parser_and_malformed_packets(
+) -> bool
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+    crashes? Trap
+    crashes? Abort {
+    let sample_construct: @[u8] = "CLI_PACKAGES = (\n    ('omega', 'source/library/core', 1),\n    ('system', 'source/library/system', 2),\n    ('product', 'source/application', 0),\n)\nCLI_DEPENDENCIES = {\n    'product': ('omega', 'system'),\n    ('product', 'build'): ('omega',),\n}\n";
+    transition |hosted_graph|::hosted_graph_from_construct_py(sample_construct) {
+        |hosted_graph|::HostedGraphBuildOutcome::Failed -> fail_with("literal_parser failed on sample CLI_PACKAGES/CLI_DEPENDENCIES"),
+        |hosted_graph|::HostedGraphBuildOutcome::Ok { graph } -> {
+            let pkg_count: u64 = |hosted_graph|::hosted_graph_package_count(@graph);
+            let prod_edges: u64 = |hosted_graph|::hosted_graph_product_edge_count(@graph);
+            let build_edges: u64 = |hosted_graph|::hosted_graph_build_edge_count(@graph);
+            let role_omega: u32 = |hosted_graph|::hosted_graph_package_role(@graph, 0u64);
+            let role_system: u32 = |hosted_graph|::hosted_graph_package_role(@graph, 1u64);
+            let role_product: u32 = |hosted_graph|::hosted_graph_package_role(@graph, 2u64);
+            let product_index: i64 = |hosted_graph|::hosted_graph_find_package(@graph, "product");
+            |hosted_graph|::hosted_graph_close(move graph);
+            let parsed_ok: bool = pkg_count == 3u64 && prod_edges == 2u64 && build_edges == 1u64 && role_omega == |wire_v2|::ROLE_CORE && role_system == |wire_v2|::ROLE_BUNDLED
+                && role_product == |wire_v2|::ROLE_APPLICATION && product_index == 2i64;
+            transition parsed_ok {
+                false -> fail_with("literal_parser graph structure mismatch"),
+                true -> test_malformed_packet_variants()
+            }
+        }
+    }
+
+    machine test_malformed_packet_variants(
+    ) -> bool
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        let valid_packet: |buffer_lib|::ByteBuffer = build_minimal_v2_packet();
+        let pkt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@valid_packet.run);
+        let pkt_cap: u64 = pkt_storage.length;
+        let pkt_len: u64 = valid_packet.length;
+        transition pkt_len <= pkt_cap {
+            false -> {
+                |buffer_lib|::buffer_close(move valid_packet);
+                fail_with("malformed test: corrupt baseline slice")
+            },
+            true -> {
+                let pkt_slice: @[u8] = @pkt_storage[0..pkt_len];
+                let baseline_ok: bool = |verify_lib|::parse_packet_view(pkt_slice).valid;
+                let mutations_ok: bool = match baseline_ok {
+                    false -> false,
+                    true -> check_mutated_headers(pkt_slice)
+                };
+                |buffer_lib|::buffer_close(move valid_packet);
+                match mutations_ok {
+                    true -> true,
+                    false -> fail_with("malformed packet mutation check failed")
+                }
+            }
+        }
+    }
+
+    machine check_mutated_headers(
+        baseline: @[u8]
+    ) -> bool
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let baseline_len: u64 = baseline.length;
+        let empty_rejected: bool = !|verify_lib|::parse_packet_view("").valid;
+        let short_rejected: bool = match baseline_len >= 1u64 {
+            false -> true,
+            true -> !|verify_lib|::parse_packet_view(@baseline[0..(baseline_len - 1u64)]).valid
+        };
+        let truncated_ok: bool = empty_rejected && short_rejected;
+        let bad_purpose: bool = !rejects_word_mutation(baseline, 0u64, 99u32);
+        let bad_version_zero: bool = !rejects_word_mutation(baseline, 4u64, 0u32);
+        let bad_version_three: bool = !rejects_word_mutation(baseline, 4u64, 3u32);
+        let bad_pkg_cap: bool = !rejects_word_mutation(baseline, 8u64, 2049u32);
+        let bad_edge_cap: bool = !rejects_word_mutation(baseline, 12u64, 4097u32);
+        let bad_unit_cap: bool = !rejects_word_mutation(baseline, 16u64, 16385u32);
+        let bad_entry_unit: bool = !rejects_word_mutation(baseline, 20u64, 5u32);
+        let bad_entry_span: bool = !rejects_word_mutation(baseline, 24u64, 999999u32);
+        let bad_arena_len: bool = !rejects_word_mutation(baseline, 32u64, 999999u32);
+        let bad_build_cap: bool = !rejects_word_mutation(baseline, 36u64, 2049u32);
+        let bad_role: bool = !rejects_word_mutation(baseline, 48u64, 9u32);
+        let bad_role_four: bool = !rejects_word_mutation(baseline, 48u64, 4u32);
+        truncated_ok && bad_purpose && bad_version_zero && bad_version_three && bad_pkg_cap && bad_edge_cap && bad_unit_cap && bad_entry_unit
+            && bad_entry_span && bad_arena_len && bad_build_cap && bad_role && bad_role_four
+    }
+
+    machine rejects_word_mutation(
+        baseline: @[u8],
+        word_offset: u64,
+        new_word: u32
+    ) -> bool
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        mutable copy: |buffer_lib|::ByteBuffer = open_text("");
+        match |buffer_lib|::buffer_push_slice(move copy, baseline) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                true
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as mut_buffer } -> {
+                mutable writable: |buffer_lib|::ByteBuffer = move mut_buffer;
+                let wrote: bool = |buffer_lib|::buffer_write_u32_le_at(@mutable writable, word_offset, new_word);
+                let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@writable.run);
+                let storage_cap: u64 = storage.length;
+                let writable_length: u64 = writable.length;
+                transition wrote && writable_length <= storage_cap {
+                    false -> {
+                        |buffer_lib|::buffer_close(move writable);
+                        true
+                    },
+                    true -> {
+                        let valid_after: bool = |verify_lib|::parse_packet_view(@storage[0..writable_length]).valid;
+                        |buffer_lib|::buffer_close(move writable);
+                        valid_after
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine test_scale_ceiling_packet(
+) -> bool
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+    crashes? Trap
+    crashes? Abort {
+    transition |wire_v2|::encoder_open() {
+        |wire_v2|::EncoderOpenResult::Failed -> fail_with("scale test: failed opening encoder"),
+        |wire_v2|::EncoderOpenResult::Ok { encoder } -> {
+            let after_pkgs: |wire_v2|::EncoderStepResult = add_many_packages(move encoder, 0u64, 2048u64);
+            match move after_pkgs {
+                |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> {
+                    |wire_v2|::encoder_close(move bad);
+                    fail_with("scale test: failed adding 2048 packages")
+                },
+                |wire_v2|::EncoderStepResult::Ok { encoder as with_pkgs } -> {
+                    let after_edges: |wire_v2|::EncoderStepResult = add_many_edges(move with_pkgs, 0u64, 4096u64);
+                    match move after_edges {
+                        |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> {
+                            |wire_v2|::encoder_close(move bad);
+                            fail_with("scale test: failed adding 4096 edges")
+                        },
+                        |wire_v2|::EncoderStepResult::Ok { encoder as with_edges } -> {
+                            let after_units: |wire_v2|::EncoderStepResult = add_many_units(move with_edges, 0u64, 14336u64);
+                            match move after_units {
+                                |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> {
+                                    |wire_v2|::encoder_close(move bad);
+                                    fail_with("scale test: failed adding 14336 units")
+                                },
+                                |wire_v2|::EncoderStepResult::Ok { encoder as with_units } -> {
+                                    let after_builds: |wire_v2|::EncoderStepResult = add_many_builds(move with_units, 0u64, 2048u64);
+                                    match move after_builds {
+                                        |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> {
+                                            |wire_v2|::encoder_close(move bad);
+                                            fail_with("scale test: failed adding 2048 build sources and entries")
+                                        },
+                                        |wire_v2|::EncoderStepResult::Ok { encoder as with_builds } -> finish_scale_check(move with_builds)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine add_many_packages(
+        encoder: |wire_v2|::DeploymentEncoder,
+        package_index: u64,
+        limit: u64
+    ) -> |wire_v2|::EncoderStepResult
+        requires package_index <= limit && limit <= |wire_v2|::MAX_WIRE_WORD
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by limit - package_index {
+        transition package_index == limit {
+            true -> |wire_v2|::EncoderStepResult::Ok { encoder: move encoder },
+            false -> {
+                let role: u32 = match package_index == 0u64 {
+                    true -> |wire_v2|::ROLE_CORE,
+                    false -> |wire_v2|::ROLE_PRODUCT
+                };
+                match |wire_v2|::encoder_add_package(move encoder, "pkg", role) {
+                    |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> |wire_v2|::EncoderStepResult::Failed { encoder: move bad },
+                    |wire_v2|::EncoderStepResult::Ok { encoder as next } -> add_many_packages(move next, package_index + 1u64, limit)
+                }
+            }
+        }
+    }
+
+    machine add_many_edges(
+        encoder: |wire_v2|::DeploymentEncoder,
+        edge_index: u64,
+        limit: u64
+    ) -> |wire_v2|::EncoderStepResult
+        requires edge_index <= limit
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by limit - edge_index {
+        transition edge_index == limit {
+            true -> |wire_v2|::EncoderStepResult::Ok { encoder: move encoder },
+            false -> {
+                let requester: u32 = ((edge_index % 2047u64) + 1u64) as u32;
+                match |wire_v2|::encoder_add_edge(move encoder, requester, 0u32, "omega") {
+                    |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> |wire_v2|::EncoderStepResult::Failed { encoder: move bad },
+                    |wire_v2|::EncoderStepResult::Ok { encoder as next } -> add_many_edges(move next, edge_index + 1u64, limit)
+                }
+            }
+        }
+    }
+
+    machine add_many_units(
+        encoder: |wire_v2|::DeploymentEncoder,
+        unit_index: u64,
+        limit: u64
+    ) -> |wire_v2|::EncoderStepResult
+        requires unit_index <= limit
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by limit - unit_index {
+        transition unit_index == limit {
+            true -> |wire_v2|::EncoderStepResult::Ok { encoder: move encoder },
+            false -> {
+                let owner: u32 = (unit_index % 2048u64) as u32;
+                match |wire_v2|::encoder_add_unit(move encoder, owner, "machine entry_start() {}\n", "u.omg") {
+                    |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> |wire_v2|::EncoderStepResult::Failed { encoder: move bad },
+                    |wire_v2|::EncoderStepResult::Ok { encoder as next } -> add_many_units(move next, unit_index + 1u64, limit)
+                }
+            }
+        }
+    }
+
+    machine add_many_builds(
+        encoder: |wire_v2|::DeploymentEncoder,
+        package_index: u64,
+        limit: u64
+    ) -> |wire_v2|::EncoderStepResult
+        requires package_index <= limit && limit <= |wire_v2|::MAX_WIRE_WORD
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by limit - package_index {
+        transition package_index == limit {
+            true -> |wire_v2|::EncoderStepResult::Ok { encoder: move encoder },
+            false ->
+                match |wire_v2|::encoder_add_build_source(move encoder, package_index as u32, "build.omg", "machine build(plan: @mutable BuildPlan) {}\n") {
+                    |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> |wire_v2|::EncoderStepResult::Failed { encoder: move bad },
+                    |wire_v2|::EncoderStepResult::Ok { encoder as with_source } ->
+                        match |wire_v2|::encoder_add_build_entry(move with_source, package_index as u32, package_index as u32) {
+                            |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> |wire_v2|::EncoderStepResult::Failed { encoder: move bad },
+                            |wire_v2|::EncoderStepResult::Ok { encoder as with_entry } -> add_many_builds(move with_entry, package_index + 1u64, limit)
+                        }
+                }
+        }
+    }
+
+    machine finish_scale_check(
+        encoder: |wire_v2|::DeploymentEncoder
+    ) -> bool
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        transition |wire_v2|::encoder_set_entry(move encoder, 0u32, "entry_start") {
+            |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> {
+                |wire_v2|::encoder_close(move bad);
+                fail_with("scale test: failed setting entry")
+            },
+            |wire_v2|::EncoderStepResult::Ok { encoder as ready } ->
+                match |wire_v2|::encoder_encode(move ready, |wire_v2|::PURPOSE_EXECUTABLE, false) {
+                    |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> {
+                        |wire_v2|::encoder_close(move bad);
+                        fail_with("scale test: encoder_encode failed at full 16384-unit ceiling")
+                    },
+                    |wire_v2|::EncoderStepResult::Ok { encoder as finished } -> {
+                        let pkt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@finished.packet_buffer.run);
+                        let pkt_len: u64 = finished.packet_buffer.length;
+                        transition pkt_len <= pkt_storage.length {
+                            false -> {
+                                |wire_v2|::encoder_close(move finished);
+                                fail_with("scale test: packet buffer length out of bounds")
+                            },
+                            true -> {
+                                let view: |verify_lib|::PacketView = |verify_lib|::parse_packet_view(@pkt_storage[0..pkt_len]);
+                                let view_ok: bool = view.valid && view.package_count == 2048u64 && view.edge_count == 4096u64 && view.unit_count == 14336u64
+                                    && view.build_source_count == 2048u64;
+                                |wire_v2|::encoder_close(move finished);
+                                match view_ok {
+                                    true -> true,
+                                    false -> fail_with("scale test: parse_packet_view rejected 16384-unit ceiling packet")
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+machine test_repository_capture_and_verify(
+) -> bool
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let root_init: |buffer_lib|::ByteBuffer = open_text("");
+    match blocks? |cli_io|::resolve_repo_root_buffer("", move root_init) {
+        |source_lib|::RootOutcome::Failed { buffer as kept } -> {
+            |buffer_lib|::buffer_close(move kept);
+            fail_with("repo test: cannot locate repo root")
+        },
+        |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
+            let root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_buffer.run);
+            let root_len: u64 = root_buffer.length;
+            transition root_len <= root_storage.length {
+                false -> {
+                    |buffer_lib|::buffer_close(move root_buffer);
+                    false
+                },
+                true -> {
+                    let ok: bool = blocks? check_repo_root(@root_storage[0..root_len]);
+                    |buffer_lib|::buffer_close(move root_buffer);
+                    ok
+                }
+            }
+        }
+    }
+
+    machine check_repo_root(
+        repo_root: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        match blocks? |verify_lib|::load_historical_construct_graph(repo_root, "") {
+            |hosted_graph|::HostedGraphBuildOutcome::Failed -> fail_with("repo test: failed parsing repo construct.py"),
+            |hosted_graph|::HostedGraphBuildOutcome::Ok { graph as active_graph } ->
+                match blocks? |git_ops|::hosted_imports_read(repo_root, "", false) {
+                    |git_ops|::BytesOutcome::Failed -> {
+                        |hosted_graph|::hosted_graph_close(move active_graph);
+                        fail_with("repo test: failed reading hosted-imports.sources")
+                    },
+                    |git_ops|::BytesOutcome::Ok { bytes as imports_buffer } -> {
+                        let imp_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@imports_buffer.run);
+                        let imp_len: u64 = imports_buffer.length;
+                        transition imp_len <= imp_storage.length {
+                            false -> {
+                                |buffer_lib|::buffer_close(move imports_buffer);
+                                |hosted_graph|::hosted_graph_close(move active_graph);
+                                false
+                            },
+                            true -> {
+                                let ok: bool = blocks? capture_and_verify_omega(repo_root, @active_graph, @imp_storage[0..imp_len]);
+                                |buffer_lib|::buffer_close(move imports_buffer);
+                                |hosted_graph|::hosted_graph_close(move active_graph);
+                                ok
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine capture_and_verify_omega(
+        repo_root: @[u8],
+        active_graph: @|hosted_graph|::HostedGraph,
+        imports_tsv: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        match blocks? |capture_lib|::capture_deployment_packet(
+                repo_root,
+                "",
+                active_graph,
+                "omega",
+                |wire_v2|::PURPOSE_EXECUTABLE,
+                true,
+                "",
+                "main",
+                imports_tsv
+            ) {
+            |capture_lib|::CapturePacketOutcome::Failed { packet as unused_pkt, detail } -> {
+                |buffer_lib|::buffer_close(move unused_pkt);
+                |cli_io|::stderr_write_buffer_line(@detail);
+                |buffer_lib|::buffer_close(move detail);
+                false
+            },
+            |capture_lib|::CapturePacketOutcome::Ok { packet, detail as unused } -> {
+                |buffer_lib|::buffer_close(move unused);
+                let pkt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packet.run);
+                let pkt_len: u64 = packet.length;
+                transition pkt_len <= pkt_storage.length {
+                    false -> {
+                        |buffer_lib|::buffer_close(move packet);
+                        false
+                    },
+                    true -> {
+                        let verified: bool = match blocks? |verify_lib|::verify_deployment_packet(
+                                @pkt_storage[0..pkt_len],
+                                repo_root,
+                                "",
+                                true,
+                                imports_tsv,
+                                true,
+                                active_graph
+                            ) {
+                            |verify_lib|::VerifyOutcome { passed, detail } -> {
+                                let ok_bool: bool = match passed {
+                                    true -> true,
+                                    false -> {
+                                        |cli_io|::stderr_write_buffer_line(@detail);
+                                        false
+                                    }
+                                };
+                                |buffer_lib|::buffer_close(move detail);
+                                ok_bool
+                            }
+                        };
+                        let units_ok: bool = match verified {
+                            false -> false,
+                            true -> blocks? verify_omega_units_and_installed_core(repo_root, @pkt_storage[0..pkt_len])
+                        };
+                        |buffer_lib|::buffer_close(move packet);
+                        match units_ok {
+                            true -> true,
+                            false -> fail_with("repo test: verify_deployment_packet or installed_core check failed on working-tree omega")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine verify_omega_units_and_installed_core(
+        repo_root: @[u8],
+        pkt_slice: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        let view: |verify_lib|::PacketView = |verify_lib|::parse_packet_view(pkt_slice);
+        let has_parse: bool = view.valid && packet_contains_unit(pkt_slice, view, "commands/parse.omg", 0u64, view.unit_count);
+        let has_format: bool = view.valid && packet_contains_unit(pkt_slice, view, "commands/format.omg", 0u64, view.unit_count);
+        let has_old_source: bool = view.valid && packet_contains_unit(pkt_slice, view, "commands/source.omg", 0u64, view.unit_count);
+        let has_project_build: bool = view.valid && packet_contains_unit(pkt_slice, view, "project_build/project_build.omg", 0u64, view.unit_count);
+        let parse_ok: bool = match has_parse {
+            true -> true,
+            false -> fail_with("repo test: missing commands/parse.omg in omega packet")
+        };
+        let format_ok: bool = match has_format {
+            true -> true,
+            false -> fail_with("repo test: missing commands/format.omg in omega packet")
+        };
+        let old_ok: bool = match !has_old_source {
+            true -> true,
+            false -> fail_with("repo test: unexpected stale commands/source.omg in omega packet")
+        };
+        let pb_ok: bool = match has_project_build {
+            true -> true,
+            false -> fail_with("repo test: missing project_build/project_build.omg in omega packet")
+        };
+        transition parse_ok && format_ok && old_ok && pb_ok {
+            false -> false,
+            true -> blocks? check_installed_core_default_build(repo_root, pkt_slice, view)
+        }
+    }
+
+    machine packet_contains_unit(
+        pkt_slice: @[u8],
+        view: |verify_lib|::PacketView,
+        target_path: @[u8],
+        unit_index: u64,
+        unit_count: u64
+    ) -> bool
+        requires unit_index <= unit_count
+        reaches none
+        terminates by unit_count - unit_index {
+        transition unit_index == unit_count {
+            true -> false,
+            false -> {
+                let row_offset: u64 = view.unit_offset +| (unit_index *| |wire_v2|::UNIT_ROW_BYTES);
+                transition row_offset <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 20u64 && row_offset <= pkt_slice.length - 20u64 {
+                    false -> false,
+                    true -> {
+                        let path_start: u64 = |buffer_lib|::read_u32_le(pkt_slice, row_offset + 12u64) as u64;
+                        let path_end: u64 = |buffer_lib|::read_u32_le(pkt_slice, row_offset + 16u64) as u64;
+                        let abs_start: u64 = view.arena_offset +| path_start;
+                        let abs_end: u64 = view.arena_offset +| path_end;
+                        transition path_start < path_end && path_end <= view.arena_length && abs_start <= abs_end && abs_end <= pkt_slice.length {
+                            false -> false,
+                            true ->
+                                match |buffer_lib|::bytes_equal(@pkt_slice[abs_start..abs_end], target_path) {
+                                    true -> true,
+                                    false -> packet_contains_unit(pkt_slice, view, target_path, unit_index + 1u64, unit_count)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_installed_core_default_build(
+        repo_root: @[u8],
+        pkt_slice: @[u8],
+        view: |verify_lib|::PacketView
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        let path_init: |buffer_lib|::ByteBuffer = open_text("");
+        match |source_lib|::join_path(repo_root, "source/application/execution/alpha_entry/installed_core.omg", move path_init) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                fail_with("installed_core check: join_path failed")
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_path } -> {
+                let outcome: |source_lib|::ReadFileOutcome = blocks? read_installed_core_file(@full_path);
+                |buffer_lib|::buffer_close(move full_path);
+                match move outcome {
+                    |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        fail_with("installed_core check: read_installed_core_file failed")
+                    },
+                    |source_lib|::ReadFileOutcome::Ok { buffer as pins_buffer } -> {
+                        let matched: bool = compare_pins_default_build(@pins_buffer, pkt_slice, view);
+                        |buffer_lib|::buffer_close(move pins_buffer);
+                        matched
+                    }
+                }
+            }
+        }
+    }
+
+    machine read_installed_core_file(
+        path_buffer: @|buffer_lib|::ByteBuffer
+    ) -> |source_lib|::ReadFileOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_buffer.run);
+        transition path_buffer.length <= storage.length {
+            false -> |source_lib|::ReadFileOutcome::Failed { buffer: open_text("") },
+            true -> blocks? read_sized_file(@storage[0..path_buffer.length])
+        }
+    }
+
+    machine read_sized_file(
+        file_path: @[u8]
+    ) -> |source_lib|::ReadFileOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition |byte_obs|::no_nul(file_path) {
+            false -> |source_lib|::ReadFileOutcome::Failed { buffer: open_text("") },
+            true ->
+                match blocks? |filesystem|::Filesystem::metadata_path(file_path as + |filesystem_paths|::Path) {
+                    |filesystem|::MetadataResult::Error { .. } -> |source_lib|::ReadFileOutcome::Failed { buffer: open_text("") },
+                    |filesystem|::MetadataResult::Ok { meta } -> {
+                        let exact_bytes: u64 = match meta.length > 0i64 {
+                            true -> meta.length as u64,
+                            false -> 0u64
+                        };
+                        match |buffer_lib|::buffer_open(exact_bytes) {
+                            |buffer_lib|::BufferOpenOutcome::Failed -> |source_lib|::ReadFileOutcome::Failed { buffer: open_text("") },
+                            |buffer_lib|::BufferOpenOutcome::Ok { buffer as sized_init } ->
+                                blocks? |process_lib|::read_host_file_exact(file_path, move sized_init)
+                        }
+                    }
+                }
+        }
+    }
+
+    machine compare_pins_default_build(
+        pins_buffer: @|buffer_lib|::ByteBuffer,
+        pkt_slice: @[u8],
+        view: |verify_lib|::PacketView
+    ) -> bool
+        reaches |process_auth|::StandardError {
+        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@pins_buffer.run);
+        transition pins_buffer.length <= storage.length {
+            false -> fail_with("installed_core check: pins_buffer length exceeds storage"),
+            true -> {
+                let pins_slice: @[u8] = @storage[0..pins_buffer.length];
+                mutable expected_digest: [u8; 32];
+                |sha256_stream|::sha256_digest_slice("", @mutable expected_digest);
+                match parse_default_build_digest(pins_slice, @mutable expected_digest) {
+                    false -> fail_with("installed_core check: parse_default_build_digest failed"),
+                    true ->
+                        match match_core_unit_digest(pkt_slice, view, @expected_digest, 0u64, view.build_source_count) {
+                            true -> true,
+                            false -> fail_with("installed_core check: match_core_unit_digest failed")
+                        }
+                }
+            }
+        }
+    }
+
+    machine parse_default_build_digest(
+        pins_slice: @[u8],
+        out_digest: @mutable [u8; 32]
+    ) -> bool
+        reaches none {
+        match |buffer_lib|::bytes_find_from(pins_slice, "public machine default_build(", 0u64) {
+            |buffer_lib|::FindOutcome::Missing -> false,
+            |buffer_lib|::FindOutcome::Found { offset as sig_start } ->
+                match sig_start <= pins_slice.length {
+                    false -> false,
+                    true ->
+                        match |buffer_lib|::bytes_find_from(pins_slice, "[", sig_start) {
+                            |buffer_lib|::FindOutcome::Missing -> false,
+                            |buffer_lib|::FindOutcome::Found { offset as body_bracket } ->
+                                match body_bracket +| 1u64 <= pins_slice.length {
+                                    false -> false,
+                                    true ->
+                                        match |buffer_lib|::bytes_find_from(pins_slice, "[", body_bracket +| 1u64) {
+                                            |buffer_lib|::FindOutcome::Missing -> false,
+                                            |buffer_lib|::FindOutcome::Found { offset as arr_start } ->
+                                                match arr_start +| 1u64 <= pins_slice.length {
+                                                    false -> false,
+                                                    true -> parse_u8_entries(pins_slice, arr_start +| 1u64, 0u64, out_digest)
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine parse_u8_entries(
+        pins_slice: @[u8],
+        cursor: u64,
+        slot_index: u64,
+        out_digest: @mutable [u8; 32]
+    ) -> bool
+        requires cursor <= pins_slice.length && slot_index <= 32u64
+        reaches none
+        terminates by 32u64 - slot_index {
+        transition slot_index == 32u64 {
+            true -> true,
+            false -> {
+                let first_digit: u64 = skip_to_digit(pins_slice, cursor);
+                transition first_digit < pins_slice.length {
+                    false -> false,
+                    true -> {
+                        let parsed: ParsedU8Byte = parse_single_u8(pins_slice, first_digit, 0u64);
+                        transition parsed.ok && parsed.next_cursor <= pins_slice.length {
+                            false -> false,
+                            true -> {
+                                out_digest[slot_index] = parsed.byte_value;
+                                parse_u8_entries(pins_slice, parsed.next_cursor, slot_index + 1u64, out_digest)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine skip_to_digit(
+        pins_slice: @[u8],
+        cursor: u64
+    ) -> u64
+        requires cursor <= pins_slice.length
+        ensures result >= cursor && result <= pins_slice.length
+        reaches none
+        terminates by pins_slice.length - cursor {
+        transition cursor == pins_slice.length {
+            true -> cursor,
+            false -> {
+                let byte_value: u8 = pins_slice[cursor];
+                match byte_value >= 48u8 && byte_value <= 57u8 {
+                    true -> cursor,
+                    false ->
+                        match byte_value == 93u8 {
+                            true -> pins_slice.length,
+                            false -> skip_to_digit(pins_slice, cursor + 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine parse_single_u8(
+        pins_slice: @[u8],
+        cursor: u64,
+        accum_value: u64
+    ) -> ParsedU8Byte
+        requires cursor <= pins_slice.length
+        ensures result.next_cursor >= cursor && result.next_cursor <= pins_slice.length
+        reaches none
+        terminates by pins_slice.length - cursor {
+        transition cursor == pins_slice.length {
+            true -> ParsedU8Byte { ok: false, byte_value: 0u8, next_cursor: cursor },
+            false -> {
+                let byte_value: u8 = pins_slice[cursor];
+                match byte_value >= 48u8 && byte_value <= 57u8 {
+                    true -> {
+                        let next_value: u64 = (accum_value *| 10u64) +| ((byte_value - 48u8) as u64);
+                        transition next_value <= 255u64 {
+                            false -> ParsedU8Byte { ok: false, byte_value: 0u8, next_cursor: cursor },
+                            true -> parse_single_u8(pins_slice, cursor + 1u64, next_value)
+                        }
+                    },
+                    false -> {
+                        transition accum_value <= 255u64 {
+                            false -> ParsedU8Byte { ok: false, byte_value: 0u8, next_cursor: cursor },
+                            true -> ParsedU8Byte {
+                                    ok: true,
+                                    byte_value: accum_value as u8,
+                                    next_cursor: skip_past_suffix(pins_slice, cursor)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine skip_past_suffix(
+        pins_slice: @[u8],
+        cursor: u64
+    ) -> u64
+        requires cursor <= pins_slice.length
+        ensures result >= cursor && result <= pins_slice.length
+        reaches none
+        terminates by pins_slice.length - cursor {
+        transition cursor == pins_slice.length {
+            true -> cursor,
+            false -> {
+                let byte_value: u8 = pins_slice[cursor];
+                match byte_value == 44u8 {
+                    true -> cursor + 1u64,
+                    false ->
+                        match byte_value == 93u8 {
+                            true -> cursor,
+                            false -> skip_past_suffix(pins_slice, cursor + 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine is_core_package(
+        pkt_slice: @[u8],
+        view: |verify_lib|::PacketView,
+        pkg_index: u64
+    ) -> bool
+        reaches none {
+        let row_offset: u64 = view.package_offset +| (pkg_index *| |wire_v2|::PACKAGE_ROW_BYTES);
+        transition pkg_index < view.package_count && row_offset <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 12u64 && row_offset <= pkt_slice.length - 12u64 {
+            false -> false,
+            true -> |buffer_lib|::read_u32_le(pkt_slice, row_offset + 8u64) == |wire_v2|::ROLE_CORE
+        }
+    }
+
+    machine match_core_unit_digest(
+        pkt_slice: @[u8],
+        view: |verify_lib|::PacketView,
+        expected_digest: @[u8; 32],
+        build_index: u64,
+        build_count: u64
+    ) -> bool
+        requires build_index <= build_count
+        reaches none
+        terminates by build_count - build_index {
+        transition build_index == build_count {
+            true -> false,
+            false -> {
+                let row_offset: u64 = view.build_source_offset +| (build_index *| |wire_v2|::BUILD_SOURCE_ROW_BYTES);
+                transition row_offset <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 20u64 && row_offset <= pkt_slice.length - 20u64 {
+                    false -> false,
+                    true -> {
+                        let pkg_index: u64 = |buffer_lib|::read_u32_le(pkt_slice, row_offset) as u64;
+                        let body_start: u64 = |buffer_lib|::read_u32_le(pkt_slice, row_offset + 4u64) as u64;
+                        let body_end: u64 = |buffer_lib|::read_u32_le(pkt_slice, row_offset + 8u64) as u64;
+                        let path_start: u64 = |buffer_lib|::read_u32_le(pkt_slice, row_offset + 12u64) as u64;
+                        let path_end: u64 = |buffer_lib|::read_u32_le(pkt_slice, row_offset + 16u64) as u64;
+                        let abs_path_start: u64 = view.arena_offset +| path_start;
+                        let abs_path_end: u64 = view.arena_offset +| path_end;
+                        let abs_body_start: u64 = view.arena_offset +| body_start;
+                        let abs_body_end: u64 = view.arena_offset +| body_end;
+                        let valid_row: bool = path_start < path_end && path_end <= view.arena_length && body_start <= body_end && body_end <= view.arena_length
+                            && abs_path_start <= abs_path_end && abs_path_end <= pkt_slice.length && abs_body_start <= abs_body_end && abs_body_end <= pkt_slice.length;
+                        transition valid_row {
+                            false -> false,
+                            true ->
+                                match is_core_package(pkt_slice, view, pkg_index) && |buffer_lib|::bytes_equal(
+                                        @pkt_slice[abs_path_start..abs_path_end],
+                                        "defaults/build.omg"
+                                    ) {
+                                    false -> match_core_unit_digest(pkt_slice, view, expected_digest, build_index + 1u64, build_count),
+                                    true -> {
+                                        mutable actual_digest: [u8; 32];
+                                        |sha256_stream|::sha256_digest_slice(@pkt_slice[abs_body_start..abs_body_end], @mutable actual_digest);
+                                        |sha256_stream|::digests_equal(@actual_digest, expected_digest)
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine test_temporary_git_revision_roundtrip(
+) -> bool
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let root_init: |buffer_lib|::ByteBuffer = open_text("");
+    match blocks? |cli_io|::resolve_repo_root_buffer("", move root_init) {
+        |source_lib|::RootOutcome::Failed { buffer as kept } -> {
+            |buffer_lib|::buffer_close(move kept);
+            fail_with("git test: cannot resolve repo root")
+        },
+        |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
+            let root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_buffer.run);
+            let root_len: u64 = root_buffer.length;
+            transition root_len <= root_storage.length {
+                false -> {
+                    |buffer_lib|::buffer_close(move root_buffer);
+                    fail_with("git test: invalid root slice")
+                },
+                true -> {
+                    let checked: |git_ops|::BytesOutcome = blocks? |git_ops|::resolve_revision(@root_storage[0..root_len], "HEAD");
+                    |buffer_lib|::buffer_close(move root_buffer);
+                    match move checked {
+                        |git_ops|::BytesOutcome::Failed -> fail_with("git test: resolve_revision HEAD failed"),
+                        |git_ops|::BytesOutcome::Ok { bytes as sha_buffer } -> {
+                            let sha_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@sha_buffer.run);
+                            let sha_len: u64 = sha_buffer.length;
+                            transition sha_len <= sha_storage.length {
+                                false -> {
+                                    |buffer_lib|::buffer_close(move sha_buffer);
+                                    fail_with("git test: HEAD did not resolve to lower-hex sha1")
+                                },
+                                true -> {
+                                    let valid_sha: bool = |git_ops|::is_lower_hex_git_oid(@sha_storage[0..sha_len]);
+                                    |buffer_lib|::buffer_close(move sha_buffer);
+                                    match valid_sha {
+                                        true -> true,
+                                        false -> fail_with("git test: HEAD did not resolve to lower-hex sha1")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine test_adversarial_literal_parser(
+) -> bool
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+    crashes? Trap
+    crashes? Abort {
+    let bad_trailing: @[u8] = "CLI_PACKAGES = (\n    ('omega', 'source/library/core', 1),\n) trailing\nCLI_DEPENDENCIES = {}\n";
+    let bad_unclosed: @[u8] = "CLI_PACKAGES = (\n    ('omega', 'source/library/core', 1),\n";
+    let bad_string: @[u8] = "CLI_PACKAGES = (\n    ('omega, 'source/library/core', 1),\n)\nCLI_DEPENDENCIES = {}\n";
+    let bad_dep_trailing: @[u8] = "CLI_PACKAGES = (\n    ('omega', 'source/library/core', 1),\n)\nCLI_DEPENDENCIES = {} extra\n";
+    transition expect_graph_rejected(bad_trailing) && expect_graph_rejected(bad_unclosed) && expect_graph_rejected(bad_string) && expect_graph_rejected(bad_dep_trailing) {
+        true -> true,
+        false -> fail_with("adversarial literal_parser failed to reject malformed construct.py")
+    }
+
+    machine expect_graph_rejected(
+        source: @[u8]
+    ) -> bool
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |hosted_graph|::hosted_graph_from_construct_py(source) {
+            |hosted_graph|::HostedGraphBuildOutcome::Failed -> true,
+            |hosted_graph|::HostedGraphBuildOutcome::Ok { graph } -> {
+                |hosted_graph|::hosted_graph_close(move graph);
+                false
+            }
+        }
+    }
+}
+
+machine test_observed_product_graph_validation(
+) -> bool
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+    crashes? Trap
+    crashes? Abort {
+    let inputs_script: @[u8] = "HOSTED_INPUTS = {\n    'core': ('omega_language_core', 'source/library/core', 1),\n    'system': 'system',\n    'build': (('omega', 'system'),),\n}\nCLI_PACKAGES, CLI_DEPENDENCIES = observed_graph(b'', HOSTED_INPUTS)\n";
+    let parsed_inputs_ok: bool = match |literal_parser|::parse_construct_graph_source(inputs_script) {
+        |literal_parser|::ConstructGraphParseOutcome::Failed -> fail_with("observed_graph test: failed parsing HOSTED_INPUTS"),
+        |literal_parser|::ConstructGraphParseOutcome::Historical { packages_tsv, dependencies_tsv } -> {
+            |buffer_lib|::buffer_close(move packages_tsv);
+            |buffer_lib|::buffer_close(move dependencies_tsv);
+            fail_with("observed_graph test: unexpected historical classification for HOSTED_INPUTS")
+        },
+        |literal_parser|::ConstructGraphParseOutcome::Observed { inputs_tsv } -> {
+            let inputs_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@inputs_tsv.run);
+            let inputs_length: u64 = inputs_tsv.length;
+            let validated: bool = match inputs_length <= inputs_storage.length {
+                false -> false,
+                true -> check_positive_and_negative_rows(@inputs_storage[0..inputs_length])
+            };
+            |buffer_lib|::buffer_close(move inputs_tsv);
+            validated
+        }
+    };
+    let bad_mixed_script: @[u8] = "CLI_PACKAGES = ()\nHOSTED_INPUTS = {'core': ('omega_language_core', 'source/library/core', 1), 'system': 'system', 'build': ()}\n";
+    let bad_missing_key: @[u8] = "HOSTED_INPUTS = {'core': ('omega_language_core', 'source/library/core', 1), 'system': 'system'}\n";
+    let bad_dup_script: @[u8] = "HOSTED_INPUTS = {'core': ('omega_language_core', 'source/library/core', 1), 'system': 'system', 'build': ()}\nHOSTED_INPUTS = {'core': ('omega_language_core', 'source/library/core', 1), 'system': 'system', 'build': ()}\n";
+    parsed_inputs_ok && expect_script_rejected(bad_mixed_script) && expect_script_rejected(bad_missing_key) && expect_script_rejected(bad_dup_script)
+
+    machine expect_script_rejected(
+        script_bytes: @[u8]
+    ) -> bool
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |literal_parser|::parse_construct_graph_source(script_bytes) {
+            |literal_parser|::ConstructGraphParseOutcome::Failed -> true,
+            |literal_parser|::ConstructGraphParseOutcome::Historical { packages_tsv, dependencies_tsv } -> {
+                |buffer_lib|::buffer_close(move packages_tsv);
+                |buffer_lib|::buffer_close(move dependencies_tsv);
+                false
+            },
+            |literal_parser|::ConstructGraphParseOutcome::Observed { inputs_tsv } -> {
+                |buffer_lib|::buffer_close(move inputs_tsv);
+                false
+            }
+        }
+    }
+
+    machine check_positive_and_negative_rows(
+        inputs_slice: @[u8]
+    ) -> bool
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        let valid_rows: @[u8] = "application\tomega\nedge\tomega\tsystem\tsystem\npackage\tomega\tsource/application\npackage\tsystem\tinstalled/system\n";
+        let positive_ok: bool = match |hosted_graph|::hosted_graph_from_observed_product(valid_rows, inputs_slice) {
+            |hosted_graph|::HostedGraphBuildOutcome::Failed -> fail_with("observed_graph test: rejected valid observed rows"),
+            |hosted_graph|::HostedGraphBuildOutcome::Ok { graph } -> {
+                let pkg_ok: bool = |hosted_graph|::hosted_graph_package_count(@graph) == 3u64 && |hosted_graph|::hosted_graph_product_edge_count(@graph) == 1u64
+                    && |hosted_graph|::hosted_graph_build_edge_count(@graph) == 1u64 && |hosted_graph|::hosted_graph_package_role(@graph, 0u64) == 0u32
+                    && |hosted_graph|::hosted_graph_package_role(@graph, 1u64) == 2u32 && |hosted_graph|::hosted_graph_package_role(@graph, 2u64) == 1u32;
+                |hosted_graph|::hosted_graph_close(move graph);
+                match pkg_ok {
+                    true -> true,
+                    false -> fail_with("observed_graph test: unexpected ordinals/roles on valid rows")
+                }
+            }
+        };
+        let reject_empty: bool = expect_rows_rejected("", inputs_slice);
+        let reject_dup_edge: bool = expect_rows_rejected(
+            "application\tomega\nedge\tomega\tsystem\tsystem\nedge\tomega\tsystem\tsystem\npackage\tomega\tsource/application\npackage\tsystem\tinstalled/system\n",
+            inputs_slice
+        );
+        let reject_dup_pkg: bool = expect_rows_rejected(
+            "application\tomega\nedge\tomega\tsystem\tsystem\npackage\tomega\tsource/application\npackage\tomega\tsource/application\npackage\tsystem\tinstalled/system\n",
+            inputs_slice
+        );
+        let reject_bad_installed: bool = expect_rows_rejected(
+            "application\tomega\nedge\tomega\tsystem\tsystem\npackage\tomega\tsource/application\npackage\tsystem\tinstalled/other\n",
+            inputs_slice
+        );
+        let reject_missing_sys_role: bool = expect_rows_rejected(
+            "application\tomega\nedge\tomega\tsystem\tsystem\npackage\tomega\tsource/application\npackage\tsystem\tsource/system\n",
+            inputs_slice
+        );
+        let reject_dup_root: bool = expect_rows_rejected(
+            "application\tomega\nedge\tomega\tsystem\tsystem\npackage\tomega\tsource/application\npackage\tsystem\tsource/application\n",
+            inputs_slice
+        );
+        let reject_traversal: bool = expect_rows_rejected(
+            "application\tomega\nedge\tomega\tsystem\tsystem\npackage\tomega\tsource/../application\npackage\tsystem\tinstalled/system\n",
+            inputs_slice
+        );
+        let reject_missing_target: bool = expect_rows_rejected(
+            "application\tomega\nedge\tomega\tsystem\tsystem\npackage\tomega\tsource/application\n",
+            inputs_slice
+        );
+        let reject_unknown_owner: bool = expect_rows_rejected(
+            "application\tomega\nedge\tunknown\tsystem\tsystem\npackage\tomega\tsource/application\npackage\tsystem\tinstalled/system\n",
+            inputs_slice
+        );
+        let reject_alias_mismatch: bool = expect_rows_rejected(
+            "application\tomega\nedge\tomega\talias\tsystem\npackage\tomega\tsource/application\npackage\tsystem\tinstalled/system\n",
+            inputs_slice
+        );
+        let reject_unsorted_pkg: bool = expect_rows_rejected(
+            "application\tomega\nedge\tomega\tsystem\tsystem\npackage\tsystem\tinstalled/system\npackage\tomega\tsource/application\n",
+            inputs_slice
+        );
+        let reject_unknown_kind: bool = expect_rows_rejected(
+            "application\tomega\npackage\tomega\tsource/application\npackage\tsystem\tinstalled/system\nsource\tprivate.omg\n",
+            inputs_slice
+        );
+        positive_ok && reject_empty && reject_dup_edge && reject_dup_pkg && reject_bad_installed && reject_missing_sys_role && reject_dup_root
+            && reject_traversal && reject_missing_target && reject_unknown_owner && reject_alias_mismatch && reject_unsorted_pkg && reject_unknown_kind
+    }
+
+    machine expect_rows_rejected(
+        rows: @[u8],
+        inputs_slice: @[u8]
+    ) -> bool
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |hosted_graph|::hosted_graph_from_observed_product(rows, inputs_slice) {
+            |hosted_graph|::HostedGraphBuildOutcome::Failed -> true,
+            |hosted_graph|::HostedGraphBuildOutcome::Ok { graph } -> {
+                |hosted_graph|::hosted_graph_close(move graph);
+                false
+            }
+        }
+    }
+}
+
+machine test_space_runs_and_specialize(
+) -> bool
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+    crashes? Trap
+    crashes? Abort {
+    let pkt: |buffer_lib|::ByteBuffer = build_minimal_v2_packet();
+    let packet_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@pkt.run);
+    let pkt_len: u64 = pkt.length;
+    transition pkt_len > 0u64 && pkt_len <= packet_backing.length {
+        false -> {
+            |buffer_lib|::buffer_close(move pkt);
+            fail_with("space_runs test: invalid baseline packet")
+        },
+        true -> {
+            let out_init: |buffer_lib|::ByteBuffer = open_text("");
+            let packed_res: |buffer_lib|::BufferGrowOutcome = |space_runs|::pack_space_runs(@packet_backing[0..pkt_len], move out_init);
+            |buffer_lib|::buffer_close(move pkt);
+            match move packed_res {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |buffer_lib|::buffer_close(move kept);
+                    fail_with("space_runs test: pack_space_runs failed")
+                },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as packed } -> {
+                    let packed_ok: bool = packed.length >= 4u64;
+                    |buffer_lib|::buffer_close(move packed);
+                    match packed_ok {
+                        false -> fail_with("space_runs test: packed output too short"),
+                        true -> check_specialize_variants()
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_specialize_variants(
+    ) -> bool
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
+        let embed_buffer: |buffer_lib|::ByteBuffer = open_text("");
+        match |space_runs|::embed_deployment_source("// lib\n", "machine main(){ self.construct_standalone(\"\"); }\n", "ABC", "app\x00", move embed_buffer) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                fail_with("space_runs test: embed_deployment_source failed")
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as embedded } -> {
+                let embedded_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@embedded.run);
+                let emb_len: u64 = embedded.length;
+                transition emb_len <= embedded_backing.length {
+                    false -> {
+                        |buffer_lib|::buffer_close(move embedded);
+                        fail_with("space_runs test: embedded buffer invalid")
+                    },
+                    true -> {
+                        let emb_slice: @[u8] = @embedded_backing[0..emb_len];
+                        let ok_packed: bool = check_one_spec(emb_slice, "", false, "", false, true, "self.construct_packed_deployment(");
+                        let ok_probe: bool = check_one_spec(emb_slice, "", false, "omega", true, false, "self.probe_deployment(\"omega\"");
+                        let ok_probe_enc: bool = check_one_spec(
+                            emb_slice,
+                            "",
+                            false,
+                            "omega",
+                            true,
+                            true,
+                            "self.probe_encoded(DeploymentEncoding::SpaceRuns, \"omega\""
+                        );
+                        let ok_plan: bool = check_one_spec(emb_slice, "omega", true, "", false, false, "self.verify_plan(\"omega\"");
+                        let ok_plan_enc: bool = check_one_spec(
+                            emb_slice,
+                            "omega",
+                            true,
+                            "",
+                            false,
+                            true,
+                            "self.verify_encoded_plan(DeploymentEncoding::SpaceRuns, \"omega\""
+                        );
+                        |buffer_lib|::buffer_close(move embedded);
+                        match ok_packed && ok_probe && ok_probe_enc && ok_plan && ok_plan_enc {
+                            true -> true,
+                            false -> fail_with("space_runs test: specialization check failed")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_one_spec(
+        emb_slice: @[u8],
+        plan_target: @[u8],
+        has_plan: bool,
+        probe_target: @[u8],
+        has_probe: bool,
+        pack_spaces: bool,
+        expected_needle: @[u8]
+    ) -> bool
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let out_init: |buffer_lib|::ByteBuffer = open_text("");
+        match |space_runs|::specialize_deployment_constructor(
+                emb_slice,
+                plan_target,
+                has_plan,
+                probe_target,
+                has_probe,
+                pack_spaces,
+                "// tail\n",
+                move out_init
+            ) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                |buffer_lib|::buffer_close(move kept);
+                false
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as result_buffer } -> {
+                let packet_backing_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@result_buffer.run);
+                let result_length: u64 = result_buffer.length;
+                let found: bool = match result_length <= packet_backing_bytes.length {
+                    false -> false,
+                    true -> |buffer_lib|::bytes_count(@packet_backing_bytes[0..result_length], expected_needle) >= 1u64
+                };
+                |buffer_lib|::buffer_close(move result_buffer);
+                found
+            }
+        }
+    }
+}
+
+machine test_alpha_ocreq_host(
+) -> bool
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+    crashes? Trap
+    crashes? Abort {
+    let ocreq_init: |buffer_lib|::ByteBuffer = open_text("");
+    match |alpha_ocreq|::ocreq_frame_subject("hello-subject", 0u32, "alpha_bootstrap", move ocreq_init) {
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+            |buffer_lib|::buffer_close(move kept);
+            fail_with("alpha_ocreq test: framing failed")
+        },
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as framed } -> {
+            let packet_backing_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@framed.run);
+            let framed_length: u64 = framed.length;
+            let frame_ok: bool = match framed_length <= packet_backing_bytes.length && framed_length > 20u64 {
+                false -> false,
+                true ->
+                    |buffer_lib|::bytes_equal(@packet_backing_bytes[0..8], "OCREQ\x01\x00\x00") && |buffer_lib|::bytes_count(
+                        @packet_backing_bytes[0..framed_length],
+                        "alpha_bootstrap"
+                    ) == 1u64
+            };
+            // Verify >8192-byte compute_sha256_bytes works cleanly.
+            let large_buffer: |buffer_lib|::ByteBuffer = open_repeated_line(200u64);
+            let large_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@large_buffer.run);
+            let large_len: u64 = large_buffer.length;
+            mutable digest_out: [u8; 32];
+            let sha_ok: bool = match large_len <= large_backing.length && large_len > 8192u64 {
+                false -> false,
+                true -> |alpha_ocreq|::compute_sha256_bytes(@large_backing[0..large_len], @mutable digest_out)
+            };
+            |buffer_lib|::buffer_close(move large_buffer);
+            |buffer_lib|::buffer_close(move framed);
+            match frame_ok && sha_ok {
+                true -> true,
+                false -> fail_with("alpha_ocreq test: framing or >8KiB sha256 failed")
+            }
+        }
+    }
+
+    machine open_repeated_line(
+        remaining: u64
+    ) -> |buffer_lib|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let seed: |buffer_lib|::ByteBuffer = open_text("");
+        append_loop(move seed, remaining)
+
+        machine append_loop(
+            target: |buffer_lib|::ByteBuffer,
+            left: u64
+        ) -> |buffer_lib|::ByteBuffer
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            terminates by left {
+            transition left > 0u64 {
+                true ->
+                    match |buffer_lib|::buffer_push_slice(move target, "// repeatable test line payload beyond eight kilobytes\n") {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as next } -> append_loop(move next, left - 1u64)
+                    },
+                false -> move target
+            }
+        }
+    }
+}
+
+machine test_locate_reported_location_boundaries(
+) -> bool
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+    crashes? Trap
+    crashes? Abort {
+    let pkt: |buffer_lib|::ByteBuffer = build_minimal_v2_packet();
+    let packet_backing_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@pkt.run);
+    let packet_length: u64 = pkt.length;
+    transition packet_length <= packet_backing_bytes.length && packet_length >= 40u64 {
+        false -> {
+            |buffer_lib|::buffer_close(move pkt);
+            fail_with("location boundary test: corrupt packet")
+        },
+        true -> {
+            let pkt_slice: @[u8] = @packet_backing_bytes[0..packet_length];
+            let view: |verify_lib|::PacketView = |verify_lib|::parse_packet_view(pkt_slice);
+            let off_start: u64 = view.unit_offset +| 4u64;
+            let off_end: u64 = view.unit_offset +| 8u64;
+            let unit_start_off: u32 = match pkt_slice.length >= 4u64 && off_start <= pkt_slice.length - 4u64 {
+                true -> |buffer_lib|::read_u32_le(pkt_slice, off_start),
+                false -> 0u32
+            };
+            let unit_end_off: u32 = match pkt_slice.length >= 4u64 && off_end <= pkt_slice.length - 4u64 {
+                true -> |buffer_lib|::read_u32_le(pkt_slice, off_end),
+                false -> 0u32
+            };
+            let unit_start_loc: |wire_v2|::SourceLocation = |capture_lib|::locate_epsilon_reported_location(pkt_slice, unit_start_off);
+            let unit_eof_loc: |wire_v2|::SourceLocation = |capture_lib|::locate_epsilon_reported_location(pkt_slice, unit_end_off);
+            let out_of_range: |wire_v2|::SourceLocation = |capture_lib|::locate_epsilon_reported_location(pkt_slice, 999999u32);
+            |buffer_lib|::buffer_close(move pkt);
+            let ok: bool = view.valid && unit_start_loc.valid && !unit_start_loc.end_of_file && unit_start_loc.line_number == 1u64 && unit_eof_loc.valid
+                && unit_eof_loc.end_of_file && !out_of_range.valid;
+            match ok {
+                true -> true,
+                false -> fail_with("location boundary test: mismatched start/EOF/out-of-range span resolution")
+            }
+        }
+    }
+}
+
+machine test_deployment_origins_and_drw2_parity(
+) -> bool
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    // 1. Verify DRW2 source-rows framing & boundary guards.
+    mutable drw2: |buffer_lib|::ByteBuffer = open_text("DRW2");
+    let drw2_ok: bool = match |buffer_lib|::buffer_push_u32_le(move drw2, 1u32) {
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+            |buffer_lib|::buffer_close(move kept);
+            false
+        },
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
+            match |buffer_lib|::buffer_push_u32_le(move step_one, 0u32) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                    |buffer_lib|::buffer_close(move kept);
+                    false
+                },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } ->
+                    match |buffer_lib|::buffer_push_u32_le(move step_two, 0u32) {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            |buffer_lib|::buffer_close(move kept);
+                            false
+                        },
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as ready } -> {
+                            let packet_backing_bytes: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@ready.run);
+                            let packet_byte_count: u64 = ready.length;
+                            let check: bool = packet_byte_count == 16u64 && packet_byte_count <= packet_backing_bytes.length && |buffer_lib|::bytes_equal(
+                                @packet_backing_bytes[0..4],
+                                "DRW2"
+                            ) && |buffer_lib|::read_u32_le(@packet_backing_bytes[0..packet_byte_count], 4u64) == 1u32;
+                            |buffer_lib|::buffer_close(move ready);
+                            check
+                        }
+                    }
+            }
+    };
+    // 2. Verify deployment_origins rejects mismatched roots against a valid packet.
+    let pkt: |buffer_lib|::ByteBuffer = build_minimal_v2_packet();
+    let packet_backing: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@pkt.run);
+    let pkt_len: u64 = pkt.length;
+    let origins_rejected_bad_roots: bool = match pkt_len <= packet_backing.length {
+        false -> false,
+        true -> {
+            let roots: [@[u8]; 1] = ["source/library/nonexistent_package_for_test"];
+            let outcome: |verify_lib|::VerifyOutcome = blocks? |verify_lib|::verify_deployment_packet_with_roots(
+                @packet_backing[0..pkt_len],
+                ".",
+                "",
+                @roots[..],
+                false,
+                ""
+            );
+            let rejected: bool = !outcome.passed;
+            |verify_lib|::verify_outcome_close(move outcome);
+            rejected
+        }
+    };
+    |buffer_lib|::buffer_close(move pkt);
+    match drw2_ok && origins_rejected_bad_roots {
+        true -> true,
+        false -> fail_with("deployment_origins / DRW2 parity test failed")
+    }
+}

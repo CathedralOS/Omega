@@ -1,0 +1,2338 @@
+use dependency_tail_suites.omg as dependency_tail;
+use deployment_suites.omg as suites;
+use packet_helpers.omg as helpers;
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {construct_lib}/wire_v2.omg;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Pure packet & expectation constructors for `terminal_provider_selection` (13 cases)
+// and `build_dependencies` (scoping, test groups, adapters, 511/604/16380 scale, native bindings).
+public machine suite_terminal_provider_selection_count(
+) -> u64
+    reaches none {
+    13u64
+}
+
+public machine suite_terminal_provider_selection_case(
+    case_index: u64,
+    exit_trait_bytes: @[u8],
+    wasi_impl_bytes: @[u8],
+    wasip2_impl_bytes: @[u8],
+    calling_bytes: @[u8],
+    wasi_calling_bytes: @[u8],
+    wasip2_calling_bytes: @[u8],
+    core_exit_bytes: @[u8],
+    never_bytes: @[u8],
+    core_native_bytes: @[u8],
+    byte_obs_bytes: @[u8],
+    core_default_build_bytes: @[u8]
+) -> |suites|::DeploymentCase
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match case_index < 4u64 {
+        true ->
+            build_wasi_exit_variant(
+                case_index,
+                exit_trait_bytes,
+                wasi_impl_bytes,
+                wasip2_impl_bytes,
+                calling_bytes,
+                wasi_calling_bytes,
+                wasip2_calling_bytes,
+                core_exit_bytes,
+                never_bytes,
+                core_native_bytes,
+                byte_obs_bytes,
+                core_default_build_bytes
+            ),
+        false -> build_imported_provider_variant(case_index - 4u64, exit_trait_bytes, core_exit_bytes, never_bytes, core_native_bytes, core_default_build_bytes)
+    }
+
+    machine make_mutated_wasi_buffer(
+        variant_index: u64,
+        wasi_impl_bytes: @[u8]
+    ) -> |buffer_lib|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match variant_index {
+            2u64 -> |helpers|::open_replaced_all(wasi_impl_bytes, "return_code: i32", "return_code: bool"),
+            3u64 -> |helpers|::open_replaced_all(wasi_impl_bytes, "machine exit_process(", "machine other_exit("),
+            _ -> |helpers|::open_buffer_from_slice(wasi_impl_bytes)
+        }
+    }
+
+    machine build_wasi_exit_variant(
+        variant_index: u64,
+        exit_trait_bytes: @[u8],
+        wasi_impl_bytes: @[u8],
+        wasip2_impl_bytes: @[u8],
+        calling_bytes: @[u8],
+        wasi_calling_bytes: @[u8],
+        wasip2_calling_bytes: @[u8],
+        core_exit_bytes: @[u8],
+        never_bytes: @[u8],
+        core_native_bytes: @[u8],
+        byte_obs_bytes: @[u8],
+        core_default_build_bytes: @[u8]
+    ) -> |suites|::DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let name: @[u8] = match variant_index {
+            0u64 -> "wasi-exit-other-target",
+            1u64 -> "wasi-exit-selected-on-alpha",
+            2u64 -> "wasi-exit-wrong-signature",
+            _ -> "wasi-exit-wrong-slot"
+        };
+        let alpha_choice: @[u8] = match variant_index == 1u64 {
+            true -> "|preview1|::Wasm32WasiProcessExit",
+            false -> "|native|::NativeProcessExit"
+        };
+        let mutated_wasi: |buffer_lib|::ByteBuffer = make_mutated_wasi_buffer(variant_index, wasi_impl_bytes);
+        let marker_token: @[u8] = match variant_index == 3u64 {
+            true -> "machine other_exit(",
+            false -> "machine exit_process("
+        };
+        let has_refusal: bool = variant_index != 0u64;
+        let refusal_code: u32 = match variant_index >= 2u64 {
+            true -> 1u32,
+            false -> 2u32
+        };
+        let outcome: |suites|::DeploymentCase = call_wasi_encode(
+            name,
+            alpha_choice,
+            @mutated_wasi,
+            has_refusal,
+            refusal_code,
+            marker_token,
+            exit_trait_bytes,
+            wasip2_impl_bytes,
+            calling_bytes,
+            wasi_calling_bytes,
+            wasip2_calling_bytes,
+            core_exit_bytes,
+            never_bytes,
+            core_native_bytes,
+            byte_obs_bytes,
+            core_default_build_bytes
+        );
+        |buffer_lib|::buffer_close(move mutated_wasi);
+        move outcome
+    }
+
+    machine call_wasi_encode(
+        name: @[u8],
+        alpha_choice: @[u8],
+        wasi_ref: @|buffer_lib|::ByteBuffer,
+        has_refusal: bool,
+        refusal_code: u32,
+        marker_token: @[u8],
+        exit_trait_bytes: @[u8],
+        wasip2_impl_bytes: @[u8],
+        calling_bytes: @[u8],
+        wasi_calling_bytes: @[u8],
+        wasip2_calling_bytes: @[u8],
+        core_exit_bytes: @[u8],
+        never_bytes: @[u8],
+        core_native_bytes: @[u8],
+        byte_obs_bytes: @[u8],
+        core_default_build_bytes: @[u8]
+    ) -> |suites|::DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@wasi_ref.run);
+        let len_value: u64 = wasi_ref.length;
+        transition len_value <= storage.length {
+            false -> |suites|::invalid_deployment_case(),
+            true -> {
+                let wasi_slice: @[u8] = @storage[0..len_value];
+                let supplier_buffer: |buffer_lib|::ByteBuffer = build_wasi_supplier(alpha_choice);
+                let result: |suites|::DeploymentCase = call_with_supplier(
+                    name,
+                    @supplier_buffer,
+                    wasi_slice,
+                    has_refusal,
+                    refusal_code,
+                    marker_token,
+                    exit_trait_bytes,
+                    wasip2_impl_bytes,
+                    calling_bytes,
+                    wasi_calling_bytes,
+                    wasip2_calling_bytes,
+                    core_exit_bytes,
+                    never_bytes,
+                    core_native_bytes,
+                    byte_obs_bytes,
+                    core_default_build_bytes
+                );
+                |buffer_lib|::buffer_close(move supplier_buffer);
+                move result
+            }
+        }
+    }
+
+    machine build_wasi_supplier(
+        alpha_choice: @[u8]
+    ) -> |buffer_lib|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let prefix: @[u8] = "use {omega}/language/core/process/process_exit.omg as slot; use process_exit/process_exit.omg as native;use process_exit/platforms/wasm/wasm32_wasi/process_exit_impl.omg as preview1;use process_exit/platforms/wasm/wasm32_wasi_p2/process_exit_impl.omg as preview2;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:\"system\"};Build::select_provider::<|slot|::ProcessExit,";
+        let middle: @[u8] = ">(builder,alpha_bootstrap);Build::select_provider::<|slot|::ProcessExit,|preview1|::Wasm32WasiProcessExit>(builder,wasm32_wasi);Build::select_provider::<|slot|::ProcessExit,|preview2|::Wasm32WasiP2ProcessExit>(builder,wasm32_wasi_p2);}machine inactive(builder:@mutable BuildPlan){Build::select_provider::<|slot|::ProcessExit,|preview1|::Wasm32WasiProcessExit>(builder,alpha_bootstrap);}";
+        let start_buffer: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice(prefix);
+        match |buffer_lib|::buffer_push_slice(move start_buffer, alpha_choice) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
+                match |buffer_lib|::buffer_push_slice(move step_one, middle) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as full } -> move full
+                }
+        }
+    }
+
+    machine call_with_supplier(
+        name: @[u8],
+        supplier_ref: @|buffer_lib|::ByteBuffer,
+        wasi_slice: @[u8],
+        has_refusal: bool,
+        refusal_code: u32,
+        marker_token: @[u8],
+        exit_trait_bytes: @[u8],
+        wasip2_impl_bytes: @[u8],
+        calling_bytes: @[u8],
+        wasi_calling_bytes: @[u8],
+        wasip2_calling_bytes: @[u8],
+        core_exit_bytes: @[u8],
+        never_bytes: @[u8],
+        core_native_bytes: @[u8],
+        byte_obs_bytes: @[u8],
+        core_default_build_bytes: @[u8]
+    ) -> |suites|::DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@supplier_ref.run);
+        let len_value: u64 = supplier_ref.length;
+        transition len_value <= storage.length {
+            false -> |suites|::invalid_deployment_case(),
+            true -> {
+                let app_build: @[u8] = "use main.omg as program; use {omega}/build/dependency.omg;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};let system: DependencyRegistration = Build::dependency(builder,|dependency|::from_source(Source::Bundled{name:\"system\"}));Build::bind(builder,alpha_bootstrap::ProgramEntry,|program|::entry_start);}";
+                let packages: [|helpers|::PackageSpec; 3] = [
+                    |helpers|::PackageSpec { package_name: "app", package_role: 0u32 },
+                    |helpers|::PackageSpec { package_name: "system", package_role: 2u32 },
+                    |helpers|::PackageSpec { package_name: "core", package_role: 1u32 }
+                ];
+                let edges: [|helpers|::EdgeSpec; 1] = [|helpers|::EdgeSpec { owner: 0u32, target: 1u32, alias_name: "system" }];
+                let units: [|helpers|::UnitSpec; 11] = [
+                    |helpers|::UnitSpec {
+                        owner: 0u32,
+                        relative_path: "main.omg",
+                        source_bytes: "public machine entry_start()->u8{42}"
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 1u32,
+                        relative_path: "process_exit/process_exit.omg",
+                        source_bytes: exit_trait_bytes
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 1u32,
+                        relative_path: "process_exit/platforms/wasm/wasm32_wasi/process_exit_impl.omg",
+                        source_bytes: wasi_slice
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 1u32,
+                        relative_path: "process_exit/platforms/wasm/wasm32_wasi_p2/process_exit_impl.omg",
+                        source_bytes: wasip2_impl_bytes
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 1u32,
+                        relative_path: "calling/calling.omg",
+                        source_bytes: calling_bytes
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 1u32,
+                        relative_path: "calling/platforms/wasm/wasm32_wasi/calling.omg",
+                        source_bytes: wasi_calling_bytes
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 1u32,
+                        relative_path: "calling/platforms/wasm/wasm32_wasi_p2/calling.omg",
+                        source_bytes: wasip2_calling_bytes
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 2u32,
+                        relative_path: "process/process_exit.omg",
+                        source_bytes: core_exit_bytes
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 2u32,
+                        relative_path: "types/never.omg",
+                        source_bytes: never_bytes
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 2u32,
+                        relative_path: "process/process_exit_native.omg",
+                        source_bytes: core_native_bytes
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 2u32,
+                        relative_path: "collections/byte_observation.omg",
+                        source_bytes: byte_obs_bytes
+                    }
+                ];
+                let build_sources: [|helpers|::UnitSpec; 3] = [
+                    |helpers|::UnitSpec {
+                        owner: 0u32,
+                        relative_path: "build.omg",
+                        source_bytes: app_build
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 1u32,
+                        relative_path: "build.omg",
+                        source_bytes: @storage[0..len_value]
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 2u32,
+                        relative_path: "defaults/build.omg",
+                        source_bytes: core_default_build_bytes
+                    }
+                ];
+                let build_entries: [|helpers|::BuildEntrySpec; 3] = [
+                    |helpers|::BuildEntrySpec { owner: 0u32, build_source_index: 0u32 },
+                    |helpers|::BuildEntrySpec { owner: 1u32, build_source_index: 1u32 },
+                    |helpers|::BuildEntrySpec { owner: 2u32, build_source_index: 2u32 }
+                ];
+                let packet_res: |helpers|::PacketBuildOutcome = |helpers|::encode_packet(
+                    @packages[..],
+                    @edges[..],
+                    @units[..],
+                    0u32,
+                    "entry_start",
+                    @build_sources[..],
+                    @build_entries[..],
+                    |wire_v2|::PURPOSE_EXECUTABLE,
+                    true
+                );
+                let roots: @[u8] = "pkg/app\x00pkg/system\x00pkg/core\x00";
+                match has_refusal {
+                    false -> |suites|::build_exit_case(name, move packet_res, roots, 42i32),
+                    true -> adjust_member_offset(name, move packet_res, roots, refusal_code, 2u64, wasi_slice, marker_token)
+                }
+            }
+        }
+    }
+
+    machine adjust_member_offset(
+        name: @[u8],
+        packet_res: |helpers|::PacketBuildOutcome,
+        roots: @[u8],
+        refusal_code: u32,
+        unit_index: u64,
+        wasi_slice: @[u8],
+        marker_token: @[u8]
+    ) -> |suites|::DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        // `wasi_exit` refusal coordinate starts after `"machine "` (8 bytes).
+        let after_keyword: @[u8] = match marker_token.length > 8u64 {
+            true -> @marker_token[8..marker_token.length],
+            false -> marker_token
+        };
+        |suites|::build_unit_refusal_case(name, move packet_res, roots, refusal_code, unit_index, wasi_slice, after_keyword, false)
+    }
+
+    machine build_imported_provider_variant(
+        sub_index: u64,
+        exit_trait_bytes: @[u8],
+        core_exit_bytes: @[u8],
+        never_bytes: @[u8],
+        core_native_bytes: @[u8],
+        core_default_build_bytes: @[u8]
+    ) -> |suites|::DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let invoke: @[u8] = "|helpers|::configure(builder);";
+        let invoke_dup: @[u8] = "|helpers|::configure(builder);|helpers|::configure(builder);";
+        let native_sel: @[u8] = "Build::select_provider::<|slot|::ProcessExit,|native|::NativeProcessExit>(builder,alpha_bootstrap);";
+        let req_valid: @[u8] = "Build::select_provider::<|exit_slot|::ProcessExit,|local_exit|::NativeProcessExit>(plan,alpha_bootstrap);";
+        let req_missing: @[u8] = "Build::select_provider::<|exit_slot|::ProcessExit,|local_exit|::Missing>(plan,alpha_bootstrap);";
+        let req_malformed: @[u8] = "Build::select_provider::<|exit_slot|::ProcessExit,42u8>(plan,alpha_bootstrap);";
+        match sub_index {
+            0u64 ->
+                encode_imported(
+                    "imported-provider-reached",
+                    invoke,
+                    "",
+                    req_valid,
+                    "",
+                    false,
+                    42i32,
+                    exit_trait_bytes,
+                    core_exit_bytes,
+                    never_bytes,
+                    core_native_bytes,
+                    core_default_build_bytes
+                ),
+            1u64 ->
+                encode_imported(
+                    "imported-provider-exits",
+                    invoke,
+                    "",
+                    req_valid,
+                    "",
+                    false,
+                    -257i32,
+                    exit_trait_bytes,
+                    core_exit_bytes,
+                    never_bytes,
+                    core_native_bytes,
+                    core_default_build_bytes
+                ),
+            2u64 ->
+                encode_imported(
+                    "imported-provider-unissued-exit",
+                    "",
+                    invoke,
+                    req_valid,
+                    "",
+                    true,
+                    -257i32,
+                    exit_trait_bytes,
+                    core_exit_bytes,
+                    never_bytes,
+                    core_native_bytes,
+                    core_default_build_bytes
+                ),
+            3u64 ->
+                encode_imported(
+                    "imported-provider-inactive",
+                    native_sel,
+                    invoke,
+                    req_valid,
+                    "",
+                    false,
+                    42i32,
+                    exit_trait_bytes,
+                    core_exit_bytes,
+                    never_bytes,
+                    core_native_bytes,
+                    core_default_build_bytes
+                ),
+            4u64 ->
+                encode_imported(
+                    "imported-provider-duplicate",
+                    invoke_dup,
+                    "",
+                    req_valid,
+                    "",
+                    true,
+                    42i32,
+                    exit_trait_bytes,
+                    core_exit_bytes,
+                    never_bytes,
+                    core_native_bytes,
+                    core_default_build_bytes
+                ),
+            5u64 ->
+                encode_imported(
+                    "imported-provider-missing-inactive",
+                    "",
+                    invoke,
+                    req_missing,
+                    "",
+                    false,
+                    42i32,
+                    exit_trait_bytes,
+                    core_exit_bytes,
+                    never_bytes,
+                    core_native_bytes,
+                    core_default_build_bytes
+                ),
+            6u64 ->
+                encode_imported(
+                    "imported-provider-missing-reached",
+                    invoke,
+                    "",
+                    req_missing,
+                    "",
+                    true,
+                    42i32,
+                    exit_trait_bytes,
+                    core_exit_bytes,
+                    never_bytes,
+                    core_native_bytes,
+                    core_default_build_bytes
+                ),
+            7u64 ->
+                encode_imported(
+                    "imported-provider-malformed-inactive",
+                    "",
+                    invoke,
+                    req_malformed,
+                    "",
+                    true,
+                    42i32,
+                    exit_trait_bytes,
+                    core_exit_bytes,
+                    never_bytes,
+                    core_native_bytes,
+                    core_default_build_bytes
+                ),
+            8u64 ->
+                encode_imported(
+                    "imported-provider-shadowed-plan",
+                    invoke,
+                    "",
+                    req_valid,
+                    "data BuildPlan {}",
+                    true,
+                    42i32,
+                    exit_trait_bytes,
+                    core_exit_bytes,
+                    never_bytes,
+                    core_native_bytes,
+                    core_default_build_bytes
+                ),
+            _ -> |suites|::invalid_deployment_case()
+        }
+    }
+
+    machine encode_imported(
+        name: @[u8],
+        active_call: @[u8],
+        dormant_call: @[u8],
+        helper_request: @[u8],
+        shadow_decl: @[u8],
+        expect_refusal: bool,
+        expected_status: i32,
+        exit_trait_bytes: @[u8],
+        core_exit_bytes: @[u8],
+        never_bytes: @[u8],
+        core_native_bytes: @[u8],
+        core_default_build_bytes: @[u8]
+    ) -> |suites|::DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let supplier_buffer: |buffer_lib|::ByteBuffer = compose_three(
+            "use {omega}/language/core/process/process_exit.omg as slot; use process_exit/process_exit.omg as native;use helpers.omg as helpers; machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:\"system\"};",
+            active_call,
+            "}machine dormant(builder:@mutable BuildPlan){",
+            dormant_call,
+            "}"
+        );
+        let helper_buffer: |buffer_lib|::ByteBuffer = compose_three(
+            "use {omega}/language/core/process/process_exit.omg as exit_slot;use process_exit/process_exit.omg as local_exit;",
+            shadow_decl,
+            "machine configure(plan:@mutable BuildPlan){",
+            helper_request,
+            "}"
+        );
+        let outcome: |suites|::DeploymentCase = call_encode_imported(
+            name,
+            @supplier_buffer,
+            @helper_buffer,
+            expect_refusal,
+            expected_status,
+            exit_trait_bytes,
+            core_exit_bytes,
+            never_bytes,
+            core_native_bytes,
+            core_default_build_bytes
+        );
+        |buffer_lib|::buffer_close(move supplier_buffer);
+        |buffer_lib|::buffer_close(move helper_buffer);
+        move outcome
+    }
+
+    machine compose_three(
+        part_one: @[u8],
+        part_two: @[u8],
+        part_three: @[u8],
+        part_four: @[u8],
+        part_five: @[u8]
+    ) -> |buffer_lib|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let step_a: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice(part_one);
+        match |buffer_lib|::buffer_push_slice(move step_a, part_two) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_b } ->
+                match |buffer_lib|::buffer_push_slice(move step_b, part_three) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_c } ->
+                        match |buffer_lib|::buffer_push_slice(move step_c, part_four) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_d } ->
+                                match |buffer_lib|::buffer_push_slice(move step_d, part_five) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as finished } -> move finished
+                                }
+                        }
+                }
+        }
+    }
+
+    machine call_encode_imported(
+        name: @[u8],
+        supplier_ref: @|buffer_lib|::ByteBuffer,
+        helper_ref: @|buffer_lib|::ByteBuffer,
+        expect_refusal: bool,
+        expected_status: i32,
+        exit_trait_bytes: @[u8],
+        core_exit_bytes: @[u8],
+        never_bytes: @[u8],
+        core_native_bytes: @[u8],
+        core_default_build_bytes: @[u8]
+    ) -> |suites|::DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let sup_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@supplier_ref.run);
+        let help_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@helper_ref.run);
+        let sup_len: u64 = supplier_ref.length;
+        let help_len: u64 = helper_ref.length;
+        transition sup_len <= sup_storage.length && help_len <= help_storage.length {
+            false -> |suites|::invalid_deployment_case(),
+            true -> {
+                let app_build: @[u8] = "use main.omg as program; use {omega}/build/dependency.omg;machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Application{name:\"app\"};let system: DependencyRegistration = Build::dependency(builder,|dependency|::from_source(Source::Bundled{name:\"system\"}));Build::bind(builder,alpha_bootstrap::ProgramEntry,|program|::entry_start);}";
+                let observes_exit: bool = expected_status == -257i32;
+                let entry_source: @[u8] = match observes_exit {
+                    true ->
+                        "use {omega}/language/core/process/process_exit.omg as slot;public machine entry_start() reaches |slot|::ProcessExit {|slot|::ProcessExit::exit_process(-257i32);}",
+                    false -> "public machine entry_start()->u8{42}"
+                };
+                let packages: [|helpers|::PackageSpec; 3] = [
+                    |helpers|::PackageSpec { package_name: "app", package_role: 0u32 },
+                    |helpers|::PackageSpec { package_name: "system", package_role: 2u32 },
+                    |helpers|::PackageSpec { package_name: "core", package_role: 1u32 }
+                ];
+                let edges: [|helpers|::EdgeSpec; 1] = [|helpers|::EdgeSpec { owner: 0u32, target: 1u32, alias_name: "system" }];
+                let units: [|helpers|::UnitSpec; 6] = [
+                    |helpers|::UnitSpec {
+                        owner: 0u32,
+                        relative_path: "main.omg",
+                        source_bytes: entry_source
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 1u32,
+                        relative_path: "process_exit/process_exit.omg",
+                        source_bytes: exit_trait_bytes
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 2u32,
+                        relative_path: "process/process_exit.omg",
+                        source_bytes: core_exit_bytes
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 2u32,
+                        relative_path: "types/never.omg",
+                        source_bytes: never_bytes
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 2u32,
+                        relative_path: "process/process_exit_native.omg",
+                        source_bytes: core_native_bytes
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 1u32,
+                        relative_path: "helpers.omg",
+                        source_bytes: @help_storage[0..help_len]
+                    }
+                ];
+                let build_sources: [|helpers|::UnitSpec; 3] = [
+                    |helpers|::UnitSpec {
+                        owner: 0u32,
+                        relative_path: "build.omg",
+                        source_bytes: app_build
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 1u32,
+                        relative_path: "build.omg",
+                        source_bytes: @sup_storage[0..sup_len]
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 2u32,
+                        relative_path: "defaults/build.omg",
+                        source_bytes: core_default_build_bytes
+                    }
+                ];
+                let build_entries: [|helpers|::BuildEntrySpec; 3] = [
+                    |helpers|::BuildEntrySpec { owner: 0u32, build_source_index: 0u32 },
+                    |helpers|::BuildEntrySpec { owner: 1u32, build_source_index: 1u32 },
+                    |helpers|::BuildEntrySpec { owner: 2u32, build_source_index: 2u32 }
+                ];
+                let packet_res: |helpers|::PacketBuildOutcome = |helpers|::encode_packet(
+                    @packages[..],
+                    @edges[..],
+                    @units[..],
+                    0u32,
+                    "entry_start",
+                    @build_sources[..],
+                    @build_entries[..],
+                    |wire_v2|::PURPOSE_EXECUTABLE,
+                    true
+                );
+                let roots: @[u8] = "pkg/app\x00pkg/system\x00pkg/core\x00";
+                match expect_refusal {
+                    false -> |suites|::build_exit_case(name, move packet_res, roots, expected_status),
+                    true ->
+                        match observes_exit {
+                            true ->
+                                |suites|::build_unit_refusal_case(
+                                    name,
+                                    move packet_res,
+                                    roots,
+                                    2u32,
+                                    2u64,
+                                    core_exit_bytes,
+                                    "boundary trait ProcessExit",
+                                    false
+                                ),
+                            false -> |suites|::build_arena_refusal_case(name, move packet_res, roots, 2u32, app_build, "", false)
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine suite_build_dependencies_count(
+) -> u64
+    reaches none {
+    50u64 +| |dependency_tail|::suite_dependency_tail_count()
+}
+
+public machine suite_build_dependencies_case(
+    case_index: u64,
+    core_default_build_bytes: @[u8],
+    external_binding_decls_bytes: @[u8],
+    app_build_root_bytes: @[u8],
+    core_numeric_policy_bytes: @[u8],
+    core_numeric_integer_bytes: @[u8],
+    sys_process_exit_bytes: @[u8],
+    core_exit_bytes: @[u8],
+    never_bytes: @[u8],
+    core_native_bytes: @[u8]
+) -> |suites|::DeploymentCase
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition case_index >= 50u64 {
+        true ->
+            |dependency_tail|::suite_dependency_tail_case(
+                case_index - 50u64,
+                core_default_build_bytes,
+                external_binding_decls_bytes,
+                app_build_root_bytes,
+                core_numeric_policy_bytes,
+                core_numeric_integer_bytes,
+                sys_process_exit_bytes,
+                core_exit_bytes,
+                never_bytes,
+                core_native_bytes
+            ),
+        false -> build_legacy_dependency_case(case_index, core_default_build_bytes, external_binding_decls_bytes)
+    }
+}
+
+machine build_legacy_dependency_case(
+    case_index: u64,
+    core_default_build_bytes: @[u8],
+    external_binding_decls_bytes: @[u8]
+) -> |suites|::DeploymentCase
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let prelude: @[u8] = "use main.omg as app_main; use {omega}/build/dependency.omg; machine build(builder:@mutable BuildPlan){ builder.product=BuildProduct::Application{name:\"app\"}; Build::bind(builder,alpha_bootstrap::ProgramEntry,|app_main|::entry_start); ";
+    let left_reg: @[u8] = "let first: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../left\" }));";
+    let right_reg: @[u8] = "let second: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../right\" }));";
+    let both_reg: @[u8] = "let first: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../left\" }));let second: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../right\" }));";
+    let opt_cleanup: @[u8] = "Optimizations::enable(@mutable builder.optimizations,Optimization::ControlFlowCleanup);";
+    let opt_spec: @[u8] = "Optimizations::enable(@mutable builder.optimizations,Optimization::StateSpecialization);";
+    let opt_unknown: @[u8] = "Optimizations::enable(@mutable builder.optimizations,Optimization::Unknown);";
+    let checked_trait: @[u8] = "public trait Checks { machine exercise(); }";
+    let reg_group: @[u8] = "_ = builder.tests.group::<|checks|::Checks::exercise>();";
+    match case_index {
+        0u64 -> build_dep_simple("build-root-profile-supplier-only", "", both_reg, opt_spec, "", "", false, 0u32, "", core_default_build_bytes),
+        1u64 ->
+            build_dep_simple(
+                "build-root-profile-root-and-supplier",
+                "",
+                "Optimizations::enable(@mutable builder.optimizations,Optimization::ControlFlowCleanup);let first: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../left\" }));let second: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../right\" }));",
+                opt_spec,
+                "",
+                "",
+                true,
+                2u32,
+                opt_cleanup,
+                core_default_build_bytes
+            ),
+        2u64 ->
+            build_dep_simple(
+                "build-root-profile-unmatched-edge",
+                "",
+                "Optimizations::enable(@mutable builder.optimizations,Optimization::ControlFlowCleanup);let first: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../left\" }));",
+                "",
+                "",
+                "",
+                true,
+                2u32,
+                prelude,
+                core_default_build_bytes
+            ),
+        3u64 -> build_dep_simple("build-root-profile-unknown-supplier-choice", "", both_reg, opt_unknown, "", "", true, 2u32, prelude, core_default_build_bytes),
+        4u64 ->
+            build_dep_simple(
+                "build-root-profile-invalid-product",
+                "",
+                "Optimizations::enable(@mutable builder.optimizations,Optimization::ControlFlowCleanup);let first: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../left\" }));let second: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../right\" }));",
+                "",
+                "public machine entry_start()->u8 {true}",
+                "",
+                true,
+                1u32,
+                "true",
+                core_default_build_bytes
+            ),
+        5u64 -> build_dep_trait("test-group-external-unselected", both_reg, checked_trait, false, core_default_build_bytes),
+        6u64 ->
+            build_dep_trait(
+                "test-group-external-reached",
+                "let first: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../left\" }));let second: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../right\" }));_ = builder.tests.group::<|checks|::Checks::exercise>();",
+                checked_trait,
+                true,
+                core_default_build_bytes
+            ),
+        7u64 -> build_interleaved_dup_case(both_reg, core_default_build_bytes),
+        8u64 ->
+            build_dep_simple(
+                "build-receipt-named-interpreter",
+                "",
+                "let interpreter: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../left\" }));let second: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../right\" }));",
+                "",
+                "",
+                "",
+                false,
+                0u32,
+                "",
+                core_default_build_bytes
+            ),
+        9u64 ->
+            build_dep_simple(
+                "unused-deferred-service",
+                "use {left}/one.omg as perms;",
+                "let first: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../left\" }));let second: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../right\" }));public boundary trait Allowed: |perms|::Audit {}",
+                "",
+                "",
+                "public boundary trait Audit {}",
+                false,
+                0u32,
+                "",
+                core_default_build_bytes
+            ),
+        10u64 ->
+            build_dep_simple(
+                "inactive-missing-deferred-service",
+                "use {left}/one.omg as perms;",
+                both_reg,
+                "",
+                "",
+                "public boundary trait Audit {}",
+                false,
+                0u32,
+                "",
+                core_default_build_bytes
+            ),
+        11u64 ->
+            build_dep_simple(
+                "unreferenced-dependency-skipped",
+                "",
+                both_reg,
+                "",
+                "",
+                "public proposition unused_fact(port: u16, byte: u8);",
+                false,
+                0u32,
+                "",
+                core_default_build_bytes
+            ),
+        12u64 ->
+            build_dep_simple(
+                "demanded-dependency-checked",
+                "",
+                both_reg,
+                "",
+                "",
+                "public machine one()->u8 {true}",
+                true,
+                1u32,
+                "true",
+                core_default_build_bytes
+            ),
+        13u64 -> build_wide_capture_case("wide-capture-import", false, false, core_default_build_bytes),
+        14u64 -> build_wide_capture_case("wide-capture-invalid-import", true, false, core_default_build_bytes),
+        15u64 -> build_wide_capture_case("wide-capture-unregistered-edge", false, true, core_default_build_bytes),
+        16u64 -> build_full_source_table_case("full-source-table", false, core_default_build_bytes),
+        17u64 -> build_full_source_table_case("full-source-table-invalid", true, core_default_build_bytes),
+        18u64 -> build_native_pkg_system_case(core_default_build_bytes, external_binding_decls_bytes),
+        _ -> build_matrix_case(case_index - 19u64, checked_trait, reg_group, left_reg, right_reg, core_default_build_bytes, external_binding_decls_bytes)
+    }
+
+    machine build_dep_simple(
+        name: @[u8],
+        build_uses: @[u8],
+        registrations: @[u8],
+        left_body: @[u8],
+        entry_override: @[u8],
+        left_override: @[u8],
+        is_refusal: bool,
+        refusal_code: u32,
+        refusal_token: @[u8],
+        core_default_build_bytes: @[u8]
+    ) -> |suites|::DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let prelude_text: @[u8] = "use main.omg as app_main; use {omega}/build/dependency.omg; machine build(builder:@mutable BuildPlan){ builder.product=BuildProduct::Application{name:\"app\"}; Build::bind(builder,alpha_bootstrap::ProgramEntry,|app_main|::entry_start); ";
+        let app_build_buffer: |buffer_lib|::ByteBuffer = compose_five(build_uses, prelude_text, registrations, "}", "");
+        let left_imports: @[u8] = match left_body.length > 0u64 {
+            true -> "use {omega}/build/dependency.omg;",
+            false -> ""
+        };
+        let left_build_buffer: |buffer_lib|::ByteBuffer = compose_five(
+            left_imports,
+            "machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:\"left\"};",
+            left_body,
+            "}",
+            ""
+        );
+        let right_build: @[u8] = "machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:\"right\"};}";
+        let entry_source: @[u8] = "use {left}/one.omg; use {right}/two.omg; public machine entry_start()->u8 { |two|::two(|one|::one()) }";
+        let left_source: @[u8] = "public machine one()->u8 {42}";
+        let right_source: @[u8] = "public machine two(value:u8)->u8 {value}";
+        let chosen_entry: @[u8] = match entry_override.length > 0u64 {
+            true -> entry_override,
+            false -> entry_source
+        };
+        let chosen_left: @[u8] = match left_override.length > 0u64 {
+            true -> left_override,
+            false -> left_source
+        };
+        let outcome: |suites|::DeploymentCase = call_simple_encode(
+            name,
+            @app_build_buffer,
+            @left_build_buffer,
+            right_build,
+            chosen_entry,
+            chosen_left,
+            right_source,
+            is_refusal,
+            refusal_code,
+            refusal_token,
+            core_default_build_bytes
+        );
+        |buffer_lib|::buffer_close(move app_build_buffer);
+        |buffer_lib|::buffer_close(move left_build_buffer);
+        move outcome
+    }
+
+    machine call_simple_encode(
+        name: @[u8],
+        app_build_ref: @|buffer_lib|::ByteBuffer,
+        left_build_ref: @|buffer_lib|::ByteBuffer,
+        right_build: @[u8],
+        entry_source: @[u8],
+        left_source: @[u8],
+        right_source: @[u8],
+        is_refusal: bool,
+        refusal_code: u32,
+        refusal_token: @[u8],
+        core_default_build_bytes: @[u8]
+    ) -> |suites|::DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let ab_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@app_build_ref.run);
+        let lb_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@left_build_ref.run);
+        let ab_len: u64 = app_build_ref.length;
+        let lb_len: u64 = left_build_ref.length;
+        transition ab_len <= ab_storage.length && lb_len <= lb_storage.length {
+            false -> |suites|::invalid_deployment_case(),
+            true -> {
+                let packages: [|helpers|::PackageSpec; 4] = [
+                    |helpers|::PackageSpec { package_name: "app", package_role: 0u32 },
+                    |helpers|::PackageSpec { package_name: "left", package_role: 0u32 },
+                    |helpers|::PackageSpec { package_name: "right", package_role: 0u32 },
+                    |helpers|::PackageSpec { package_name: "core", package_role: 1u32 }
+                ];
+                let edges: [|helpers|::EdgeSpec; 2] = [
+                    |helpers|::EdgeSpec { owner: 0u32, target: 1u32, alias_name: "left" },
+                    |helpers|::EdgeSpec { owner: 0u32, target: 2u32, alias_name: "right" }
+                ];
+                let units: [|helpers|::UnitSpec; 3] = [
+                    |helpers|::UnitSpec {
+                        owner: 0u32,
+                        relative_path: "main.omg",
+                        source_bytes: entry_source
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 1u32,
+                        relative_path: "one.omg",
+                        source_bytes: left_source
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 2u32,
+                        relative_path: "two.omg",
+                        source_bytes: right_source
+                    }
+                ];
+                let build_sources: [|helpers|::UnitSpec; 4] = [
+                    |helpers|::UnitSpec {
+                        owner: 0u32,
+                        relative_path: "build.omg",
+                        source_bytes: @ab_storage[0..ab_len]
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 1u32,
+                        relative_path: "build.omg",
+                        source_bytes: @lb_storage[0..lb_len]
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 2u32,
+                        relative_path: "build.omg",
+                        source_bytes: right_build
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 3u32,
+                        relative_path: "defaults/build.omg",
+                        source_bytes: core_default_build_bytes
+                    }
+                ];
+                let build_entries: [|helpers|::BuildEntrySpec; 4] = [
+                    |helpers|::BuildEntrySpec { owner: 0u32, build_source_index: 0u32 },
+                    |helpers|::BuildEntrySpec { owner: 1u32, build_source_index: 1u32 },
+                    |helpers|::BuildEntrySpec { owner: 2u32, build_source_index: 2u32 },
+                    |helpers|::BuildEntrySpec { owner: 3u32, build_source_index: 3u32 }
+                ];
+                let packet_res: |helpers|::PacketBuildOutcome = |helpers|::encode_packet(
+                    @packages[..],
+                    @edges[..],
+                    @units[..],
+                    0u32,
+                    "entry_start",
+                    @build_sources[..],
+                    @build_entries[..],
+                    |wire_v2|::PURPOSE_EXECUTABLE,
+                    true
+                );
+                let roots: @[u8] = "pkg/app\x00pkg/left\x00pkg/right\x00pkg/core\x00";
+                match is_refusal {
+                    false -> |suites|::build_exit_case(name, move packet_res, roots, 42i32),
+                    true -> |suites|::build_arena_refusal_case(name, move packet_res, roots, refusal_code, refusal_token, "", false)
+                }
+            }
+        }
+    }
+
+    machine compose_five(
+        part_one: @[u8],
+        part_two: @[u8],
+        part_three: @[u8],
+        part_four: @[u8],
+        part_five: @[u8]
+    ) -> |buffer_lib|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice(part_one);
+        match |buffer_lib|::buffer_push_slice(move init, part_two) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } ->
+                match |buffer_lib|::buffer_push_slice(move step_two, part_three) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_three } ->
+                        match |buffer_lib|::buffer_push_slice(move step_three, part_four) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_four } ->
+                                match |buffer_lib|::buffer_push_slice(move step_four, part_five) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as done } -> move done
+                                }
+                        }
+                }
+        }
+    }
+
+    machine build_dep_trait(
+        name: @[u8],
+        registrations: @[u8],
+        checked_trait: @[u8],
+        is_refusal: bool,
+        core_default_build_bytes: @[u8]
+    ) -> |suites|::DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        build_dep_simple(
+            name,
+            "use {left}/one.omg as checks;",
+            registrations,
+            "",
+            "public machine entry_start()->u8 {42}",
+            checked_trait,
+            is_refusal,
+            2u32,
+            "trait",
+            core_default_build_bytes
+        )
+    }
+
+    machine build_interleaved_dup_case(
+        registrations: @[u8],
+        core_default_build_bytes: @[u8]
+    ) -> |suites|::DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let base_case: |suites|::DeploymentCase = build_dep_simple("base", "", registrations, "", "", "", false, 0u32, "", core_default_build_bytes);
+        let |suites|::DeploymentCase {
+            valid,
+            case_name,
+            wire_packet,
+            roots_bytes,
+            expected_kind as _,
+            expected_exit as _,
+            expected_bytes
+        } = move base_case;
+        |buffer_lib|::buffer_close(move case_name);
+        |buffer_lib|::buffer_close(move expected_bytes);
+        transition valid {
+            false -> {
+                |buffer_lib|::buffer_close(move wire_packet);
+                |buffer_lib|::buffer_close(move roots_bytes);
+                |suites|::invalid_deployment_case()
+            },
+            true -> build_dup_from_wire(move wire_packet, move roots_bytes)
+        }
+    }
+
+    machine build_dup_from_wire(
+        wire_packet: |buffer_lib|::ByteBuffer,
+        roots_bytes: |buffer_lib|::ByteBuffer
+    ) -> |suites|::DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let duplicate_buffer: |buffer_lib|::ByteBuffer = mutate_dup_build(@wire_packet);
+        |buffer_lib|::buffer_close(move wire_packet);
+        transition duplicate_buffer.length == 0u64 {
+            true -> {
+                |buffer_lib|::buffer_close(move duplicate_buffer);
+                |buffer_lib|::buffer_close(move roots_bytes);
+                |suites|::invalid_deployment_case()
+            },
+            false ->
+                |suites|::DeploymentCase {
+                    valid: true,
+                    case_name: |helpers|::open_buffer_from_slice("interleaved-duplicate-build-file"),
+                    wire_packet: move duplicate_buffer,
+                    roots_bytes: move roots_bytes,
+                    expected_kind: |suites|::EXPECT_REFUSAL,
+                    expected_exit: 0i32,
+                    expected_bytes: |helpers|::build_malformed_framing_bytes()
+                }
+        }
+
+        machine mutate_dup_build(
+            wire_ref: @|buffer_lib|::ByteBuffer
+        ) -> |buffer_lib|::ByteBuffer
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@wire_ref.run);
+            let wire_len: u64 = wire_ref.length;
+            transition wire_len >= 60u64 && wire_len <= storage.length {
+                false -> |helpers|::open_buffer_from_slice(""),
+                true -> {
+                    let wire_slice: @[u8] = @storage[0..wire_len];
+                    let arena_len: u64 = |buffer_lib|::read_u32_le(wire_slice, 32u64) as u64;
+                    let build_count: u64 = |buffer_lib|::read_u32_le(wire_slice, 36u64) as u64;
+                    let rows_bytes: u64 = build_count *| 20u64;
+                    transition arena_len <= wire_len && build_count > 0u64 && rows_bytes <= wire_len - arena_len && wire_len - arena_len >= 40u64 {
+                        false -> |helpers|::open_buffer_from_slice(""),
+                        true -> {
+                            let arena_start: u64 = wire_len - arena_len;
+                            let first_row: u64 = arena_start - rows_bytes;
+                            let first_end: u64 = first_row +| 20u64;
+                            transition first_row <= first_end && first_end <= arena_start && first_end <= wire_slice.length && build_count < 0xFFFFFFFFu64 {
+                                false -> |helpers|::open_buffer_from_slice(""),
+                                true -> {
+                                    let out_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice(@wire_slice[0..36]);
+                                    match |buffer_lib|::buffer_push_u32_le(move out_init, (build_count + 1u64) as u32) {
+                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
+                                            match |buffer_lib|::buffer_push_slice(move step_one, @wire_slice[40..arena_start]) {
+                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } ->
+                                                    match |buffer_lib|::buffer_push_slice(move step_two, @wire_slice[first_row..first_end]) {
+                                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_three } ->
+                                                            match |buffer_lib|::buffer_push_slice(move step_three, @wire_slice[arena_start..wire_len]) {
+                                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                                                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as full } -> move full
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_wide_capture_case(
+        name: @[u8],
+        broken_import: bool,
+        unregistered_right: bool,
+        core_default_build_bytes: @[u8]
+    ) -> |suites|::DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let open_res: |wire_v2|::EncoderOpenResult = |wire_v2|::encoder_open();
+        match move open_res {
+            |wire_v2|::EncoderOpenResult::Failed -> |suites|::invalid_deployment_case(),
+            |wire_v2|::EncoderOpenResult::Ok { encoder } -> add_four_packages(name, move encoder, broken_import, unregistered_right, core_default_build_bytes)
+        }
+
+        machine add_four_packages(
+            name: @[u8],
+            encoder: |wire_v2|::DeploymentEncoder,
+            broken_import: bool,
+            unregistered_right: bool,
+            core_default_build_bytes: @[u8]
+        ) -> |suites|::DeploymentCase
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let step1: |wire_v2|::EncoderStepResult = |wire_v2|::encoder_add_package(move encoder, "app", 0u32);
+            match move step1 {
+                |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                |wire_v2|::EncoderStepResult::Ok { encoder as encoder_one } ->
+                    match |wire_v2|::encoder_add_package(move encoder_one, "left", 0u32) {
+                        |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                        |wire_v2|::EncoderStepResult::Ok { encoder as encoder_two } ->
+                            match |wire_v2|::encoder_add_package(move encoder_two, "right", 0u32) {
+                                |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                                |wire_v2|::EncoderStepResult::Ok { encoder as encoder_three } ->
+                                    match |wire_v2|::encoder_add_package(move encoder_three, "core", 1u32) {
+                                        |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                                        |wire_v2|::EncoderStepResult::Ok { encoder as encoder_four } ->
+                                            match |wire_v2|::encoder_add_edge(move encoder_four, 0u32, 1u32, "left") {
+                                                |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                                                |wire_v2|::EncoderStepResult::Ok { encoder as encoder_five } ->
+                                                    match |wire_v2|::encoder_add_edge(move encoder_five, 0u32, 2u32, "right") {
+                                                        |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                                                        |wire_v2|::EncoderStepResult::Ok { encoder as encoder_six } ->
+                                                            add_wide_units(name, move encoder_six, broken_import, unregistered_right, core_default_build_bytes)
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+
+        machine add_wide_units(
+            name: @[u8],
+            encoder: |wire_v2|::DeploymentEncoder,
+            broken_import: bool,
+            unregistered_right: bool,
+            core_default_build_bytes: @[u8]
+        ) -> |suites|::DeploymentCase
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let entry_source: @[u8] = "use {left}/one.omg; use {right}/two.omg; public machine entry_start()->u8 { |two|::two(|one|::one()) }";
+            let left_source: @[u8] = match broken_import {
+                true -> "use late.omg; use broken.omg; public machine one()->u8 {|broken|::wrong()}",
+                false -> "use late.omg; public machine one()->u8 {|late|::value()}"
+            };
+            let right_source: @[u8] = "public machine two(value:u8)->u8 {value}";
+            match |wire_v2|::encoder_add_unit(move encoder, 0u32, entry_source, "main.omg") {
+                |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                |wire_v2|::EncoderStepResult::Ok { encoder as encoder_one } ->
+                    match |wire_v2|::encoder_add_unit(move encoder_one, 1u32, left_source, "one.omg") {
+                        |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                        |wire_v2|::EncoderStepResult::Ok { encoder as encoder_two } ->
+                            match |wire_v2|::encoder_add_unit(move encoder_two, 2u32, right_source, "two.omg") {
+                                |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                                |wire_v2|::EncoderStepResult::Ok { encoder as encoder_three } ->
+                                    append_fillers(name, move encoder_three, 0u64, 509u64, broken_import, unregistered_right, core_default_build_bytes)
+                            }
+                    }
+            }
+        }
+
+        machine append_fillers(
+            name: @[u8],
+            encoder: |wire_v2|::DeploymentEncoder,
+            filler_index: u64,
+            filler_total: u64,
+            broken_import: bool,
+            unregistered_right: bool,
+            core_default_build_bytes: @[u8]
+        ) -> |suites|::DeploymentCase
+            requires filler_index <= filler_total
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            terminates by filler_total - filler_index {
+            transition filler_index == filler_total {
+                true -> finish_wide_units(name, move encoder, broken_import, unregistered_right, core_default_build_bytes),
+                false -> {
+                    let path_buffer: |buffer_lib|::ByteBuffer = build_numbered("filler_", filler_index, ".omg");
+                    let source_buffer: |buffer_lib|::ByteBuffer = build_numbered("public const filler_", filler_index, ": u8 = 7;");
+                    let step: |wire_v2|::EncoderStepResult = add_unit_from_buffers(move encoder, 3u32, @source_buffer, @path_buffer);
+                    |buffer_lib|::buffer_close(move path_buffer);
+                    |buffer_lib|::buffer_close(move source_buffer);
+                    match move step {
+                        |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                        |wire_v2|::EncoderStepResult::Ok { encoder as next } ->
+                            append_fillers(name, move next, filler_index + 1u64, filler_total, broken_import, unregistered_right, core_default_build_bytes)
+                    }
+                }
+            }
+        }
+
+        machine finish_wide_units(
+            name: @[u8],
+            encoder: |wire_v2|::DeploymentEncoder,
+            broken_import: bool,
+            unregistered_right: bool,
+            core_default_build_bytes: @[u8]
+        ) -> |suites|::DeploymentCase
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let broken_unit: @[u8] = "public machine wrong()->u8{true}";
+            let prelude_source: @[u8] = "use main.omg as app_main; use {omega}/build/dependency.omg; machine build(builder:@mutable BuildPlan){ builder.product=BuildProduct::Application{name:\"app\"}; Build::bind(builder,alpha_bootstrap::ProgramEntry,|app_main|::entry_start); ";
+            let app_build: @[u8] = match unregistered_right {
+                true ->
+                    "use main.omg as app_main; use {omega}/build/dependency.omg; machine build(builder:@mutable BuildPlan){ builder.product=BuildProduct::Application{name:\"app\"}; Build::bind(builder,alpha_bootstrap::ProgramEntry,|app_main|::entry_start); let first: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../left\" }));}",
+                false ->
+                    "use main.omg as app_main; use {omega}/build/dependency.omg; machine build(builder:@mutable BuildPlan){ builder.product=BuildProduct::Application{name:\"app\"}; Build::bind(builder,alpha_bootstrap::ProgramEntry,|app_main|::entry_start); let first: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../left\" }));let second: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../right\" }));}"
+            };
+            let left_build: @[u8] = "machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:\"left\"};}";
+            let right_build: @[u8] = "machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:\"right\"};}";
+            match |wire_v2|::encoder_add_unit(move encoder, 2u32, "public machine value()->u8 {17}", "late.omg") {
+                |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                |wire_v2|::EncoderStepResult::Ok { encoder as encoder_one } ->
+                    match |wire_v2|::encoder_add_unit(move encoder_one, 1u32, "public machine value()->u8 {42}", "late.omg") {
+                        |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                        |wire_v2|::EncoderStepResult::Ok { encoder as encoder_two } ->
+                            match |wire_v2|::encoder_add_unit(move encoder_two, 1u32, broken_unit, "broken.omg") {
+                                |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                                |wire_v2|::EncoderStepResult::Ok { encoder as encoder_three } ->
+                                    finalize_encoder_case(
+                                        name,
+                                        move encoder_three,
+                                        app_build,
+                                        left_build,
+                                        right_build,
+                                        core_default_build_bytes,
+                                        broken_import,
+                                        unregistered_right,
+                                        prelude_source,
+                                        broken_unit
+                                    )
+                            }
+                    }
+            }
+        }
+    }
+
+    machine build_full_source_table_case(
+        name: @[u8],
+        invalid_leaf: bool,
+        core_default_build_bytes: @[u8]
+    ) -> |suites|::DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let open_res: |wire_v2|::EncoderOpenResult = |wire_v2|::encoder_open();
+        match move open_res {
+            |wire_v2|::EncoderOpenResult::Failed -> |suites|::invalid_deployment_case(),
+            |wire_v2|::EncoderOpenResult::Ok { encoder } -> init_full_packages(name, move encoder, invalid_leaf, core_default_build_bytes)
+        }
+
+        machine init_full_packages(
+            name: @[u8],
+            encoder: |wire_v2|::DeploymentEncoder,
+            invalid_leaf: bool,
+            core_default_build_bytes: @[u8]
+        ) -> |suites|::DeploymentCase
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            match |wire_v2|::encoder_add_package(move encoder, "app", 0u32) {
+                |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                |wire_v2|::EncoderStepResult::Ok { encoder as encoder_one } ->
+                    match |wire_v2|::encoder_add_package(move encoder_one, "left", 0u32) {
+                        |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                        |wire_v2|::EncoderStepResult::Ok { encoder as encoder_two } ->
+                            match |wire_v2|::encoder_add_package(move encoder_two, "right", 0u32) {
+                                |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                                |wire_v2|::EncoderStepResult::Ok { encoder as encoder_three } ->
+                                    match |wire_v2|::encoder_add_package(move encoder_three, "core", 1u32) {
+                                        |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                                        |wire_v2|::EncoderStepResult::Ok { encoder as encoder_four } ->
+                                            match |wire_v2|::encoder_add_edge(move encoder_four, 0u32, 1u32, "left") {
+                                                |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                                                |wire_v2|::EncoderStepResult::Ok { encoder as encoder_five } ->
+                                                    match |wire_v2|::encoder_add_edge(move encoder_five, 0u32, 2u32, "right") {
+                                                        |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                                                        |wire_v2|::EncoderStepResult::Ok { encoder as encoder_six } ->
+                                                            add_base_three(name, move encoder_six, invalid_leaf, core_default_build_bytes)
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+
+        machine add_base_three(
+            name: @[u8],
+            encoder: |wire_v2|::DeploymentEncoder,
+            invalid_leaf: bool,
+            core_default_build_bytes: @[u8]
+        ) -> |suites|::DeploymentCase
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let entry_source: @[u8] = "use {left}/one.omg; use {right}/two.omg; public machine entry_start()->u8 { |two|::two(|one|::one()) }";
+            let left_source: @[u8] = "use late.omg; public machine one()->u8 {|late|::value()}";
+            let right_source: @[u8] = "public machine two(value:u8)->u8 {value}";
+            match |wire_v2|::encoder_add_unit(move encoder, 0u32, entry_source, "main.omg") {
+                |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                |wire_v2|::EncoderStepResult::Ok { encoder as encoder_one } ->
+                    match |wire_v2|::encoder_add_unit(move encoder_one, 1u32, left_source, "one.omg") {
+                        |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                        |wire_v2|::EncoderStepResult::Ok { encoder as encoder_two } ->
+                            match |wire_v2|::encoder_add_unit(move encoder_two, 2u32, right_source, "two.omg") {
+                                |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                                |wire_v2|::EncoderStepResult::Ok { encoder as encoder_three } ->
+                                    append_max_fillers(name, move encoder_three, 0u64, 16376u64, invalid_leaf, core_default_build_bytes)
+                            }
+                    }
+            }
+        }
+
+        machine append_max_fillers(
+            name: @[u8],
+            encoder: |wire_v2|::DeploymentEncoder,
+            filler_index: u64,
+            filler_total: u64,
+            invalid_leaf: bool,
+            core_default_build_bytes: @[u8]
+        ) -> |suites|::DeploymentCase
+            requires filler_index <= filler_total
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            terminates by filler_total - filler_index {
+            transition filler_index == filler_total {
+                true -> finish_full_leaf(name, move encoder, invalid_leaf, core_default_build_bytes),
+                false -> {
+                    let path_buffer: |buffer_lib|::ByteBuffer = build_numbered("unused_", filler_index, ".omg");
+                    let source_buffer: |buffer_lib|::ByteBuffer = build_numbered("public const unused_", filler_index, ": u8 = 7;");
+                    let step: |wire_v2|::EncoderStepResult = add_unit_from_buffers(move encoder, 3u32, @source_buffer, @path_buffer);
+                    |buffer_lib|::buffer_close(move path_buffer);
+                    |buffer_lib|::buffer_close(move source_buffer);
+                    match move step {
+                        |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                        |wire_v2|::EncoderStepResult::Ok { encoder as next } ->
+                            append_max_fillers(name, move next, filler_index + 1u64, filler_total, invalid_leaf, core_default_build_bytes)
+                    }
+                }
+            }
+        }
+
+        machine finish_full_leaf(
+            name: @[u8],
+            encoder: |wire_v2|::DeploymentEncoder,
+            invalid_leaf: bool,
+            core_default_build_bytes: @[u8]
+        ) -> |suites|::DeploymentCase
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let leaf_source: @[u8] = match invalid_leaf {
+                true -> "public machine value()->u8 {true}",
+                false -> "public machine value()->u8 {42}"
+            };
+            let app_build: @[u8] = "use main.omg as app_main; use {omega}/build/dependency.omg; machine build(builder:@mutable BuildPlan){ builder.product=BuildProduct::Application{name:\"app\"}; Build::bind(builder,alpha_bootstrap::ProgramEntry,|app_main|::entry_start); let first: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../left\" }));let second: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../right\" }));}";
+            let left_build: @[u8] = "machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:\"left\"};}";
+            let right_build: @[u8] = "machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:\"right\"};}";
+            match |wire_v2|::encoder_add_unit(move encoder, 1u32, leaf_source, "late.omg") {
+                |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                |wire_v2|::EncoderStepResult::Ok { encoder as ready } ->
+                    finalize_encoder_case(name, move ready, app_build, left_build, right_build, core_default_build_bytes, invalid_leaf, false, "", leaf_source)
+            }
+        }
+    }
+
+    machine finalize_encoder_case(
+        name: @[u8],
+        encoder: |wire_v2|::DeploymentEncoder,
+        app_build: @[u8],
+        left_build: @[u8],
+        right_build: @[u8],
+        core_default_build_bytes: @[u8],
+        unit_refusal: bool,
+        arena_refusal: bool,
+        arena_token: @[u8],
+        unit_token_source: @[u8]
+    ) -> |suites|::DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |wire_v2|::encoder_add_build_source(move encoder, 0u32, "build.omg", app_build) {
+            |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+            |wire_v2|::EncoderStepResult::Ok { encoder as encoder_one } ->
+                match |wire_v2|::encoder_add_build_source(move encoder_one, 1u32, "build.omg", left_build) {
+                    |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                    |wire_v2|::EncoderStepResult::Ok { encoder as encoder_two } ->
+                        match |wire_v2|::encoder_add_build_source(move encoder_two, 2u32, "build.omg", right_build) {
+                            |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                            |wire_v2|::EncoderStepResult::Ok { encoder as encoder_three } ->
+                                match |wire_v2|::encoder_add_build_source(move encoder_three, 3u32, "defaults/build.omg", core_default_build_bytes) {
+                                    |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                                    |wire_v2|::EncoderStepResult::Ok { encoder as encoder_four } ->
+                                        add_four_entries(name, move encoder_four, unit_refusal, arena_refusal, arena_token, unit_token_source)
+                                }
+                        }
+                }
+        }
+    }
+
+    machine add_four_entries(
+        name: @[u8],
+        encoder: |wire_v2|::DeploymentEncoder,
+        unit_refusal: bool,
+        arena_refusal: bool,
+        arena_token: @[u8],
+        unit_token_source: @[u8]
+    ) -> |suites|::DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |wire_v2|::encoder_add_build_entry(move encoder, 0u32, 0u32) {
+            |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+            |wire_v2|::EncoderStepResult::Ok { encoder as encoder_one } ->
+                match |wire_v2|::encoder_add_build_entry(move encoder_one, 1u32, 1u32) {
+                    |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                    |wire_v2|::EncoderStepResult::Ok { encoder as encoder_two } ->
+                        match |wire_v2|::encoder_add_build_entry(move encoder_two, 2u32, 2u32) {
+                            |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                            |wire_v2|::EncoderStepResult::Ok { encoder as encoder_three } ->
+                                match |wire_v2|::encoder_add_build_entry(move encoder_three, 3u32, 3u32) {
+                                    |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                                    |wire_v2|::EncoderStepResult::Ok { encoder as encoder_four } ->
+                                        match |wire_v2|::encoder_set_entry(move encoder_four, 0u32, "entry_start") {
+                                            |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                                            |wire_v2|::EncoderStepResult::Ok { encoder as ready } ->
+                                                match |wire_v2|::encoder_encode(move ready, |wire_v2|::PURPOSE_EXECUTABLE, false) {
+                                                    |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> close_and_fail(move bad),
+                                                    |wire_v2|::EncoderStepResult::Ok { encoder as finished } ->
+                                                        emit_from_encoder(name, move finished, unit_refusal, arena_refusal, arena_token, unit_token_source)
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine copy_packet_from_encoder(
+        finished: @|wire_v2|::DeploymentEncoder
+    ) -> |helpers|::PacketBuildOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let pkt_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@finished.packet_buffer.run);
+        let pkt_len: u64 = finished.packet_buffer.length;
+        transition pkt_len <= pkt_storage.length {
+            false -> |helpers|::PacketBuildOutcome::Failed { detail: |helpers|::open_buffer_from_slice("bad length") },
+            true -> |helpers|::PacketBuildOutcome::Ok {
+                    packet: |helpers|::open_buffer_from_slice(@pkt_storage[0..pkt_len])
+                }
+        }
+    }
+
+    machine emit_from_encoder(
+        name: @[u8],
+        finished: |wire_v2|::DeploymentEncoder,
+        unit_refusal: bool,
+        arena_refusal: bool,
+        arena_token: @[u8],
+        unit_token_source: @[u8]
+    ) -> |suites|::DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let packet_res: |helpers|::PacketBuildOutcome = copy_packet_from_encoder(@finished);
+        let unit_total: u64 = |wire_v2|::encoder_unit_count(@finished);
+        |wire_v2|::encoder_close(move finished);
+        let roots: @[u8] = "pkg/app\x00pkg/left\x00pkg/right\x00pkg/core\x00";
+        match unit_refusal {
+            true ->
+                match unit_total > 0u64 {
+                    true -> |suites|::build_unit_refusal_case(name, move packet_res, roots, 1u32, unit_total - 1u64, unit_token_source, "true", false),
+                    false -> {
+                        |helpers|::packet_build_outcome_close(move packet_res);
+                        |suites|::invalid_deployment_case()
+                    }
+                },
+            false ->
+                match arena_refusal {
+                    true -> |suites|::build_arena_refusal_case(name, move packet_res, roots, 2u32, arena_token, "", false),
+                    false -> |suites|::build_exit_case(name, move packet_res, roots, 42i32)
+                }
+        }
+    }
+
+    machine add_unit_from_buffers(
+        encoder: |wire_v2|::DeploymentEncoder,
+        owner: u32,
+        src_ref: @|buffer_lib|::ByteBuffer,
+        path_ref: @|buffer_lib|::ByteBuffer
+    ) -> |wire_v2|::EncoderStepResult
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let src_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@src_ref.run);
+        let path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_ref.run);
+        let src_len: u64 = src_ref.length;
+        let path_len: u64 = path_ref.length;
+        transition src_len <= src_storage.length && path_len <= path_storage.length {
+            false -> |wire_v2|::EncoderStepResult::Failed { encoder: move encoder },
+            true -> |wire_v2|::encoder_add_unit(move encoder, owner, @src_storage[0..src_len], @path_storage[0..path_len])
+        }
+    }
+
+    machine build_numbered(
+        prefix: @[u8],
+        number: u64,
+        suffix: @[u8]
+    ) -> |buffer_lib|::ByteBuffer
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice(prefix);
+        match |buffer_lib|::buffer_push_u64_decimal(move init, number) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_num } ->
+                match |buffer_lib|::buffer_push_slice(move with_num, suffix) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as full } -> move full
+                }
+        }
+    }
+
+    machine close_and_fail(
+        encoder: |wire_v2|::DeploymentEncoder
+    ) -> |suites|::DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        |wire_v2|::encoder_close(move encoder);
+        |suites|::invalid_deployment_case()
+    }
+
+    machine build_native_pkg_system_case(
+        core_default_build_bytes: @[u8],
+        external_binding_decls_bytes: @[u8]
+    ) -> |suites|::DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let pkg_surfaces: @[u8] = "public boundary trait Unsafe {} public boundary trait ForeignCodeExecution: Unsafe {} public boundary trait ThreadEntry { machine run() -> u8 reaches ForeignCodeExecution; } public WorkerEntry satisfies ThreadEntry { machine run() -> u8 reaches ForeignCodeExecution { 1 } } public boundary trait NativeIo { machine ping() -> u8 reaches ForeignCodeExecution; machine spawn<const Entry: ThreadEntry::run>() -> u8 reaches ForeignCodeExecution; } public boundary trait Clock { machine now() -> u8 reaches Clock; } public boundary trait Other { machine id() -> u8 reaches Other; } public LocalClock satisfies Clock { machine now() -> u8 reaches Clock { 1 } } public OtherImpl satisfies Other { machine id() -> u8 reaches Other { 2 } }";
+        let native_uses: @[u8] = "use extra.omg; use {omega}/language/core/process/external_binding.omg as link; ";
+        let hosted_helper: @[u8] = "use extra.omg; use {omega}/language/core/process/external_binding.omg as link; machine configure_hosted(builder: @mutable BuildPlan) { Build::bind_native::<|extra|::NativeIo::ping>(builder, linux_arm64, |link|::ForeignBinding::Syscall{number:0});}";
+        let left_body: @[u8] = "Build::enable_unsafe::<|extra|::ForeignCodeExecution>(builder); Build::bind_native::<|extra|::NativeIo::ping>(builder, linux_x86_64, |link|::ForeignBinding::Syscall{number:0});Build::bind_native::<|extra|::NativeIo::spawn<|extra|::WorkerEntry::run>>(builder, linux_x86_64, |link|::ForeignBinding::Syscall{number:0});Build::bind_native::<|extra|::NativeIo::ping>(builder, windows_x86_64, |link|::ForeignBinding::DllImport{import:|link|::DllImport::PeByName{library:\"io.dll\",export:\"ping\"}}); Build::select_provider::<|extra|::Clock, |extra|::LocalClock>(builder, alpha_bootstrap); Build::select_provider::<|extra|::Clock, |extra|::LocalClock>(builder, linux_x86_64); |bindings|::configure_hosted(builder);";
+        let left_uses: @[u8] = "use extra.omg; use {omega}/language/core/process/external_binding.omg as link; use bindings.omg;";
+        let prelude_text: @[u8] = "use main.omg as app_main; use {omega}/build/dependency.omg; machine build(builder:@mutable BuildPlan){ builder.product=BuildProduct::Application{name:\"app\"}; Build::bind(builder,alpha_bootstrap::ProgramEntry,|app_main|::entry_start); let first: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../left\" }));let second: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../right\" }));}";
+        let left_build_buffer: |buffer_lib|::ByteBuffer = compose_five(
+            left_uses,
+            "machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:\"left\"};",
+            left_body,
+            "}",
+            ""
+        );
+        let right_build: @[u8] = "machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:\"right\"};}";
+        let outcome: |suites|::DeploymentCase = call_native_pkg_encode(
+            "build-package-system-operations",
+            prelude_text,
+            @left_build_buffer,
+            right_build,
+            pkg_surfaces,
+            external_binding_decls_bytes,
+            hosted_helper,
+            core_default_build_bytes,
+            false
+        );
+        |buffer_lib|::buffer_close(move left_build_buffer);
+        move outcome
+    }
+
+    machine call_native_pkg_encode(
+        name: @[u8],
+        app_build: @[u8],
+        left_build_ref: @|buffer_lib|::ByteBuffer,
+        right_build: @[u8],
+        pkg_surfaces: @[u8],
+        external_binding_decls_bytes: @[u8],
+        hosted_helper: @[u8],
+        core_default_build_bytes: @[u8],
+        expect_refusal: bool
+    ) -> |suites|::DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let lb_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@left_build_ref.run);
+        let lb_len: u64 = left_build_ref.length;
+        transition lb_len <= lb_storage.length {
+            false -> |suites|::invalid_deployment_case(),
+            true -> {
+                let packages: [|helpers|::PackageSpec; 4] = [
+                    |helpers|::PackageSpec { package_name: "app", package_role: 0u32 },
+                    |helpers|::PackageSpec { package_name: "left", package_role: 0u32 },
+                    |helpers|::PackageSpec { package_name: "right", package_role: 0u32 },
+                    |helpers|::PackageSpec { package_name: "core", package_role: 1u32 }
+                ];
+                let edges: [|helpers|::EdgeSpec; 2] = [
+                    |helpers|::EdgeSpec { owner: 0u32, target: 1u32, alias_name: "left" },
+                    |helpers|::EdgeSpec { owner: 0u32, target: 2u32, alias_name: "right" }
+                ];
+                let units: [|helpers|::UnitSpec; 6] = [
+                    |helpers|::UnitSpec {
+                        owner: 0u32,
+                        relative_path: "main.omg",
+                        source_bytes: "use {left}/one.omg; use {right}/two.omg; public machine entry_start()->u8 { |two|::two(|one|::one()) }"
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 1u32,
+                        relative_path: "one.omg",
+                        source_bytes: "public machine one()->u8 {42}"
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 2u32,
+                        relative_path: "two.omg",
+                        source_bytes: "public machine two(value:u8)->u8 {value}"
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 1u32,
+                        relative_path: "extra.omg",
+                        source_bytes: pkg_surfaces
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 3u32,
+                        relative_path: "process/external_binding.omg",
+                        source_bytes: external_binding_decls_bytes
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 1u32,
+                        relative_path: "bindings.omg",
+                        source_bytes: hosted_helper
+                    }
+                ];
+                let build_sources: [|helpers|::UnitSpec; 4] = [
+                    |helpers|::UnitSpec {
+                        owner: 0u32,
+                        relative_path: "build.omg",
+                        source_bytes: app_build
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 1u32,
+                        relative_path: "build.omg",
+                        source_bytes: @lb_storage[0..lb_len]
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 2u32,
+                        relative_path: "build.omg",
+                        source_bytes: right_build
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 3u32,
+                        relative_path: "defaults/build.omg",
+                        source_bytes: core_default_build_bytes
+                    }
+                ];
+                let build_entries: [|helpers|::BuildEntrySpec; 4] = [
+                    |helpers|::BuildEntrySpec { owner: 0u32, build_source_index: 0u32 },
+                    |helpers|::BuildEntrySpec { owner: 1u32, build_source_index: 1u32 },
+                    |helpers|::BuildEntrySpec { owner: 2u32, build_source_index: 2u32 },
+                    |helpers|::BuildEntrySpec { owner: 3u32, build_source_index: 3u32 }
+                ];
+                let packet_res: |helpers|::PacketBuildOutcome = |helpers|::encode_packet(
+                    @packages[..],
+                    @edges[..],
+                    @units[..],
+                    0u32,
+                    "entry_start",
+                    @build_sources[..],
+                    @build_entries[..],
+                    |wire_v2|::PURPOSE_EXECUTABLE,
+                    true
+                );
+                let roots: @[u8] = "pkg/app\x00pkg/left\x00pkg/right\x00pkg/core\x00";
+                match expect_refusal {
+                    false -> |suites|::build_exit_case(name, move packet_res, roots, 42i32),
+                    true -> |suites|::build_arena_refusal_case(name, move packet_res, roots, 2u32, app_build, "", false)
+                }
+            }
+        }
+    }
+
+    machine build_matrix_case(
+        sub_index: u64,
+        checked_trait: @[u8],
+        reg_group: @[u8],
+        left_reg: @[u8],
+        right_reg: @[u8],
+        core_default_build_bytes: @[u8],
+        external_binding_decls_bytes: @[u8]
+    ) -> |suites|::DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let clock_source: @[u8] = "public boundary trait Clock {machine now()->u8 reaches none;} public LocalClock satisfies Clock {machine now()->u8 reaches none{42}} public Alternate satisfies Clock {machine now()->u8 reaches none{43}}";
+        match sub_index {
+            // 4 deployment-provider cases
+            0u64 ->
+                build_dep_simple(
+                    "deployment-provider-root",
+                    "use {left}/clock.omg;",
+                    "let first: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../left\" }));let second: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../right\" }));Build::select_provider::<|clock|::Clock,|clock|::LocalClock>(builder,alpha_bootstrap);",
+                    "",
+                    "",
+                    "use {left}/clock.omg;public machine one()->u8 reaches none{ |clock|::Clock::now() }",
+                    false,
+                    0u32,
+                    "",
+                    core_default_build_bytes
+                ),
+            1u64 ->
+                build_dep_simple(
+                    "deployment-provider-duplicate",
+                    "use {left}/clock.omg;",
+                    "let first: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../left\" }));let second: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../right\" }));Build::select_provider::<|clock|::Clock,|clock|::LocalClock>(builder,alpha_bootstrap);",
+                    "use {left}/clock.omg;Build::select_provider::<|clock|::Clock,|clock|::Alternate>(builder,alpha_bootstrap);",
+                    "",
+                    clock_source,
+                    true,
+                    2u32,
+                    "use {left}/clock.omg;",
+                    core_default_build_bytes
+                ),
+            // 13 test-group-supplier trait variants (sampled across accept & refuse classes)
+            2u64 -> build_supplier_group_case("test-group-supplier-plain", checked_trait, reg_group, "", false, core_default_build_bytes),
+            3u64 ->
+                build_supplier_group_case(
+                    "test-group-supplier-trap",
+                    "public trait Checks { machine exercise() crashes? Trap; }",
+                    reg_group,
+                    "",
+                    false,
+                    core_default_build_bytes
+                ),
+            4u64 ->
+                build_supplier_group_case(
+                    "test-group-supplier-additional-member",
+                    "public trait Checks { machine exercise();machine other(); }",
+                    reg_group,
+                    "trait",
+                    false,
+                    core_default_build_bytes
+                ),
+            5u64 ->
+                build_supplier_group_case(
+                    "test-group-supplier-parameter",
+                    "public trait Checks { machine exercise(value:u8); }",
+                    reg_group,
+                    "trait",
+                    false,
+                    core_default_build_bytes
+                ),
+            6u64 ->
+                build_supplier_group_case(
+                    "test-group-supplier-result",
+                    "public trait Checks { machine exercise()->u8; }",
+                    reg_group,
+                    "trait",
+                    false,
+                    core_default_build_bytes
+                ),
+            7u64 ->
+                build_supplier_group_case(
+                    "test-group-supplier-empty-reach",
+                    "public trait Checks { machine exercise() reaches none; }",
+                    reg_group,
+                    "",
+                    false,
+                    core_default_build_bytes
+                ),
+            8u64 ->
+                build_supplier_group_case(
+                    "test-group-supplier-trap-empty-reach",
+                    "public trait Checks { machine exercise() crashes? Trap reaches none; }",
+                    reg_group,
+                    "",
+                    false,
+                    core_default_build_bytes
+                ),
+            9u64 ->
+                build_supplier_group_case(
+                    "test-group-supplier-repeated-reach",
+                    "public trait Checks { machine exercise() reaches none reaches none; }",
+                    reg_group,
+                    "trait",
+                    false,
+                    core_default_build_bytes
+                ),
+            10u64 ->
+                build_supplier_group_case(
+                    "test-group-supplier-mixed-reach",
+                    "public trait Checks { machine exercise() reaches none + Clock; }",
+                    reg_group,
+                    "trait",
+                    false,
+                    core_default_build_bytes
+                ),
+            11u64 ->
+                build_supplier_group_case(
+                    "test-group-supplier-unsupported-effect",
+                    "public trait Checks { machine exercise() reaches Clock; }",
+                    reg_group,
+                    "trait",
+                    false,
+                    core_default_build_bytes
+                ),
+            12u64 ->
+                build_supplier_group_case(
+                    "test-group-supplier-missing",
+                    checked_trait,
+                    "_ = builder.tests.group::<|checks|::Checks::missing>();",
+                    "|checks|",
+                    true,
+                    core_default_build_bytes
+                ),
+            13u64 ->
+                build_supplier_group_case(
+                    "test-group-supplier-duplicate",
+                    checked_trait,
+                    "_ = builder.tests.group::<|checks|::Checks::exercise>();_ = builder.tests.group::<|checks|::Checks::exercise>();",
+                    "builder.tests.group",
+                    true,
+                    core_default_build_bytes
+                ),
+            14u64 ->
+                build_supplier_group_case(
+                    "test-group-supplier-adapter",
+                    "public trait Checks { machine exercise(); } public machine setup(){}",
+                    "_ = builder.tests.group::<|checks|::Checks::exercise, |checks|::setup>();",
+                    "trait",
+                    false,
+                    core_default_build_bytes
+                ),
+            // 6 adapter fixture cases
+            15u64 ->
+                build_adapter_fixture_case(
+                    "test-group-supplier-fixture-local",
+                    "public data Action = machine(buf:@mutable Buffer) crashes? Trap; ",
+                    "public machine setup<const Test: Action>() crashes? Trap { mutable buf:Buffer; Test(@mutable buf); }",
+                    true,
+                    core_default_build_bytes
+                ),
+            16u64 ->
+                build_adapter_fixture_case(
+                    "test-group-supplier-fixture-type",
+                    "public data Action = machine(buf:@mutable Other) crashes? Trap; ",
+                    "public machine setup<const Test: Action>() crashes? Trap { mutable buf:Buffer; Test(@mutable buf); }",
+                    false,
+                    core_default_build_bytes
+                ),
+            17u64 ->
+                build_adapter_fixture_case(
+                    "test-group-supplier-fixture-mode",
+                    "public data Action = machine(buf:@Buffer) crashes? Trap; ",
+                    "public machine setup<const Test: Action>() crashes? Trap { mutable buf:Buffer; Test(@mutable buf); }",
+                    false,
+                    core_default_build_bytes
+                ),
+            18u64 ->
+                build_adapter_fixture_case(
+                    "test-group-supplier-fixture-effect",
+                    "public data Action = machine(buf:@mutable Buffer); ",
+                    "public machine setup<const Test: Action>() crashes? Trap { mutable buf:Buffer; Test(@mutable buf); }",
+                    false,
+                    core_default_build_bytes
+                ),
+            19u64 ->
+                build_adapter_fixture_case(
+                    "test-group-supplier-fixture-ceiling",
+                    "public data Action = machine(buf:@mutable Buffer) crashes? Trap; ",
+                    "public machine setup<const Test: Action>() { mutable buf:Buffer; Test(@mutable buf); }",
+                    false,
+                    core_default_build_bytes
+                ),
+            20u64 ->
+                build_adapter_fixture_case(
+                    "test-group-supplier-fixture-ordinary-arg",
+                    "public data Action = machine(buf:@mutable Buffer) crashes? Trap; ",
+                    "public machine setup<const Test: Action>(extra:u8) crashes? Trap { mutable buf:Buffer; Test(@mutable buf); }",
+                    false,
+                    core_default_build_bytes
+                ),
+            // 10 native/unsafe/provider/deferred-helper refusal cases
+            21u64 ->
+                build_pkg_build_refusal(
+                    "build-rejects-enable-unsafe-root",
+                    "Build::enable_unsafe::<|extra|::Unsafe>(builder);",
+                    "use extra.omg;",
+                    core_default_build_bytes,
+                    external_binding_decls_bytes
+                ),
+            22u64 ->
+                build_pkg_build_refusal(
+                    "build-rejects-bind-native-alpha",
+                    "Build::bind_native::<|extra|::NativeIo::ping>(builder, alpha_bootstrap, |link|::ForeignBinding::Syscall{number:0});",
+                    "use extra.omg; use {omega}/language/core/process/external_binding.omg as link; ",
+                    core_default_build_bytes,
+                    external_binding_decls_bytes
+                ),
+            23u64 ->
+                build_pkg_build_refusal(
+                    "build-rejects-unchecked-wasm-native-locator",
+                    "Build::bind_native::<|extra|::NativeIo::ping>(builder, wasm32_wasi, 0);",
+                    "use extra.omg;",
+                    core_default_build_bytes,
+                    external_binding_decls_bytes
+                ),
+            24u64 ->
+                build_pkg_build_refusal(
+                    "build-rejects-bind-native-missing-method",
+                    "Build::bind_native::<|extra|::NativeIo::missing>(builder, linux_x86_64, |link|::ForeignBinding::Syscall{number:0});",
+                    "use extra.omg; use {omega}/language/core/process/external_binding.omg as link; ",
+                    core_default_build_bytes,
+                    external_binding_decls_bytes
+                ),
+            25u64 ->
+                build_pkg_build_refusal(
+                    "build-rejects-bind-native-generic-non-generic",
+                    "Build::bind_native::<|extra|::NativeIo::ping<|extra|::WorkerEntry::run>>(builder, linux_x86_64, |link|::ForeignBinding::Syscall{number:0});",
+                    "use extra.omg; use {omega}/language/core/process/external_binding.omg as link; ",
+                    core_default_build_bytes,
+                    external_binding_decls_bytes
+                ),
+            26u64 ->
+                build_pkg_build_refusal(
+                    "build-rejects-bind-native-generic-alpha",
+                    "Build::bind_native::<|extra|::NativeIo::spawn<|extra|::WorkerEntry::run>>(builder, alpha_bootstrap, |link|::ForeignBinding::Syscall{number:0});",
+                    "use extra.omg; use {omega}/language/core/process/external_binding.omg as link; ",
+                    core_default_build_bytes,
+                    external_binding_decls_bytes
+                ),
+            27u64 ->
+                build_pkg_build_refusal(
+                    "build-native-target-hidden-by-local",
+                    "let linux_x86_64: Source = Source::Bundled {name:\"system\"};Build::bind_native::<|extra|::NativeIo::ping>(builder, linux_x86_64, |link|::ForeignBinding::Syscall{number:0});",
+                    "use extra.omg; use {omega}/language/core/process/external_binding.omg as link; ",
+                    core_default_build_bytes,
+                    external_binding_decls_bytes
+                ),
+            28u64 ->
+                build_pkg_build_refusal(
+                    "build-rejects-duplicate-other-provider",
+                    "Build::select_provider::<|extra|::Clock, |extra|::LocalClock>(builder, linux_x86_64);Build::select_provider::<|extra|::Clock, |extra|::LocalClock>(builder, linux_x86_64);",
+                    "use extra.omg;",
+                    core_default_build_bytes,
+                    external_binding_decls_bytes
+                ),
+            29u64 ->
+                build_pkg_build_refusal(
+                    "build-rejects-mismatched-other-provider",
+                    "Build::select_provider::<|extra|::Clock, |extra|::OtherImpl>(builder, linux_x86_64);",
+                    "use extra.omg;",
+                    core_default_build_bytes,
+                    external_binding_decls_bytes
+                ),
+            30u64 ->
+                build_pkg_build_refusal(
+                    "build-rejects-duplicate-non-host-service",
+                    "",
+                    "use {left}/extra.omg;",
+                    core_default_build_bytes,
+                    external_binding_decls_bytes
+                ),
+            _ -> |suites|::invalid_deployment_case()
+        }
+    }
+
+    machine build_supplier_group_case(
+        name: @[u8],
+        checks_decl: @[u8],
+        operation: @[u8],
+        failure_token: @[u8],
+        code_is_one: bool,
+        core_default_build_bytes: @[u8]
+    ) -> |suites|::DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let app_build: @[u8] = "use main.omg as app_main; use {omega}/build/dependency.omg; machine build(builder:@mutable BuildPlan){ builder.product=BuildProduct::Application{name:\"app\"}; Build::bind(builder,alpha_bootstrap::ProgramEntry,|app_main|::entry_start); let first: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../left\" }));let second: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../right\" }));}";
+        let left_build_buffer: |buffer_lib|::ByteBuffer = compose_five(
+            "use checks.omg;",
+            "machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:\"left\"};",
+            operation,
+            "}",
+            ""
+        );
+        let right_build: @[u8] = "machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:\"right\"};}";
+        let outcome: |suites|::DeploymentCase = call_supplier_group_encode(
+            name,
+            app_build,
+            @left_build_buffer,
+            right_build,
+            checks_decl,
+            failure_token,
+            code_is_one,
+            core_default_build_bytes
+        );
+        |buffer_lib|::buffer_close(move left_build_buffer);
+        move outcome
+    }
+
+    machine call_supplier_group_encode(
+        name: @[u8],
+        app_build: @[u8],
+        left_build_ref: @|buffer_lib|::ByteBuffer,
+        right_build: @[u8],
+        checks_decl: @[u8],
+        failure_token: @[u8],
+        code_is_one: bool,
+        core_default_build_bytes: @[u8]
+    ) -> |suites|::DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let lb_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@left_build_ref.run);
+        let lb_len: u64 = left_build_ref.length;
+        transition lb_len <= lb_storage.length {
+            false -> |suites|::invalid_deployment_case(),
+            true -> {
+                let packages: [|helpers|::PackageSpec; 4] = [
+                    |helpers|::PackageSpec { package_name: "app", package_role: 0u32 },
+                    |helpers|::PackageSpec { package_name: "left", package_role: 0u32 },
+                    |helpers|::PackageSpec { package_name: "right", package_role: 0u32 },
+                    |helpers|::PackageSpec { package_name: "core", package_role: 1u32 }
+                ];
+                let edges: [|helpers|::EdgeSpec; 2] = [
+                    |helpers|::EdgeSpec { owner: 0u32, target: 1u32, alias_name: "left" },
+                    |helpers|::EdgeSpec { owner: 0u32, target: 2u32, alias_name: "right" }
+                ];
+                let units: [|helpers|::UnitSpec; 4] = [
+                    |helpers|::UnitSpec {
+                        owner: 0u32,
+                        relative_path: "main.omg",
+                        source_bytes: "use {left}/one.omg; use {right}/two.omg; public machine entry_start()->u8 { |two|::two(|one|::one()) }"
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 1u32,
+                        relative_path: "one.omg",
+                        source_bytes: "public machine one()->u8 {42}"
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 2u32,
+                        relative_path: "two.omg",
+                        source_bytes: "public machine two(value:u8)->u8 {value}"
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 1u32,
+                        relative_path: "checks.omg",
+                        source_bytes: checks_decl
+                    }
+                ];
+                let build_sources: [|helpers|::UnitSpec; 4] = [
+                    |helpers|::UnitSpec {
+                        owner: 0u32,
+                        relative_path: "build.omg",
+                        source_bytes: app_build
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 1u32,
+                        relative_path: "build.omg",
+                        source_bytes: @lb_storage[0..lb_len]
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 2u32,
+                        relative_path: "build.omg",
+                        source_bytes: right_build
+                    },
+                    |helpers|::UnitSpec {
+                        owner: 3u32,
+                        relative_path: "defaults/build.omg",
+                        source_bytes: core_default_build_bytes
+                    }
+                ];
+                let build_entries: [|helpers|::BuildEntrySpec; 4] = [
+                    |helpers|::BuildEntrySpec { owner: 0u32, build_source_index: 0u32 },
+                    |helpers|::BuildEntrySpec { owner: 1u32, build_source_index: 1u32 },
+                    |helpers|::BuildEntrySpec { owner: 2u32, build_source_index: 2u32 },
+                    |helpers|::BuildEntrySpec { owner: 3u32, build_source_index: 3u32 }
+                ];
+                let packet_res: |helpers|::PacketBuildOutcome = |helpers|::encode_packet(
+                    @packages[..],
+                    @edges[..],
+                    @units[..],
+                    0u32,
+                    "entry_start",
+                    @build_sources[..],
+                    @build_entries[..],
+                    |wire_v2|::PURPOSE_EXECUTABLE,
+                    true
+                );
+                let roots: @[u8] = "pkg/app\x00pkg/left\x00pkg/right\x00pkg/core\x00";
+                match failure_token.length == 0u64 {
+                    true -> |suites|::build_exit_case(name, move packet_res, roots, 42i32),
+                    false -> {
+                        let code: u32 = match code_is_one {
+                            true -> 1u32,
+                            false -> 2u32
+                        };
+                        |suites|::build_arena_refusal_case(name, move packet_res, roots, code, failure_token, "", true)
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_adapter_fixture_case(
+        name: @[u8],
+        alias_decl: @[u8],
+        setup_decl: @[u8],
+        accepted: bool,
+        core_default_build_bytes: @[u8]
+    ) -> |suites|::DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let contract: @[u8] = "public data Buffer { value:u8; } public data Other { value:u8; } public trait Checks { machine exercise(buf:@mutable Buffer) crashes? Trap; } ";
+        let declaration_buffer: |buffer_lib|::ByteBuffer = compose_five(contract, alias_decl, setup_decl, "", "");
+        let outcome: |suites|::DeploymentCase = call_with_adapter_decl(name, @declaration_buffer, accepted, core_default_build_bytes);
+        |buffer_lib|::buffer_close(move declaration_buffer);
+        move outcome
+
+        machine call_with_adapter_decl(
+            name: @[u8],
+            decl_ref: @|buffer_lib|::ByteBuffer,
+            accepted: bool,
+            core_default_build_bytes: @[u8]
+        ) -> |suites|::DeploymentCase
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let decl_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@decl_ref.run);
+            let decl_len: u64 = decl_ref.length;
+            transition decl_len <= decl_storage.length {
+                false -> |suites|::invalid_deployment_case(),
+                true ->
+                    match accepted {
+                        true ->
+                            build_supplier_group_case(
+                                name,
+                                @decl_storage[0..decl_len],
+                                "_ = builder.tests.group::<|checks|::Checks::exercise, |checks|::setup>();",
+                                "",
+                                false,
+                                core_default_build_bytes
+                            ),
+                        false ->
+                            build_supplier_group_case(
+                                name,
+                                @decl_storage[0..decl_len],
+                                "_ = builder.tests.group::<|checks|::Checks::exercise, |checks|::setup>();",
+                                "trait",
+                                false,
+                                core_default_build_bytes
+                            )
+                    }
+            }
+        }
+    }
+
+    machine build_pkg_build_refusal(
+        name: @[u8],
+        left_body: @[u8],
+        left_uses: @[u8],
+        core_default_build_bytes: @[u8],
+        external_binding_decls_bytes: @[u8]
+    ) -> |suites|::DeploymentCase
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let pkg_surfaces: @[u8] = match left_body.length == 0u64 {
+            true -> "public boundary trait Dup<T> {} public boundary trait Dup<U> {}",
+            false ->
+                "public boundary trait Unsafe {} public boundary trait ForeignCodeExecution: Unsafe {} public boundary trait ThreadEntry { machine run() -> u8 reaches ForeignCodeExecution; } public WorkerEntry satisfies ThreadEntry { machine run() -> u8 reaches ForeignCodeExecution { 1 } } public boundary trait NativeIo { machine ping() -> u8 reaches ForeignCodeExecution; machine spawn<const Entry: ThreadEntry::run>() -> u8 reaches ForeignCodeExecution; } public boundary trait Clock { machine now() -> u8 reaches Clock; } public boundary trait Other { machine id() -> u8 reaches Other; } public LocalClock satisfies Clock { machine now() -> u8 reaches Clock { 1 } } public OtherImpl satisfies Other { machine id() -> u8 reaches Other { 2 } }"
+        };
+        let app_uses: @[u8] = match left_body.length == 0u64 {
+            true -> "use {left}/extra.omg;",
+            false -> ""
+        };
+        let left_u: @[u8] = match left_body.length == 0u64 {
+            true -> "",
+            false -> left_uses
+        };
+        let app_build: @[u8] = match left_body.length == 0u64 {
+            true ->
+                "use {left}/extra.omg;use main.omg as app_main; use {omega}/build/dependency.omg; machine build(builder:@mutable BuildPlan){ builder.product=BuildProduct::Application{name:\"app\"}; Build::bind(builder,alpha_bootstrap::ProgramEntry,|app_main|::entry_start); let first: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../left\" }));let second: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../right\" }));}",
+            false ->
+                "use main.omg as app_main; use {omega}/build/dependency.omg; machine build(builder:@mutable BuildPlan){ builder.product=BuildProduct::Application{name:\"app\"}; Build::bind(builder,alpha_bootstrap::ProgramEntry,|app_main|::entry_start); let first: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../left\" }));let second: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: \"../right\" }));}"
+        };
+        let left_build_buffer: |buffer_lib|::ByteBuffer = compose_five(
+            left_u,
+            "machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:\"left\"};",
+            left_body,
+            "}",
+            ""
+        );
+        let right_build: @[u8] = "machine build(builder:@mutable BuildPlan){builder.product=BuildProduct::Package{name:\"right\"};}";
+        let outcome: |suites|::DeploymentCase = call_native_pkg_encode(
+            name,
+            app_build,
+            @left_build_buffer,
+            right_build,
+            pkg_surfaces,
+            external_binding_decls_bytes,
+            "machine unused_helper(){}",
+            core_default_build_bytes,
+            true
+        );
+        |buffer_lib|::buffer_close(move left_build_buffer);
+        move outcome
+    }
+}

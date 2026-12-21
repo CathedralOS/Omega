@@ -1,0 +1,2013 @@
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Deterministic Python literal AST parser for historical and current `construct.py`.
+// Extracts either legacy `CLI_PACKAGES` + `CLI_DEPENDENCIES` or `HOSTED_INPUTS`
+// (`core`, `system`, `build`) into canonical tab-delimited `ByteBuffer` tables
+// without executing any Python code.
+public data ParsedGraphOutcome {
+    case Ok(packages_tsv: |buffer_lib|::ByteBuffer, dependencies_tsv: |buffer_lib|::ByteBuffer);
+    case Failed(packages_tsv: |buffer_lib|::ByteBuffer, dependencies_tsv: |buffer_lib|::ByteBuffer);
+}
+
+public data ConstructGraphParseOutcome {
+    case Historical(packages_tsv: |buffer_lib|::ByteBuffer, dependencies_tsv: |buffer_lib|::ByteBuffer);
+    case Observed(inputs_tsv: |buffer_lib|::ByteBuffer);
+    case Failed;
+}
+
+data ScalarReadResult {
+    case Ok(cursor: u64, output: |buffer_lib|::ByteBuffer);
+    case Failed(output: |buffer_lib|::ByteBuffer);
+}
+
+data StringStepResult {
+    case Ok(cursor: u64, value: |buffer_lib|::ByteBuffer);
+    case Failed(value: |buffer_lib|::ByteBuffer);
+}
+
+data IntReadResult [copy] {
+    ok: bool;
+    cursor: u64;
+    value: u64;
+}
+
+public machine parse_historical_construct_graph(
+    source_bytes: @[u8]
+) -> ParsedGraphOutcome
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition parse_construct_graph_source(source_bytes) {
+        ConstructGraphParseOutcome::Historical { packages_tsv, dependencies_tsv } ->
+            ParsedGraphOutcome::Ok {
+                packages_tsv: move packages_tsv,
+                dependencies_tsv: move dependencies_tsv
+            },
+        ConstructGraphParseOutcome::Observed { inputs_tsv } -> {
+            |buffer_lib|::buffer_close(move inputs_tsv);
+            make_failed_parsed_graph()
+        },
+        ConstructGraphParseOutcome::Failed -> make_failed_parsed_graph()
+    }
+
+    machine make_failed_parsed_graph(
+    ) -> ParsedGraphOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |buffer_lib|::buffer_open(64u64) {
+            |buffer_lib|::BufferOpenOutcome::Failed -> {
+                crash Trap;
+            },
+            |buffer_lib|::BufferOpenOutcome::Ok { buffer as empty_packages } ->
+                match |buffer_lib|::buffer_open(64u64) {
+                    |buffer_lib|::BufferOpenOutcome::Failed -> {
+                        |buffer_lib|::buffer_close(move empty_packages);
+                        crash Trap;
+                    },
+                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as empty_dependencies } ->
+                        ParsedGraphOutcome::Failed {
+                            packages_tsv: move empty_packages,
+                            dependencies_tsv: move empty_dependencies
+                        }
+                }
+        }
+    }
+}
+
+public machine parse_construct_graph_source(
+    source_bytes: @[u8]
+) -> ConstructGraphParseOutcome
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |buffer_lib|::buffer_open(16384u64) {
+        |buffer_lib|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        },
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer as packages_init } ->
+            match |buffer_lib|::buffer_open(32768u64) {
+                |buffer_lib|::BufferOpenOutcome::Failed -> {
+                    |buffer_lib|::buffer_close(move packages_init);
+                    crash Trap;
+                },
+                |buffer_lib|::BufferOpenOutcome::Ok { buffer as dependencies_init } ->
+                    match |buffer_lib|::buffer_open(512u64) {
+                        |buffer_lib|::BufferOpenOutcome::Failed -> {
+                            |buffer_lib|::buffer_close(move dependencies_init);
+                            |buffer_lib|::buffer_close(move packages_init);
+                            crash Trap;
+                        },
+                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as inputs_init } ->
+                            scan_top_level(source_bytes, 0u64, false, false, false, move packages_init, move dependencies_init, move inputs_init)
+                    }
+            }
+    }
+
+    machine is_space(
+        byte_value: u8
+    ) -> bool
+        reaches none {
+        byte_value == 32u8 || byte_value == 9u8 || byte_value == 13u8
+    }
+
+    machine is_space_or_newline(
+        byte_value: u8
+    ) -> bool
+        reaches none {
+        is_space(byte_value) || byte_value == 10u8
+    }
+
+    machine is_ident_char(
+        byte_value: u8
+    ) -> bool
+        reaches none {
+        (byte_value >= 97u8 && byte_value <= 122u8) || (byte_value >= 65u8 && byte_value <= 90u8) || (byte_value >= 48u8 && byte_value <= 57u8)
+            || byte_value == 95u8
+    }
+
+    machine skip_to_line_end(
+        source: @[u8],
+        cursor: u64
+    ) -> u64
+        requires cursor <= source.length
+        ensures result >= cursor && result <= source.length
+        reaches none
+        terminates by source.length - cursor {
+        transition cursor == source.length {
+            true -> cursor,
+            false ->
+                match source[cursor] == 10u8 {
+                    true -> cursor + 1u64,
+                    false -> skip_to_line_end(source, cursor + 1u64)
+                }
+        }
+    }
+
+    machine skip_ws_comments_inline(
+        source: @[u8],
+        cursor: u64
+    ) -> u64
+        requires cursor <= source.length
+        ensures result <= source.length
+        reaches none
+        terminates by source.length - cursor {
+        transition cursor == source.length {
+            true -> cursor,
+            false ->
+                match is_space_or_newline(source[cursor]) {
+                    true -> skip_ws_comments_inline(source, cursor + 1u64),
+                    false ->
+                        match source[cursor] == 35u8 {
+                            true -> {
+                                let after_comment: u64 = skip_to_line_end(source, cursor + 1u64);
+                                skip_ws_comments_inline(source, after_comment)
+                            },
+                            false -> cursor
+                        }
+                }
+        }
+    }
+
+    machine skip_spaces_same_line(
+        source: @[u8],
+        cursor: u64
+    ) -> u64
+        requires cursor <= source.length
+        ensures result >= cursor && result <= source.length
+        reaches none
+        terminates by source.length - cursor {
+        transition cursor == source.length {
+            true -> cursor,
+            false ->
+                match is_space(source[cursor]) {
+                    true -> skip_spaces_same_line(source, cursor + 1u64),
+                    false -> cursor
+                }
+        }
+    }
+
+    machine is_triple_quote(
+        source: @[u8],
+        cursor: u64,
+        quote_byte: u8
+    ) -> bool
+        reaches none {
+        let source_length: u64 = source.length;
+        transition source_length >= 3u64 && cursor <= source_length - 3u64 {
+            false -> false,
+            true -> {
+                let lead_byte_zero: u8 = source[cursor];
+                let lead_byte_one: u8 = source[cursor + 1u64];
+                let lead_byte_two: u8 = source[cursor + 2u64];
+                lead_byte_zero == quote_byte && lead_byte_one == quote_byte && lead_byte_two == quote_byte
+            }
+        }
+    }
+
+    machine skip_quoted_string(
+        source: @[u8],
+        cursor: u64,
+        quote_byte: u8,
+        triple: bool
+    ) -> u64
+        requires cursor <= source.length
+        ensures result <= source.length || result == 0xFFFFFFFFFFFFFFFFu64
+        reaches none
+        terminates by source.length - cursor {
+        transition cursor == source.length {
+            true -> 0xFFFFFFFFFFFFFFFFu64,
+            false -> {
+                let current_byte: u8 = source[cursor];
+                transition current_byte == 92u8 {
+                    true ->
+                        match source.length >= 2u64 && cursor <= source.length - 2u64 {
+                            true -> skip_quoted_string(source, cursor + 2u64, quote_byte, triple),
+                            false -> 0xFFFFFFFFFFFFFFFFu64
+                        },
+                    false ->
+                        match triple {
+                            true ->
+                                match is_triple_quote(source, cursor, quote_byte) && source.length >= 3u64 && cursor <= source.length - 3u64 {
+                                    true -> cursor + 3u64,
+                                    false -> skip_quoted_string(source, cursor + 1u64, quote_byte, triple)
+                                },
+                            false ->
+                                match current_byte == quote_byte {
+                                    true -> cursor + 1u64,
+                                    false ->
+                                        match current_byte == 10u8 {
+                                            true -> 0xFFFFFFFFFFFFFFFFu64,
+                                            false -> skip_quoted_string(source, cursor + 1u64, quote_byte, triple)
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine check_statement_end(
+        source: @[u8],
+        cursor: u64
+    ) -> IntReadResult
+        requires cursor <= source.length
+        reaches none {
+        let trimmed: u64 = skip_spaces_same_line(source, cursor);
+        transition trimmed == source.length {
+            true -> IntReadResult { ok: true, cursor: trimmed, value: 0u64 },
+            false -> {
+                let tail_byte: u8 = source[trimmed];
+                match tail_byte == 10u8 || tail_byte == 59u8 {
+                    true -> IntReadResult { ok: true, cursor: trimmed + 1u64, value: 0u64 },
+                    false ->
+                        match tail_byte == 35u8 {
+                            true -> IntReadResult {
+                                    ok: true,
+                                    cursor: skip_to_line_end(source, trimmed + 1u64),
+                                    value: 0u64
+                                },
+                            false -> IntReadResult { ok: false, cursor: trimmed, value: 0u64 }
+                        }
+                }
+            }
+        }
+    }
+
+    machine skip_statement(
+        source: @[u8],
+        cursor: u64,
+        depth: u64
+    ) -> u64
+        requires cursor <= source.length
+        ensures result <= source.length
+        terminates?
+        reaches none {
+        transition cursor == source.length {
+            true -> cursor,
+            false -> {
+                let current_byte: u8 = source[cursor];
+                transition current_byte == 35u8 {
+                    true -> {
+                        let line_end: u64 = skip_to_line_end(source, cursor + 1u64);
+                        match depth == 0u64 {
+                            true -> line_end,
+                            false -> skip_statement(source, line_end, depth)
+                        }
+                    },
+                    false ->
+                        match current_byte == 34u8 || current_byte == 39u8 {
+                            true -> {
+                                let triple: bool = is_triple_quote(source, cursor, current_byte);
+                                let body_start: u64 = match triple && source.length >= 3u64 && cursor <= source.length - 3u64 {
+                                    true -> cursor + 3u64,
+                                    false -> cursor + 1u64
+                                };
+                                let after_string: u64 = skip_quoted_string(source, body_start, current_byte, triple);
+                                match after_string <= source.length {
+                                    true -> skip_statement(source, after_string, depth),
+                                    false -> source.length
+                                }
+                            },
+                            false ->
+                                match current_byte == 40u8 || current_byte == 91u8 || current_byte == 123u8 {
+                                    true -> skip_statement(source, cursor + 1u64, depth +| 1u64),
+                                    false ->
+                                        match current_byte == 41u8 || current_byte == 93u8 || current_byte == 125u8 {
+                                            true -> {
+                                                let next_depth: u64 = match depth > 0u64 {
+                                                    true -> depth - 1u64,
+                                                    false -> 0u64
+                                                };
+                                                skip_statement(source, cursor + 1u64, next_depth)
+                                            },
+                                            false ->
+                                                match current_byte == 10u8 && depth == 0u64 {
+                                                    true -> cursor + 1u64,
+                                                    false -> skip_statement(source, cursor + 1u64, depth)
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine read_top_identifier_end(
+        source: @[u8],
+        cursor: u64
+    ) -> u64
+        requires cursor <= source.length
+        ensures result >= cursor && result <= source.length
+        reaches none
+        terminates by source.length - cursor {
+        transition cursor == source.length {
+            true -> cursor,
+            false ->
+                match is_ident_char(source[cursor]) {
+                    true -> read_top_identifier_end(source, cursor + 1u64),
+                    false -> cursor
+                }
+        }
+    }
+
+    machine hex_nibble(
+        byte_value: u8
+    ) -> u32
+        reaches none {
+        match byte_value >= 48u8 && byte_value <= 57u8 {
+            true -> (byte_value - 48u8) as u32,
+            false ->
+                match byte_value >= 97u8 && byte_value <= 102u8 {
+                    true -> (byte_value - 87u8) as u32,
+                    false ->
+                        match byte_value >= 65u8 && byte_value <= 70u8 {
+                            true -> (byte_value - 55u8) as u32,
+                            false -> 0xFFFFFFFFu32
+                        }
+                }
+        }
+    }
+
+    machine parse_single_string_segment(
+        source: @[u8],
+        cursor: u64,
+        quote_byte: u8,
+        triple: bool,
+        string_slice: bool,
+        output: |buffer_lib|::ByteBuffer
+    ) -> StringStepResult
+        requires cursor <= source.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition cursor == source.length {
+            true -> StringStepResult::Failed { value: move output },
+            false -> {
+                let current_byte: u8 = source[cursor];
+                let triple_match: bool = is_triple_quote(source, cursor, quote_byte);
+                transition triple && triple_match && source.length >= 3u64 && cursor <= source.length - 3u64 {
+                    true -> StringStepResult::Ok { cursor: cursor + 3u64, value: move output },
+                    false ->
+                        match !triple && current_byte == quote_byte {
+                            true -> StringStepResult::Ok { cursor: cursor + 1u64, value: move output },
+                            false ->
+                                match !triple && current_byte == 10u8 {
+                                    true -> StringStepResult::Failed { value: move output },
+                                    false ->
+                                        match !string_slice && current_byte == 92u8 {
+                                            false ->
+                                                match |buffer_lib|::buffer_push_byte(move output, current_byte) {
+                                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> StringStepResult::Failed { value: move kept },
+                                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_out } ->
+                                                        parse_single_string_segment(source, cursor + 1u64, quote_byte, triple, string_slice, move next_out)
+                                                },
+                                            true -> {
+                                                transition source.length >= 2u64 && cursor <= source.length - 2u64 {
+                                                    false -> StringStepResult::Failed { value: move output },
+                                                    true -> {
+                                                        let escape_byte: u8 = source[cursor + 1u64];
+                                                        match escape_byte == 10u8 {
+                                                            true ->
+                                                                parse_single_string_segment(
+                                                                    source,
+                                                                    cursor + 2u64,
+                                                                    quote_byte,
+                                                                    triple,
+                                                                    string_slice,
+                                                                    move output
+                                                                ),
+                                                            false ->
+                                                                match escape_byte == 120u8 {
+                                                                    true -> {
+                                                                        transition source.length >= 4u64 && cursor <= source.length - 4u64 {
+                                                                            false -> StringStepResult::Failed { value: move output },
+                                                                            true -> {
+                                                                                let high_nibble: u32 = hex_nibble(source[cursor + 2u64]);
+                                                                                let low_nibble: u32 = hex_nibble(source[cursor + 3u64]);
+                                                                                transition high_nibble <= 15u32 && low_nibble <= 15u32 {
+                                                                                    false -> StringStepResult::Failed { value: move output },
+                                                                                    true -> {
+                                                                                        let byte_decoded: u8 = ((high_nibble * 16u32) + low_nibble) as u8;
+                                                                                        match |buffer_lib|::buffer_push_byte(move output, byte_decoded) {
+                                                                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                                                                StringStepResult::Failed { value: move kept },
+                                                                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_out } ->
+                                                                                                parse_single_string_segment(
+                                                                                                    source,
+                                                                                                    cursor + 4u64,
+                                                                                                    quote_byte,
+                                                                                                    triple,
+                                                                                                    string_slice,
+                                                                                                    move next_out
+                                                                                                )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    },
+                                                                    false -> {
+                                                                        let translated: u8 = match escape_byte {
+                                                                            110u8 -> 10u8,
+                                                                            114u8 -> 13u8,
+                                                                            116u8 -> 9u8,
+                                                                            48u8 -> 0u8,
+                                                                            92u8 -> 92u8,
+                                                                            39u8 -> 39u8,
+                                                                            34u8 -> 34u8,
+                                                                            _ -> escape_byte
+                                                                        };
+                                                                        match |buffer_lib|::buffer_push_byte(move output, translated) {
+                                                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                                                StringStepResult::Failed { value: move kept },
+                                                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_out } ->
+                                                                                parse_single_string_segment(
+                                                                                    source,
+                                                                                    cursor + 2u64,
+                                                                                    quote_byte,
+                                                                                    triple,
+                                                                                    string_slice,
+                                                                                    move next_out
+                                                                                )
+                                                                        }
+                                                                    }
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine parse_string_literal(
+        source: @[u8],
+        cursor: u64,
+        output: |buffer_lib|::ByteBuffer
+    ) -> ScalarReadResult
+        requires cursor <= source.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        mutable cleared: |buffer_lib|::ByteBuffer = move output;
+        |buffer_lib|::buffer_clear(@mutable cleared);
+        parse_adjacent(source, cursor, move cleared, false)
+
+        machine parse_adjacent(
+            source: @[u8],
+            cursor: u64,
+            output: |buffer_lib|::ByteBuffer,
+            had_one: bool
+        ) -> ScalarReadResult
+            requires cursor <= source.length
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let trimmed: u64 = skip_ws_comments_inline(source, cursor);
+            transition trimmed < source.length {
+                false ->
+                    match had_one {
+                        true -> ScalarReadResult::Ok { cursor: trimmed, output: move output },
+                        false -> ScalarReadResult::Failed { output: move output }
+                    },
+                true -> {
+                    let is_r_prefix: bool = source[trimmed] == 114u8 || source[trimmed] == 82u8;
+                    let next_pos: u64 = trimmed + 1u64;
+                    let next_is_quote: bool = next_pos < source.length && (source[next_pos] == 34u8 || source[next_pos] == 39u8);
+                    let prefix_slice: bool = is_r_prefix && next_is_quote;
+                    let quote_pos: u64 = match prefix_slice {
+                        true -> next_pos,
+                        false -> trimmed
+                    };
+                    transition quote_pos < source.length {
+                        false ->
+                            match had_one {
+                                true -> ScalarReadResult::Ok { cursor: trimmed, output: move output },
+                                false -> ScalarReadResult::Failed { output: move output }
+                            },
+                        true -> {
+                            let quote_byte: u8 = source[quote_pos];
+                            match quote_byte == 34u8 || quote_byte == 39u8 {
+                                false ->
+                                    match had_one {
+                                        true -> ScalarReadResult::Ok { cursor: trimmed, output: move output },
+                                        false -> ScalarReadResult::Failed { output: move output }
+                                    },
+                                true -> {
+                                    let triple: bool = is_triple_quote(source, quote_pos, quote_byte);
+                                    let body_start: u64 = match triple && source.length >= 3u64 && quote_pos <= source.length - 3u64 {
+                                        true -> quote_pos + 3u64,
+                                        false -> quote_pos + 1u64
+                                    };
+                                    transition parse_single_string_segment(source, body_start, quote_byte, triple, prefix_slice, move output) {
+                                        StringStepResult::Failed { value as kept } -> ScalarReadResult::Failed { output: move kept },
+                                        StringStepResult::Ok { cursor as after_seg, value as next_out } ->
+                                            match after_seg <= source.length {
+                                                true -> parse_adjacent(source, after_seg, move next_out, true),
+                                                false -> ScalarReadResult::Failed { output: move next_out }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine parse_uint_literal(
+        source: @[u8],
+        cursor: u64
+    ) -> IntReadResult
+        requires cursor <= source.length
+        reaches none {
+        let trimmed: u64 = skip_ws_comments_inline(source, cursor);
+        transition trimmed < source.length {
+            false -> IntReadResult { ok: false, cursor: trimmed, value: 0u64 },
+            true -> {
+                let digit_byte: u8 = source[trimmed];
+                match digit_byte >= 48u8 && digit_byte <= 57u8 {
+                    false -> IntReadResult { ok: false, cursor: trimmed, value: 0u64 },
+                    true -> read_digits(source, trimmed, 0u64)
+                }
+            }
+        }
+
+        machine read_digits(
+            source: @[u8],
+            cursor: u64,
+            accumulator: u64
+        ) -> IntReadResult
+            requires cursor <= source.length
+            reaches none
+            terminates by source.length - cursor {
+            transition cursor == source.length {
+                true -> IntReadResult { ok: true, cursor: cursor, value: accumulator },
+                false -> {
+                    let current_byte: u8 = source[cursor];
+                    match current_byte >= 48u8 && current_byte <= 57u8 {
+                        false -> IntReadResult { ok: true, cursor: cursor, value: accumulator },
+                        true -> {
+                            let digit: u64 = (current_byte - 48u8) as u64;
+                            let next_value: u64 = (accumulator *| 10u64) +| digit;
+                            transition next_value >= accumulator {
+                                true -> read_digits(source, cursor + 1u64, next_value),
+                                false -> IntReadResult { ok: false, cursor: cursor, value: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_package_row(
+        packages_tsv: |buffer_lib|::ByteBuffer,
+        name_buffer: @|buffer_lib|::ByteBuffer,
+        root_buffer: @|buffer_lib|::ByteBuffer,
+        role: u64
+    ) -> |buffer_lib|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let name_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@name_buffer.run);
+        let root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@root_buffer.run);
+        let name_cap: u64 = name_storage.length;
+        let root_cap: u64 = root_storage.length;
+        let name_len: u64 = name_buffer.length;
+        let root_len: u64 = root_buffer.length;
+        transition name_len <= name_cap && root_len <= root_cap {
+            false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move packages_tsv },
+            true -> {
+                let name: @[u8] = @name_storage[0..name_len];
+                let root: @[u8] = @root_storage[0..root_len];
+                transition |buffer_lib|::buffer_push_slice(move packages_tsv, name) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
+                        match |buffer_lib|::buffer_push_byte(move step_one, 9u8) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } ->
+                                match |buffer_lib|::buffer_push_slice(move step_two, root) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_three } ->
+                                        match |buffer_lib|::buffer_push_byte(move step_three, 9u8) {
+                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_four } ->
+                                                match |buffer_lib|::buffer_push_u64_decimal(move step_four, role) {
+                                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_five } ->
+                                                        |buffer_lib|::buffer_push_byte(move step_five, 10u8)
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine append_dependency_row(
+        dependencies_tsv: |buffer_lib|::ByteBuffer,
+        owner: @[u8],
+        scope: @[u8],
+        alias_buffer: @|buffer_lib|::ByteBuffer
+    ) -> |buffer_lib|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let alias_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@alias_buffer.run);
+        transition alias_buffer.length <= alias_storage.length {
+            false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move dependencies_tsv },
+            true -> {
+                let alias: @[u8] = @alias_storage[0..alias_buffer.length];
+                transition |buffer_lib|::buffer_push_slice(move dependencies_tsv, owner) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
+                        match |buffer_lib|::buffer_push_byte(move step_one, 9u8) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } ->
+                                match |buffer_lib|::buffer_push_slice(move step_two, scope) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_three } ->
+                                        match |buffer_lib|::buffer_push_byte(move step_three, 9u8) {
+                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_four } ->
+                                                match |buffer_lib|::buffer_push_slice(move step_four, alias) {
+                                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_five } ->
+                                                        |buffer_lib|::buffer_push_byte(move step_five, 10u8)
+                                                }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine parse_packages_literal(
+        source: @[u8],
+        cursor: u64,
+        packages_tsv: |buffer_lib|::ByteBuffer
+    ) -> ScalarReadResult
+        requires cursor <= source.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let start_pos: u64 = skip_ws_comments_inline(source, cursor);
+        transition start_pos < source.length {
+            false -> ScalarReadResult::Failed { output: move packages_tsv },
+            true -> {
+                let open_byte: u8 = source[start_pos];
+                match open_byte == 40u8 || open_byte == 91u8 {
+                    false -> ScalarReadResult::Failed { output: move packages_tsv },
+                    true -> {
+                        let close_byte: u8 = match open_byte == 40u8 {
+                            true -> 41u8,
+                            false -> 93u8
+                        };
+                        read_package_entries(source, start_pos + 1u64, close_byte, move packages_tsv)
+                    }
+                }
+            }
+        }
+
+        machine read_package_entries(
+            source: @[u8],
+            cursor: u64,
+            outer_close: u8,
+            packages_tsv: |buffer_lib|::ByteBuffer
+        ) -> ScalarReadResult
+            requires cursor <= source.length
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let trimmed: u64 = skip_ws_comments_inline(source, cursor);
+            transition trimmed < source.length {
+                false -> ScalarReadResult::Failed { output: move packages_tsv },
+                true ->
+                    match source[trimmed] == outer_close {
+                        true -> ScalarReadResult::Ok { cursor: trimmed + 1u64, output: move packages_tsv },
+                        false ->
+                            match source[trimmed] == 40u8 || source[trimmed] == 91u8 {
+                                false -> ScalarReadResult::Failed { output: move packages_tsv },
+                                true -> {
+                                    let entry_close: u8 = match source[trimmed] == 40u8 {
+                                        true -> 41u8,
+                                        false -> 93u8
+                                    };
+                                    transition |buffer_lib|::buffer_open(128u64) {
+                                        |buffer_lib|::BufferOpenOutcome::Failed -> ScalarReadResult::Failed { output: move packages_tsv },
+                                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as name_init } ->
+                                            match parse_string_literal(source, trimmed + 1u64, move name_init) {
+                                                ScalarReadResult::Failed { output as kept_name } -> {
+                                                    |buffer_lib|::buffer_close(move kept_name);
+                                                    ScalarReadResult::Failed { output: move packages_tsv }
+                                                },
+                                                ScalarReadResult::Ok { cursor as after_name, output as parsed_name } -> {
+                                                    transition after_name <= source.length {
+                                                        false -> {
+                                                            |buffer_lib|::buffer_close(move parsed_name);
+                                                            ScalarReadResult::Failed { output: move packages_tsv }
+                                                        },
+                                                        true -> {
+                                                            let comma_pos: u64 = skip_ws_comments_inline(source, after_name);
+                                                            transition comma_pos < source.length && source[comma_pos] == 44u8 {
+                                                                false -> {
+                                                                    |buffer_lib|::buffer_close(move parsed_name);
+                                                                    ScalarReadResult::Failed { output: move packages_tsv }
+                                                                },
+                                                                true ->
+                                                                    match |buffer_lib|::buffer_open(128u64) {
+                                                                        |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                                                            |buffer_lib|::buffer_close(move parsed_name);
+                                                                            ScalarReadResult::Failed { output: move packages_tsv }
+                                                                        },
+                                                                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as root_init } ->
+                                                                            match parse_string_literal(source, comma_pos + 1u64, move root_init) {
+                                                                                ScalarReadResult::Failed { output as kept_root } -> {
+                                                                                    |buffer_lib|::buffer_close(move kept_root);
+                                                                                    |buffer_lib|::buffer_close(move parsed_name);
+                                                                                    ScalarReadResult::Failed { output: move packages_tsv }
+                                                                                },
+                                                                                ScalarReadResult::Ok { cursor as after_root, output as parsed_root } -> {
+                                                                                    transition after_root <= source.length {
+                                                                                        false -> {
+                                                                                            |buffer_lib|::buffer_close(move parsed_root);
+                                                                                            |buffer_lib|::buffer_close(move parsed_name);
+                                                                                            ScalarReadResult::Failed { output: move packages_tsv }
+                                                                                        },
+                                                                                        true -> {
+                                                                                            let role_comma: u64 = skip_ws_comments_inline(source, after_root);
+                                                                                            transition role_comma < source.length && source[role_comma] == 44u8 {
+                                                                                                false -> {
+                                                                                                    |buffer_lib|::buffer_close(move parsed_root);
+                                                                                                    |buffer_lib|::buffer_close(move parsed_name);
+                                                                                                    ScalarReadResult::Failed { output: move packages_tsv }
+                                                                                                },
+                                                                                                true -> {
+                                                                                                    let parsed_role: IntReadResult = parse_uint_literal(
+                                                                                                        source,
+                                                                                                        role_comma + 1u64
+                                                                                                    );
+                                                                                                    transition parsed_role.ok && parsed_role.cursor <= source.length {
+                                                                                                        false -> {
+                                                                                                            |buffer_lib|::buffer_close(move parsed_root);
+                                                                                                            |buffer_lib|::buffer_close(move parsed_name);
+                                                                                                            ScalarReadResult::Failed {
+                                                                                                                output: move packages_tsv
+                                                                                                            }
+                                                                                                        },
+                                                                                                        true -> {
+                                                                                                            let after_role_ws: u64 = skip_ws_comments_inline(
+                                                                                                                source,
+                                                                                                                parsed_role.cursor
+                                                                                                            );
+                                                                                                            let entry_end_pos: u64 = match after_role_ws < source.length
+                                                                                                                    && source[after_role_ws] == 44u8 {
+                                                                                                                true ->
+                                                                                                                    skip_ws_comments_inline(
+                                                                                                                        source,
+                                                                                                                        after_role_ws + 1u64
+                                                                                                                    ),
+                                                                                                                false -> after_role_ws
+                                                                                                            };
+                                                                                                            transition entry_end_pos < source.length
+                                                                                                                    && source[entry_end_pos] == entry_close {
+                                                                                                                false -> {
+                                                                                                                    |buffer_lib|::buffer_close(move parsed_root);
+                                                                                                                    |buffer_lib|::buffer_close(move parsed_name);
+                                                                                                                    ScalarReadResult::Failed {
+                                                                                                                        output: move packages_tsv
+                                                                                                                    }
+                                                                                                                },
+                                                                                                                true -> {
+                                                                                                                    let append_res: |buffer_lib|::BufferGrowOutcome = append_package_row(
+                                                                                                                        move packages_tsv,
+                                                                                                                        @parsed_name,
+                                                                                                                        @parsed_root,
+                                                                                                                        parsed_role.value
+                                                                                                                    );
+                                                                                                                    |buffer_lib|::buffer_close(move parsed_root);
+                                                                                                                    |buffer_lib|::buffer_close(move parsed_name);
+                                                                                                                    transition append_res {
+                                                                                                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_tsv } ->
+                                                                                                                            ScalarReadResult::Failed {
+                                                                                                                                output: move kept_tsv
+                                                                                                                            },
+                                                                                                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_tsv } -> {
+                                                                                                                            let next_sep: u64 = skip_ws_comments_inline(
+                                                                                                                                source,
+                                                                                                                                entry_end_pos + 1u64
+                                                                                                                            );
+                                                                                                                            transition next_sep < source.length {
+                                                                                                                                false ->
+                                                                                                                                    ScalarReadResult::Failed {
+                                                                                                                                        output: move next_tsv
+                                                                                                                                    },
+                                                                                                                                true ->
+                                                                                                                                    match source[next_sep] == 44u8 {
+                                                                                                                                        true ->
+                                                                                                                                            read_package_entries(
+                                                                                                                                                source,
+                                                                                                                                                next_sep + 1u64,
+                                                                                                                                                outer_close,
+                                                                                                                                                move next_tsv
+                                                                                                                                            ),
+                                                                                                                                        false ->
+                                                                                                                                            match source[next_sep] == outer_close {
+                                                                                                                                                true ->
+                                                                                                                                                    ScalarReadResult::Ok {
+                                                                                                                                                        cursor: next_sep + 1u64,
+                                                                                                                                                        output: move next_tsv
+                                                                                                                                                    },
+                                                                                                                                                false ->
+                                                                                                                                                    ScalarReadResult::Failed {
+                                                                                                                                                        output: move next_tsv
+                                                                                                                                                    }
+                                                                                                                                            }
+                                                                                                                                    }
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine parse_dependencies_literal(
+        source: @[u8],
+        cursor: u64,
+        dependencies_tsv: |buffer_lib|::ByteBuffer
+    ) -> ScalarReadResult
+        requires cursor <= source.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let start_pos: u64 = skip_ws_comments_inline(source, cursor);
+        transition start_pos < source.length && source[start_pos] == 123u8 {
+            false -> ScalarReadResult::Failed { output: move dependencies_tsv },
+            true -> read_dict_entries(source, start_pos + 1u64, move dependencies_tsv)
+        }
+
+        machine read_dict_entries(
+            source: @[u8],
+            cursor: u64,
+            dependencies_tsv: |buffer_lib|::ByteBuffer
+        ) -> ScalarReadResult
+            requires cursor <= source.length
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let trimmed: u64 = skip_ws_comments_inline(source, cursor);
+            transition trimmed < source.length {
+                false -> ScalarReadResult::Failed { output: move dependencies_tsv },
+                true ->
+                    match source[trimmed] == 125u8 {
+                        true -> ScalarReadResult::Ok { cursor: trimmed + 1u64, output: move dependencies_tsv },
+                        false -> parse_dict_entry_key(source, trimmed, move dependencies_tsv)
+                    }
+            }
+        }
+
+        machine parse_dict_entry_key(
+            source: @[u8],
+            cursor: u64,
+            dependencies_tsv: |buffer_lib|::ByteBuffer
+        ) -> ScalarReadResult
+            requires cursor < source.length
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let is_tuple_key: bool = source[cursor] == 40u8;
+            let key_start: u64 = match is_tuple_key {
+                true -> cursor + 1u64,
+                false -> cursor
+            };
+            transition |buffer_lib|::buffer_open(128u64) {
+                |buffer_lib|::BufferOpenOutcome::Failed -> ScalarReadResult::Failed { output: move dependencies_tsv },
+                |buffer_lib|::BufferOpenOutcome::Ok { buffer as owner_init } ->
+                    match parse_string_literal(source, key_start, move owner_init) {
+                        ScalarReadResult::Failed { output as kept_owner } -> {
+                            |buffer_lib|::buffer_close(move kept_owner);
+                            ScalarReadResult::Failed { output: move dependencies_tsv }
+                        },
+                        ScalarReadResult::Ok { cursor as after_owner, output as owner_buffer } -> {
+                            transition after_owner <= source.length {
+                                false -> {
+                                    |buffer_lib|::buffer_close(move owner_buffer);
+                                    ScalarReadResult::Failed { output: move dependencies_tsv }
+                                },
+                                true ->
+                                    match is_tuple_key {
+                                        false -> parse_colon_and_aliases(source, after_owner, "product", move owner_buffer, move dependencies_tsv),
+                                        true -> {
+                                            let comma_pos: u64 = skip_ws_comments_inline(source, after_owner);
+                                            transition comma_pos < source.length && source[comma_pos] == 44u8 {
+                                                false -> {
+                                                    |buffer_lib|::buffer_close(move owner_buffer);
+                                                    ScalarReadResult::Failed { output: move dependencies_tsv }
+                                                },
+                                                true ->
+                                                    match |buffer_lib|::buffer_open(64u64) {
+                                                        |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                                            |buffer_lib|::buffer_close(move owner_buffer);
+                                                            ScalarReadResult::Failed { output: move dependencies_tsv }
+                                                        },
+                                                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as scope_init } ->
+                                                            match parse_string_literal(source, comma_pos + 1u64, move scope_init) {
+                                                                ScalarReadResult::Failed { output as kept_scope } -> {
+                                                                    |buffer_lib|::buffer_close(move kept_scope);
+                                                                    |buffer_lib|::buffer_close(move owner_buffer);
+                                                                    ScalarReadResult::Failed { output: move dependencies_tsv }
+                                                                },
+                                                                ScalarReadResult::Ok { cursor as after_scope, output as scope_buffer } -> {
+                                                                    let scope_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@scope_buffer.run);
+                                                                    let scope_cap: u64 = scope_storage.length;
+                                                                    let scope_len: u64 = scope_buffer.length;
+                                                                    let scope_is_build: bool = match scope_len <= scope_cap {
+                                                                        false -> false,
+                                                                        true -> |buffer_lib|::bytes_equal(@scope_storage[0..scope_len], "build")
+                                                                    };
+                                                                    |buffer_lib|::buffer_close(move scope_buffer);
+                                                                    transition scope_is_build && after_scope <= source.length {
+                                                                        false -> {
+                                                                            |buffer_lib|::buffer_close(move owner_buffer);
+                                                                            ScalarReadResult::Failed { output: move dependencies_tsv }
+                                                                        },
+                                                                        true -> {
+                                                                            let after_scope_ws: u64 = skip_ws_comments_inline(source, after_scope);
+                                                                            let close_pos: u64 = match after_scope_ws < source.length && source[after_scope_ws] == 44u8 {
+                                                                                true -> skip_ws_comments_inline(source, after_scope_ws + 1u64),
+                                                                                false -> after_scope_ws
+                                                                            };
+                                                                            transition close_pos < source.length && source[close_pos] == 41u8 {
+                                                                                false -> {
+                                                                                    |buffer_lib|::buffer_close(move owner_buffer);
+                                                                                    ScalarReadResult::Failed { output: move dependencies_tsv }
+                                                                                },
+                                                                                true ->
+                                                                                    parse_colon_and_aliases(
+                                                                                        source,
+                                                                                        close_pos + 1u64,
+                                                                                        "build",
+                                                                                        move owner_buffer,
+                                                                                        move dependencies_tsv
+                                                                                    )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+
+        machine parse_colon_and_aliases(
+            source: @[u8],
+            cursor: u64,
+            scope: @[u8],
+            owner_buffer: |buffer_lib|::ByteBuffer,
+            dependencies_tsv: |buffer_lib|::ByteBuffer
+        ) -> ScalarReadResult
+            requires cursor <= source.length
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let colon_pos: u64 = skip_ws_comments_inline(source, cursor);
+            transition colon_pos < source.length && source[colon_pos] == 58u8 {
+                false -> {
+                    |buffer_lib|::buffer_close(move owner_buffer);
+                    ScalarReadResult::Failed { output: move dependencies_tsv }
+                },
+                true -> {
+                    let seq_start: u64 = skip_ws_comments_inline(source, colon_pos + 1u64);
+                    transition seq_start < source.length {
+                        false -> {
+                            |buffer_lib|::buffer_close(move owner_buffer);
+                            ScalarReadResult::Failed { output: move dependencies_tsv }
+                        },
+                        true -> {
+                            let seq_open_byte: u8 = source[seq_start];
+                            match seq_open_byte == 40u8 || seq_open_byte == 91u8 {
+                                false -> {
+                                    |buffer_lib|::buffer_close(move owner_buffer);
+                                    ScalarReadResult::Failed { output: move dependencies_tsv }
+                                },
+                                true -> {
+                                    let seq_close: u8 = match seq_open_byte == 40u8 {
+                                        true -> 41u8,
+                                        false -> 93u8
+                                    };
+                                    let owner_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@owner_buffer.run);
+                                    let owner_cap: u64 = owner_storage.length;
+                                    let owner_len: u64 = owner_buffer.length;
+                                    transition owner_len <= owner_cap {
+                                        false -> {
+                                            |buffer_lib|::buffer_close(move owner_buffer);
+                                            ScalarReadResult::Failed { output: move dependencies_tsv }
+                                        },
+                                        true -> {
+                                            let seq_res: ScalarReadResult = read_alias_list(
+                                                source,
+                                                seq_start + 1u64,
+                                                seq_close,
+                                                @owner_storage[0..owner_len],
+                                                scope,
+                                                move dependencies_tsv
+                                            );
+                                            |buffer_lib|::buffer_close(move owner_buffer);
+                                            match seq_res {
+                                                ScalarReadResult::Failed { output as kept_tsv } -> ScalarReadResult::Failed { output: move kept_tsv },
+                                                ScalarReadResult::Ok { cursor as after_seq, output as next_tsv } ->
+                                                    match after_seq <= source.length {
+                                                        false -> ScalarReadResult::Failed { output: move next_tsv },
+                                                        true -> {
+                                                            let sep_pos: u64 = skip_ws_comments_inline(source, after_seq);
+                                                            transition sep_pos < source.length {
+                                                                false -> ScalarReadResult::Failed { output: move next_tsv },
+                                                                true ->
+                                                                    match source[sep_pos] == 44u8 {
+                                                                        true -> read_dict_entries(source, sep_pos + 1u64, move next_tsv),
+                                                                        false ->
+                                                                            match source[sep_pos] == 125u8 {
+                                                                                true -> ScalarReadResult::Ok { cursor: sep_pos + 1u64, output: move next_tsv },
+                                                                                false -> ScalarReadResult::Failed { output: move next_tsv }
+                                                                            }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine read_alias_list(
+            source: @[u8],
+            cursor: u64,
+            seq_close: u8,
+            owner: @[u8],
+            scope: @[u8],
+            dependencies_tsv: |buffer_lib|::ByteBuffer
+        ) -> ScalarReadResult
+            requires cursor <= source.length
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let trimmed: u64 = skip_ws_comments_inline(source, cursor);
+            transition trimmed < source.length {
+                false -> ScalarReadResult::Failed { output: move dependencies_tsv },
+                true ->
+                    match source[trimmed] == seq_close {
+                        true -> ScalarReadResult::Ok { cursor: trimmed + 1u64, output: move dependencies_tsv },
+                        false ->
+                            match |buffer_lib|::buffer_open(128u64) {
+                                |buffer_lib|::BufferOpenOutcome::Failed -> ScalarReadResult::Failed { output: move dependencies_tsv },
+                                |buffer_lib|::BufferOpenOutcome::Ok { buffer as alias_init } ->
+                                    match parse_string_literal(source, trimmed, move alias_init) {
+                                        ScalarReadResult::Failed { output as kept_alias } -> {
+                                            |buffer_lib|::buffer_close(move kept_alias);
+                                            ScalarReadResult::Failed { output: move dependencies_tsv }
+                                        },
+                                        ScalarReadResult::Ok { cursor as after_alias, output as alias_buffer } -> {
+                                            let appended: |buffer_lib|::BufferGrowOutcome = append_dependency_row(
+                                                move dependencies_tsv,
+                                                owner,
+                                                scope,
+                                                @alias_buffer
+                                            );
+                                            |buffer_lib|::buffer_close(move alias_buffer);
+                                            transition appended {
+                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_tsv } ->
+                                                    ScalarReadResult::Failed { output: move kept_tsv },
+                                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_tsv } ->
+                                                    match after_alias <= source.length {
+                                                        false -> ScalarReadResult::Failed { output: move next_tsv },
+                                                        true -> {
+                                                            let sep_pos: u64 = skip_ws_comments_inline(source, after_alias);
+                                                            transition sep_pos < source.length {
+                                                                false -> ScalarReadResult::Failed { output: move next_tsv },
+                                                                true ->
+                                                                    match source[sep_pos] == 44u8 {
+                                                                        true -> read_alias_list(source, sep_pos + 1u64, seq_close, owner, scope, move next_tsv),
+                                                                        false ->
+                                                                            match source[sep_pos] == seq_close {
+                                                                                true -> ScalarReadResult::Ok { cursor: sep_pos + 1u64, output: move next_tsv },
+                                                                                false -> ScalarReadResult::Failed { output: move next_tsv }
+                                                                            }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine parse_hosted_inputs_literal(
+        source: @[u8],
+        cursor: u64,
+        inputs_tsv: |buffer_lib|::ByteBuffer
+    ) -> ScalarReadResult
+        requires cursor <= source.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let start_pos: u64 = skip_ws_comments_inline(source, cursor);
+        transition start_pos < source.length && source[start_pos] == 123u8 {
+            false -> ScalarReadResult::Failed { output: move inputs_tsv },
+            true -> read_inputs_entries(source, start_pos + 1u64, false, false, false, move inputs_tsv)
+        }
+
+        machine read_inputs_entries(
+            source: @[u8],
+            cursor: u64,
+            seen_core: bool,
+            seen_system: bool,
+            seen_build: bool,
+            inputs_tsv: |buffer_lib|::ByteBuffer
+        ) -> ScalarReadResult
+            requires cursor <= source.length
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let trimmed: u64 = skip_ws_comments_inline(source, cursor);
+            transition trimmed < source.length {
+                false -> ScalarReadResult::Failed { output: move inputs_tsv },
+                true ->
+                    match source[trimmed] == 125u8 {
+                        true ->
+                            match seen_core && seen_system && seen_build {
+                                true -> ScalarReadResult::Ok { cursor: trimmed + 1u64, output: move inputs_tsv },
+                                false -> ScalarReadResult::Failed { output: move inputs_tsv }
+                            },
+                        false ->
+                            match |buffer_lib|::buffer_open(64u64) {
+                                |buffer_lib|::BufferOpenOutcome::Failed -> ScalarReadResult::Failed { output: move inputs_tsv },
+                                |buffer_lib|::BufferOpenOutcome::Ok { buffer as key_init } ->
+                                    match parse_string_literal(source, trimmed, move key_init) {
+                                        ScalarReadResult::Failed { output as kept_key } -> {
+                                            |buffer_lib|::buffer_close(move kept_key);
+                                            ScalarReadResult::Failed { output: move inputs_tsv }
+                                        },
+                                        ScalarReadResult::Ok { cursor as after_key, output as key_buffer } -> {
+                                            transition after_key <= source.length {
+                                                false -> {
+                                                    |buffer_lib|::buffer_close(move key_buffer);
+                                                    ScalarReadResult::Failed { output: move inputs_tsv }
+                                                },
+                                                true -> {
+                                                    let colon_pos: u64 = skip_ws_comments_inline(source, after_key);
+                                                    transition colon_pos < source.length && source[colon_pos] == 58u8 {
+                                                        false -> {
+                                                            |buffer_lib|::buffer_close(move key_buffer);
+                                                            ScalarReadResult::Failed { output: move inputs_tsv }
+                                                        },
+                                                        true ->
+                                                            dispatch_input_entry(
+                                                                source,
+                                                                colon_pos + 1u64,
+                                                                move key_buffer,
+                                                                seen_core,
+                                                                seen_system,
+                                                                seen_build,
+                                                                move inputs_tsv
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+
+        machine classify_input_key(
+            key_ref: @|buffer_lib|::ByteBuffer
+        ) -> u32
+            reaches none {
+            let key_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@key_ref.run);
+            let key_length: u64 = key_ref.length;
+            transition key_length <= key_storage.length {
+                false -> 0u32,
+                true ->
+                    match |buffer_lib|::bytes_equal(@key_storage[0..key_length], "core") {
+                        true -> 1u32,
+                        false ->
+                            match |buffer_lib|::bytes_equal(@key_storage[0..key_length], "system") {
+                                true -> 2u32,
+                                false ->
+                                    match |buffer_lib|::bytes_equal(@key_storage[0..key_length], "build") {
+                                        true -> 3u32,
+                                        false -> 0u32
+                                    }
+                            }
+                    }
+            }
+        }
+
+        machine dispatch_input_entry(
+            source: @[u8],
+            cursor: u64,
+            key_buffer: |buffer_lib|::ByteBuffer,
+            seen_core: bool,
+            seen_system: bool,
+            seen_build: bool,
+            inputs_tsv: |buffer_lib|::ByteBuffer
+        ) -> ScalarReadResult
+            requires cursor <= source.length
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let key_kind: u32 = classify_input_key(@key_buffer);
+            |buffer_lib|::buffer_close(move key_buffer);
+            let is_core: bool = key_kind == 1u32;
+            let is_system: bool = key_kind == 2u32;
+            let is_build: bool = key_kind == 3u32;
+            transition is_core && !seen_core {
+                true ->
+                    match parse_core_input_value(source, cursor, move inputs_tsv) {
+                        ScalarReadResult::Failed { output as kept } -> ScalarReadResult::Failed { output: move kept },
+                        ScalarReadResult::Ok { cursor as after_value, output as next_tsv } ->
+                            match after_value <= source.length {
+                                false -> ScalarReadResult::Failed { output: move next_tsv },
+                                true -> continue_inputs_dict(source, after_value, true, seen_system, seen_build, move next_tsv)
+                            }
+                    },
+                false ->
+                    match is_system && !seen_system {
+                        true ->
+                            match parse_system_input_value(source, cursor, move inputs_tsv) {
+                                ScalarReadResult::Failed { output as kept } -> ScalarReadResult::Failed { output: move kept },
+                                ScalarReadResult::Ok { cursor as after_value, output as next_tsv } ->
+                                    match after_value <= source.length {
+                                        false -> ScalarReadResult::Failed { output: move next_tsv },
+                                        true -> continue_inputs_dict(source, after_value, seen_core, true, seen_build, move next_tsv)
+                                    }
+                            },
+                        false ->
+                            match is_build && !seen_build {
+                                true ->
+                                    match parse_build_input_value(source, cursor, move inputs_tsv) {
+                                        ScalarReadResult::Failed { output as kept } -> ScalarReadResult::Failed { output: move kept },
+                                        ScalarReadResult::Ok { cursor as after_value, output as next_tsv } ->
+                                            match after_value <= source.length {
+                                                false -> ScalarReadResult::Failed { output: move next_tsv },
+                                                true -> continue_inputs_dict(source, after_value, seen_core, seen_system, true, move next_tsv)
+                                            }
+                                    },
+                                false -> ScalarReadResult::Failed { output: move inputs_tsv }
+                            }
+                    }
+            }
+        }
+
+        machine continue_inputs_dict(
+            source: @[u8],
+            cursor: u64,
+            seen_core: bool,
+            seen_system: bool,
+            seen_build: bool,
+            inputs_tsv: |buffer_lib|::ByteBuffer
+        ) -> ScalarReadResult
+            requires cursor <= source.length
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let sep_pos: u64 = skip_ws_comments_inline(source, cursor);
+            transition sep_pos < source.length {
+                false -> ScalarReadResult::Failed { output: move inputs_tsv },
+                true ->
+                    match source[sep_pos] == 44u8 {
+                        true -> read_inputs_entries(source, sep_pos + 1u64, seen_core, seen_system, seen_build, move inputs_tsv),
+                        false ->
+                            match source[sep_pos] == 125u8 {
+                                true ->
+                                    match seen_core && seen_system && seen_build {
+                                        true -> ScalarReadResult::Ok { cursor: sep_pos + 1u64, output: move inputs_tsv },
+                                        false -> ScalarReadResult::Failed { output: move inputs_tsv }
+                                    },
+                                false -> ScalarReadResult::Failed { output: move inputs_tsv }
+                            }
+                    }
+            }
+        }
+
+        machine parse_core_input_value(
+            source: @[u8],
+            cursor: u64,
+            inputs_tsv: |buffer_lib|::ByteBuffer
+        ) -> ScalarReadResult
+            requires cursor <= source.length
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let start_pos: u64 = skip_ws_comments_inline(source, cursor);
+            transition start_pos < source.length && (source[start_pos] == 40u8 || source[start_pos] == 91u8) {
+                false -> ScalarReadResult::Failed { output: move inputs_tsv },
+                true -> {
+                    let close_byte: u8 = match source[start_pos] == 40u8 {
+                        true -> 41u8,
+                        false -> 93u8
+                    };
+                    match |buffer_lib|::buffer_open(128u64) {
+                        |buffer_lib|::BufferOpenOutcome::Failed -> ScalarReadResult::Failed { output: move inputs_tsv },
+                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as name_init } ->
+                            match parse_string_literal(source, start_pos + 1u64, move name_init) {
+                                ScalarReadResult::Failed { output as kept_name } -> {
+                                    |buffer_lib|::buffer_close(move kept_name);
+                                    ScalarReadResult::Failed { output: move inputs_tsv }
+                                },
+                                ScalarReadResult::Ok { cursor as after_name, output as name_buffer } -> {
+                                    transition after_name <= source.length {
+                                        false -> {
+                                            |buffer_lib|::buffer_close(move name_buffer);
+                                            ScalarReadResult::Failed { output: move inputs_tsv }
+                                        },
+                                        true -> {
+                                            let comma_one: u64 = skip_ws_comments_inline(source, after_name);
+                                            transition comma_one < source.length && source[comma_one] == 44u8 {
+                                                false -> {
+                                                    |buffer_lib|::buffer_close(move name_buffer);
+                                                    ScalarReadResult::Failed { output: move inputs_tsv }
+                                                },
+                                                true ->
+                                                    match |buffer_lib|::buffer_open(128u64) {
+                                                        |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                                            |buffer_lib|::buffer_close(move name_buffer);
+                                                            ScalarReadResult::Failed { output: move inputs_tsv }
+                                                        },
+                                                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as root_init } ->
+                                                            match parse_string_literal(source, comma_one + 1u64, move root_init) {
+                                                                ScalarReadResult::Failed { output as kept_root } -> {
+                                                                    |buffer_lib|::buffer_close(move kept_root);
+                                                                    |buffer_lib|::buffer_close(move name_buffer);
+                                                                    ScalarReadResult::Failed { output: move inputs_tsv }
+                                                                },
+                                                                ScalarReadResult::Ok { cursor as after_root, output as root_buffer } ->
+                                                                    match after_root <= source.length {
+                                                                        false -> {
+                                                                            |buffer_lib|::buffer_close(move root_buffer);
+                                                                            |buffer_lib|::buffer_close(move name_buffer);
+                                                                            ScalarReadResult::Failed { output: move inputs_tsv }
+                                                                        },
+                                                                        true -> {
+                                                                            let comma_two: u64 = skip_ws_comments_inline(source, after_root);
+                                                                            transition comma_two < source.length && source[comma_two] == 44u8 {
+                                                                                false -> {
+                                                                                    |buffer_lib|::buffer_close(move root_buffer);
+                                                                                    |buffer_lib|::buffer_close(move name_buffer);
+                                                                                    ScalarReadResult::Failed { output: move inputs_tsv }
+                                                                                },
+                                                                                true -> {
+                                                                                    let parsed_role: IntReadResult = parse_uint_literal(
+                                                                                        source,
+                                                                                        comma_two + 1u64
+                                                                                    );
+                                                                                    transition parsed_role.ok && parsed_role.value <= 3u64 && parsed_role.cursor <= source.length {
+                                                                                        false -> {
+                                                                                            |buffer_lib|::buffer_close(move root_buffer);
+                                                                                            |buffer_lib|::buffer_close(move name_buffer);
+                                                                                            ScalarReadResult::Failed { output: move inputs_tsv }
+                                                                                        },
+                                                                                        true -> {
+                                                                                            let after_role_ws: u64 = skip_ws_comments_inline(
+                                                                                                source,
+                                                                                                parsed_role.cursor
+                                                                                            );
+                                                                                            let end_pos: u64 = match after_role_ws < source.length
+                                                                                                    && source[after_role_ws] == 44u8 {
+                                                                                                true -> skip_ws_comments_inline(source, after_role_ws + 1u64),
+                                                                                                false -> after_role_ws
+                                                                                            };
+                                                                                            transition end_pos < source.length && source[end_pos] == close_byte {
+                                                                                                false -> {
+                                                                                                    |buffer_lib|::buffer_close(move root_buffer);
+                                                                                                    |buffer_lib|::buffer_close(move name_buffer);
+                                                                                                    ScalarReadResult::Failed { output: move inputs_tsv }
+                                                                                                },
+                                                                                                true -> {
+                                                                                                    transition |buffer_lib|::buffer_push_slice(
+                                                                                                            move inputs_tsv,
+                                                                                                            "core\t"
+                                                                                                        ) {
+                                                                                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                                                                            |buffer_lib|::buffer_close(move root_buffer);
+                                                                                                            |buffer_lib|::buffer_close(move name_buffer);
+                                                                                                            ScalarReadResult::Failed { output: move kept }
+                                                                                                        },
+                                                                                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } -> {
+                                                                                                            let appended: |buffer_lib|::BufferGrowOutcome = append_package_row(
+                                                                                                                move step_one,
+                                                                                                                @name_buffer,
+                                                                                                                @root_buffer,
+                                                                                                                parsed_role.value
+                                                                                                            );
+                                                                                                            |buffer_lib|::buffer_close(move root_buffer);
+                                                                                                            |buffer_lib|::buffer_close(move name_buffer);
+                                                                                                            match appended {
+                                                                                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_tsv } ->
+                                                                                                                    ScalarReadResult::Failed {
+                                                                                                                        output: move kept_tsv
+                                                                                                                    },
+                                                                                                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_tsv } ->
+                                                                                                                    ScalarReadResult::Ok {
+                                                                                                                        cursor: end_pos + 1u64,
+                                                                                                                        output: move next_tsv
+                                                                                                                    }
+                                                                                                            }
+                                                                                                        }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+
+        machine parse_system_input_value(
+            source: @[u8],
+            cursor: u64,
+            inputs_tsv: |buffer_lib|::ByteBuffer
+        ) -> ScalarReadResult
+            requires cursor <= source.length
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            match |buffer_lib|::buffer_open(128u64) {
+                |buffer_lib|::BufferOpenOutcome::Failed -> ScalarReadResult::Failed { output: move inputs_tsv },
+                |buffer_lib|::BufferOpenOutcome::Ok { buffer as sys_init } ->
+                    match parse_string_literal(source, cursor, move sys_init) {
+                        ScalarReadResult::Failed { output as kept_sys } -> {
+                            |buffer_lib|::buffer_close(move kept_sys);
+                            ScalarReadResult::Failed { output: move inputs_tsv }
+                        },
+                        ScalarReadResult::Ok { cursor as after_sys, output as sys_buffer } -> {
+                            let appended: |buffer_lib|::BufferGrowOutcome = append_dependency_row(move inputs_tsv, "system", "system", @sys_buffer);
+                            |buffer_lib|::buffer_close(move sys_buffer);
+                            match appended {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_tsv } -> ScalarReadResult::Failed { output: move kept_tsv },
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_tsv } -> ScalarReadResult::Ok { cursor: after_sys, output: move next_tsv }
+                            }
+                        }
+                    }
+            }
+        }
+
+        machine parse_build_input_value(
+            source: @[u8],
+            cursor: u64,
+            inputs_tsv: |buffer_lib|::ByteBuffer
+        ) -> ScalarReadResult
+            requires cursor <= source.length
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let start_pos: u64 = skip_ws_comments_inline(source, cursor);
+            transition start_pos < source.length && (source[start_pos] == 40u8 || source[start_pos] == 91u8) {
+                false -> ScalarReadResult::Failed { output: move inputs_tsv },
+                true -> {
+                    let close_byte: u8 = match source[start_pos] == 40u8 {
+                        true -> 41u8,
+                        false -> 93u8
+                    };
+                    read_build_pairs(source, start_pos + 1u64, close_byte, move inputs_tsv)
+                }
+            }
+        }
+
+        machine read_build_pairs(
+            source: @[u8],
+            cursor: u64,
+            outer_close: u8,
+            inputs_tsv: |buffer_lib|::ByteBuffer
+        ) -> ScalarReadResult
+            requires cursor <= source.length
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
+            let trimmed: u64 = skip_ws_comments_inline(source, cursor);
+            transition trimmed < source.length {
+                false -> ScalarReadResult::Failed { output: move inputs_tsv },
+                true ->
+                    match source[trimmed] == outer_close {
+                        true -> ScalarReadResult::Ok { cursor: trimmed + 1u64, output: move inputs_tsv },
+                        false ->
+                            match source[trimmed] == 40u8 || source[trimmed] == 91u8 {
+                                false -> ScalarReadResult::Failed { output: move inputs_tsv },
+                                true -> {
+                                    let pair_close: u8 = match source[trimmed] == 40u8 {
+                                        true -> 41u8,
+                                        false -> 93u8
+                                    };
+                                    match |buffer_lib|::buffer_open(128u64) {
+                                        |buffer_lib|::BufferOpenOutcome::Failed -> ScalarReadResult::Failed { output: move inputs_tsv },
+                                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as owner_init } ->
+                                            match parse_string_literal(source, trimmed + 1u64, move owner_init) {
+                                                ScalarReadResult::Failed { output as kept_owner } -> {
+                                                    |buffer_lib|::buffer_close(move kept_owner);
+                                                    ScalarReadResult::Failed { output: move inputs_tsv }
+                                                },
+                                                ScalarReadResult::Ok { cursor as after_owner, output as owner_buffer } -> {
+                                                    transition after_owner <= source.length {
+                                                        false -> {
+                                                            |buffer_lib|::buffer_close(move owner_buffer);
+                                                            ScalarReadResult::Failed { output: move inputs_tsv }
+                                                        },
+                                                        true -> {
+                                                            let comma_pos: u64 = skip_ws_comments_inline(source, after_owner);
+                                                            transition comma_pos < source.length && source[comma_pos] == 44u8 {
+                                                                false -> {
+                                                                    |buffer_lib|::buffer_close(move owner_buffer);
+                                                                    ScalarReadResult::Failed { output: move inputs_tsv }
+                                                                },
+                                                                true ->
+                                                                    match |buffer_lib|::buffer_open(128u64) {
+                                                                        |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                                                            |buffer_lib|::buffer_close(move owner_buffer);
+                                                                            ScalarReadResult::Failed { output: move inputs_tsv }
+                                                                        },
+                                                                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as supplier_init } ->
+                                                                            match parse_string_literal(source, comma_pos + 1u64, move supplier_init) {
+                                                                                ScalarReadResult::Failed { output as kept_supplier } -> {
+                                                                                    |buffer_lib|::buffer_close(move kept_supplier);
+                                                                                    |buffer_lib|::buffer_close(move owner_buffer);
+                                                                                    ScalarReadResult::Failed { output: move inputs_tsv }
+                                                                                },
+                                                                                ScalarReadResult::Ok { cursor as after_supplier, output as supplier_buffer } ->
+                                                                                    match after_supplier <= source.length {
+                                                                                        false -> {
+                                                                                            |buffer_lib|::buffer_close(move supplier_buffer);
+                                                                                            |buffer_lib|::buffer_close(move owner_buffer);
+                                                                                            ScalarReadResult::Failed { output: move inputs_tsv }
+                                                                                        },
+                                                                                        true -> {
+                                                                                            let after_ws: u64 = skip_ws_comments_inline(source, after_supplier);
+                                                                                            let end_pos: u64 = match after_ws < source.length
+                                                                                                    && source[after_ws] == 44u8 {
+                                                                                                true -> skip_ws_comments_inline(source, after_ws + 1u64),
+                                                                                                false -> after_ws
+                                                                                            };
+                                                                                            transition end_pos < source.length && source[end_pos] == pair_close {
+                                                                                                false -> {
+                                                                                                    |buffer_lib|::buffer_close(move supplier_buffer);
+                                                                                                    |buffer_lib|::buffer_close(move owner_buffer);
+                                                                                                    ScalarReadResult::Failed { output: move inputs_tsv }
+                                                                                                },
+                                                                                                true -> {
+                                                                                                    let owner_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@owner_buffer.run);
+                                                                                                    let owner_length: u64 = owner_buffer.length;
+                                                                                                    transition owner_length <= owner_storage.length {
+                                                                                                        false -> {
+                                                                                                            |buffer_lib|::buffer_close(move supplier_buffer);
+                                                                                                            |buffer_lib|::buffer_close(move owner_buffer);
+                                                                                                            ScalarReadResult::Failed { output: move inputs_tsv }
+                                                                                                        },
+                                                                                                        true ->
+                                                                                                            match |buffer_lib|::buffer_push_slice(
+                                                                                                                    move inputs_tsv,
+                                                                                                                    "build\t"
+                                                                                                                ) {
+                                                                                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                                                                                    |buffer_lib|::buffer_close(move supplier_buffer);
+                                                                                                                    |buffer_lib|::buffer_close(move owner_buffer);
+                                                                                                                    ScalarReadResult::Failed {
+                                                                                                                        output: move kept
+                                                                                                                    }
+                                                                                                                },
+                                                                                                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as prefixed_tsv } -> {
+                                                                                                                    let appended: |buffer_lib|::BufferGrowOutcome = append_dependency_row(
+                                                                                                                        move prefixed_tsv,
+                                                                                                                        @owner_storage[0..owner_length],
+                                                                                                                        "build",
+                                                                                                                        @supplier_buffer
+                                                                                                                    );
+                                                                                                                    |buffer_lib|::buffer_close(move supplier_buffer);
+                                                                                                                    |buffer_lib|::buffer_close(move owner_buffer);
+                                                                                                                    match appended {
+                                                                                                                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_tsv } ->
+                                                                                                                            ScalarReadResult::Failed {
+                                                                                                                                output: move kept_tsv
+                                                                                                                            },
+                                                                                                                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_tsv } -> {
+                                                                                                                            let next_sep: u64 = skip_ws_comments_inline(
+                                                                                                                                source,
+                                                                                                                                end_pos + 1u64
+                                                                                                                            );
+                                                                                                                            transition next_sep < source.length {
+                                                                                                                                false ->
+                                                                                                                                    ScalarReadResult::Failed {
+                                                                                                                                        output: move next_tsv
+                                                                                                                                    },
+                                                                                                                                true ->
+                                                                                                                                    match source[next_sep] == 44u8 {
+                                                                                                                                        true ->
+                                                                                                                                            read_build_pairs(
+                                                                                                                                                source,
+                                                                                                                                                next_sep + 1u64,
+                                                                                                                                                outer_close,
+                                                                                                                                                move next_tsv
+                                                                                                                                            ),
+                                                                                                                                        false ->
+                                                                                                                                            match source[next_sep] == outer_close {
+                                                                                                                                                true ->
+                                                                                                                                                    ScalarReadResult::Ok {
+                                                                                                                                                        cursor: next_sep + 1u64,
+                                                                                                                                                        output: move next_tsv
+                                                                                                                                                    },
+                                                                                                                                                false ->
+                                                                                                                                                    ScalarReadResult::Failed {
+                                                                                                                                                        output: move next_tsv
+                                                                                                                                                    }
+                                                                                                                                            }
+                                                                                                                                    }
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            }
+                                                                                                    }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+
+    machine scan_top_level(
+        source: @[u8],
+        cursor: u64,
+        seen_packages: bool,
+        seen_dependencies: bool,
+        seen_inputs: bool,
+        packages_tsv: |buffer_lib|::ByteBuffer,
+        dependencies_tsv: |buffer_lib|::ByteBuffer,
+        inputs_tsv: |buffer_lib|::ByteBuffer
+    ) -> ConstructGraphParseOutcome
+        requires cursor <= source.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition cursor == source.length {
+            true ->
+                match seen_packages && seen_dependencies && !seen_inputs {
+                    true -> {
+                        |buffer_lib|::buffer_close(move inputs_tsv);
+                        ConstructGraphParseOutcome::Historical {
+                            packages_tsv: move packages_tsv,
+                            dependencies_tsv: move dependencies_tsv
+                        }
+                    },
+                    false -> {
+                        |buffer_lib|::buffer_close(move packages_tsv);
+                        |buffer_lib|::buffer_close(move dependencies_tsv);
+                        match seen_inputs && !seen_packages && !seen_dependencies {
+                            true -> ConstructGraphParseOutcome::Observed { inputs_tsv: move inputs_tsv },
+                            false -> {
+                                |buffer_lib|::buffer_close(move inputs_tsv);
+                                ConstructGraphParseOutcome::Failed
+                            }
+                        }
+                    }
+                },
+            false -> {
+                let first_byte: u8 = source[cursor];
+                transition first_byte == 10u8 {
+                    true ->
+                        scan_top_level(
+                            source,
+                            cursor + 1u64,
+                            seen_packages,
+                            seen_dependencies,
+                            seen_inputs,
+                            move packages_tsv,
+                            move dependencies_tsv,
+                            move inputs_tsv
+                        ),
+                    false ->
+                        match is_space(first_byte) || first_byte == 35u8 {
+                            true -> {
+                                let after_stmt: u64 = skip_statement(source, cursor, 0u64);
+                                scan_top_level(
+                                    source,
+                                    after_stmt,
+                                    seen_packages,
+                                    seen_dependencies,
+                                    seen_inputs,
+                                    move packages_tsv,
+                                    move dependencies_tsv,
+                                    move inputs_tsv
+                                )
+                            },
+                            false -> {
+                                let ident_end: u64 = read_top_identifier_end(source, cursor);
+                                let ident: @[u8] = @source[cursor..ident_end];
+                                let after_ident: u64 = skip_spaces_same_line(source, ident_end);
+                                let ident_is_pkgs: bool = |buffer_lib|::bytes_equal(ident, "CLI_PACKAGES");
+                                let ident_is_deps: bool = |buffer_lib|::bytes_equal(ident, "CLI_DEPENDENCIES");
+                                let ident_is_inputs: bool = |buffer_lib|::bytes_equal(ident, "HOSTED_INPUTS");
+                                transition after_ident < source.length {
+                                    false -> {
+                                        let after_stmt: u64 = skip_statement(source, cursor, 0u64);
+                                        scan_top_level(
+                                            source,
+                                            after_stmt,
+                                            seen_packages,
+                                            seen_dependencies,
+                                            seen_inputs,
+                                            move packages_tsv,
+                                            move dependencies_tsv,
+                                            move inputs_tsv
+                                        )
+                                    },
+                                    true -> {
+                                        let eq_byte: u8 = source[after_ident];
+                                        let next_pos: u64 = after_ident + 1u64;
+                                        let next_is_eq: bool = next_pos < source.length && source[next_pos] == 61u8;
+                                        let is_assign: bool = eq_byte == 61u8 && !next_is_eq;
+                                        let is_pkg_assign: bool = is_assign && ident_is_pkgs;
+                                        let is_dep_assign: bool = is_assign && ident_is_deps;
+                                        let is_inputs_assign: bool = is_assign && ident_is_inputs;
+                                        transition is_pkg_assign {
+                                            true ->
+                                                match seen_packages {
+                                                    true -> fail_top_scan(move packages_tsv, move dependencies_tsv, move inputs_tsv),
+                                                    false ->
+                                                        match parse_packages_literal(source, next_pos, move packages_tsv) {
+                                                            ScalarReadResult::Failed { output as kept_pkg } ->
+                                                                fail_top_scan(move kept_pkg, move dependencies_tsv, move inputs_tsv),
+                                                            ScalarReadResult::Ok { cursor as after_value, output as next_pkg } -> {
+                                                                transition after_value <= source.length {
+                                                                    false -> fail_top_scan(move next_pkg, move dependencies_tsv, move inputs_tsv),
+                                                                    true -> {
+                                                                        let stmt_end: IntReadResult = check_statement_end(source, after_value);
+                                                                        match stmt_end.ok && stmt_end.cursor <= source.length {
+                                                                            false -> fail_top_scan(move next_pkg, move dependencies_tsv, move inputs_tsv),
+                                                                            true ->
+                                                                                scan_top_level(
+                                                                                    source,
+                                                                                    stmt_end.cursor,
+                                                                                    true,
+                                                                                    seen_dependencies,
+                                                                                    seen_inputs,
+                                                                                    move next_pkg,
+                                                                                    move dependencies_tsv,
+                                                                                    move inputs_tsv
+                                                                                )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                },
+                                            false ->
+                                                match is_dep_assign {
+                                                    true ->
+                                                        match seen_dependencies {
+                                                            true -> fail_top_scan(move packages_tsv, move dependencies_tsv, move inputs_tsv),
+                                                            false ->
+                                                                match parse_dependencies_literal(source, next_pos, move dependencies_tsv) {
+                                                                    ScalarReadResult::Failed { output as kept_dep } ->
+                                                                        fail_top_scan(move packages_tsv, move kept_dep, move inputs_tsv),
+                                                                    ScalarReadResult::Ok { cursor as after_value, output as next_dep } -> {
+                                                                        transition after_value <= source.length {
+                                                                            false -> fail_top_scan(move packages_tsv, move next_dep, move inputs_tsv),
+                                                                            true -> {
+                                                                                let stmt_end: IntReadResult = check_statement_end(source, after_value);
+                                                                                match stmt_end.ok && stmt_end.cursor <= source.length {
+                                                                                    false -> fail_top_scan(move packages_tsv, move next_dep, move inputs_tsv),
+                                                                                    true ->
+                                                                                        scan_top_level(
+                                                                                            source,
+                                                                                            stmt_end.cursor,
+                                                                                            seen_packages,
+                                                                                            true,
+                                                                                            seen_inputs,
+                                                                                            move packages_tsv,
+                                                                                            move next_dep,
+                                                                                            move inputs_tsv
+                                                                                        )
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                        },
+                                                    false ->
+                                                        match is_inputs_assign {
+                                                            false -> {
+                                                                let after_stmt: u64 = skip_statement(source, cursor, 0u64);
+                                                                scan_top_level(
+                                                                    source,
+                                                                    after_stmt,
+                                                                    seen_packages,
+                                                                    seen_dependencies,
+                                                                    seen_inputs,
+                                                                    move packages_tsv,
+                                                                    move dependencies_tsv,
+                                                                    move inputs_tsv
+                                                                )
+                                                            },
+                                                            true ->
+                                                                match seen_inputs {
+                                                                    true -> fail_top_scan(move packages_tsv, move dependencies_tsv, move inputs_tsv),
+                                                                    false ->
+                                                                        match parse_hosted_inputs_literal(source, next_pos, move inputs_tsv) {
+                                                                            ScalarReadResult::Failed { output as kept_inputs } ->
+                                                                                fail_top_scan(move packages_tsv, move dependencies_tsv, move kept_inputs),
+                                                                            ScalarReadResult::Ok { cursor as after_value, output as next_inputs } -> {
+                                                                                transition after_value <= source.length {
+                                                                                    false ->
+                                                                                        fail_top_scan(
+                                                                                            move packages_tsv,
+                                                                                            move dependencies_tsv,
+                                                                                            move next_inputs
+                                                                                        ),
+                                                                                    true -> {
+                                                                                        let stmt_end: IntReadResult = check_statement_end(source, after_value);
+                                                                                        match stmt_end.ok && stmt_end.cursor <= source.length {
+                                                                                            false ->
+                                                                                                fail_top_scan(
+                                                                                                    move packages_tsv,
+                                                                                                    move dependencies_tsv,
+                                                                                                    move next_inputs
+                                                                                                ),
+                                                                                            true ->
+                                                                                                scan_top_level(
+                                                                                                    source,
+                                                                                                    stmt_end.cursor,
+                                                                                                    seen_packages,
+                                                                                                    seen_dependencies,
+                                                                                                    true,
+                                                                                                    move packages_tsv,
+                                                                                                    move dependencies_tsv,
+                                                                                                    move next_inputs
+                                                                                                )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine fail_top_scan(
+        packages_tsv: |buffer_lib|::ByteBuffer,
+        dependencies_tsv: |buffer_lib|::ByteBuffer,
+        inputs_tsv: |buffer_lib|::ByteBuffer
+    ) -> ConstructGraphParseOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        |buffer_lib|::buffer_close(move packages_tsv);
+        |buffer_lib|::buffer_close(move dependencies_tsv);
+        |buffer_lib|::buffer_close(move inputs_tsv);
+        ConstructGraphParseOutcome::Failed
+    }
+}

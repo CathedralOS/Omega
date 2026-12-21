@@ -1,0 +1,2115 @@
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {compiler_cases}/sources.omg as source_lib;
+use {compiled_bootstrap}/process.omg as process_lib;
+use {construct_lib}/wire_v2.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
+use {omega}/language/core/collections/byte_observation.omg;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {omega}/language/core/process/program_launch.omg as launch_auth;
+use {system}/console_process/console_process.omg;
+use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Host Git (`GIT_NO_REPLACE_OBJECTS=1`, `cat-file --batch`, `ls-tree -rz`),
+// symlink-refusing revision extraction, working-tree source inventory walking
+// (zero arbitrary caps via `ByteBuffer`), and `hosted-imports.sources` loading.
+public const SOURCE_ROW_BYTES: u64 = 40u64; // (path_start, path_end, data_start, data_end, exec_flag)
+public const BLOB_SPAN_BYTES: u64 = 16u64; // (data_start, data_end)
+
+public data BytesOutcome {
+    case Ok(bytes: |buffer_lib|::ByteBuffer);
+    case Failed;
+}
+
+public data BlobBatchOutcome {
+    case Ok(blobs_arena: |buffer_lib|::ByteBuffer, spans_rows: |buffer_lib|::ByteBuffer);
+    case Failed;
+}
+
+public data CollectedSourcesOutcome {
+    case Ok(paths_arena: |buffer_lib|::ByteBuffer, contents_arena: |buffer_lib|::ByteBuffer, source_rows: |buffer_lib|::ByteBuffer);
+    case Failed;
+}
+
+public machine write_host_file_exact(
+    file_path: @[u8],
+    contents: @[u8]
+) -> bool
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    transition |byte_observation|::no_nul(file_path) {
+        false -> false,
+        true ->
+            match rfind_path_separator(file_path) {
+                |buffer_lib|::FindOutcome::Missing -> blocks? write_direct(file_path, contents),
+                |buffer_lib|::FindOutcome::Found { offset as slash_index } -> {
+                    transition slash_index <= file_path.length {
+                        false -> false,
+                        true -> {
+                            let skip_mkdir: bool = slash_index == 0u64 || (slash_index > 0u64 && file_path[slash_index - 1u64] == 58u8);
+                            let ensure_parent: bool = match skip_mkdir {
+                                true -> true,
+                                false -> blocks? |source_lib|::host_ensure_dir_all(@file_path[0..slash_index])
+                            };
+                            transition ensure_parent {
+                                false -> false,
+                                true -> blocks? write_direct(file_path, contents)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine rfind_path_separator(
+        file_path: @[u8]
+    ) -> |buffer_lib|::FindOutcome
+        reaches none {
+        let forward_match: |buffer_lib|::FindOutcome = |buffer_lib|::bytes_rfind(file_path, "/");
+        let backward_match: |buffer_lib|::FindOutcome = |buffer_lib|::bytes_rfind(file_path, "\\");
+        match forward_match {
+            |buffer_lib|::FindOutcome::Missing -> backward_match,
+            |buffer_lib|::FindOutcome::Found { offset as forward_offset } ->
+                match backward_match {
+                    |buffer_lib|::FindOutcome::Missing -> |buffer_lib|::FindOutcome::Found { offset: forward_offset },
+                    |buffer_lib|::FindOutcome::Found { offset as backward_offset } ->
+                        match forward_offset >= backward_offset {
+                            true -> |buffer_lib|::FindOutcome::Found { offset: forward_offset },
+                            false -> |buffer_lib|::FindOutcome::Found { offset: backward_offset }
+                        }
+                }
+        }
+    }
+
+    machine write_direct(
+        file_path: @[u8],
+        contents: @[u8]
+    ) -> bool
+        requires |byte_observation|::no_nul(file_path)
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition blocks? |process_lib|::replace_file_atomic(file_path, contents) {
+            false -> false,
+            true -> true
+        }
+    }
+}
+
+public machine git_run_capture(
+    snapshot_dir: @[u8],
+    git_args: @[@[u8]],
+    stdin_bytes: @[u8]
+) -> |process_lib|::ProcessRunResult
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let git_env: [@[u8]; 1] = ["GIT_NO_REPLACE_OBJECTS=1"];
+    let effective_dir: @[u8] = match snapshot_dir.length >= 6u64 && snapshot_dir[0] == 92u8 && snapshot_dir[1] == 92u8 && snapshot_dir[2] == 63u8
+            && snapshot_dir[3] == 92u8 && snapshot_dir[5] == 58u8 {
+        true -> @snapshot_dir[4..snapshot_dir.length],
+        false -> snapshot_dir
+    };
+    blocks? |process_lib|::execute_process("git", git_args, effective_dir, @git_env[..], stdin_bytes, 120u64)
+}
+
+public machine is_lower_hex_git_oid(
+    bytes: @[u8]
+) -> bool
+    reaches none {
+    transition bytes.length == 40u64 || bytes.length == 64u64 {
+        false -> false,
+        true -> check_chars(bytes, 0u64)
+    }
+
+    machine check_chars(
+        bytes: @[u8],
+        index: u64
+    ) -> bool
+        requires index <= bytes.length
+        reaches none
+        terminates by bytes.length - index {
+        transition index == bytes.length {
+            true -> true,
+            false -> {
+                let octet: u8 = bytes[index];
+                let ok: bool = (octet >= 48u8 && octet <= 57u8) || (octet >= 97u8 && octet <= 102u8);
+                transition ok {
+                    true -> check_chars(bytes, index + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+public machine check_revision(
+    snapshot_dir: @[u8],
+    revision: @[u8]
+) -> bool
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    transition is_lower_hex_git_oid(revision) {
+        false -> false,
+        true ->
+            match |buffer_lib|::buffer_open(128u64) {
+                |buffer_lib|::BufferOpenOutcome::Failed -> false,
+                |buffer_lib|::BufferOpenOutcome::Ok { buffer as query_init } -> {
+                    let built: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move query_init, revision);
+                    transition built {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            |buffer_lib|::buffer_close(move kept);
+                            false
+                        },
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_rev } ->
+                            match |buffer_lib|::buffer_push_slice(move with_rev, "^{commit}") {
+                                |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                    |buffer_lib|::buffer_close(move kept);
+                                    false
+                                },
+                                |buffer_lib|::BufferGrowOutcome::Ok { buffer as query_buffer } -> {
+                                    let query_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@query_buffer.run);
+                                    let query_capacity: u64 = query_storage.length;
+                                    let query_length: u64 = query_buffer.length;
+                                    transition query_length <= query_capacity {
+                                        false -> {
+                                            |buffer_lib|::buffer_close(move query_buffer);
+                                            false
+                                        },
+                                        true -> {
+                                            let args: [@[u8]; 3] = ["rev-parse", "--verify", @query_storage[0..query_length]];
+                                            let process_outcome: |process_lib|::ProcessRunResult = blocks? git_run_capture(snapshot_dir, @args[..], "");
+                                            |buffer_lib|::buffer_close(move query_buffer);
+                                            let ok_flag: bool = process_outcome.ok && process_outcome.exited && process_outcome.exit_code == 0u32;
+                                            let trimmed_match: bool = match ok_flag {
+                                                false -> false,
+                                                true -> {
+                                                    let out_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@process_outcome.stdout_buffer.run);
+                                                    let out_cap: u64 = out_storage.length;
+                                                    let out_len: u64 = process_outcome.stdout_buffer.length;
+                                                    match out_len <= out_cap {
+                                                        false -> false,
+                                                        true -> matches_trimmed_revision(@out_storage[0..out_len], revision)
+                                                    }
+                                                }
+                                            };
+                                            |process_lib|::process_run_result_close(move process_outcome);
+                                            trimmed_match
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+
+    machine matches_trimmed_revision(
+        output: @[u8],
+        revision: @[u8]
+    ) -> bool
+        reaches none {
+        let trimmed_length: u64 = trim_end_space(output, output.length);
+        |buffer_lib|::bytes_equal(@output[0..trimmed_length], revision)
+    }
+
+    machine trim_end_space(
+        output: @[u8],
+        end_pos: u64
+    ) -> u64
+        requires end_pos <= output.length
+        ensures result <= output.length
+        reaches none
+        terminates by end_pos {
+        transition end_pos == 0u64 {
+            true -> 0u64,
+            false -> {
+                let last: u8 = output[end_pos - 1u64];
+                match last == 10u8 || last == 13u8 || last == 32u8 || last == 9u8 {
+                    true -> trim_end_space(output, end_pos - 1u64),
+                    false -> end_pos
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_revision(
+    snapshot_dir: @[u8],
+    spec: @[u8]
+) -> BytesOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let args: [@[u8]; 3] = ["rev-parse", "--verify", spec];
+    let process_outcome: |process_lib|::ProcessRunResult = blocks? git_run_capture(snapshot_dir, @args[..], "");
+    let |process_lib|::ProcessRunResult {
+        ok,
+        exited,
+        exit_code,
+        signaled as _,
+        signal_number as _,
+        stdout_buffer,
+        stderr_buffer
+    } = move process_outcome;
+    |buffer_lib|::buffer_close(move stderr_buffer);
+    transition ok && exited && exit_code == 0u32 {
+        false -> {
+            |buffer_lib|::buffer_close(move stdout_buffer);
+            BytesOutcome::Failed
+        },
+        true -> {
+            let out_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stdout_buffer.run);
+            let out_len: u64 = stdout_buffer.length;
+            transition out_len <= out_storage.length {
+                false -> {
+                    |buffer_lib|::buffer_close(move stdout_buffer);
+                    BytesOutcome::Failed
+                },
+                true -> {
+                    let trimmed_len: u64 = trim_tail(@out_storage[0..out_len], out_len);
+                    let trimmed_slice: @[u8] = @out_storage[0..trimmed_len];
+                    transition is_lower_hex_git_oid(trimmed_slice) {
+                        false -> {
+                            |buffer_lib|::buffer_close(move stdout_buffer);
+                            BytesOutcome::Failed
+                        },
+                        true -> {
+                            mutable cleaned: |buffer_lib|::ByteBuffer = move stdout_buffer;
+                            cleaned.length = trimmed_len;
+                            BytesOutcome::Ok { bytes: move cleaned }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine trim_tail(
+        bytes: @[u8],
+        end_position: u64
+    ) -> u64
+        requires end_position <= bytes.length
+        ensures result <= bytes.length
+        reaches none
+        terminates by end_position {
+        transition end_position == 0u64 {
+            true -> 0u64,
+            false -> {
+                let last: u8 = bytes[end_position - 1u64];
+                match last == 10u8 || last == 13u8 || last == 32u8 || last == 9u8 {
+                    true -> trim_tail(bytes, end_position - 1u64),
+                    false -> end_position
+                }
+            }
+        }
+    }
+}
+
+public machine snapshot_file(
+    snapshot_dir: @[u8],
+    revision: @[u8],
+    relative_path: @[u8]
+) -> BytesOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    transition revision.length == 0u64 {
+        true -> blocks? read_working_tree_file(snapshot_dir, relative_path),
+        false -> blocks? read_git_blob_file(snapshot_dir, revision, relative_path)
+    }
+
+    machine read_working_tree_file(
+        snapshot_dir: @[u8],
+        relative_path: @[u8]
+    ) -> BytesOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition |buffer_lib|::buffer_open(256u64) {
+            |buffer_lib|::BufferOpenOutcome::Failed -> BytesOutcome::Failed,
+            |buffer_lib|::BufferOpenOutcome::Ok { buffer as path_init } ->
+                match |source_lib|::join_path(snapshot_dir, relative_path, move path_init) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        BytesOutcome::Failed
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_path } ->
+                        match |buffer_lib|::buffer_open(4096u64) {
+                            |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                |buffer_lib|::buffer_close(move full_path);
+                                BytesOutcome::Failed
+                            },
+                            |buffer_lib|::BufferOpenOutcome::Ok { buffer as out_init } -> {
+                                let path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@full_path.run);
+                                let path_cap: u64 = path_storage.length;
+                                let path_len: u64 = full_path.length;
+                                transition path_len <= path_cap {
+                                    false -> {
+                                        |buffer_lib|::buffer_close(move out_init);
+                                        |buffer_lib|::buffer_close(move full_path);
+                                        BytesOutcome::Failed
+                                    },
+                                    true -> {
+                                        let read_res: |source_lib|::ReadFileOutcome = blocks? |process_lib|::read_host_file_exact(
+                                            @path_storage[0..path_len],
+                                            move out_init
+                                        );
+                                        |buffer_lib|::buffer_close(move full_path);
+                                        match move read_res {
+                                            |source_lib|::ReadFileOutcome::Ok { buffer as file_bytes } -> BytesOutcome::Ok { bytes: move file_bytes },
+                                            |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                                                |buffer_lib|::buffer_close(move kept);
+                                                BytesOutcome::Failed
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine read_git_blob_file(
+        snapshot_dir: @[u8],
+        revision: @[u8],
+        relative_path: @[u8]
+    ) -> BytesOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition |buffer_lib|::buffer_open(256u64) {
+            |buffer_lib|::BufferOpenOutcome::Failed -> BytesOutcome::Failed,
+            |buffer_lib|::BufferOpenOutcome::Ok { buffer as spec_init } ->
+                match |buffer_lib|::buffer_push_slice(move spec_init, revision) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        BytesOutcome::Failed
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_rev } ->
+                        match |buffer_lib|::buffer_push_byte(move with_rev, 58u8) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |buffer_lib|::buffer_close(move kept);
+                                BytesOutcome::Failed
+                            },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_colon } ->
+                                match |buffer_lib|::buffer_push_slice(move with_colon, relative_path) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                        |buffer_lib|::buffer_close(move kept);
+                                        BytesOutcome::Failed
+                                    },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as spec_buffer } -> {
+                                        let slice_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@spec_buffer.run);
+                                        let slice_capacity: u64 = slice_storage.length;
+                                        let slice_length: u64 = spec_buffer.length;
+                                        transition slice_length <= slice_capacity {
+                                            false -> {
+                                                |buffer_lib|::buffer_close(move spec_buffer);
+                                                BytesOutcome::Failed
+                                            },
+                                            true -> {
+                                                let args: [@[u8]; 3] = ["cat-file", "blob", @slice_storage[0..slice_length]];
+                                                let process_outcome: |process_lib|::ProcessRunResult = blocks? git_run_capture(snapshot_dir, @args[..], "");
+                                                |buffer_lib|::buffer_close(move spec_buffer);
+                                                let |process_lib|::ProcessRunResult {
+                                                    ok,
+                                                    exited,
+                                                    exit_code,
+                                                    signaled as _,
+                                                    signal_number as _,
+                                                    stdout_buffer,
+                                                    stderr_buffer
+                                                } = move process_outcome;
+                                                |buffer_lib|::buffer_close(move stderr_buffer);
+                                                transition ok && exited && exit_code == 0u32 {
+                                                    true -> BytesOutcome::Ok { bytes: move stdout_buffer },
+                                                    false -> {
+                                                        |buffer_lib|::buffer_close(move stdout_buffer);
+                                                        BytesOutcome::Failed
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+}
+
+data BatchReadStep [linear] {
+    ok: bool;
+    eof: bool;
+    buffer: |buffer_lib|::ByteBuffer;
+}
+
+data ParsedHeaderInfo [copy] {
+    valid: bool;
+    body_start: u64;
+    body_end: u64;
+    next_cursor: u64;
+    blob_size: u64;
+}
+
+public machine blob_reader_fetch(
+    snapshot_dir: @[u8],
+    oids_newline_bytes: @[u8]
+) -> BlobBatchOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    blocks? blob_reader_fetch_sized(snapshot_dir, oids_newline_bytes, 65536u64, 256u64)
+}
+
+public machine blob_reader_fetch_sized(
+    snapshot_dir: @[u8],
+    oids_newline_bytes: @[u8],
+    expected_blob_bytes: u64,
+    expected_blob_count: u64
+) -> BlobBatchOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
+    let min_blobs: u64 = match expected_blob_bytes > 65536u64 {
+        true -> expected_blob_bytes,
+        false -> 65536u64
+    };
+    let read_overhead: u64 = expected_blob_count *| 96u64;
+    let read_capacity: u64 = min_blobs +| read_overhead;
+    let min_read: u64 = match read_capacity > 65536u64 {
+        true -> read_capacity,
+        false -> 65536u64
+    };
+    let spans_capacity: u64 = expected_blob_count *| 16u64;
+    let min_spans: u64 = match spans_capacity > 4096u64 {
+        true -> spans_capacity,
+        false -> 4096u64
+    };
+    transition oids_newline_bytes.length == 0u64 {
+        true ->
+            match |buffer_lib|::buffer_open(64u64) {
+                |buffer_lib|::BufferOpenOutcome::Failed -> BlobBatchOutcome::Failed,
+                |buffer_lib|::BufferOpenOutcome::Ok { buffer as empty_blobs } ->
+                    match |buffer_lib|::buffer_open(64u64) {
+                        |buffer_lib|::BufferOpenOutcome::Failed -> {
+                            |buffer_lib|::buffer_close(move empty_blobs);
+                            BlobBatchOutcome::Failed
+                        },
+                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as empty_spans } ->
+                            BlobBatchOutcome::Ok { blobs_arena: move empty_blobs, spans_rows: move empty_spans }
+                    }
+            },
+        false -> blocks? fetch_interactive_batch(snapshot_dir, oids_newline_bytes, min_read, min_blobs, min_spans)
+    }
+
+    machine spawn_cat_file(
+        working_dir: @[u8],
+        oids_newline_bytes: @[u8],
+        read_cap: u64,
+        blobs_cap: u64,
+        spans_cap: u64
+    ) -> BlobBatchOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let args: [@[u8]; 2] = ["cat-file", "--batch"];
+        let git_env: [@[u8]; 1] = ["GIT_NO_REPLACE_OBJECTS=1"];
+        let stdio_config: |console_process|::StdioConfig = |console_process|::StdioConfig {
+            stdin: |console_process|::StreamMode::Pipe,
+            stdout: |console_process|::StreamMode::Pipe,
+            stderr: |console_process|::StreamMode::Pipe
+        };
+        transition blocks? |console_process|::ConsoleProcessService::spawn("git", @args[..], working_dir, @git_env[..], stdio_config) {
+            |console_process|::SpawnOutcome::Error { .. } -> BlobBatchOutcome::Failed,
+            |console_process|::SpawnOutcome::Ok { child } -> blocks? open_buffers_and_stream(move child, oids_newline_bytes, read_cap, blobs_cap, spans_cap)
+        }
+    }
+
+    machine fetch_interactive_batch(
+        snapshot_dir: @[u8],
+        oids_newline_bytes: @[u8],
+        read_cap: u64,
+        blobs_cap: u64,
+        spans_cap: u64
+    ) -> BlobBatchOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition snapshot_dir.length >= 6u64 && snapshot_dir[0] == 92u8 && snapshot_dir[1] == 92u8 && snapshot_dir[2] == 63u8 && snapshot_dir[3] == 92u8
+                && snapshot_dir[5] == 58u8 {
+            true -> blocks? spawn_cat_file(@snapshot_dir[4..snapshot_dir.length], oids_newline_bytes, read_cap, blobs_cap, spans_cap),
+            false -> blocks? spawn_cat_file(snapshot_dir, oids_newline_bytes, read_cap, blobs_cap, spans_cap)
+        }
+    }
+
+    machine open_buffers_and_stream(
+        child: |console_process|::SpawnedChild,
+        oids_newline_bytes: @[u8],
+        read_cap: u64,
+        blobs_cap: u64,
+        spans_cap: u64
+    ) -> BlobBatchOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition |buffer_lib|::buffer_open(16384u64) {
+            |buffer_lib|::BufferOpenOutcome::Failed -> blocks? fail_spawned_child(move child),
+            |buffer_lib|::BufferOpenOutcome::Ok { buffer as scratch_buffer } ->
+                match |buffer_lib|::buffer_open(read_cap) {
+                    |buffer_lib|::BufferOpenOutcome::Failed -> {
+                        |buffer_lib|::buffer_close(move scratch_buffer);
+                        blocks? fail_spawned_child(move child)
+                    },
+                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as read_buffer } ->
+                        match |buffer_lib|::buffer_open(blobs_cap) {
+                            |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                |buffer_lib|::buffer_close(move scratch_buffer);
+                                |buffer_lib|::buffer_close(move read_buffer);
+                                blocks? fail_spawned_child(move child)
+                            },
+                            |buffer_lib|::BufferOpenOutcome::Ok { buffer as blobs_arena } ->
+                                match |buffer_lib|::buffer_open(spans_cap) {
+                                    |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                        |buffer_lib|::buffer_close(move scratch_buffer);
+                                        |buffer_lib|::buffer_close(move read_buffer);
+                                        |buffer_lib|::buffer_close(move blobs_arena);
+                                        blocks? fail_spawned_child(move child)
+                                    },
+                                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as spans_rows } ->
+                                        blocks? drive_batch_session(
+                                            move child,
+                                            oids_newline_bytes,
+                                            move scratch_buffer,
+                                            move read_buffer,
+                                            move blobs_arena,
+                                            move spans_rows
+                                        )
+                                }
+                        }
+                }
+        }
+
+        machine fail_spawned_child(
+            child: |console_process|::SpawnedChild
+        ) -> BlobBatchOutcome
+            blocks?
+            reaches none {
+            let |console_process|::SpawnedChild {
+                process as process_handle,
+                stdin as stdin_pipe,
+                stdout as stdout_pipe,
+                stderr as stderr_pipe
+            } = move child;
+            _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
+            _ = blocks? |console_process|::ConsoleProcessService::terminate(move process_handle);
+            _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
+            _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
+            BlobBatchOutcome::Failed
+        }
+    }
+
+    machine drive_batch_session(
+        child: |console_process|::SpawnedChild,
+        oids_newline_bytes: @[u8],
+        scratch_buffer: |buffer_lib|::ByteBuffer,
+        read_buffer: |buffer_lib|::ByteBuffer,
+        blobs_arena: |buffer_lib|::ByteBuffer,
+        spans_rows: |buffer_lib|::ByteBuffer
+    ) -> BlobBatchOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let |console_process|::SpawnedChild {
+            process as process_handle,
+            stdin as stdin_pipe,
+            stdout as stdout_pipe,
+            stderr as stderr_pipe
+        } = move child;
+        mutable scratch_work: |buffer_lib|::ByteBuffer = move scratch_buffer;
+        let scratch_slice: @mutable [u8] = |memory_run|::Run::as_mut_slice::<u8 in |buffer_lib|::Placement, u8>(@mutable scratch_work.run);
+        transition scratch_slice.length < 16384u64 {
+            true -> {
+                |buffer_lib|::buffer_close(move scratch_work);
+                |buffer_lib|::buffer_close(move read_buffer);
+                |buffer_lib|::buffer_close(move blobs_arena);
+                |buffer_lib|::buffer_close(move spans_rows);
+                _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
+                _ = blocks? |console_process|::ConsoleProcessService::terminate(move process_handle);
+                _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
+                _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
+                BlobBatchOutcome::Failed
+            },
+            false -> {
+                let process_outcome: BlobBatchOutcome = blocks? stream_oids_loop(
+                    move process_handle,
+                    move stdin_pipe,
+                    move stdout_pipe,
+                    move stderr_pipe,
+                    oids_newline_bytes,
+                    0u64,
+                    scratch_slice,
+                    move read_buffer,
+                    0u64,
+                    move blobs_arena,
+                    move spans_rows
+                );
+                |buffer_lib|::buffer_close(move scratch_work);
+                move process_outcome
+            }
+        }
+    }
+
+    machine find_nl(
+        bytes: @[u8],
+        cursor: u64
+    ) -> u64
+        requires cursor <= bytes.length
+        ensures result >= cursor && result <= bytes.length
+        reaches none
+        terminates by bytes.length - cursor {
+        transition cursor == bytes.length {
+            true -> cursor,
+            false ->
+                match bytes[cursor] == 10u8 {
+                    true -> cursor,
+                    false -> find_nl(bytes, cursor + 1u64)
+                }
+        }
+    }
+
+    machine write_pipe_exact(
+        stdin_pipe: @|console_process|::PipeWriter,
+        bytes: @[u8],
+        offset: u64
+    ) -> bool
+        requires offset <= bytes.length
+        blocks?
+        terminates?
+        reaches none {
+        transition offset == bytes.length {
+            true -> true,
+            false -> {
+                transition blocks? |console_process|::ConsoleProcessService::write_pipe(stdin_pipe, @bytes[offset..bytes.length]) {
+                    |console_process|::PipeTransferOutcome::Error { kind } ->
+                        match kind {
+                            |console_process|::ProcessErrorKind::Interrupted -> blocks? write_pipe_exact(stdin_pipe, bytes, offset),
+                            _ -> false
+                        },
+                    |console_process|::PipeTransferOutcome::Ok { count } ->
+                        match count > 0u64 && count <= bytes.length - offset {
+                            false -> false,
+                            true -> blocks? write_pipe_exact(stdin_pipe, bytes, offset + count)
+                        }
+                }
+            }
+        }
+    }
+
+    machine read_stdout_chunk(
+        stdout_pipe: @|console_process|::PipeReader,
+        scratch: @mutable [u8],
+        read_buffer: |buffer_lib|::ByteBuffer
+    ) -> BatchReadStep
+        requires scratch.length >= 16384u64
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition blocks? |console_process|::ConsoleProcessService::read_pipe(stdout_pipe, scratch, 16384u64) {
+            |console_process|::PipeTransferOutcome::Error { kind } ->
+                match kind {
+                    |console_process|::ProcessErrorKind::Interrupted -> blocks? read_stdout_chunk(stdout_pipe, scratch, move read_buffer),
+                    _ -> BatchReadStep { ok: false, eof: false, buffer: move read_buffer }
+                },
+            |console_process|::PipeTransferOutcome::Ok { count } ->
+                match count == 0u64 {
+                    true -> BatchReadStep { ok: true, eof: true, buffer: move read_buffer },
+                    false ->
+                        match count <= 16384u64 && count <= scratch.length {
+                            false -> BatchReadStep { ok: false, eof: false, buffer: move read_buffer },
+                            true ->
+                                match |buffer_lib|::buffer_push_slice(move read_buffer, @scratch[0..count]) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> BatchReadStep { ok: false, eof: false, buffer: move kept },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> BatchReadStep { ok: true, eof: false, buffer: move grown }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine ensure_header_nl(
+        stdout_pipe: @|console_process|::PipeReader,
+        scratch: @mutable [u8],
+        read_buffer: |buffer_lib|::ByteBuffer,
+        read_cursor: u64
+    ) -> BatchReadStep
+        requires scratch.length >= 16384u64
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@read_buffer.run);
+        let buffer_length: u64 = read_buffer.length;
+        transition read_cursor <= buffer_length && buffer_length <= storage.length {
+            false -> BatchReadStep { ok: false, eof: false, buffer: move read_buffer },
+            true -> {
+                let nl_pos: u64 = find_nl(@storage[0..buffer_length], read_cursor);
+                transition nl_pos < buffer_length {
+                    true -> BatchReadStep { ok: true, eof: false, buffer: move read_buffer },
+                    false -> {
+                        let step: BatchReadStep = blocks? read_stdout_chunk(stdout_pipe, scratch, move read_buffer);
+                        let BatchReadStep { ok, eof, buffer as next_buffer } = move step;
+                        transition ok && !eof {
+                            false -> BatchReadStep { ok: false, eof: eof, buffer: move next_buffer },
+                            true -> blocks? ensure_header_nl(stdout_pipe, scratch, move next_buffer, read_cursor)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine ensure_at_least_bytes(
+        stdout_pipe: @|console_process|::PipeReader,
+        scratch: @mutable [u8],
+        read_buffer: |buffer_lib|::ByteBuffer,
+        needed_len: u64
+    ) -> BatchReadStep
+        requires scratch.length >= 16384u64
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition read_buffer.length >= needed_len {
+            true -> BatchReadStep { ok: true, eof: false, buffer: move read_buffer },
+            false -> {
+                let step: BatchReadStep = blocks? read_stdout_chunk(stdout_pipe, scratch, move read_buffer);
+                let BatchReadStep { ok, eof, buffer as next_buffer } = move step;
+                transition ok && !eof {
+                    false -> BatchReadStep { ok: false, eof: eof, buffer: move next_buffer },
+                    true -> blocks? ensure_at_least_bytes(stdout_pipe, scratch, move next_buffer, needed_len)
+                }
+            }
+        }
+    }
+
+    machine wait_child_exit_zero(
+        process_handle: |console_process|::ChildProcess
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |time_host|::TimeHost {
+        transition |console_process|::ConsoleProcessService::try_wait(move process_handle) {
+            |console_process|::WaitPollOutcome::Error { .. } -> false,
+            |console_process|::WaitPollOutcome::Exited { status } ->
+                match status {
+                    |console_process|::ExitStatus::Exited { code } -> code == 0u32,
+                    |console_process|::ExitStatus::Signaled { .. } -> false,
+                    |console_process|::ExitStatus::Unknown -> false
+                },
+            |console_process|::WaitPollOutcome::Running { child as live } -> {
+                blocks? |time_host|::TimeHost::sleep(1u32);
+                blocks? wait_child_exit_zero(move live)
+            }
+        }
+    }
+
+    machine abort_session(
+        process_handle: |console_process|::ChildProcess,
+        stdin_pipe: |console_process|::PipeWriter,
+        stdout_pipe: |console_process|::PipeReader,
+        stderr_pipe: |console_process|::PipeReader,
+        read_buffer: |buffer_lib|::ByteBuffer,
+        blobs_arena: |buffer_lib|::ByteBuffer,
+        spans_rows: |buffer_lib|::ByteBuffer
+    ) -> BlobBatchOutcome
+        blocks?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        |buffer_lib|::buffer_close(move read_buffer);
+        |buffer_lib|::buffer_close(move blobs_arena);
+        |buffer_lib|::buffer_close(move spans_rows);
+        _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
+        _ = blocks? |console_process|::ConsoleProcessService::terminate(move process_handle);
+        _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
+        _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
+        BlobBatchOutcome::Failed
+    }
+
+    machine stream_oids_loop(
+        process_handle: |console_process|::ChildProcess,
+        stdin_pipe: |console_process|::PipeWriter,
+        stdout_pipe: |console_process|::PipeReader,
+        stderr_pipe: |console_process|::PipeReader,
+        oids_newline_bytes: @[u8],
+        oid_cursor: u64,
+        scratch: @mutable [u8],
+        read_buffer: |buffer_lib|::ByteBuffer,
+        read_cursor: u64,
+        blobs_arena: |buffer_lib|::ByteBuffer,
+        spans_rows: |buffer_lib|::ByteBuffer
+    ) -> BlobBatchOutcome
+        requires oid_cursor <= oids_newline_bytes.length && scratch.length >= 16384u64
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition oid_cursor == oids_newline_bytes.length {
+            true -> {
+                _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
+                transition read_cursor == read_buffer.length {
+                    false -> {
+                        |buffer_lib|::buffer_close(move read_buffer);
+                        |buffer_lib|::buffer_close(move blobs_arena);
+                        |buffer_lib|::buffer_close(move spans_rows);
+                        _ = blocks? |console_process|::ConsoleProcessService::terminate(move process_handle);
+                        _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
+                        _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
+                        BlobBatchOutcome::Failed
+                    },
+                    true -> {
+                        let eof_step: BatchReadStep = blocks? read_stdout_chunk(@stdout_pipe, scratch, move read_buffer);
+                        let BatchReadStep { ok as eof_ok, eof as is_eof, buffer as final_rb } = move eof_step;
+                        |buffer_lib|::buffer_close(move final_rb);
+                        _ = |console_process|::ConsoleProcessService::close_reader(move stdout_pipe);
+                        _ = |console_process|::ConsoleProcessService::close_reader(move stderr_pipe);
+                        let zero_exit: bool = blocks? wait_child_exit_zero(move process_handle);
+                        transition eof_ok && is_eof && zero_exit {
+                            true -> BlobBatchOutcome::Ok { blobs_arena: move blobs_arena, spans_rows: move spans_rows },
+                            false -> {
+                                |buffer_lib|::buffer_close(move blobs_arena);
+                                |buffer_lib|::buffer_close(move spans_rows);
+                                BlobBatchOutcome::Failed
+                            }
+                        }
+                    }
+                }
+            },
+            false -> {
+                let oid_end: u64 = find_nl(oids_newline_bytes, oid_cursor);
+                let expected_oid: @[u8] = @oids_newline_bytes[oid_cursor..oid_end];
+                let next_oid_cursor: u64 = match oid_end < oids_newline_bytes.length {
+                    true -> oid_end + 1u64,
+                    false -> oid_end
+                };
+                transition expected_oid.length == 0u64 {
+                    true ->
+                        blocks? stream_oids_loop(
+                            move process_handle,
+                            move stdin_pipe,
+                            move stdout_pipe,
+                            move stderr_pipe,
+                            oids_newline_bytes,
+                            next_oid_cursor,
+                            scratch,
+                            move read_buffer,
+                            read_cursor,
+                            move blobs_arena,
+                            move spans_rows
+                        ),
+                    false -> {
+                        let wrote_oid: bool = blocks? write_pipe_exact(@stdin_pipe, expected_oid, 0u64);
+                        let wrote_nl: bool = wrote_oid && blocks? write_pipe_exact(@stdin_pipe, "\n", 0u64);
+                        transition wrote_nl {
+                            false ->
+                                blocks? abort_session(
+                                    move process_handle,
+                                    move stdin_pipe,
+                                    move stdout_pipe,
+                                    move stderr_pipe,
+                                    move read_buffer,
+                                    move blobs_arena,
+                                    move spans_rows
+                                ),
+                            true -> {
+                                let hdr_step: BatchReadStep = blocks? ensure_header_nl(@stdout_pipe, scratch, move read_buffer, read_cursor);
+                                let BatchReadStep { ok as hdr_ok, eof as _, buffer as header_buffer } = move hdr_step;
+                                transition hdr_ok {
+                                    false ->
+                                        blocks? abort_session(
+                                            move process_handle,
+                                            move stdin_pipe,
+                                            move stdout_pipe,
+                                            move stderr_pipe,
+                                            move header_buffer,
+                                            move blobs_arena,
+                                            move spans_rows
+                                        ),
+                                    true ->
+                                        blocks? parse_header_and_read_blob(
+                                            move process_handle,
+                                            move stdin_pipe,
+                                            move stdout_pipe,
+                                            move stderr_pipe,
+                                            oids_newline_bytes,
+                                            next_oid_cursor,
+                                            expected_oid,
+                                            scratch,
+                                            move header_buffer,
+                                            read_cursor,
+                                            move blobs_arena,
+                                            move spans_rows
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine parse_blob_header(
+        read_buffer: @|buffer_lib|::ByteBuffer,
+        read_cursor: u64,
+        expected_oid: @[u8]
+    ) -> ParsedHeaderInfo
+        reaches none {
+        let invalid: ParsedHeaderInfo = ParsedHeaderInfo {
+            valid: false,
+            body_start: 0u64,
+            body_end: 0u64,
+            next_cursor: 0u64,
+            blob_size: 0u64
+        };
+        let storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@read_buffer.run);
+        let buffer_length: u64 = read_buffer.length;
+        transition read_cursor <= buffer_length && buffer_length <= storage.length {
+            false -> invalid,
+            true -> {
+                let header_end: u64 = find_nl(@storage[0..buffer_length], read_cursor);
+                let oid_len: u64 = expected_oid.length;
+                let kind_end: u64 = oid_len +| 6u64;
+                transition header_end < buffer_length {
+                    false -> invalid,
+                    true -> {
+                        let header: @[u8] = @storage[read_cursor..header_end];
+                        let header_len: u64 = header.length;
+                        let hdr_valid: bool = oid_len <= header_len && kind_end <= header_len && kind_end >= oid_len && (header_len - oid_len) >= 7u64
+                            && |buffer_lib|::bytes_equal(@header[0..oid_len], expected_oid) && |buffer_lib|::bytes_equal(@header[oid_len..kind_end], " blob ");
+                        transition hdr_valid {
+                            false -> invalid,
+                            true ->
+                                match |buffer_lib|::parse_u64(@header[kind_end..header_len]) {
+                                    |buffer_lib|::ParseU64Outcome::Invalid -> invalid,
+                                    |buffer_lib|::ParseU64Outcome::Ok { value as blob_size } -> {
+                                        let body_start: u64 = header_end +| 1u64;
+                                        let body_end: u64 = body_start +| blob_size;
+                                        let next_cursor: u64 = body_end +| 1u64;
+                                        transition body_end >= body_start && next_cursor > body_end {
+                                            false -> invalid,
+                                            true ->
+                                                ParsedHeaderInfo {
+                                                    valid: true,
+                                                    body_start: body_start,
+                                                    body_end: body_end,
+                                                    next_cursor: next_cursor,
+                                                    blob_size: blob_size
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine parse_header_and_read_blob(
+        process_handle: |console_process|::ChildProcess,
+        stdin_pipe: |console_process|::PipeWriter,
+        stdout_pipe: |console_process|::PipeReader,
+        stderr_pipe: |console_process|::PipeReader,
+        oids_newline_bytes: @[u8],
+        next_oid_cursor: u64,
+        expected_oid: @[u8],
+        scratch: @mutable [u8],
+        read_buffer: |buffer_lib|::ByteBuffer,
+        read_cursor: u64,
+        blobs_arena: |buffer_lib|::ByteBuffer,
+        spans_rows: |buffer_lib|::ByteBuffer
+    ) -> BlobBatchOutcome
+        requires next_oid_cursor <= oids_newline_bytes.length && scratch.length >= 16384u64
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let info: ParsedHeaderInfo = parse_blob_header(@read_buffer, read_cursor, expected_oid);
+        transition info.valid {
+            false ->
+                blocks? abort_session(
+                    move process_handle,
+                    move stdin_pipe,
+                    move stdout_pipe,
+                    move stderr_pipe,
+                    move read_buffer,
+                    move blobs_arena,
+                    move spans_rows
+                ),
+            true -> {
+                let body_step: BatchReadStep = blocks? ensure_at_least_bytes(@stdout_pipe, scratch, move read_buffer, info.next_cursor);
+                let BatchReadStep { ok as body_ok, eof as _, buffer as body_buffer } = move body_step;
+                transition body_ok {
+                    false ->
+                        blocks? abort_session(
+                            move process_handle,
+                            move stdin_pipe,
+                            move stdout_pipe,
+                            move stderr_pipe,
+                            move body_buffer,
+                            move blobs_arena,
+                            move spans_rows
+                        ),
+                    true ->
+                        blocks? commit_blob_and_continue(
+                            move process_handle,
+                            move stdin_pipe,
+                            move stdout_pipe,
+                            move stderr_pipe,
+                            oids_newline_bytes,
+                            next_oid_cursor,
+                            scratch,
+                            move body_buffer,
+                            info.body_start,
+                            info.body_end,
+                            info.next_cursor,
+                            info.blob_size,
+                            move blobs_arena,
+                            move spans_rows
+                        )
+                }
+            }
+        }
+    }
+
+    machine commit_blob_and_continue(
+        process_handle: |console_process|::ChildProcess,
+        stdin_pipe: |console_process|::PipeWriter,
+        stdout_pipe: |console_process|::PipeReader,
+        stderr_pipe: |console_process|::PipeReader,
+        oids_newline_bytes: @[u8],
+        next_oid_cursor: u64,
+        scratch: @mutable [u8],
+        body_buffer: |buffer_lib|::ByteBuffer,
+        body_start: u64,
+        body_end: u64,
+        next_cursor: u64,
+        blob_size: u64,
+        blobs_arena: |buffer_lib|::ByteBuffer,
+        spans_rows: |buffer_lib|::ByteBuffer
+    ) -> BlobBatchOutcome
+        requires next_oid_cursor <= oids_newline_bytes.length && scratch.length >= 16384u64
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let b_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@body_buffer.run);
+        let b_len: u64 = body_buffer.length;
+        transition body_start <= body_end && body_end < next_cursor && next_cursor <= b_len && b_len <= b_storage.length && b_storage[body_end] == 10u8 {
+            false ->
+                blocks? abort_session(
+                    move process_handle,
+                    move stdin_pipe,
+                    move stdout_pipe,
+                    move stderr_pipe,
+                    move body_buffer,
+                    move blobs_arena,
+                    move spans_rows
+                ),
+            true -> {
+                let data_start: u64 = blobs_arena.length;
+                let data_end: u64 = data_start +| blob_size;
+                transition data_end >= data_start {
+                    false ->
+                        blocks? abort_session(
+                            move process_handle,
+                            move stdin_pipe,
+                            move stdout_pipe,
+                            move stderr_pipe,
+                            move body_buffer,
+                            move blobs_arena,
+                            move spans_rows
+                        ),
+                    true -> {
+                        let pushed_blob: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move blobs_arena, @b_storage[body_start..body_end]);
+                        match pushed_blob {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_b } ->
+                                blocks? abort_session(
+                                    move process_handle,
+                                    move stdin_pipe,
+                                    move stdout_pipe,
+                                    move stderr_pipe,
+                                    move body_buffer,
+                                    move kept_b,
+                                    move spans_rows
+                                ),
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_blobs } ->
+                                match |buffer_lib|::buffer_push_u64_le(move spans_rows, data_start) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_s1 } ->
+                                        blocks? abort_session(
+                                            move process_handle,
+                                            move stdin_pipe,
+                                            move stdout_pipe,
+                                            move stderr_pipe,
+                                            move body_buffer,
+                                            move next_blobs,
+                                            move kept_s1
+                                        ),
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as mid_s } ->
+                                        match |buffer_lib|::buffer_push_u64_le(move mid_s, data_end) {
+                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_s2 } ->
+                                                blocks? abort_session(
+                                                    move process_handle,
+                                                    move stdin_pipe,
+                                                    move stdout_pipe,
+                                                    move stderr_pipe,
+                                                    move body_buffer,
+                                                    move next_blobs,
+                                                    move kept_s2
+                                                ),
+                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_spans } -> {
+                                                transition next_cursor == body_buffer.length {
+                                                    true -> {
+                                                        mutable next_read_buffer: |buffer_lib|::ByteBuffer = move body_buffer;
+                                                        |buffer_lib|::buffer_clear(@mutable next_read_buffer);
+                                                        blocks? stream_oids_loop(
+                                                            move process_handle,
+                                                            move stdin_pipe,
+                                                            move stdout_pipe,
+                                                            move stderr_pipe,
+                                                            oids_newline_bytes,
+                                                            next_oid_cursor,
+                                                            scratch,
+                                                            move next_read_buffer,
+                                                            0u64,
+                                                            move next_blobs,
+                                                            move next_spans
+                                                        )
+                                                    },
+                                                    false ->
+                                                        blocks? stream_oids_loop(
+                                                            move process_handle,
+                                                            move stdin_pipe,
+                                                            move stdout_pipe,
+                                                            move stderr_pipe,
+                                                            oids_newline_bytes,
+                                                            next_oid_cursor,
+                                                            scratch,
+                                                            move body_buffer,
+                                                            next_cursor,
+                                                            move next_blobs,
+                                                            move next_spans
+                                                        )
+                                                }
+                                            }
+                                        }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine hosted_imports_read(
+    snapshot_dir: @[u8],
+    revision: @[u8],
+    has_revision: bool
+) -> BytesOutcome
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    let read_outcome: BytesOutcome = match has_revision {
+        true -> blocks? snapshot_file(snapshot_dir, revision, "tests/bootstrap/independent/hosted-imports.sources"),
+        false -> blocks? read_working_imports(snapshot_dir)
+    };
+    transition read_outcome {
+        BytesOutcome::Failed ->
+            // Absent file means empty imports table (matches `snapshot_file(...) or b''`).
+            match |buffer_lib|::buffer_open(64u64) {
+                |buffer_lib|::BufferOpenOutcome::Failed -> BytesOutcome::Failed,
+                |buffer_lib|::BufferOpenOutcome::Ok { buffer as empty_buffer } -> BytesOutcome::Ok { bytes: move empty_buffer }
+            },
+        BytesOutcome::Ok { bytes as source_buffer } -> {
+            let source_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@source_buffer.run);
+            let source_capacity: u64 = source_storage.length;
+            let source_length: u64 = source_buffer.length;
+            transition source_length <= source_capacity {
+                false -> {
+                    |buffer_lib|::buffer_close(move source_buffer);
+                    BytesOutcome::Failed
+                },
+                true -> {
+                    let parsed: BytesOutcome = validate_and_format_imports(@source_storage[0..source_length]);
+                    |buffer_lib|::buffer_close(move source_buffer);
+                    move parsed
+                }
+            }
+        }
+    }
+
+    machine read_working_imports(
+        snapshot_dir: @[u8]
+    ) -> BytesOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition |buffer_lib|::buffer_open(256u64) {
+            |buffer_lib|::BufferOpenOutcome::Failed -> BytesOutcome::Failed,
+            |buffer_lib|::BufferOpenOutcome::Ok { buffer as path_init } ->
+                match |source_lib|::join_path(snapshot_dir, "tests/bootstrap/independent/hosted-imports.sources", move path_init) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buffer_lib|::buffer_close(move kept);
+                        BytesOutcome::Failed
+                    },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
+                        let path_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@path_buffer.run);
+                        let path_capacity: u64 = path_storage.length;
+                        let path_length: u64 = path_buffer.length;
+                        transition path_length <= path_capacity {
+                            false -> {
+                                |buffer_lib|::buffer_close(move path_buffer);
+                                BytesOutcome::Failed
+                            },
+                            true -> {
+                                match |buffer_lib|::buffer_open(256u64) {
+                                    |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                        |buffer_lib|::buffer_close(move path_buffer);
+                                        BytesOutcome::Failed
+                                    },
+                                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as data_init } -> {
+                                        let read_res: |source_lib|::ReadFileOutcome = blocks? |process_lib|::read_host_file_exact(
+                                            @path_storage[0..path_length],
+                                            move data_init
+                                        );
+                                        |buffer_lib|::buffer_close(move path_buffer);
+                                        match read_res {
+                                            |source_lib|::ReadFileOutcome::Failed { buffer as kept_data } -> {
+                                                |buffer_lib|::buffer_close(move kept_data);
+                                                BytesOutcome::Failed
+                                            },
+                                            |source_lib|::ReadFileOutcome::Ok { buffer as data_buffer } -> BytesOutcome::Ok { bytes: move data_buffer }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine validate_and_format_imports(
+        source_text: @[u8]
+    ) -> BytesOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |buffer_lib|::buffer_open(source_text.length +| 64u64) {
+            |buffer_lib|::BufferOpenOutcome::Failed -> BytesOutcome::Failed,
+            |buffer_lib|::BufferOpenOutcome::Ok { buffer as out_init } -> parse_import_lines(source_text, 0u64, move out_init)
+        }
+    }
+
+    machine is_ws(
+        octet: u8
+    ) -> bool
+        reaches none {
+        octet == 32u8 || octet == 9u8 || octet == 13u8
+    }
+
+    machine find_line_end(
+        text: @[u8],
+        cursor: u64
+    ) -> u64
+        requires cursor <= text.length
+        ensures result >= cursor && result <= text.length
+        reaches none
+        terminates by text.length - cursor {
+        transition cursor == text.length {
+            true -> cursor,
+            false ->
+                match text[cursor] == 10u8 {
+                    true -> cursor,
+                    false -> find_line_end(text, cursor + 1u64)
+                }
+        }
+    }
+
+    machine skip_ws_in_line(
+        line: @[u8],
+        cursor: u64
+    ) -> u64
+        requires cursor <= line.length
+        ensures result >= cursor && result <= line.length
+        reaches none
+        terminates by line.length - cursor {
+        transition cursor == line.length {
+            true -> cursor,
+            false ->
+                match is_ws(line[cursor]) {
+                    true -> skip_ws_in_line(line, cursor + 1u64),
+                    false -> cursor
+                }
+        }
+    }
+
+    machine skip_non_ws_in_line(
+        line: @[u8],
+        cursor: u64
+    ) -> u64
+        requires cursor <= line.length
+        ensures result >= cursor && result <= line.length
+        reaches none
+        terminates by line.length - cursor {
+        transition cursor == line.length {
+            true -> cursor,
+            false ->
+                match is_ws(line[cursor]) {
+                    true -> cursor,
+                    false -> skip_non_ws_in_line(line, cursor + 1u64)
+                }
+        }
+    }
+
+    machine append_import_entry(
+        out_tsv: |buffer_lib|::ByteBuffer,
+        root: @[u8],
+        rel_path: @[u8]
+    ) -> |buffer_lib|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |buffer_lib|::buffer_push_slice(move out_tsv, root) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
+                match |buffer_lib|::buffer_push_byte(move step_one, 9u8) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } ->
+                        match |buffer_lib|::buffer_push_slice(move step_two, rel_path) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_three } -> |buffer_lib|::buffer_push_byte(move step_three, 10u8)
+                        }
+                }
+        }
+    }
+
+    machine parse_import_lines(
+        source_text: @[u8],
+        cursor: u64,
+        out_tsv: |buffer_lib|::ByteBuffer
+    ) -> BytesOutcome
+        requires cursor <= source_text.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition cursor == source_text.length {
+            true -> BytesOutcome::Ok { bytes: move out_tsv },
+            false -> {
+                let line_end: u64 = find_line_end(source_text, cursor);
+                let line: @[u8] = @source_text[cursor..line_end];
+                let next_cursor: u64 = match line_end < source_text.length {
+                    true -> line_end + 1u64,
+                    false -> line_end
+                };
+                let token_zero_start: u64 = skip_ws_in_line(line, 0u64);
+                transition token_zero_start == line.length {
+                    true -> parse_import_lines(source_text, next_cursor, move out_tsv),
+                    false -> {
+                        let root_end: u64 = skip_non_ws_in_line(line, token_zero_start);
+                        let root: @[u8] = @line[token_zero_start..root_end];
+                        let token_one_start: u64 = skip_ws_in_line(line, root_end);
+                        let path_end: u64 = skip_non_ws_in_line(line, token_one_start);
+                        let rel_path: @[u8] = @line[token_one_start..path_end];
+                        let tail_ws: u64 = skip_ws_in_line(line, path_end);
+                        let root_ok: bool = |wire_v2|::is_canonical_relative_path(root);
+                        let path_ok: bool = |wire_v2|::is_canonical_relative_path(rel_path);
+                        let ext_ok: bool = |buffer_lib|::bytes_ends_with(rel_path, ".omg");
+                        let root_nonempty: bool = root.length > 0u64;
+                        let path_nonempty: bool = rel_path.length > 0u64;
+                        let line_len: u64 = line.length;
+                        let valid_tokens: bool = tail_ws == line_len && root_nonempty && path_nonempty && root_ok && path_ok && ext_ok;
+                        transition valid_tokens {
+                            false -> {
+                                |buffer_lib|::buffer_close(move out_tsv);
+                                BytesOutcome::Failed
+                            },
+                            true -> {
+                                // Check duplicate "root\trel_path\n" in out_tsv
+                                let tsv_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@out_tsv.run);
+                                let tsv_cap: u64 = tsv_storage.length;
+                                let tsv_len: u64 = out_tsv.length;
+                                let dup_found: bool = match tsv_len <= tsv_cap {
+                                    false -> true,
+                                    true -> has_duplicate_import_line(@tsv_storage[0..tsv_len], root, rel_path)
+                                };
+                                transition dup_found {
+                                    true -> {
+                                        |buffer_lib|::buffer_close(move out_tsv);
+                                        BytesOutcome::Failed
+                                    },
+                                    false ->
+                                        match append_import_entry(move out_tsv, root, rel_path) {
+                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                                |buffer_lib|::buffer_close(move kept);
+                                                BytesOutcome::Failed
+                                            },
+                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_tsv } ->
+                                                parse_import_lines(source_text, next_cursor, move next_tsv)
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine has_duplicate_import_line(
+        existing_tsv: @[u8],
+        root: @[u8],
+        rel_path: @[u8]
+    ) -> bool
+        reaches none {
+        scan_dup(existing_tsv, 0u64, root, rel_path)
+
+        machine scan_dup(
+            existing_tsv: @[u8],
+            cursor: u64,
+            root: @[u8],
+            rel_path: @[u8]
+        ) -> bool
+            requires cursor <= existing_tsv.length
+            reaches none
+            terminates by existing_tsv.length - cursor {
+            transition cursor == existing_tsv.length {
+                true -> false,
+                false -> {
+                    let line_end: u64 = find_line_end(existing_tsv, cursor);
+                    let line: @[u8] = @existing_tsv[cursor..line_end];
+                    let next_cursor: u64 = match line_end < existing_tsv.length {
+                        true -> line_end + 1u64,
+                        false -> line_end
+                    };
+                    let tab_pos: u64 = find_tab_in_line(line, 0u64);
+                    let rel_start: u64 = tab_pos +| 1u64;
+                    transition tab_pos < line.length && rel_start <= line.length {
+                        false -> scan_dup(existing_tsv, next_cursor, root, rel_path),
+                        true -> {
+                            let matched_bytes: bool = |buffer_lib|::bytes_equal(@line[0..tab_pos], root);
+                            let path_match: bool = |buffer_lib|::bytes_equal(@line[rel_start..line.length], rel_path);
+                            transition matched_bytes && path_match {
+                                true -> true,
+                                false -> scan_dup(existing_tsv, next_cursor, root, rel_path)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        machine find_tab_in_line(
+            line: @[u8],
+            cursor: u64
+        ) -> u64
+            requires cursor <= line.length
+            ensures result >= cursor && result <= line.length
+            reaches none
+            terminates by line.length - cursor {
+            transition cursor == line.length {
+                true -> cursor,
+                false ->
+                    match line[cursor] == 9u8 {
+                        true -> cursor,
+                        false -> find_tab_in_line(line, cursor + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+data TreeScanAcc [linear] {
+    paths_buffer: |buffer_lib|::ByteBuffer;
+    rows_buffer: |buffer_lib|::ByteBuffer;
+    query_lines_buffer: |buffer_lib|::ByteBuffer;
+}
+
+data TreeScanOutcome [linear] {
+    case Ok(acc: TreeScanAcc);
+    case Failed(acc: TreeScanAcc);
+}
+
+machine acc_close(
+    acc: TreeScanAcc
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let TreeScanAcc { paths_buffer, rows_buffer, query_lines_buffer } = move acc;
+    |buffer_lib|::buffer_close(move paths_buffer);
+    |buffer_lib|::buffer_close(move rows_buffer);
+    |buffer_lib|::buffer_close(move query_lines_buffer);
+}
+
+public machine extract_revision_archive(
+    snapshot_dir: @[u8],
+    revision: @[u8],
+    destination_dir: @[u8],
+    subpaths: @[@[u8]]
+) -> bool
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    transition revision.length == 0u64 || revision[0] == 45u8 {
+        true -> false,
+        false -> {
+            transition blocks? |source_lib|::host_ensure_dir_all(destination_dir) {
+                false -> false,
+                true -> {
+                    let ls_args: [@[u8]; 3] = ["ls-tree", "-rz", revision];
+                    let ls_res: |process_lib|::ProcessRunResult = blocks? git_run_capture(snapshot_dir, @ls_args[..], "");
+                    transition ls_res.ok && ls_res.exited && ls_res.exit_code == 0u32 {
+                        false -> {
+                            |process_lib|::process_run_result_close(move ls_res);
+                            false
+                        },
+                        true -> {
+                            let |process_lib|::ProcessRunResult {
+                                ok as _,
+                                exited as _,
+                                exit_code as _,
+                                signaled as _,
+                                signal_number as _,
+                                stdout_buffer,
+                                stderr_buffer
+                            } = move ls_res;
+                            |buffer_lib|::buffer_close(move stderr_buffer);
+                            let tree_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@stdout_buffer.run);
+                            let tree_len: u64 = stdout_buffer.length;
+                            let extracted: bool = match tree_len <= tree_storage.length {
+                                false -> false,
+                                true -> blocks? extract_matched_entries(snapshot_dir, destination_dir, subpaths, @tree_storage[0..tree_len])
+                            };
+                            |buffer_lib|::buffer_close(move stdout_buffer);
+                            extracted
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine extract_matched_entries(
+        snapshot_dir: @[u8],
+        destination_dir: @[u8],
+        subpaths: @[@[u8]],
+        ls_tree_bytes: @[u8]
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition |buffer_lib|::buffer_open(4096u64) {
+            |buffer_lib|::BufferOpenOutcome::Failed -> false,
+            |buffer_lib|::BufferOpenOutcome::Ok { buffer as paths_init } ->
+                match |buffer_lib|::buffer_open(4096u64) {
+                    |buffer_lib|::BufferOpenOutcome::Failed -> {
+                        |buffer_lib|::buffer_close(move paths_init);
+                        false
+                    },
+                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as rows_init } ->
+                        match |buffer_lib|::buffer_open(4096u64) {
+                            |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                |buffer_lib|::buffer_close(move paths_init);
+                                |buffer_lib|::buffer_close(move rows_init);
+                                false
+                            },
+                            |buffer_lib|::BufferOpenOutcome::Ok { buffer as query_init } ->
+                                blocks? collect_and_write(
+                                    snapshot_dir,
+                                    destination_dir,
+                                    subpaths,
+                                    ls_tree_bytes,
+                                    move paths_init,
+                                    move rows_init,
+                                    move query_init
+                                )
+                        }
+                }
+        }
+    }
+
+    machine collect_and_write(
+        snapshot_dir: @[u8],
+        destination_dir: @[u8],
+        subpaths: @[@[u8]],
+        ls_tree_bytes: @[u8],
+        paths_arena: |buffer_lib|::ByteBuffer,
+        span_rows: |buffer_lib|::ByteBuffer,
+        oid_queries: |buffer_lib|::ByteBuffer
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let init_acc: TreeScanAcc = TreeScanAcc {
+            paths_buffer: move paths_arena,
+            rows_buffer: move span_rows,
+            query_lines_buffer: move oid_queries
+        };
+        match scan_tree_records(ls_tree_bytes, 0u64, subpaths, move init_acc) {
+            TreeScanOutcome::Failed { acc as bad_acc } -> {
+                acc_close(move bad_acc);
+                false
+            },
+            TreeScanOutcome::Ok { acc as good_acc } -> blocks? fetch_with_acc(snapshot_dir, destination_dir, move good_acc)
+        }
+    }
+
+    machine fetch_with_acc(
+        snapshot_dir: @[u8],
+        destination_dir: @[u8],
+        good_acc: TreeScanAcc
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let TreeScanAcc { paths_buffer, rows_buffer, query_lines_buffer } = move good_acc;
+        blocks? fetch_and_write_entries(snapshot_dir, destination_dir, move query_lines_buffer, move paths_buffer, move rows_buffer)
+    }
+
+    machine fetch_and_write_entries(
+        snapshot_dir: @[u8],
+        destination_dir: @[u8],
+        query_lines_buffer: |buffer_lib|::ByteBuffer,
+        paths_buffer: |buffer_lib|::ByteBuffer,
+        rows_buffer: |buffer_lib|::ByteBuffer
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let query_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@query_lines_buffer.run);
+        let query_len: u64 = query_lines_buffer.length;
+        transition query_len <= query_storage.length {
+            false -> {
+                |buffer_lib|::buffer_close(move query_lines_buffer);
+                |buffer_lib|::buffer_close(move paths_buffer);
+                |buffer_lib|::buffer_close(move rows_buffer);
+                false
+            },
+            true ->
+                match blocks? blob_reader_fetch(snapshot_dir, @query_storage[0..query_len]) {
+                    BlobBatchOutcome::Failed -> {
+                        |buffer_lib|::buffer_close(move query_lines_buffer);
+                        |buffer_lib|::buffer_close(move paths_buffer);
+                        |buffer_lib|::buffer_close(move rows_buffer);
+                        false
+                    },
+                    BlobBatchOutcome::Ok { blobs_arena, spans_rows } -> {
+                        |buffer_lib|::buffer_close(move query_lines_buffer);
+                        let wrote_all: bool = blocks? write_extracted_entries(destination_dir, @paths_buffer, @rows_buffer, @blobs_arena, @spans_rows);
+                        |buffer_lib|::buffer_close(move paths_buffer);
+                        |buffer_lib|::buffer_close(move rows_buffer);
+                        |buffer_lib|::buffer_close(move blobs_arena);
+                        |buffer_lib|::buffer_close(move spans_rows);
+                        wrote_all
+                    }
+                }
+        }
+    }
+
+    machine find_byte_from(
+        bytes: @[u8],
+        cursor: u64,
+        target: u8
+    ) -> u64
+        requires cursor <= bytes.length
+        ensures result >= cursor && result <= bytes.length
+        reaches none
+        terminates by bytes.length - cursor {
+        transition cursor == bytes.length {
+            true -> cursor,
+            false ->
+                match bytes[cursor] == target {
+                    true -> cursor,
+                    false -> find_byte_from(bytes, cursor + 1u64, target)
+                }
+        }
+    }
+
+    machine entry_matches_subpath(
+        rel_path: @[u8],
+        subpath: @[u8]
+    ) -> bool
+        reaches none {
+        let stripped_len: u64 = strip_trailing_slashes(subpath, subpath.length);
+        let prefix: @[u8] = @subpath[0..stripped_len];
+        transition stripped_len == 0u64 {
+            true -> true,
+            false ->
+                match |buffer_lib|::bytes_equal(rel_path, prefix) {
+                    true -> true,
+                    false ->
+                        match rel_path.length > prefix.length && |buffer_lib|::bytes_starts_with(rel_path, prefix) {
+                            true -> rel_path[prefix.length] == 47u8,
+                            false -> false
+                        }
+                }
+        }
+
+        machine strip_trailing_slashes(
+            bytes: @[u8],
+            end_pos: u64
+        ) -> u64
+            requires end_pos <= bytes.length
+            ensures result <= bytes.length
+            reaches none
+            terminates by end_pos {
+            transition end_pos == 0u64 {
+                true -> 0u64,
+                false ->
+                    match bytes[end_pos - 1u64] == 47u8 {
+                        true -> strip_trailing_slashes(bytes, end_pos - 1u64),
+                        false -> end_pos
+                    }
+            }
+        }
+    }
+
+    machine entry_matches_any_subpath(
+        rel_path: @[u8],
+        subpaths: @[@[u8]],
+        subpath_index: u64
+    ) -> bool
+        requires subpath_index <= subpaths.length
+        reaches none
+        terminates by subpaths.length - subpath_index {
+        transition subpaths.length == 0u64 {
+            true -> true,
+            false -> {
+                transition subpath_index == subpaths.length {
+                    true -> false,
+                    false ->
+                        match entry_matches_subpath(rel_path, subpaths[subpath_index]) {
+                            true -> true,
+                            false -> entry_matches_any_subpath(rel_path, subpaths, subpath_index + 1u64)
+                        }
+                }
+            }
+        }
+    }
+
+    machine scan_tree_records(
+        ls_bytes: @[u8],
+        cursor: u64,
+        subpaths: @[@[u8]],
+        acc: TreeScanAcc
+    ) -> TreeScanOutcome
+        requires cursor <= ls_bytes.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition cursor == ls_bytes.length {
+            true -> TreeScanOutcome::Ok { acc: move acc },
+            false -> {
+                let nul_pos: u64 = find_byte_from(ls_bytes, cursor, 0u8);
+                let record: @[u8] = @ls_bytes[cursor..nul_pos];
+                let next_cursor: u64 = match nul_pos < ls_bytes.length {
+                    true -> nul_pos + 1u64,
+                    false -> nul_pos
+                };
+                transition record.length == 0u64 {
+                    true -> scan_tree_records(ls_bytes, next_cursor, subpaths, move acc),
+                    false -> {
+                        let tab_pos: u64 = find_byte_from(record, 0u64, 9u8);
+                        let path_start_in_rec: u64 = tab_pos +| 1u64;
+                        transition tab_pos < record.length && path_start_in_rec <= record.length {
+                            false -> TreeScanOutcome::Failed { acc: move acc },
+                            true -> {
+                                let meta: @[u8] = @record[0..tab_pos];
+                                let rel_path: @[u8] = @record[path_start_in_rec..record.length];
+                                transition entry_matches_any_subpath(rel_path, subpaths, 0u64) {
+                                    false -> scan_tree_records(ls_bytes, next_cursor, subpaths, move acc),
+                                    true -> {
+                                        let space1: u64 = find_byte_from(meta, 0u64, 32u8);
+                                        let mode: @[u8] = @meta[0..space1];
+                                        let after_s1: u64 = match space1 < meta.length {
+                                            true -> space1 + 1u64,
+                                            false -> space1
+                                        };
+                                        let space2: u64 = find_byte_from(meta, after_s1, 32u8);
+                                        let kind: @[u8] = @meta[after_s1..space2];
+                                        let after_s2: u64 = match space2 < meta.length {
+                                            true -> space2 + 1u64,
+                                            false -> space2
+                                        };
+                                        let oid: @[u8] = @meta[after_s2..meta.length];
+                                        let mode_ok: bool = (|buffer_lib|::bytes_equal(mode, "100644") || |buffer_lib|::bytes_equal(mode, "100755"))
+                                            && |buffer_lib|::bytes_equal(kind, "blob") && is_lower_hex_git_oid(oid) && |wire_v2|::is_canonical_relative_path(rel_path);
+                                        transition mode_ok {
+                                            false -> TreeScanOutcome::Failed { acc: move acc },
+                                            true ->
+                                                match append_matched_tree_entry(move acc, rel_path, oid) {
+                                                    TreeScanOutcome::Failed { acc as bad_acc } -> TreeScanOutcome::Failed { acc: move bad_acc },
+                                                    TreeScanOutcome::Ok { acc as next_acc } -> scan_tree_records(ls_bytes, next_cursor, subpaths, move next_acc)
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine append_matched_tree_entry(
+        acc: TreeScanAcc,
+        rel_path: @[u8],
+        oid: @[u8]
+    ) -> TreeScanOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let TreeScanAcc { paths_buffer, rows_buffer, query_lines_buffer } = move acc;
+        let path_start: u64 = paths_buffer.length;
+        let path_end: u64 = path_start +| rel_path.length;
+        transition path_end < path_start {
+            true ->
+                TreeScanOutcome::Failed {
+                    acc: TreeScanAcc {
+                        paths_buffer: move paths_buffer,
+                        rows_buffer: move rows_buffer,
+                        query_lines_buffer: move query_lines_buffer
+                    }
+                },
+            false ->
+                match |buffer_lib|::buffer_push_slice(move paths_buffer, rel_path) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_paths } ->
+                        TreeScanOutcome::Failed {
+                            acc: TreeScanAcc {
+                                paths_buffer: move kept_paths,
+                                rows_buffer: move rows_buffer,
+                                query_lines_buffer: move query_lines_buffer
+                            }
+                        },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_paths } ->
+                        match |buffer_lib|::buffer_push_u64_le(move rows_buffer, path_start) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_rows } ->
+                                TreeScanOutcome::Failed {
+                                    acc: TreeScanAcc {
+                                        paths_buffer: move next_paths,
+                                        rows_buffer: move kept_rows,
+                                        query_lines_buffer: move query_lines_buffer
+                                    }
+                                },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as mid_rows } ->
+                                match |buffer_lib|::buffer_push_u64_le(move mid_rows, path_end) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_rows2 } ->
+                                        TreeScanOutcome::Failed {
+                                            acc: TreeScanAcc {
+                                                paths_buffer: move next_paths,
+                                                rows_buffer: move kept_rows2,
+                                                query_lines_buffer: move query_lines_buffer
+                                            }
+                                        },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_rows } ->
+                                        match |buffer_lib|::buffer_push_two(move query_lines_buffer, oid, "\n") {
+                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_query } ->
+                                                TreeScanOutcome::Failed {
+                                                    acc: TreeScanAcc {
+                                                        paths_buffer: move next_paths,
+                                                        rows_buffer: move next_rows,
+                                                        query_lines_buffer: move kept_query
+                                                    }
+                                                },
+                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_query } ->
+                                                TreeScanOutcome::Ok {
+                                                    acc: TreeScanAcc {
+                                                        paths_buffer: move next_paths,
+                                                        rows_buffer: move next_rows,
+                                                        query_lines_buffer: move next_query
+                                                    }
+                                                }
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine write_extracted_entries(
+        destination_dir: @[u8],
+        paths_buffer: @|buffer_lib|::ByteBuffer,
+        rows_buffer: @|buffer_lib|::ByteBuffer,
+        blobs_buffer: @|buffer_lib|::ByteBuffer,
+        spans_buffer: @|buffer_lib|::ByteBuffer
+    ) -> bool
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        let paths_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@paths_buffer.run);
+        let rows_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@rows_buffer.run);
+        let blobs_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@blobs_buffer.run);
+        let spans_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@spans_buffer.run);
+        let paths_len: u64 = paths_buffer.length;
+        let rows_len: u64 = rows_buffer.length;
+        let blobs_len: u64 = blobs_buffer.length;
+        let spans_len: u64 = spans_buffer.length;
+        transition paths_len <= paths_storage.length && rows_len <= rows_storage.length && blobs_len <= blobs_storage.length && spans_len <= spans_storage.length
+                && rows_len == spans_len {
+            false -> false,
+            true ->
+                match |buffer_lib|::buffer_open(512u64) {
+                    |buffer_lib|::BufferOpenOutcome::Failed -> false,
+                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as path_work } -> {
+                        let ok_write: bool = blocks? write_row_loop(
+                            destination_dir,
+                            @paths_storage[0..paths_len],
+                            @rows_storage[0..rows_len],
+                            @blobs_storage[0..blobs_len],
+                            @spans_storage[0..spans_len],
+                            0u64,
+                            move path_work
+                        );
+                        ok_write
+                    }
+                }
+        }
+    }
+
+    machine write_row_loop(
+        destination_dir: @[u8],
+        paths_slice: @[u8],
+        rows_slice: @[u8],
+        blobs_slice: @[u8],
+        spans_slice: @[u8],
+        offset: u64,
+        dest_work: |buffer_lib|::ByteBuffer
+    ) -> bool
+        requires offset <= rows_slice.length && rows_slice.length == spans_slice.length
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort {
+        transition offset == rows_slice.length {
+            true -> {
+                |buffer_lib|::buffer_close(move dest_work);
+                true
+            },
+            false -> {
+                let next_offset: u64 = offset +| 16u64;
+                transition next_offset <= rows_slice.length && rows_slice.length >= 16u64 && offset <= rows_slice.length - 16u64 {
+                    false -> {
+                        |buffer_lib|::buffer_close(move dest_work);
+                        false
+                    },
+                    true -> {
+                        let rel_start: u64 = |buffer_lib|::read_u64_le(rows_slice, offset);
+                        let rel_end: u64 = |buffer_lib|::read_u64_le(rows_slice, offset + 8u64);
+                        let data_start: u64 = |buffer_lib|::read_u64_le(spans_slice, offset);
+                        let data_end: u64 = |buffer_lib|::read_u64_le(spans_slice, offset + 8u64);
+                        transition rel_start <= rel_end && rel_end <= paths_slice.length && data_start <= data_end && data_end <= blobs_slice.length {
+                            false -> {
+                                |buffer_lib|::buffer_close(move dest_work);
+                                false
+                            },
+                            true ->
+                                match |source_lib|::join_path(destination_dir, @paths_slice[rel_start..rel_end], move dest_work) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                        |buffer_lib|::buffer_close(move kept);
+                                        false
+                                    },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_dest } -> {
+                                        let dest_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@full_dest.run);
+                                        let dest_len: u64 = full_dest.length;
+                                        let file_ok: bool = match dest_len <= dest_storage.length {
+                                            false -> false,
+                                            true -> blocks? write_host_file_exact(@dest_storage[0..dest_len], @blobs_slice[data_start..data_end])
+                                        };
+                                        transition file_ok {
+                                            false -> {
+                                                |buffer_lib|::buffer_close(move full_dest);
+                                                false
+                                            },
+                                            true ->
+                                                blocks? write_row_loop(
+                                                    destination_dir,
+                                                    paths_slice,
+                                                    rows_slice,
+                                                    blobs_slice,
+                                                    spans_slice,
+                                                    next_offset,
+                                                    move full_dest
+                                                )
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

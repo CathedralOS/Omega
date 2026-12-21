@@ -1,0 +1,2331 @@
+use literal_parser.omg;
+use wire_v2.omg;
+use {compiler_cases}/buffer.omg as buffer_lib;
+use {omega}/language/core/memory/run.omg as memory_run;
+use {system}/virtual_memory/virtual_memory.omg;
+
+// Scoped hosted package & dependency graph builder over parsed `CLI_PACKAGES`
+// and `CLI_DEPENDENCIES` TSV tables (`literal_parser.omg`), separating Product
+// and Build dependency edges cleanly without Python `ast`.
+// Header fields only; edge rows are variable-width.
+public const GRAPH_PKG_ROW_BYTES: u64 = 20u64; // (name_start, name_end, root_start, root_end, role)
+public const GRAPH_EDGE_ROW_BYTES: u64 = 16u64; // (owner, target, alias_start, alias_end)
+
+public data HostedGraph [linear] {
+    strings_arena: |buffer_lib|::ByteBuffer;
+    package_rows: |buffer_lib|::ByteBuffer;
+    product_edges: |buffer_lib|::ByteBuffer;
+    build_edges: |buffer_lib|::ByteBuffer;
+}
+
+public data HostedGraphBuildOutcome {
+    case Ok(graph: HostedGraph);
+    case Failed;
+}
+
+data GraphStepOutcome {
+    ok: bool;
+    graph: HostedGraph;
+}
+
+public machine hosted_graph_close(
+    graph: HostedGraph
+)
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let HostedGraph { strings_arena, package_rows, product_edges, build_edges } = move graph;
+    |buffer_lib|::buffer_close(move strings_arena);
+    |buffer_lib|::buffer_close(move package_rows);
+    |buffer_lib|::buffer_close(move product_edges);
+    |buffer_lib|::buffer_close(move build_edges);
+}
+
+public machine hosted_graph_package_count(
+    graph: @HostedGraph
+) -> u64
+    reaches none {
+    graph.package_rows.length / GRAPH_PKG_ROW_BYTES
+}
+
+public machine hosted_graph_product_edge_count(
+    graph: @HostedGraph
+) -> u64
+    reaches none {
+    graph.product_edges.length / GRAPH_EDGE_ROW_BYTES
+}
+
+public machine hosted_graph_build_edge_count(
+    graph: @HostedGraph
+) -> u64
+    reaches none {
+    graph.build_edges.length / GRAPH_EDGE_ROW_BYTES
+}
+
+public machine hosted_graph_package_role(
+    graph: @HostedGraph,
+    package_index: u64
+) -> u32
+    reaches none {
+    let graph_arena_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@graph.package_rows.run);
+    let graph_arena_capacity: u64 = graph_arena_storage.length;
+    let graph_arena_length: u64 = graph.package_rows.length;
+    let offset: u64 = package_index *| GRAPH_PKG_ROW_BYTES;
+    transition graph_arena_length <= graph_arena_capacity && graph_arena_length >= 20u64 && offset <= graph_arena_length - 20u64 && offset <= |wire_v2|::MAX_WIRE_WORD {
+        false -> 0xFFFFFFFFu32,
+        true -> |buffer_lib|::read_u32_le(@graph_arena_storage[0..graph_arena_length], offset + 16u64)
+    }
+}
+
+public machine hosted_graph_find_package(
+    graph: @HostedGraph,
+    target_name: @[u8]
+) -> i64
+    reaches none {
+    let count: u64 = hosted_graph_package_count(graph);
+    let pkg_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@graph.package_rows.run);
+    let arena_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@graph.strings_arena.run);
+    let pkg_cap: u64 = pkg_storage.length;
+    let arena_cap: u64 = arena_storage.length;
+    let pkg_len: u64 = graph.package_rows.length;
+    let arena_len: u64 = graph.strings_arena.length;
+    transition pkg_len <= pkg_cap && arena_len <= arena_cap {
+        false -> -1i64,
+        true -> search_step(@pkg_storage[0..pkg_len], @arena_storage[0..arena_len], target_name, count, 0u64)
+    }
+
+    machine search_step(
+        pkg_rows: @[u8],
+        arena: @[u8],
+        target_name: @[u8],
+        count: u64,
+        index: u64
+    ) -> i64
+        requires index <= count
+        reaches none
+        terminates by count - index {
+        transition index == count {
+            true -> -1i64,
+            false -> {
+                let offset: u64 = index *| GRAPH_PKG_ROW_BYTES;
+                let pkg_len: u64 = pkg_rows.length;
+                let arena_len: u64 = arena.length;
+                transition pkg_len >= 20u64 && offset <= pkg_len - 20u64 && offset <= |wire_v2|::MAX_WIRE_WORD {
+                    false -> -1i64,
+                    true -> {
+                        let name_start: u64 = |buffer_lib|::read_u32_le(pkg_rows, offset) as u64;
+                        let name_end: u64 = |buffer_lib|::read_u32_le(pkg_rows, offset + 4u64) as u64;
+                        transition name_start <= name_end && name_end <= arena_len && index <= 0x7FFFFFFFFFFFFFFFu64 {
+                            false -> -1i64,
+                            true ->
+                                match |buffer_lib|::bytes_equal(@arena[name_start..name_end], target_name) {
+                                    true -> index as i64,
+                                    false -> search_step(pkg_rows, arena, target_name, count, index + 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine hosted_graph_copy_package_name(
+    graph: @HostedGraph,
+    package_index: u64,
+    destination: |buffer_lib|::ByteBuffer
+) -> |buffer_lib|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    copy_package_arena_span(graph, package_index, 0u64, move destination)
+}
+
+public machine hosted_graph_copy_package_root(
+    graph: @HostedGraph,
+    package_index: u64,
+    destination: |buffer_lib|::ByteBuffer
+) -> |buffer_lib|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    copy_package_arena_span(graph, package_index, 8u64, move destination)
+}
+
+machine copy_package_arena_span(
+    graph: @HostedGraph,
+    package_index: u64,
+    span_field_offset: u64,
+    destination: |buffer_lib|::ByteBuffer
+) -> |buffer_lib|::BufferGrowOutcome
+    requires span_field_offset <= 8u64
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let graph_arena_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@graph.package_rows.run);
+    let arena_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@graph.strings_arena.run);
+    let graph_arena_capacity: u64 = graph_arena_storage.length;
+    let arena_cap: u64 = arena_storage.length;
+    let graph_arena_length: u64 = graph.package_rows.length;
+    let arena_len: u64 = graph.strings_arena.length;
+    let row_offset: u64 = package_index *| GRAPH_PKG_ROW_BYTES;
+    let field_offset: u64 = row_offset +| span_field_offset;
+    let end_field_offset: u64 = field_offset +| 4u64;
+    transition graph_arena_length <= graph_arena_capacity && arena_len <= arena_cap && graph_arena_length >= 20u64 && row_offset <= graph_arena_length - 20u64
+            && end_field_offset <= graph_arena_length - 4u64 && field_offset <= graph_arena_length - 4u64 && row_offset <= |wire_v2|::MAX_WIRE_WORD {
+        false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move destination },
+        true -> {
+            let span_start: u64 = |buffer_lib|::read_u32_le(@graph_arena_storage[0..graph_arena_length], field_offset) as u64;
+            let span_end: u64 = |buffer_lib|::read_u32_le(@graph_arena_storage[0..graph_arena_length], end_field_offset) as u64;
+            transition span_start <= span_end && span_end <= arena_len {
+                false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move destination },
+                true -> |buffer_lib|::buffer_push_slice(move destination, @arena_storage[span_start..span_end])
+            }
+        }
+    }
+}
+
+public machine hosted_graph_edge_info(
+    graph: @HostedGraph,
+    is_build: bool,
+    edge_index: u64,
+    owner_out: @mutable [u32; 1],
+    target_out: @mutable [u32; 1],
+    alias_destination: |buffer_lib|::ByteBuffer
+) -> |buffer_lib|::BufferGrowOutcome
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    let edges_storage: @[u8] = match is_build {
+        false -> |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement,
+        u8>(@graph.product_edges.run), true -> |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement,
+        u8>(@graph.build_edges.run)
+    };
+    let arena_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@graph.strings_arena.run);
+    let edges_len: u64 = match is_build {
+        false -> graph.product_edges.length,
+        true -> graph.build_edges.length
+    };
+    let arena_len: u64 = graph.strings_arena.length;
+    let edges_cap: u64 = edges_storage.length;
+    let arena_cap: u64 = arena_storage.length;
+    let row_offset: u64 = edge_index *| GRAPH_EDGE_ROW_BYTES;
+    transition edges_len <= edges_cap && arena_len <= arena_cap && edges_len >= 16u64 && row_offset <= edges_len - 16u64 && row_offset <= |wire_v2|::MAX_WIRE_WORD {
+        false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move alias_destination },
+        true -> {
+            let edges_slice: @[u8] = @edges_storage[0..edges_len];
+            owner_out[0] = |buffer_lib|::read_u32_le(edges_slice, row_offset);
+            target_out[0] = |buffer_lib|::read_u32_le(edges_slice, row_offset + 4u64);
+            let alias_start: u64 = |buffer_lib|::read_u32_le(edges_slice, row_offset + 8u64) as u64;
+            let alias_end: u64 = |buffer_lib|::read_u32_le(edges_slice, row_offset + 12u64) as u64;
+            transition alias_start <= alias_end && alias_end <= arena_len {
+                false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move alias_destination },
+                true -> |buffer_lib|::buffer_push_slice(move alias_destination, @arena_storage[alias_start..alias_end])
+            }
+        }
+    }
+}
+
+public machine hosted_graph_from_construct_py(
+    construct_py_bytes: @[u8]
+) -> HostedGraphBuildOutcome
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |literal_parser|::parse_historical_construct_graph(construct_py_bytes) {
+        |literal_parser|::ParsedGraphOutcome::Failed { packages_tsv, dependencies_tsv } -> {
+            |buffer_lib|::buffer_close(move packages_tsv);
+            |buffer_lib|::buffer_close(move dependencies_tsv);
+            HostedGraphBuildOutcome::Failed
+        },
+        |literal_parser|::ParsedGraphOutcome::Ok { packages_tsv, dependencies_tsv } -> {
+            let pkgs_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@packages_tsv.run);
+            let deps_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@dependencies_tsv.run);
+            let pkgs_cap: u64 = pkgs_storage.length;
+            let deps_cap: u64 = deps_storage.length;
+            let pkgs_len: u64 = packages_tsv.length;
+            let deps_len: u64 = dependencies_tsv.length;
+            transition pkgs_len <= pkgs_cap && deps_len <= deps_cap {
+                false -> {
+                    |buffer_lib|::buffer_close(move packages_tsv);
+                    |buffer_lib|::buffer_close(move dependencies_tsv);
+                    HostedGraphBuildOutcome::Failed
+                },
+                true -> {
+                    let built: HostedGraphBuildOutcome = hosted_graph_from_tsv(@pkgs_storage[0..pkgs_len], @deps_storage[0..deps_len]);
+                    |buffer_lib|::buffer_close(move packages_tsv);
+                    |buffer_lib|::buffer_close(move dependencies_tsv);
+                    move built
+                }
+            }
+        }
+    }
+}
+
+public machine hosted_graph_from_tsv(
+    packages_tsv: @[u8],
+    dependencies_tsv: @[u8]
+) -> HostedGraphBuildOutcome
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |buffer_lib|::buffer_open(16384u64) {
+        |buffer_lib|::BufferOpenOutcome::Failed -> HostedGraphBuildOutcome::Failed,
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer as arena_init } ->
+            match |buffer_lib|::buffer_open(8192u64) {
+                |buffer_lib|::BufferOpenOutcome::Failed -> {
+                    |buffer_lib|::buffer_close(move arena_init);
+                    HostedGraphBuildOutcome::Failed
+                },
+                |buffer_lib|::BufferOpenOutcome::Ok { buffer as pkg_rows_init } ->
+                    match |buffer_lib|::buffer_open(16384u64) {
+                        |buffer_lib|::BufferOpenOutcome::Failed -> {
+                            |buffer_lib|::buffer_close(move arena_init);
+                            |buffer_lib|::buffer_close(move pkg_rows_init);
+                            HostedGraphBuildOutcome::Failed
+                        },
+                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as prod_edges_init } ->
+                            match |buffer_lib|::buffer_open(4096u64) {
+                                |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                    |buffer_lib|::buffer_close(move arena_init);
+                                    |buffer_lib|::buffer_close(move pkg_rows_init);
+                                    |buffer_lib|::buffer_close(move prod_edges_init);
+                                    HostedGraphBuildOutcome::Failed
+                                },
+                                |buffer_lib|::BufferOpenOutcome::Ok { buffer as build_edges_init } -> {
+                                    let start_graph: HostedGraph = HostedGraph {
+                                        strings_arena: move arena_init,
+                                        package_rows: move pkg_rows_init,
+                                        product_edges: move prod_edges_init,
+                                        build_edges: move build_edges_init
+                                    };
+                                    let pkgs_res: GraphStepOutcome = load_packages(packages_tsv, 0u64, move start_graph);
+                                    transition pkgs_res.ok {
+                                        false -> {
+                                            hosted_graph_close(move pkgs_res.graph);
+                                            HostedGraphBuildOutcome::Failed
+                                        },
+                                        true -> {
+                                            let deps_res: GraphStepOutcome = load_edges(dependencies_tsv, 0u64, move pkgs_res.graph);
+                                            transition deps_res.ok {
+                                                true -> HostedGraphBuildOutcome::Ok { graph: move deps_res.graph },
+                                                false -> {
+                                                    hosted_graph_close(move deps_res.graph);
+                                                    HostedGraphBuildOutcome::Failed
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+
+    machine push_arena(
+        arena: |buffer_lib|::ByteBuffer,
+        bytes: @[u8],
+        start_out: @mutable [u32; 1],
+        end_out: @mutable [u32; 1]
+    ) -> |buffer_lib|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let start: u64 = arena.length;
+        let end: u64 = start +| bytes.length;
+        transition start <= |wire_v2|::MAX_WIRE_WORD && end <= |wire_v2|::MAX_WIRE_WORD && end >= start {
+            false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move arena },
+            true -> {
+                start_out[0] = start as u32;
+                end_out[0] = end as u32;
+                |buffer_lib|::buffer_push_slice(move arena, bytes)
+            }
+        }
+    }
+
+    machine append_five_words(
+        target: |buffer_lib|::ByteBuffer,
+        word_zero: u32,
+        word_one: u32,
+        word_two: u32,
+        word_three: u32,
+        word_four: u32
+    ) -> |buffer_lib|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |buffer_lib|::buffer_push_u32_le(move target, word_zero) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
+                match |buffer_lib|::buffer_push_u32_le(move step_one, word_one) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } ->
+                        match |buffer_lib|::buffer_push_u32_le(move step_two, word_two) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_three } ->
+                                match |buffer_lib|::buffer_push_u32_le(move step_three, word_three) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_four } -> |buffer_lib|::buffer_push_u32_le(move step_four, word_four)
+                                }
+                        }
+                }
+        }
+    }
+
+    machine append_four_words(
+        target: |buffer_lib|::ByteBuffer,
+        word_zero: u32,
+        word_one: u32,
+        word_two: u32,
+        word_three: u32
+    ) -> |buffer_lib|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |buffer_lib|::buffer_push_u32_le(move target, word_zero) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
+                match |buffer_lib|::buffer_push_u32_le(move step_one, word_one) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } ->
+                        match |buffer_lib|::buffer_push_u32_le(move step_two, word_two) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_three } -> |buffer_lib|::buffer_push_u32_le(move step_three, word_three)
+                        }
+                }
+        }
+    }
+
+    machine find_delim(
+        bytes: @[u8],
+        start: u64,
+        delim: u8
+    ) -> u64
+        requires start <= bytes.length
+        ensures result >= start && result <= bytes.length
+        reaches none
+        terminates by bytes.length - start {
+        transition start == bytes.length {
+            true -> start,
+            false ->
+                match bytes[start] == delim {
+                    true -> start,
+                    false -> find_delim(bytes, start + 1u64, delim)
+                }
+        }
+    }
+
+    machine load_packages(
+        tsv: @[u8],
+        cursor: u64,
+        graph: HostedGraph
+    ) -> GraphStepOutcome
+        requires cursor <= tsv.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition cursor == tsv.length {
+            true -> GraphStepOutcome {
+                    ok: hosted_graph_package_count(@graph) >= 1u64,
+                    graph: move graph
+                },
+            false -> {
+                let line_end: u64 = find_delim(tsv, cursor, 10u8);
+                let line: @[u8] = @tsv[cursor..line_end];
+                let next_cursor: u64 = match line_end < tsv.length {
+                    true -> line_end + 1u64,
+                    false -> line_end
+                };
+                transition line.length == 0u64 {
+                    true -> load_packages(tsv, next_cursor, move graph),
+                    false -> {
+                        let tab1: u64 = find_delim(line, 0u64, 9u8);
+                        transition tab1 < line.length {
+                            false -> GraphStepOutcome { ok: false, graph: move graph },
+                            true -> {
+                                let name: @[u8] = @line[0..tab1];
+                                let after_tab1: u64 = tab1 + 1u64;
+                                transition after_tab1 <= line.length {
+                                    false -> GraphStepOutcome { ok: false, graph: move graph },
+                                    true -> {
+                                        let tab2: u64 = find_delim(line, after_tab1, 9u8);
+                                        transition tab2 < line.length {
+                                            false -> GraphStepOutcome { ok: false, graph: move graph },
+                                            true -> {
+                                                let root: @[u8] = @line[after_tab1..tab2];
+                                                let after_tab2: u64 = tab2 + 1u64;
+                                                transition after_tab2 <= line.length {
+                                                    false -> GraphStepOutcome { ok: false, graph: move graph },
+                                                    true -> {
+                                                        let role_slice: @[u8] = @line[after_tab2..line.length];
+                                                        match |buffer_lib|::parse_u64(role_slice) {
+                                                            |buffer_lib|::ParseU64Outcome::Invalid -> GraphStepOutcome { ok: false, graph: move graph },
+                                                            |buffer_lib|::ParseU64Outcome::Ok { value as role_u64 } -> {
+                                                                let existing_index: i64 = hosted_graph_find_package(@graph, name);
+                                                                transition role_u64 <= 3u64 && existing_index < 0i64 {
+                                                                    false -> GraphStepOutcome { ok: false, graph: move graph },
+                                                                    true -> {
+                                                                        let added: GraphStepOutcome = add_package_to_graph(
+                                                                            move graph,
+                                                                            name,
+                                                                            root,
+                                                                            role_u64 as u32
+                                                                        );
+                                                                        transition added.ok {
+                                                                            false -> GraphStepOutcome { ok: false, graph: move added.graph },
+                                                                            true -> load_packages(tsv, next_cursor, move added.graph)
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine add_package_to_graph(
+        graph: HostedGraph,
+        name: @[u8],
+        root: @[u8],
+        role: u32
+    ) -> GraphStepOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let HostedGraph { strings_arena, package_rows, product_edges, build_edges } = move graph;
+        mutable name_start: [u32; 1] = [0u32];
+        mutable name_end: [u32; 1] = [0u32];
+        mutable root_start: [u32; 1] = [0u32];
+        mutable root_end: [u32; 1] = [0u32];
+        transition push_arena(move strings_arena, name, @mutable name_start, @mutable name_end) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_arena } ->
+                GraphStepOutcome {
+                    ok: false,
+                    graph: HostedGraph {
+                        strings_arena: move kept_arena,
+                        package_rows: move package_rows,
+                        product_edges: move product_edges,
+                        build_edges: move build_edges
+                    }
+                },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as arena_after_name } ->
+                match push_arena(move arena_after_name, root, @mutable root_start, @mutable root_end) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_arena } ->
+                        GraphStepOutcome {
+                            ok: false,
+                            graph: HostedGraph {
+                                strings_arena: move kept_arena,
+                                package_rows: move package_rows,
+                                product_edges: move product_edges,
+                                build_edges: move build_edges
+                            }
+                        },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_arena } ->
+                        match append_five_words(move package_rows, name_start[0], name_end[0], root_start[0], root_end[0], role) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_pkgs } ->
+                                GraphStepOutcome {
+                                    ok: false,
+                                    graph: HostedGraph {
+                                        strings_arena: move next_arena,
+                                        package_rows: move kept_pkgs,
+                                        product_edges: move product_edges,
+                                        build_edges: move build_edges
+                                    }
+                                },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_pkgs } ->
+                                GraphStepOutcome {
+                                    ok: true,
+                                    graph: HostedGraph {
+                                        strings_arena: move next_arena,
+                                        package_rows: move next_pkgs,
+                                        product_edges: move product_edges,
+                                        build_edges: move build_edges
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine load_edges(
+        tsv: @[u8],
+        cursor: u64,
+        graph: HostedGraph
+    ) -> GraphStepOutcome
+        requires cursor <= tsv.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition cursor == tsv.length {
+            true -> GraphStepOutcome { ok: true, graph: move graph },
+            false -> {
+                let line_end: u64 = find_delim(tsv, cursor, 10u8);
+                let line: @[u8] = @tsv[cursor..line_end];
+                let next_cursor: u64 = match line_end < tsv.length {
+                    true -> line_end + 1u64,
+                    false -> line_end
+                };
+                transition line.length == 0u64 {
+                    true -> load_edges(tsv, next_cursor, move graph),
+                    false -> {
+                        let tab1: u64 = find_delim(line, 0u64, 9u8);
+                        transition tab1 < line.length {
+                            false -> GraphStepOutcome { ok: false, graph: move graph },
+                            true -> {
+                                let owner_name: @[u8] = @line[0..tab1];
+                                let after_tab1: u64 = tab1 + 1u64;
+                                transition after_tab1 <= line.length {
+                                    false -> GraphStepOutcome { ok: false, graph: move graph },
+                                    true -> {
+                                        let tab2: u64 = find_delim(line, after_tab1, 9u8);
+                                        transition tab2 < line.length {
+                                            false -> GraphStepOutcome { ok: false, graph: move graph },
+                                            true -> {
+                                                let scope: @[u8] = @line[after_tab1..tab2];
+                                                let after_tab2: u64 = tab2 + 1u64;
+                                                transition after_tab2 <= line.length {
+                                                    false -> GraphStepOutcome { ok: false, graph: move graph },
+                                                    true -> {
+                                                        let alias: @[u8] = @line[after_tab2..line.length];
+                                                        let is_product: bool = |buffer_lib|::bytes_equal(scope, "product");
+                                                        let is_build: bool = |buffer_lib|::bytes_equal(scope, "build");
+                                                        let owner_index: i64 = hosted_graph_find_package(@graph, owner_name);
+                                                        let target_index: i64 = hosted_graph_find_package(@graph, alias);
+                                                        let max_u32_i64: i64 = |wire_v2|::MAX_WIRE_WORD as i64;
+                                                        transition (is_product || is_build) && owner_index >= 0i64 && owner_index <= max_u32_i64
+                                                                && target_index >= 0i64 && target_index <= max_u32_i64 {
+                                                            false -> GraphStepOutcome { ok: false, graph: move graph },
+                                                            true -> {
+                                                                let added: GraphStepOutcome = add_edge_to_graph(
+                                                                    move graph,
+                                                                    is_build,
+                                                                    owner_index as u32,
+                                                                    target_index as u32,
+                                                                    alias
+                                                                );
+                                                                transition added.ok {
+                                                                    false -> GraphStepOutcome { ok: false, graph: move added.graph },
+                                                                    true -> load_edges(tsv, next_cursor, move added.graph)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine add_edge_to_graph(
+        graph: HostedGraph,
+        is_build: bool,
+        owner_index: u32,
+        target_index: u32,
+        alias: @[u8]
+    ) -> GraphStepOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let HostedGraph { strings_arena, package_rows, product_edges, build_edges } = move graph;
+        mutable alias_start: [u32; 1] = [0u32];
+        mutable alias_end: [u32; 1] = [0u32];
+        transition push_arena(move strings_arena, alias, @mutable alias_start, @mutable alias_end) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_arena } ->
+                GraphStepOutcome {
+                    ok: false,
+                    graph: HostedGraph {
+                        strings_arena: move kept_arena,
+                        package_rows: move package_rows,
+                        product_edges: move product_edges,
+                        build_edges: move build_edges
+                    }
+                },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_arena } ->
+                match is_build {
+                    false ->
+                        match append_four_words(move product_edges, owner_index, target_index, alias_start[0], alias_end[0]) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_edges } ->
+                                GraphStepOutcome {
+                                    ok: false,
+                                    graph: HostedGraph {
+                                        strings_arena: move next_arena,
+                                        package_rows: move package_rows,
+                                        product_edges: move kept_edges,
+                                        build_edges: move build_edges
+                                    }
+                                },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_edges } ->
+                                GraphStepOutcome {
+                                    ok: true,
+                                    graph: HostedGraph {
+                                        strings_arena: move next_arena,
+                                        package_rows: move package_rows,
+                                        product_edges: move next_edges,
+                                        build_edges: move build_edges
+                                    }
+                                }
+                        },
+                    true ->
+                        match append_four_words(move build_edges, owner_index, target_index, alias_start[0], alias_end[0]) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_edges } ->
+                                GraphStepOutcome {
+                                    ok: false,
+                                    graph: HostedGraph {
+                                        strings_arena: move next_arena,
+                                        package_rows: move package_rows,
+                                        product_edges: move product_edges,
+                                        build_edges: move kept_edges
+                                    }
+                                },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_edges } ->
+                                GraphStepOutcome {
+                                    ok: true,
+                                    graph: HostedGraph {
+                                        strings_arena: move next_arena,
+                                        package_rows: move package_rows,
+                                        product_edges: move product_edges,
+                                        build_edges: move next_edges
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+}
+
+data InputsParseState [linear] {
+    ok: bool;
+    core_seen: bool;
+    system_seen: bool;
+    core_role: u32;
+    core_name: |buffer_lib|::ByteBuffer;
+    core_root: |buffer_lib|::ByteBuffer;
+    system_name: |buffer_lib|::ByteBuffer;
+    build_edges: |buffer_lib|::ByteBuffer;
+}
+
+data ObservedBuildState [linear] {
+    ok: bool;
+    seen_application: bool;
+    seen_app_package: bool;
+    seen_system_package: bool;
+    app_name: |buffer_lib|::ByteBuffer;
+    app_package_row: |buffer_lib|::ByteBuffer;
+    other_packages_tsv: |buffer_lib|::ByteBuffer;
+    observed_names_tsv: |buffer_lib|::ByteBuffer;
+    observed_roots_tsv: |buffer_lib|::ByteBuffer;
+    product_edges_tsv: |buffer_lib|::ByteBuffer;
+    previous_row: |buffer_lib|::ByteBuffer;
+}
+
+public machine hosted_graph_from_observed_product(
+    product_rows: @[u8],
+    inputs_tsv: @[u8]
+) -> HostedGraphBuildOutcome
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition product_rows.length == 0u64 {
+        true -> HostedGraphBuildOutcome::Failed,
+        false -> extract_inputs_and_build(product_rows, inputs_tsv)
+    }
+
+    machine find_line_break(
+        bytes: @[u8],
+        cursor: u64
+    ) -> u64
+        requires cursor <= bytes.length
+        ensures result >= cursor && result <= bytes.length
+        reaches none
+        terminates by bytes.length - cursor {
+        transition cursor == bytes.length {
+            true -> cursor,
+            false ->
+                match bytes[cursor] == 10u8 {
+                    true -> cursor,
+                    false -> find_line_break(bytes, cursor + 1u64)
+                }
+        }
+    }
+
+    machine find_tab_byte(
+        bytes: @[u8],
+        cursor: u64
+    ) -> u64
+        requires cursor <= bytes.length
+        ensures result >= cursor && result <= bytes.length
+        reaches none
+        terminates by bytes.length - cursor {
+        transition cursor == bytes.length {
+            true -> cursor,
+            false ->
+                match bytes[cursor] == 9u8 {
+                    true -> cursor,
+                    false -> find_tab_byte(bytes, cursor + 1u64)
+                }
+        }
+    }
+
+    machine is_ascii_ident(
+        name: @[u8]
+    ) -> bool
+        reaches none {
+        transition name.length == 0u64 {
+            true -> false,
+            false -> {
+                let lead: u8 = name[0];
+                let lead_ok: bool = (lead >= 65u8 && lead <= 90u8) || (lead >= 97u8 && lead <= 122u8) || lead == 95u8;
+                lead_ok && check_ident_tail(name, 1u64)
+            }
+        }
+
+        machine check_ident_tail(
+            name: @[u8],
+            position: u64
+        ) -> bool
+            requires position <= name.length
+            reaches none
+            terminates by name.length - position {
+            transition position == name.length {
+                true -> true,
+                false -> {
+                    let octet: u8 = name[position];
+                    let valid_char: bool = (octet >= 65u8 && octet <= 90u8) || (octet >= 97u8 && octet <= 122u8) || (octet >= 48u8 && octet <= 57u8)
+                        || octet == 95u8;
+                    transition valid_char {
+                        false -> false,
+                        true -> check_ident_tail(name, position + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine is_canonical_posix_path(
+        path: @[u8]
+    ) -> bool
+        reaches none {
+        transition path.length == 0u64 {
+            true -> false,
+            false -> check_segment(path, 0u64)
+        }
+
+        machine check_segment(
+            path: @[u8],
+            cursor: u64
+        ) -> bool
+            requires cursor <= path.length
+            reaches none
+            terminates by path.length - cursor {
+            transition cursor == path.length {
+                true -> false,
+                false -> scan_segment_bytes(path, cursor, cursor)
+            }
+        }
+
+        machine scan_segment_bytes(
+            path: @[u8],
+            segment_start: u64,
+            cursor: u64
+        ) -> bool
+            requires segment_start <= cursor && cursor <= path.length
+            reaches none
+            terminates by path.length - cursor {
+            transition cursor == path.length || path[cursor] == 47u8 {
+                true -> {
+                    let segment: @[u8] = @path[segment_start..cursor];
+                    let segment_ok: bool = segment.length > 0u64 && !|buffer_lib|::bytes_equal(segment, ".") && !|buffer_lib|::bytes_equal(segment, "..");
+                    transition segment_ok {
+                        false -> false,
+                        true ->
+                            match cursor == path.length {
+                                true -> true,
+                                false -> check_segment(path, cursor + 1u64)
+                            }
+                    }
+                },
+                false -> {
+                    let octet: u8 = path[cursor];
+                    let byte_ok: bool = (octet >= 65u8 && octet <= 90u8) || (octet >= 97u8 && octet <= 122u8) || (octet >= 48u8 && octet <= 57u8)
+                        || octet == 95u8 || octet == 46u8 || octet == 45u8;
+                    transition byte_ok {
+                        false -> false,
+                        true -> scan_segment_bytes(path, segment_start, cursor + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine tsv_contains_line(
+        haystack: @[u8],
+        needle: @[u8],
+        cursor: u64
+    ) -> bool
+        requires cursor <= haystack.length
+        reaches none
+        terminates by haystack.length - cursor {
+        transition cursor == haystack.length {
+            true -> false,
+            false -> {
+                let line_finish: u64 = find_line_break(haystack, cursor);
+                let next_cursor: u64 = match line_finish < haystack.length {
+                    true -> line_finish + 1u64,
+                    false -> line_finish
+                };
+                match |buffer_lib|::bytes_equal(@haystack[cursor..line_finish], needle) {
+                    true -> true,
+                    false -> tsv_contains_line(haystack, needle, next_cursor)
+                }
+            }
+        }
+    }
+
+    machine append_line_entry(
+        target: |buffer_lib|::ByteBuffer,
+        entry: @[u8]
+    ) -> |buffer_lib|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |buffer_lib|::buffer_push_slice(move target, entry) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_entry } -> |buffer_lib|::buffer_push_byte(move with_entry, 10u8)
+        }
+    }
+
+    machine append_package_tsv_line(
+        target: |buffer_lib|::ByteBuffer,
+        package_name: @[u8],
+        package_root: @[u8],
+        package_role: u32
+    ) -> |buffer_lib|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |buffer_lib|::buffer_push_slice(move target, package_name) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
+                match |buffer_lib|::buffer_push_byte(move step_one, 9u8) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } ->
+                        match |buffer_lib|::buffer_push_slice(move step_two, package_root) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_three } ->
+                                match |buffer_lib|::buffer_push_byte(move step_three, 9u8) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_four } ->
+                                        match |buffer_lib|::buffer_push_u64_decimal(move step_four, package_role as u64) {
+                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_five } -> |buffer_lib|::buffer_push_byte(move step_five, 10u8)
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine append_edge_tsv_line(
+        target: |buffer_lib|::ByteBuffer,
+        owner: @[u8],
+        scope: @[u8],
+        supplier: @[u8]
+    ) -> |buffer_lib|::BufferGrowOutcome
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |buffer_lib|::buffer_push_slice(move target, owner) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
+                match |buffer_lib|::buffer_push_byte(move step_one, 9u8) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_two } ->
+                        match |buffer_lib|::buffer_push_slice(move step_two, scope) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_three } ->
+                                match |buffer_lib|::buffer_push_byte(move step_three, 9u8) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_four } ->
+                                        match |buffer_lib|::buffer_push_slice(move step_four, supplier) {
+                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
+                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_five } -> |buffer_lib|::buffer_push_byte(move step_five, 10u8)
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine state_close(
+        state: ObservedBuildState
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let ObservedBuildState {
+            ok as _,
+            seen_application as _,
+            seen_app_package as _,
+            seen_system_package as _,
+            app_name,
+            app_package_row,
+            other_packages_tsv,
+            observed_names_tsv,
+            observed_roots_tsv,
+            product_edges_tsv,
+            previous_row
+        } = move state;
+        |buffer_lib|::buffer_close(move app_name);
+        |buffer_lib|::buffer_close(move app_package_row);
+        |buffer_lib|::buffer_close(move other_packages_tsv);
+        |buffer_lib|::buffer_close(move observed_names_tsv);
+        |buffer_lib|::buffer_close(move observed_roots_tsv);
+        |buffer_lib|::buffer_close(move product_edges_tsv);
+        |buffer_lib|::buffer_close(move previous_row);
+    }
+
+    machine fail_state(
+        state: ObservedBuildState
+    ) -> ObservedBuildState
+        reaches none {
+        let ObservedBuildState {
+            ok as _,
+            seen_application,
+            seen_app_package,
+            seen_system_package,
+            app_name,
+            app_package_row,
+            other_packages_tsv,
+            observed_names_tsv,
+            observed_roots_tsv,
+            product_edges_tsv,
+            previous_row
+        } = move state;
+        ObservedBuildState {
+            ok: false,
+            seen_application: seen_application,
+            seen_app_package: seen_app_package,
+            seen_system_package: seen_system_package,
+            app_name: move app_name,
+            app_package_row: move app_package_row,
+            other_packages_tsv: move other_packages_tsv,
+            observed_names_tsv: move observed_names_tsv,
+            observed_roots_tsv: move observed_roots_tsv,
+            product_edges_tsv: move product_edges_tsv,
+            previous_row: move previous_row
+        }
+    }
+
+    machine extract_inputs_and_build(
+        product_rows: @[u8],
+        inputs_tsv: @[u8]
+    ) -> HostedGraphBuildOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let size_hint: u64 = product_rows.length +| inputs_tsv.length +| 256u64;
+        match |buffer_lib|::buffer_open(128u64) {
+            |buffer_lib|::BufferOpenOutcome::Failed -> HostedGraphBuildOutcome::Failed,
+            |buffer_lib|::BufferOpenOutcome::Ok { buffer as core_name_init } ->
+                match |buffer_lib|::buffer_open(256u64) {
+                    |buffer_lib|::BufferOpenOutcome::Failed -> {
+                        |buffer_lib|::buffer_close(move core_name_init);
+                        HostedGraphBuildOutcome::Failed
+                    },
+                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as core_root_init } ->
+                        match |buffer_lib|::buffer_open(128u64) {
+                            |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                |buffer_lib|::buffer_close(move core_root_init);
+                                |buffer_lib|::buffer_close(move core_name_init);
+                                HostedGraphBuildOutcome::Failed
+                            },
+                            |buffer_lib|::BufferOpenOutcome::Ok { buffer as sys_name_init } ->
+                                match |buffer_lib|::buffer_open(inputs_tsv.length +| 64u64) {
+                                    |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                        |buffer_lib|::buffer_close(move sys_name_init);
+                                        |buffer_lib|::buffer_close(move core_root_init);
+                                        |buffer_lib|::buffer_close(move core_name_init);
+                                        HostedGraphBuildOutcome::Failed
+                                    },
+                                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as build_edges_init } ->
+                                        parse_inputs_tsv_and_run(
+                                            product_rows,
+                                            inputs_tsv,
+                                            size_hint,
+                                            move core_name_init,
+                                            move core_root_init,
+                                            move sys_name_init,
+                                            move build_edges_init
+                                        )
+                                }
+                        }
+                }
+        }
+    }
+
+    machine close_inputs_state(
+        state: InputsParseState
+    )
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let InputsParseState {
+            ok as _,
+            core_seen as _,
+            system_seen as _,
+            core_role as _,
+            core_name,
+            core_root,
+            system_name,
+            build_edges
+        } = move state;
+        |buffer_lib|::buffer_close(move core_name);
+        |buffer_lib|::buffer_close(move core_root);
+        |buffer_lib|::buffer_close(move system_name);
+        |buffer_lib|::buffer_close(move build_edges);
+    }
+
+    machine fail_inputs_state(
+        state: InputsParseState
+    ) -> InputsParseState
+        reaches none {
+        let InputsParseState {
+            ok as _,
+            core_seen,
+            system_seen,
+            core_role,
+            core_name,
+            core_root,
+            system_name,
+            build_edges
+        } = move state;
+        InputsParseState {
+            ok: false,
+            core_seen: core_seen,
+            system_seen: system_seen,
+            core_role: core_role,
+            core_name: move core_name,
+            core_root: move core_root,
+            system_name: move system_name,
+            build_edges: move build_edges
+        }
+    }
+
+    machine parse_inputs_tsv_and_run(
+        product_rows: @[u8],
+        inputs_tsv: @[u8],
+        size_hint: u64,
+        core_name_buffer: |buffer_lib|::ByteBuffer,
+        core_root_buffer: |buffer_lib|::ByteBuffer,
+        system_name_buffer: |buffer_lib|::ByteBuffer,
+        build_edges_buffer: |buffer_lib|::ByteBuffer
+    ) -> HostedGraphBuildOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let init_state: InputsParseState = InputsParseState {
+            ok: true,
+            core_seen: false,
+            system_seen: false,
+            core_role: 0u32,
+            core_name: move core_name_buffer,
+            core_root: move core_root_buffer,
+            system_name: move system_name_buffer,
+            build_edges: move build_edges_buffer
+        };
+        let final_inputs: InputsParseState = scan_inputs_lines(inputs_tsv, 0u64, move init_state);
+        let core_name_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@final_inputs.core_name.run);
+        let core_root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@final_inputs.core_root.run);
+        let sys_name_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@final_inputs.system_name.run);
+        let build_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@final_inputs.build_edges.run);
+        let valid_inputs: bool = final_inputs.ok && final_inputs.core_seen && final_inputs.system_seen && final_inputs.core_name.length <= core_name_storage.length
+            && final_inputs.core_root.length <= core_root_storage.length && final_inputs.system_name.length <= sys_name_storage.length && final_inputs.build_edges.length <= build_storage.length;
+        transition valid_inputs {
+            false -> {
+                close_inputs_state(move final_inputs);
+                HostedGraphBuildOutcome::Failed
+            },
+            true -> {
+                let result_graph: HostedGraphBuildOutcome = run_with_validated_inputs(
+                    product_rows,
+                    size_hint,
+                    @core_name_storage[0..final_inputs.core_name.length],
+                    @core_root_storage[0..final_inputs.core_root.length],
+                    final_inputs.core_role,
+                    @sys_name_storage[0..final_inputs.system_name.length],
+                    @build_storage[0..final_inputs.build_edges.length]
+                );
+                close_inputs_state(move final_inputs);
+                move result_graph
+            }
+        }
+    }
+
+    machine scan_inputs_lines(
+        inputs_tsv: @[u8],
+        cursor: u64,
+        state: InputsParseState
+    ) -> InputsParseState
+        requires cursor <= inputs_tsv.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition cursor == inputs_tsv.length {
+            true -> move state,
+            false -> {
+                let line_finish: u64 = find_line_break(inputs_tsv, cursor);
+                let line: @[u8] = @inputs_tsv[cursor..line_finish];
+                let next_cursor: u64 = match line_finish < inputs_tsv.length {
+                    true -> line_finish + 1u64,
+                    false -> line_finish
+                };
+                transition line.length == 0u64 {
+                    true -> scan_inputs_lines(inputs_tsv, next_cursor, move state),
+                    false -> {
+                        let tab_one: u64 = find_tab_byte(line, 0u64);
+                        transition tab_one < line.length {
+                            false -> fail_inputs_state(move state),
+                            true -> {
+                                let kind: @[u8] = @line[0..tab_one];
+                                let after_tab_one: u64 = tab_one + 1u64;
+                                transition after_tab_one <= line.length {
+                                    false -> fail_inputs_state(move state),
+                                    true -> {
+                                        let rest: @[u8] = @line[after_tab_one..line.length];
+                                        let next_state: InputsParseState = handle_input_line_kind(kind, rest, move state);
+                                        match next_state.ok {
+                                            false -> move next_state,
+                                            true -> scan_inputs_lines(inputs_tsv, next_cursor, move next_state)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine handle_input_line_kind(
+        kind: @[u8],
+        rest: @[u8],
+        state: InputsParseState
+    ) -> InputsParseState
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |buffer_lib|::bytes_equal(kind, "core") {
+            true ->
+                match state.core_seen {
+                    true -> fail_inputs_state(move state),
+                    false -> {
+                        let tab_one: u64 = find_tab_byte(rest, 0u64);
+                        transition tab_one < rest.length {
+                            false -> fail_inputs_state(move state),
+                            true -> {
+                                let name_slice: @[u8] = @rest[0..tab_one];
+                                let after_name: u64 = tab_one + 1u64;
+                                let tab_two: u64 = find_tab_byte(rest, after_name);
+                                transition tab_two < rest.length {
+                                    false -> fail_inputs_state(move state),
+                                    true -> {
+                                        let root_slice: @[u8] = @rest[after_name..tab_two];
+                                        let role_slice: @[u8] = @rest[tab_two + 1u64..rest.length];
+                                        match |buffer_lib|::parse_u64(role_slice) {
+                                            |buffer_lib|::ParseU64Outcome::Invalid -> fail_inputs_state(move state),
+                                            |buffer_lib|::ParseU64Outcome::Ok { value as role_u64 } -> {
+                                                transition role_u64 <= 3u64 && is_ascii_ident(name_slice) && is_canonical_posix_path(root_slice) {
+                                                    false -> fail_inputs_state(move state),
+                                                    true -> store_core_input(move state, name_slice, root_slice, role_u64 as u32)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+            false ->
+                match |buffer_lib|::bytes_equal(kind, "system") {
+                    true ->
+                        match state.system_seen {
+                            true -> fail_inputs_state(move state),
+                            false -> {
+                                let tab_one: u64 = find_tab_byte(rest, 0u64);
+                                transition tab_one < rest.length {
+                                    false -> fail_inputs_state(move state),
+                                    true -> {
+                                        let scope: @[u8] = @rest[0..tab_one];
+                                        let sys_name: @[u8] = @rest[tab_one + 1u64..rest.length];
+                                        transition |buffer_lib|::bytes_equal(scope, "system") && sys_name.length > 0u64 {
+                                            false -> fail_inputs_state(move state),
+                                            true -> store_system_input(move state, sys_name)
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    false ->
+                        match |buffer_lib|::bytes_equal(kind, "build") {
+                            false -> fail_inputs_state(move state),
+                            true -> {
+                                let tab_one: u64 = find_tab_byte(rest, 0u64);
+                                transition tab_one < rest.length {
+                                    false -> fail_inputs_state(move state),
+                                    true -> {
+                                        let owner: @[u8] = @rest[0..tab_one];
+                                        let after_owner: u64 = tab_one + 1u64;
+                                        let tab_two: u64 = find_tab_byte(rest, after_owner);
+                                        transition tab_two < rest.length {
+                                            false -> fail_inputs_state(move state),
+                                            true -> {
+                                                let scope: @[u8] = @rest[after_owner..tab_two];
+                                                let supplier: @[u8] = @rest[tab_two + 1u64..rest.length];
+                                                transition |buffer_lib|::bytes_equal(scope, "build") && owner.length > 0u64 && supplier.length > 0u64 {
+                                                    false -> fail_inputs_state(move state),
+                                                    true -> store_build_input(move state, owner, supplier)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine store_core_input(
+        state: InputsParseState,
+        name_slice: @[u8],
+        root_slice: @[u8],
+        role_value: u32
+    ) -> InputsParseState
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let InputsParseState {
+            ok as _,
+            core_seen as _,
+            system_seen,
+            core_role as _,
+            core_name,
+            core_root,
+            system_name,
+            build_edges
+        } = move state;
+        match |buffer_lib|::buffer_push_slice(move core_name, name_slice) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_name } ->
+                InputsParseState {
+                    ok: false,
+                    core_seen: true,
+                    system_seen: system_seen,
+                    core_role: role_value,
+                    core_name: move kept_name,
+                    core_root: move core_root,
+                    system_name: move system_name,
+                    build_edges: move build_edges
+                },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_name } ->
+                match |buffer_lib|::buffer_push_slice(move core_root, root_slice) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_root } ->
+                        InputsParseState {
+                            ok: false,
+                            core_seen: true,
+                            system_seen: system_seen,
+                            core_role: role_value,
+                            core_name: move next_name,
+                            core_root: move kept_root,
+                            system_name: move system_name,
+                            build_edges: move build_edges
+                        },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_root } ->
+                        InputsParseState {
+                            ok: true,
+                            core_seen: true,
+                            system_seen: system_seen,
+                            core_role: role_value,
+                            core_name: move next_name,
+                            core_root: move next_root,
+                            system_name: move system_name,
+                            build_edges: move build_edges
+                        }
+                }
+        }
+    }
+
+    machine store_system_input(
+        state: InputsParseState,
+        sys_name: @[u8]
+    ) -> InputsParseState
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let InputsParseState {
+            ok as _,
+            core_seen,
+            system_seen as _,
+            core_role,
+            core_name,
+            core_root,
+            system_name,
+            build_edges
+        } = move state;
+        match |buffer_lib|::buffer_push_slice(move system_name, sys_name) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_sys } ->
+                InputsParseState {
+                    ok: false,
+                    core_seen: core_seen,
+                    system_seen: true,
+                    core_role: core_role,
+                    core_name: move core_name,
+                    core_root: move core_root,
+                    system_name: move kept_sys,
+                    build_edges: move build_edges
+                },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_sys } ->
+                InputsParseState {
+                    ok: true,
+                    core_seen: core_seen,
+                    system_seen: true,
+                    core_role: core_role,
+                    core_name: move core_name,
+                    core_root: move core_root,
+                    system_name: move next_sys,
+                    build_edges: move build_edges
+                }
+        }
+    }
+
+    machine store_build_input(
+        state: InputsParseState,
+        owner: @[u8],
+        supplier: @[u8]
+    ) -> InputsParseState
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let InputsParseState {
+            ok as _,
+            core_seen,
+            system_seen,
+            core_role,
+            core_name,
+            core_root,
+            system_name,
+            build_edges
+        } = move state;
+        let current_len: u64 = build_edges.length;
+        match append_edge_tsv_line(move build_edges, owner, "build", supplier) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                InputsParseState {
+                    ok: false,
+                    core_seen: core_seen,
+                    system_seen: system_seen,
+                    core_role: core_role,
+                    core_name: move core_name,
+                    core_root: move core_root,
+                    system_name: move system_name,
+                    build_edges: move kept
+                },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as appended } -> {
+                let app_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@appended.run);
+                let new_len: u64 = appended.length;
+                let duplicate: bool = match current_len < new_len && new_len <= app_storage.length && new_len - 1u64 >= current_len {
+                    false -> true,
+                    true -> tsv_contains_line(@app_storage[0..current_len], @app_storage[current_len..new_len - 1u64], 0u64)
+                };
+                InputsParseState {
+                    ok: !duplicate,
+                    core_seen: core_seen,
+                    system_seen: system_seen,
+                    core_role: core_role,
+                    core_name: move core_name,
+                    core_root: move core_root,
+                    system_name: move system_name,
+                    build_edges: move appended
+                }
+            }
+        }
+    }
+
+    machine run_with_validated_inputs(
+        product_rows: @[u8],
+        size_hint: u64,
+        core_name: @[u8],
+        core_root: @[u8],
+        core_role: u32,
+        system_name: @[u8],
+        build_edges_tsv: @[u8]
+    ) -> HostedGraphBuildOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |buffer_lib|::buffer_open(128u64) {
+            |buffer_lib|::BufferOpenOutcome::Failed -> HostedGraphBuildOutcome::Failed,
+            |buffer_lib|::BufferOpenOutcome::Ok { buffer as app_name } ->
+                match |buffer_lib|::buffer_open(256u64) {
+                    |buffer_lib|::BufferOpenOutcome::Failed -> {
+                        |buffer_lib|::buffer_close(move app_name);
+                        HostedGraphBuildOutcome::Failed
+                    },
+                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as app_pkg_row } ->
+                        match |buffer_lib|::buffer_open(size_hint) {
+                            |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                |buffer_lib|::buffer_close(move app_pkg_row);
+                                |buffer_lib|::buffer_close(move app_name);
+                                HostedGraphBuildOutcome::Failed
+                            },
+                            |buffer_lib|::BufferOpenOutcome::Ok { buffer as other_pkgs } ->
+                                match |buffer_lib|::buffer_open(size_hint) {
+                                    |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                        |buffer_lib|::buffer_close(move other_pkgs);
+                                        |buffer_lib|::buffer_close(move app_pkg_row);
+                                        |buffer_lib|::buffer_close(move app_name);
+                                        HostedGraphBuildOutcome::Failed
+                                    },
+                                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as obs_names } ->
+                                        open_remaining_and_scan(
+                                            product_rows,
+                                            size_hint,
+                                            core_name,
+                                            core_root,
+                                            core_role,
+                                            system_name,
+                                            build_edges_tsv,
+                                            move app_name,
+                                            move app_pkg_row,
+                                            move other_pkgs,
+                                            move obs_names
+                                        )
+                                }
+                        }
+                }
+        }
+    }
+
+    machine open_remaining_and_scan(
+        product_rows: @[u8],
+        size_hint: u64,
+        core_name: @[u8],
+        core_root: @[u8],
+        core_role: u32,
+        system_name: @[u8],
+        build_edges_tsv: @[u8],
+        app_name: |buffer_lib|::ByteBuffer,
+        app_pkg_row: |buffer_lib|::ByteBuffer,
+        other_pkgs: |buffer_lib|::ByteBuffer,
+        obs_names: |buffer_lib|::ByteBuffer
+    ) -> HostedGraphBuildOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        match |buffer_lib|::buffer_open(size_hint) {
+            |buffer_lib|::BufferOpenOutcome::Failed -> {
+                |buffer_lib|::buffer_close(move obs_names);
+                |buffer_lib|::buffer_close(move other_pkgs);
+                |buffer_lib|::buffer_close(move app_pkg_row);
+                |buffer_lib|::buffer_close(move app_name);
+                HostedGraphBuildOutcome::Failed
+            },
+            |buffer_lib|::BufferOpenOutcome::Ok { buffer as obs_roots } ->
+                match |buffer_lib|::buffer_open(size_hint) {
+                    |buffer_lib|::BufferOpenOutcome::Failed -> {
+                        |buffer_lib|::buffer_close(move obs_roots);
+                        |buffer_lib|::buffer_close(move obs_names);
+                        |buffer_lib|::buffer_close(move other_pkgs);
+                        |buffer_lib|::buffer_close(move app_pkg_row);
+                        |buffer_lib|::buffer_close(move app_name);
+                        HostedGraphBuildOutcome::Failed
+                    },
+                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as prod_edges } ->
+                        match |buffer_lib|::buffer_open(256u64) {
+                            |buffer_lib|::BufferOpenOutcome::Failed -> {
+                                |buffer_lib|::buffer_close(move prod_edges);
+                                |buffer_lib|::buffer_close(move obs_roots);
+                                |buffer_lib|::buffer_close(move obs_names);
+                                |buffer_lib|::buffer_close(move other_pkgs);
+                                |buffer_lib|::buffer_close(move app_pkg_row);
+                                |buffer_lib|::buffer_close(move app_name);
+                                HostedGraphBuildOutcome::Failed
+                            },
+                            |buffer_lib|::BufferOpenOutcome::Ok { buffer as prev_row } -> {
+                                let start_state: ObservedBuildState = ObservedBuildState {
+                                    ok: true,
+                                    seen_application: false,
+                                    seen_app_package: false,
+                                    seen_system_package: false,
+                                    app_name: move app_name,
+                                    app_package_row: move app_pkg_row,
+                                    other_packages_tsv: move other_pkgs,
+                                    observed_names_tsv: move obs_names,
+                                    observed_roots_tsv: move obs_roots,
+                                    product_edges_tsv: move prod_edges,
+                                    previous_row: move prev_row
+                                };
+                                let scanned: ObservedBuildState = scan_product_rows(product_rows, 0u64, core_name, core_root, system_name, move start_state);
+                                finalize_observed_graph(scanned, core_name, core_root, core_role, build_edges_tsv)
+                            }
+                        }
+                }
+        }
+    }
+
+    machine scan_product_rows(
+        product_rows: @[u8],
+        cursor: u64,
+        core_name: @[u8],
+        core_root: @[u8],
+        system_name: @[u8],
+        state: ObservedBuildState
+    ) -> ObservedBuildState
+        requires cursor <= product_rows.length
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition cursor == product_rows.length {
+            true -> move state,
+            false -> {
+                let line_finish: u64 = find_line_break(product_rows, cursor);
+                let row: @[u8] = @product_rows[cursor..line_finish];
+                let next_cursor: u64 = match line_finish < product_rows.length {
+                    true -> line_finish + 1u64,
+                    false -> line_finish
+                };
+                let prev_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@state.previous_row.run);
+                let prev_length: u64 = state.previous_row.length;
+                let strictly_greater: bool = prev_length <= prev_storage.length && |buffer_lib|::bytes_compare(row, @prev_storage[0..prev_length]) > 0i32;
+                transition strictly_greater {
+                    false -> fail_state(move state),
+                    true -> {
+                        let next_state: ObservedBuildState = process_product_row(row, core_name, core_root, system_name, move state);
+                        transition next_state.ok {
+                            false -> move next_state,
+                            true -> scan_product_rows(product_rows, next_cursor, core_name, core_root, system_name, move next_state)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine process_product_row(
+        row: @[u8],
+        core_name: @[u8],
+        core_root: @[u8],
+        system_name: @[u8],
+        state: ObservedBuildState
+    ) -> ObservedBuildState
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let ObservedBuildState {
+            ok as _,
+            seen_application,
+            seen_app_package,
+            seen_system_package,
+            app_name,
+            app_package_row,
+            other_packages_tsv,
+            observed_names_tsv,
+            observed_roots_tsv,
+            product_edges_tsv,
+            previous_row
+        } = move state;
+        mutable prev_work: |buffer_lib|::ByteBuffer = move previous_row;
+        |buffer_lib|::buffer_clear(@mutable prev_work);
+        let prev_saved: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move prev_work, row);
+        match move prev_saved {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_prev } ->
+                ObservedBuildState {
+                    ok: false,
+                    seen_application: seen_application,
+                    seen_app_package: seen_app_package,
+                    seen_system_package: seen_system_package,
+                    app_name: move app_name,
+                    app_package_row: move app_package_row,
+                    other_packages_tsv: move other_packages_tsv,
+                    observed_names_tsv: move observed_names_tsv,
+                    observed_roots_tsv: move observed_roots_tsv,
+                    product_edges_tsv: move product_edges_tsv,
+                    previous_row: move kept_prev
+                },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as updated_prev } -> {
+                let rebuilt: ObservedBuildState = ObservedBuildState {
+                    ok: true,
+                    seen_application: seen_application,
+                    seen_app_package: seen_app_package,
+                    seen_system_package: seen_system_package,
+                    app_name: move app_name,
+                    app_package_row: move app_package_row,
+                    other_packages_tsv: move other_packages_tsv,
+                    observed_names_tsv: move observed_names_tsv,
+                    observed_roots_tsv: move observed_roots_tsv,
+                    product_edges_tsv: move product_edges_tsv,
+                    previous_row: move updated_prev
+                };
+                dispatch_product_row(row, core_name, core_root, system_name, move rebuilt)
+            }
+        }
+    }
+
+    machine dispatch_product_row(
+        row: @[u8],
+        core_name: @[u8],
+        core_root: @[u8],
+        system_name: @[u8],
+        state: ObservedBuildState
+    ) -> ObservedBuildState
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let tab_one: u64 = find_tab_byte(row, 0u64);
+        transition tab_one < row.length {
+            false -> fail_state(move state),
+            true -> {
+                let kind: @[u8] = @row[0..tab_one];
+                let after_kind: u64 = tab_one + 1u64;
+                match |buffer_lib|::bytes_equal(kind, "application") {
+                    true -> handle_application_row(@row[after_kind..row.length], move state),
+                    false ->
+                        match |buffer_lib|::bytes_equal(kind, "package") {
+                            true -> handle_package_row(@row[after_kind..row.length], core_name, core_root, system_name, move state),
+                            false ->
+                                match |buffer_lib|::bytes_equal(kind, "edge") {
+                                    true -> handle_edge_row(@row[after_kind..row.length], move state),
+                                    false -> fail_state(move state)
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine handle_application_row(
+        rest: @[u8],
+        state: ObservedBuildState
+    ) -> ObservedBuildState
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let has_extra_tab: bool = find_tab_byte(rest, 0u64) < rest.length;
+        transition state.seen_application || has_extra_tab || rest.length == 0u64 {
+            true -> fail_state(move state),
+            false -> {
+                let ObservedBuildState {
+                    ok as _,
+                    seen_application as _,
+                    seen_app_package,
+                    seen_system_package,
+                    app_name,
+                    app_package_row,
+                    other_packages_tsv,
+                    observed_names_tsv,
+                    observed_roots_tsv,
+                    product_edges_tsv,
+                    previous_row
+                } = move state;
+                match |buffer_lib|::buffer_push_slice(move app_name, rest) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_app } ->
+                        ObservedBuildState {
+                            ok: false,
+                            seen_application: true,
+                            seen_app_package: seen_app_package,
+                            seen_system_package: seen_system_package,
+                            app_name: move kept_app,
+                            app_package_row: move app_package_row,
+                            other_packages_tsv: move other_packages_tsv,
+                            observed_names_tsv: move observed_names_tsv,
+                            observed_roots_tsv: move observed_roots_tsv,
+                            product_edges_tsv: move product_edges_tsv,
+                            previous_row: move previous_row
+                        },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_app } ->
+                        ObservedBuildState {
+                            ok: true,
+                            seen_application: true,
+                            seen_app_package: seen_app_package,
+                            seen_system_package: seen_system_package,
+                            app_name: move next_app,
+                            app_package_row: move app_package_row,
+                            other_packages_tsv: move other_packages_tsv,
+                            observed_names_tsv: move observed_names_tsv,
+                            observed_roots_tsv: move observed_roots_tsv,
+                            product_edges_tsv: move product_edges_tsv,
+                            previous_row: move previous_row
+                        }
+                }
+            }
+        }
+    }
+
+    machine handle_package_row(
+        rest: @[u8],
+        core_name: @[u8],
+        core_root: @[u8],
+        system_name: @[u8],
+        state: ObservedBuildState
+    ) -> ObservedBuildState
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let tab_sep: u64 = find_tab_byte(rest, 0u64);
+        transition tab_sep < rest.length {
+            false -> fail_state(move state),
+            true -> {
+                let pkg_name: @[u8] = @rest[0..tab_sep];
+                let after_name: u64 = tab_sep + 1u64;
+                let has_extra_tab: bool = after_name <= rest.length && find_tab_byte(rest, after_name) < rest.length;
+                transition after_name <= rest.length && !has_extra_tab && is_ascii_ident(pkg_name) {
+                    false -> fail_state(move state),
+                    true -> {
+                        let path_entry: @[u8] = @rest[after_name..rest.length];
+                        transition is_canonical_posix_path(path_entry) {
+                            false -> fail_state(move state),
+                            true -> resolve_and_record_package(pkg_name, path_entry, core_name, core_root, system_name, move state)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine resolve_and_record_package(
+        pkg_name: @[u8],
+        path_slice: @[u8],
+        core_name: @[u8],
+        core_root: @[u8],
+        system_name: @[u8],
+        state: ObservedBuildState
+    ) -> ObservedBuildState
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let is_installed_prefix: bool = |buffer_lib|::bytes_starts_with(path_slice, "installed/");
+        let matches_installed_name: bool = is_installed_prefix && path_slice.length >= 10u64 && |buffer_lib|::bytes_equal(
+            @path_slice[10..path_slice.length],
+            pkg_name
+        );
+        let is_source_root: bool = |buffer_lib|::bytes_starts_with(path_slice, "source/") && !|buffer_lib|::bytes_starts_with(path_slice, "source/library/");
+        transition matches_installed_name || is_source_root {
+            false -> fail_state(move state),
+            true -> {
+                let role_value: u32 = match matches_installed_name {
+                    false -> 0u32,
+                    true ->
+                        match |buffer_lib|::bytes_equal(pkg_name, system_name) {
+                            true -> 2u32,
+                            false -> 3u32
+                        }
+                };
+                match |buffer_lib|::buffer_open(128u64 +| pkg_name.length +| path_slice.length) {
+                    |buffer_lib|::BufferOpenOutcome::Failed -> fail_state(move state),
+                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as resolved_init } -> {
+                        let built_root: |buffer_lib|::BufferGrowOutcome = match matches_installed_name {
+                            false -> |buffer_lib|::buffer_push_slice(move resolved_init, path_slice),
+                            true -> |buffer_lib|::buffer_push_two(move resolved_init, "source/library/", pkg_name)
+                        };
+                        match built_root {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                |buffer_lib|::buffer_close(move kept);
+                                fail_state(move state)
+                            },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as resolved_root_buffer } -> {
+                                let outcome_state: ObservedBuildState = commit_package_observation(
+                                    pkg_name,
+                                    @resolved_root_buffer,
+                                    role_value,
+                                    core_name,
+                                    core_root,
+                                    move state
+                                );
+                                |buffer_lib|::buffer_close(move resolved_root_buffer);
+                                move outcome_state
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine commit_package_observation(
+        pkg_name: @[u8],
+        resolved_root_buffer: @|buffer_lib|::ByteBuffer,
+        role_value: u32,
+        core_name: @[u8],
+        core_root: @[u8],
+        state: ObservedBuildState
+    ) -> ObservedBuildState
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let root_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@resolved_root_buffer.run);
+        let root_length: u64 = resolved_root_buffer.length;
+        transition root_length <= root_storage.length {
+            false -> fail_state(move state),
+            true -> {
+                let resolved_root: @[u8] = @root_storage[0..root_length];
+                let names_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@state.observed_names_tsv.run);
+                let roots_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@state.observed_roots_tsv.run);
+                let app_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@state.app_name.run);
+                let valid_slices: bool = state.observed_names_tsv.length <= names_storage.length && state.observed_roots_tsv.length <= roots_storage.length
+                    && state.app_name.length <= app_storage.length;
+                let dup_or_core: bool = !valid_slices || |buffer_lib|::bytes_equal(pkg_name, core_name) || |buffer_lib|::bytes_equal(resolved_root, core_root)
+                    || tsv_contains_line(@names_storage[0..state.observed_names_tsv.length], pkg_name, 0u64) || tsv_contains_line(
+                    @roots_storage[0..state.observed_roots_tsv.length],
+                    resolved_root,
+                    0u64
+                );
+                let is_app_pkg: bool = valid_slices && state.seen_application && |buffer_lib|::bytes_equal(pkg_name, @app_storage[0..state.app_name.length]);
+                transition dup_or_core || (is_app_pkg && role_value != 0u32) {
+                    true -> fail_state(move state),
+                    false -> record_checked_package(pkg_name, resolved_root, role_value, is_app_pkg, move state)
+                }
+            }
+        }
+    }
+
+    machine record_checked_package(
+        pkg_name: @[u8],
+        resolved_root: @[u8],
+        role_value: u32,
+        is_app_pkg: bool,
+        state: ObservedBuildState
+    ) -> ObservedBuildState
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let ObservedBuildState {
+            ok as _,
+            seen_application,
+            seen_app_package,
+            seen_system_package,
+            app_name,
+            app_package_row,
+            other_packages_tsv,
+            observed_names_tsv,
+            observed_roots_tsv,
+            product_edges_tsv,
+            previous_row
+        } = move state;
+        let next_system: bool = seen_system_package || role_value == 2u32;
+        match append_line_entry(move observed_names_tsv, pkg_name) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_names } ->
+                ObservedBuildState {
+                    ok: false,
+                    seen_application: seen_application,
+                    seen_app_package: seen_app_package,
+                    seen_system_package: next_system,
+                    app_name: move app_name,
+                    app_package_row: move app_package_row,
+                    other_packages_tsv: move other_packages_tsv,
+                    observed_names_tsv: move kept_names,
+                    observed_roots_tsv: move observed_roots_tsv,
+                    product_edges_tsv: move product_edges_tsv,
+                    previous_row: move previous_row
+                },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_names } ->
+                match append_line_entry(move observed_roots_tsv, resolved_root) {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_roots } ->
+                        ObservedBuildState {
+                            ok: false,
+                            seen_application: seen_application,
+                            seen_app_package: seen_app_package,
+                            seen_system_package: next_system,
+                            app_name: move app_name,
+                            app_package_row: move app_package_row,
+                            other_packages_tsv: move other_packages_tsv,
+                            observed_names_tsv: move next_names,
+                            observed_roots_tsv: move kept_roots,
+                            product_edges_tsv: move product_edges_tsv,
+                            previous_row: move previous_row
+                        },
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_roots } ->
+                        match is_app_pkg {
+                            true ->
+                                match append_package_tsv_line(move app_package_row, pkg_name, resolved_root, role_value) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_app_row } ->
+                                        ObservedBuildState {
+                                            ok: false,
+                                            seen_application: seen_application,
+                                            seen_app_package: true,
+                                            seen_system_package: next_system,
+                                            app_name: move app_name,
+                                            app_package_row: move kept_app_row,
+                                            other_packages_tsv: move other_packages_tsv,
+                                            observed_names_tsv: move next_names,
+                                            observed_roots_tsv: move next_roots,
+                                            product_edges_tsv: move product_edges_tsv,
+                                            previous_row: move previous_row
+                                        },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_app_row } ->
+                                        ObservedBuildState {
+                                            ok: true,
+                                            seen_application: seen_application,
+                                            seen_app_package: true,
+                                            seen_system_package: next_system,
+                                            app_name: move app_name,
+                                            app_package_row: move next_app_row,
+                                            other_packages_tsv: move other_packages_tsv,
+                                            observed_names_tsv: move next_names,
+                                            observed_roots_tsv: move next_roots,
+                                            product_edges_tsv: move product_edges_tsv,
+                                            previous_row: move previous_row
+                                        }
+                                },
+                            false ->
+                                match append_package_tsv_line(move other_packages_tsv, pkg_name, resolved_root, role_value) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_others } ->
+                                        ObservedBuildState {
+                                            ok: false,
+                                            seen_application: seen_application,
+                                            seen_app_package: seen_app_package,
+                                            seen_system_package: next_system,
+                                            app_name: move app_name,
+                                            app_package_row: move app_package_row,
+                                            other_packages_tsv: move kept_others,
+                                            observed_names_tsv: move next_names,
+                                            observed_roots_tsv: move next_roots,
+                                            product_edges_tsv: move product_edges_tsv,
+                                            previous_row: move previous_row
+                                        },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_others } ->
+                                        ObservedBuildState {
+                                            ok: true,
+                                            seen_application: seen_application,
+                                            seen_app_package: seen_app_package,
+                                            seen_system_package: next_system,
+                                            app_name: move app_name,
+                                            app_package_row: move app_package_row,
+                                            other_packages_tsv: move next_others,
+                                            observed_names_tsv: move next_names,
+                                            observed_roots_tsv: move next_roots,
+                                            product_edges_tsv: move product_edges_tsv,
+                                            previous_row: move previous_row
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine handle_edge_row(
+        rest: @[u8],
+        state: ObservedBuildState
+    ) -> ObservedBuildState
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let tab_one: u64 = find_tab_byte(rest, 0u64);
+        transition tab_one < rest.length {
+            false -> fail_state(move state),
+            true -> {
+                let owner: @[u8] = @rest[0..tab_one];
+                let after_owner: u64 = tab_one + 1u64;
+                let tab_two: u64 = find_tab_byte(rest, after_owner);
+                transition tab_two < rest.length {
+                    false -> fail_state(move state),
+                    true -> {
+                        let alias: @[u8] = @rest[after_owner..tab_two];
+                        let after_alias: u64 = tab_two + 1u64;
+                        let has_extra_tab: bool = after_alias <= rest.length && find_tab_byte(rest, after_alias) < rest.length;
+                        transition after_alias <= rest.length && !has_extra_tab {
+                            false -> fail_state(move state),
+                            true -> {
+                                let supplier: @[u8] = @rest[after_alias..rest.length];
+                                transition owner.length > 0u64 && supplier.length > 0u64 && |buffer_lib|::bytes_equal(alias, supplier) {
+                                    false -> fail_state(move state),
+                                    true -> {
+                                        let ObservedBuildState {
+                                            ok as _,
+                                            seen_application,
+                                            seen_app_package,
+                                            seen_system_package,
+                                            app_name,
+                                            app_package_row,
+                                            other_packages_tsv,
+                                            observed_names_tsv,
+                                            observed_roots_tsv,
+                                            product_edges_tsv,
+                                            previous_row
+                                        } = move state;
+                                        match append_edge_tsv_line(move product_edges_tsv, owner, "product", supplier) {
+                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_edges } ->
+                                                ObservedBuildState {
+                                                    ok: false,
+                                                    seen_application: seen_application,
+                                                    seen_app_package: seen_app_package,
+                                                    seen_system_package: seen_system_package,
+                                                    app_name: move app_name,
+                                                    app_package_row: move app_package_row,
+                                                    other_packages_tsv: move other_packages_tsv,
+                                                    observed_names_tsv: move observed_names_tsv,
+                                                    observed_roots_tsv: move observed_roots_tsv,
+                                                    product_edges_tsv: move kept_edges,
+                                                    previous_row: move previous_row
+                                                },
+                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_edges } ->
+                                                ObservedBuildState {
+                                                    ok: true,
+                                                    seen_application: seen_application,
+                                                    seen_app_package: seen_app_package,
+                                                    seen_system_package: seen_system_package,
+                                                    app_name: move app_name,
+                                                    app_package_row: move app_package_row,
+                                                    other_packages_tsv: move other_packages_tsv,
+                                                    observed_names_tsv: move observed_names_tsv,
+                                                    observed_roots_tsv: move observed_roots_tsv,
+                                                    product_edges_tsv: move next_edges,
+                                                    previous_row: move previous_row
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine edges_have_known_endpoints(
+        edges_tsv: @[u8],
+        observed_names: @[u8],
+        cursor: u64
+    ) -> bool
+        requires cursor <= edges_tsv.length
+        reaches none
+        terminates by edges_tsv.length - cursor {
+        transition cursor == edges_tsv.length {
+            true -> true,
+            false -> {
+                let line_finish: u64 = find_line_break(edges_tsv, cursor);
+                let line: @[u8] = @edges_tsv[cursor..line_finish];
+                let next_cursor: u64 = match line_finish < edges_tsv.length {
+                    true -> line_finish + 1u64,
+                    false -> line_finish
+                };
+                transition line.length == 0u64 {
+                    true -> edges_have_known_endpoints(edges_tsv, observed_names, next_cursor),
+                    false -> {
+                        let tab_one: u64 = find_tab_byte(line, 0u64);
+                        transition tab_one < line.length {
+                            false -> false,
+                            true -> {
+                                let owner: @[u8] = @line[0..tab_one];
+                                let after_tab_one: u64 = tab_one + 1u64;
+                                transition after_tab_one <= line.length {
+                                    false -> false,
+                                    true -> {
+                                        let tab_two: u64 = find_tab_byte(line, after_tab_one);
+                                        let after_tab_two: u64 = tab_two +| 1u64;
+                                        transition tab_two < line.length && after_tab_two <= line.length {
+                                            false -> false,
+                                            true -> {
+                                                let supplier: @[u8] = @line[after_tab_two..line.length];
+                                                transition tsv_contains_line(observed_names, owner, 0u64) && tsv_contains_line(observed_names, supplier, 0u64) {
+                                                    false -> false,
+                                                    true -> edges_have_known_endpoints(edges_tsv, observed_names, next_cursor)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine finalize_observed_graph(
+        state: ObservedBuildState,
+        core_name: @[u8],
+        core_root: @[u8],
+        core_role: u32,
+        build_edges_tsv: @[u8]
+    ) -> HostedGraphBuildOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let app_row_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@state.app_package_row.run);
+        let others_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@state.other_packages_tsv.run);
+        let names_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@state.observed_names_tsv.run);
+        let prod_edges_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@state.product_edges_tsv.run);
+        let slices_valid: bool = state.ok && state.seen_application && state.seen_app_package && state.seen_system_package && state.app_package_row.length <= app_row_storage.length
+            && state.other_packages_tsv.length <= others_storage.length && state.observed_names_tsv.length <= names_storage.length && state.product_edges_tsv.length <= prod_edges_storage.length;
+        transition slices_valid {
+            false -> {
+                state_close(move state);
+                HostedGraphBuildOutcome::Failed
+            },
+            true -> {
+                let names_slice: @[u8] = @names_storage[0..state.observed_names_tsv.length];
+                let prod_edges_slice: @[u8] = @prod_edges_storage[0..state.product_edges_tsv.length];
+                let edges_ok: bool = edges_have_known_endpoints(prod_edges_slice, names_slice, 0u64) && edges_have_known_endpoints(
+                    build_edges_tsv,
+                    names_slice,
+                    0u64
+                );
+                transition edges_ok {
+                    false -> {
+                        state_close(move state);
+                        HostedGraphBuildOutcome::Failed
+                    },
+                    true -> assemble_final_tsv_and_build(core_name, core_root, core_role, build_edges_tsv, move state)
+                }
+            }
+        }
+    }
+
+    machine assemble_final_tsv_and_build(
+        core_name: @[u8],
+        core_root: @[u8],
+        core_role: u32,
+        build_edges_tsv: @[u8],
+        state: ObservedBuildState
+    ) -> HostedGraphBuildOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let app_row_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@state.app_package_row.run);
+        let others_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@state.other_packages_tsv.run);
+        let prod_edges_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@state.product_edges_tsv.run);
+        transition state.app_package_row.length <= app_row_storage.length && state.other_packages_tsv.length <= others_storage.length && state.product_edges_tsv.length <= prod_edges_storage.length {
+            false -> {
+                state_close(move state);
+                HostedGraphBuildOutcome::Failed
+            },
+            true -> {
+                let built: HostedGraphBuildOutcome = assemble_open_and_build(
+                    @app_row_storage[0..state.app_package_row.length],
+                    @others_storage[0..state.other_packages_tsv.length],
+                    @prod_edges_storage[0..state.product_edges_tsv.length],
+                    core_name,
+                    core_root,
+                    core_role,
+                    build_edges_tsv
+                );
+                state_close(move state);
+                move built
+            }
+        }
+    }
+
+    machine assemble_open_and_build(
+        app_row_slice: @[u8],
+        others_slice: @[u8],
+        prod_edges_slice: @[u8],
+        core_name: @[u8],
+        core_root: @[u8],
+        core_role: u32,
+        build_edges_tsv: @[u8]
+    ) -> HostedGraphBuildOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let total_pkgs_size: u64 = app_row_slice.length +| others_slice.length +| core_name.length +| core_root.length +| 32u64;
+        let total_deps_size: u64 = prod_edges_slice.length +| build_edges_tsv.length +| 32u64;
+        transition |buffer_lib|::buffer_open(total_pkgs_size) {
+            |buffer_lib|::BufferOpenOutcome::Failed -> HostedGraphBuildOutcome::Failed,
+            |buffer_lib|::BufferOpenOutcome::Ok { buffer as pkgs_init } ->
+                match |buffer_lib|::buffer_open(total_deps_size) {
+                    |buffer_lib|::BufferOpenOutcome::Failed -> {
+                        |buffer_lib|::buffer_close(move pkgs_init);
+                        HostedGraphBuildOutcome::Failed
+                    },
+                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as deps_init } ->
+                        match |buffer_lib|::buffer_push_two(move deps_init, prod_edges_slice, build_edges_tsv) {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_deps } -> {
+                                |buffer_lib|::buffer_close(move kept_deps);
+                                |buffer_lib|::buffer_close(move pkgs_init);
+                                HostedGraphBuildOutcome::Failed
+                            },
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as deps_buffer } ->
+                                match |buffer_lib|::buffer_push_two(move pkgs_init, app_row_slice, others_slice) {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_pkgs } -> {
+                                        |buffer_lib|::buffer_close(move kept_pkgs);
+                                        |buffer_lib|::buffer_close(move deps_buffer);
+                                        HostedGraphBuildOutcome::Failed
+                                    },
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_obs } ->
+                                        match append_package_tsv_line(move with_obs, core_name, core_root, core_role) {
+                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_pkgs } -> {
+                                                |buffer_lib|::buffer_close(move kept_pkgs);
+                                                |buffer_lib|::buffer_close(move deps_buffer);
+                                                HostedGraphBuildOutcome::Failed
+                                            },
+                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as pkgs_buffer } ->
+                                                build_from_combined_tsv(move pkgs_buffer, move deps_buffer)
+                                        }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine build_from_combined_tsv(
+        pkgs_buffer: |buffer_lib|::ByteBuffer,
+        deps_buffer: |buffer_lib|::ByteBuffer
+    ) -> HostedGraphBuildOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        let p_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@pkgs_buffer.run);
+        let d_storage: @[u8] = |memory_run|::Run::as_slice::<u8 in |buffer_lib|::Placement, u8>(@deps_buffer.run);
+        let p_len: u64 = pkgs_buffer.length;
+        let d_len: u64 = deps_buffer.length;
+        transition p_len <= p_storage.length && d_len <= d_storage.length {
+            false -> {
+                |buffer_lib|::buffer_close(move pkgs_buffer);
+                |buffer_lib|::buffer_close(move deps_buffer);
+                HostedGraphBuildOutcome::Failed
+            },
+            true -> {
+                let outcome: HostedGraphBuildOutcome = hosted_graph_from_tsv(@p_storage[0..p_len], @d_storage[0..d_len]);
+                |buffer_lib|::buffer_close(move pkgs_buffer);
+                |buffer_lib|::buffer_close(move deps_buffer);
+                move outcome
+            }
+        }
+    }
+}

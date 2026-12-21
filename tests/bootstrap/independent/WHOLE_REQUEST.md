@@ -124,7 +124,8 @@ complete plans.
 
 ```sh
 mbx build --release -p package-manager --example bootstrap-hosted-build
-python3 tests/bootstrap/independent/replay_hosted_build.py "$(git rev-parse HEAD)" /tmp/omega-hosted-plan \
+omega build tests/bootstrap/independent/replay_hosted_build/cli/build.omg --output /tmp/replay_hosted_build
+/tmp/replay_hosted_build --revision "$(git rev-parse HEAD)" /tmp/omega-hosted-plan \
   --plan-runner "${CARGO_TARGET_DIR:-target}/release/examples/bootstrap-hosted-build" --omega omega
 ```
 
@@ -152,9 +153,10 @@ To compare requester-local issuance against the ordinary graph, retain the
 ordinary test-group events in the replay above and run the scoped observer:
 
 ```sh
-python3 tests/bootstrap/independent/replay_hosted_build.py "$revision" "$work/ordinary" \
+/tmp/replay_hosted_build --revision "$revision" "$work/ordinary" \
   --plan-runner "$plan_runner" --omega omega --test-group-requests --dependency-reach
-python3 tests/bootstrap/independent/hosted/hosted_requests.py "$work/ordinary" "$work/issued" \
+omega build tests/bootstrap/independent/hosted/hosted_requests/cli/build.omg --output /tmp/hosted_requests
+/tmp/hosted_requests "$work/ordinary" "$work/issued" \
   --evaluator "$epsilon_evaluator"
 ```
 
@@ -193,9 +195,9 @@ with `observer.epsilon` as the source and the prepared directory for
 same replay from the same checkout.
 
 ```sh
-python3 tests/bootstrap/independent/hosted/hosted_requests.py "$work/ordinary" "$work/prepared" --prepare
+/tmp/hosted_requests "$work/ordinary" "$work/prepared" --prepare
 # Compile "$work/prepared/observer.epsilon" through Epsilon, Delta and Gamma.
-python3 tests/bootstrap/independent/hosted/hosted_requests.py "$work/ordinary" "$work/issued-native" \
+/tmp/hosted_requests "$work/ordinary" "$work/issued-native" \
   --constructor "$observer" --seconds 900
 cmp "$work/prepared/observer.epsilon" "$work/issued-native/observer.epsilon"
 cmp "$work/prepared/scoped.bin" "$work/issued-native/scoped.bin"
@@ -308,7 +310,7 @@ requirement and adapter. The ground evaluator retained the Build author,
 call site and both declaration operand intervals. All source coordinates
 agreed with an independent ordinary planner run on the complete checkout
 and on the frozen deployment. Pass `--test-group-requests` to
-`replay_hosted_build.py` to write and compare both ordered TSVs. At this
+`replay_hosted_build` (`tests/bootstrap/independent/replay_hosted_build/cli`) to write and compare both ordered TSVs. At this
 revision both hashed to
 `bc3d6605767f0caf8727cf99f229feb8013d332b846531acb2ac4a13ad046b00`.
 
@@ -391,8 +393,10 @@ selected the trait name at bytes 996–1008 and signature name at 1023–1026 in
 that file (half-open offsets). The root formed it without an adapter.
 
 ```sh
-python3 tests/bootstrap/independent/hosted/test_group_join.py "$work/ordinary" "$epsilon_evaluator" "$work/joined-groups"
-python3 tests/bootstrap/independent/hosted/hosted_build_stage.py /tmp/omega-hosted-plan \
+omega build tests/bootstrap/independent/hosted/test_group_join/cli/build.omg --output /tmp/test_group_join
+omega build tests/bootstrap/independent/hosted/hosted_build_stage/cli/build.omg --output /tmp/hosted_build_stage
+/tmp/test_group_join "$work/ordinary" "$epsilon_evaluator" "$work/joined-groups"
+/tmp/hosted_build_stage /tmp/omega-hosted-plan \
   "$work/hosted-stage" --evaluator "$epsilon_evaluator"
 python3 tests/bootstrap/independent/services/process_domain.py "$work/hosted-stage-product" \
   --deployment stage-hosted-registration --evaluator "$epsilon_evaluator"
@@ -820,7 +824,7 @@ supplied `selected-product.bin` for invocation.
 ```sh
 tools=tests/bootstrap/independent
 compiler_revision=$(git rev-parse 2e8eef12c1b1)
-python3 "$tools/replay_hosted_build.py" "$revision" "$work/selected" \
+/tmp/replay_hosted_build --revision "$revision" "$work/selected" \
   --plan-runner "$plan_runner" --omega omega --prepare-selected-constructor "$compiler_revision"
 python3 "$tools/epsilon/deployment_compiler.py" "$work/compiled" "$work/source-compiler" \
   --source "$work/selected/selected-constructor.epsilon"
