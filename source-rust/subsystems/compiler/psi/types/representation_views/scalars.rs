@@ -62,7 +62,9 @@ impl ScalarRepresentationViewPair {
     pub fn view(self, value: ScalarViewValue) -> Option<ScalarViewValue> {
         match (self, value) {
             (Self::FloatBits { format, integer }, ScalarViewValue::IeeeFloat(float))
-                if float.format() == format =>
+                if float.format() == format
+                    && !integer.is_address()
+                    && integer.bits() == Some(format_bits(format)) =>
             {
                 let bits = match float {
                     IeeeFloatValue::Binary32(bits) => u64::from(bits),
@@ -70,7 +72,9 @@ impl ScalarRepresentationViewPair {
                 };
                 Some(ScalarViewValue::Integer(integer_from_bits(integer, bits)?))
             }
-            (Self::BitsFloat { integer, format }, ScalarViewValue::Integer(value)) => {
+            (Self::BitsFloat { integer, format }, ScalarViewValue::Integer(value))
+                if !integer.is_address() && integer.bits() == Some(format_bits(format)) =>
+            {
                 let bits = integer_bits(integer, value)?;
                 Some(ScalarViewValue::IeeeFloat(match format {
                     IeeeFloatFormat::Binary32 => {
@@ -79,11 +83,18 @@ impl ScalarRepresentationViewPair {
                     IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64(bits),
                 }))
             }
-            (Self::BooleanByte { integer }, ScalarViewValue::Boolean(value)) => Some(
-                ScalarViewValue::Integer(integer_from_bits(integer, u64::from(value))?),
-            ),
+            (Self::BooleanByte { integer }, ScalarViewValue::Boolean(value))
+                if !integer.is_address()
+                    && integer.bits() == Some(ScalarType::BOOLEAN_STORAGE_BITS) =>
+            {
+                Some(ScalarViewValue::Integer(integer_from_bits(
+                    integer,
+                    u64::from(value),
+                )?))
+            }
             (Self::ByteBoolean { integer }, ScalarViewValue::Integer(value))
-                if !integer.is_address() && integer.bits() == Some(8) =>
+                if !integer.is_address()
+                    && integer.bits() == Some(ScalarType::BOOLEAN_STORAGE_BITS) =>
             {
                 Some(ScalarViewValue::Boolean(integer_bits(integer, value)? != 0))
             }
@@ -120,7 +131,7 @@ const fn format_bits(format: IeeeFloatFormat) -> u16 {
 
 fn integer_bits(integer: IntegerType, value: IntegerValue) -> Option<u64> {
     let width = integer.bits()?;
-    if !integer.admits(value) || width > 64 {
+    if !integer.admits(value) || width == 0 || width > 64 {
         return None;
     }
     let mask = if width == 64 {
@@ -136,7 +147,7 @@ fn integer_bits(integer: IntegerType, value: IntegerValue) -> Option<u64> {
 
 fn integer_from_bits(integer: IntegerType, bits: u64) -> Option<IntegerValue> {
     let width = u32::from(integer.bits()?);
-    if width > 64 {
+    if width == 0 || width > 64 {
         return None;
     }
     Some(match integer.sign() {
@@ -165,7 +176,7 @@ pub const fn reference_storage_byte_width(stored: ScalarType) -> Option<u8> {
             let Some(bits) = integer.bits() else {
                 return None;
             };
-            if bits <= 128 && bits % 8 == 0 {
+            if bits > 0 && bits <= 128 && bits % 8 == 0 {
                 Some((bits / 8) as u8)
             } else {
                 None
@@ -173,7 +184,7 @@ pub const fn reference_storage_byte_width(stored: ScalarType) -> Option<u8> {
         }
         ScalarType::Callable(_) => Some(8),
         ScalarType::BooleanBits(width) => {
-            if width.bits() <= 128 {
+            if width.bits() > 0 && width.bits() <= 128 {
                 Some(width.bytes() as u8)
             } else {
                 None
@@ -235,7 +246,7 @@ pub fn scalar_reference_view_value(
 ) -> Option<ScalarViewValue> {
     if source == target {
         return match (source, value) {
-            (ScalarType::Boolean, ScalarViewValue::Boolean(_)) => Some(value),
+            (ScalarType::BooleanBits(_), ScalarViewValue::Boolean(_)) => Some(value),
             (ScalarType::Integer(integer), ScalarViewValue::Integer(value))
                 if integer.admits(value) =>
             {
@@ -307,5 +318,55 @@ mod tests {
             assert!(read.requires_landing());
             assert!(!scalar_reference_view_is_total(byte, boolean));
         }
+    }
+
+    #[test]
+    fn sized_boolean_identity_views_and_malformed_view_pairs_behave_soundly() {
+        for bits in [1u64, 8, 16, 32, 64] {
+            let bool_type = ScalarType::boolean_storage_type(bits).unwrap();
+            assert!(scalar_reference_view_is_total(bool_type, bool_type));
+            assert_eq!(
+                scalar_reference_view_value(bool_type, bool_type, ScalarViewValue::Boolean(true)),
+                Some(ScalarViewValue::Boolean(true))
+            );
+            assert_eq!(
+                scalar_reference_view_value(bool_type, bool_type, ScalarViewValue::Boolean(false)),
+                Some(ScalarViewValue::Boolean(false))
+            );
+        }
+
+        let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+        let u16_type = IntegerType::new(IntegerSign::Unsigned, 16).unwrap();
+        let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let f32_val = ScalarViewValue::IeeeFloat(IeeeFloatValue::Binary32(0x3f80_0000));
+        assert_eq!(
+            ScalarRepresentationViewPair::FloatBits {
+                format: IeeeFloatFormat::Binary32,
+                integer: u8_type,
+            }
+            .view(f32_val),
+            None
+        );
+        assert_eq!(
+            ScalarRepresentationViewPair::BitsFloat {
+                integer: u8_type,
+                format: IeeeFloatFormat::Binary32,
+            }
+            .view(ScalarViewValue::Integer(IntegerValue::Unsigned(1))),
+            None
+        );
+        assert_eq!(
+            ScalarRepresentationViewPair::BitsFloat {
+                integer: u64_type,
+                format: IeeeFloatFormat::Binary32,
+            }
+            .view(ScalarViewValue::Integer(IntegerValue::Unsigned(1))),
+            None
+        );
+        assert_eq!(
+            ScalarRepresentationViewPair::BooleanByte { integer: u16_type }
+                .view(ScalarViewValue::Boolean(true)),
+            None
+        );
     }
 }
