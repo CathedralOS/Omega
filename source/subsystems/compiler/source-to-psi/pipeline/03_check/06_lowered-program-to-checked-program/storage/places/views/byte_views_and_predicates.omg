@@ -4865,198 +4865,150 @@ public data ByteRecastCoverageResult [copy] {
     tight_byte_extent: u64;
 }
 
-machine verify_record_fields_tight_loop(
+// A child contributes its declared byte size to the parent. Check the child
+// itself before resuming that parent. No recursive call needs a return frame.
+data RecastFrame [copy] {
+    node_index: u64;
+    cursor: u64;
+    covered: u64;
+}
+
+data RecastStep [copy] {
+    case Done(ok: bool);
+    case Advance(end: u64);
+    case Descend(end: u64, child: u64);
+}
+
+machine recast_field_step(
     nodes: @[RecastStructuralNode],
-    fields: @[RecastFieldSpan],
-    field_start: u64,
-    field_count: u64,
-    field_index: u64,
-    running_byte_end: u64,
-    expected_total_bytes: u64,
-    depth_remaining: u64
-) -> bool
-    requires field_start <= fields.length
-    requires field_count <= fields.length - field_start
-    requires field_index <= field_count
-    terminates by (depth_remaining, field_count - field_index) {
-    match field_index < field_count {
-        false -> running_byte_end == expected_total_bytes,
+    field: RecastFieldSpan,
+    packed: bool,
+    covered: u64
+) -> RecastStep {
+    match field.is_fragmented_field {
         true -> {
-            let field_span: RecastFieldSpan = fields[field_start + field_index];
-            match field_span.is_fragmented_field || field_span.byte_offset != running_byte_end {
-                true -> false,
-                false -> {
-                    let child_res: ByteRecastCoverageResult = tight_readable_byte_extent_step(nodes, fields, field_span.child_type_index, depth_remaining);
-                    match !child_res.admitted || child_res.tight_byte_extent == 0u64 || running_byte_end > MAX_U64 - child_res.tight_byte_extent {
-                        true -> false,
-                        false ->
-                            verify_record_fields_tight_loop(
-                                nodes,
-                                fields,
-                                field_start,
-                                field_count,
-                                field_index + 1u64,
-                                running_byte_end + child_res.tight_byte_extent,
-                                expected_total_bytes,
-                                depth_remaining
-                            )
+            let width: u64 = field.fragmented_bit_width;
+            match packed && width > 0u64 && field.fragmented_bit_offset == covered && covered <= MAX_U64 - width {
+                true -> RecastStep::Advance { end: covered + width },
+                false -> RecastStep::Done { ok: false }
+            }
+        },
+        false ->
+            match field.child_type_index < nodes.length {
+                false -> RecastStep::Done { ok: false },
+                true -> {
+                    let scale: u64 = match packed {
+                        true -> 8u64,
+                        false -> 1u64
+                    };
+                    let offset: CheckedU64 = checked_mul_u64(field.byte_offset, scale);
+                    let width: CheckedU64 = checked_mul_u64(nodes[field.child_type_index].byte_size, scale);
+                    match offset.ok && offset.value == covered && width.ok && width.value > 0u64 && covered <= MAX_U64 - width.value {
+                        true -> RecastStep::Descend { end: covered + width.value, child: field.child_type_index },
+                        false -> RecastStep::Done { ok: false }
                     }
                 }
             }
-        }
     }
 }
 
-machine verify_fragmented_fields_tight_loop(
+machine recast_node_step(
     nodes: @[RecastStructuralNode],
     fields: @[RecastFieldSpan],
-    field_start: u64,
-    field_count: u64,
-    field_index: u64,
-    running_bit_end: u64,
-    expected_total_bits: u64,
-    depth_remaining: u64
-) -> bool
-    requires field_start <= fields.length
-    requires field_count <= fields.length - field_start
-    requires field_index <= field_count
-    terminates by (depth_remaining, field_count - field_index) {
-    match field_index < field_count {
-        false -> running_bit_end == expected_total_bits,
+    frame: RecastFrame,
+    depth: u64
+) -> RecastStep {
+    match frame.node_index < nodes.length {
+        false -> RecastStep::Done { ok: false },
         true -> {
-            let field_span: RecastFieldSpan = fields[field_start + field_index];
-            match field_span.is_fragmented_field {
-                true ->
-                    match field_span.fragmented_bit_width == 0u64 || field_span.fragmented_bit_offset != running_bit_end || running_bit_end > MAX_U64 - field_span.fragmented_bit_width {
-                        true -> false,
+            let node: RecastStructuralNode = nodes[frame.node_index];
+            match {
+                node.byte_size == 0u64 -> RecastStep::Done { ok: false },
+                node.kind == RECAST_STRUCT_SCALAR -> RecastStep::Done { ok: node.readable_scalar },
+                depth >= 64u64 || depth >= nodes.length -> RecastStep::Done { ok: false },
+                node.kind == RECAST_STRUCT_FIXED_ARRAY ->
+                    match frame.cursor > 0u64 {
+                        true -> RecastStep::Done { ok: true },
                         false ->
-                            verify_fragmented_fields_tight_loop(
-                                nodes,
-                                fields,
-                                field_start,
-                                field_count,
-                                field_index + 1u64,
-                                running_bit_end + field_span.fragmented_bit_width,
-                                expected_total_bits,
-                                depth_remaining
-                            )
-                    },
-                false -> {
-                    let offset_bits: CheckedU64 = checked_mul_u64(field_span.byte_offset, 8u64);
-                    match !offset_bits.ok || offset_bits.value != running_bit_end {
-                        true -> false,
-                        false -> {
-                            let child_res: ByteRecastCoverageResult = tight_readable_byte_extent_step(
-                                nodes,
-                                fields,
-                                field_span.child_type_index,
-                                depth_remaining
-                            );
-                            let child_bits: CheckedU64 = checked_mul_u64(child_res.tight_byte_extent, 8u64);
-                            match !child_res.admitted || child_res.tight_byte_extent == 0u64 || !child_bits.ok || running_bit_end > MAX_U64 - child_bits.value {
-                                true -> false,
-                                false ->
-                                    verify_fragmented_fields_tight_loop(
-                                        nodes,
-                                        fields,
-                                        field_start,
-                                        field_count,
-                                        field_index + 1u64,
-                                        running_bit_end + child_bits.value,
-                                        expected_total_bits,
-                                        depth_remaining
-                                    )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine tight_readable_byte_extent_step(
-    nodes: @[RecastStructuralNode],
-    fields: @[RecastFieldSpan],
-    node_index: u64,
-    depth_remaining: u64
-) -> ByteRecastCoverageResult
-    terminates by (depth_remaining, 0u64) {
-    match node_index < nodes.length {
-        false -> ByteRecastCoverageResult { admitted: false, tight_byte_extent: 0u64 },
-        true -> {
-            let node: RecastStructuralNode = nodes[node_index];
-            match node.kind == RECAST_STRUCT_SCALAR {
-                true ->
-                    match node.readable_scalar && node.byte_size > 0u64 {
-                        true -> ByteRecastCoverageResult { admitted: true, tight_byte_extent: node.byte_size },
-                        false -> ByteRecastCoverageResult { admitted: false, tight_byte_extent: 0u64 }
-                    },
-                false ->
-                    match node.kind == RECAST_STRUCT_RECORD {
-                        true ->
-                            match depth_remaining > 0u64 && node.byte_size > 0u64 && node.field_start <= fields.length && node.field_count <= fields.length - node.field_start {
-                                false -> ByteRecastCoverageResult { admitted: false, tight_byte_extent: 0u64 },
+                            match node.element_type_index < nodes.length && node.array_length > 0u64 {
+                                false -> RecastStep::Done { ok: false },
                                 true -> {
-                                    let tight_ok: bool = verify_record_fields_tight_loop(
-                                        nodes,
-                                        fields,
-                                        node.field_start,
-                                        node.field_count,
-                                        0u64,
-                                        0u64,
-                                        node.byte_size,
-                                        depth_remaining - 1u64
-                                    );
-                                    match tight_ok {
-                                        true -> ByteRecastCoverageResult { admitted: true, tight_byte_extent: node.byte_size },
-                                        false -> ByteRecastCoverageResult { admitted: false, tight_byte_extent: 0u64 }
+                                    let bytes: CheckedU64 = checked_mul_u64(nodes[node.element_type_index].byte_size, node.array_length);
+                                    match bytes.ok && bytes.value == node.byte_size {
+                                        true -> RecastStep::Descend { end: bytes.value, child: node.element_type_index },
+                                        false -> RecastStep::Done { ok: false }
                                     }
                                 }
-                            },
-                        false ->
-                            match node.kind == RECAST_STRUCT_FRAGMENTED_RECORD {
-                                true -> {
-                                    let total_bits: CheckedU64 = checked_mul_u64(node.byte_size, 8u64);
-                                    match depth_remaining > 0u64 && node.byte_size > 0u64 && total_bits.ok && node.field_start <= fields.length
-                                            && node.field_count <= fields.length - node.field_start {
-                                        false -> ByteRecastCoverageResult { admitted: false, tight_byte_extent: 0u64 },
-                                        true -> {
-                                            let tight_bits_ok: bool = verify_fragmented_fields_tight_loop(
-                                                nodes,
-                                                fields,
-                                                node.field_start,
-                                                node.field_count,
-                                                0u64,
-                                                0u64,
-                                                total_bits.value,
-                                                depth_remaining - 1u64
-                                            );
-                                            match tight_bits_ok {
-                                                true -> ByteRecastCoverageResult { admitted: true, tight_byte_extent: node.byte_size },
-                                                false -> ByteRecastCoverageResult { admitted: false, tight_byte_extent: 0u64 }
-                                            }
-                                        }
-                                    }
-                                },
-                                false ->
-                                    match node.kind == RECAST_STRUCT_FIXED_ARRAY && depth_remaining > 0u64 && node.array_length > 0u64 {
-                                        false -> ByteRecastCoverageResult { admitted: false, tight_byte_extent: 0u64 },
-                                        true -> {
-                                            let elem_res: ByteRecastCoverageResult = tight_readable_byte_extent_step(
-                                                nodes,
-                                                fields,
-                                                node.element_type_index,
-                                                depth_remaining - 1u64
-                                            );
-                                            let total_bytes: CheckedU64 = checked_mul_u64(elem_res.tight_byte_extent, node.array_length);
-                                            match elem_res.admitted && elem_res.tight_byte_extent > 0u64 && total_bytes.ok && total_bytes.value == node.byte_size {
-                                                true -> ByteRecastCoverageResult { admitted: true, tight_byte_extent: total_bytes.value },
-                                                false -> ByteRecastCoverageResult { admitted: false, tight_byte_extent: 0u64 }
-                                            }
-                                        }
-                                    }
                             }
+                    },
+                node.kind == RECAST_STRUCT_RECORD || node.kind == RECAST_STRUCT_FRAGMENTED_RECORD -> {
+                    let packed: bool = node.kind == RECAST_STRUCT_FRAGMENTED_RECORD;
+                    match node.field_start <= fields.length && node.field_count <= fields.length - node.field_start {
+                        false -> RecastStep::Done { ok: false },
+                        true ->
+                            match frame.cursor < node.field_count {
+                                true -> recast_field_step(nodes, fields[node.field_start + frame.cursor], packed, frame.covered),
+                                false -> {
+                                    let scale: u64 = match packed {
+                                        true -> 8u64,
+                                        false -> 1u64
+                                    };
+                                    let size: CheckedU64 = checked_mul_u64(node.byte_size, scale);
+                                    RecastStep::Done { ok: size.ok && frame.covered == size.value }
+                                }
+                            }
+                    }
+                },
+                _ -> RecastStep::Done { ok: false }
+            }
+        }
+    }
+}
+
+machine verify_recast_stack(
+    nodes: @[RecastStructuralNode],
+    fields: @[RecastFieldSpan],
+    stack: @mutable [RecastFrame],
+    depth: u64,
+    chunks: u64,
+    remaining: u64
+) -> bool
+    requires depth < stack.length
+    terminates by (chunks, remaining) {
+    match remaining > 0u64 {
+        false ->
+            match chunks > 0u64 {
+                true -> verify_recast_stack(nodes, fields, stack, depth, chunks - 1u64, MAX_U64),
+                false -> false
+            },
+        true -> {
+            let frame: RecastFrame = stack[depth];
+            match recast_node_step(nodes, fields, frame, depth) {
+                RecastStep::Done { ok } ->
+                    match ok && depth > 0u64 {
+                        true -> verify_recast_stack(nodes, fields, stack, depth - 1u64, chunks, remaining - 1u64),
+                        false -> ok
+                    },
+                RecastStep::Advance { end } -> {
+                    stack[depth] = RecastFrame {
+                        node_index: frame.node_index,
+                        cursor: frame.cursor +| 1u64,
+                        covered: end
+                    };
+                    verify_recast_stack(nodes, fields, stack, depth, chunks, remaining - 1u64)
+                },
+                RecastStep::Descend { end, child } ->
+                    match depth < 64u64 && depth + 1u64 < stack.length {
+                        false -> false,
+                        true -> {
+                            stack[depth] = RecastFrame {
+                                node_index: frame.node_index,
+                                cursor: frame.cursor +| 1u64,
+                                covered: end
+                            };
+                            stack[depth + 1u64] = RecastFrame { node_index: child, cursor: 0u64, covered: 0u64 };
+                            verify_recast_stack(nodes, fields, stack, depth + 1u64, chunks, remaining - 1u64)
+                        }
                     }
             }
         }
@@ -5075,14 +5027,21 @@ public machine check_readable_byte_recast_coverage(
     root_type_index: u64,
     requested_byte_length: u64
 ) -> ByteRecastCoverageResult {
-    let depth_bound: u64 = match nodes.length <= 64u64 {
-        true -> nodes.length,
-        false -> 64u64
-    };
-    let coverage: ByteRecastCoverageResult = tight_readable_byte_extent_step(nodes, fields, root_type_index, depth_bound);
-    match coverage.admitted && coverage.tight_byte_extent == requested_byte_length {
-        true -> coverage,
-        false -> ByteRecastCoverageResult { admitted: false, tight_byte_extent: 0u64 }
+    match root_type_index < nodes.length && nodes[root_type_index].byte_size == requested_byte_length {
+        false -> ByteRecastCoverageResult { admitted: false, tight_byte_extent: 0u64 },
+        true -> {
+            // The original bound is 64 edges plus the root. Each leaf accounts
+            // for at least one bit. Even with 8 * MAX_U64 leaves and 65 levels,
+            // visiting and leaving each node takes fewer than 2^80 steps.
+            // Count them in 2^16 chunks of 2^64 to keep both ranks in u64.
+            mutable stack: [RecastFrame; 65];
+            stack[0u64] = RecastFrame { node_index: root_type_index, cursor: 0u64, covered: 0u64 };
+            let ok: bool = verify_recast_stack(nodes, fields, @mutable stack[..], 0u64, 65535u64, MAX_U64);
+            match ok {
+                true -> ByteRecastCoverageResult { admitted: true, tight_byte_extent: requested_byte_length },
+                false -> ByteRecastCoverageResult { admitted: false, tight_byte_extent: 0u64 }
+            }
+        }
     }
 }
 
