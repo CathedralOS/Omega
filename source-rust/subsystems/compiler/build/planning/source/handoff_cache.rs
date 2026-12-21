@@ -7,7 +7,9 @@
 // closed on `load()`.
 
 use crate::build_evaluation_result::{ComputedBuildConfig, bundled_record::write_handoff_policy};
+use artifacts::compile_timings::{BoundaryCounts, CompileTimings, StageMeta};
 use build_consent::source_acquisition::bundled_store::format_hex_digest;
+use package_compilation::source_assembly::HandoffWrites;
 use package_compilation::{
     PackageBuildHandoff,
     bundled_record::{read_build_handoff, write_build_handoff},
@@ -19,7 +21,7 @@ use source_compiler::{CoreArtifactBackend, compiler_binary_identity, core_artifa
 // `write_handoff_policy` changes wire layout so old cache entries cannot decode
 // against a new schema.
 const LANE: &str = "handoff";
-const KEY: &[u8] = b"omega-admitted-handoff-v6";
+const KEY: &[u8] = b"omega-admitted-handoff-v7";
 const PAYLOAD: &[u8] = b"omega-admitted-handoff-payload-v2";
 
 thread_local! {
@@ -52,47 +54,35 @@ fn entry_key(compiler: &str, bytes: &[u8]) -> [u8; 32] {
     core_artifact_digest(KEY, &[compiler.as_bytes(), bytes])
 }
 
-// The catalogue prefix is shared by every dependency. Keep every coordinate
-// and selection bit, but use the digest computed at admission instead of
-// hashing all preceding packages' source text again for each handoff.
-fn write_declaration_sources(
-    parsed: &source_compiler::ParsedStageSources,
-    output: &mut RecordWriter,
-) -> Option<()> {
-    let files = &parsed.files;
-    output.sequence(files.len()).ok()?;
-    for (index, file) in files.files().enumerate() {
-        if file.source_id.0 != index {
-            return None;
-        }
-        files
-            .source_is_selected(file.source_id)
-            .write(output)
-            .ok()?;
-        for path in [&file.path, &file.package_root] {
-            let bytes = path.as_os_str().as_encoded_bytes();
-            output.sequence(bytes.len()).ok()?;
-            output.extend(bytes).ok()?;
-        }
-        file.origin.write(output).ok()?;
-        file.resolution_stratum.write(output).ok()?;
-        file.dependency_scope.write(output).ok()?;
-        file.package_identity.write(output).ok()?;
-        output.extend(&files.content_digest(file.source_id)?).ok()?;
-    }
-    parsed.roots.write(output).ok()?;
-    parsed.imports.write(output).ok()
-}
-
 impl<'store> Entry<'store> {
     pub(super) fn new(
         backend: &'store dyn CoreArtifactBackend,
         parsed: &source_compiler::ParsedStageSources,
         initial: &PackageBuildHandoff,
         build: &ComputedBuildConfig,
+        writes: &super::HandoffWrites,
+        timings: &mut CompileTimings,
     ) -> Option<Self> {
         let mut writer = handoff_writer();
-        write_declaration_sources(parsed, &mut writer)?;
+        let started = timings.is_enabled().then(std::time::Instant::now);
+        let project = writes.upgrade().unwrap_or_default();
+        let encoded = write_declaration_sources(parsed, &mut writer, &project)?;
+        if let Some(started) = started {
+            timings.add_completed_with_counts(
+                StageMeta::new(
+                    "dependency handoff / encode coordinates",
+                    "SourceMap",
+                    "DeclarationKey",
+                ),
+                started.elapsed().as_micros(),
+                BoundaryCounts::new(
+                    parsed.files.len() as u64,
+                    "coordinates",
+                    encoded as u64,
+                    "encoded_rows",
+                ),
+            );
+        }
         // The initial handoff binds both profiles, package, closure, generated
         // sources, source consumption commitment and enabled unsafe atoms.
         write_build_handoff(initial, &mut writer).ok()?;
@@ -196,7 +186,7 @@ fn declaration_key_binds_contents_selection_and_root_order() {
             imports: Vec::new(),
         };
         let mut writer = handoff_writer();
-        write_declaration_sources(&parsed, &mut writer).unwrap();
+        write_declaration_sources(&parsed, &mut writer, &HandoffWrites::default()).unwrap();
         entry_key("compiler", &writer.finish())
     };
     let original = key("data Right {}", true, false);
@@ -208,4 +198,24 @@ fn declaration_key_binds_contents_selection_and_root_order() {
         key("data Right {}", false, false),
         key("data Wrong {}", false, false)
     );
+}
+
+// Bind all row coordinates, including unselected ones. The sorted selected
+// IDs plus the catalogue length encode the complete selection bit vector.
+fn write_declaration_sources(
+    parsed: &source_compiler::ParsedStageSources,
+    output: &mut RecordWriter,
+    writes: &HandoffWrites,
+) -> Option<usize> {
+    let files = &parsed.files;
+    let (digest, encoded) = writes.coordinate_digest(files)?;
+    output.sequence(files.len()).ok()?;
+    output.extend(&digest).ok()?;
+    output.sequence(files.selected_files().count()).ok()?;
+    for file in files.selected_files() {
+        file.source_id.write(output).ok()?;
+    }
+    parsed.roots.write(output).ok()?;
+    parsed.imports.write(output).ok()?;
+    Some(encoded)
 }
