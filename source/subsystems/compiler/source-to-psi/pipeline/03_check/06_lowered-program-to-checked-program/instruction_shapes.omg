@@ -1126,7 +1126,7 @@ machine valid_stored_contract(
         facts: @|lowered_types|::LoweredTypes,
         ty: u32
     ) -> bool8 {
-        ty == |lowered_types|::TYPE_BOOL || |lowered_types|::type_kind(@facts.pool, ty) == |lowered_types|::TY_KIND_INT
+        |lowered_types|::is_boolean_type(@facts.pool, ty) || |lowered_types|::type_kind(@facts.pool, ty) == |lowered_types|::TY_KIND_INT
     }
 
     machine unrestricted(

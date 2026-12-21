@@ -817,7 +817,7 @@ public machine payload_case(
             transition {
                 // A scalar copy ends its observation at the read. The exact
                 // tested parameter must still be unchanged at this point.
-                !stable_subject(program, facts, subject, unmodified, false, read.type_id == |types|::TYPE_BOOL || (read.type_id >= |types|::TYPE_U8 && read.type_id <= |types|::TYPE_I64)) ->
+                !stable_subject(program, facts, subject, unmodified, false, |types|::is_boolean_type(@facts.pool, read.type_id) || (read.type_id >= |types|::TYPE_U8 && read.type_id <= |types|::TYPE_I64)) ->
                     0,
                 tested(branches, negative, read.arg_a, read.imm_u64, negative.limit) -> 0,
                 tested(branches, positive, read.arg_a, read.imm_u64, positive.limit) -> read.imm_u64 as u32,
