@@ -14,7 +14,7 @@ use terminal_psi::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RunDescriptorFields {
     pub run_type: StructuralTypeId, // Outer two-field `(storage: Extent, count: u64)` record.
-    pub extent_type: StructuralTypeId, // Inner two-field `(base: addr64, length: u64)` extent record.
+    pub extent_type: StructuralTypeId, // Inner two-field `(base: address, length: u64)` extent record.
     pub storage: TerminalIdentityIndex,
     pub storage_field: StructuralFieldId,
     pub count: StructuralFieldId,
@@ -540,7 +540,9 @@ fn run_descriptor_indexed(
 
 fn scalar_is_u64(scalar: ScalarType) -> bool {
     scalar.as_integer().is_some_and(|integer| {
-        integer.sign() == IntegerSign::Unsigned && integer.bits() == Some(64)
+        integer.is_computational()
+            && integer.sign() == IntegerSign::Unsigned
+            && integer.bits() == Some(64)
     })
 }
 
@@ -552,14 +554,74 @@ fn address_scalar(field: &StructuralFieldType) -> bool {
     field
         .scalar_type()
         .and_then(|scalar| scalar.as_integer())
-        .is_some_and(|integer| integer.bits() == Some(64))
+        .is_some_and(|integer| integer.is_address())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use language_core::BindingRelevance;
     use semantic_vocabulary::{CallableContractId, IeeeFloatFormat};
-    use terminal_psi::ArrayExtent;
+    use terminal_psi::{ArrayExtent, StructuralFieldDeclaration, StructuralRecordStorage};
+
+    fn field(
+        id: u64,
+        relevance: BindingRelevance,
+        field_type: StructuralFieldType,
+    ) -> StructuralFieldDeclaration {
+        StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralFieldId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            inline_carrier: None,
+            relevance,
+            storage: None,
+            field_type,
+        }
+    }
+
+    #[test]
+    fn run_extent_distinguishes_addresses_from_equal_width_counts() {
+        use BindingRelevance::Relevant;
+        use semantic_vocabulary::IntegerType;
+
+        let run_type = StructuralTypeId::new(1).unwrap();
+        let extent_type = StructuralTypeId::new(2).unwrap();
+        let scalar = |integer| StructuralFieldType::Scalar(ScalarType::Integer(integer));
+        let check = |base, length, count| {
+            let types = [
+                plain_type(
+                    1,
+                    StructuralTypeShape::Record {
+                        storage: StructuralRecordStorage::Packed,
+                        fields: vec![
+                            field(1, Relevant, StructuralFieldType::Structural(extent_type)),
+                            field(2, Relevant, scalar(count)),
+                        ],
+                    },
+                ),
+                plain_type(
+                    2,
+                    StructuralTypeShape::Record {
+                        storage: StructuralRecordStorage::Packed,
+                        fields: vec![
+                            field(3, Relevant, scalar(base)),
+                            field(4, Relevant, scalar(length)),
+                        ],
+                    },
+                ),
+            ];
+            run_descriptor(&types, run_type, "run slice")
+        };
+        let count = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        assert!(check(count, count, count).is_err());
+        for bits in [32, 64] {
+            let base = IntegerType::address(bits).unwrap();
+            check(base, count, count).unwrap();
+            assert!(check(base, base, count).is_err());
+            assert!(check(base, count, base).is_err());
+        }
+    }
 
     fn plain_type(raw: u64, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
         StructuralTypeDeclaration {
@@ -702,13 +764,10 @@ mod tests {
     #[test]
     fn zero_initializable_rejects_access_views_erased_fields_unbounded_ints_and_unsupported_atomics()
      {
-        use language_core::BindingRelevance;
         use semantic_vocabulary::{
             AtomicCellType, AuthoredRecordStorage, IntegerType, StructuralCaseId,
         };
-        use terminal_psi::{
-            StructuralCaseDeclaration, StructuralFieldDeclaration, StructuralRecordStorage,
-        };
+        use terminal_psi::StructuralCaseDeclaration;
 
         let u32_type = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
         let i128_type = IntegerType::new(IntegerSign::Signed, 128).unwrap();
@@ -718,15 +777,6 @@ mod tests {
         let geometry = AuthoredRecordStorage {
             byte_size: 4,
             byte_alignment: 4,
-        };
-        let field = |id: u64, relevance, field_type| StructuralFieldDeclaration {
-            declaration_identity: Default::default(),
-            id: StructuralFieldId::new(id).unwrap(),
-            identity: TerminalIdentityIndex(id as u32),
-            inline_carrier: None,
-            relevance,
-            storage: None,
-            field_type,
         };
 
         let types = vec![
