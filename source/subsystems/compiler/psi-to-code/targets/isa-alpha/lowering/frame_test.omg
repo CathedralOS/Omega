@@ -1,7 +1,9 @@
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
 use {native_machine_forms}/opcodes.omg as machine_forms;
+use {native_machine_forms}/literals.omg;
 use {native_machine_forms}/arithmetic.omg;
 use encoding.omg;
+use link.omg;
 use lowering/frame.omg;
 use selection/operations.omg;
 use tape.omg;
@@ -7839,6 +7841,139 @@ public machine test_alpha_runtime_services_and_rejections()
     require_true((|encoding|::encode(@prog, @mutable code[..]) in |encoding|::Outcome::Unsupported) == true);
 }
 
+machine test_returned_literal_addresses()
+    crashes? Trap {
+    // Both helpers spill their result in the same frame slot. The caller
+    // waits until both calls have returned before reading either byte.
+    mutable program: |bound|::BoundFramedMachineProgram;
+    program.admitted = true;
+    program.target_arch = |bound|::BOUND_ARCH_ALPHA;
+    program.entry_machine_id = 1;
+    program.function_count = 3;
+    program.block_count = 3;
+    program.instruction_count = 7;
+    program.literals.count = 3;
+    program.literals.bytes[0] = |tape|::TRAP;
+    program.literals.bytes[1] = 35;
+    program.literals.bytes[2] = 7;
+    program.functions[0] = |bound|::BoundFunctionEntry {
+        machine_id: 1, entry_block_id: 1, blocks_len: 1, has_calls: true,
+        frame_size_bytes: 16, callee_saved_mask: 1u32 << 24u32, callee_saved_count: 1, ..
+    };
+    program.blocks[0] = |bound|::BoundBlockEntry { block_id: 1, instructions_len: 5, .. };
+    program.instructions[0] = |bound|::BoundInstructionEntry { opcode: |machine_forms|::OP_CALL_DIRECT, call_target_id: 2, destination_preg: 24, .. };
+    program.instructions[1] = |bound|::BoundInstructionEntry { opcode: |machine_forms|::OP_CALL_DIRECT, call_target_id: 3, destination_preg: 17, .. };
+    program.instructions[2] = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_LOAD_MEM, source_left_preg: 24, source_right_preg: |bound|::PHYS_REG_NONE, memory_width_bytes: 1, destination_preg: 18, ..
+    };
+    program.instructions[3] = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_LOAD_MEM, source_left_preg: 17, source_right_preg: |bound|::PHYS_REG_NONE, memory_width_bytes: 1, destination_preg: 19, ..
+    };
+    program.instructions[4] = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ADD_RR, source_left_preg: 18, source_right_preg: 19, destination_preg: 20, ..
+    };
+    program.terminators[0] = |bound|::BoundTerminatorEntry { terminator_kind: |machine_forms|::TERM_RETURN_VALUE, condition_preg: 20, .. };
+    program.functions[1] = |bound|::BoundFunctionEntry {
+        machine_id: 2, entry_block_id: 1, blocks_start: 1, blocks_len: 1, frame_size_bytes: 16, spill_slot_count: 1, ..
+    };
+    program.blocks[1] = |bound|::BoundBlockEntry { block_id: 1, instructions_start: 5, instructions_len: 1 };
+    program.instructions[5] = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_LITERAL_ADDRESS, literal: |literals|::Span { start: 1, length: 1 },
+        destination_preg: |bound|::PHYS_REG_NONE, destination_spill_slot: 1, ..
+    };
+    program.terminators[1] = |bound|::BoundTerminatorEntry {
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE, condition_preg: |bound|::PHYS_REG_NONE, condition_spill_slot: 1, ..
+    };
+    program.functions[2] = program.functions[1];
+    program.functions[2].machine_id = 3;
+    program.functions[2].blocks_start = 2;
+    program.blocks[2] = |bound|::BoundBlockEntry { block_id: 1, instructions_start: 6, instructions_len: 1 };
+    program.instructions[6] = program.instructions[5];
+    program.instructions[6].literal.start = 2;
+    program.terminators[2] = program.terminators[1];
+
+    mutable output: [u8; 1024];
+    let size: u64 = match |encoding|::encode(@program, @mutable output[..]) {
+        |encoding|::Outcome::Ready { length } -> length,
+        _ -> 0u64
+    };
+    transition size > |tape|::ENTRY_STUB_BYTES && size <= output.length {
+        false -> { crash Trap; },
+        true -> {
+            output[31] = 0;
+            require_true(|encoding|::encode(@program, @mutable output[..size - 1]) in |encoding|::Outcome::BufferTooSmall);
+            require_true(output[31] == 0);
+            require_true(|encoding|::encode(@program, @mutable output[..size]) in |encoding|::Outcome::Ready);
+            require_true(output[31] == |tape|::TRAP);
+            check_result(@output[..size]);
+        }
+    };
+
+    // An empty span can start at the pool end. A nonempty or wrapping
+    // span there must be refused during sizing, before touching output.
+    program.instructions[6].literal = |literals|::Span { start: 3, length: 0 };
+    require_true(|encoding|::encode(@program, @mutable output[..]) in |encoding|::Outcome::Ready);
+    program.instructions[6].literal.length = 1;
+    output[31] = 0;
+    require_true(|encoding|::encode(@program, @mutable output[..]) in |encoding|::Outcome::Unsupported);
+    program.instructions[6].literal.start = 18446744073709551615u64;
+    require_true(|encoding|::encode(@program, @mutable output[..]) in |encoding|::Outcome::Unsupported);
+    program.instructions[6].literal.start = 2;
+    program.literals.count = program.literals.bytes.length + 1;
+    require_true(|encoding|::encode(@program, @mutable output[..]) in |encoding|::Outcome::Unsupported);
+    require_true(output[31] == 0);
+
+    // Split off the last helper. Its pool now starts at the end of the
+    // first batch, and the pending call must jump past its own data.
+    program.function_count = 2;
+    program.block_count = 2;
+    program.instruction_count = 6;
+    program.literals.count = 2;
+    mutable symbols: [|encoding|::AlphaPackageSymbol; 3];
+    mutable patches: [|encoding|::AlphaCallPatch; 1];
+    let start: |link|::Progress = |link|::Progress { .. };
+    let prior: |link|::Progress = match |link|::append(@program, 0, 3, start, @mutable output[..], @mutable symbols[..], @mutable patches[..]) {
+        |link|::Outcome::Pending { progress, .. } -> progress,
+        _ -> { crash Trap; }
+    };
+    require_true(prior.patches == 1 && symbols[0].address == |tape|::ENTRY_STUB_BYTES + 2);
+    program.function_count = 1;
+    program.block_count = 1;
+    program.instruction_count = 1;
+    program.functions[0] = program.functions[2];
+    program.functions[0].blocks_start = 0;
+    program.blocks[0] = |bound|::BoundBlockEntry { block_id: 1, instructions_len: 1, .. };
+    program.instructions[0] = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_LITERAL_ADDRESS, literal: |literals|::Span { start: 1, length: 1 }, destination_preg: 16, ..
+    };
+    program.terminators[0] = |bound|::BoundTerminatorEntry { terminator_kind: |machine_forms|::TERM_RETURN_VALUE, condition_preg: 16, .. };
+    program.literals.bytes[1] = 7;
+    match |link|::append(@program, 2, 3, prior, @mutable output[..], @mutable symbols[..], @mutable patches[..]) {
+        |link|::Outcome::Ready { progress } -> {
+            require_true(symbols[2].address == prior.length +| 2);
+            transition progress.length <= output.length {
+                true -> check_result(@output[..progress.length]),
+                false -> { crash Trap; }
+            }
+        },
+        _ -> { crash Trap; }
+    };
+
+    let imports: [|encoding|::AlphaPackageSymbol; 0] = [];
+    require_true(|encoding|::encode_package(
+        @program, |tape|::MAX_BYTES - 1, @imports[..], @mutable output[..], @mutable symbols[..]
+    ) in |encoding|::PackageOutcome::BufferTooSmall);
+
+    machine check_result(
+        code: @[u8]
+    )
+        crashes? Trap {
+        let empty: [u8; 0] = [];
+        let run: AlphaFullRunOutcome = eval_alpha_full_tape(code, code.length, @empty[..]);
+        require_true(run.halted && !run.trapped && run.exit_code == 42 && run.stdout_len == 0);
+    }
+}
+
 public machine test_alpha_package_builds_and_linking()
     crashes? Trap {
     // Package A (library, no main): exports
@@ -9592,6 +9727,7 @@ public machine test_alpha_frame_cases()
     test_accessor_scalar_and_structural_access();
     test_alpha_aggregates_frame_sret_and_two_word_returns();
     test_alpha_runtime_services_and_rejections();
+    test_returned_literal_addresses();
     test_alpha_package_builds_and_linking();
     test_alpha_relocatable_forward_call_patching();
     test_alpha_console_read_slice_service();

@@ -13,6 +13,7 @@ use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {backend_calling_conventions}/vocabulary.omg as abi;
 use {native_machine_forms}/entry.omg as publication;
+use {native_machine_forms}/literals.omg;
 use {native_abstract_operations}/operations/calls.omg;
 use {backend_target_lowering}/target_lowering.omg as lowering;
 use {edge_transfer_construction}/scalar_bindings.omg as transfers;
@@ -102,6 +103,7 @@ machine record_select_refusal(
     out_selected.block_count = 0u64;
     out_selected.instruction_count = 0u64;
     out_selected.arguments.count = 0;
+    out_selected.literals.count = 0;
     refusal_code
 }
 
@@ -957,6 +959,32 @@ machine select_single_operation(
         operation.result_value_id >= MAX_TRACKED_VREGS -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index),
         !register_class_valid(operation.register_class) -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_REG_CLASS, operation_index),
         projection != |selected_ir|::SELECT_OK -> record_select_refusal(out_selected, projection, operation_index),
+        operation.operation_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS -> {
+            let span: |literals|::Span = operation.literal;
+            let start: u64 = out_selected.literals.count;
+            transition {
+                target_arch != |abstract_ir|::TARGET_ARCH_ALPHA || operation.result_scalar_type != |abstract_ir|::SCALAR_TYPE_U64 || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || operation.local_storage_bytes != 0 ->
+                    record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
+                span.start > abstract_program.literals.count || abstract_program.literals.count > abstract_program.literals.bytes.length || span.length > abstract_program.literals.count - span.start ->
+                    record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
+                _ -> {
+                    // Each linked package owns only its functions' literals.
+                    let bytes: @[u8] = @abstract_program.literals.bytes[span.start..span.start + span.length];
+                    let address: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+                        opcode: |selected_ir|::SEL_OP_LITERAL_ADDRESS,
+                        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                        destination_vreg: operation.result_value_id,
+                        literal: |literals|::Span { start: start, length: span.length },
+                        ..
+                    };
+                    match note_vreg_defined(state, operation.result_value_id, false, false, 0) && |literals|::append(@mutable out_selected.literals, bytes)
+                            && |word|::append(out_selected, address) {
+                        true -> |selected_ir|::SELECT_OK,
+                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
+                    }
+                }
+            }
+        },
         operation.operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS -> {
             let supported: bool8 = target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 || target_arch == |abstract_ir|::TARGET_ARCH_ALPHA;
             transition {
@@ -2502,6 +2530,7 @@ public machine select_range(
                             out_selected.block_count = 0u64;
                             out_selected.instruction_count = 0u64;
                             out_selected.arguments.count = 0;
+                            out_selected.literals.count = 0;
                             out_selected.vreg_count = 0u64;
                             out_selected.shifted_alu_fusions = 0u64;
                             out_selected.branch_fusions = 0u64;

@@ -47,10 +47,14 @@ two branch bodies, rebuild and run again to observe Trap (status 132).
 A build that requests both `--target linux_x86_64` and `--target alpha_bootstrap`
 writes the products into separate target directories.
 
-The VM starts at byte zero. The tape calls the selected unit entry, halts with
-status zero on return and traps on an explicit Trap exit. The output contains
-only instruction bytes. The [seed tooling](../../../../../../tools/bootstrap/alpha/seed_env.sh)
-adds the length when stamping a seed.
+The VM starts at byte zero. The entry stub calls the selected unit entry,
+halts with status zero on return and traps on an explicit Trap exit.
+Each batch places its literal bytes before its first function. The stub and
+linked calls jump directly to function addresses, so they skip the data.
+An `OP_LITERAL_ADDRESS` instruction reads the absolute address of a span in
+that batch's pool. Borrowed views remain valid after the callee returns.
+The [seed tooling](../../../../../../tools/bootstrap/alpha/seed_env.sh) adds
+the length when stamping a seed.
 
 ## Current limits
 

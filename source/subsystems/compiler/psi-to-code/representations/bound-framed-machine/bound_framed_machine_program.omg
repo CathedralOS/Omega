@@ -1,5 +1,6 @@
 use {native_machine_forms}/opcodes.omg as machine_forms;
 use {native_machine_forms}/entry.omg as publication;
+use {native_machine_forms}/literals.omg;
 use {native_machine_forms}/arithmetic.omg;
 
 // Canonical flat handoff contract produced by Stage 03
@@ -172,6 +173,7 @@ public data ResultHome [copy] {
 }
 
 public data BoundInstructionEntry [copy] {
+    literal: |literals|::Span;
     // A nonzero extent requests a caller-owned, frame-local result slot.
     result_storage_bytes: u16;
     opcode: u8;
@@ -233,6 +235,7 @@ public machine contains_arguments(
 }
 
 public data BoundFramedMachineProgram {
+    literals: |literals|::Pool;
     arguments: CallArguments;
     admitted: bool8;
     refusal_code: u32;

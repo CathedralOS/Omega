@@ -42,6 +42,7 @@ public data Tape {
     const_tracking: bool8;
     r2_is_eight: bool8;
     base_address: u64;
+    literal_base: u64;
     length: u64;
     known_const_valid: [bool8; 32];
     known_const_value: [u64; 32];
@@ -113,6 +114,39 @@ public machine byte(
         false -> {}
     };
     t.length = at +% 1;
+}
+
+// The entry stub calls the exported function, so no jump is needed over
+// this data. Package symbols and branch targets are assigned after it.
+public machine place_literals(
+    t: @mutable Tape,
+    out: @mutable [u8],
+    bytes: @[u8]
+) {
+    t.literal_base = t.length;
+    match t.writing {
+        true -> write_bytes(t, out, bytes, 0),
+        false -> {
+            t.length = t.length +| bytes.length;
+        }
+    }
+
+    machine write_bytes(
+        cursor: @mutable Tape,
+        output: @mutable [u8],
+        data_bytes: @[u8],
+        index: u64
+    )
+        requires index <= data_bytes.length
+        terminates by data_bytes.length - index {
+        transition index < data_bytes.length {
+            false -> {},
+            true -> {
+                byte(cursor, output, data_bytes[index]);
+                write_bytes(cursor, output, data_bytes, index + 1)
+            }
+        }
+    }
 }
 
 public machine word(

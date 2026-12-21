@@ -1,5 +1,6 @@
 use {native_machine_forms}/opcodes.omg as machine_forms;
 use {native_machine_forms}/entry.omg as publication;
+use {native_machine_forms}/literals.omg;
 use {native_machine_forms}/arithmetic.omg;
 
 // Canonical flat handoff contract produced by Stage 01 (`01_abstract-operations-to-selected-instructions`)
@@ -63,6 +64,7 @@ public const SEL_OP_SBFX: u8 = |machine_forms|::OP_SBFX;
 public const SEL_OP_EXTEND_INTEGER_WORD: u8 = |machine_forms|::OP_EXTEND_INTEGER_WORD;
 public const SEL_OP_RESULT_POINTER: u8 = |machine_forms|::OP_RESULT_POINTER;
 public const SEL_OP_FRAME_ADDRESS: u8 = |machine_forms|::OP_FRAME_ADDRESS;
+public const SEL_OP_LITERAL_ADDRESS: u8 = |machine_forms|::OP_LITERAL_ADDRESS;
 public const SEL_OP_BIT_OP: u8 = |machine_forms|::OP_BIT_OP;
 public const SEL_OP_SATURATING_INTEGER: u8 = |machine_forms|::OP_SATURATING_INTEGER;
 public const SEL_OP_TRAPPING_INTEGER: u8 = |machine_forms|::OP_TRAPPING_INTEGER;
@@ -186,6 +188,7 @@ public data TrappingInteger [copy] {
 }
 
 public data SelectedInstructionEntry [copy] {
+    literal: |literals|::Span;
     // A nonzero extent requests a caller-owned, frame-local result slot.
     result_storage_bytes: u16;
     // Unlike the transient result area, each local gets its own slot.
@@ -249,6 +252,7 @@ public data SelectedTerminatorEntry [copy] {
 }
 
 public data SelectedInstructionProgram {
+    literals: |literals|::Pool;
     arguments: CallArguments;
     admitted: bool8;
     refusal_code: u32;

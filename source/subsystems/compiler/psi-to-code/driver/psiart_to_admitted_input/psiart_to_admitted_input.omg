@@ -9,6 +9,7 @@ use {operation_operands}/integer_arithmetic.omg as integer;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {function_identity}/function_identity.omg as fi;
 use {native_machine_forms}/entry.omg as publication;
+use {native_machine_forms}/literals.omg as literals;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
@@ -1442,6 +1443,8 @@ public machine lower_input(
 ) -> BlockTranslationStatus {
     let target_arch: u8 = arch_for_profile(selected_profile);
     let machine_count: u64 = program.count;
+    let literal_count: u64 = program.blocks.literal_count;
+    input_program.literals.count = 0;
     let entry: |semantic_prefix|::CallableEntry = program.entry;
     transition {
         (target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && external_imports.count != 0) || target_arch == 255 || (target_arch != |abstract_ir|::TARGET_ARCH_WASM && !profile_has_register_abi(selected_profile)) ->
@@ -1461,6 +1464,12 @@ public machine lower_input(
                                 ..
                             },
                         !contains_machine(program, id, 0, machine_count) -> BlockTranslationStatus { error_code: BRIDGE_ERR_MISSING_ENTRY, error_site: id, .. },
+                        // ScalarBlocks assigns one immutable byte range per literal across
+                        // all functions. Alpha addresses those ranges in the final image.
+                        target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && (literal_count > program.blocks.literals.length || !|literals|::append(
+                                @mutable input_program.literals,
+                                @program.blocks.literals[..literal_count]
+                            )) -> BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, error_site: literal_count, .. },
                         _ -> {
                             input_program.bindings.count = 0;
                             input_program.arguments.count = 0;
