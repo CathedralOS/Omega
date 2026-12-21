@@ -1,5 +1,7 @@
 // Port of `source-rust/subsystems/compiler/psi/semantics/src/access/accessor_scalar_boundaries.rs`.
 
+use {omega}/language/core/types/option.omg;
+
 public const ACCESSOR_READ: u8 = 0u8;
 public const ACCESSOR_WRITE: u8 = 1u8;
 
@@ -40,7 +42,18 @@ public data AccessorDemandResult [copy] {
     placement_byte_extent: u64;
 }
 
-// Mirrors `access_region_projection` codec, width, containment, and offset checks.
+// Check a half-open byte span without forming a potentially wrapping end.
+machine leaf_fits(
+    offset: u64,
+    width: u64,
+    extent: u64
+) -> bool8
+    reaches none {
+    offset <= extent && width <= extent - offset
+}
+
+// Mirrors access_region_projection. Resolve the leaf inside its parent first,
+// then check its absolute span when the placement has a known byte extent.
 public machine validate_region_leaf_projection(
     logical_scalar: u32,
     stored_scalar: u32,
@@ -48,40 +61,27 @@ public machine validate_region_leaf_projection(
     transfer_width_bits: u32,
     region_byte_offset: u64,
     region_byte_length: u64,
-    rel_byte_offset: u64
-) -> RegionProjectionResult {
+    relative_byte_offset: u64,
+    placement_extent: |option|::Optional<u64>
+) -> RegionProjectionResult
+    reaches none {
     let bad: RegionProjectionResult = RegionProjectionResult { ok: false, byte_offset: 0u64 };
-    transition logical_scalar == stored_scalar {
-        false -> bad,
-        true -> {
-            transition width_bytes > 0u64 && width_bytes <= 536870911u64 {
-                false -> bad,
-                true -> {
-                    let bits: u64 = width_bytes * 8u64;
-                    let expected_bits: u64 = transfer_width_bits as u64;
-                    transition bits == expected_bits {
-                        false -> bad,
-                        true -> {
-                            transition region_byte_offset <= 18446744073709551615u64 - region_byte_length {
-                                false -> bad,
-                                true -> {
-                                    transition rel_byte_offset <= region_byte_length {
-                                        false -> bad,
-                                        true -> {
-                                            transition width_bytes <= region_byte_length - rel_byte_offset {
-                                                false -> bad,
-                                                true -> {
-                                                    transition region_byte_offset <= 18446744073709551615u64 - rel_byte_offset {
-                                                        false -> bad,
-                                                        true -> RegionProjectionResult { ok: true, byte_offset: region_byte_offset + rel_byte_offset }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+    let bits: u64 = transfer_width_bits as u64;
+    let remaining: u64 = 18446744073709551615u64 - region_byte_offset;
+    transition {
+        logical_scalar != stored_scalar -> bad,
+        width_bytes == 0u64 || bits % 8u64 != 0u64 || bits / 8u64 != width_bytes -> bad,
+        region_byte_length > remaining || relative_byte_offset > remaining -> bad,
+        !leaf_fits(relative_byte_offset, width_bytes, region_byte_length) -> bad,
+        _ -> {
+            let offset: u64 = region_byte_offset + relative_byte_offset;
+            let projected: RegionProjectionResult = RegionProjectionResult { ok: true, byte_offset: offset };
+            transition placement_extent {
+                |option|::Optional::None -> projected,
+                |option|::Optional::Some { value } -> {
+                    transition leaf_fits(offset, width_bytes, value) {
+                        true -> projected,
+                        false -> bad
                     }
                 }
             }

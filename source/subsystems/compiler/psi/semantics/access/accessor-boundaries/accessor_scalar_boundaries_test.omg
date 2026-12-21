@@ -1,5 +1,6 @@
 // Tests for `accessor_scalar_boundaries.omg`.
 
+use {omega}/language/core/types/option.omg;
 use accessor_scalar_boundaries.omg as asb;
 
 public trait PsiSemanticsAccessorBoundariesTests {
@@ -19,21 +20,46 @@ machine assert_true(
     }
 }
 
+machine project_four_byte_leaf(
+    region_offset: u64,
+    region_length: u64,
+    leaf_offset: u64,
+    placement_extent: |option|::Optional<u64>
+) -> |asb|::RegionProjectionResult
+    reaches none {
+    |asb|::validate_region_leaf_projection(1u32, 1u32, 4u64, 32u32, region_offset, region_length, leaf_offset, placement_extent)
+}
+
 public machine region_leaf_projection_bounds_and_codec_test()
     satisfies PsiSemanticsAccessorBoundariesTests::run
     crashes? Trap {
-    // Valid 4-byte leaf at relative offset 8 inside 16-byte region starting at offset 64 -> 72.
-    let ok_res: |asb|::RegionProjectionResult = |asb|::validate_region_leaf_projection(1u32, 1u32, 4u64, 32u32, 64u64, 16u64, 8u64);
-    assert_true(ok_res.ok && ok_res.byte_offset == 72u64);
+    let projected: |asb|::RegionProjectionResult = project_four_byte_leaf(64u64, 16u64, 8u64, |option|::Optional::None);
+    assert_true(projected.ok && projected.byte_offset == 72u64);
 
-    // Codec change (logical != stored) fails.
-    assert_true(!|asb|::validate_region_leaf_projection(1u32, 2u32, 4u64, 32u32, 64u64, 16u64, 8u64).ok);
-    // Width/transfer bits mismatch fails.
-    assert_true(!|asb|::validate_region_leaf_projection(1u32, 1u32, 4u64, 64u32, 64u64, 16u64, 8u64).ok);
-    // Out-of-bounds leaf (rel 14 + width 4 > len 16) fails.
-    assert_true(!|asb|::validate_region_leaf_projection(1u32, 1u32, 4u64, 32u32, 64u64, 16u64, 14u64).ok);
-    // Overflowing displacement (u64::MAX - 2 + 8) fails.
-    assert_true(!|asb|::validate_region_leaf_projection(1u32, 1u32, 4u64, 32u32, 18446744073709551613u64, 16u64, 8u64).ok);
+    // Changing the codec, widening, and truncating a partial byte all fail.
+    assert_true(!|asb|::validate_region_leaf_projection(1u32, 2u32, 4u64, 32u32, 64u64, 16u64, 8u64, |option|::Optional::None).ok);
+    assert_true(!|asb|::validate_region_leaf_projection(1u32, 1u32, 4u64, 64u32, 64u64, 16u64, 8u64, |option|::Optional::None).ok);
+    assert_true(!|asb|::validate_region_leaf_projection(1u32, 1u32, 4u64, 33u32, 64u64, 16u64, 8u64, |option|::Optional::None).ok);
+
+    // Without a known extent the entire leaf must still fit its parent.
+    assert_true(project_four_byte_leaf(0u64, 8u64, 4u64, |option|::Optional::None).ok);
+    assert_true(!project_four_byte_leaf(0u64, 8u64, 5u64, |option|::Optional::None).ok);
+    assert_true(!project_four_byte_leaf(64u64, 16u64, 14u64, |option|::Optional::None).ok);
+    assert_true(!project_four_byte_leaf(0u64, 8u64, 18446744073709551615u64, |option|::Optional::None).ok);
+    assert_true(!project_four_byte_leaf(18446744073709551613u64, 16u64, 8u64, |option|::Optional::None).ok);
+}
+
+public machine region_leaf_projection_checks_placement_extent()
+    satisfies PsiSemanticsAccessorBoundariesTests::run
+    crashes? Trap {
+    // The relative span [8, 12) fits the region. Placement checks use [72, 76).
+    let exact: |asb|::RegionProjectionResult = project_four_byte_leaf(64u64, 16u64, 8u64, |option|::Optional::Some { value: 76u64 });
+    assert_true(exact.ok && exact.byte_offset == 72u64);
+    let short: |asb|::RegionProjectionResult = project_four_byte_leaf(64u64, 16u64, 8u64, |option|::Optional::Some { value: 75u64 });
+    assert_true(!short.ok && short.byte_offset == 0u64);
+
+    // A known zero extent is empty, even at the first byte.
+    assert_true(!project_four_byte_leaf(0u64, 8u64, 0u64, |option|::Optional::Some { value: 0u64 }).ok);
 }
 
 public machine unique_boundary_operation_lookup_test()
@@ -125,6 +151,6 @@ public machine fail_closed_op_kind_and_span_test()
     assert_true(!|asb|::find_unique_boundary_operation(@bad_ops[..], 30u32).ok);
 
     // Zero-width leaf (0 bytes / 0 bits) and wrapping region span fail closed.
-    assert_true(!|asb|::validate_region_leaf_projection(1u32, 1u32, 0u64, 0u32, 64u64, 16u64, 0u64).ok);
-    assert_true(!|asb|::validate_region_leaf_projection(1u32, 1u32, 4u64, 32u32, 18446744073709551610u64, 16u64, 0u64).ok);
+    assert_true(!|asb|::validate_region_leaf_projection(1u32, 1u32, 0u64, 0u32, 64u64, 16u64, 0u64, |option|::Optional::None).ok);
+    assert_true(!project_four_byte_leaf(18446744073709551610u64, 16u64, 0u64, |option|::Optional::None).ok);
 }
