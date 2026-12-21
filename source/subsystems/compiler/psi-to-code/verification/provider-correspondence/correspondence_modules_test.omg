@@ -1096,4 +1096,202 @@ public machine test_external_execution_rejects_invalid_ids_and_stale_retained(
     require_true(cb_res_zero.status == |cb|::CALLBACK_ERR_DIFFERENT_PROGRAM);
     let cb_join_zero: u32 = |cb|::validate_callback_thunk_joins(0u64, @cb_apps[..], @cb_machines[..], @cb_ops[..], @cb_zero_occ[..]);
     require_true(cb_join_zero == |cb|::CALLBACK_ERR_DIFFERENT_PROGRAM);
+
+    // 8. callbacks reject duplicate registrar/entry machine IDs and duplicate operation IDs.
+    let cb_caller: u64 = 777u64;
+    let cb_valid_occ: [|cb|::TerminalCallbackOccurrenceProposal; 1] = [|cb|::TerminalCallbackOccurrenceProposal { placement_index: 0u64, application_index: 0u32, terminal_operation_id: 2u32, callback_thunk_identity: |cb|::expected_callback_thunk_identity(cb_caller, 0u64), thunk_artifact: |cb|::TerminalCallbackThunkArtifact { artifact_identity: cb_caller, entry_machine_id: 10u32 } }];
+    let cb_two_machines_ok: [|cb|::CallbackMachineRecord; 2] = [
+        |cb|::CallbackMachineRecord {
+            machine_id: 1u32,
+            has_declaration: false,
+            declaration: cb_id,
+            ops_start: 0u64,
+            ops_len: 1u64
+        },
+        |cb|::CallbackMachineRecord {
+            machine_id: 10u32,
+            has_declaration: true,
+            declaration: cb_id,
+            ops_start: 0u64,
+            ops_len: 0u64
+        }
+    ];
+    require_true(|cb|::validate_callback_thunk_joins(cb_caller, @cb_apps[..], @cb_two_machines_ok[..], @cb_ops[..], @cb_valid_occ[..]) == |cb|::CALLBACK_OK);
+
+    let cb_dup_registrar: [|cb|::CallbackMachineRecord; 3] = [
+        cb_two_machines_ok[0u64],
+        |cb|::CallbackMachineRecord {
+            machine_id: 1u32,
+            has_declaration: false,
+            declaration: cb_id,
+            ops_start: 0u64,
+            ops_len: 0u64
+        },
+        cb_two_machines_ok[1u64]
+    ];
+    require_true(|cb|::validate_callback_thunk_joins(cb_caller, @cb_apps[..], @cb_dup_registrar[..], @cb_ops[..], @cb_valid_occ[..]) == |cb|::CALLBACK_ERR_LOST_REGISTRAR);
+
+    let cb_dup_entry: [|cb|::CallbackMachineRecord; 3] = [
+        cb_two_machines_ok[0u64],
+        cb_two_machines_ok[1u64],
+        |cb|::CallbackMachineRecord {
+            machine_id: 10u32,
+            has_declaration: false,
+            declaration: cb_id,
+            ops_start: 0u64,
+            ops_len: 0u64
+        }
+    ];
+    require_true(|cb|::validate_callback_thunk_joins(cb_caller, @cb_apps[..], @cb_dup_entry[..], @cb_ops[..], @cb_valid_occ[..]) == |cb|::CALLBACK_ERR_NO_ENTRY_DECL);
+
+    let cb_machines_two_ops: [|cb|::CallbackMachineRecord; 2] = [
+        |cb|::CallbackMachineRecord {
+            machine_id: 1u32,
+            has_declaration: false,
+            declaration: cb_id,
+            ops_start: 0u64,
+            ops_len: 2u64
+        },
+        cb_two_machines_ok[1u64]
+    ];
+    let cb_dup_ops: [|cb|::CallbackOperationRecord; 2] = [
+        |cb|::CallbackOperationRecord { operation_id: 2u32, is_boundary_call: true },
+        |cb|::CallbackOperationRecord { operation_id: 2u32, is_boundary_call: false }
+    ];
+    require_true(|cb|::validate_callback_thunk_joins(cb_caller, @cb_apps[..], @cb_machines_two_ops[..], @cb_dup_ops[..], @cb_valid_occ[..]) == |cb|::CALLBACK_ERR_LOST_REGISTRAR);
+
+    // 9. installed_helper_roots rejects zero machine_id bodies and zero registration IDs.
+    let cb_id_2: |cb|::CallbackBodyIdentity = |cb|::CallbackBodyIdentity {
+        callable_id: 11u32,
+        contract_digest: 102u64,
+        package_id: 1u32,
+        specialization_digest: 0u64
+    };
+    let cb_id_3: |cb|::CallbackBodyIdentity = |cb|::CallbackBodyIdentity {
+        callable_id: 12u32,
+        contract_digest: 103u64,
+        package_id: 1u32,
+        specialization_digest: 0u64
+    };
+    let hr_apps: [|cb|::CallbackApplicationRecord; 3] = [
+        |cb|::CallbackApplicationRecord {
+            registrar_machine_id: 1u32,
+            registrar_operation_id: 2u32,
+            static_machine_ordinal: 1u32,
+            body_identity: cb_id
+        },
+        |cb|::CallbackApplicationRecord {
+            registrar_machine_id: 1u32,
+            registrar_operation_id: 2u32,
+            static_machine_ordinal: 2u32,
+            body_identity: cb_id_2
+        },
+        |cb|::CallbackApplicationRecord {
+            registrar_machine_id: 1u32,
+            registrar_operation_id: 2u32,
+            static_machine_ordinal: 3u32,
+            body_identity: cb_id_3
+        }
+    ];
+    let hr_zero_body_machines: [|cb|::CallbackMachineRecord; 3] = [
+        |cb|::CallbackMachineRecord {
+            machine_id: 0u32,
+            has_declaration: true,
+            declaration: cb_id,
+            ops_start: 0u64,
+            ops_len: 0u64
+        },
+        |cb|::CallbackMachineRecord {
+            machine_id: 20u32,
+            has_declaration: true,
+            declaration: cb_id_2,
+            ops_start: 0u64,
+            ops_len: 0u64
+        },
+        |cb|::CallbackMachineRecord {
+            machine_id: 30u32,
+            has_declaration: true,
+            declaration: cb_id_3,
+            ops_start: 0u64,
+            ops_len: 0u64
+        }
+    ];
+    let hr_reg: [|cbr|::InstalledInterruptRegistration; 1] = [|cbr|::InstalledInterruptRegistration { machine_id: 1u32, operation_id: 2u32 }];
+    let hr_zero_body_res: |cbr|::InstalledHelperRootsOutcome = |cbr|::installed_helper_roots(
+        @hr_reg[..],
+        @hr_apps[..],
+        @hr_zero_body_machines[..],
+        @mutable bufs.helper_entries[..]
+    );
+    require_true(hr_zero_body_res.status == |cbr|::CBROOT_OK && hr_zero_body_res.count == 1u64);
+    require_true(bufs.helper_entries[0u64].status == |cbr|::CBROOT_ERR_NO_UNIQUE_HELPER_BODY);
+
+    let hr_zero_apps: [|cb|::CallbackApplicationRecord; 3] = [
+        |cb|::CallbackApplicationRecord {
+            registrar_machine_id: 0u32,
+            registrar_operation_id: 2u32,
+            static_machine_ordinal: 1u32,
+            body_identity: cb_id
+        },
+        |cb|::CallbackApplicationRecord {
+            registrar_machine_id: 0u32,
+            registrar_operation_id: 2u32,
+            static_machine_ordinal: 2u32,
+            body_identity: cb_id_2
+        },
+        |cb|::CallbackApplicationRecord {
+            registrar_machine_id: 0u32,
+            registrar_operation_id: 2u32,
+            static_machine_ordinal: 3u32,
+            body_identity: cb_id_3
+        }
+    ];
+    let hr_valid_machines: [|cb|::CallbackMachineRecord; 3] = [
+        |cb|::CallbackMachineRecord {
+            machine_id: 10u32,
+            has_declaration: true,
+            declaration: cb_id,
+            ops_start: 0u64,
+            ops_len: 0u64
+        },
+        hr_zero_body_machines[1u64],
+        hr_zero_body_machines[2u64]
+    ];
+    let hr_zero_reg: [|cbr|::InstalledInterruptRegistration; 1] = [|cbr|::InstalledInterruptRegistration { machine_id: 0u32, operation_id: 2u32 }];
+    let hr_zero_reg_res: |cbr|::InstalledHelperRootsOutcome = |cbr|::installed_helper_roots(
+        @hr_zero_reg[..],
+        @hr_zero_apps[..],
+        @hr_valid_machines[..],
+        @mutable bufs.helper_entries[..]
+    );
+    require_true(hr_zero_reg_res.status == |cbr|::CBROOT_OK && hr_zero_reg_res.count == 1u64);
+    require_true(bufs.helper_entries[0u64].status == |cbr|::CBROOT_ERR_NO_UNIQUE_HELPER_APP);
+
+    // 10. select_callback_declarations rejects duplicate prepared provider rows for the same requirement.
+    let dup_prepared: [|cbr|::PreparedCallbackProviderRow; 2] = [
+        |cbr|::PreparedCallbackProviderRow {
+            requirement_identity_id: 500u32,
+            binding_kind: |ep|::BINDING_CHECKED_ADAPTER,
+            adapter_body_ok: true,
+            adapter_supplies_checked_body: true
+        },
+        |cbr|::PreparedCallbackProviderRow {
+            requirement_identity_id: 500u32,
+            binding_kind: |ep|::BINDING_OTHER,
+            adapter_body_ok: false,
+            adapter_supplies_checked_body: false
+        }
+    ];
+    let dup_uses: [|cbr|::CallbackUseRecord; 1] = [|cbr|::CallbackUseRecord { usage_id: 41u32, requirement_id: 90u32, registration_kind: |cbr|::CBREG_EXTERNAL, external_identity_id: 500u32, has_checked_entry: true, satisfaction_is_boundary: true }];
+    let dup_calling: [u32; 1] = [90u32];
+    let dup_sel: |cbr|::SelectCallbacksOutcome = |cbr|::select_callback_declarations(
+        @dup_uses[..],
+        @dup_calling[..],
+        true,
+        @dup_prepared[..],
+        @mutable bufs.out_cb_roots[..],
+        @mutable bufs.out_cb_diags[..]
+    );
+    require_true(dup_sel.status == |cbr|::CBROOT_ERR_DIAGNOSTICS);
+    require_true(dup_sel.diagnostics_len == 1u64 && bufs.out_cb_diags[0u64] == |cbr|::CBDIAG_REGISTRATION_ERROR);
 }
