@@ -328,20 +328,17 @@ machine compute_type_shape_tag(
         },
         tag == |stype|::TAG_ATOMIC_CELL -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
-            let cell_tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, semantic);
-            match cell_tag.status != |codec|::CODEC_OK {
+            transition row.payload_end > semantic.length || reader.offset >= row.payload_end {
                 true -> |geometry|::Shape { .. },
-                false ->
-                    match cell_tag.value == 3u8 {
-                        true -> |geometry|::Shape { ok: true, size: 16u32, alignment: 16u32 },
-                        false -> {
-                            let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, semantic);
-                            match scalar.status == |codec|::CODEC_OK {
-                                true -> |geometry|::standalone(scalar.value),
-                                false -> |geometry|::Shape { .. }
-                            }
-                        }
+                false -> {
+                    let resident: |places|::ReadScalarTypeResult = |structural|::read_atomic_resident(@mutable reader, @semantic[..row.payload_end]);
+                    // Atomic cells retain field alignment even as array elements.
+                    // AtomicU128 has 16-byte alignment wherever it is stored.
+                    match resident.status == |codec|::CODEC_OK && reader.offset == row.payload_end {
+                        true -> |geometry|::field(resident.value),
+                        false -> |geometry|::Shape { .. }
                     }
+                }
             }
         },
         tag == |stype|::TAG_RECORD_AUTHORED || tag == |stype|::TAG_RECORD_ACCESS_VIEW || tag == |stype|::TAG_RECORD_ACCESSOR ->
