@@ -174,6 +174,7 @@ macro_rules! define_files {
                     Self::CoreReply => Some(&core_revision::REPLY),
                     Self::CoreResident => Some(&core_revision::RESIDENT),
                     Self::CoreSynchronization => Some(&core_revision::SYNCHRONIZATION),
+                    Self::CoreTask => Some(&core_revision::TASK),
                     Self::CoreUefiHandoffTermination => Some(&core_revision::UEFI_HANDOFF_TERMINATION),
                     Self::CoreUnsafe => Some(&core_revision::UNSAFE),
                     Self::CoreWaitWake => Some(&core_revision::WAIT_WAKE),

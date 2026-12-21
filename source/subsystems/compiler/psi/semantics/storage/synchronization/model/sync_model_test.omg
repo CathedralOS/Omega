@@ -1163,6 +1163,20 @@ public machine test_live_token_effects()
     require_true(token_status(token) == |token_wait|::MASKED_BLOCKING);
     token.may_suspend = false;
     require_true(token_status(token) == |token_wait|::PROVED);
+    token.kind = |token_wait|::TASK_COMPLETION;
+    token.recoverable_crash = true;
+    token.internal_suspend = true;
+    require_true(token_status(token) == |token_wait|::PROVED);
+    token.unranked_back_edge = true;
+    require_true(token_status(token) == |token_wait|::UNRANKED_BACK_EDGE);
+    token.unranked_back_edge = false;
+    token.kind = |token_wait|::WORKER_CAPACITY;
+    require_true(token_status(token) == |token_wait|::PROVED);
+    token.unranked_back_edge = true;
+    require_true(token_status(token) == |token_wait|::UNRANKED_BACK_EDGE);
+    token.unranked_back_edge = false;
+    token.recoverable_crash = false;
+    token.internal_suspend = false;
     token.kind = 99u64;
     require_true(token_status(token) == |token_wait|::UNPROVED);
 }
@@ -1214,4 +1228,97 @@ public machine test_wait_place_identity()
     require_true(|token_wait|::verify_linear_tokens(@chan_tokens[..], @projections[0..0], @installed[0..0], @mutable chan_edges[..]) == |token_wait|::PROVED);
     chan_tokens[1].target_role = |token_wait|::TARGET_ROLE_CHANNEL_RECEIVER;
     require_true(|token_wait|::verify_linear_tokens(@chan_tokens[..], @projections[0..0], @installed[0..0], @mutable chan_edges[..]) == |token_wait|::WAIT_CYCLE);
+
+    // Task completion and finite pool capacity cycles classify distinctly from lock-order cycles.
+    mutable task_tokens: [|token_wait|::LiveToken; 4];
+    mutable task_edges: [|token_wait|::WaitEdge; 4];
+    let task_a: |token_wait|::PlacePath = |token_wait|::PlacePath { root: 10u64, start: 0u64, length: 0u64 };
+    let task_b: |token_wait|::PlacePath = |token_wait|::PlacePath { root: 11u64, start: 0u64, length: 0u64 };
+    let pool_1: |token_wait|::PlacePath = |token_wait|::PlacePath { root: 20u64, start: 0u64, length: 0u64 };
+    let pool_2: |token_wait|::PlacePath = |token_wait|::PlacePath { root: 21u64, start: 0u64, length: 0u64 };
+
+    // Parent task A on pool_1 awaiting child B on distinct pool_2 is admitted.
+    task_tokens[0].point = 1u64;
+    task_tokens[0].kind = |token_wait|::TASK_COMPLETION;
+    task_tokens[0].held = task_a;
+    task_tokens[0].internal_wait = true;
+    task_tokens[0].target = task_b;
+    task_tokens[0].target_role = |token_wait|::TARGET_ROLE_TASK_COMPLETION;
+    task_tokens[1].point = 1u64;
+    task_tokens[1].kind = |token_wait|::WORKER_CAPACITY;
+    task_tokens[1].held = pool_1;
+    task_tokens[1].internal_wait = true;
+    task_tokens[1].target = task_b;
+    task_tokens[1].target_role = |token_wait|::TARGET_ROLE_TASK_COMPLETION;
+    task_tokens[2].point = 2u64;
+    task_tokens[2].kind = |token_wait|::TASK_COMPLETION;
+    task_tokens[2].held = task_a;
+    task_tokens[2].internal_wait = true;
+    task_tokens[2].target = pool_2;
+    task_tokens[2].target_role = |token_wait|::TARGET_ROLE_WORKER_CAPACITY;
+    task_tokens[3].point = 2u64;
+    task_tokens[3].kind = |token_wait|::WORKER_CAPACITY;
+    task_tokens[3].held = pool_1;
+    task_tokens[3].internal_wait = true;
+    task_tokens[3].target = pool_2;
+    task_tokens[3].target_role = |token_wait|::TARGET_ROLE_WORKER_CAPACITY;
+    require_true(|token_wait|::verify_linear_tokens(@task_tokens[..], @projections[0..0], @installed[0..0], @mutable task_edges[..]) == |token_wait|::PROVED);
+
+    // Same-pool wait (pool_1 -> pool_1) classifies as CAPACITY_EXHAUSTED (spurs pruned).
+    task_tokens[2].target = pool_1;
+    task_tokens[3].target = pool_1;
+    require_true(|token_wait|::verify_linear_tokens(@task_tokens[..], @projections[0..0], @installed[0..0], @mutable task_edges[..]) == |token_wait|::CAPACITY_EXHAUSTED);
+
+    // Two-pool cycle (pool_1 -> pool_2 -> pool_1 with acyclic tasks A -> B -> C) classifies as CAPACITY_EXHAUSTED.
+    mutable two_pool_tokens: [|token_wait|::LiveToken; 8];
+    mutable two_pool_edges: [|token_wait|::WaitEdge; 8];
+    let task_c: |token_wait|::PlacePath = |token_wait|::PlacePath { root: 12u64, start: 0u64, length: 0u64 };
+    two_pool_tokens[0] = task_tokens[0];
+    two_pool_tokens[1] = task_tokens[1];
+    two_pool_tokens[2] = task_tokens[2];
+    two_pool_tokens[2].target = pool_2;
+    two_pool_tokens[3] = task_tokens[3];
+    two_pool_tokens[3].target = pool_2;
+    two_pool_tokens[4].point = 3u64;
+    two_pool_tokens[4].kind = |token_wait|::TASK_COMPLETION;
+    two_pool_tokens[4].held = task_b;
+    two_pool_tokens[4].internal_wait = true;
+    two_pool_tokens[4].target = task_c;
+    two_pool_tokens[4].target_role = |token_wait|::TARGET_ROLE_TASK_COMPLETION;
+    two_pool_tokens[5].point = 3u64;
+    two_pool_tokens[5].kind = |token_wait|::WORKER_CAPACITY;
+    two_pool_tokens[5].held = pool_2;
+    two_pool_tokens[5].internal_wait = true;
+    two_pool_tokens[5].target = task_c;
+    two_pool_tokens[5].target_role = |token_wait|::TARGET_ROLE_TASK_COMPLETION;
+    two_pool_tokens[6].point = 4u64;
+    two_pool_tokens[6].kind = |token_wait|::TASK_COMPLETION;
+    two_pool_tokens[6].held = task_b;
+    two_pool_tokens[6].internal_wait = true;
+    two_pool_tokens[6].target = pool_1;
+    two_pool_tokens[6].target_role = |token_wait|::TARGET_ROLE_WORKER_CAPACITY;
+    two_pool_tokens[7].point = 4u64;
+    two_pool_tokens[7].kind = |token_wait|::WORKER_CAPACITY;
+    two_pool_tokens[7].held = pool_2;
+    two_pool_tokens[7].internal_wait = true;
+    two_pool_tokens[7].target = pool_1;
+    two_pool_tokens[7].target_role = |token_wait|::TARGET_ROLE_WORKER_CAPACITY;
+    require_true(|token_wait|::verify_linear_tokens(@two_pool_tokens[..], @projections[0..0], @installed[0..0], @mutable two_pool_edges[..]) == |token_wait|::CAPACITY_EXHAUSTED);
+
+    // Mutual task completion (A -> B and B -> A) classifies as CIRCULAR_COMPLETION.
+    mutable mutual_tokens: [|token_wait|::LiveToken; 2];
+    mutable mutual_edges: [|token_wait|::WaitEdge; 2];
+    mutual_tokens[0].point = 1u64;
+    mutual_tokens[0].kind = |token_wait|::TASK_COMPLETION;
+    mutual_tokens[0].held = task_a;
+    mutual_tokens[0].internal_wait = true;
+    mutual_tokens[0].target = task_b;
+    mutual_tokens[0].target_role = |token_wait|::TARGET_ROLE_TASK_COMPLETION;
+    mutual_tokens[1].point = 2u64;
+    mutual_tokens[1].kind = |token_wait|::TASK_COMPLETION;
+    mutual_tokens[1].held = task_b;
+    mutual_tokens[1].internal_wait = true;
+    mutual_tokens[1].target = task_a;
+    mutual_tokens[1].target_role = |token_wait|::TARGET_ROLE_TASK_COMPLETION;
+    require_true(|token_wait|::verify_linear_tokens(@mutual_tokens[..], @projections[0..0], @installed[0..0], @mutable mutual_edges[..]) == |token_wait|::CIRCULAR_COMPLETION);
 }

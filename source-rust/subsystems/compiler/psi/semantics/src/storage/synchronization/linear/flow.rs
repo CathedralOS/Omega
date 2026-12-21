@@ -130,6 +130,120 @@ fn core_operation(module: &TerminalModule, machine: &TerminalMachine) -> Option<
         .find_map(|(name, owner)| (owner == identity).then_some(*name))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TaskBoundary {
+    Start,
+    TryStart,
+    Finish,
+    RequestCancel,
+}
+
+fn task_core_nominal(path: &str) -> String {
+    use application_identity::type_identity::{
+        encoding::{atom, byte_atom, compound},
+        vocabulary::{Label, NameForm, OwnerForm},
+    };
+    compound(
+        NameForm::Nominal,
+        [
+            byte_atom(
+                OwnerForm::ToolchainSource,
+                &language_core::bundled_files::core_revision::TASK,
+            ),
+            atom(Label::Path, path),
+        ],
+    )
+}
+
+fn is_task_type(module: &TerminalModule, identity: StructuralTypeId) -> bool {
+    static TASK_TYPE: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| task_core_nominal("concurrency/task.omg::Task"));
+    owner(module, identity) == Some(TASK_TYPE.as_str())
+}
+
+fn task_boundary(
+    module: &TerminalModule,
+    boundary: &terminal_psi::BoundaryMachineDeclaration,
+) -> Option<TaskBoundary> {
+    static OWNERS: std::sync::LazyLock<(String, String)> = std::sync::LazyLock::new(|| {
+        (
+            task_core_nominal("TaskRuntime"),
+            task_core_nominal("TaskLifecycle"),
+        )
+    });
+    let service_id = boundary.owning_service?;
+    let service = module.service(service_id)?;
+    let schema = module
+        .interfaces
+        .service_schemas
+        .iter()
+        .find(|schema| schema.application == service.identity)?;
+    let declaration = module.identities.text(schema.declaration)?;
+    let identity = module.identities.text(boundary.identity)?;
+    if declaration == OWNERS.0 {
+        if identity == "TaskRuntime::start" || identity.starts_with("TaskRuntime::start#") {
+            Some(TaskBoundary::Start)
+        } else if identity == "TaskRuntime::try_start"
+            || identity.starts_with("TaskRuntime::try_start#")
+        {
+            Some(TaskBoundary::TryStart)
+        } else {
+            None
+        }
+    } else if declaration == OWNERS.1 {
+        if identity == "TaskLifecycle::finish" || identity.starts_with("TaskLifecycle::finish#") {
+            Some(TaskBoundary::Finish)
+        } else if identity == "TaskLifecycle::request_cancel"
+            || identity.starts_with("TaskLifecycle::request_cancel#")
+        {
+            Some(TaskBoundary::RequestCancel)
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+fn task_worker(
+    module: &TerminalModule,
+    boundary: &terminal_psi::BoundaryMachineDeclaration,
+) -> Option<MachineId> {
+    let declaration = boundary.declaration.as_ref()?;
+    declaration.method_arguments.iter().find_map(|argument| {
+        if !matches!(argument, terminal_psi::ClosedReachArgument::Machine { .. }) {
+            return None;
+        }
+        module
+            .machines
+            .iter()
+            .find(|body| argument.checked_body(module, body.id).is_some())
+            .map(|body| body.id)
+    })
+}
+
+fn start_outcome_task_path(
+    module: &TerminalModule,
+    ty: StructuralTypeId,
+) -> Option<(
+    semantic_vocabulary::StructuralCaseId,
+    semantic_vocabulary::StructuralFieldId,
+)> {
+    let StructuralTypeShape::Sum { cases } = &module.structural_type(ty)?.shape else {
+        return None;
+    };
+    cases.iter().find_map(|case| {
+        let name = module.identities.text(case.identity)?;
+        if name != "Started" && !name.ends_with("::Started") {
+            return None;
+        }
+        let [field] = case.fields.as_slice() else {
+            return None;
+        };
+        Some((case.id, field.id))
+    })
+}
+
 fn root(index: usize) -> PlacePath {
     PlacePath {
         root: Some(index),
@@ -149,6 +263,7 @@ struct State {
     live: Vec<(PlaceId, Held)>,
     origins: Vec<(PlaceId, PlacePath)>,
     fields: Vec<(PlacePath, PlacePath)>,
+    task_pools: Vec<(PlacePath, PlacePath)>,
     occupancy: Vec<(PlacePath, Occupancy)>,
 }
 
@@ -202,6 +317,18 @@ impl State {
         self.fields.push((path, origin));
     }
 
+    fn bind_task_pool(&mut self, task: PlacePath, pool: PlacePath) {
+        self.task_pools.retain(|(key, _)| key != &task);
+        self.task_pools.push((task, pool));
+    }
+
+    fn lookup_task_pool(&self, task: &PlacePath) -> Option<PlacePath> {
+        self.task_pools
+            .iter()
+            .rev()
+            .find_map(|(key, pool)| (key == task).then(|| pool.clone()))
+    }
+
     fn resolve_field(&self, mut path: PlacePath) -> PlacePath {
         // Record initializers capture their inputs before the owned record moves.
         for (field, target) in self.fields.iter().rev() {
@@ -246,6 +373,23 @@ impl State {
                     .fields
                     .iter()
                     .any(|(key, value)| key == field && value == prior)
+            {
+                *prior = unknown();
+                changed = true;
+            }
+        }
+        for (task, _) in &other.task_pools {
+            if !self.task_pools.iter().any(|(key, _)| key == task) {
+                self.task_pools.push((task.clone(), unknown()));
+                changed = true;
+            }
+        }
+        for (task, prior) in &mut self.task_pools {
+            if prior.root.is_some()
+                && !other
+                    .task_pools
+                    .iter()
+                    .any(|(key, value)| key == task && value == prior)
             {
                 *prior = unknown();
                 changed = true;
@@ -318,6 +462,7 @@ impl State {
             operation,
             action,
             live: self.live.iter().map(|(_, held)| held.clone()).collect(),
+            spawned: false,
         }
     }
 }
@@ -334,10 +479,74 @@ struct Analysis<'a> {
     resolve: Resolver<'a>,
     summaries: Vec<Option<TokenSummary>>,
     offsets: Vec<usize>,
+    task_offset: usize,
     callable_values: std::cell::OnceCell<Option<CallbackProgram<'a>>>,
 }
 
 impl Analysis<'_> {
+    fn task_completion_root(&self, worker: MachineId) -> Option<PlacePath> {
+        self.slots
+            .slot(worker)
+            .map(|slot| root(self.task_offset + slot))
+    }
+
+    fn is_task_completion_root(&self, path: &PlacePath) -> bool {
+        path.root.is_some_and(|index| index >= self.task_offset)
+    }
+
+    fn substitute_path(
+        state: &State,
+        summary_inputs: usize,
+        actuals: &[PlacePath],
+        imported: bool,
+        resource: &PlacePath,
+    ) -> PlacePath {
+        let Some(index) = resource.root else {
+            return unknown();
+        };
+        if index >= summary_inputs {
+            return if imported {
+                unknown()
+            } else {
+                resource.clone()
+            };
+        }
+        let Some(actual) = actuals.get(index) else {
+            return unknown();
+        };
+        let mut path = actual.clone();
+        // Foreign field IDs are local to the producer. Widen a projected
+        // argument to its caller root unless the path is portable.
+        if !imported
+            || resource.path.iter().all(|segment| {
+                matches!(
+                    segment,
+                    terminal_psi::ResolvedStructuralPathSegment::FixedIndex(_)
+                )
+            })
+        {
+            path.path.extend_from_slice(&resource.path);
+        }
+        state.resolve_field(path)
+    }
+
+    fn resolve_capacity_target(
+        &self,
+        state: &State,
+        caller_inputs: usize,
+        mapped: PlacePath,
+    ) -> PlacePath {
+        if let Some(pool) = state.lookup_task_pool(&mapped) {
+            pool
+        } else if mapped.root.is_some_and(|index| index < caller_inputs) {
+            mapped
+        } else if self.is_task_completion_root(&mapped) {
+            unknown()
+        } else {
+            mapped
+        }
+    }
+
     fn project(
         &self,
         machine: &TerminalMachine,
@@ -387,7 +596,7 @@ impl Analysis<'_> {
                 }
             }
         }
-        origin
+        state.resolve_field(origin)
     }
 
     fn arguments(
@@ -820,6 +1029,117 @@ impl Analysis<'_> {
                             }
                             _ => {}
                         }
+                    } else if let Target::Boundary(slot) = call.callee
+                        && let Some(boundary) = self.module.boundary_machine(slot)
+                        && let Some(kind) = task_boundary(self.module, boundary)
+                    {
+                        match kind {
+                            TaskBoundary::Start | TaskBoundary::TryStart => {
+                                if let Some(worker) = task_worker(self.module, boundary)
+                                    && let Some(completion_root) = self.task_completion_root(worker)
+                                {
+                                    let pool_root =
+                                        actuals.first().cloned().unwrap_or_else(unknown);
+                                    let worker_actuals = actuals.get(1..).unwrap_or(&[]);
+                                    self.spawn_task(
+                                        &state,
+                                        summary.inputs,
+                                        &mut summary,
+                                        state.snapshot(machine.id, at, Action::Local),
+                                        worker,
+                                        &completion_root,
+                                        &pool_root,
+                                        worker_actuals,
+                                    );
+                                    state.bind_task_pool(completion_root.clone(), pool_root);
+                                    if kind == TaskBoundary::Start {
+                                        origin = Some(completion_root);
+                                    } else if let Some(result) = result
+                                        && let Some((started_case, task_field)) =
+                                            start_outcome_task_path(
+                                                self.module,
+                                                result.structural_type,
+                                            )
+                                    {
+                                        let mut key =
+                                            self.project(machine, &state, result.place, &[]);
+                                        key.path.push(
+                                            terminal_psi::ResolvedStructuralPathSegment::Case(
+                                                started_case,
+                                            ),
+                                        );
+                                        key.path.push(
+                                            terminal_psi::ResolvedStructuralPathSegment::Field(
+                                                task_field,
+                                            ),
+                                        );
+                                        state.bind_field(key, completion_root);
+                                    }
+                                } else {
+                                    summary.sites.push(state.snapshot(
+                                        machine.id,
+                                        at,
+                                        Action::Unknown,
+                                    ));
+                                }
+                                self.call(
+                                    &state,
+                                    &mut summary,
+                                    state.snapshot(machine.id, at, Action::Local),
+                                    call.callee,
+                                    &actuals,
+                                );
+                            }
+                            TaskBoundary::Finish => {
+                                let task_origin = first_actual.clone();
+                                let pool_origin =
+                                    state.lookup_task_pool(&task_origin).unwrap_or_else(|| {
+                                        if task_origin
+                                            .root
+                                            .is_some_and(|index| index < summary.inputs)
+                                        {
+                                            task_origin.clone()
+                                        } else {
+                                            unknown()
+                                        }
+                                    });
+                                summary.sites.push(state.snapshot(
+                                    machine.id,
+                                    at,
+                                    Action::Wait(WaitTarget::new(
+                                        ResourceRole::TaskCompletion,
+                                        task_origin,
+                                    )),
+                                ));
+                                summary.sites.push(state.snapshot(
+                                    machine.id,
+                                    at,
+                                    Action::Wait(WaitTarget::new(
+                                        ResourceRole::WorkerCapacity,
+                                        pool_origin,
+                                    )),
+                                ));
+                                self.call(
+                                    &state,
+                                    &mut summary,
+                                    state.snapshot(machine.id, at, Action::Local),
+                                    call.callee,
+                                    &actuals,
+                                );
+                            }
+                            TaskBoundary::RequestCancel => {
+                                self.call(
+                                    &state,
+                                    &mut summary,
+                                    state.snapshot(machine.id, at, Action::Local),
+                                    call.callee,
+                                    &actuals,
+                                );
+                            }
+                        }
+                        for path in &actuals {
+                            state.degrade_occupancy_for(path);
+                        }
                     } else {
                         let first_owned = call
                             .structural_arguments
@@ -863,6 +1183,32 @@ impl Analysis<'_> {
                             call.callee,
                             &actuals,
                         );
+                        if let Target::Machine(callee_id) = call.callee
+                            && let Some(callee_summary) = self
+                                .slots
+                                .slot(callee_id)
+                                .and_then(|slot| self.summaries[slot].as_ref())
+                            && let Some(returned) = &callee_summary.returned_origin
+                        {
+                            let mapped_origin = Self::substitute_path(
+                                &state,
+                                callee_summary.inputs,
+                                &actuals,
+                                false,
+                                returned,
+                            );
+                            if let Some(returned_pool) = &callee_summary.returned_task_pool {
+                                let mapped_pool = Self::substitute_path(
+                                    &state,
+                                    callee_summary.inputs,
+                                    &actuals,
+                                    false,
+                                    returned_pool,
+                                );
+                                state.bind_task_pool(mapped_origin.clone(), mapped_pool);
+                            }
+                            origin = Some(mapped_origin);
+                        }
                         // Passing either channel endpoint or its slot to any non-core
                         // callable (helper, callback, spawn, boundary) can mutate or
                         // share occupancy concurrently; degrade its local summary.
@@ -873,15 +1219,17 @@ impl Analysis<'_> {
                     for argument in call.structural_arguments {
                         state.consume(self.module, machine, argument);
                     }
-                    if !result_kinds.is_empty()
-                        || result.is_some_and(|output| {
-                            matches!(
-                                self.module
-                                    .structural_type(output.structural_type)
-                                    .map(|ty| &ty.shape),
-                                Some(StructuralTypeShape::Reference { .. })
-                            )
-                        })
+                    if origin.is_none()
+                        && (!result_kinds.is_empty()
+                            || result.is_some_and(|output| {
+                                is_task_type(self.module, output.structural_type)
+                                    || matches!(
+                                        self.module
+                                            .structural_type(output.structural_type)
+                                            .map(|ty| &ty.shape),
+                                        Some(StructuralTypeShape::Reference { .. })
+                                    )
+                            }))
                     {
                         origin = Some(if acquiring || matches!(input, Some("toolchain::Slot")) {
                             first_actual
@@ -932,6 +1280,8 @@ impl Analysis<'_> {
                 {
                     origin = Some(self.project(machine, &state, source.place, &source.path));
                     state.consume(self.module, machine, source);
+                } else if let OperationKind::StructuralLeafCopy { source, path } = &operation.kind {
+                    origin = Some(self.project(machine, &state, *source, path));
                 } else if let OperationKind::MoveStructuralField { source, path, .. } =
                     &operation.kind
                 {
@@ -1068,6 +1418,26 @@ impl Analysis<'_> {
                         }
                     }
                 };
+            if let Terminator::ReturnStructural { source, .. } = &block.terminator {
+                let returned = self.project(machine, &state, *source, &[]);
+                let returned_pool = state.lookup_task_pool(&returned);
+                if self.is_task_completion_root(&returned) || returned_pool.is_some() {
+                    match &mut summary.returned_origin {
+                        Some(prior) if prior != &returned => *prior = unknown(),
+                        Some(_) => {}
+                        None => summary.returned_origin = Some(returned.clone()),
+                    }
+                    if let Some(pool) = returned_pool {
+                        match &mut summary.returned_task_pool {
+                            Some(prior) if prior != &pool => *prior = unknown(),
+                            Some(_) => {}
+                            None => summary.returned_task_pool = Some(pool),
+                        }
+                    } else if let Some(prior) = &mut summary.returned_task_pool {
+                        *prior = unknown();
+                    }
+                }
+            }
             if let Terminator::Return {
                 cleanup_actions, ..
             }
@@ -1135,6 +1505,83 @@ impl Analysis<'_> {
             }
             None | Some(TokenCall::Imported(_) | TokenCall::UnresolvedImport) => Vec::new(),
         })
+    }
+
+    fn spawn_task(
+        &self,
+        state: &State,
+        caller_inputs: usize,
+        output: &mut TokenSummary,
+        caller: Snapshot,
+        worker: MachineId,
+        completion_root: &PlacePath,
+        pool_root: &PlacePath,
+        worker_actuals: &[PlacePath],
+    ) {
+        let task_held = [
+            Held {
+                kind: Kind::TaskCompletion,
+                resource: completion_root.clone(),
+            },
+            Held {
+                kind: Kind::WorkerCapacity,
+                resource: pool_root.clone(),
+            },
+        ];
+        let Some(summary) = self
+            .slots
+            .slot(worker)
+            .and_then(|slot| self.summaries[slot].as_ref())
+        else {
+            // Recursive spawn cycle (e.g., worker spawns itself directly or
+            // mutually recursively). If the worker has no termination guarantee
+            // or rank, record an unranked back-edge carrying its TaskCompletion
+            // obligation so diverging recursive spawns fail closed.
+            let action = match self.module.machine(worker) {
+                Some(body)
+                    if body.termination == Termination::Terminates || body.ranked_scc.is_some() =>
+                {
+                    Action::Ranked
+                }
+                Some(_) => Action::BackEdge,
+                None => Action::Unknown,
+            };
+            output.sites.push(Snapshot {
+                machine: caller.machine,
+                operation: caller.operation,
+                live: task_held.to_vec(),
+                action,
+                spawned: true,
+            });
+            return;
+        };
+        for site in &summary.sites {
+            let mut nested = site.clone();
+            nested.map_paths(|resource| {
+                Self::substitute_path(state, summary.inputs, worker_actuals, false, resource)
+            });
+            if let Action::Wait(wait) | Action::Callback(wait) = &mut nested.action
+                && wait.role == ResourceRole::WorkerCapacity
+            {
+                wait.target =
+                    self.resolve_capacity_target(state, caller_inputs, wait.target.clone());
+            }
+            if !nested.spawned {
+                for held in &task_held {
+                    if !nested.live.contains(held) {
+                        nested.live.push(held.clone());
+                    }
+                }
+            }
+            nested.spawned = true;
+            nested.record_paired_channel_slots();
+            if !output.sites.contains(&nested) {
+                output.sites.push(nested);
+            }
+        }
+        if !summary.handlers.is_empty() {
+            output.handlers.push(unknown());
+        }
     }
 
     fn call(
@@ -1259,6 +1706,7 @@ impl Analysis<'_> {
                     return;
                 }
                 if selection.is_none()
+                    && task_boundary(self.module, boundary).is_none()
                     && boundary.structural_parameters.iter().any(|input| {
                         carries_token(self.module, input.structural_type)
                             && !(kind(self.module, input.structural_type)
@@ -1280,34 +1728,14 @@ impl Analysis<'_> {
         for site in &summary.sites {
             let mut nested = site.clone();
             nested.map_paths(|resource| {
-                let Some(index) = resource.root else {
-                    return unknown();
-                };
-                if index >= summary.inputs {
-                    return if imported {
-                        unknown()
-                    } else {
-                        resource.clone()
-                    };
-                }
-                let Some(actual) = actuals.get(index) else {
-                    return unknown();
-                };
-                let mut path = actual.clone();
-                // Foreign field IDs are local to the producer. Widen a projected
-                // argument to its caller root unless the path is portable.
-                if !imported
-                    || resource.path.iter().all(|segment| {
-                        matches!(
-                            segment,
-                            terminal_psi::ResolvedStructuralPathSegment::FixedIndex(_)
-                        )
-                    })
-                {
-                    path.path.extend_from_slice(&resource.path);
-                }
-                state.resolve_field(path)
+                Self::substitute_path(state, summary.inputs, actuals, imported, resource)
             });
+            if let Action::Wait(wait) | Action::Callback(wait) = &mut nested.action
+                && wait.role == ResourceRole::WorkerCapacity
+            {
+                wait.target =
+                    self.resolve_capacity_target(state, output.inputs, wait.target.clone());
+            }
             if imported {
                 nested.machine = caller.machine;
                 nested.operation = caller.operation;
@@ -1315,8 +1743,10 @@ impl Analysis<'_> {
             // A stepped worker parks its own activation and returns `Parked`
             // synchronously to the scheduler; the scheduler's held tokens stay
             // on the scheduler's stack and do not cross the worker's park.
+            // Spawned tasks execute in independent concurrent activations and
+            // never inherit the spawner's held stack tokens either.
             let merge_caller_tokens =
-                !(separate_activation && nested.action == Action::InternalPark);
+                !nested.spawned && !(separate_activation && nested.action == Action::InternalPark);
             if merge_caller_tokens {
                 for held in &caller.live {
                     if !nested.live.contains(held) {
@@ -1386,6 +1816,15 @@ impl Analysis<'_> {
                         .map(|callee| (callee, false)),
                 );
                 for call in machine.boundary_invocations() {
+                    if let Some(boundary) = self.module.boundary_machine(call.boundary)
+                        && matches!(
+                            task_boundary(self.module, boundary),
+                            Some(TaskBoundary::Start | TaskBoundary::TryStart)
+                        )
+                        && let Some(worker) = task_worker(self.module, boundary)
+                    {
+                        pending.push((worker, false));
+                    }
                     // Failed resolution is reported at the exact site in call().
                     if let Ok(bodies) = self.callees(call.boundary) {
                         pending.extend(bodies.into_iter().map(|callee| (callee, false)));
@@ -1439,6 +1878,7 @@ pub(super) fn collect(
             first
         })
         .collect();
+    let task_offset = offset;
     let Ok(slots) = MachineSlots::new(module) else {
         if let Some(machine) = module.machines.first() {
             result.sites.push(State::default().snapshot(
@@ -1456,6 +1896,7 @@ pub(super) fn collect(
         resolve,
         summaries: vec![None; module.machines.len()],
         offsets,
+        task_offset,
         callable_values: std::cell::OnceCell::new(),
     };
     if let Some(entry) = entry {
@@ -1513,6 +1954,16 @@ pub(super) fn collect(
                 analysis.append_root(handler, &mut result, true);
             } else {
                 result.sites.push(unresolved());
+            }
+        }
+    }
+    if !exporting {
+        for site in &mut result.sites {
+            if let Action::Wait(wait) | Action::Callback(wait) = &mut site.action
+                && wait.role == ResourceRole::WorkerCapacity
+                && analysis.is_task_completion_root(&wait.target)
+            {
+                wait.target = unknown();
             }
         }
     }

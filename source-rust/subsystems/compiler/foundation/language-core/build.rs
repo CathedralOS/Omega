@@ -41,6 +41,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("REPLY", &["concurrency", "reply.omg"]),
         ("RESIDENT", &["memory", "resident.omg"]),
         ("SYNCHRONIZATION", &["concurrency", "synchronization.omg"]),
+        ("TASK", &["concurrency", "task.omg"]),
         (
             "UEFI_HANDOFF_TERMINATION",
             &["process", "uefi_handoff_termination.omg"],

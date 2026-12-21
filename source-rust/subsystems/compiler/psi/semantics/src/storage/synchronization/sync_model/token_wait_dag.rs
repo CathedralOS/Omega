@@ -61,12 +61,16 @@ pub enum Kind {
     ChannelReceiver,
     Permit,
     InterruptMaskGuard,
+    TaskCompletion,
+    WorkerCapacity,
 }
 
 /// Directional resource side in the Token-Wait DAG. Bounded channels separate
 /// their producer (`ChannelSender`) and consumer (`ChannelReceiver`) sides on
 /// the same underlying slot so `send` waits on `ChannelReceiver(slot)` while
-/// `receive` waits on `ChannelSender(slot)`.
+/// `receive` waits on `ChannelSender(slot)`. Tasks carry `TaskCompletion`
+/// obligations and finite-pool `WorkerCapacity` occupancy independently so
+/// `TaskLifecycle::finish` detects both circular completion and pool starvation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResourceRole {
     Lock,
@@ -75,6 +79,8 @@ pub enum ResourceRole {
     ChannelReceiver,
     Permit,
     InterruptMask,
+    TaskCompletion,
+    WorkerCapacity,
 }
 
 impl Kind {
@@ -86,7 +92,16 @@ impl Kind {
             Self::ChannelReceiver => ResourceRole::ChannelReceiver,
             Self::Permit => ResourceRole::Permit,
             Self::InterruptMaskGuard => ResourceRole::InterruptMask,
+            Self::TaskCompletion => ResourceRole::TaskCompletion,
+            Self::WorkerCapacity => ResourceRole::WorkerCapacity,
         }
+    }
+
+    /// Task completion and worker capacity obligations are settled by the
+    /// runtime on trap (`TaskOutcome::Failed`) and cooperatively preserved
+    /// across worker activation parks, unlike concrete synchronization tokens.
+    pub const fn is_task_obligation(self) -> bool {
+        matches!(self, Self::TaskCompletion | Self::WorkerCapacity)
     }
 }
 
@@ -163,6 +178,8 @@ pub enum Failure {
     MaskedWait,
     UnknownCallback,
     Cycle,
+    CircularCompletion,
+    CapacityExhausted,
     UnprovedAlias,
 }
 
@@ -183,16 +200,17 @@ pub fn verify(fields: &OverlappingFields, sites: &[Site<'_>]) -> Result<(), (usi
         let masked = live
             .iter()
             .any(|token| token.kind == Kind::InterruptMaskGuard);
+        let has_sync_token = live.iter().any(|token| !token.kind.is_task_obligation());
         let waits = match snapshot.effect {
             Effect::StoreTokenInShared | Effect::PassTokenToForeign => {
                 return Err((site, Failure::Escape));
             }
-            Effect::RecoverableCrash if !live.is_empty() => return Err((site, Failure::Crash)),
+            Effect::RecoverableCrash if has_sync_token => return Err((site, Failure::Crash)),
             Effect::UnrankedBackEdge if !live.is_empty() => return Err((site, Failure::BackEdge)),
             Effect::ExternalBlock | Effect::ExternalSuspend | Effect::InternalSuspend if masked => {
                 return Err((site, Failure::MaskedWait));
             }
-            Effect::InternalSuspend if !live.is_empty() => {
+            Effect::InternalSuspend if has_sync_token => {
                 return Err((site, Failure::TokenSuspend));
             }
             Effect::UnknownCallback => return Err((site, Failure::UnknownCallback)),
@@ -245,14 +263,22 @@ pub fn verify(fields: &OverlappingFields, sites: &[Site<'_>]) -> Result<(), (usi
             }
         }
     }
-    if let Some(site) = cycle(&edges, |left_role, left, right_role, right| {
+    if let Some((site, _)) = cycle(&edges, |left_role, left, right_role, right| {
         left_role == right_role && conflicts(fields, left, right)
     }) {
         return Err(
             match cycle(&edges, |left_role, left, right_role, right| {
                 left_role == right_role && must_equal(left, right)
             }) {
-                Some(definite) => (definite, Failure::Cycle),
+                Some((definite, _)) => match cycle(&edges, |left_role, left, right_role, right| {
+                    left_role != ResourceRole::WorkerCapacity
+                        && left_role == right_role
+                        && must_equal(left, right)
+                }) {
+                    Some((non_capacity, true)) => (non_capacity, Failure::CircularCompletion),
+                    Some((non_capacity, false)) => (non_capacity, Failure::Cycle),
+                    None => (definite, Failure::CapacityExhausted),
+                },
                 None => (site, Failure::UnprovedAlias),
             },
         );
@@ -264,10 +290,11 @@ pub fn verify(fields: &OverlappingFields, sites: &[Site<'_>]) -> Result<(), (usi
 // holder. Overlap is not transitive, so merging alias classes is unsound.
 // Enumerate neighbours on demand in both directions for linear scratch and
 // quadratic comparisons, with no recursion on user-controlled graph depth.
+// Returns `(site, scc_has_task_completion)` for the first unordered cyclic SCC.
 fn cycle<'a>(
     edges: &[Edge<'a>],
     adjacent: impl Fn(ResourceRole, &'a PlacePath, ResourceRole, &'a PlacePath) -> bool,
-) -> Option<usize> {
+) -> Option<(usize, bool)> {
     let mut seen = vec![false; edges.len()];
     let mut finished = Vec::with_capacity(edges.len());
     let mut stack = Vec::new();
@@ -312,6 +339,7 @@ fn cycle<'a>(
             edges[start].held,
         );
         let mut unordered = None;
+        let mut has_completion = false;
         while let Some(current) = pending.pop() {
             let edge = &edges[current];
             let array = |place: &'a PlacePath| place.path.split_last().map(|(_, prefix)| prefix);
@@ -320,6 +348,11 @@ fn cycle<'a>(
                 || array(edge.held) != array(edges[start].held)
             {
                 unordered = Some(edge.site);
+            }
+            if edge.held_role == ResourceRole::TaskCompletion
+                || edge.target_role == ResourceRole::TaskCompletion
+            {
+                has_completion = true;
             }
             for (index, predecessor) in edges.iter().enumerate() {
                 if !seen[index]
@@ -338,8 +371,8 @@ fn cycle<'a>(
         }
         // A concrete cycle cannot strictly increase at every step. Keep
         // ordered requests in the SCC so mixed cycles still fail closed.
-        if cyclic && unordered.is_some() {
-            return unordered;
+        if cyclic && let Some(site) = unordered {
+            return Some((site, has_completion));
         }
     }
     None
@@ -814,5 +847,169 @@ mod tests {
             verify(&[site(&guard_and_mask, InternalSuspend)]),
             Err((0, Failure::MaskedWait))
         );
+    }
+
+    #[test]
+    fn task_completion_and_worker_capacity_rules() {
+        // Workers holding only task obligations may trap (settling as TaskOutcome::Failed)
+        // or cooperatively park, but cannot cross unranked terminates? back-edges.
+        let task_only = [
+            token(TaskCompletion, place(0)),
+            token(WorkerCapacity, place(2)),
+        ];
+        assert_eq!(verify(&[site(&task_only, RecoverableCrash)]), Ok(()));
+        assert_eq!(verify(&[site(&task_only, InternalSuspend)]), Ok(()));
+        assert_eq!(
+            verify(&[site(&task_only, UnrankedBackEdge)]),
+            Err((0, Failure::BackEdge))
+        );
+
+        // Combining a task obligation with a real Guard restores Crash and TokenSuspend rules.
+        let task_and_guard = [
+            token(TaskCompletion, place(0)),
+            token(WorkerCapacity, place(2)),
+            token(Guard, place(3)),
+        ];
+        assert_eq!(
+            verify(&[site(&task_and_guard, RecoverableCrash)]),
+            Err((0, Failure::Crash))
+        );
+        assert_eq!(
+            verify(&[site(&task_and_guard, InternalSuspend)]),
+            Err((0, Failure::TokenSuspend))
+        );
+
+        // Mutual task completion cycle -> CircularCompletion.
+        let task_a = [token(TaskCompletion, place(0))];
+        let task_b = [token(TaskCompletion, place(1))];
+        assert!(matches!(
+            verify(&[
+                site(
+                    &task_a,
+                    Wait(request_for(ResourceRole::TaskCompletion, place(1)))
+                ),
+                site(
+                    &task_b,
+                    Wait(request_for(ResourceRole::TaskCompletion, place(0)))
+                ),
+            ]),
+            Err((_, Failure::CircularCompletion))
+        ));
+
+        // Self task completion cycle -> CircularCompletion.
+        assert_eq!(
+            verify(&[site(
+                &task_a,
+                Wait(request_for(ResourceRole::TaskCompletion, place(0))),
+            )]),
+            Err((0, Failure::CircularCompletion))
+        );
+
+        // Mixed Lock + TaskCompletion cycle (even when WorkerCapacity is also present) -> CircularCompletion.
+        let lock_holder = [token(Guard, place(4))];
+        let worker_b = [
+            token(TaskCompletion, place(1)),
+            token(WorkerCapacity, place(2)),
+        ];
+        assert!(matches!(
+            verify(&[
+                site(
+                    &lock_holder,
+                    Wait(request_for(ResourceRole::TaskCompletion, place(1))),
+                ),
+                site(
+                    &lock_holder,
+                    Wait(request_for(ResourceRole::WorkerCapacity, place(2))),
+                ),
+                site(&worker_b, Wait(request_for(ResourceRole::Lock, place(4)))),
+            ]),
+            Err((_, Failure::CircularCompletion))
+        ));
+
+        // Parent task on pool 2 awaiting child on same pool 2 (no completion cycle) -> CapacityExhausted.
+        let parent_same_pool = [
+            token(TaskCompletion, place(0)),
+            token(WorkerCapacity, place(2)),
+        ];
+        assert!(matches!(
+            verify(&[
+                site(
+                    &parent_same_pool,
+                    Wait(request_for(ResourceRole::TaskCompletion, place(1))),
+                ),
+                site(
+                    &parent_same_pool,
+                    Wait(request_for(ResourceRole::WorkerCapacity, place(2))),
+                ),
+            ]),
+            Err((_, Failure::CapacityExhausted))
+        ));
+
+        // Parent task on pool 2 awaiting child on distinct pool 3 -> admitted.
+        assert_eq!(
+            verify(&[
+                site(
+                    &parent_same_pool,
+                    Wait(request_for(ResourceRole::TaskCompletion, place(1))),
+                ),
+                site(
+                    &parent_same_pool,
+                    Wait(request_for(ResourceRole::WorkerCapacity, place(3))),
+                ),
+            ]),
+            Ok(())
+        );
+
+        // Two-pool capacity cycle (pool 2 -> pool 3 -> pool 2) with acyclic task chain -> CapacityExhausted.
+        let mid_pool_3 = [
+            token(TaskCompletion, place(1)),
+            token(WorkerCapacity, place(3)),
+        ];
+        assert!(matches!(
+            verify(&[
+                site(
+                    &parent_same_pool,
+                    Wait(request_for(ResourceRole::TaskCompletion, place(1))),
+                ),
+                site(
+                    &parent_same_pool,
+                    Wait(request_for(ResourceRole::WorkerCapacity, place(3))),
+                ),
+                site(
+                    &mid_pool_3,
+                    Wait(request_for(ResourceRole::TaskCompletion, place(4))),
+                ),
+                site(
+                    &mid_pool_3,
+                    Wait(request_for(ResourceRole::WorkerCapacity, place(2))),
+                ),
+            ]),
+            Err((_, Failure::CapacityExhausted))
+        ));
+
+        // Unrelated Lock cycle inside two tasks stays LockOrderCycle (not CircularCompletion/CapacityExhausted).
+        let worker_a_lock = [
+            token(TaskCompletion, place(0)),
+            token(WorkerCapacity, place(2)),
+            token(Guard, place(3)),
+        ];
+        let worker_b_lock = [
+            token(TaskCompletion, place(1)),
+            token(WorkerCapacity, place(2)),
+            token(Guard, place(4)),
+        ];
+        assert!(matches!(
+            verify(&[
+                site(
+                    &worker_a_lock,
+                    Wait(request_for(ResourceRole::Lock, place(4)))
+                ),
+                site(
+                    &worker_b_lock,
+                    Wait(request_for(ResourceRole::Lock, place(3)))
+                ),
+            ]),
+            Err((_, Failure::Cycle))
+        ));
     }
 }
