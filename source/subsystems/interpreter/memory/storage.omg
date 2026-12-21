@@ -261,8 +261,6 @@ public data InterpreterState {
 
     byte_fields: [ByteFieldCell; MAX_BYTE_FIELDS];
     byte_field_count: u64;
-    // Nonzero only for a retained immutable element sequence supplied at entry.
-    initial_sequence_root: u64;
 
     byte_arena: [u8; MAX_BYTE_ARENA];
     byte_arena_used: u64;
@@ -2995,6 +2993,7 @@ machine byte_field_find_loop(
     vm: @InterpreterState,
     root_id: u64,
     path: PathKey,
+    allow_prefix: bool8,
     cursor: u64,
     count: u64
 ) -> IndexLookupResult
@@ -3002,11 +3001,26 @@ machine byte_field_find_loop(
     terminates by count - cursor {
     transition cursor >= count {
         true -> IndexLookupResult { found: false, index: 0u64 },
-        false ->
-            match vm.byte_fields[cursor].root_id == root_id && path_equal(vm.byte_fields[cursor].path, path) {
+        false -> {
+            let cell: ByteFieldCell = vm.byte_fields[cursor];
+            match cell.root_id == root_id && (cell.path.len == path.len || (allow_prefix && cell.path.len > 0)) && has_prefix(path, cell.path) {
                 true -> IndexLookupResult { found: true, index: cursor },
-                false -> byte_field_find_loop(vm, root_id, path, cursor + 1u64, count)
+                false -> byte_field_find_loop(vm, root_id, path, allow_prefix, cursor + 1u64, count)
             }
+        }
+    }
+}
+
+// A descriptor terminates inline storage. A suffix after that boundary
+// projects into the descriptor's own home, not the outer record.
+public machine descriptor_prefix(
+    vm: @InterpreterState,
+    root_id: u64,
+    path: PathKey
+) -> IndexLookupResult {
+    transition vm.byte_field_count <= MAX_BYTE_FIELDS && path.len as u64 <= MAX_PATH_DEPTH {
+        true -> byte_field_find_loop(vm, root_id, path, true, 0, vm.byte_field_count),
+        false -> IndexLookupResult { found: false, .. }
     }
 }
 
@@ -3019,7 +3033,7 @@ public machine byte_field_get(
     transition count <= MAX_BYTE_FIELDS {
         false -> PlaceLookupResult { found: false, binding: empty_place() },
         true -> {
-            let found: IndexLookupResult = byte_field_find_loop(vm, root_id, path, 0u64, count);
+            let found: IndexLookupResult = byte_field_find_loop(vm, root_id, path, false, 0u64, count);
             transition found.found && found.index < MAX_BYTE_FIELDS {
                 true -> PlaceLookupResult { found: true, binding: vm.byte_fields[found.index].binding },
                 false -> PlaceLookupResult { found: false, binding: empty_place() }
@@ -3038,7 +3052,7 @@ public machine byte_field_set(
     transition count <= MAX_BYTE_FIELDS {
         false -> false,
         true -> {
-            let found: IndexLookupResult = byte_field_find_loop(vm, root_id, path, 0u64, count);
+            let found: IndexLookupResult = byte_field_find_loop(vm, root_id, path, false, 0u64, count);
             transition {
                 found.found && found.index < MAX_BYTE_FIELDS -> {
                     vm.byte_fields[found.index].binding = binding;
