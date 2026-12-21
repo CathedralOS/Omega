@@ -10,8 +10,8 @@
 // only two Booleans (`granted`, `encountered`) travel through each `(Subject,
 // granted, encountered)` memo key. That keeps the search bounded over the
 // subject graph instead of enumerating call-string combinations across callers.
-// Setup builds one read-only `PermissionsContext` and shared `PermissionStates`,
-// then fans machine checks across workers with per-worker `Permissions` scratch.
+// Each validation owns its graph, completed unrestricted branches and shared
+// permission states. Workers clear their caller substitutions after each machine.
 
 // Scope boundary: this module enforces access policies on memory operations.
 // Exact membership transfers, cast establishment routes, and whole-value routed
@@ -376,6 +376,7 @@ enum IncomingAccess<'a> {
 }
 
 struct PermissionsContext<'a> {
+    unrestricted: UnrestrictedBranches,
     module: &'a TerminalModule,
     any_scalar_rules: bool,
     graph: DescriptorRowView<'a>,
@@ -1691,23 +1692,17 @@ impl<'a> Permissions<'_, 'a> {
         // backing. Further owners add independent restrictions; neither
         // alternative intersection nor a bare formal can erase them.
         self.rules(&original, &original, operation, requirements)?;
-        let mut pending = vec![(original.clone(), false)];
-        let mut visited: FlatMap<Subject, bool> = FlatMap::default();
-        while let Some((subject, completed)) = pending.pop() {
-            if completed {
-                visited.insert(subject, true);
-                continue;
-            }
-            match visited.get(&subject) {
-                Some(true) => continue,
-                Some(false) => {
-                    return Err(failure(
-                        subject.machine,
-                        "the returned storage has a recursive owner without an established lender",
-                    ));
-                }
-                None => {}
-            }
+        let mut walk = CallerWalk::new(
+            &self.ctx.unrestricted,
+            Check::Access(operation, include_contents),
+            original.clone(),
+        );
+        while let Some(subject) = walk.next().map_err(|machine| {
+            failure(
+                machine,
+                "the returned storage has a recursive owner without an established lender",
+            )
+        })? {
             if operation.reads_and_writes().1
                 && self.local_native_slice(subject.machine, &subject.source)
             {
@@ -1717,7 +1712,7 @@ impl<'a> Permissions<'_, 'a> {
                 ));
             }
             let retained = matches!(subject.source, DescriptorSourceOrigin::OwnerBacking(_));
-            visited.insert(subject.clone(), !retained);
+            walk.enter(&subject, retained);
             if matches!(
                 subject.source,
                 DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Empty)
@@ -1847,20 +1842,18 @@ impl<'a> Permissions<'_, 'a> {
                     &mut requirements,
                 )?;
             }
+            let has_requirements = !requirements.is_empty();
             self.rules(&original, &subject, operation, requirements)?;
             let callers = self.callers(&subject)?;
-            if retained {
-                // Every possible owner must reach the preparation that supplied
-                // the bytes. Its own address cannot settle the backing policy.
-                if callers.subjects.is_empty() && !callers.has_empty_actuals {
-                    return Err(failure(
-                        subject.machine,
-                        "the compiler cannot trace this worker's released storage to its preparation",
-                    ));
-                }
-                pending.push((subject, true));
+            // Every possible owner must reach the preparation that supplied
+            // the bytes. Its own address cannot settle the backing policy.
+            if retained && callers.subjects.is_empty() && !callers.has_empty_actuals {
+                return Err(failure(
+                    subject.machine,
+                    "the compiler cannot trace this worker's released storage to its preparation",
+                ));
             }
-            pending.extend(callers.subjects.into_iter().map(|caller| (caller, false)));
+            walk.follow(subject, retained, has_requirements, callers);
         }
         Ok(())
     }
@@ -2779,23 +2772,18 @@ impl<'a> Permissions<'_, 'a> {
             active_principal: true,
             public_input: None,
         };
-        let mut pending = vec![(original, false)];
-        let mut visited: FlatMap<Subject, bool> = FlatMap::default();
-        while let Some((subject, completed)) = pending.pop() {
-            if completed {
-                visited.insert(subject, true);
-                continue;
-            }
-            match visited.get(&subject) {
-                Some(true) => continue,
-                Some(false) => return Ok(false),
-                None => {}
-            }
+        let mut walk = CallerWalk::new(&self.ctx.unrestricted, Check::Outside(may_write), original);
+        loop {
+            let subject = match walk.next() {
+                Ok(Some(subject)) => subject,
+                Ok(None) => break,
+                Err(_) => return Ok(false),
+            };
             if may_write && self.local_native_slice(subject.machine, &subject.source) {
                 return Ok(false);
             }
             let retained = matches!(subject.source, DescriptorSourceOrigin::OwnerBacking(_));
-            visited.insert(subject.clone(), !retained);
+            walk.enter(&subject, retained);
             if matches!(
                 subject.source,
                 DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Empty)
@@ -2889,13 +2877,10 @@ impl<'a> Permissions<'_, 'a> {
             let Ok(callers) = self.callers(&subject) else {
                 return Ok(false);
             };
-            if retained {
-                if callers.subjects.is_empty() && !callers.has_empty_actuals {
-                    return Ok(false);
-                }
-                pending.push((subject, true));
+            if retained && callers.subjects.is_empty() && !callers.has_empty_actuals {
+                return Ok(false);
             }
-            pending.extend(callers.subjects.into_iter().map(|caller| (caller, false)));
+            walk.follow(subject, retained, !requirements.is_empty(), callers);
         }
         Ok(true)
     }
@@ -3214,7 +3199,11 @@ impl<'a> Permissions<'_, 'a> {
     }
 }
 mod boundary_accesses;
+#[cfg(test)]
+mod caller_benchmark;
+mod caller_walk;
 mod isolated_requirement;
+use caller_walk::{CallerWalk, Check, UnrestrictedBranches};
 
 fn has_operation_rules(module: &TerminalModule, id: StructuralDomainId) -> bool {
     domain(module, id).is_none_or(|entry| {
@@ -3711,6 +3700,7 @@ fn validate_collecting(
         private_helpers.dedup();
     }
     let mut ctx = PermissionsContext {
+        unrestricted: UnrestrictedBranches::new(),
         module,
         checked_boundaries: std::sync::OnceLock::new(),
         any_scalar_rules,

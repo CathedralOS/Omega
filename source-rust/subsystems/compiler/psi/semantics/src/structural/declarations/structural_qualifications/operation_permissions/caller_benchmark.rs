@@ -1,0 +1,166 @@
+//! Exercise caller substitution without building the compiler or running a backend.
+//! Each leaf reads storage passed through a common dispatcher by disjoint chains.
+use super::super::default_requirement_tests::{machine, types};
+use super::*;
+use crate::module_analyses::ModuleAnalyses;
+use semantic_vocabulary::OperationId;
+use terminal_psi::{
+    Block, BoundaryParameterKind, OperationResult, StructuralAccess, StructuralArgument,
+};
+
+fn forwarding_machine(identity: u64, targets: std::ops::Range<u64>) -> TerminalMachine {
+    let mut body = machine();
+    body.id = MachineId::new(identity).unwrap();
+    body.contract.parameter_order = vec![BoundaryParameterKind::Structural];
+    let mut block = Block::plain(
+        body.entry,
+        Vec::new(),
+        Terminator::ReturnUnit {
+            edge: EdgeId::new(1).unwrap(),
+            cleanup_actions: Vec::new(),
+        },
+    );
+    for (index, target) in targets.enumerate() {
+        block.operations.push(Operation::unsuspended(
+            OperationId::new(index as u64 + 1).unwrap(),
+            OperationResult::Unit,
+            OperationKind::CallUnit {
+                callee: MachineId::new(target).unwrap(),
+                arguments: Vec::new(),
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                structural_arguments: vec![StructuralArgument {
+                    place: body.contract.structural_parameters[0].place,
+                    path: Vec::new(),
+                    access: StructuralAccess::MutableBorrow,
+                }],
+                claim_transfers: Vec::new(),
+                requirement_obligations: Vec::new(),
+                crash_continuations: Vec::new(),
+            },
+        ));
+    }
+    body.blocks.push(block);
+    body
+}
+
+fn caller_graph(width: u64, depth: u64, leaves: u64) -> TerminalModule {
+    let dispatcher = width * depth + 1;
+    let mut module = TerminalModule::for_entry(MachineId::new(1).unwrap());
+    module.types.structural_types = types(8);
+    for identity in 1..dispatcher {
+        let target = if identity % depth == 0 {
+            dispatcher
+        } else {
+            identity + 1
+        };
+        module
+            .machines
+            .push(forwarding_machine(identity, target..target + 1));
+    }
+    let targets = dispatcher + 1..dispatcher + 1 + leaves;
+    module
+        .machines
+        .push(forwarding_machine(dispatcher, targets.clone()));
+    for target in targets {
+        module.machines.push(forwarding_machine(target, 0..0));
+    }
+    module
+}
+
+fn measure(module: &TerminalModule, leaves: usize) -> (std::time::Duration, usize) {
+    let analyses = ModuleAnalyses::new(module).unwrap();
+    let kind = DescriptorSlotKind::BorrowedStorage;
+    let graph = analyses
+        .descriptor_closure(kind, module.machines.iter().map(|body| body.id))
+        .unwrap();
+    let mut context = PermissionsContext {
+        unrestricted: UnrestrictedBranches::new(),
+        module,
+        any_scalar_rules: false,
+        graph: graph.view(),
+        checked_boundaries: Default::default(),
+        routed_providers: Vec::new(),
+        review_members: Vec::new(),
+        private_helpers: Vec::new(),
+        by_id: graph.iter().collect(),
+        declarations: module
+            .machines
+            .iter()
+            .map(|body| (body, body.blocks.iter().collect()))
+            .collect(),
+        incoming: Vec::new(),
+    };
+    context.by_id.sort_unstable_by_key(|row| row.id);
+    for caller in &context.by_id {
+        for (position, call) in caller.known_invocations() {
+            context.incoming.push((
+                call.callee().unwrap(),
+                caller.id,
+                *position,
+                call.owner,
+                IncomingAccess::Direct(Ok(None), call.actual_inputs()),
+            ));
+        }
+    }
+    context.incoming.sort_unstable_by_key(|row| row.0);
+    let analysis = analyses.analysis(kind, &graph);
+    let states = crate::descriptors::dataflow::engine::PermissionStates::new(&analysis);
+    let mut permissions = Permissions::new(&context, analysis.with_permission_states(&states));
+    let mut misses = 0;
+    let start = std::time::Instant::now();
+    for leaf in module.machines.iter().rev().take(leaves) {
+        permissions
+            .subject(
+                Subject {
+                    machine: leaf.id,
+                    position: (leaf.entry, 0),
+                    source: DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
+                        source: leaf.contract.structural_parameters[0].place,
+                        projection: Projection::new(&[]),
+                    }),
+                    active_principal: true,
+                    public_input: None,
+                },
+                AccessOperation::Read,
+                true,
+                Vec::new(),
+            )
+            .unwrap();
+        // Each successful miss inserts exactly one distinct subject before the
+        // per-machine reset performed by the production validator.
+        misses += permissions.subject_callers.rows.len();
+        permissions.subject_callers.clear();
+        permissions.analysis.release_storage_snapshots();
+    }
+    (start.elapsed(), misses)
+}
+
+#[test]
+fn shared_callers_are_resolved_once_per_judgment() {
+    let module = caller_graph(3, 4, 5);
+    // Each chain is resolved once. Each leaf has its own original access
+    // and distinct call site in the dispatcher, even on the second run.
+    for _ in 0..2 {
+        assert_eq!(measure(&module, 5).1, 3 * 4 + 2 * 5);
+    }
+}
+
+#[test]
+fn benchmark_permission_callers() {
+    let module = caller_graph(32, 32, 128);
+    let mut samples = Vec::new();
+    for _ in 0..9 {
+        let (elapsed, misses) = measure(&module, 128);
+        assert_eq!(misses, 32 * 32 + 2 * 128);
+        samples.push(elapsed.as_secs_f64() * 1000.0);
+        eprintln!("caller misses={misses} elapsed={elapsed:?}");
+    }
+    samples.sort_by(f64::total_cmp);
+    eprintln!(
+        "caller ms min={:.3} avg={:.3} max={:.3}",
+        samples[0],
+        samples.iter().sum::<f64>() / samples.len() as f64,
+        samples.last().unwrap()
+    );
+}
