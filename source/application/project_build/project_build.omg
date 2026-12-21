@@ -4121,8 +4121,43 @@ public machine prepare_application(
     terminates?
     crashes? Trap
     crashes? Abort {
+    let admission: |local|::Admission = admit_application(request, outcome, execution, publication, target, product);
+    blocks? prepare_after_admission(
+        command,
+        root_display,
+        root_path,
+        request,
+        outcome,
+        inputs,
+        root_slabs,
+        parsed,
+        execution,
+        admission,
+        inventory,
+        prefix,
+        target,
+        children,
+        root,
+        child,
+        child_slabs,
+        query_slabs,
+        product
+    )
+}
+
+// This is the last reader of the Build publication. The selected roots
+// and provider policy belong to the Product, so test publication may
+// reuse the emission workspace once this returns.
+machine admit_application(
+    request: |planner|::BuildPlanRequest,
+    outcome: BuildInputResult,
+    execution: @|activation|::InterpreterWorkspace,
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    target: u8,
+    product: @mutable |bound|::Workspace
+) -> |local|::Admission {
     product.machine_id = 0;
-    let admission: |local|::Admission = match outcome {
+    match outcome {
         BuildInputResult::Activation { result,.. } ->
             match request.is_successor || request.run_tests || request.compare_tests {
                 true -> |local|::Admission::NotApplication,
@@ -4138,7 +4173,35 @@ public machine prepare_application(
                     )
             },
         _ -> |local|::Admission::NotApplication
-    };
+    }
+}
+
+machine prepare_after_admission(
+    command: SourceCommand,
+    root_display: @[u8],
+    root_path: @[u8],
+    request: |planner|::BuildPlanRequest,
+    outcome: BuildInputResult,
+    inputs: @|build_sources|::Workspace,
+    root_slabs: @|page_slabs|::PageSlabs,
+    parsed: @|syntax|::ParsedText,
+    execution: @mutable |activation|::InterpreterWorkspace,
+    admission: |local|::Admission,
+    inventory: @|capture|::Inventory,
+    prefix: @[u8],
+    target: u8,
+    children: @mutable |bundled|::Workspace,
+    root: @[u8],
+    child: @mutable ChildWorkspace,
+    child_slabs: @mutable |page_slabs|::PageSlabs,
+    query_slabs: @mutable |page_slabs|::PageSlabs,
+    product: @mutable |bound|::Workspace
+) -> bool8
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
     let accepted: bool8 = admission in |local|::Admission::Accepted;
     let logical_path: @[u8] = match accepted {
         true -> |bound|::author(inputs, root_path),
@@ -5602,144 +5665,22 @@ public machine plan_target(
                     );
                     false
                 },
-                request.tests || request.compare_tests -> {
-                    let budget: u64 = |test_schedule|::resolve_test_work_budget(request.has_psi_work_budget, request.psi_work_budget);
-                    let test_outcome: TestGroupOutcome = blocks? build_registered_test_groups(
-                        request.compare_tests,
-                        SourceCommand::Build { verbose: request.verbose },
-                        display_path,
-                        outcome,
-                        @project.build_inputs,
+                _ ->
+                    blocks? build_returned_product(
+                        project,
                         workspace,
-                        @mutable project.execution,
                         emission,
-                        directory,
-                        inventory,
-                        prefix,
-                        root,
-                        directory.target,
-                        budget,
-                        project.child.library_count != 0,
-                        @mutable project.child.query.inputs,
-                        @mutable slabs.query,
-                        @mutable project.bound
-                    );
-                    transition test_outcome {
-                        TestGroupOutcome::Failed -> false,
-                        _ -> {
-                            transition project.execution.dependencies.host.roots.committed == 0 {
-                                true -> {
-                                    report_test_notes(test_outcome, @project.execution.dependencies.groups, directory.target, request.compare_tests, "");
-                                    true
-                                },
-                                false -> {
-                                    // Only a registered group can have used the bound Product.
-                                    match test_outcome {
-                                        TestGroupOutcome::Completed { .. } -> |bound|::begin(@mutable project.bound),
-                                        _ -> {}
-                                    };
-                                    mutable app_request: |planner|::BuildPlanRequest = plan_request;
-                                    app_request.run_tests = false;
-                                    app_request.compare_tests = false;
-                                    let ready: bool8 = blocks? prepare_application(
-                                        SourceCommand::Build { verbose: request.verbose },
-                                        display_path,
-                                        logical_path,
-                                        app_request,
-                                        outcome,
-                                        @project.build_inputs,
-                                        @slabs.root,
-                                        @workspace.parsed,
-                                        @mutable project.execution,
-                                        @emission.publication,
-                                        inventory,
-                                        prefix,
-                                        directory.target,
-                                        @mutable project.children,
-                                        root,
-                                        @mutable project.child,
-                                        @mutable slabs.child,
-                                        @mutable slabs.query,
-                                        @mutable project.bound
-                                    );
-                                    transition {
-                                        !ready -> false,
-                                        app_request.check_only -> true,
-                                        _ -> {
-                                            let bound_slot: |targets|::EntrySlotInfo = project.bound.slot;
-                                            let published: bool8 = blocks? emit_source(
-                                                project,
-                                                workspace,
-                                                emission,
-                                                directory,
-                                                bound_slot,
-                                                request.mode in |compile|::ProjectBuildModeKind::EmitPsi
-                                            );
-                                            match published {
-                                                true ->
-                                                    report_test_notes(
-                                                        test_outcome,
-                                                        @project.execution.dependencies.groups,
-                                                        directory.target,
-                                                        request.compare_tests,
-                                                        ""
-                                                    ),
-                                                false -> {}
-                                            };
-                                            published
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                _ -> {
-                    let ready: bool8 = blocks? prepare_application(
-                        SourceCommand::Build { verbose: request.verbose },
+                        slabs,
                         display_path,
-                        logical_path,
-                        plan_request,
-                        outcome,
-                        @project.build_inputs,
-                        @slabs.root,
-                        @workspace.parsed,
-                        @mutable project.execution,
-                        @emission.publication,
-                        inventory,
-                        prefix,
-                        directory.target,
-                        @mutable project.children,
                         root,
-                        @mutable project.child,
-                        @mutable slabs.child,
-                        @mutable slabs.query,
-                        @mutable project.bound
-                    );
-                    transition {
-                        !ready -> false,
-                        plan_request.check_only -> {
-                            transition request.verify && project.bound.machine_id != 0 {
-                                true ->
-                                    match |executable|::verify_checked_bound_application(
-                                            @project.bound.checked,
-                                            project.bound.slot,
-                                            |bound|::name(@project.bound),
-                                            project.bound.machine_id,
-                                            emission
-                                        ) {
-                                        true -> true,
-                                        false -> failure("omega: Psi semantic verification failed")
-                                    },
-                                false -> true
-                            }
-                        },
-                        _ -> {
-                            let bound_slot: |targets|::EntrySlotInfo = project.bound.slot;
-                            blocks? emit_source(project, workspace, emission, directory, bound_slot, request.mode in |compile|::ProjectBuildModeKind::EmitPsi)
-                        }
-                    }
-                }
+                        logical_path,
+                        prefix,
+                        inventory,
+                        directory,
+                        outcome,
+                        plan_request,
+                        request
+                    )
             }
         },
         (request.tests || request.compare_tests) && inventory.test_selection.count != 0 -> {
@@ -5778,6 +5719,139 @@ public machine plan_target(
                     );
                     match published && request.compare_tests {
                         true -> |test_notes|::write_empty_comparison(directory.target),
+                        false -> {}
+                    };
+                    published
+                }
+            }
+        }
+    }
+}
+
+// Consume the returned Build once, run any requested tests, then
+// publish the bound application only after successful tests.
+machine build_returned_product(
+    project: @mutable Project,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    emission: @mutable |executable|::Workspace,
+    slabs: @mutable |page_slabs|::ProjectSlabs,
+    display_path: @[u8],
+    root: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    directory: @|output|::Directory,
+    outcome: BuildInputResult,
+    plan_request: |planner|::BuildPlanRequest,
+    request: |compile|::ProjectBuildRequest
+) -> bool8
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let testing: bool8 = request.tests || request.compare_tests;
+    mutable app_request: |planner|::BuildPlanRequest = plan_request;
+    app_request.run_tests = false;
+    app_request.compare_tests = false;
+    let admission: |local|::Admission = admit_application(
+        app_request,
+        outcome,
+        @project.execution,
+        @emission.publication,
+        directory.target,
+        @mutable project.bound
+    );
+    let test_outcome: TestGroupOutcome = match testing {
+        false -> TestGroupOutcome::Empty,
+        true -> {
+            let budget: u64 = |test_schedule|::resolve_test_work_budget(request.has_psi_work_budget, request.psi_work_budget);
+            blocks? build_registered_test_groups(
+                request.compare_tests,
+                SourceCommand::Build { verbose: request.verbose },
+                display_path,
+                outcome,
+                @project.build_inputs,
+                workspace,
+                @mutable project.execution,
+                emission,
+                directory,
+                inventory,
+                prefix,
+                root,
+                directory.target,
+                budget,
+                project.child.library_count != 0,
+                @mutable project.child.query.inputs,
+                @mutable slabs.query,
+                @mutable project.bound
+            )
+        }
+    };
+    transition {
+        test_outcome in TestGroupOutcome::Failed -> false,
+        testing && project.execution.dependencies.host.roots.committed == 0 -> {
+            report_test_notes(test_outcome, @project.execution.dependencies.groups, directory.target, request.compare_tests, "");
+            true
+        },
+        _ -> {
+            // Discard only test source capture. Admission belongs
+            // to the Build activation and survives this reset.
+            match test_outcome {
+                TestGroupOutcome::Completed { .. } -> |bound|::begin(@mutable project.bound),
+                _ -> {}
+            };
+            let ready: bool8 = blocks? prepare_after_admission(
+                SourceCommand::Build { verbose: request.verbose },
+                display_path,
+                logical_path,
+                app_request,
+                outcome,
+                @project.build_inputs,
+                @slabs.root,
+                @workspace.parsed,
+                @mutable project.execution,
+                admission,
+                inventory,
+                prefix,
+                directory.target,
+                @mutable project.children,
+                root,
+                @mutable project.child,
+                @mutable slabs.child,
+                @mutable slabs.query,
+                @mutable project.bound
+            );
+            transition {
+                !ready -> false,
+                plan_request.check_only -> {
+                    transition request.verify && project.bound.machine_id != 0 {
+                        true ->
+                            match |executable|::verify_checked_bound_application(
+                                    @project.bound.checked,
+                                    project.bound.slot,
+                                    |bound|::name(@project.bound),
+                                    project.bound.machine_id,
+                                    emission
+                                ) {
+                                true -> true,
+                                false -> failure("omega: Psi semantic verification failed")
+                            },
+                        false -> true
+                    }
+                },
+                _ -> {
+                    let bound_slot: |targets|::EntrySlotInfo = project.bound.slot;
+                    let published: bool8 = blocks? emit_source(
+                        project,
+                        workspace,
+                        emission,
+                        directory,
+                        bound_slot,
+                        request.mode in |compile|::ProjectBuildModeKind::EmitPsi
+                    );
+                    match testing && published {
+                        true -> report_test_notes(test_outcome, @project.execution.dependencies.groups, directory.target, request.compare_tests, ""),
                         false -> {}
                     };
                     published

@@ -417,6 +417,15 @@ public machine admission_message(
     }
 }
 
+// After returned_to has bounded each count, every local ticket must
+// name one of these four operations. Groups belong to the test runner.
+// They neither bind an Application entry nor require a child package.
+machine local_tickets_accounted(
+    roots: @|tickets|::Activation
+) -> bool8 {
+    roots.service_count == 0 && roots.deferred_count == 0 && roots.option_count == 0 && roots.consumed -| roots.committed -| roots.provider_count -| roots.group_count == roots.native_count
+}
+
 // Authenticate the returned Application before acquiring children. Running
 // a child advances the command's activation counter, but the original issuer
 // still owns the root paths, dependency markers and provider selections.
@@ -460,15 +469,14 @@ public machine admit(
                 session.last_activation == 0 -> Admission::InvalidReceiver,
                 session.host.roots.original.root != root_id || session.host.roots.original.record_type != receiver_type -> Admission::InvalidReceiver,
                 session.host.roots.root_count != companion.roots.count || session.host.roots.committed == 0 -> Admission::MissingBinding,
-                session.host.roots.group_count != 0 || session.host.roots.enabled_unsafe_atoms.bits != 0 -> Admission::UnsupportedRequests,
-                session.host.roots.native_count != session.native.count -> Admission::UnsupportedRequests,
-                !|tickets|::returned_to(@session.host.roots, owner) -> Admission::WrongOwner,
-                roots.native_count != 0 && !|tickets|::returned_to(@session.host.roots, session.native.owner) -> Admission::WrongOwner,
-                // Providers and native bindings each consume their own ticket without
-                // binding another entry. Account for every execution before target filtering.
-                local && (roots.service_count != 0 || roots.deferred_count != 0 || roots.option_count != 0) -> Admission::UnaccountedTickets,
-                local && (roots.provider_count > roots.consumed -| roots.committed || roots.consumed -| roots.committed -| roots.provider_count != roots.native_count) ->
-                    Admission::UnaccountedTickets,
+                roots.enabled_unsafe_atoms.bits != 0 || roots.native_count != session.native.count -> Admission::UnsupportedRequests,
+                roots.group_count != session.groups.count || roots.group_count > roots.groups.length || roots.group_count > session.groups.rows.length ->
+                    Admission::UnsupportedRequests,
+                roots.group_sites != companion.groups.count || roots.group_sites > companion.groups.rows.length -> Admission::UnsupportedRequests,
+                !|tickets|::returned_to(roots, owner) -> Admission::WrongOwner,
+                roots.native_count != 0 && !|tickets|::returned_to(roots, session.native.owner) -> Admission::WrongOwner,
+                roots.group_count != 0 && !|tickets|::returned_to(roots, session.groups.owner) -> Admission::WrongOwner,
+                local && !local_tickets_accounted(roots) -> Admission::UnaccountedTickets,
                 (!local || roots.provider_count != 0) && !|providers|::for_target(companion, @session.host, session.last_activation, session.host.roots.original, @session.providers, |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target)), policy) ->
                     Admission::InvalidProviders,
                 !|executed|::retain(@session.host.roots, owner, @companion.roots.names, selected) -> Admission::InvalidBindings,
