@@ -214,13 +214,14 @@ machine param_index_below_length(
     }
 
     machine strict_index(
+        program: @|lpir|::LoweredProgram,
         pair: |lpir|::ParameterComparison,
         carrier: u32,
         index: u32,
         collection: u32
     ) -> bool {
         pair.carrier == carrier && pair.relation in |lpir|::ParameterRelation::Less && !pair.left_length && pair.left == index && pair.right_length
-            && pair.right == collection
+            && (pair.right == collection || has_comparison_le_length(program, pair.owner, |lowered_types|::TYPE_U64, pair.right, true, collection))
     }
 
     machine scan_lt_chain(
@@ -236,7 +237,7 @@ machine param_index_below_length(
             true -> false,
             false -> {
                 let pair: |lpir|::ParameterComparison = program.comparisons[slot_one_based - 1u64];
-                transition strict_index(pair, carrier, idx_local, coll_local) {
+                transition strict_index(program, pair, carrier, idx_local, coll_local) {
                     true -> true,
                     false -> scan_lt_chain(program, carrier, idx_local, coll_local, |lpir|::next_comparison_for_owner(program, slot_one_based), fuel - 1u64)
                 }
@@ -258,7 +259,7 @@ machine param_index_below_length(
             true -> false,
             false -> {
                 let pair: |lpir|::ParameterComparison = program.comparisons[remaining - 1u64];
-                transition pair.owner == owner && strict_index(pair, carrier, idx_local, coll_local) {
+                transition pair.owner == owner && strict_index(program, pair, carrier, idx_local, coll_local) {
                     true -> true,
                     false -> scan_lt(program, owner, carrier, idx_local, coll_local, remaining - 1u64)
                 }
@@ -267,23 +268,26 @@ machine param_index_below_length(
     }
 }
 
-// Prove `base + (end - base) / divisor < collection.length` from exact unsigned
-// arithmetic (`divisor >= 2`) and parameter comparisons `base < end` and
-// `end <= collection.length` (or `end` directly measuring `collection.length`).
-machine midpoint_below_length(
+// Exact unsigned arithmetic and base < end put the divided offset strictly
+// below end. A collection limit additionally needs end <= length.
+machine midpoint_below(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     machine_idx: u32,
     block_idx: u32,
     workspace: @|check_workspace|::MachineCheckWorkspace,
     verdict: @|cverdict|::CheckedProgramVerdict,
-    collection_val: u32,
+    limit_value: u32,
+    limit_is_length: bool,
     index_val: u32
 ) -> bool {
     let resolved_idx: u32 = unwrap_identity_cast(program, |value_origins|::resolve_immutable_local_init(program, block_idx, index_val));
-    let coll_local: u32 = |branch_bounds|::stable_collection_local(program, facts, collection_val);
+    let limit_local: u32 = match limit_is_length {
+        true -> |branch_bounds|::stable_collection_local(program, facts, limit_value),
+        false -> count_local(program, facts, limit_value)
+    };
     transition machine_idx == 0u32 || resolved_idx == 0u32 || ((resolved_idx - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS || ((resolved_idx - 1u32) as u64) >= |cverdict|::MAX_CHECKED_VALUES
-            || coll_local == |lpir|::LOCAL_NONE || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
+            || limit_local == |lpir|::LOCAL_NONE || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
         true -> false,
         false -> {
             let add_slot: u64 = (resolved_idx - 1u32) as u64;
@@ -306,8 +310,9 @@ machine midpoint_below_length(
                         workspace,
                         verdict,
                         carrier,
-                        collection_val,
-                        coll_local,
+                        limit_value,
+                        limit_is_length,
+                        limit_local,
                         add_inst.arg_a,
                         add_inst.arg_b,
                         comparison_count
@@ -319,8 +324,9 @@ machine midpoint_below_length(
                         workspace,
                         verdict,
                         carrier,
-                        collection_val,
-                        coll_local,
+                        limit_value,
+                        limit_is_length,
+                        limit_local,
                         add_inst.arg_b,
                         add_inst.arg_a,
                         comparison_count
@@ -338,8 +344,9 @@ machine midpoint_below_length(
         workspace: @|check_workspace|::MachineCheckWorkspace,
         verdict: @|cverdict|::CheckedProgramVerdict,
         carrier: u32,
-        collection_val: u32,
-        coll_local: u32,
+        limit_value: u32,
+        limit_is_length: bool,
+        limit_local: u32,
         base_val: u32,
         offset_val: u32,
         comparison_count: u64
@@ -376,14 +383,17 @@ machine midpoint_below_length(
                                             |value_origins|::resolve_immutable_local_init(program, block_idx, end_val)
                                         );
                                         let end_idx: u64 = end_init as u64;
-                                        let end_is_len: bool = end_idx > 0u64 && end_idx <= program.insts.length && program.insts[end_idx - 1u64].op == |lpir|::OP_COLLECTION_LENGTH
-                                            && same_collection_source(program, facts, workspace, program.insts[end_idx - 1u64].arg_a, collection_val);
+                                        let end_is_len: bool = limit_is_length && end_idx > 0u64 && end_idx <= program.insts.length && program.insts[end_idx - 1u64].op == |lpir|::OP_COLLECTION_LENGTH
+                                            && same_collection_source(program, facts, workspace, program.insts[end_idx - 1u64].arg_a, limit_value);
                                         let end_local: u32 = count_local(program, facts, end_val);
                                         match {
-                                            end_is_len -> has_comparison_lt(program, owner, carrier, base_local, false, coll_local, true, comparison_count),
+                                            end_is_len -> has_comparison_lt(program, owner, carrier, base_local, false, limit_local, true, comparison_count),
                                             end_local != |lpir|::LOCAL_NONE ->
                                                 has_comparison_lt(program, owner, carrier, base_local, false, end_local, false, comparison_count)
-                                                    && has_comparison_le_length(program, owner, carrier, end_local, coll_local, comparison_count),
+                                                    && match limit_is_length {
+                                                    true -> has_comparison_le_length(program, owner, carrier, end_local, false, limit_local),
+                                                    false -> end_local == limit_local
+                                                },
                                             _ -> false
                                         }
                                     }
@@ -425,31 +435,55 @@ machine midpoint_below_length(
             }
         }
     }
+}
 
-    machine has_comparison_le_length(
+// Compose an index or midpoint bound with one relation from the same machine.
+// Equality works in either direction. An inequality must point at the indexed slice.
+machine has_comparison_le_length(
+    program: @|lpir|::LoweredProgram,
+    owner: u64,
+    carrier: u32,
+    value_local: u32,
+    value_is_length: bool,
+    limit_local: u32
+) -> bool {
+    let indexed: bool = |lpir|::comparison_index_ready(program);
+    let first: u64 = match indexed {
+        true -> |lpir|::first_comparison_for_owner(program, owner),
+        false -> program.comparison_count
+    };
+    value_local != |lpir|::LOCAL_NONE && scan(program, owner, carrier, value_local, value_is_length, limit_local, indexed, first, program.comparison_count)
+
+    machine scan(
         program: @|lpir|::LoweredProgram,
         owner: u64,
         carrier: u32,
         value_local: u32,
-        coll_local: u32,
+        value_is_length: bool,
+        limit_local: u32,
+        indexed: bool,
+        slot: u64,
         remaining: u64
     ) -> bool
-        requires remaining <= program.comparisons.length
         terminates by remaining {
-        transition remaining == 0u64 {
+        transition slot == 0 || slot > program.comparison_count || slot > program.comparisons.length || remaining == 0 {
             true -> false,
             false -> {
-                let pair: |lpir|::ParameterComparison = program.comparisons[remaining - 1u64];
+                let pair: |lpir|::ParameterComparison = program.comparisons[slot - 1];
+                let forward: bool = pair.left == value_local && pair.left_length == value_is_length && pair.right == limit_local && pair.right_length;
                 let matched: bool = pair.owner == owner && pair.carrier == carrier && match pair.relation {
                     |lpir|::ParameterRelation::Equal ->
-                        (pair.left == value_local && !pair.left_length && pair.right == coll_local && pair.right_length) || (pair.left == coll_local
-                            && pair.left_length && pair.right == value_local && !pair.right_length),
-                    |lpir|::ParameterRelation::Less -> pair.left == value_local && !pair.left_length && pair.right == coll_local && pair.right_length,
-                    |lpir|::ParameterRelation::LessOrEqual -> pair.left == value_local && !pair.left_length && pair.right == coll_local && pair.right_length
+                        forward || (pair.left == limit_local && pair.left_length && pair.right == value_local && pair.right_length == value_is_length),
+                    |lpir|::ParameterRelation::Less -> forward,
+                    |lpir|::ParameterRelation::LessOrEqual -> forward
+                };
+                let next: u64 = match indexed {
+                    true -> |lpir|::next_comparison_for_owner(program, slot),
+                    false -> slot - 1
                 };
                 transition matched {
                     true -> true,
-                    false -> has_comparison_le_length(program, owner, carrier, value_local, coll_local, remaining - 1u64)
+                    false -> scan(program, owner, carrier, value_local, value_is_length, limit_local, indexed, next, remaining - 1)
                 }
             }
         }
@@ -868,7 +902,7 @@ machine check_index_bounds(
                     // Retain the exact operands when the contract or arithmetic proves a
                     // relation to the live length beyond its static minimum.
                     let relative: bool = representable && !bounded && (param_index_below_length(program, facts, machine_idx, collection_val, index_val)
-                        || midpoint_below_length(program, facts, machine_idx, block_idx, workspace, verdict, collection_val, index_val) || (length.minimum >= 1i128
+                        || midpoint_below(program, facts, machine_idx, block_idx, workspace, verdict, collection_val, true, index_val) || (length.minimum >= 1i128
                         && index_proved_below_length(program, facts, block_idx, workspace, verdict, collection_val, index_val)));
                     let in_bounds: bool = bounded || relative;
                     let site: u64 = inst_id as u64;

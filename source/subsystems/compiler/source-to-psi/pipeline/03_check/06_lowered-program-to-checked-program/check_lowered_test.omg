@@ -10185,6 +10185,84 @@ public machine test_policy_integer_field_projection_twins()
 public machine test_midpoint_index_requires_strict_bounds_and_divisor_at_least_two()
     satisfies CheckLoweredTests::run
     crashes? Trap {
+    check_midpoint_bounds(false);
+}
+
+public machine test_index_bound_transfers_only_to_an_equal_or_longer_slice()
+    satisfies ArrayLengthRequiresTests::run
+    crashes? Trap {
+    mutable program: |lpir|::LoweredProgram;
+    |fixture_types|::seed(@mutable program.types);
+    let slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U8, 0, 0);
+    let view: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_REFERENCE, slice, |lowered_types|::REF_ACCESS_SHARED, 0);
+    |lpir|::init_lowered_program(@mutable program);
+    let bytes: u32 = |lpir|::append_local(@mutable program, 1, view, true, false);
+    let pattern: u32 = |lpir|::append_local(@mutable program, 2, view, true, false);
+    let cursor: u32 = |lpir|::append_local(@mutable program, 3, |lowered_types|::TYPE_U64, true, false);
+    let entry: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, entry);
+    let source: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LOAD_LOCAL, view, bytes, 0, 0);
+    let index: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, cursor, 0, 0);
+    let element: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_INDEX_READ, |lowered_types|::TYPE_U8, source, index, 0);
+    |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_RETURN, element, 0, 0, 0);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1,
+        spec_id: 1,
+        param_start: 0,
+        param_count: 3,
+        local_start: 0,
+        local_count: 3,
+        return_type: |lowered_types|::TYPE_U8,
+        entry_block: entry,
+        block_start: 0,
+        block_count: 1,
+        ..
+    };
+    program.machine_count = 1;
+    program.comparisons[0] = |lpir|::ParameterComparison {
+        owner: 0,
+        carrier: |lowered_types|::TYPE_U64,
+        left: cursor,
+        right: pattern,
+        left_length: false,
+        right_length: true,
+        relation: |lpir|::ParameterRelation::Less
+    };
+    program.comparisons[1] = |lpir|::ParameterComparison {
+        owner: 0,
+        carrier: |lowered_types|::TYPE_U64,
+        left: bytes,
+        right: pattern,
+        left_length: true,
+        right_length: true,
+        relation: |lpir|::ParameterRelation::Equal
+    };
+    program.comparison_count = 2;
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+    program.comparisons[1].relation = |lpir|::ParameterRelation::LessOrEqual;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    program.comparisons[1].left = pattern;
+    program.comparisons[1].right = bytes;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+    program.comparisons[0].relation = |lpir|::ParameterRelation::LessOrEqual;
+    |checker|::check_lowered_program(@program, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
+
+public machine test_midpoint_call_argument_bounds()
+    satisfies ArrayLengthRequiresTests::run
+    crashes? Trap {
+    check_midpoint_bounds(true);
+}
+
+machine check_midpoint_bounds(
+    check_calls: bool
+)
+    crashes? Trap {
     mutable program: |lpir|::LoweredProgram;
     |fixture_types|::seed(@mutable program.types);
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |lowered_types|::TY_KIND_SLICE, |lowered_types|::TYPE_U64, 0u32, 0u32);
@@ -10257,22 +10335,87 @@ public machine test_midpoint_index_requires_strict_bounds_and_divisor_at_least_t
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
 
-    // Negative twin 1: divisor == 1 permits index == upper == records.length and must fail closed.
-    program.insts[3].imm_u64 = 1u64;
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    program.insts[3].imm_u64 = 2u64;
+    match check_calls {
+        false -> {
+            // Negative twin 1: divisor == 1 permits index == upper == records.length and must fail closed.
+            program.insts[3].imm_u64 = 1u64;
+            |checker|::check_lowered_program(@program, @mutable verdict);
+            require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+            program.insts[3].imm_u64 = 2u64;
 
-    // Negative twin 2: non-strict lower <= upper permits lower == upper == records.length and must fail closed.
-    program.comparisons[0].relation = |lpir|::ParameterRelation::LessOrEqual;
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
-    program.comparisons[0].relation = |lpir|::ParameterRelation::Less;
+            // Negative twin 2: non-strict lower <= upper permits lower == upper == records.length and must fail closed.
+            program.comparisons[0].relation = |lpir|::ParameterRelation::LessOrEqual;
+            |checker|::check_lowered_program(@program, @mutable verdict);
+            require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+            program.comparisons[0].relation = |lpir|::ParameterRelation::Less;
 
-    // Negative twin 3: missing upper <= records.length must fail closed.
-    program.comparison_count = 1u64;
-    |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+            // Negative twin 3: missing upper <= records.length must fail closed.
+            program.comparison_count = 1u64;
+            |checker|::check_lowered_program(@program, @mutable verdict);
+            require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+        },
+        true -> {
+            // Call the same range contract on each half of the original interval.
+            program.comparison_count = 4;
+            let items: u32 = |lpir|::append_local(@mutable program, 5, view_ty, true, false);
+            let start: u32 = |lpir|::append_local(@mutable program, 6, |lowered_types|::TYPE_U64, true, false);
+            let stop: u32 = |lpir|::append_local(@mutable program, 7, |lowered_types|::TYPE_U64, true, false);
+            program.comparisons[2] = |lpir|::ParameterComparison {
+                owner: 1,
+                carrier: |lowered_types|::TYPE_U64,
+                left: start,
+                right: stop,
+                left_length: false,
+                right_length: false,
+                relation: |lpir|::ParameterRelation::LessOrEqual
+            };
+            program.comparisons[3] = |lpir|::ParameterComparison {
+                owner: 1,
+                carrier: |lowered_types|::TYPE_U64,
+                left: stop,
+                right: items,
+                left_length: false,
+                right_length: true,
+                relation: |lpir|::ParameterRelation::LessOrEqual
+            };
+            require_ok(|lpir|::append_arg(@mutable program, load_records));
+            require_ok(|lpir|::append_arg(@mutable program, load_lower_for_add));
+            require_ok(|lpir|::append_arg(@mutable program, load_middle));
+            let call: u32 = |lpir|::append_inst(@mutable program, entry_block, |lpir|::OP_CALL, |lowered_types|::TYPE_U64, 2, 0, 3);
+            |lpir|::set_block_terminator(@mutable program, entry_block, |lpir|::TERM_RETURN, call, 0, 0, 0);
+            let callee: u32 = |lpir|::append_block(@mutable program);
+            |lpir|::begin_block_insts(@mutable program, callee);
+            let result_value: u32 = |lpir|::append_inst(@mutable program, callee, |lpir|::OP_LOAD_LOCAL, |lowered_types|::TYPE_U64, start, 0, 0);
+            |lpir|::set_block_terminator(@mutable program, callee, |lpir|::TERM_RETURN, result_value, 0, 0, 0);
+            program.machines[1] = |lpir|::LoweredMachine {
+                sym_id: 2,
+                spec_id: 2,
+                param_start: 4,
+                param_count: 3,
+                local_start: 4,
+                local_count: 3,
+                return_type: |lowered_types|::TYPE_U64,
+                entry_block: callee,
+                block_start: 1,
+                block_count: 1,
+                ..
+            };
+            program.machine_count = 2;
+            |checker|::check_lowered_program(@program, @mutable verdict);
+            require_ok(|checker|::is_admitted(@verdict));
+            // The quotient can be zero. The lower endpoint need not be strictly smaller.
+            program.comparisons[2].relation = |lpir|::ParameterRelation::Less;
+            |checker|::check_lowered_program(@program, @mutable verdict);
+            require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+            program.args[1] = load_middle;
+            program.args[2] = load_upper;
+            |checker|::check_lowered_program(@program, @mutable verdict);
+            require_ok(|checker|::is_admitted(@verdict));
+            program.args[2] = load_lower_for_add;
+            |checker|::check_lowered_program(@program, @mutable verdict);
+            require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+        }
+    };
 }
 
 public trait LoanRetirementTests {
