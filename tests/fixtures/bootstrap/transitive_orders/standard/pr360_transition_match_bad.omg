@@ -1,0 +1,25 @@
+machine select(enabled: bool, left: bool) -> u8 {
+    transition enabled {
+        true -> {
+            let result: u8 = match left {
+                true -> {
+                    let first: u8 = 42u8;
+                    first
+                },
+                _ -> {
+                    let second: u8 = 21u8;
+                    false
+                }
+            };
+            result
+        },
+        _ -> 0u8
+    }
+}
+
+public machine main() -> u8 {
+    match select(true, false) == 21u8 {
+        true -> select(true, true),
+        _ -> 0u8
+    }
+}

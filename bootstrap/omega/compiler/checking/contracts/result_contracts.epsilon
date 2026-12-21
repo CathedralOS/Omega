@@ -6965,7 +6965,7 @@ machine OmegaScalarCompiler::cond_entry_place_floor(
         }
     }
     machine check_extent(idx: i32, row: OmegaEntryBound, flag_slot: i32, flag_want: i32, term: i32, relation: OmegaSumRelation) {
-        let floor_val: i32 = self.equation_term_unsigned_min(term, 8) + omega_sum_entails(relation, OmegaSumRelation::Strict);
+        let floor_val: i32 = self.entry_term_unsigned_min(state_index, term, 8) + omega_sum_entails(relation, OmegaSumRelation::Strict);
         transition (flag_want < 2) && (row.root == target_slot) && (row.offset == target_offset) &&
             (row.field < 0) && (floor_val >= min_val) {
             true -> check_cond(idx, row, flag_slot, flag_want)
@@ -17206,6 +17206,31 @@ machine OmegaScalarCompiler::prove_result_param_diff_upper(
             true -> call_args(callee, crow, offset, b,
                 self.parser.call_arguments[crow.first_argument + b.outer_field],
                 self.parser.call_arguments[crow.first_argument + b.param_offset])
+            _ -> slice_bound(callee, crow, offset, b)
+        }
+    }
+    // A scalar result bounded by the length of the actual slice inherits
+    // the difference of its exact, preserved endpoints.
+    machine slice_bound(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, bound: OmegaResultFieldBound) {
+        transition (bound.field < 0) && (bound.outer_field < 0) && (bound.is_slice_len == 1) &&
+            (bound.strict >= strict) && (bound.param_offset >= 0) && (bound.param_offset < crow.argument_count) {
+            true -> slice_actual(callee, crow, offset, self.unwrap_local_slice_expr(
+                self.parser.call_arguments[crow.first_argument + bound.param_offset]))
+            _ -> call_scan(callee, crow, offset + 1)
+        }
+    }
+    machine slice_actual(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, argument: i32) {
+        transition self.value_kinds[argument] {
+            OmegaCheckedValueKind::SliceSubrange -> endpoints(callee, crow, offset, self.slice_subranges[argument])
+            _ -> call_scan(callee, crow, offset + 1)
+        }
+    }
+    machine endpoints(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, sub: OmegaSliceSubrange) {
+        transition (sub.start >= 0) && (sub.end >= 0) &&
+            (self.stable_predicate(state_index, sub.start) == 1) && (self.stable_predicate(state_index, sub.end) == 1) &&
+            (self.param_arg_matches_slot(sub.start, 0, lo_slot, 0) == 1) &&
+            (self.param_arg_matches_slot(sub.end, 0, hi_slot, hi_is_slice) == 1) {
+            true -> 1
             _ -> call_scan(callee, crow, offset + 1)
         }
     }

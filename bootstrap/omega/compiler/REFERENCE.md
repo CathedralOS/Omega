@@ -332,6 +332,10 @@ An [immutable local slice](../../../tests/bootstrap/independent/cases/local_view
 copies the descriptor and preserves its backing through aliases and returns.
 Image bytes and shared incoming storage outlive that local. A slice into
 owned local storage or an exclusive input still requires a retained loan.
+A terminal transfer can end a local mutable subrange loan when every
+argument uses only incoming parameters, scalar locals, literals or binary
+operations on them. Passing a local view keeps its backing loan active.
+The checker still tests each new argument against its siblings.
 A machine without a result completes with Unit.
 The declaration directory retains names, visibility, owner files and disjoint
 ranges for data declarations, fields, sum cases, payloads, machines, states
@@ -1378,8 +1382,10 @@ arguments and the destination of a store whose value moves that destination.
 Moves in a terminal transition target stay in that arm. Moves in a subject
 or guard persist into the targets that follow it. At a continuing join the
 checker conservatively declines a later use if any checked path moved the
-record. Moving from a borrow, moving a field and partial initialization
-remain outside this subset.
+record. A fixed affine field can move from an immutable owned record local.
+The checker retires its byte range and permits disjoint sibling accesses.
+Reading the parent or any overlapping field then fails. Moving from a
+borrow and partial initialization remain outside this subset.
 
 Fixed arrays may be retained, zero-established and copied inside these records.
 Fixed arrays of `u8`, bare `u64`, and copy records support indexed reads and

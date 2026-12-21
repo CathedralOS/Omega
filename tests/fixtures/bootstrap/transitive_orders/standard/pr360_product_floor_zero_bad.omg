@@ -1,0 +1,12 @@
+machine read(base: u64, tree: @[u64]) -> u64
+    requires base <= 65536u64 && 2u64 * base <= tree.length {
+    tree[1u64]
+}
+
+public machine main() -> u8 {
+    let tree: [u64; 2] = [0u64, 42u64];
+    match read(1u64, @tree[..]) == 42u64 {
+        true -> 42u8,
+        _ -> 0u8
+    }
+}

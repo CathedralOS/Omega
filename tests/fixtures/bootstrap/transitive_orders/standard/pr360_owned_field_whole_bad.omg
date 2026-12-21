@@ -1,0 +1,23 @@
+data Payload {
+    value: u8;
+}
+
+data Pair {
+    first: Payload;
+    second: Payload;
+}
+
+machine pair() -> Pair {
+    Pair { first: Payload { value: 42u8 }, second: Payload { value: 0u8 } }
+}
+
+machine swap() -> Pair {
+    let original: Pair = pair();
+    let taken: Payload = original.second;
+    original
+}
+
+public machine main() -> u8 {
+    let result: Pair = swap();
+    result.second.value
+}

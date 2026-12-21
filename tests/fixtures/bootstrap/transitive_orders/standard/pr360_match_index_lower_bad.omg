@@ -1,0 +1,30 @@
+machine read(values: @[u8], first: u64, second: u64, base: u64) -> u8 {
+    let valid: bool = match first >= second {
+        true -> {
+            let distance: u64 = first - second;
+            base <= 18446744073709551615u64 - distance && base + distance < values.length
+        },
+        _ -> {
+            let distance: u64 = second - first;
+            base >= distance && base - distance <= values.length
+        }
+    };
+    match !valid {
+        true -> 0u8,
+        _ -> {
+            let index: u64 = match first >= second {
+                true -> base + (first - second),
+                _ -> base - (second - first)
+            };
+            values[index]
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let values: [u8; 2] = [0u8, 42u8];
+    match read(@values[..], 2u64, 1u64, 0u64) == 42u8 {
+        true -> read(@values[..], 1u64, 2u64, 2u64),
+        _ -> 0u8
+    }
+}

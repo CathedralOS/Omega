@@ -2177,9 +2177,33 @@ machine OmegaScalarCompiler::slice_sum_order(@mutable self, source: @[u8], state
     }
     machine sum(index: i32, term: OmegaEquationTerm, need: i32) {
         transition term {
+            OmegaEquationTerm::Product{left, right} -> scaled(index, left, right, need, self.equation_terms[left])
             OmegaEquationTerm::Addition{a, b} -> parameters(index, a, b,
                 self.term_order_slot(a), self.term_order_offset(a),
                 self.term_order_slot(b), self.term_order_offset(b), need)
+            _ -> next(index + 1)
+        }
+    }
+    // For unsigned terms, a factor of at least two bounds two copies of
+    // the other operand. Preserve the original strictness requirement.
+    machine scaled(index: i32, left: i32, right: i32, need: i32, factor: OmegaEquationTerm) {
+        transition factor {
+            OmegaEquationTerm::Constant{value} -> doubled(index, right, value, need)
+            _ -> scaled_right(index, left, need, self.equation_terms[right])
+        }
+    }
+    machine scaled_right(index: i32, left: i32, need: i32, factor: OmegaEquationTerm) {
+        transition factor {
+            OmegaEquationTerm::Constant{value} -> doubled(index, left, value, need)
+            _ -> next(index + 1)
+        }
+    }
+    machine doubled(index: i32, operand: i32, factor: i32, need: i32) {
+        let slot: i32 = self.term_order_slot(operand);
+        let offset: i32 = self.term_order_offset(operand);
+        transition (factor >= 2) && (slot >= 0) &&
+            (self.sum_order_pair(source, state, before, x, x_off, y, y_off, slot, offset, slot, offset, need) == 1) {
+            true -> 1
             _ -> next(index + 1)
         }
     }
@@ -2547,6 +2571,12 @@ machine OmegaScalarCompiler::slice_term_split_conservation(
 // Compute a sound non-negative lower bound for an unsigned OmegaEquationTerm
 // (e.g. block_count + 1 has minimum 1), capped at 1073741823.
 machine OmegaScalarCompiler::equation_term_unsigned_min(@mutable self, term: i32, depth: i32) -> i32 {
+    return self.entry_term_unsigned_min(-1, term, depth);
+}
+
+// Entry extents and intervals refer to the same snapshot. Derive a floor
+// from unconditional facts on that exact place, never from a later guard.
+machine OmegaScalarCompiler::entry_term_unsigned_min(@mutable self, state: i32, term: i32, depth: i32) -> i32 {
     transition (term >= 0) && (depth > 0) {
         true -> node(self.equation_terms[term])
         _ -> 0
@@ -2555,9 +2585,42 @@ machine OmegaScalarCompiler::equation_term_unsigned_min(@mutable self, term: i32
         transition row {
             OmegaEquationTerm::Constant{value} -> const_min(value)
             OmegaEquationTerm::Addition{a, b} -> add_min(
-                self.equation_term_unsigned_min(a, depth - 1),
-                self.equation_term_unsigned_min(b, depth - 1))
+                self.entry_term_unsigned_min(state, a, depth - 1),
+                self.entry_term_unsigned_min(state, b, depth - 1))
+            OmegaEquationTerm::Product{left, right} -> product(
+                self.entry_term_unsigned_min(state, left, depth - 1),
+                self.entry_term_unsigned_min(state, right, depth - 1))
+            OmegaEquationTerm::Parameter{slot} -> interval(slot, 0, -1, 0, 0)
+            OmegaEquationTerm::ParameterField{slot, offset, field} -> interval(slot, offset, field, 0, 0)
+            OmegaEquationTerm::SliceLength{slot} -> interval(slot, 8, -1, 0, 0)
             _ -> 0
+        }
+    }
+    machine product(left: i32, right: i32) {
+        transition right > 0 { true -> multiply(left, right) _ -> 0 }
+    }
+    machine multiply(left: i32, right: i32) {
+        transition left > 1073741823 / right {
+            true -> 1073741823
+            _ -> left * right
+        }
+    }
+    machine interval(slot: i32, offset: i32, field: i32, cursor: i32, floor: i32) {
+        transition (state >= 0) && (cursor < self.bound_count[state]) {
+            true -> fact(slot, offset, field, cursor, floor, self.entry_bounds[self.bound_first[state] + cursor])
+            _ -> const_min(floor)
+        }
+    }
+    machine fact(slot: i32, offset: i32, field: i32, cursor: i32, floor: i32, bound: OmegaEntryBound) {
+        transition bound.kind {
+            OmegaEntryBoundKind::Interval -> check(slot, offset, field, cursor, floor, bound)
+            _ -> interval(slot, offset, field, cursor + 1, floor)
+        }
+    }
+    machine check(slot: i32, offset: i32, field: i32, cursor: i32, floor: i32, bound: OmegaEntryBound) {
+        transition (bound.root == slot) && (bound.offset == offset) && (bound.field == field) && (bound.minimum > floor) {
+            true -> interval(slot, offset, field, cursor + 1, bound.minimum)
+            _ -> interval(slot, offset, field, cursor + 1, floor)
         }
     }
     machine const_min(value: i32) {

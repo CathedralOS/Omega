@@ -103,3 +103,79 @@ machine OmegaScalarCompiler::finish_local_transfers(@mutable self, first: i32) {
         transition true { true -> edge(index + 1) }
     }
 }
+
+// Only a terminal transfer can end a local subrange loan here. All actuals
+// must use incoming parameters, scalar locals or literals. A call, projection,
+// local descriptor or unknown form keeps the ordinary loan checks intact.
+machine OmegaScalarCompiler::check_transfer_arguments(
+    @mutable self, source: @[u8], owner: i32, state: i32, before: i32,
+    first: i32, count: i32, target: i32, returning: i32
+) -> i32 {
+    transition self.loan_count > 0 {
+        true -> inspect(0)
+        _ -> ordinary()
+    }
+    machine inspect(offset: i32) {
+        transition offset < count {
+            true -> argument(offset, self.parser.call_arguments[first + offset])
+            _ -> transfer(self.loan_count)
+        }
+    }
+    machine argument(offset: i32, expression: i32) {
+        transition self.independent_transfer_operand(source, state, before, expression, 8) {
+            1 -> inspect(offset + 1)
+            _ -> ordinary()
+        }
+    }
+    machine transfer(floor: i32) {
+        // Keep every loan created while staging the arguments observable.
+        let previous: i32 = self.terminal_subrange_limit;
+        self.terminal_subrange_limit = floor;
+        let checked: i32 = self.check_value_arguments(source, owner, state, before, first, count, target, returning);
+        self.terminal_subrange_limit = previous;
+        return checked;
+    }
+    machine ordinary() {
+        return self.check_value_arguments(source, owner, state, before, first, count, target, returning);
+    }
+}
+
+machine OmegaScalarCompiler::independent_transfer_operand(
+    @mutable self, source: @[u8], state: i32, before: i32, expression: i32, depth: i32
+) -> i32 {
+    transition (expression >= 0) && (depth > 0) {
+        true -> inspect(self.parser.expressions[expression])
+        _ -> 0
+    }
+    machine inspect(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Integer -> 1
+            OmegaExpressionKind::Boolean -> 1
+            OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[row.payload0])
+            OmegaExpressionKind::Path -> path(row)
+            _ -> 0
+        }
+    }
+    machine binary(row: OmegaBinaryExpressionSyntax) {
+        return (self.independent_transfer_operand(source, state, before, row.left, depth - 1) == 1) &&
+            (self.independent_transfer_operand(source, state, before, row.right, depth - 1) == 1);
+    }
+    machine path(row: OmegaExpressionSyntax) {
+        transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
+            true -> name(self.parser.members[row.payload0])
+            _ -> 0
+        }
+    }
+    machine name(span: OmegaRelativeSpan) {
+        transition self.pattern_binding(source, span) < 0 {
+            true -> binding(self.value_cell(source, state, before, span.start, span.end))
+            _ -> 0
+        }
+    }
+    machine binding(slot: i32) {
+        let start: i32 = self.state_first_parameter(state);
+        return ((slot >= start) && (slot < start + self.state_parameter_count(state))) ||
+            ((slot >= 65536) && (slot < 81920) &&
+             ((self.cell_types[slot] == 1) || (omega_unsigned_width(self.cell_types[slot]) > 0)));
+    }
+}

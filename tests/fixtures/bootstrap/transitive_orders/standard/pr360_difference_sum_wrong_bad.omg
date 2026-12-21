@@ -1,0 +1,18 @@
+machine keep(start: u64, end: u64) -> u64
+    requires start <= end
+    ensures result <= end - start {
+    end - start
+}
+
+machine advance(start: u64, end: u64) -> u64
+    requires start <= end {
+    let count: u64 = keep(start, end);
+    end + count
+}
+
+public machine main() -> u8 {
+    match advance(2u64, 42u64) == 42u64 {
+        true -> 42u8,
+        _ -> 0u8
+    }
+}
