@@ -3,6 +3,7 @@
 // Validates scalar, boundary, structural, retained-lender, and primitive-scalar
 // argument bindings without heap allocation.
 
+use {psi_semantics_structural_projections}/static_path.omg as sp;
 use affine_frontier.omg as af;
 
 public const BIND_OK: u8 = 0u8;
@@ -58,7 +59,7 @@ public data StructuralParameterSpec [copy] {
 public data StructuralArgumentValue [copy] {
     opaque_identity: u64;
     structural_type: u64;
-    path: |af|::PathKey;
+    path: |sp|::PathSpan;
     qual_count: u64;
     qual_0: u64;
     qual_1: u64;
@@ -70,7 +71,7 @@ public data StructuralArgumentValue [copy] {
 public data StructuralArgumentSource [copy] {
     place_id: u64;
     access: u8;
-    path: |af|::PathKey;
+    path: |sp|::PathSpan;
     inline_storage_valid: bool8;
 }
 
@@ -80,7 +81,7 @@ public data StructuralArgumentProvenance [copy] {
     parameter_multiplicity: u8;
     has_reference_projection: bool8;
     reference_identity: u64;
-    reference_path: |af|::PathKey;
+    reference_path: |sp|::PathSpan;
     suffix_has_non_view_segment: bool8;
     suffix_stays_inline: bool8;
 }
@@ -154,13 +155,6 @@ public machine is_exclusive_access(
     access: u8
 ) -> bool8 {
     access == |af|::ACCESS_OWNED || access == |af|::ACCESS_MUTABLE_BORROW
-}
-
-public machine structural_paths_may_overlap(
-    first_path: |af|::PathKey,
-    second_path: |af|::PathKey
-) -> bool8 {
-    |af|::path_starts_with(first_path, second_path) || |af|::path_starts_with(second_path, first_path)
 }
 
 machine qualifications_canonical(
@@ -347,6 +341,7 @@ machine forwards_lender_pair(
 }
 
 machine retains_directed_lender(
+    path_steps: @[|sp|::PathSegment],
     lender_param: @StructuralParameterSpec,
     child_param: @StructuralParameterSpec,
     lender_arg: @StructuralArgumentValue,
@@ -377,10 +372,13 @@ machine retains_directed_lender(
                         true -> |af|::ACCESS_MUTABLE_BORROW,
                         false -> |af|::ACCESS_OWNED
                     };
-                    let shape_matches: bool8 = (retained_mutable || lender_source.path.len == 0u64) && |af|::path_starts_with(child_arg.path, lender_arg.path)
-                        && child_source.access == child_param.access && access_covers(effective_lender_access, child_param.access);
+                    let shape_matches: bool8 = (retained_mutable || lender_source.path.len == 0u64) && |sp|::structural_path_starts_with(
+                        path_steps,
+                        child_arg.path,
+                        lender_arg.path
+                    ) && child_source.access == child_param.access && access_covers(effective_lender_access, child_param.access);
                     shape_matches && (lender_source.place_id == child_source.place_id || (child_prov.has_reference_projection && child_prov.reference_identity == child_arg.opaque_identity
-                        && |af|::path_eq(child_prov.reference_path, child_arg.path)) || forwards_lender_pair(
+                        && |af|::path_eq(path_steps, child_prov.reference_path, child_arg.path)) || forwards_lender_pair(
                         lender_prov,
                         child_prov,
                         effective_lender_access,
@@ -393,6 +391,7 @@ machine retains_directed_lender(
 }
 
 public machine retains_source_lender_pair(
+    path_steps: @[|sp|::PathSegment],
     parameters: @[StructuralParameterSpec],
     arguments: @[StructuralArgumentValue],
     sources: @[StructuralArgumentSource],
@@ -406,6 +405,7 @@ public machine retains_source_lender_pair(
         false -> false,
         true ->
             retains_directed_lender(
+                path_steps,
                 @parameters[first_index],
                 @parameters[second_index],
                 @arguments[first_index],
@@ -416,6 +416,7 @@ public machine retains_source_lender_pair(
                 @provenance[second_index],
                 has_type_catalog
             ) || retains_directed_lender(
+                path_steps,
                 @parameters[second_index],
                 @parameters[first_index],
                 @arguments[second_index],
@@ -448,6 +449,7 @@ machine param_place_seen_earlier(
 }
 
 public machine bind_structural_arguments(
+    path_steps: @[|sp|::PathSegment],
     parameters: @[StructuralParameterSpec],
     arguments: @[StructuralArgumentValue],
     sources: @[StructuralArgumentSource],
@@ -482,7 +484,15 @@ public machine bind_structural_arguments(
                         actual_type: 0u64
                     },
                 false -> {
-                    let check: StructuralBindResult = validate_structural_loop(parameters, arguments, sources, provenance, use_retained_sources, 0u64);
+                    let check: StructuralBindResult = validate_structural_loop(
+                        path_steps,
+                        parameters,
+                        arguments,
+                        sources,
+                        provenance,
+                        use_retained_sources,
+                        0u64
+                    );
                     match check.status != BIND_OK {
                         true -> check,
                         false -> {
@@ -496,6 +506,7 @@ public machine bind_structural_arguments(
     }
 
     machine has_disallowed_aliasing(
+        path_steps: @[|sp|::PathSegment],
         param_table: @[StructuralParameterSpec],
         arg_table: @[StructuralArgumentValue],
         source_table: @[StructuralArgumentSource],
@@ -517,17 +528,28 @@ public machine bind_structural_arguments(
                 let same_identity: bool8 = previous_arg.opaque_identity == current_arg.opaque_identity;
                 let exclusive_pair: bool8 = is_exclusive_access(previous_param.access) || is_exclusive_access(current_param.access);
                 let custody_active: bool8 = previous_param.multiplicity != |af|::MULT_UNRESTRICTED || current_param.multiplicity != |af|::MULT_UNRESTRICTED;
-                let conflict_without_retention: bool8 = same_identity && (custody_active || exclusive_pair) && structural_paths_may_overlap(
+                let conflict_without_retention: bool8 = same_identity && (custody_active || exclusive_pair) && |sp|::structural_paths_may_overlap(
+                    path_steps,
                     previous_arg.path,
                     current_arg.path
                 );
                 let excused_by_lender: bool8 = match conflict_without_retention && check_retained {
-                    true -> retains_source_lender_pair(param_table, arg_table, source_table, prov_table, true, previous_index, argument_index),
+                    true -> retains_source_lender_pair(path_steps, param_table, arg_table, source_table, prov_table, true, previous_index, argument_index),
                     false -> false
                 };
                 match conflict_without_retention && !excused_by_lender {
                     true -> true,
-                    false -> has_disallowed_aliasing(param_table, arg_table, source_table, prov_table, check_retained, argument_index, previous_index + 1u64)
+                    false ->
+                        has_disallowed_aliasing(
+                            path_steps,
+                            param_table,
+                            arg_table,
+                            source_table,
+                            prov_table,
+                            check_retained,
+                            argument_index,
+                            previous_index + 1u64
+                        )
                 }
             },
             false -> false
@@ -535,6 +557,7 @@ public machine bind_structural_arguments(
     }
 
     machine validate_structural_loop(
+        path_steps: @[|sp|::PathSegment],
         param_table: @[StructuralParameterSpec],
         arg_table: @[StructuralArgumentValue],
         source_table: @[StructuralArgumentSource],
@@ -552,11 +575,12 @@ public machine bind_structural_arguments(
                 let argument: @StructuralArgumentValue = @arg_table[argument_index];
                 let source_malformed: bool8 = match check_retained {
                     true ->
-                        source_table[argument_index].path.len > 2u64 || source_table[argument_index].access > |af|::ACCESS_MUTABLE_BORROW || prov_table[argument_index].reference_path.len > 2u64,
+                        !|sp|::valid_runtime_path(path_steps, source_table[argument_index].path, false) || source_table[argument_index].access > |af|::ACCESS_MUTABLE_BORROW
+                            || !|sp|::valid_runtime_path(path_steps, prov_table[argument_index].reference_path, false),
                     false -> false
                 };
                 let param_malformed: bool8 = parameter.qual_count > 2u64 || parameter.proj_qual_count > 2u64 || parameter.access > |af|::ACCESS_MUTABLE_BORROW
-                    || parameter.multiplicity > |af|::MULT_LINEAR || argument.path.len > 2u64 || source_malformed;
+                    || parameter.multiplicity > |af|::MULT_LINEAR || !|sp|::valid_runtime_path(path_steps, argument.path, false) || source_malformed;
                 match param_malformed {
                     true ->
                         StructuralBindResult {
@@ -630,6 +654,7 @@ public machine bind_structural_arguments(
                                                 },
                                             false ->
                                                 match has_disallowed_aliasing(
+                                                        path_steps,
                                                         param_table,
                                                         arg_table,
                                                         source_table,
@@ -664,6 +689,7 @@ public machine bind_structural_arguments(
                                                                 },
                                                             false ->
                                                                 validate_structural_loop(
+                                                                    path_steps,
                                                                     param_table,
                                                                     arg_table,
                                                                     source_table,

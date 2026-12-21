@@ -10,6 +10,7 @@
 // validation, boundary qualification requirements, home retirement, live-loan
 // overlap detection, and owned window projection & claim store staging.
 
+use {psi_semantics_structural_projections}/static_path.omg as sp;
 use affine_frontier.omg as af;
 
 public const CUSTODY_OK: u8 = 0u8;
@@ -31,7 +32,7 @@ public data LiveClaimRow [copy] {
     claim_id: u64;
     has_place: bool8;
     place: u64;
-    path: |af|::PathKey;
+    path: |sp|::PathSpan;
     has_multiplicity: bool8;
     multiplicity: u8;
 }
@@ -44,7 +45,7 @@ public data ClaimLookup [copy] {
 public data EntryClaimSpec [copy] {
     claim_id: u64;
     input_place: u64;
-    path: |af|::PathKey;
+    path: |sp|::PathSpan;
     is_active: bool8;
 }
 
@@ -61,37 +62,37 @@ public data StructuralParamSpec [copy] {
 
 public data StructuralArgSpec [copy] {
     place: u64;
-    path: |af|::PathKey;
+    path: |sp|::PathSpan;
     access: u8;
 }
 
 public data ClaimTransferSpec [copy] {
     claim_id: u64;
     argument_index: u64;
-    path: |af|::PathKey;
+    path: |sp|::PathSpan;
     is_active: bool8;
 }
 
 public data ResultClaimBindingSpec [copy] {
     claim_id: u64;
-    path: |af|::PathKey;
+    path: |sp|::PathSpan;
 }
 
 public data CompletionReceiptSpec [copy] {
     claim_id: u64;
     argument_index: u64;
-    path: |af|::PathKey;
+    path: |sp|::PathSpan;
 }
 
 public data BoundaryRequirementSpec [copy] {
     argument_index: u64;
-    path: |af|::PathKey;
+    path: |sp|::PathSpan;
     domain: u64;
 }
 
 public data ArgQualificationEntry [copy] {
     argument_index: u64;
-    path: |af|::PathKey;
+    path: |sp|::PathSpan;
     domain: u64;
 }
 
@@ -104,13 +105,13 @@ public data BoundaryRequirementOutcome [copy] {
 
 public data ReferentViewEntry [copy] {
     opaque_identity: u64;
-    path: |af|::PathKey;
+    path: |sp|::PathSpan;
 }
 
 public data WindowProjectionOutcome [copy] {
     kind: u8;
     place: u64;
-    path: |af|::PathKey;
+    path: |sp|::PathSpan;
 }
 
 public data FixedIndexStepOutcome [copy] {
@@ -122,16 +123,16 @@ public data FixedIndexStepOutcome [copy] {
 
 public data PathStripResult [copy] {
     matched: bool8;
-    suffix: |af|::PathKey;
+    suffix: |sp|::PathSpan;
 }
 
 public data PathConcatResult [copy] {
     ok: bool8;
-    combined: |af|::PathKey;
+    combined: |sp|::PathSpan;
 }
 
 public machine live_claim_path_multiplicity(
-    path: |af|::PathKey,
+    path: |sp|::PathSpan,
     declared: u8
 ) -> u8
     reaches none {
@@ -141,51 +142,52 @@ public machine live_claim_path_multiplicity(
     }
 }
 
-public machine path_strip_prefix(
-    full: |af|::PathKey,
-    prefix: |af|::PathKey
-) -> PathStripResult
-    reaches none {
-    match !|af|::path_starts_with(full, prefix) {
-        true -> PathStripResult { matched: false, suffix: |af|::empty_path() },
-        false ->
-            match prefix.len == 0u64 {
-                true -> PathStripResult { matched: true, suffix: full },
-                false ->
-                    match prefix.len == 1u64 {
-                        true ->
-                            match full.len == 1u64 {
-                                true -> PathStripResult { matched: true, suffix: |af|::empty_path() },
-                                false -> PathStripResult {
-                                        matched: true,
-                                        suffix: |af|::PathKey { len: 1u64, seg0: full.seg1, seg1: 0u64 }
-                                    }
-                            },
-                        false -> PathStripResult { matched: true, suffix: |af|::empty_path() }
-                    }
+machine path_strip_prefix(
+    path_steps: @[|sp|::PathSegment],
+    full: |sp|::PathSpan,
+    prefix: |sp|::PathSpan
+) -> PathStripResult {
+    transition {
+        prefix.len > full.len || full.start > 18446744073709551615 - prefix.len -> PathStripResult { matched: false, suffix: |af|::empty_path() },
+        !|sp|::structural_path_starts_with(path_steps, full, prefix) -> PathStripResult { matched: false, suffix: |af|::empty_path() },
+        _ -> PathStripResult {
+                matched: true,
+                suffix: |sp|::PathSpan { start: full.start + prefix.len, len: full.len - prefix.len }
             }
     }
 }
 
-public machine path_concat(
-    prefix: |af|::PathKey,
-    suffix: |af|::PathKey
-) -> PathConcatResult
-    reaches none {
-    match prefix.len > 2u64 || suffix.len > 2u64 || prefix.len + suffix.len > 2u64 {
-        true -> PathConcatResult { ok: false, combined: |af|::empty_path() },
-        false ->
-            match prefix.len == 0u64 {
-                true -> PathConcatResult { ok: true, combined: suffix },
-                false ->
-                    match suffix.len == 0u64 {
-                        true -> PathConcatResult { ok: true, combined: prefix },
-                        false -> PathConcatResult {
-                                ok: true,
-                                combined: |af|::PathKey { len: 2u64, seg0: prefix.seg0, seg1: suffix.seg0 }
-                            }
+machine path_concat(
+    path_steps: @mutable [|sp|::PathSegment],
+    path_end: @mutable u64,
+    prefix: |sp|::PathSpan,
+    suffix: |sp|::PathSpan
+) -> PathConcatResult {
+    let start: u64 = $path_end;
+    let invalid: PathConcatResult = PathConcatResult { ok: false, combined: |af|::empty_path() };
+    transition {
+        start > path_steps.length || prefix.start > start || suffix.start > start -> invalid,
+        prefix.len > start - prefix.start || suffix.len > start - suffix.start -> invalid,
+        prefix.len == 0 -> PathConcatResult { ok: true, combined: suffix },
+        suffix.len == 0 -> PathConcatResult { ok: true, combined: prefix },
+        prefix.len > path_steps.length - start -> invalid,
+        _ -> {
+            let middle: u64 = start + prefix.len;
+            match {
+                middle > path_steps.length || suffix.len > path_steps.length - middle -> invalid,
+                suffix.len > 18446744073709551615 - middle -> invalid,
+                !|af|::copy_steps(path_steps, prefix.start, start, prefix.len) -> invalid,
+                !|af|::copy_steps(path_steps, suffix.start, middle, suffix.len) -> invalid,
+                _ -> {
+                    let end: u64 = middle + suffix.len;
+                    $path_end = end;
+                    PathConcatResult {
+                        ok: true,
+                        combined: |sp|::PathSpan { start: start, len: end - start }
                     }
+                }
             }
+        }
     }
 }
 
@@ -205,7 +207,7 @@ public machine empty_live_claim_row(
 public machine live_claim_at(
     claim_id: u64,
     place: u64,
-    path: |af|::PathKey,
+    path: |sp|::PathSpan,
     declared_multiplicity: u8
 ) -> LiveClaimRow
     reaches none {
@@ -371,10 +373,11 @@ machine transfers_have_duplicate_outer(
 }
 
 machine remaining_overlaps_owned_arg_inner(
+    path_steps: @[|sp|::PathSegment],
     entries: @[LiveClaimRow],
     claim_count: u64,
     arg_place: u64,
-    arg_path: |af|::PathKey,
+    arg_path: |sp|::PathSpan,
     index: u64
 ) -> bool8
     requires claim_count <= entries.length
@@ -385,9 +388,9 @@ machine remaining_overlaps_owned_arg_inner(
         false -> false,
         true -> {
             let row: LiveClaimRow = entries[index];
-            match row.has_place && row.place == arg_place && |af|::path_may_overlap(row.path, arg_path) {
+            match row.has_place && row.place == arg_place && |sp|::structural_paths_may_overlap(path_steps, row.path, arg_path) {
                 true -> true,
-                false -> remaining_overlaps_owned_arg_inner(entries, claim_count, arg_place, arg_path, index + 1u64)
+                false -> remaining_overlaps_owned_arg_inner(path_steps, entries, claim_count, arg_place, arg_path, index + 1u64)
             }
         }
     }
@@ -439,10 +442,11 @@ data UniqueReturnedMatch [copy] {
 }
 
 machine arg_supplies_qualification_loop(
+    path_steps: @[|sp|::PathSegment],
     quals: @[ArgQualificationEntry],
     qual_count: u64,
     arg_index: u64,
-    path: |af|::PathKey,
+    path: |sp|::PathSpan,
     domain: u64,
     index: u64
 ) -> bool8
@@ -454,15 +458,16 @@ machine arg_supplies_qualification_loop(
         false -> false,
         true -> {
             let entry: ArgQualificationEntry = quals[index];
-            match entry.argument_index == arg_index && entry.domain == domain && |af|::path_eq(entry.path, path) {
+            match entry.argument_index == arg_index && entry.domain == domain && |af|::path_eq(path_steps, entry.path, path) {
                 true -> true,
-                false -> arg_supplies_qualification_loop(quals, qual_count, arg_index, path, domain, index + 1u64)
+                false -> arg_supplies_qualification_loop(path_steps, quals, qual_count, arg_index, path, domain, index + 1u64)
             }
         }
     }
 }
 
 machine validate_boundary_requirements_loop(
+    path_steps: @[|sp|::PathSegment],
     boundary_id: u64,
     requirements: @[BoundaryRequirementSpec],
     req_count: u64,
@@ -494,7 +499,7 @@ machine validate_boundary_requirements_loop(
                         missing_domain: req.domain
                     },
                 false ->
-                    match !arg_supplies_qualification_loop(quals, qual_count, req.argument_index, req.path, req.domain, 0u64) {
+                    match !arg_supplies_qualification_loop(path_steps, quals, qual_count, req.argument_index, req.path, req.domain, 0u64) {
                         true ->
                             BoundaryRequirementOutcome {
                                 status: CUSTODY_ERR_BOUNDARY_QUALIFICATION_MISSING,
@@ -502,7 +507,8 @@ machine validate_boundary_requirements_loop(
                                 missing_argument_index: req.argument_index,
                                 missing_domain: req.domain
                             },
-                        false -> validate_boundary_requirements_loop(boundary_id, requirements, req_count, arg_count, quals, qual_count, index + 1u64)
+                        false ->
+                            validate_boundary_requirements_loop(path_steps, boundary_id, requirements, req_count, arg_count, quals, qual_count, index + 1u64)
                     }
             }
         }
@@ -511,6 +517,7 @@ machine validate_boundary_requirements_loop(
 
 // Mirrors `custody.rs::validate_boundary_requirements`.
 public machine validate_boundary_requirements(
+    path_steps: @[|sp|::PathSegment],
     boundary_id: u64,
     requirements: @[BoundaryRequirementSpec],
     req_count: u64,
@@ -521,7 +528,7 @@ public machine validate_boundary_requirements(
     requires req_count <= requirements.length
     requires qual_count <= quals.length
     reaches none {
-    validate_boundary_requirements_loop(boundary_id, requirements, req_count, arg_count, quals, qual_count, 0u64)
+    validate_boundary_requirements_loop(path_steps, boundary_id, requirements, req_count, arg_count, quals, qual_count, 0u64)
 }
 
 // Mirrors `custody.rs::retiring_structural_home`.
@@ -545,10 +552,11 @@ public machine retiring_structural_home(
 }
 
 machine has_live_loan_loop(
+    path_steps: @[|sp|::PathSegment],
     referents: @[ReferentViewEntry],
     referent_count: u64,
     opaque_identity: u64,
-    value_path: |af|::PathKey,
+    value_path: |sp|::PathSpan,
     index: u64
 ) -> bool8
     requires referent_count <= referents.length
@@ -559,9 +567,9 @@ machine has_live_loan_loop(
         false -> false,
         true -> {
             let r: ReferentViewEntry = referents[index];
-            match r.opaque_identity == opaque_identity && |af|::path_may_overlap(r.path, value_path) {
+            match r.opaque_identity == opaque_identity && |sp|::structural_paths_may_overlap(path_steps, r.path, value_path) {
                 true -> true,
-                false -> has_live_loan_loop(referents, referent_count, opaque_identity, value_path, index + 1u64)
+                false -> has_live_loan_loop(path_steps, referents, referent_count, opaque_identity, value_path, index + 1u64)
             }
         }
     }
@@ -569,26 +577,28 @@ machine has_live_loan_loop(
 
 // Mirrors `custody.rs::has_live_loan`.
 public machine has_live_loan(
+    path_steps: @[|sp|::PathSegment],
     referents: @[ReferentViewEntry],
     referent_count: u64,
     opaque_identity: u64,
-    value_path: |af|::PathKey
+    value_path: |sp|::PathSpan
 ) -> bool8
     requires referent_count <= referents.length
     reaches none {
-    has_live_loan_loop(referents, referent_count, opaque_identity, value_path, 0u64)
+    has_live_loan_loop(path_steps, referents, referent_count, opaque_identity, value_path, 0u64)
 }
 
 // Mirrors `custody.rs::windows::owned_window_projection`.
 public machine owned_window_projection(
+    path_steps: @[|sp|::PathSegment],
     root_place: u64,
     path_contains_referent: bool8,
     is_element_view_root: bool8,
     is_mutable_borrow_param: bool8,
     value_opaque_identity: u64,
-    value_path: |af|::PathKey,
+    value_path: |sp|::PathSpan,
     hole_opaque_identity: u64,
-    hole_path: |af|::PathKey
+    hole_path: |sp|::PathSpan
 ) -> WindowProjectionOutcome
     reaches none {
     match path_contains_referent || is_element_view_root || is_mutable_borrow_param {
@@ -605,7 +615,7 @@ public machine owned_window_projection(
                         path: |af|::empty_path()
                     },
                 false -> {
-                    let stripped: PathStripResult = path_strip_prefix(hole_path, value_path);
+                    let stripped: PathStripResult = path_strip_prefix(path_steps, hole_path, value_path);
                     match !stripped.matched {
                         true -> WindowProjectionOutcome {
                                 kind: WINDOW_PROJ_MALFORMED,
@@ -765,18 +775,19 @@ public machine remove_claim(
 
 // Mirrors `custody.rs::bind_result_claim` over an arbitrary-length claim slice.
 public machine bind_result_claim(
+    path_steps: @[|sp|::PathSegment],
     entries: @mutable [LiveClaimRow],
     entry_count: u64,
     claim_id: u64,
     result_place: u64,
-    binding_path: |af|::PathKey,
+    binding_path: |sp|::PathSpan,
     result_multiplicity: u8
 ) -> ClaimOutcome
     requires entry_count <= entries.length
     ensures result.count <= entries.length
     reaches none {
     let existing: ClaimLookup = find_claim(@entries[..], entry_count, claim_id);
-    match existing.found {
+    match existing.found || !|sp|::valid_runtime_path(path_steps, binding_path, false) {
         true -> ClaimOutcome { status: CUSTODY_ERR_MALFORMED, count: entry_count },
         false -> {
             let row: LiveClaimRow = live_claim_at(claim_id, result_place, binding_path, result_multiplicity);
@@ -804,6 +815,7 @@ public machine place_is_claimed(
 // declaration owns a collision, including an inactive projection at a call.
 // Check the exact same walk before writing either output table.
 machine merge_claim_rows(
+    path_steps: @[|sp|::PathSegment],
     entries: @[EntryClaimSpec],
     contents: @[ContentEntryClaimSpec],
     parameters: @[StructuralParamSpec],
@@ -832,7 +844,7 @@ machine merge_claim_rows(
             match {
                 content.claim_id == 0 || (j > 0 && contents[j - 1].claim_id >= content.claim_id) -> malformed,
                 i < entries.length && entries[i].claim_id == content.claim_id ->
-                    merge_claim_rows(entries, contents, parameters, transfer, rows, publish, i, j + 1, count, remaining - 1),
+                    merge_claim_rows(path_steps, entries, contents, parameters, transfer, rows, publish, i, j + 1, count, remaining - 1),
                 count >= rows.length -> full,
                 _ -> {
                     match publish {
@@ -841,7 +853,7 @@ machine merge_claim_rows(
                         },
                         false -> {}
                     };
-                    merge_claim_rows(entries, contents, parameters, transfer, rows, publish, i, j + 1, count + 1, remaining - 1)
+                    merge_claim_rows(path_steps, entries, contents, parameters, transfer, rows, publish, i, j + 1, count + 1, remaining - 1)
                 }
             }
         },
@@ -849,10 +861,12 @@ machine merge_claim_rows(
             let entry: EntryClaimSpec = entries[i];
             let param: ParamLookup = find_param_by_place_loop(parameters, parameters.length, entry.input_place, 0);
             match {
+                !|sp|::valid_runtime_path(path_steps, entry.path, false) -> malformed,
                 entry.claim_id == 0 || (i > 0 && entries[i - 1].claim_id >= entry.claim_id) -> malformed,
                 !param.found || param.index >= parameters.length -> malformed,
                 !parameters[param.index].has_value || parameters[param.index].multiplicity == |af|::MULT_UNRESTRICTED -> malformed,
-                transfer && !entry.is_active -> merge_claim_rows(entries, contents, parameters, transfer, rows, publish, i + 1, j, count, remaining - 1),
+                transfer && !entry.is_active ->
+                    merge_claim_rows(path_steps, entries, contents, parameters, transfer, rows, publish, i + 1, j, count, remaining - 1),
                 count >= rows.length -> full,
                 _ -> {
                     match publish {
@@ -861,7 +875,7 @@ machine merge_claim_rows(
                         },
                         false -> {}
                     };
-                    merge_claim_rows(entries, contents, parameters, transfer, rows, publish, i + 1, j, count + 1, remaining - 1)
+                    merge_claim_rows(path_steps, entries, contents, parameters, transfer, rows, publish, i + 1, j, count + 1, remaining - 1)
                 }
             }
         },
@@ -898,6 +912,7 @@ machine content_claim_row(
 }
 
 machine prepare_claim_rows(
+    path_steps: @[|sp|::PathSegment],
     entries: @[EntryClaimSpec],
     contents: @[ContentEntryClaimSpec],
     parameters: @[StructuralParamSpec],
@@ -910,16 +925,17 @@ machine prepare_claim_rows(
         true -> ClaimOutcome { status: CUSTODY_ERR_CAPACITY, count: 0 },
         false -> {
             let steps: u64 = entries.length + contents.length;
-            let checked: ClaimOutcome = merge_claim_rows(entries, contents, parameters, transfer, rows, false, 0, 0, 0, steps);
+            let checked: ClaimOutcome = merge_claim_rows(path_steps, entries, contents, parameters, transfer, rows, false, 0, 0, 0, steps);
             match checked.status == CUSTODY_OK {
                 false -> checked,
-                true -> merge_claim_rows(entries, contents, parameters, transfer, rows, true, 0, 0, 0, steps)
+                true -> merge_claim_rows(path_steps, entries, contents, parameters, transfer, rows, true, 0, 0, 0, steps)
             }
         }
     }
 }
 
 public machine bind_entry_claims(
+    path_steps: @[|sp|::PathSegment],
     entries: @[EntryClaimSpec],
     contents: @[ContentEntryClaimSpec],
     parameters: @[StructuralParamSpec],
@@ -927,16 +943,17 @@ public machine bind_entry_claims(
 ) -> ClaimOutcome
     ensures result.count <= rows.length
     reaches none {
-    prepare_claim_rows(entries, contents, parameters, false, rows)
+    prepare_claim_rows(path_steps, entries, contents, parameters, false, rows)
 }
 
 machine find_unique_returned_claim_loop(
+    path_steps: @[|sp|::PathSegment],
     returned_claims: @[ResultClaimBindingSpec],
     returned_count: u64,
     callee_entries: @[LiveClaimRow],
     callee_count: u64,
     source_place: u64,
-    target_path: |af|::PathKey,
+    target_path: |sp|::PathSpan,
     returned_index: u64,
     match_count: u8,
     matched_index: u64,
@@ -956,11 +973,12 @@ machine find_unique_returned_claim_loop(
         true -> {
             let returned: ResultClaimBindingSpec = returned_claims[returned_index];
             let held: ClaimLookup = find_claim(callee_entries, callee_count, returned.claim_id);
-            let is_hit: bool8 = |af|::path_eq(returned.path, target_path) && held.found && held.index < callee_count && callee_entries[held.index].has_place
-                && callee_entries[held.index].place == source_place && |af|::path_eq(callee_entries[held.index].path, returned.path);
+            let is_hit: bool8 = |af|::path_eq(path_steps, returned.path, target_path) && held.found && held.index < callee_count && callee_entries[held.index].has_place
+                && callee_entries[held.index].place == source_place && |af|::path_eq(path_steps, callee_entries[held.index].path, returned.path);
             match !is_hit {
                 true ->
                     find_unique_returned_claim_loop(
+                        path_steps,
                         returned_claims,
                         returned_count,
                         callee_entries,
@@ -976,6 +994,7 @@ machine find_unique_returned_claim_loop(
                     match match_count == 0u8 {
                         true ->
                             find_unique_returned_claim_loop(
+                                path_steps,
                                 returned_claims,
                                 returned_count,
                                 callee_entries,
@@ -995,6 +1014,7 @@ machine find_unique_returned_claim_loop(
 }
 
 machine rebind_result_claims_loop(
+    path_steps: @[|sp|::PathSegment],
     callee_entries: @[LiveClaimRow],
     callee_count: u64,
     source_place: u64,
@@ -1024,6 +1044,7 @@ machine rebind_result_claims_loop(
             let binding: ResultClaimBindingSpec = result_bindings[binding_index];
             let expected_multiplicity: u8 = live_claim_path_multiplicity(binding.path, result_multiplicity);
             let found: UniqueReturnedMatch = find_unique_returned_claim_loop(
+                path_steps,
                 returned_claims,
                 returned_count,
                 callee_entries,
@@ -1035,7 +1056,8 @@ machine rebind_result_claims_loop(
                 0u64,
                 0u64
             );
-            match found.match_count != 1u8 || found.returned_index >= returned_count || consumed_flags[found.returned_index] {
+            match !|sp|::valid_runtime_path(path_steps, binding.path, false) || found.match_count != 1u8 || found.returned_index >= returned_count
+                    || consumed_flags[found.returned_index] {
                 true -> ClaimOutcome {
                         status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH,
                         count: caller_count
@@ -1058,6 +1080,7 @@ machine rebind_result_claims_loop(
                                     },
                                 false ->
                                     rebind_result_claims_loop(
+                                        path_steps,
                                         callee_entries,
                                         callee_count,
                                         source_place,
@@ -1102,6 +1125,7 @@ machine result_binding_claim_seen_earlier_loop(
 }
 
 machine preflight_rebind_result_claims_loop(
+    path_steps: @[|sp|::PathSegment],
     callee_entries: @[LiveClaimRow],
     callee_count: u64,
     source_place: u64,
@@ -1129,6 +1153,7 @@ machine preflight_rebind_result_claims_loop(
             let binding: ResultClaimBindingSpec = result_bindings[binding_index];
             let expected_multiplicity: u8 = live_claim_path_multiplicity(binding.path, result_multiplicity);
             let found: UniqueReturnedMatch = find_unique_returned_claim_loop(
+                path_steps,
                 returned_claims,
                 returned_count,
                 callee_entries,
@@ -1140,7 +1165,8 @@ machine preflight_rebind_result_claims_loop(
                 0u64,
                 0u64
             );
-            match found.match_count != 1u8 || found.returned_index >= returned_count || consumed_flags[found.returned_index] {
+            match !|sp|::valid_runtime_path(path_steps, binding.path, false) || found.match_count != 1u8 || found.returned_index >= returned_count
+                    || consumed_flags[found.returned_index] {
                 true -> false,
                 false -> {
                     let held: ClaimLookup = find_claim(callee_entries, callee_count, found.claim_id);
@@ -1158,6 +1184,7 @@ machine preflight_rebind_result_claims_loop(
                                 false -> {
                                     consumed_flags[found.returned_index] = true;
                                     preflight_rebind_result_claims_loop(
+                                        path_steps,
                                         callee_entries,
                                         callee_count,
                                         source_place,
@@ -1183,6 +1210,7 @@ machine preflight_rebind_result_claims_loop(
 
 // Mirrors `custody.rs::rebind_structural_result_claims` over unbounded claim and scratch slices.
 public machine rebind_structural_result_claims(
+    path_steps: @[|sp|::PathSegment],
     caller_entries: @mutable [LiveClaimRow],
     caller_count: u64,
     callee_entries: @[LiveClaimRow],
@@ -1214,6 +1242,7 @@ public machine rebind_structural_result_claims(
         false -> {
             fill_bool_custody_loop(consumed_flags, returned_count, false, 0u64);
             let preflight_ok: bool8 = preflight_rebind_result_claims_loop(
+                path_steps,
                 callee_entries,
                 callee_count,
                 source_place,
@@ -1235,6 +1264,7 @@ public machine rebind_structural_result_claims(
                 false -> {
                     fill_bool_custody_loop(consumed_flags, returned_count, false, 0u64);
                     rebind_result_claims_loop(
+                        path_steps,
                         callee_entries,
                         callee_count,
                         source_place,
@@ -1256,6 +1286,7 @@ public machine rebind_structural_result_claims(
 }
 
 machine apply_completion_receipts_loop(
+    path_steps: @[|sp|::PathSegment],
     caller_args: @[StructuralArgSpec],
     arg_count: u64,
     receipts: @[CompletionReceiptSpec],
@@ -1289,14 +1320,15 @@ machine apply_completion_receipts_loop(
                                 count: remaining_count
                             },
                         false -> {
-                            let stripped: PathStripResult = path_strip_prefix(removed.removed.path, arg.path);
-                            match !stripped.matched || !|af|::path_eq(stripped.suffix, receipt.path) {
+                            let stripped: PathStripResult = path_strip_prefix(path_steps, removed.removed.path, arg.path);
+                            match !stripped.matched || !|af|::path_eq(path_steps, stripped.suffix, receipt.path) {
                                 true -> ClaimOutcome {
                                         status: CUSTODY_ERR_COMPLETION_RECEIPT_MISMATCH,
                                         count: remaining_count
                                     },
                                 false ->
                                     apply_completion_receipts_loop(
+                                        path_steps,
                                         caller_args,
                                         arg_count,
                                         receipts,
@@ -1335,6 +1367,7 @@ machine receipt_claim_seen_loop(
 }
 
 machine claim_row_overlaps_owned_args_loop(
+    path_steps: @[|sp|::PathSegment],
     caller_args: @[StructuralArgSpec],
     arg_count: u64,
     row: LiveClaimRow,
@@ -1348,15 +1381,20 @@ machine claim_row_overlaps_owned_args_loop(
         false -> false,
         true -> {
             let arg: StructuralArgSpec = caller_args[arg_cursor];
-            match arg.access == |af|::ACCESS_OWNED && row.has_place && row.place == arg.place && |af|::path_may_overlap(row.path, arg.path) {
+            match arg.access == |af|::ACCESS_OWNED && row.has_place && row.place == arg.place && |sp|::structural_paths_may_overlap(
+                    path_steps,
+                    row.path,
+                    arg.path
+                ) {
                 true -> true,
-                false -> claim_row_overlaps_owned_args_loop(caller_args, arg_count, row, arg_cursor + 1u64)
+                false -> claim_row_overlaps_owned_args_loop(path_steps, caller_args, arg_count, row, arg_cursor + 1u64)
             }
         }
     }
 }
 
 machine preflight_completion_receipts_loop(
+    path_steps: @[|sp|::PathSegment],
     caller_entries: @[LiveClaimRow],
     caller_count: u64,
     caller_args: @[StructuralArgSpec],
@@ -1387,11 +1425,12 @@ machine preflight_completion_receipts_loop(
                             match !row.has_place || row.place != arg.place {
                                 true -> false,
                                 false -> {
-                                    let stripped: PathStripResult = path_strip_prefix(row.path, arg.path);
-                                    match !stripped.matched || !|af|::path_eq(stripped.suffix, receipt.path) {
+                                    let stripped: PathStripResult = path_strip_prefix(path_steps, row.path, arg.path);
+                                    match !stripped.matched || !|af|::path_eq(path_steps, stripped.suffix, receipt.path) {
                                         true -> false,
                                         false ->
                                             preflight_completion_receipts_loop(
+                                                path_steps,
                                                 caller_entries,
                                                 caller_count,
                                                 caller_args,
@@ -1412,6 +1451,7 @@ machine preflight_completion_receipts_loop(
 }
 
 machine preflight_uncompleted_claims_overlap_owned_args_loop(
+    path_steps: @[|sp|::PathSegment],
     caller_entries: @[LiveClaimRow],
     caller_count: u64,
     caller_args: @[StructuralArgSpec],
@@ -1433,6 +1473,7 @@ machine preflight_uncompleted_claims_overlap_owned_args_loop(
             match receipt_claim_seen_loop(receipts, receipt_count, row.claim_id, 0u64) {
                 true ->
                     preflight_uncompleted_claims_overlap_owned_args_loop(
+                        path_steps,
                         caller_entries,
                         caller_count,
                         caller_args,
@@ -1442,10 +1483,11 @@ machine preflight_uncompleted_claims_overlap_owned_args_loop(
                         claim_index + 1u64
                     ),
                 false ->
-                    match claim_row_overlaps_owned_args_loop(caller_args, arg_count, row, 0u64) {
+                    match claim_row_overlaps_owned_args_loop(path_steps, caller_args, arg_count, row, 0u64) {
                         true -> true,
                         false ->
                             preflight_uncompleted_claims_overlap_owned_args_loop(
+                                path_steps,
                                 caller_entries,
                                 caller_count,
                                 caller_args,
@@ -1462,6 +1504,7 @@ machine preflight_uncompleted_claims_overlap_owned_args_loop(
 
 // Mirrors `custody.rs::complete_claims` over an unbounded claim slice.
 public machine complete_claims(
+    path_steps: @[|sp|::PathSegment],
     caller_entries: @mutable [LiveClaimRow],
     caller_count: u64,
     caller_args: @[StructuralArgSpec],
@@ -1474,8 +1517,18 @@ public machine complete_claims(
     requires receipt_count <= receipts.length
     ensures result.count <= caller_entries.length
     reaches none {
-    let receipts_valid: bool8 = preflight_completion_receipts_loop(@caller_entries[..], caller_count, caller_args, arg_count, receipts, receipt_count, 0u64);
+    let receipts_valid: bool8 = preflight_completion_receipts_loop(
+        path_steps,
+        @caller_entries[..],
+        caller_count,
+        caller_args,
+        arg_count,
+        receipts,
+        receipt_count,
+        0u64
+    );
     match !receipts_valid || preflight_uncompleted_claims_overlap_owned_args_loop(
+            path_steps,
             @caller_entries[..],
             caller_count,
             caller_args,
@@ -1488,364 +1541,82 @@ public machine complete_claims(
                 status: CUSTODY_ERR_COMPLETION_RECEIPT_MISMATCH,
                 count: caller_count
             },
-        false -> apply_completion_receipts_loop(caller_args, arg_count, receipts, receipt_count, 0u64, caller_entries, caller_count)
+        false -> apply_completion_receipts_loop(path_steps, caller_args, arg_count, receipts, receipt_count, 0u64, caller_entries, caller_count)
     }
 }
 
-machine stage_window_store_claims_loop(
-    snapshot_entries: @[LiveClaimRow],
-    snapshot_count: u64,
+// As in the interpreter, migrate a claim in the working table only if its
+// original binding lies under the incoming value. Compare the new path with
+// the remaining live claims after retiring that binding.
+machine move_window(
+    path_steps: @mutable [|sp|::PathSegment],
+    path_end: @mutable u64,
+    snapshot: @[LiveClaimRow],
+    working: @mutable [LiveClaimRow],
+    count: u64,
     dest_is_owned: bool8,
     dest_place: u64,
-    dest_path: |af|::PathKey,
+    dest_path: |sp|::PathSpan,
     value_place: u64,
-    value_path: |af|::PathKey,
-    snapshot_index: u64,
-    claim_entries: @mutable [LiveClaimRow],
-    claim_count: u64
+    value_path: |sp|::PathSpan,
+    index: u64
 ) -> ClaimOutcome
-    requires snapshot_count <= snapshot_entries.length
-    requires snapshot_index <= snapshot_count
-    requires claim_count <= claim_entries.length
-    ensures result.count <= claim_entries.length
-    terminates by snapshot_count - snapshot_index
-    reaches none {
-    match snapshot_index < snapshot_count {
-        false -> ClaimOutcome { status: CUSTODY_OK, count: claim_count },
-        true -> {
-            let row: LiveClaimRow = snapshot_entries[snapshot_index];
-            match !row.has_place || row.place != value_place {
-                true ->
-                    stage_window_store_claims_loop(
-                        snapshot_entries,
-                        snapshot_count,
-                        dest_is_owned,
-                        dest_place,
-                        dest_path,
-                        value_place,
-                        value_path,
-                        snapshot_index + 1u64,
-                        claim_entries,
-                        claim_count
-                    ),
-                false -> {
-                    let stripped: PathStripResult = path_strip_prefix(row.path, value_path);
-                    match !stripped.matched {
-                        true ->
-                            stage_window_store_claims_loop(
-                                snapshot_entries,
-                                snapshot_count,
+    requires index <= snapshot.length && count <= working.length
+    ensures result.count <= working.length
+    terminates by snapshot.length - index {
+    transition {
+        index == snapshot.length -> ClaimOutcome { status: CUSTODY_OK, count: count },
+        _ -> {
+            let row: LiveClaimRow = snapshot[index];
+            let relative: PathStripResult = path_strip_prefix(@path_steps[..], row.path, value_path);
+            match {
+                !row.has_place || row.place != value_place || !relative.matched ->
+                    move_window(path_steps, path_end, snapshot, working, count, dest_is_owned, dest_place, dest_path, value_place, value_path, index + 1),
+                _ -> {
+                    let removed: ClaimRemoveOutcome = remove_claim(working, count, row.claim_id);
+                    match {
+                        removed.count > working.length -> ClaimOutcome { status: CUSTODY_ERR_MALFORMED, count: count },
+                        !dest_is_owned ->
+                            move_window(
+                                path_steps,
+                                path_end,
+                                snapshot,
+                                working,
+                                removed.count,
                                 dest_is_owned,
                                 dest_place,
                                 dest_path,
                                 value_place,
                                 value_path,
-                                snapshot_index + 1u64,
-                                claim_entries,
-                                claim_count
+                                index + 1
                             ),
-                        false -> {
-                            let removed: ClaimRemoveOutcome = remove_claim(claim_entries, claim_count, row.claim_id);
-                            match !dest_is_owned {
-                                true ->
-                                    stage_window_store_claims_loop(
-                                        snapshot_entries,
-                                        snapshot_count,
-                                        dest_is_owned,
-                                        dest_place,
-                                        dest_path,
-                                        value_place,
-                                        value_path,
-                                        snapshot_index + 1u64,
-                                        claim_entries,
-                                        removed.count
-                                    ),
-                                false -> {
-                                    let joined: PathConcatResult = path_concat(dest_path, stripped.suffix);
-                                    match !joined.ok {
-                                        true -> ClaimOutcome { status: CUSTODY_ERR_CAPACITY, count: removed.count },
-                                        false ->
-                                            match remaining_overlaps_owned_arg_inner(@claim_entries[..], removed.count, dest_place, joined.combined, 0u64) {
-                                                true -> ClaimOutcome {
-                                                        status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH,
-                                                        count: removed.count
-                                                    },
-                                                false -> {
-                                                    let restored: LiveClaimRow = LiveClaimRow {
-                                                        claim_id: row.claim_id,
-                                                        has_place: true,
-                                                        place: dest_place,
-                                                        path: joined.combined,
-                                                        has_multiplicity: row.has_multiplicity,
-                                                        multiplicity: row.multiplicity
-                                                    };
-                                                    let inserted: ClaimInsertOutcome = insert_claim(claim_entries, removed.count, restored);
-                                                    match !inserted.ok {
-                                                        true -> ClaimOutcome { status: CUSTODY_ERR_CAPACITY, count: removed.count },
-                                                        false ->
-                                                            stage_window_store_claims_loop(
-                                                                snapshot_entries,
-                                                                snapshot_count,
-                                                                dest_is_owned,
-                                                                dest_place,
-                                                                dest_path,
-                                                                value_place,
-                                                                value_path,
-                                                                snapshot_index + 1u64,
-                                                                claim_entries,
-                                                                inserted.count
-                                                            )
-                                                    }
-                                                }
-                                            }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine matching_snapshot_has_claim_id_range_loop(
-    snapshot_entries: @[LiveClaimRow],
-    start_index: u64,
-    end_index: u64,
-    value_place: u64,
-    value_path: |af|::PathKey,
-    target_claim_id: u64
-) -> bool8
-    requires start_index <= end_index
-    requires end_index <= snapshot_entries.length
-    terminates by end_index - start_index
-    reaches none {
-    match start_index < end_index {
-        false -> false,
-        true -> {
-            let row: LiveClaimRow = snapshot_entries[start_index];
-            let matches_window: bool8 = row.has_place && row.place == value_place && |af|::path_starts_with(row.path, value_path);
-            match matches_window && row.claim_id == target_claim_id {
-                true -> true,
-                false -> matching_snapshot_has_claim_id_range_loop(snapshot_entries, start_index + 1u64, end_index, value_place, value_path, target_claim_id)
-            }
-        }
-    }
-}
-
-machine preflight_window_earlier_migrated_overlap_loop(
-    snapshot_entries: @[LiveClaimRow],
-    limit: u64,
-    dest_path: |af|::PathKey,
-    value_place: u64,
-    value_path: |af|::PathKey,
-    current_claim_id: u64,
-    target_path: |af|::PathKey,
-    cursor: u64
-) -> bool8
-    requires limit <= snapshot_entries.length
-    requires cursor <= limit
-    terminates by limit - cursor
-    reaches none {
-    match cursor < limit {
-        false -> false,
-        true -> {
-            let row: LiveClaimRow = snapshot_entries[cursor];
-            let stripped: PathStripResult = path_strip_prefix(row.path, value_path);
-            let active_earlier: bool8 = row.has_place && row.place == value_place && stripped.matched && row.claim_id != current_claim_id && !matching_snapshot_has_claim_id_range_loop(
-                snapshot_entries,
-                cursor + 1u64,
-                limit,
-                value_place,
-                value_path,
-                row.claim_id
-            );
-            match !active_earlier {
-                true ->
-                    preflight_window_earlier_migrated_overlap_loop(
-                        snapshot_entries,
-                        limit,
-                        dest_path,
-                        value_place,
-                        value_path,
-                        current_claim_id,
-                        target_path,
-                        cursor + 1u64
-                    ),
-                false -> {
-                    let joined: PathConcatResult = path_concat(dest_path, stripped.suffix);
-                    match joined.ok && |af|::path_may_overlap(joined.combined, target_path) {
-                        true -> true,
-                        false ->
-                            preflight_window_earlier_migrated_overlap_loop(
-                                snapshot_entries,
-                                limit,
-                                dest_path,
-                                value_place,
-                                value_path,
-                                current_claim_id,
-                                target_path,
-                                cursor + 1u64
-                            )
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine preflight_window_unmigrated_overlap_loop(
-    claim_entries: @[LiveClaimRow],
-    claim_count: u64,
-    snapshot_entries: @[LiveClaimRow],
-    removed_limit: u64,
-    dest_place: u64,
-    value_place: u64,
-    value_path: |af|::PathKey,
-    target_path: |af|::PathKey,
-    claim_cursor: u64
-) -> bool8
-    requires claim_count <= claim_entries.length
-    requires removed_limit <= snapshot_entries.length
-    requires claim_cursor <= claim_count
-    terminates by claim_count - claim_cursor
-    reaches none {
-    match claim_cursor < claim_count {
-        false -> false,
-        true -> {
-            let held: LiveClaimRow = claim_entries[claim_cursor];
-            let overlaps_dest: bool8 = held.has_place && held.place == dest_place && |af|::path_may_overlap(held.path, target_path);
-            match overlaps_dest && !matching_snapshot_has_claim_id_range_loop(snapshot_entries, 0u64, removed_limit, value_place, value_path, held.claim_id) {
-                true -> true,
-                false ->
-                    preflight_window_unmigrated_overlap_loop(
-                        claim_entries,
-                        claim_count,
-                        snapshot_entries,
-                        removed_limit,
-                        dest_place,
-                        value_place,
-                        value_path,
-                        target_path,
-                        claim_cursor + 1u64
-                    )
-            }
-        }
-    }
-}
-
-machine preflight_stage_window_store_claims_loop(
-    snapshot_entries: @[LiveClaimRow],
-    snapshot_count: u64,
-    claim_entries: @[LiveClaimRow],
-    claim_count: u64,
-    dest_place: u64,
-    dest_path: |af|::PathKey,
-    value_place: u64,
-    value_path: |af|::PathKey,
-    snapshot_index: u64,
-    simulated_count: u64
-) -> u8
-    requires snapshot_count <= snapshot_entries.length
-    requires claim_count <= claim_entries.length
-    requires snapshot_index <= snapshot_count
-    requires simulated_count <= claim_entries.length
-    terminates by snapshot_count - snapshot_index
-    reaches none {
-    match snapshot_index < snapshot_count {
-        false -> CUSTODY_OK,
-        true -> {
-            let row: LiveClaimRow = snapshot_entries[snapshot_index];
-            match !row.has_place || row.place != value_place {
-                true ->
-                    preflight_stage_window_store_claims_loop(
-                        snapshot_entries,
-                        snapshot_count,
-                        claim_entries,
-                        claim_count,
-                        dest_place,
-                        dest_path,
-                        value_place,
-                        value_path,
-                        snapshot_index + 1u64,
-                        simulated_count
-                    ),
-                false -> {
-                    let stripped: PathStripResult = path_strip_prefix(row.path, value_path);
-                    match !stripped.matched {
-                        true ->
-                            preflight_stage_window_store_claims_loop(
-                                snapshot_entries,
-                                snapshot_count,
-                                claim_entries,
-                                claim_count,
-                                dest_place,
-                                dest_path,
-                                value_place,
-                                value_path,
-                                snapshot_index + 1u64,
-                                simulated_count
-                            ),
-                        false -> {
-                            let joined: PathConcatResult = path_concat(dest_path, stripped.suffix);
-                            match !joined.ok {
-                                true -> CUSTODY_ERR_CAPACITY,
-                                false -> {
-                                    let overlaps_earlier: bool8 = preflight_window_earlier_migrated_overlap_loop(
-                                        snapshot_entries,
-                                        snapshot_index,
-                                        dest_path,
-                                        value_place,
-                                        value_path,
-                                        row.claim_id,
-                                        joined.combined,
-                                        0u64
-                                    );
-                                    let overlaps_unmigrated: bool8 = preflight_window_unmigrated_overlap_loop(
-                                        claim_entries,
-                                        claim_count,
-                                        snapshot_entries,
-                                        snapshot_index + 1u64,
-                                        dest_place,
-                                        value_place,
-                                        value_path,
-                                        joined.combined,
-                                        0u64
-                                    );
-                                    match overlaps_earlier || overlaps_unmigrated {
-                                        true -> CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH,
-                                        false -> {
-                                            let already_in_table: bool8 = find_claim(claim_entries, claim_count, row.claim_id).found || matching_snapshot_has_claim_id_range_loop(
-                                                snapshot_entries,
-                                                0u64,
-                                                snapshot_index,
+                        _ -> {
+                            let joined: PathConcatResult = path_concat(path_steps, path_end, dest_path, relative.suffix);
+                            match {
+                                !joined.ok -> ClaimOutcome { status: CUSTODY_ERR_CAPACITY, count: count },
+                                remaining_overlaps_owned_arg_inner(@path_steps[..], @working[..], removed.count, dest_place, joined.combined, 0) ->
+                                    ClaimOutcome { status: CUSTODY_ERR_CLAIM_TRANSFER_MISMATCH, count: count },
+                                _ -> {
+                                    mutable restored: LiveClaimRow = row;
+                                    restored.place = dest_place;
+                                    restored.path = joined.combined;
+                                    let added: ClaimInsertOutcome = insert_claim(working, removed.count, restored);
+                                    match added.ok && added.count <= working.length {
+                                        false -> ClaimOutcome { status: CUSTODY_ERR_CAPACITY, count: count },
+                                        true ->
+                                            move_window(
+                                                path_steps,
+                                                path_end,
+                                                snapshot,
+                                                working,
+                                                added.count,
+                                                dest_is_owned,
+                                                dest_place,
+                                                dest_path,
                                                 value_place,
                                                 value_path,
-                                                row.claim_id
-                                            );
-                                            match !already_in_table && simulated_count >= claim_entries.length {
-                                                true -> CUSTODY_ERR_CAPACITY,
-                                                false -> {
-                                                    let next_count: u64 = match already_in_table {
-                                                        true -> simulated_count,
-                                                        false -> simulated_count + 1u64
-                                                    };
-                                                    preflight_stage_window_store_claims_loop(
-                                                        snapshot_entries,
-                                                        snapshot_count,
-                                                        claim_entries,
-                                                        claim_count,
-                                                        dest_place,
-                                                        dest_path,
-                                                        value_place,
-                                                        value_path,
-                                                        snapshot_index + 1u64,
-                                                        next_count
-                                                    )
-                                                }
-                                            }
-                                        }
+                                                index + 1
+                                            )
                                     }
                                 }
                             }
@@ -1857,64 +1628,87 @@ machine preflight_stage_window_store_claims_loop(
     }
 }
 
-// Mirrors `custody.rs::windows::stage_window_store_claims` over unbounded snapshot and working claim slices.
+machine valid_claim_paths(
+    steps: @[|sp|::PathSegment],
+    claims: @[LiveClaimRow],
+    index: u64
+) -> bool8
+    requires index <= claims.length
+    terminates by claims.length - index {
+    transition {
+        index == claims.length -> true,
+        !|sp|::valid_runtime_path(steps, claims[index].path, false) -> false,
+        _ -> valid_claim_paths(steps, claims, index + 1)
+    }
+}
+
+machine copy_claims(
+    source: @[LiveClaimRow],
+    destination: @mutable [LiveClaimRow],
+    remaining: u64
+)
+    requires remaining <= source.length && remaining <= destination.length
+    terminates by remaining {
+    transition {
+        remaining == 0 -> {},
+        _ -> {
+            destination[remaining - 1] = source[remaining - 1];
+            copy_claims(source, destination, remaining - 1)
+        }
+    }
+}
+
+// Publish only after staging succeeds. Scratch rows and unpublished steps
+// can be reused immediately on any error.
 public machine stage_window_store_claims(
+    path_steps: @mutable [|sp|::PathSegment],
+    path_end: @mutable u64,
+    scratch: @mutable [LiveClaimRow],
     snapshot_entries: @[LiveClaimRow],
     snapshot_count: u64,
     claim_entries: @mutable [LiveClaimRow],
     claim_count: u64,
     dest_is_owned: bool8,
     dest_place: u64,
-    dest_path: |af|::PathKey,
+    dest_path: |sp|::PathSpan,
     value_place: u64,
-    value_path: |af|::PathKey
+    value_path: |sp|::PathSpan
 ) -> ClaimOutcome
-    requires snapshot_count <= snapshot_entries.length
-    requires claim_count <= claim_entries.length
-    ensures result.count <= claim_entries.length
-    reaches none {
-    match dest_is_owned {
-        false ->
-            stage_window_store_claims_loop(
-                snapshot_entries,
-                snapshot_count,
+    requires snapshot_count <= snapshot_entries.length && claim_count <= claim_entries.length
+    ensures result.count <= claim_entries.length {
+    let start: u64 = $path_end;
+    transition {
+        start > path_steps.length || claim_count > scratch.length -> ClaimOutcome { status: CUSTODY_ERR_CAPACITY, count: claim_count },
+        !valid_claim_paths(@path_steps[..start], @snapshot_entries[..snapshot_count], 0) || !valid_claim_paths(@path_steps[..start], @claim_entries[..claim_count], 0) || !|sp|::valid_runtime_path(@path_steps[..start], dest_path, true) || !|sp|::valid_runtime_path(@path_steps[..start], value_path, false) ->
+            ClaimOutcome { status: CUSTODY_ERR_MALFORMED, count: claim_count },
+        _ -> {
+            copy_claims(@claim_entries[..], scratch, claim_count);
+            let result: ClaimOutcome = move_window(
+                path_steps,
+                path_end,
+                @snapshot_entries[..snapshot_count],
+                scratch,
+                claim_count,
                 dest_is_owned,
                 dest_place,
                 dest_path,
                 value_place,
                 value_path,
-                0u64,
-                claim_entries,
-                claim_count
-            ),
-        true -> {
-            let preflight_status: u8 = preflight_stage_window_store_claims_loop(
-                snapshot_entries,
-                snapshot_count,
-                @claim_entries[..],
-                claim_count,
-                dest_place,
-                dest_path,
-                value_place,
-                value_path,
-                0u64,
-                claim_count
+                0
             );
-            match preflight_status != CUSTODY_OK {
-                true -> ClaimOutcome { status: preflight_status, count: claim_count },
-                false ->
-                    stage_window_store_claims_loop(
-                        snapshot_entries,
-                        snapshot_count,
-                        dest_is_owned,
-                        dest_place,
-                        dest_path,
-                        value_place,
-                        value_path,
-                        0u64,
-                        claim_entries,
-                        claim_count
-                    )
+            match {
+                result.status != CUSTODY_OK -> {
+                    $path_end = start;
+                    ClaimOutcome { status: result.status, count: claim_count }
+                },
+                result.count > claim_entries.length || result.count > scratch.length -> {
+                    $path_end = start;
+                    ClaimOutcome { status: CUSTODY_ERR_CAPACITY, count: claim_count }
+                },
+                _ -> {
+                    copy_claims(@scratch[..], claim_entries, result.count);
+                    result
+                }
             }
         }
     }
@@ -1943,6 +1737,7 @@ machine active_transfer_has_claim_id_loop(
 }
 
 machine preflight_surviving_caller_overlap_loop(
+    path_steps: @[|sp|::PathSegment],
     caller_entries: @[LiveClaimRow],
     caller_count: u64,
     caller_args: @[StructuralArgSpec],
@@ -1964,6 +1759,7 @@ machine preflight_surviving_caller_overlap_loop(
             match active_transfer_has_claim_id_loop(transfers, transfer_count, row.claim_id, 0u64) {
                 true ->
                     preflight_surviving_caller_overlap_loop(
+                        path_steps,
                         caller_entries,
                         caller_count,
                         caller_args,
@@ -1973,10 +1769,11 @@ machine preflight_surviving_caller_overlap_loop(
                         claim_cursor + 1u64
                     ),
                 false ->
-                    match claim_row_overlaps_owned_args_loop(caller_args, arg_count, row, 0u64) {
+                    match claim_row_overlaps_owned_args_loop(path_steps, caller_args, arg_count, row, 0u64) {
                         true -> true,
                         false ->
                             preflight_surviving_caller_overlap_loop(
+                                path_steps,
                                 caller_entries,
                                 caller_count,
                                 caller_args,
@@ -2061,6 +1858,7 @@ machine queue_entries(
 // Equal paths consume declarations in source order. A skipped inactive
 // projection still has to name a declared input and cannot consume a live row.
 machine match_entry(
+    path_steps: @[|sp|::PathSegment],
     entries: @[EntryClaimSpec],
     links: @mutable [ClaimLink],
     transfer: ClaimTransferSpec,
@@ -2072,18 +1870,19 @@ machine match_entry(
     reaches none {
     transition {
         remaining == 0 || cursor >= entries.length -> false,
-        entries[cursor].is_active == transfer.is_active && !links[cursor].matched && |af|::path_eq(entries[cursor].path, transfer.path) -> {
+        entries[cursor].is_active == transfer.is_active && !links[cursor].matched && |af|::path_eq(path_steps, entries[cursor].path, transfer.path) -> {
             links[cursor].matched = transfer.is_active;
             true
         },
         _ -> {
             let next: u64 = links[cursor].next;
-            match_entry(entries, links, transfer, next, remaining - 1)
+            match_entry(path_steps, entries, links, transfer, next, remaining - 1)
         }
     }
 }
 
 machine transfer_matches_caller(
+    path_steps: @[|sp|::PathSegment],
     caller: @[LiveClaimRow],
     argument: StructuralArgSpec,
     transfer: ClaimTransferSpec
@@ -2095,13 +1894,14 @@ machine transfer_matches_caller(
         !held.found || held.index >= caller.length -> false,
         _ -> {
             let row: LiveClaimRow = caller[held.index];
-            let suffix: PathStripResult = path_strip_prefix(row.path, argument.path);
-            row.has_place && row.place == argument.place && suffix.matched && |af|::path_eq(suffix.suffix, transfer.path)
+            let suffix: PathStripResult = path_strip_prefix(path_steps, row.path, argument.path);
+            row.has_place && row.place == argument.place && suffix.matched && |af|::path_eq(path_steps, suffix.suffix, transfer.path)
         }
     }
 }
 
 machine match_transfers(
+    path_steps: @[|sp|::PathSegment],
     caller: @[LiveClaimRow],
     arguments: @[StructuralArgSpec],
     transfers: @[ClaimTransferSpec],
@@ -2122,9 +1922,9 @@ machine match_transfers(
             let arg: u64 = transfer.argument_index;
             match {
                 transfer.claim_id == 0 || arg >= arguments.length -> false,
-                !transfer_matches_caller(caller, arguments[arg], transfer) -> false,
-                !match_entry(entries, links, transfer, queues[arg].head, entries.length) -> false,
-                _ -> match_transfers(caller, arguments, transfers, entries, queues, links, index + 1)
+                !transfer_matches_caller(path_steps, caller, arguments[arg], transfer) -> false,
+                !match_entry(path_steps, entries, links, transfer, queues[arg].head, entries.length) -> false,
+                _ -> match_transfers(path_steps, caller, arguments, transfers, entries, queues, links, index + 1)
             }
         }
     }
@@ -2168,6 +1968,7 @@ machine retain_survivors(
 // Caller contains just the live prefix. The callee and caller are untouched
 // until matching, surviving ownership and both output capacities are known.
 public machine transfer_claims(
+    path_steps: @[|sp|::PathSegment],
     caller: @mutable [LiveClaimRow],
     arguments: @[StructuralArgSpec],
     transfers: @[ClaimTransferSpec],
@@ -2198,11 +1999,13 @@ public machine transfer_claims(
             clear_queues(@mutable queues[..parameters.length], entries.length, 0);
             match {
                 !queue_entries(entries, parameters, @mutable queues[..parameters.length], @mutable links[..entries.length], 0) -> mismatch,
-                !match_transfers(@caller[..], arguments, transfers, entries, @queues[..parameters.length], @mutable links[..entries.length], 0) -> mismatch,
-                preflight_surviving_caller_overlap_loop(@caller[..], caller.length, arguments, arguments.length, transfers, transfers.length, 0) -> mismatch,
+                !match_transfers(path_steps, @caller[..], arguments, transfers, entries, @queues[..parameters.length], @mutable links[..entries.length], 0) ->
+                    mismatch,
+                preflight_surviving_caller_overlap_loop(path_steps, @caller[..], caller.length, arguments, arguments.length, transfers, transfers.length, 0) ->
+                    mismatch,
                 !all_entries_matched(entries, @links[..entries.length], 0) -> mismatch,
                 _ -> {
-                    let prepared: ClaimOutcome = prepare_claim_rows(entries, contents, parameters, true, callee);
+                    let prepared: ClaimOutcome = prepare_claim_rows(path_steps, entries, contents, parameters, true, callee);
                     match {
                         prepared.status == CUSTODY_ERR_CAPACITY -> capacity,
                         prepared.status != CUSTODY_OK -> mismatch,
