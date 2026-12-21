@@ -5482,11 +5482,12 @@ public machine test_record_function_binds_owned_context(
             bufs.tables.structural_types[1].header.shape.declares_requires = true;
             require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
             summary.sections.semantic_len = length;
-            require_ok(|eng|::index_record_value(semantic, @summary, @bufs.tables, 100, 31, 32, @mutable bufs.vm));
+            require_ok(|eng|::index_record_value(semantic, @summary, @bufs.tables, 100, @mutable bufs.vm));
+            require_ok(bufs.vm.prepared_record.record_type == 31 && bufs.vm.prepared_record.context_type == 32);
             require_ok(bufs.vm.field_map_count > 0 && bufs.vm.next_root_id == 0 && bufs.vm.frame_depth == 0);
             require_ok(|eng|::run_record_value(semantic, 0, @bufs.tables, @mutable bufs.vm) in |eng|::RunEvent::NoTargetEntry);
             require_ok(bufs.vm.prepared_record.machine_id == 0 && bufs.vm.entry_result in |st|::EntryResult::Absent);
-            require_ok(|eng|::index_record_value(semantic, @summary, @bufs.tables, 100, 31, 32, @mutable bufs.vm));
+            require_ok(|eng|::index_record_value(semantic, @summary, @bufs.tables, 100, @mutable bufs.vm));
             let root: u64 = |st|::fresh_root_id(@mutable bufs.vm);
             let path: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 2);
             require_ok(|st|::append_initial_scalar(@mutable bufs.vm, root, path, |vals|::u64_val(73)));
@@ -5507,9 +5508,13 @@ public machine test_record_function_binds_owned_context(
             let empty: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 8);
             require_ok(empty.found && |st|::opaque_identity(@bufs.vm, empty.binding) == 0);
             bufs.tables.machines[0].contract.erased_proof_formal_count = 1;
+            require_ok(!|eng|::index_record_value(semantic, @summary, @bufs.tables, 100, @mutable bufs.vm));
+            require_ok(bufs.vm.prepared_record.machine_id == 0);
             require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
             bufs.tables.machines[0].contract.erased_proof_formal_count = 0;
             bufs.tables.structural_types[1].header.owns_linear_claim = true;
+            require_ok(!|eng|::index_record_value(semantic, @summary, @bufs.tables, 100, @mutable bufs.vm));
+            require_ok(bufs.vm.prepared_record.machine_id == 0);
             require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
             bufs.tables.structural_types[1].header.owns_linear_claim = false;
             bufs.tables.structural_types[2].header.shape.declares_requires = true;
@@ -5522,6 +5527,8 @@ public machine test_record_function_binds_owned_context(
             require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
             input.context_type = 32;
             bufs.tables.machines[0].contract.structural_parameters_start = borrowed;
+            require_ok(!|eng|::index_record_value(semantic, @summary, @bufs.tables, 100, @mutable bufs.vm));
+            require_ok(bufs.vm.prepared_record.machine_id == 0);
             require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
             require_ok(bufs.vm.entry_result in |st|::EntryResult::Absent && bufs.vm.frame_depth == 0);
         }

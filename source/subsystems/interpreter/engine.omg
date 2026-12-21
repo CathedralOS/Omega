@@ -1651,12 +1651,14 @@ machine access_inputs(
     }
 }
 
-machine owned_parameters(
+// A typed writer binds both types from this contract. The launcher with
+// prebuilt inputs must match the IDs it already used to build them.
+machine bind_owned_parameters(
     semantic: @[u8],
     entry: |catalog|::MachineEntryRow,
     inputs: @[|access_calling|::AccessViewInputRow],
-    record_type: u64,
-    context_type: u64
+    input: @mutable EntryInput,
+    from_signature: bool
 ) -> bool {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: entry.contract.structural_parameters_start };
     let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, semantic);
@@ -1667,8 +1669,16 @@ machine owned_parameters(
         _ -> {
             let argument: EntryParameter = entry_parameter(@mutable reader, semantic, 0);
             let context: EntryParameter = entry_parameter(@mutable reader, semantic, 1);
-            argument.access == |tags|::ACCESS_OWNED && context.access == |tags|::ACCESS_OWNED && argument.place != 0 && context.place != 0 && argument.place != context.place
-                && argument.type_id == record_type && context.type_id == context_type
+            transition {
+                argument.access != |tags|::ACCESS_OWNED || context.access != |tags|::ACCESS_OWNED -> false,
+                argument.place == 0 || context.place == 0 || argument.place == context.place -> false,
+                !from_signature -> argument.type_id == input.record_type && context.type_id == input.context_type,
+                _ -> {
+                    input.record_type = argument.type_id;
+                    input.context_type = context.type_id;
+                    true
+                }
+            }
         }
     }
 }
@@ -1870,7 +1880,7 @@ machine init_with_requests(
     vm: @mutable |st|::InterpreterState
 ) -> u8 {
     mutable entry: IndexedEntry;
-    let status: u8 = index_entry(semantic, summary, tables, work_budget, input, spans, bytes, calls, vm, @mutable entry);
+    let status: u8 = index_entry(semantic, summary, tables, work_budget, input, false, spans, bytes, calls, vm, @mutable entry);
     let machines: u64 = summary.counts.machine_count;
     let types: u64 = summary.counts.structural_type_count;
     transition {
@@ -1896,6 +1906,7 @@ machine index_entry(
     tables: @|catalog|::ModuleCatalogTables,
     work_budget: u64,
     input: @mutable EntryInput,
+    from_signature: bool,
     spans: @[|views|::FieldSpan],
     bytes: @[u8],
     calls: @[|requests|::Site],
@@ -1942,15 +1953,15 @@ machine index_entry(
                                 true -> linux_cli_element(semantic, stypes, entry_m, @tables.access_view_inputs[..access_count]),
                                 false -> 0
                             };
+                            let owned: bool = from_signature || input.context_type != 0;
+                            let bound: bool = !owned || (!input.linux_cli && calls.length == 0 && summary.counts.boundary_machine_count == 0 && access_count <= tables.access_view_inputs.length
+                                && bind_owned_parameters(semantic, entry_m, @tables.access_view_inputs[..access_count], input, from_signature));
                             let shape: RecordShape = match input.record_type == 0 {
                                 true -> RecordShape::Plain,
                                 false -> record_shape(stypes, input.record_type, input.context_type != 0)
                             };
                             let admissible: bool = match {
-                                input.context_type != 0 && (input.linux_cli || input.record_type == 0 || calls.length != 0 || summary.counts.boundary_machine_count != 0) ->
-                                    false,
-                                input.context_type != 0 && (access_count > tables.access_view_inputs.length || !owned_parameters(semantic, entry_m, @tables.access_view_inputs[..access_count], input.record_type, input.context_type)) ->
-                                    false,
+                                !bound -> false,
                                 input.linux_cli && (cli_element == 0 || input.record_type != 0 || input.contents.has_scalar || input.contents.sequence_field_id != 0 || calls.length != 0) ->
                                     false,
                                 !input.linux_cli && input.record_type == 0 ->
@@ -7517,8 +7528,6 @@ public machine prepare_record_value(
     artifact: @[u8],
     fingerprint: [u8; 32],
     bound_entry: u64,
-    record_type: u64,
-    context_type: u64,
     work_budget: u64,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
@@ -7541,7 +7550,7 @@ public machine prepare_record_value(
                     let review: |report|::ExecutionReview = |report|::execution_review(semantic, @summary, tables, 0);
                     transition {
                         !(review.dispatch in |report|::ExecutionCalls::Ready) -> RecordPreparation::Stopped { event: RunEvent::SynchronizationRefused },
-                        !index_record_value(semantic, @summary, tables, work_budget, record_type, context_type, vm) -> RecordPreparation::InvalidInput,
+                        !index_record_value(semantic, @summary, tables, work_budget, vm) -> RecordPreparation::InvalidInput,
                         _ -> RecordPreparation::Ready { summary: summary }
                     }
                 }
@@ -7555,23 +7564,20 @@ machine index_record_value(
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
     work_budget: u64,
-    record_type: u64,
-    context_type: u64,
     vm: @mutable |st|::InterpreterState
 ) -> bool {
     let calls: [|requests|::Site; 0] = [];
     let spans: [|views|::FieldSpan; 0] = [];
     mutable entry: IndexedEntry;
-    mutable input: EntryInput = EntryInput { record_type: record_type, context_type: context_type, .. };
+    mutable input: EntryInput = EntryInput { .. };
     transition {
-        record_type == 0 || context_type == 0 -> false,
-        index_entry(semantic, summary, tables, work_budget, @mutable input, @spans[..], "", @calls[..], vm, @mutable entry) != INIT_OK -> false,
+        index_entry(semantic, summary, tables, work_budget, @mutable input, true, @spans[..], "", @calls[..], vm, @mutable entry) != INIT_OK -> false,
         _ -> {
             vm.waiting.summary = $summary;
             vm.prepared_record = |st|::PreparedRecord {
                 machine_id: entry.id,
-                record_type: record_type,
-                context_type: context_type
+                record_type: input.record_type,
+                context_type: input.context_type
             };
             true
         }
