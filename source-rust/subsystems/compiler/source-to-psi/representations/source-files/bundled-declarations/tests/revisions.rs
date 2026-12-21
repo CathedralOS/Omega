@@ -218,3 +218,43 @@ fn foundation_import_digests_match_the_authenticated_library() {
         );
     }
 }
+
+#[test]
+fn installed_library_core_sources_match_the_authenticated_library() {
+    let installed = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../../../../../source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/installed/installed_library.omg"
+    ));
+    let (paths, sources) = installed.split_once("public machine source(").unwrap();
+    for file in [
+        BundledFile::CoreFilesystemAuthority,
+        BundledFile::CoreNetworkAuthority,
+        BundledFile::CoreProcessAuthority,
+        BundledFile::CoreUnsafe,
+        BundledFile::CoreExternalBinding,
+        BundledFile::CoreProcessExit,
+        BundledFile::CoreProcessExitNative,
+        BundledFile::CoreProgramImage,
+        BundledFile::CoreUefiHandoffTermination,
+        BundledFile::CoreFloatOperations,
+        BundledFile::CoreWaitWake,
+        BundledFile::CoreWasmPrimitives,
+    ] {
+        let path = file.core_relative_path();
+        let suffix = format!(" -> \"language/core/{path}\",");
+        let slot = paths
+            .lines()
+            .find_map(|line| line.trim().strip_suffix(&suffix))
+            .unwrap_or_else(|| panic!("missing installed library path for {path}"));
+        let arm = format!("{slot} ->");
+        let mut lines = sources.lines().map(str::trim);
+        assert!(lines.any(|line| line == arm), "missing source for {path}");
+        let library = std::str::from_utf8(bytes(file)).unwrap();
+        assert!(
+            lines
+                .next()
+                .is_some_and(|line| line == format!("{library:?},")),
+            "installed library {path} differs from its library source"
+        );
+    }
+}
