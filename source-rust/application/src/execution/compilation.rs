@@ -117,6 +117,7 @@ pub(super) fn compile(
             &[],
             project_build::TestExecution::Interpret,
             selection,
+            &mut Default::default(),
         )?;
         // The registered roots supply the executable entries. Check the
         // enclosing product just as build does for a source package.

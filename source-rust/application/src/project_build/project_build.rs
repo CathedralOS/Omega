@@ -752,9 +752,17 @@ fn compile_subject(
         profiles, batch, ..
     } = *targets;
 
+    let mut test_timings = if options.timings {
+        CompileTimings::enabled()
+    } else {
+        CompileTimings::default()
+    };
     let prepared = observer.record_timeline("prepare_targets", || {
-        preparation::prepare_targets(request, plans.as_ref(), targets)
+        preparation::prepare_targets(request, plans.as_ref(), targets, &mut test_timings)
     });
+    if !test_timings.phases().is_empty() {
+        observer.on_phase_timings("Registered tests", &test_timings);
+    }
     if !matches!(request.mode, ProjectBuildMode::Check { .. })
         && let Some(target) = prepared.iter().find_map(|(_, result)| result.as_ref().ok())
     {

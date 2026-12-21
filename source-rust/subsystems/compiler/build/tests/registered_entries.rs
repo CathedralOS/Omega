@@ -18,6 +18,40 @@ const VIEW_PRODUCT: &str =
     include_str!("fixtures/registered_entries/run/mutable_view_field/main.omg");
 
 #[test]
+fn test_planning_records_one_judgment_for_single_and_shared_programs() {
+    use artifacts::compile_timings::{CompileTimings, source};
+
+    let pair = format!(
+        "{VIEW_PRODUCT}\npublic machine second() satisfies Checks::run crashes? Trap {{ check_mutable_view_field(); }}"
+    );
+    let target = TargetProfile::host();
+    let profiles = [target];
+    let judgment = source::JUDGE_SOURCE.label();
+    for (product, count) in [(VIEW_PRODUCT, 1), (pair.as_str(), 2)] {
+        let (_directory, planned) = fixture(VIEW_BUILD, product, target);
+        let stage = planned.product_stage(&profiles).unwrap();
+        let mut timings = CompileTimings::enabled();
+        let plan = stage
+            .plan_registered_tests(
+                target,
+                &[],
+                TestExecution::Interpret,
+                &Default::default(),
+                &mut timings,
+            )
+            .unwrap();
+        assert_eq!(plan.rows().count(), count);
+        let checks: u64 = timings
+            .phases()
+            .iter()
+            .filter(|phase| phase.phase.ends_with(&judgment))
+            .map(|phase| phase.measurements)
+            .sum();
+        assert_eq!(checks, 1, "{timings:?}");
+    }
+}
+
+#[test]
 fn storing_a_mutable_byte_parameter_reborrows_its_exact_window() {
     let rows = interpret(VIEW_BUILD, VIEW_PRODUCT).unwrap();
     assert!(
@@ -297,7 +331,13 @@ fn interpret(build: &str, source: &str) -> Result<Vec<String>, String> {
     let profiles = [target];
     let stage = product.product_stage(&profiles).unwrap();
     stage
-        .plan_registered_tests(target, &[], TestExecution::Interpret, &Default::default())
+        .plan_registered_tests(
+            target,
+            &[],
+            TestExecution::Interpret,
+            &Default::default(),
+            &mut Default::default(),
+        )
         .and_then(|plan| plan.execute())
         .map_err(|diagnostics| {
             diagnostics
