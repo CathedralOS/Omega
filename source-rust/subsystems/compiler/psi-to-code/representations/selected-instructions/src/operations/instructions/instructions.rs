@@ -1584,6 +1584,22 @@ pub enum SelectedInstructionKind {
     },
 }
 
+/// The exact catalog family and the addressing it selects, before register assignment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IndexedMemory {
+    pub family: MachineAlternativeFamily,
+    pub byte_offset: i32,
+    pub byte_size: u8,
+    pub scale: u8,
+    pub signed: bool,
+}
+
+impl IndexedMemory {
+    pub fn is_store(self) -> bool {
+        self.family == MachineAlternativeFamily::StoreIndexed
+    }
+}
+
 impl SelectedInstructionKind {
     /// Normalize a whole-byte payload load to its semantic integer width.
     pub fn case_payload_extension(
@@ -1606,16 +1622,69 @@ impl SelectedInstructionKind {
             _ => None,
         }
     }
-    pub const fn indexed_load_bytes(self) -> Option<u16> {
-        // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog for fixed-width indexed loads.
+    pub const fn is_indexed_load(self) -> bool {
+        matches!(
+            self,
+            Self::Load8Indexed
+                | Self::Load16Indexed
+                | Self::Load32Indexed
+                | Self::Load64Indexed
+                | Self::LoadIndexed { .. }
+        )
+    }
+
+    /// Resolve natural scaling once. Targets can further restrict scale and displacement.
+    pub fn indexed_memory(self) -> Option<IndexedMemory> {
+        use MachineAlternativeFamily as Family;
+        let natural = |family, width| IndexedMemory {
+            family,
+            byte_offset: 0,
+            byte_size: width,
+            scale: width,
+            signed: false,
+        };
+        // Only the indexed subset of the selection catalog has these operands.
         #[allow(clippy::wildcard_enum_match_arm)]
-        match self {
-            Self::Load8Indexed => Some(1),
-            Self::Load16Indexed => Some(2),
-            Self::Load32Indexed => Some(4),
-            Self::Load64Indexed => Some(8),
-            _ => None,
-        }
+        let access = match self {
+            Self::Load8Indexed => natural(Family::Load8Indexed, 1),
+            Self::Load16Indexed => natural(Family::Load16Indexed, 2),
+            Self::Load32Indexed => natural(Family::Load32Indexed, 4),
+            Self::Load64Indexed => natural(Family::Load64Indexed, 8),
+            Self::LoadIndexed {
+                byte_offset,
+                byte_size,
+                scale,
+                signed,
+            } => {
+                let family = match byte_size {
+                    1 => Family::LoadIndexed8,
+                    2 => Family::LoadIndexed16,
+                    4 => Family::LoadIndexed32,
+                    8 if !signed => Family::LoadIndexed64,
+                    _ => return None,
+                };
+                IndexedMemory {
+                    family,
+                    byte_offset,
+                    byte_size,
+                    scale,
+                    signed,
+                }
+            }
+            Self::StoreIndexed {
+                byte_offset,
+                byte_size,
+                scale,
+            } if matches!(byte_size, 1 | 2 | 4 | 8) => IndexedMemory {
+                family: Family::StoreIndexed,
+                byte_offset,
+                byte_size,
+                scale,
+                signed: false,
+            },
+            _ => return None,
+        };
+        matches!(access.scale, 1 | 2 | 4 | 8).then_some(access)
     }
 
     pub const fn call_target(self) -> Option<SelectedCallTarget> {

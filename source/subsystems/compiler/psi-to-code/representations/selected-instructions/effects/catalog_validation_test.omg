@@ -453,3 +453,54 @@ public machine test_unbounded_catalog_validation_slices_above_caps(
         }
     }
 }
+
+public machine test_indexed_load_effects(
+    bufs: @mutable CatalogValidationTestBufs
+)
+    satisfies CatalogValidationTests::run
+    crashes? Trap {
+    reset_cv_bufs(bufs);
+    bufs.constraint.operand_count = 3;
+    bufs.constraint.operands[0] = |cv|::RegisterOperandConstraint { operand: 0, access: |cv|::ACCESS_USE, class: 1, .. };
+    bufs.constraint.operands[1] = |cv|::RegisterOperandConstraint { operand: 1, access: |cv|::ACCESS_USE, class: 1, .. };
+    bufs.constraint.operands[2] = |cv|::RegisterOperandConstraint { operand: 2, access: |cv|::ACCESS_DEF, class: 1, .. };
+    bufs.decl.barrier = |cv|::BARRIER_NONE;
+    bufs.decl.memory = |ee|::MEM_READ_POINTER;
+    bufs.decl.trap = |ee|::TRAP_MAY_ARCHITECTURAL_FAULT;
+    bufs.decl.cleanup = |cv|::CLEANUP_NONE_V1;
+    bufs.decl.call_kind = |cv|::CALL_NONE_V1;
+    bufs.decl.alternative_count = 1;
+    bufs.decl.alternatives[0].applicability.tag = |cv|::APP_ALWAYS;
+    bufs.decl.alternatives[0].size = |cv|::MachineSizeKnowledge {
+        tag: |cv|::SIZE_ENCODER_RESOLVED,
+        min_bytes: 4,
+        has_max_bytes: true,
+        max_bytes: 6
+    };
+    bufs.decl.alternatives[0].encoded.read_count = 2;
+    bufs.decl.alternatives[0].encoded.external_operand_reads[0] = 0;
+    bufs.decl.alternatives[0].encoded.external_operand_reads[1] = 1;
+    bufs.decl.alternatives[0].encoded.write_count = 1;
+    bufs.decl.alternatives[0].encoded.external_operand_writes[0] = 2;
+    bufs.decl.alternatives[0].encoded.memory = |ee|::EncodedMemoryEffect {
+        tag: |ee|::MEM_READ_INDEXED_POINTER,
+        u16_0: 0,
+        u16_1: 1,
+        u16_2: 2,
+        ..
+    };
+    bufs.decl.alternatives[0].encoded.stack.tag = |ee|::STACK_UNCHANGED;
+    bufs.decl.alternatives[0].encoded.trap = |ee|::TRAP_MAY_ARCHITECTURAL_FAULT;
+    bufs.decl.alternatives[0].encoded.control.tag = |ee|::CTRL_FALL_THROUGH;
+    bufs.decl.semantic = |cv|::SEM_LOAD16_INDEXED;
+    bufs.decl.alternatives[0].key.family = bufs.decl.semantic;
+    require_true(|cv|::validate_declaration(|cv|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |cv|::CAT_OK);
+    bufs.decl.semantic = |cv|::SEM_LOAD_INDEXED16;
+    bufs.decl.alternatives[0].key.family = bufs.decl.semantic;
+    require_true(|cv|::validate_declaration(|cv|::ARCH_AARCH64, @bufs.constraint, @bufs.decl) == |cv|::CAT_OK);
+    bufs.decl.alternatives[0].encoded.memory.u16_2 = 4;
+    require_true(|cv|::validate_declaration(|cv|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |cv|::CAT_ERR_INVALID_ENCODED_EFFECTS);
+    bufs.decl.alternatives[0].encoded.memory.u16_2 = 2;
+    bufs.decl.alternatives[0].encoded.memory.u16_1 = 0;
+    require_true(|cv|::validate_declaration(|cv|::ARCH_X86_64, @bufs.constraint, @bufs.decl) == |cv|::CAT_ERR_INVALID_ENCODED_EFFECTS);
+}

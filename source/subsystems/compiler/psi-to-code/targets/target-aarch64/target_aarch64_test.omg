@@ -842,8 +842,8 @@ public machine test_catalog_and_machine_effects(
     assert_true(f16x8_decl.effects.read_count == 1u8 && f16x8_decl.effects.reads[0u64] == 0u16);
     assert_true(f16x8_decl.effects.write_count == 2u8 && f16x8_decl.effects.writes[0u64] == 1u16 && f16x8_decl.effects.writes[1u64] == 2u16);
     assert_true(f16x8_decl.effects.clobbers.len == 1u8 && f16x8_decl.effects.clobbers.units[0u64] == 9u16);
-    // Out-of-range semantic tag 77 fails closed with EFF_ERR_TARGET_SEMANTIC_MISMATCH.
-    let bad_sem: |ce|::MachineEffectDecl = |ce|::aarch64_machine_effect_declaration(77u16, mac, 0u32, false, 0u16);
+    // Reject the first semantic outside the target catalog.
+    let bad_sem: |ce|::MachineEffectDecl = |ce|::aarch64_machine_effect_declaration(|ce|::MSEM_LOAD_INDEXED64 + 1u16, mac, 0u32, false, 0u16);
     assert_true(bad_sem.err == |ce|::EFF_ERR_TARGET_SEMANTIC_MISMATCH);
 
     // Core constraint rows built into flat pools in strictly sorted key order.
@@ -1264,4 +1264,32 @@ public machine test_memory_inspection_heapsort_and_fast_paths(
     mutable empty_scratch: [|mem_insp|::StoreByteRange; 0];
     let mixed: |mem_insp|::MemoryTransfers = |a64_ep|::a64_inspect_memory_transfers(@mixed_bytes[..], @mutable empty_scratch[..]);
     assert_true(mixed.valid && mixed.stores[2u64] == 2u64 && !mixed.has_distinct_bytes);
+}
+
+public machine test_indexed_load_declarations(
+    bufs: @mutable TargetAarch64Bufs
+)
+    satisfies TargetAarch64Tests::run
+    crashes? Trap {
+    let lin: |tp|::NativeTarget = |tp|::target_linux_arm64();
+    check(lin, |ce|::MSEM_LOAD8_INDEXED, |ce|::MSEM_LOAD_INDEXED8, 1);
+    check(lin, |ce|::MSEM_LOAD16_INDEXED, |ce|::MSEM_LOAD_INDEXED16, 2);
+    check(lin, |ce|::MSEM_LOAD32_INDEXED, |ce|::MSEM_LOAD_INDEXED32, 4);
+    check(lin, |ce|::MSEM_LOAD64_INDEXED, |ce|::MSEM_LOAD_INDEXED64, 8);
+
+    machine check(
+        target: |tp|::NativeTarget,
+        implicit_scale: u16,
+        explicit_scale: u16,
+        width: u16
+    )
+        crashes? Trap {
+        let fixed: |ce|::MachineEffectDecl = |ce|::aarch64_machine_effect_declaration(implicit_scale, target, 0, false, 0);
+        let indexed: |ce|::MachineEffectDecl = |ce|::aarch64_machine_effect_declaration(explicit_scale, target, 0, false, 0);
+        assert_true(fixed.err == |ce|::EFF_ERR_NONE && fixed.memory == |ce|::MEM_READ_POINTER && fixed.effects.memory_bytes == width && fixed.effects.memory_tag == |ce|::MEM_READ_INDEXED_POINTER);
+        assert_true(indexed.err == |ce|::EFF_ERR_NONE && indexed.memory == fixed.memory && indexed.effects.memory_tag == fixed.effects.memory_tag
+            && indexed.effects.memory_bytes == width);
+        assert_true(indexed.effects.read_count == 2 && indexed.effects.reads[0] == 0 && indexed.effects.reads[1] == 1 && indexed.effects.write_count == 1
+            && indexed.effects.writes[0] == 2);
+    }
 }

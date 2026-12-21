@@ -167,6 +167,14 @@ public const SEM_PACKED_TERNARY_16: u16 = 88u16;
 public const SEM_PACKED_UNARY_16_TO_16: u16 = 89u16;
 public const SEM_PACKED_LOAD_128: u16 = 90u16;
 public const SEM_PACKED_STORE_128: u16 = 91u16;
+public const SEM_LOAD8_INDEXED: u16 = 92u16;
+public const SEM_LOAD16_INDEXED: u16 = 93u16;
+public const SEM_LOAD32_INDEXED: u16 = 94u16;
+public const SEM_LOAD64_INDEXED: u16 = 95u16;
+public const SEM_LOAD_INDEXED8: u16 = 96u16;
+public const SEM_LOAD_INDEXED16: u16 = 97u16;
+public const SEM_LOAD_INDEXED32: u16 = 98u16;
+public const SEM_LOAD_INDEXED64: u16 = 99u16;
 
 public const AARCH64_CPU_PROBE_BYTES: u16 = 16u16;
 
@@ -600,6 +608,18 @@ machine expected_barrier_for_semantic(
     }
 }
 
+machine indexed_load_width(
+    sem: u16
+) -> u16 {
+    transition {
+        sem == SEM_LOAD8_INDEXED || sem == SEM_LOAD_INDEXED8 -> 1,
+        sem == SEM_LOAD16_INDEXED || sem == SEM_LOAD_INDEXED16 -> 2,
+        sem == SEM_LOAD32_INDEXED || sem == SEM_LOAD_INDEXED32 -> 4,
+        sem == SEM_LOAD64_INDEXED || sem == SEM_LOAD_INDEXED64 -> 8,
+        _ -> 0
+    }
+}
+
 machine expected_memory_for_semantic(
     architecture: u8,
     semantic: u16,
@@ -618,7 +638,7 @@ machine expected_memory_for_semantic(
                         true -> |ee|::MEM_TEMP_STACK_STORAGE,
                         false ->
                             match semantic == SEM_GDT_LOAD || semantic == SEM_FX_STATE_RESTORE || semantic == SEM_PRIV_INTERRUPT_RETURN_FULL || semantic == SEM_PRIV_SYSTEM_RETURN_FULL
-                                    || (semantic >= SEM_LOAD8 && semantic <= SEM_LOAD_PACKED7) {
+                                    || (semantic >= SEM_LOAD8 && semantic <= SEM_LOAD_PACKED7) || indexed_load_width(semantic) != 0 {
                                 true -> |ee|::MEM_READ_POINTER,
                                 false ->
                                     match semantic == SEM_GDT_STORE || semantic == SEM_FX_STATE_SAVE || (semantic >= SEM_STORE && semantic <= SEM_STORE_INDEXED) {
@@ -739,8 +759,8 @@ machine expected_trap_for_semantic(
                                 false ->
                                     match semantic == SEM_PRIVILEGED_CRASH || (semantic >= SEM_CALL_SCALAR && semantic <= SEM_NORMALIZED_FOREIGN_CALL)
                                             || (semantic >= SEM_RETURN_SCALAR && semantic <= SEM_RETURN_UNIT) || (semantic >= SEM_PRIV_INTERRUPT_RETURN
-                                            && semantic <= SEM_FX_STATE_SAVE) || (semantic >= SEM_LOAD8 && semantic <= SEM_PACKED_STORE_128) || semantic == SEM_SAVE_FLOATING_CONTROL
-                                            || semantic == SEM_RESTORE_FLOATING_CONTROL || expected_memory == |ee|::MEM_TEMP_STACK_STORAGE {
+                                            && semantic <= SEM_FX_STATE_SAVE) || (semantic >= SEM_LOAD8 && semantic <= SEM_PACKED_STORE_128) || indexed_load_width(semantic) != 0
+                                            || semantic == SEM_SAVE_FLOATING_CONTROL || semantic == SEM_RESTORE_FLOATING_CONTROL || expected_memory == |ee|::MEM_TEMP_STACK_STORAGE {
                                         true -> |ee|::TRAP_MAY_ARCHITECTURAL_FAULT,
                                         false -> |ee|::TRAP_NEVER
                                     }
@@ -1089,6 +1109,27 @@ machine validate_encoded_memory_and_stack(
 }
 
 machine validate_encoded_memory_general(
+    architecture: u8,
+    constraint: @RegisterInstructionConstraint,
+    declaration: @MachineEffectDeclaration,
+    encoded: @|ee|::EncodedEffects
+) -> bool8 {
+    let width: u16 = indexed_load_width(declaration.semantic);
+    match width != 0 || encoded.memory.tag == |ee|::MEM_READ_INDEXED_POINTER {
+        true ->
+            width != 0 && declaration.memory == |ee|::MEM_READ_POINTER && encoded.memory.tag == |ee|::MEM_READ_INDEXED_POINTER && encoded.memory.u16_0 == 0
+                && encoded.memory.u16_1 == 1 && encoded.memory.u16_2 == width && encoded.stack.tag == |ee|::STACK_UNCHANGED && encoded.trap == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT
+                && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0, 2) && u16_slice_is_iota(
+                @encoded.external_operand_writes,
+                encoded.write_count,
+                2,
+                1
+            ),
+        false -> validate_non_indexed_memory(architecture, constraint, declaration, encoded)
+    }
+}
+
+machine validate_non_indexed_memory(
     architecture: u8,
     constraint: @RegisterInstructionConstraint,
     declaration: @MachineEffectDeclaration,

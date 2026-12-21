@@ -487,48 +487,12 @@ pub fn admits_address_operation(
             base_operand: 0,
             byte_offset,
         },
-        Kind::Load8Indexed => Operation::Load8Indexed {
-            base_operand: 0,
-            index_operand: 1,
-        },
-        Kind::Load16Indexed => Operation::LoadScaledIndex {
-            base_operand: 0,
-            index_operand: 1,
-            element_bytes: 2,
-        },
-        Kind::Load32Indexed => Operation::LoadScaledIndex {
-            base_operand: 0,
-            index_operand: 1,
-            element_bytes: 4,
-        },
-        Kind::Load64Indexed => Operation::LoadScaledIndex {
-            base_operand: 0,
-            index_operand: 1,
-            element_bytes: 8,
-        },
-        Kind::LoadIndexed {
-            byte_offset,
-            byte_size,
-            scale,
-            ..
-        } => Operation::LoadIndexed {
-            base_operand: 0,
-            index_operand: 1,
-            byte_offset,
-            byte_size,
-            scale,
-        },
-        Kind::StoreIndexed {
-            byte_offset,
-            byte_size,
-            scale,
-        } => Operation::StoreIndexed {
-            base_operand: 0,
-            index_operand: 1,
-            byte_offset,
-            byte_size,
-            scale,
-        },
+        kind @ (Kind::Load8Indexed
+        | Kind::Load16Indexed
+        | Kind::Load32Indexed
+        | Kind::Load64Indexed
+        | Kind::LoadIndexed { .. }
+        | Kind::StoreIndexed { .. }) => return Operation::indexed_memory(kind) == Some(operation),
         Kind::CompareMemI64 {
             byte_offset,
             mem_on_left,
@@ -1580,7 +1544,10 @@ mod tests {
         ));
         assert!(!admits_address_operation(
             Kind::Load8Indexed,
-            Operation::Load8Indexed {
+            Operation::LoadIndexed {
+                byte_offset: 0,
+                byte_size: 1,
+                scale: 1,
                 base_operand: 1,
                 index_operand: 0,
             }

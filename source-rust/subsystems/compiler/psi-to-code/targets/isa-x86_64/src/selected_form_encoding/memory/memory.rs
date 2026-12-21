@@ -401,9 +401,7 @@ pub fn encode_x86_64_selected_memory_form(
     if matches!(kind, Kind::LoadPacked { .. } | Kind::StorePacked { .. }) {
         return packed::encode(physical, kind, alternative, operands, displacement);
     }
-    if kind.indexed_load_bytes().is_some()
-        || matches!(kind, Kind::LoadIndexed { .. } | Kind::StoreIndexed { .. })
-    {
+    if kind.is_indexed_load() || matches!(kind, Kind::StoreIndexed { .. }) {
         return indexed::encode(physical, kind, alternative, operands, displacement);
     }
     if let Some((bytes, footprint)) =
@@ -479,9 +477,7 @@ pub fn validate_x86_64_selected_memory_form(
     if matches!(kind, Kind::LoadPacked { .. } | Kind::StorePacked { .. }) {
         return packed::validate(physical, kind, alternative, operands, displacement, bytes);
     }
-    if kind.indexed_load_bytes().is_some()
-        || matches!(kind, Kind::LoadIndexed { .. } | Kind::StoreIndexed { .. })
-    {
+    if kind.is_indexed_load() || matches!(kind, Kind::StoreIndexed { .. }) {
         return indexed::validate(physical, kind, alternative, operands, displacement, bytes);
     }
     if let Some((expected, footprint)) =

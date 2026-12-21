@@ -1928,7 +1928,6 @@ public machine test_memory_validation_and_effects(
     let idx_ok: |mve|::SelectedMemoryFootprint = |mve|::encode_and_validate_indexed_memory(
         false,
         false,
-        true,
         8u8,
         8u8,
         7u8,
@@ -1941,10 +1940,15 @@ public machine test_memory_validation_and_effects(
         @mutable bufs.sel_buf[..]
     );
     assert_true(idx_ok.encoded_length > 0u64 && idx_ok.read_operand_mask == 3u8 && idx_ok.write_operand_mask == 4u8 && idx_ok.access_bytes == 8u16);
+    assert_true(
+        match idx_ok.effect_class {
+            |mve|::MemoryEffectClass::EffectReadIndexedPointer -> true,
+            _ -> false
+        }
+    );
     let idx_empty: |mve|::SelectedMemoryFootprint = |mve|::encode_and_validate_indexed_memory(
         false,
         false,
-        true,
         8u8,
         8u8,
         7u8,

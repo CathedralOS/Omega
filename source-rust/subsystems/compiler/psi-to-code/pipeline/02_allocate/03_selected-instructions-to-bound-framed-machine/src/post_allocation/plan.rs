@@ -604,40 +604,12 @@ fn build_instruction(
         Kind::FrameAddress { slot, byte_offset } => {
             Some(Address::FrameAddress { slot, byte_offset })
         }
-        kind @ (Kind::Load16Indexed | Kind::Load32Indexed | Kind::Load64Indexed) => {
-            Some(Address::LoadScaledIndex {
-                base_operand: 0,
-                index_operand: 1,
-                element_bytes: kind.indexed_load_bytes().expect("indexed width"),
-            })
-        }
-        Kind::Load8Indexed => Some(Address::Load8Indexed {
-            base_operand: 0,
-            index_operand: 1,
-        }),
-        Kind::LoadIndexed {
-            byte_offset,
-            byte_size,
-            scale,
-            ..
-        } => Some(Address::LoadIndexed {
-            base_operand: 0,
-            index_operand: 1,
-            byte_offset,
-            byte_size,
-            scale,
-        }),
-        Kind::StoreIndexed {
-            byte_offset,
-            byte_size,
-            scale,
-        } => Some(Address::StoreIndexed {
-            base_operand: 0,
-            index_operand: 1,
-            byte_offset,
-            byte_size,
-            scale,
-        }),
+        kind @ (Kind::Load8Indexed
+        | Kind::Load16Indexed
+        | Kind::Load32Indexed
+        | Kind::Load64Indexed
+        | Kind::LoadIndexed { .. }
+        | Kind::StoreIndexed { .. }) => Address::indexed_memory(kind),
         Kind::CompareMemI64 {
             byte_offset,
             mem_on_left,

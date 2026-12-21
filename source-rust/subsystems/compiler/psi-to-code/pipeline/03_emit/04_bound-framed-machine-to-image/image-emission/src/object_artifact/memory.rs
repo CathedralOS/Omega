@@ -153,8 +153,7 @@ impl ObjectArtifact {
                 | MachineEncodedMemoryEffect::InstalledInterruptCpuCheckV1 { .. }
                 | MachineEncodedMemoryEffect::InstalledInterruptTaskCommitV1 { .. }
                 | MachineEncodedMemoryEffect::InstalledInterruptTablePublicationV1 { .. }
-                | MachineEncodedMemoryEffect::CatalogFenceV1
-                | MachineEncodedMemoryEffect::ReadScaledIndexV1 { .. } => {}
+                | MachineEncodedMemoryEffect::CatalogFenceV1 => {}
             }
         }
         Some(rows)

@@ -41,7 +41,7 @@ impl Field for AtomicForm {
 
 // @Volatile: Explicit `#[repr(u8)]` discriminants are hashed directly into the
 // catalog identity and pinned by `effects/catalog/identity/tests.rs` and the
-// local unit test below. Never renumber or reuse retired tag 8.
+// local unit test below. Never renumber or reuse retired tags 8 and 29.
 macro_rules! memory_effects {
     ($($tag:literal => $effect:ident $( { $($field:ident: $ty:ty),+ $(,)? } )?),+ $(,)?) => {
         #[repr(u8)]
@@ -173,7 +173,6 @@ memory_effects! {
         scratch_pointer_operand: u16,
     },
     28 => CatalogFenceV1,
-    29 => ReadScaledIndexV1 { pointer_operand: u16, index_operand: u16, element_bytes: u16 },
 }
 
 #[cfg(test)]
@@ -193,7 +192,7 @@ mod tests {
     }
 
     #[test]
-    fn memory_effects_pack_all_39_variants_into_one_contiguous_buffer() {
+    fn memory_effects_pack_each_variant_into_one_contiguous_buffer() {
         let sp = RegisterViewId(0x0201);
         let atomic = AtomicForm::from_ordinal(7).unwrap();
         let cases: &[(MachineEncodedMemoryEffect, u8, usize)] = &[
@@ -407,15 +406,6 @@ mod tests {
             ),
             (MachineEncodedMemoryEffect::CatalogFenceV1, 28, 1),
             (
-                MachineEncodedMemoryEffect::ReadScaledIndexV1 {
-                    pointer_operand: 1,
-                    index_operand: 2,
-                    element_bytes: 4,
-                },
-                29,
-                7,
-            ),
-            (
                 MachineEncodedMemoryEffect::PackedBinary16BytesV1 {
                     left_pointer_operand: 1,
                     right_pointer_operand: 2,
@@ -492,7 +482,7 @@ mod tests {
             ),
         ];
 
-        assert_eq!(cases.len(), 38);
+        assert_eq!(cases.len(), 37);
         let mut seen = [false; 39];
         for &(effect, expected_tag, expected_len) in cases {
             let mut sink = RecordingSink {
@@ -515,7 +505,7 @@ mod tests {
         assert!(
             seen.into_iter()
                 .enumerate()
-                .all(|(tag, was_seen)| was_seen == (tag != 8))
+                .all(|(tag, was_seen)| was_seen == !matches!(tag, 8 | 29))
         );
     }
 }

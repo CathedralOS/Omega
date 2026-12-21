@@ -1625,48 +1625,11 @@ fn validate_non_return_effects(
                     }
         }
         (
-            kind @ (SelectedInstructionKind::Load16Indexed
+            kind @ (SelectedInstructionKind::Load8Indexed
+            | SelectedInstructionKind::Load16Indexed
             | SelectedInstructionKind::Load32Indexed
-            | SelectedInstructionKind::Load64Indexed),
-            MachineEncodedMemoryEffect::ReadScaledIndexV1 {
-                pointer_operand: 0,
-                index_operand: 1,
-                element_bytes,
-            },
-            Some(address),
-        ) => {
-            kind.indexed_load_bytes() == Some(element_bytes)
-                && address.displacement == 0
-                && address.symbolic
-                    == post_allocation_machine::PhysicalAddressOperation::LoadScaledIndex {
-                        base_operand: 0,
-                        index_operand: 1,
-                        element_bytes,
-                    }
-        }
-        (
-            SelectedInstructionKind::Load8Indexed,
-            MachineEncodedMemoryEffect::ReadIndexedPointerV1 {
-                pointer_operand: 0,
-                index_operand: 1,
-                byte_count: 1,
-            },
-            Some(address),
-        ) => {
-            address.symbolic
-                == post_allocation_machine::PhysicalAddressOperation::Load8Indexed {
-                    base_operand: 0,
-                    index_operand: 1,
-                }
-                && address.displacement == 0
-        }
-        (
-            SelectedInstructionKind::LoadIndexed {
-                byte_offset,
-                byte_size,
-                scale,
-                signed,
-            },
+            | SelectedInstructionKind::Load64Indexed
+            | SelectedInstructionKind::LoadIndexed { .. }),
             MachineEncodedMemoryEffect::ReadIndexedPointerV1 {
                 pointer_operand: 0,
                 index_operand: 1,
@@ -1674,43 +1637,26 @@ fn validate_non_return_effects(
             },
             Some(address),
         ) => {
-            matches!(byte_size, 1 | 2 | 4 | 8)
-                && (!signed || byte_size != 8)
-                && matches!(scale, 1 | 2 | 4 | 8)
-                && byte_count == u16::from(byte_size)
-                && address.displacement == i64::from(byte_offset)
-                && address.symbolic
-                    == post_allocation_machine::PhysicalAddressOperation::LoadIndexed {
-                        base_operand: 0,
-                        index_operand: 1,
-                        byte_offset,
-                        byte_size,
-                        scale,
-                    }
+            use post_allocation_machine::PhysicalAddressOperation as Address;
+            matches!(
+                Address::indexed_memory(kind),
+                Some(expected @ Address::LoadIndexed { byte_size, byte_offset, .. })
+                    if address.symbolic == expected
+                        && address.displacement == i64::from(byte_offset)
+                        && byte_count == u16::from(byte_size)
+            )
         }
         (
-            SelectedInstructionKind::StoreIndexed {
-                byte_offset,
-                byte_size,
-                scale,
-            },
+            kind @ SelectedInstructionKind::StoreIndexed { byte_offset, .. },
             MachineEncodedMemoryEffect::WriteIndexedPointerV1 {
                 pointer_operand: 0,
                 index_operand: 1,
             },
             Some(address),
         ) => {
-            matches!(byte_size, 1 | 2 | 4 | 8)
-                && matches!(scale, 1 | 2 | 4 | 8)
-                && address.displacement == i64::from(byte_offset)
-                && address.symbolic
-                    == post_allocation_machine::PhysicalAddressOperation::StoreIndexed {
-                        base_operand: 0,
-                        index_operand: 1,
-                        byte_offset,
-                        byte_size,
-                        scale,
-                    }
+            address.displacement == i64::from(byte_offset)
+                && post_allocation_machine::PhysicalAddressOperation::indexed_memory(kind)
+                    == Some(address.symbolic)
         }
         (
             SelectedInstructionKind::CompareMemI64 {

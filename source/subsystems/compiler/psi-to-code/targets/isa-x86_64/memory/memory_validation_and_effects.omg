@@ -32,7 +32,6 @@ public data MemoryEffectClass [copy] {
     case EffectReadPointer;
     case EffectWritePointer;
     case EffectReadIndexedPointer;
-    case EffectReadScaledIndex;
     case EffectWriteIndexedPointer;
     case EffectReadFrameStorage;
     case EffectWriteFrameStorage;
@@ -404,7 +403,6 @@ public machine encode_and_validate_ordinary_memory(
 public machine encode_and_validate_indexed_memory(
     is_store: bool8,
     signed: bool8,
-    use_scaled_effect: bool8,
     width: u8,
     scale: u8,
     base_reg: u8,
@@ -461,11 +459,7 @@ public machine encode_and_validate_indexed_memory(
                             };
                             let effect: MemoryEffectClass = match is_store {
                                 true -> MemoryEffectClass::EffectWriteIndexedPointer,
-                                false ->
-                                    match use_scaled_effect {
-                                        true -> MemoryEffectClass::EffectReadScaledIndex,
-                                        false -> MemoryEffectClass::EffectReadIndexedPointer
-                                    }
+                                false -> MemoryEffectClass::EffectReadIndexedPointer
                             };
                             SelectedMemoryFootprint {
                                 status: MemoryValidationStatus::ValidatedOk,

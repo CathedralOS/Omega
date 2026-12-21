@@ -1034,54 +1034,30 @@ pub(super) fn declaration(
             // An r12 base at each step adds a SIB byte to all three.
             crate::encoder_resolved(3, Some(8 + 8 + 5)),
         ),
-        Semantic::Load16Indexed | Semantic::Load32Indexed | Semantic::Load64Indexed => {
-            let element_bytes = semantic.indexed_load_bytes().expect("indexed load width");
-            let (minimum_bytes, maximum_bytes) = match element_bytes {
-                2 => (4, 6),
-                4 => (3, 5),
-                _ => (4, 5),
-            };
-            (
-                MachineMemoryEffect::ReadPointerV1,
-                MachineTrapBehavior::MayArchitecturalFaultV1,
-                vec![0, 1],
-                vec![2],
-                MachineEncodedMemoryEffect::ReadScaledIndexV1 {
-                    pointer_operand: 0,
-                    index_operand: 1,
-                    element_bytes,
-                },
-                crate::encoder_resolved(minimum_bytes, Some(maximum_bytes)),
-            )
-        }
-        Semantic::Load8Indexed => (
-            MachineMemoryEffect::ReadPointerV1,
-            MachineTrapBehavior::MayArchitecturalFaultV1,
-            vec![0, 1],
-            vec![2],
-            MachineEncodedMemoryEffect::ReadIndexedPointerV1 {
-                pointer_operand: 0,
-                index_operand: 1,
-                byte_count: 1,
-            },
-            crate::encoder_resolved(4, Some(6)),
-        ),
-        Semantic::LoadIndexed8
+        Semantic::Load8Indexed
+        | Semantic::Load16Indexed
+        | Semantic::Load32Indexed
+        | Semantic::Load64Indexed
+        | Semantic::LoadIndexed8
         | Semantic::LoadIndexed16
         | Semantic::LoadIndexed32
         | Semantic::LoadIndexed64 => {
-            #[allow(clippy::wildcard_enum_match_arm)]
-            // Subset dispatch over 600+ variant ISA catalog enum.
-            let byte_count = match semantic {
-                Semantic::LoadIndexed8 => 1,
-                Semantic::LoadIndexed16 => 2,
-                Semantic::LoadIndexed32 => 4,
-                _ => 8,
+            let byte_count = semantic.indexed_load_bytes().expect("indexed load width");
+            let (min, max) = match byte_count {
+                1 | 2 => (4, 6),
+                4 => (3, 5),
+                _ => (4, 5),
             };
-            let (min_b, max_b) = match byte_count {
-                1 | 2 => (4, 10),
-                4 => (3, 9),
-                _ => (4, 9),
+            let displacement = if matches!(
+                semantic,
+                Semantic::LoadIndexed8
+                    | Semantic::LoadIndexed16
+                    | Semantic::LoadIndexed32
+                    | Semantic::LoadIndexed64
+            ) {
+                4
+            } else {
+                0
             };
             (
                 MachineMemoryEffect::ReadPointerV1,
@@ -1093,7 +1069,7 @@ pub(super) fn declaration(
                     index_operand: 1,
                     byte_count,
                 },
-                crate::encoder_resolved(min_b, Some(max_b)),
+                crate::encoder_resolved(min, Some(max + displacement)),
             )
         }
         Semantic::StoreIndexed => (

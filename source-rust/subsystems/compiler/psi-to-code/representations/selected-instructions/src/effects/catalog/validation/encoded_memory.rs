@@ -132,38 +132,17 @@ pub(super) fn validate_encoded_memory_and_stack(
             && encoded.control == MachineEncodedControlEffect::IndirectExternalCallV1
             && encoded.external_operand_reads.contains(&pointer_operand) => {}
         (
-            MachineEncodedMemoryEffect::ReadScaledIndexV1 {
+            MachineEncodedMemoryEffect::ReadIndexedPointerV1 {
                 pointer_operand: 0,
                 index_operand: 1,
-                element_bytes,
-            },
-            MachineEncodedStackEffect::UnchangedV1,
-            MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-        ) if matches!(element_bytes, 2 | 4 | 8)
-            && declaration.semantic.indexed_load_bytes() == Some(element_bytes)
-            && declaration.memory == crate::MachineMemoryEffect::ReadPointerV1
-            && encoded.external_operand_reads == [0, 1]
-            && encoded.external_operand_writes == [2] => {}
-        (
-            MachineEncodedMemoryEffect::ReadIndexedPointerV1 {
-                pointer_operand,
-                index_operand,
                 byte_count,
             },
             MachineEncodedStackEffect::UnchangedV1,
             MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-        ) if (declaration.semantic == MachineSemanticKind::Load8Indexed && byte_count == 1
-            || matches!(
-                (declaration.semantic, byte_count),
-                (MachineSemanticKind::LoadIndexed8, 1)
-                    | (MachineSemanticKind::LoadIndexed16, 2)
-                    | (MachineSemanticKind::LoadIndexed32, 4)
-                    | (MachineSemanticKind::LoadIndexed64, 8)
-            ))
+        ) if declaration.semantic.indexed_load_bytes() == Some(byte_count)
             && declaration.memory == crate::MachineMemoryEffect::ReadPointerV1
-            && pointer_operand != index_operand
-            && encoded.external_operand_reads.contains(&pointer_operand)
-            && encoded.external_operand_reads.contains(&index_operand) => {}
+            && encoded.external_operand_reads == [0, 1]
+            && encoded.external_operand_writes == [2] => {}
         (
             MachineEncodedMemoryEffect::WriteIndexedPointerV1 {
                 pointer_operand: 0,

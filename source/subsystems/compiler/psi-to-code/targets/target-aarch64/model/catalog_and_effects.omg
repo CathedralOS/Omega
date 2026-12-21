@@ -34,7 +34,6 @@ public const MEM_READ_ENCODED_SCALAR: u8 = 7u8;
 public const MEM_WRITE_ENCODED_SCALAR: u8 = 9u8;
 public const MEM_SCAN_BYTE_SEQUENCE: u8 = 12u8;
 public const MEM_COMPARE_BYTE_SEQUENCES: u8 = 13u8;
-public const MEM_READ_SCALED_INDEX: u8 = 14u8;
 public const MEM_READ_INDEXED_POINTER: u8 = 15u8;
 public const MEM_WRITE_INDEXED_POINTER: u8 = 16u8;
 public const MEM_PRIVATE_CALLBACK_MAT: u8 = 17u8;
@@ -209,6 +208,11 @@ public const MSEM_PACKED_COPY_128_REG: u16 = 73u16;
 public const MSEM_PACKED_FMA_F32X4_REG: u16 = 74u16;
 public const MSEM_PACKED_TBL2_U8X16_REG: u16 = 75u16;
 public const MSEM_PACKED_CONVERT_F16X8_F32X8_REG: u16 = 76u16;
+public const MSEM_LOAD16_INDEXED: u16 = 77u16;
+public const MSEM_LOAD_INDEXED8: u16 = 78u16;
+public const MSEM_LOAD_INDEXED16: u16 = 79u16;
+public const MSEM_LOAD_INDEXED32: u16 = 80u16;
+public const MSEM_LOAD_INDEXED64: u16 = 81u16;
 public const MSEM_X86_ONLY_UNSUPPORTED: u16 = 999u16;
 
 // --- Data types ---
@@ -1265,6 +1269,11 @@ public machine aarch64_semantic_memory_effect(
         35u16 -> MEM_READ_POINTER,
         36u16 -> MEM_READ_POINTER,
         37u16 -> MEM_READ_POINTER,
+        77u16 -> MEM_READ_POINTER,
+        78u16 -> MEM_READ_POINTER,
+        79u16 -> MEM_READ_POINTER,
+        80u16 -> MEM_READ_POINTER,
+        81u16 -> MEM_READ_POINTER,
         38u16 -> MEM_WRITE_POINTER,
         39u16 -> MEM_WRITE_POINTER,
         40u16 -> MEM_WRITE_POINTER,
@@ -1518,6 +1527,31 @@ machine make_eff(
         trap: trap,
         control: ctrl
     }
+}
+
+machine indexed_load_effect(
+    width: u16
+) -> |fe|::EncodedFormEffects {
+    make_eff(
+        2u8,
+        0u16,
+        1u16,
+        0u16,
+        0u16,
+        1u8,
+        2u16,
+        0u16,
+        0u16,
+        0u16,
+        ul0(),
+        ul0(),
+        ul0(),
+        MEM_READ_INDEXED_POINTER,
+        0u16,
+        width,
+        |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+        |fe|::CTRL_FALL_THROUGH
+    )
 }
 
 public machine aarch64_semantic_encoded_effects(
@@ -2185,69 +2219,14 @@ public machine aarch64_semantic_encoded_effects(
                 |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
                 |fe|::CTRL_FALL_THROUGH
             ),
-        35u16 ->
-            make_eff(
-                2u8,
-                0u16,
-                1u16,
-                0u16,
-                0u16,
-                1u8,
-                2u16,
-                0u16,
-                0u16,
-                0u16,
-                ul0(),
-                ul0(),
-                ul0(),
-                MEM_READ_INDEXED_POINTER,
-                0u16,
-                1u16,
-                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
-                |fe|::CTRL_FALL_THROUGH
-            ),
-        36u16 ->
-            make_eff(
-                2u8,
-                0u16,
-                1u16,
-                0u16,
-                0u16,
-                1u8,
-                2u16,
-                0u16,
-                0u16,
-                0u16,
-                ul0(),
-                ul0(),
-                ul0(),
-                MEM_READ_SCALED_INDEX,
-                0u16,
-                4u16,
-                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
-                |fe|::CTRL_FALL_THROUGH
-            ),
-        37u16 ->
-            make_eff(
-                2u8,
-                0u16,
-                1u16,
-                0u16,
-                0u16,
-                1u8,
-                2u16,
-                0u16,
-                0u16,
-                0u16,
-                ul0(),
-                ul0(),
-                ul0(),
-                MEM_READ_SCALED_INDEX,
-                0u16,
-                8u16,
-                |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
-                |fe|::CTRL_FALL_THROUGH
-            ),
+        35u16 -> indexed_load_effect(1u16),
+        36u16 -> indexed_load_effect(4u16),
+        37u16 -> indexed_load_effect(8u16),
+        77u16 -> indexed_load_effect(2u16),
+        78u16 -> indexed_load_effect(1u16),
+        79u16 -> indexed_load_effect(2u16),
+        80u16 -> indexed_load_effect(4u16),
+        81u16 -> indexed_load_effect(8u16),
         38u16 ->
             make_eff(
                 2u8,
@@ -3168,7 +3147,7 @@ public machine aarch64_machine_effect_declaration(
                 )
             },
         _ -> {
-            transition sem == 0u16 || sem > 76u16 {
+            transition sem == 0u16 || sem > MSEM_LOAD_INDEXED64 {
                 true ->
                     MachineEffectDecl {
                         err: EFF_ERR_TARGET_SEMANTIC_MISMATCH,

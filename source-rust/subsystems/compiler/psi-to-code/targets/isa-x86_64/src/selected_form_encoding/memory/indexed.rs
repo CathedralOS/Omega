@@ -4,12 +4,7 @@ use super::*;
 
 #[derive(Clone, Copy)]
 struct IndexedRequest {
-    is_store: bool,
-    signed: bool, // Only valid for 1-, 2-, or 4-byte loads (8-byte loads need no sign extension).
-    width: u16,   // Access width in bytes: 1, 2, 4, or 8.
-    scale: u8,    // SIB scale factor: 1, 2, 4, or 8.
-    disp: i32,    // Signed byte displacement matching `byte_offset`.
-    use_scaled_mem_effect: bool, // True for legacy `Load{16,32,64}Indexed` forms that report `ReadScaledIndexV1`.
+    access: selected_instructions::instructions::IndexedMemory,
     regs: [u8; 3], // Hardware GPR codes `[base, index, reg]`; `index` is never 4 (`rsp`).
 }
 
@@ -22,55 +17,14 @@ fn request(
 ) -> Result<IndexedRequest, Error> {
     guard_canonical(physical)?;
     let disp = i32::try_from(displacement).map_err(|_| Error::MemoryDisplacementOutsideI32)?;
-    // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
-    #[allow(clippy::wildcard_enum_match_arm)]
-    let (family, is_store, signed, width, scale, expected_disp, use_scaled_mem_effect) = match kind
+    let access = kind.indexed_memory().ok_or(Error::EncodedFormMismatch)?;
+    if disp != access.byte_offset
+        || alternative
+            != (MachineAlternativeKey {
+                family: access.family,
+                variant: 0,
+            })
     {
-        Kind::Load8Indexed => (Family::Load8Indexed, false, false, 1u16, 1u8, 0i32, false),
-        Kind::Load16Indexed => (Family::Load16Indexed, false, false, 2, 2, 0, true),
-        Kind::Load32Indexed => (Family::Load32Indexed, false, false, 4, 4, 0, true),
-        Kind::Load64Indexed => (Family::Load64Indexed, false, false, 8, 8, 0, true),
-        Kind::LoadIndexed {
-            byte_offset,
-            byte_size,
-            scale,
-            signed,
-        } if matches!(byte_size, 1 | 2 | 4 | 8)
-            && (!signed || byte_size != 8)
-            && matches!(scale, 1 | 2 | 4 | 8) =>
-        {
-            let family = match byte_size {
-                1 => Family::LoadIndexed8,
-                2 => Family::LoadIndexed16,
-                4 => Family::LoadIndexed32,
-                _ => Family::LoadIndexed64,
-            };
-            (
-                family,
-                false,
-                signed,
-                u16::from(byte_size),
-                scale,
-                byte_offset,
-                false,
-            )
-        }
-        Kind::StoreIndexed {
-            byte_offset,
-            byte_size,
-            scale,
-        } if matches!(byte_size, 1 | 2 | 4 | 8) && matches!(scale, 1 | 2 | 4 | 8) => (
-            Family::StoreIndexed,
-            true,
-            false,
-            u16::from(byte_size),
-            scale,
-            byte_offset,
-            false,
-        ),
-        _ => return Err(Error::EncodedFormMismatch),
-    };
-    if disp != expected_disp || alternative != (MachineAlternativeKey { family, variant: 0 }) {
         return Err(Error::EncodedFormMismatch);
     }
     let mut regs = [0u8; 3];
@@ -87,15 +41,7 @@ fn request(
     if regs[1] == 4 {
         return Err(Error::EncodedFormMismatch);
     }
-    Ok(IndexedRequest {
-        is_store,
-        signed,
-        width,
-        scale,
-        disp,
-        use_scaled_mem_effect,
-        regs,
-    })
+    Ok(IndexedRequest { access, regs })
 }
 
 fn encode_bytes(req: IndexedRequest) -> ([u8; 11], usize) {
@@ -106,18 +52,22 @@ fn encode_bytes(req: IndexedRequest) -> ([u8; 11], usize) {
         buf[len] = b;
         len += 1;
     };
-    if req.is_store {
-        if req.width == 2 {
+    if req.access.is_store() {
+        if req.access.byte_size == 2 {
             push(0x66);
         }
-        let rex_b = rex(req.width == 8, reg, index, base);
-        if rex_b != 0x40 || (req.width == 1 && reg >= 4) {
+        let rex_b = rex(req.access.byte_size == 8, reg, index, base);
+        if rex_b != 0x40 || (req.access.byte_size == 1 && reg >= 4) {
             push(rex_b);
         }
-        push(if req.width == 1 { 0x88 } else { 0x89 });
-    } else if req.signed {
+        push(if req.access.byte_size == 1 {
+            0x88
+        } else {
+            0x89
+        });
+    } else if req.access.signed {
         push(rex(true, reg, index, base));
-        match req.width {
+        match req.access.byte_size {
             1 => {
                 push(0x0f);
                 push(0xbe);
@@ -130,11 +80,11 @@ fn encode_bytes(req: IndexedRequest) -> ([u8; 11], usize) {
             _ => unreachable!("validated non-8 signed width"),
         }
     } else {
-        let rex_b = rex(req.width == 8, reg, index, base);
+        let rex_b = rex(req.access.byte_size == 8, reg, index, base);
         if rex_b != 0x40 {
             push(rex_b);
         }
-        match req.width {
+        match req.access.byte_size {
             1 => {
                 push(0x0f);
                 push(0xb6);
@@ -148,20 +98,20 @@ fn encode_bytes(req: IndexedRequest) -> ([u8; 11], usize) {
     }
     // `rbp`/`r13` (`base & 7 == 5`) cannot use `mod == 0` in SIB because that
     // encodes a disp32-only address with no base; promote to `mod == 1` (`disp8 = 0`).
-    let mode = if req.disp == 0 && base & 7 != 5 {
+    let mode = if req.access.byte_offset == 0 && base & 7 != 5 {
         0
-    } else if i8::try_from(req.disp).is_ok() {
+    } else if i8::try_from(req.access.byte_offset).is_ok() {
         1
     } else {
         2
     };
     push(modrm(mode, reg, 4));
-    push(((req.scale.trailing_zeros() as u8) << 6) | ((index & 7) << 3) | (base & 7));
+    push(((req.access.scale.trailing_zeros() as u8) << 6) | ((index & 7) << 3) | (base & 7));
     match mode {
         0 => {}
-        1 => push(req.disp as u8),
+        1 => push(req.access.byte_offset as u8),
         _ => {
-            for b in req.disp.to_le_bytes() {
+            for b in req.access.byte_offset.to_le_bytes() {
                 push(b);
             }
         }
@@ -174,7 +124,7 @@ fn finish(
     operands: &[RegisterViewId],
     bytes: Vec<u8>,
 ) -> ValidatedX86_64SelectedFormEncoding {
-    let (reads, writes, ext_reads, ext_writes, memory) = if req.is_store {
+    let (reads, writes, ext_reads, ext_writes, memory) = if req.access.is_store() {
         (
             vec![operands[0], operands[1], operands[2]],
             Vec::new(),
@@ -191,18 +141,10 @@ fn finish(
             vec![operands[2]],
             vec![0, 1],
             vec![2],
-            if req.use_scaled_mem_effect {
-                MemEff::ReadScaledIndexV1 {
-                    pointer_operand: 0,
-                    index_operand: 1,
-                    element_bytes: req.width,
-                }
-            } else {
-                MemEff::ReadIndexedPointerV1 {
-                    pointer_operand: 0,
-                    index_operand: 1,
-                    byte_count: req.width,
-                }
+            MemEff::ReadIndexedPointerV1 {
+                pointer_operand: 0,
+                index_operand: 1,
+                byte_count: u16::from(req.access.byte_size),
             },
         )
     };
