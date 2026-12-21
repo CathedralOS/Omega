@@ -1,0 +1,7 @@
+machine bad() -> i128 {
+    let minimum: i128 = -170141183460469231731687303715884105728i128;
+    let alias: i128 = minimum;
+    -alias
+}
+
+machine main() -> u8 { 42u8 }

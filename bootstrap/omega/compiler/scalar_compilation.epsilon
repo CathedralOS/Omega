@@ -4416,8 +4416,11 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine signed_negate_i128(row: OmegaUnaryExpressionSyntax) {
-        transition self.value_kinds[row.operand] {
-            OmegaCheckedValueKind::Wide128Literal -> negate_i128_slot(row, self.value_payloads[row.operand])
+        // A local initialized from a literal keeps its exact value. Keep the
+        // original operand for the dynamic path and the operator for diagnostics.
+        let origin: i32 = self.immutable_value_source(row.operand);
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::Wide128Literal -> negate_i128_slot(row, self.value_payloads[origin])
             _ -> signed_negate_i128_value(row)
         }
     }

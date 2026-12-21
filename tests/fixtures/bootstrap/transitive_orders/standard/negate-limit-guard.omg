@@ -1,0 +1,25 @@
+const DELTA_LIMIT: i128 = 1000000000000000000000000i128;
+
+data Interval [copy] { minimum: i128; maximum: i128; }
+data Operand [copy] { range: Interval; delta: i128; }
+
+machine shift(op: Operand) -> i128 {
+    let limit: i128 = 2000000000000000000000000i128;
+    let bound: i128 = limit;
+    transition {
+        op.delta < -DELTA_LIMIT || op.delta > DELTA_LIMIT -> 0i128,
+        op.range.minimum < -bound || op.range.minimum > limit -> 0i128,
+        _ -> op.range.minimum - op.delta
+    }
+}
+
+machine main() -> u8 {
+    let edge: i128 = -2000000000000000000000000i128;
+    let low: Interval = Interval { minimum: edge, maximum: 0i128 };
+    let outside: Interval = Interval { minimum: edge - 1i128, maximum: 0i128 };
+    match shift(Operand { range: low, delta: 7i128 }) == -2000000000000000000000007i128 &&
+        shift(Operand { range: outside, delta: 7i128 }) == 0i128 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
