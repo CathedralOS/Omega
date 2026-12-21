@@ -743,3 +743,205 @@ fn open_create_directory_and_unknown_at_flags_are_refused() {
         0
     );
 }
+
+#[test]
+fn openat_emfile_is_atomic_for_creation_and_truncation() {
+    let mut fs = PrivateLinuxFilesystem::new();
+    let existing = open(&mut fs, "/keep.txt", super::O_CREAT | super::O_WRONLY) as i32;
+    assert_eq!(fs.write(existing, b"preserved"), 9);
+    assert_eq!(fs.close(existing), 0);
+
+    // Exhaust all remaining guest descriptor slots.
+    let mut opened = Vec::new();
+    loop {
+        let fd = open(&mut fs, "/keep.txt", 0);
+        if fd < 0 {
+            assert_eq!(fd, -super::EMFILE);
+            break;
+        }
+        opened.push(fd as i32);
+    }
+    assert_eq!(opened.len(), super::DESCRIPTOR_LIMIT - 3);
+
+    // O_CREAT under EMFILE must fail without creating a stray file.
+    assert_eq!(
+        open(&mut fs, "/stray.txt", super::O_CREAT | super::O_WRONLY),
+        -super::EMFILE
+    );
+    // O_TRUNC under EMFILE must fail without truncating the existing file.
+    assert_eq!(
+        open(&mut fs, "/keep.txt", super::O_WRONLY | super::O_TRUNC),
+        -super::EMFILE
+    );
+
+    assert_eq!(fs.close(opened.pop().unwrap()), 0);
+    assert_eq!(open(&mut fs, "/stray.txt", 0), -super::ENOENT);
+    assert_eq!(
+        fs.file_bytes(b"/keep.txt", 32).unwrap(),
+        Some(b"preserved".to_vec())
+    );
+}
+
+#[test]
+fn symlink_storage_node_link_and_utimensat_limits_are_enforced() {
+    let mut fs = PrivateLinuxFilesystem::new();
+    let target = path("/some/target/path");
+    let link = path("/sym");
+    assert_eq!(
+        fs.call(
+            Op::Symlinkat,
+            &mut [
+                K::Path(&target),
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&link),
+            ],
+        ),
+        0
+    );
+    assert_eq!(fs.stored, target.to_bytes().len());
+
+    // Symlink creation must fail with ENOSPC when remaining CAPACITY is insufficient.
+    fs.stored = super::CAPACITY - 4;
+    let second_link = path("/sym2");
+    assert_eq!(
+        fs.call(
+            Op::Symlinkat,
+            &mut [
+                K::Path(&target),
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&second_link),
+            ],
+        ),
+        -super::ENOSPC
+    );
+    assert_eq!(fs.stored, super::CAPACITY - 4);
+    assert_eq!(open(&mut fs, "/sym2", 0), -super::ENOENT);
+
+    // Unlinking a symlink reclaims its target bytes from `stored`.
+    fs.stored = target.to_bytes().len();
+    assert_eq!(
+        fs.call(
+            Op::Unlinkat,
+            &mut [K::Directory(LINUX_AT_FDCWD), K::Path(&link), K::Value(0)],
+        ),
+        0
+    );
+    assert_eq!(fs.stored, 0);
+
+    // Hard link limit prevents `u16` truncation on Darwin LP64 and returns EMLINK.
+    let fd = open(&mut fs, "/base", super::O_CREAT | super::O_WRONLY) as i32;
+    assert!(fd >= 3);
+    let base_node = fs.node_of(fd).unwrap();
+    fs.node_mut(base_node).unwrap().links = super::LINK_LIMIT;
+    let base = path("/base");
+    let extra_link = path("/extra_link");
+    assert_eq!(
+        fs.call(
+            Op::Linkat,
+            &mut [
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&base),
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&extra_link),
+                K::Value(0),
+            ],
+        ),
+        -super::EMLINK
+    );
+    assert_eq!(open(&mut fs, "/extra_link", 0), -super::ENOENT);
+    fs.node_mut(base_node).unwrap().links = 1;
+
+    // Utimensat rejects non-null path or nonzero flags, and accepts (0, 0).
+    let mut times = [0u8; 32];
+    times[8..16].copy_from_slice(&super::UTIME_NOW.to_le_bytes());
+    times[24..32].copy_from_slice(&super::UTIME_OMIT.to_le_bytes());
+    assert_eq!(
+        fs.call(
+            Op::Utimensat,
+            &mut [
+                K::Descriptor(fd),
+                K::Value(1),
+                K::Input(&times),
+                K::Value(0),
+            ],
+        ),
+        -super::EINVAL
+    );
+    assert_eq!(
+        fs.call(
+            Op::Utimensat,
+            &mut [
+                K::Descriptor(fd),
+                K::Value(0),
+                K::Input(&times),
+                K::Value(super::AT_SYMLINK_NOFOLLOW),
+            ],
+        ),
+        -super::EINVAL
+    );
+    assert_eq!(
+        fs.call(
+            Op::Utimensat,
+            &mut [
+                K::Descriptor(fd),
+                K::Value(0),
+                K::Input(&times),
+                K::Value(0),
+            ],
+        ),
+        0
+    );
+    assert_eq!(fs.close(fd), 0);
+
+    // Unreadable directory descriptions are refused by `getdents64` and `getdirentries64`.
+    let dir_fd = open(&mut fs, "/", 0) as i32;
+    let desc = fs.description_of(dir_fd).unwrap();
+    fs.description_mut(desc).unwrap().readable = false;
+    let mut dir_buf = [0u8; 128];
+    assert_eq!(
+        fs.call(
+            Op::Getdents64,
+            &mut [K::Descriptor(dir_fd), K::OutputView(&mut dir_buf)],
+        ),
+        -super::EBADF
+    );
+    assert_eq!(fs.getdirentries64(dir_fd, &mut dir_buf), Err(super::EBADF));
+    assert_eq!(fs.close(dir_fd), 0);
+
+    // Rename across directories into a full destination fails atomically with ENOSPC.
+    let full_dir = path("/full");
+    assert_eq!(
+        fs.call(
+            Op::Mkdirat,
+            &mut [
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&full_dir),
+                K::Value(0o755),
+            ],
+        ),
+        0
+    );
+    let full_node = fs.existing(LINUX_AT_FDCWD, b"/full", false).unwrap();
+    if let super::Contents::Directory { entries, .. } =
+        &mut fs.node_mut(full_node).unwrap().contents
+    {
+        for index in 0..super::DIRECTORY_ENTRY_LIMIT {
+            entries.push((format!("e{index:05}").into_bytes(), base_node));
+        }
+    }
+    let dst_in_full = path("/full/moved");
+    assert_eq!(
+        fs.call(
+            Op::Renameat,
+            &mut [
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&base),
+                K::Directory(LINUX_AT_FDCWD),
+                K::Path(&dst_in_full),
+            ],
+        ),
+        -super::ENOSPC
+    );
+    // Source file must remain intact after failed rename.
+    assert!(fs.existing(LINUX_AT_FDCWD, b"/base", false).is_ok());
+}

@@ -3,6 +3,11 @@
 use super::{paths::FinalSymlink, *};
 
 impl PrivateLinuxFilesystem {
+    pub(super) fn has_free_guest_slot(&self) -> bool {
+        self.guests.len() < DESCRIPTOR_LIMIT
+            || self.guests.iter().any(|guest| matches!(guest, Guest::Free))
+    }
+
     pub(super) fn allocate_guest(&mut self, description: usize) -> Result<i64, i64> {
         let index = match self
             .guests
@@ -136,8 +141,13 @@ impl PrivateLinuxFilesystem {
                     return Err(ENOTDIR);
                 }
                 self.creatable(&lookup)?;
+                if !self.has_free_guest_slot() {
+                    return Err(EMFILE);
+                }
+                self.can_insert_node()?;
+                self.can_link_entry(lookup.parent, &lookup.name)?;
                 let permissions = (mode as u32) & 0o7777 & !UMASK;
-                let node = self.insert_node(Contents::File(Vec::new()), permissions);
+                let node = self.insert_node(Contents::File(Vec::new()), permissions)?;
                 self.link_entry(lookup.parent, &lookup.name, node)?;
                 return self.open_description(node, readable, writable, flags & O_APPEND != 0);
             }
@@ -158,6 +168,9 @@ impl PrivateLinuxFilesystem {
         }
         if (readable && !self.permits(node, 4)) || (writable && !self.permits(node, 2)) {
             return Err(EACCES);
+        }
+        if !self.has_free_guest_slot() {
+            return Err(EMFILE);
         }
         if writable && flags & O_TRUNC != 0 {
             self.resize(node, 0)?;
@@ -235,7 +248,7 @@ impl PrivateLinuxFilesystem {
         buffer[..count].copy_from_slice(&bytes[start..start + count]);
         entry.accessed = now;
         if at.is_none() {
-            self.description_mut(description)?.offset = offset + count as u64;
+            self.description_mut(description)?.offset = offset.saturating_add(count as u64);
         }
         Ok(count as i64)
     }
@@ -289,13 +302,15 @@ impl PrivateLinuxFilesystem {
             return Err(EEXIST);
         }
         self.creatable(&lookup)?;
+        self.can_insert_node()?;
+        self.can_link_entry(lookup.parent, &lookup.name)?;
         let node = self.insert_node(
             Contents::Directory {
                 parent: lookup.parent,
                 entries: Vec::new(),
             },
             (mode as u32) & 0o7777 & !UMASK,
-        );
+        )?;
         self.link_entry(lookup.parent, &lookup.name, node)
     }
 
@@ -403,6 +418,9 @@ impl PrivateLinuxFilesystem {
                 ancestor = *parent;
             }
         }
+        if destination.node.is_none() && destination.parent != source.parent {
+            self.can_link_entry(destination.parent, &destination.name)?;
+        }
         if let Some(replaced) = destination.node {
             match (&self.node(replaced)?.contents, moving_directory) {
                 (Contents::Directory { entries, .. }, true) => {
@@ -415,8 +433,10 @@ impl PrivateLinuxFilesystem {
                 _ => {}
             }
             self.unlink_entry(destination.parent, &destination.name)?;
+            let now = now();
             let entry = self.node_mut(replaced)?;
             entry.links = entry.links.saturating_sub(1);
+            entry.changed = now;
             self.release(replaced);
         }
         self.unlink_entry(source.parent, &source.name)?;
@@ -457,10 +477,17 @@ impl PrivateLinuxFilesystem {
             return Err(EEXIST);
         }
         self.creatable(&destination)?;
+        let next_links = self
+            .node(node)?
+            .links
+            .checked_add(1)
+            .filter(|links| *links <= LINK_LIMIT)
+            .ok_or(EMLINK)?;
+        self.can_link_entry(destination.parent, &destination.name)?;
         self.link_entry(destination.parent, &destination.name, node)?;
         let now = now();
         let entry = self.node_mut(node)?;
-        entry.links += 1;
+        entry.links = next_links;
         entry.changed = now;
         Ok(())
     }
@@ -484,8 +511,17 @@ impl PrivateLinuxFilesystem {
             return Err(EEXIST);
         }
         self.creatable(&lookup)?;
-        let node = self.insert_node(Contents::Symlink(target.to_vec()), 0o777);
-        self.link_entry(lookup.parent, &lookup.name, node)
+        self.can_insert_node()?;
+        self.can_link_entry(lookup.parent, &lookup.name)?;
+        let grown = self
+            .stored
+            .checked_add(target.len())
+            .filter(|grown| *grown <= CAPACITY)
+            .ok_or(ENOSPC)?;
+        let node = self.insert_node(Contents::Symlink(target.to_vec()), 0o777)?;
+        self.link_entry(lookup.parent, &lookup.name, node)?;
+        self.stored = grown;
+        Ok(())
     }
 
     pub(super) fn ftruncate(&mut self, guest: i32, length: i64) -> Result<(), i64> {
