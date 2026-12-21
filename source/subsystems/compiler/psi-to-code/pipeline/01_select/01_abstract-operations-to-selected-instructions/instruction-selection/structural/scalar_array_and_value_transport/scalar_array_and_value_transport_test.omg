@@ -1,5 +1,4 @@
 use scalar_array_and_value_transport.omg as svt;
-use scalar_array_and_value_transport_entrypoints.omg as ep;
 use scalar_array_lowering.omg as sal;
 
 public trait ScalarArrayAndValueTransportTests {
@@ -232,6 +231,8 @@ public machine test_scalar_array_and_value_transport_fail_closed_soundness()
 
 machine insert_high_places_desc(
     set: @mutable |sal|::ImmutableByteSeqSet,
+    entries: @mutable [u64],
+    slots: @mutable [u32],
     remaining: u64
 ) -> bool8
     requires remaining <= 36u64
@@ -241,11 +242,11 @@ machine insert_high_places_desc(
         true -> {
             let step: u64 = remaining - 1u64;
             let place_id: u64 = 300u64 + step * 7u64;
-            let first: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(set, place_id);
-            let second: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(set, place_id);
+            let first: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(set, entries, slots, place_id);
+            let second: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(set, entries, slots, place_id);
             match first.ok && first.inserted && second.ok && !second.inserted {
                 false -> false,
-                true -> insert_high_places_desc(set, step)
+                true -> insert_high_places_desc(set, entries, slots, step)
             }
         }
     }
@@ -253,6 +254,8 @@ machine insert_high_places_desc(
 
 machine verify_high_places_asc(
     set: @|sal|::ImmutableByteSeqSet,
+    entries: @[u64],
+    slots: @[u32],
     step: u64
 ) -> bool8
     requires step <= 36u64
@@ -261,9 +264,9 @@ machine verify_high_places_asc(
         false -> true,
         true -> {
             let place_id: u64 = 300u64 + step * 7u64;
-            match |sal|::immutable_byte_seq_set_contains(set, place_id) {
+            match |sal|::immutable_byte_seq_set_contains(set, entries, slots, place_id) {
                 false -> false,
-                true -> verify_high_places_asc(set, step + 1u64)
+                true -> verify_high_places_asc(set, entries, slots, step + 1u64)
             }
         }
     }
@@ -272,32 +275,34 @@ machine verify_high_places_asc(
 public machine test_immutable_byte_seq_set_dense_and_high_places()
     satisfies ScalarArrayAndValueTransportTests::run
     crashes? Trap {
+    mutable entries: [u64; 36];
+    mutable slots: [u32; 128];
     mutable set: |sal|::ImmutableByteSeqSet = |sal|::immutable_byte_seq_set_new();
     require_true(|sal|::immutable_byte_seq_set_is_empty(@set));
 
     // Inline dense places (< 256): 1, 64, 255
-    let r1a: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(@mutable set, 1u64);
-    let r1b: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(@mutable set, 1u64);
-    require_true(r1a.ok && r1a.inserted && r1b.ok && !r1b.inserted && |sal|::immutable_byte_seq_set_contains(@set, 1u64));
+    let r1a: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(@mutable set, @mutable entries[..], @mutable slots[..], 1u64);
+    let r1b: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(@mutable set, @mutable entries[..], @mutable slots[..], 1u64);
+    require_true(r1a.ok && r1a.inserted && r1b.ok && !r1b.inserted && |sal|::immutable_byte_seq_set_contains(@set, @entries[..], @slots[..], 1u64));
 
-    let r64a: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(@mutable set, 64u64);
-    let r64b: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(@mutable set, 64u64);
-    require_true(r64a.ok && r64a.inserted && r64b.ok && !r64b.inserted && |sal|::immutable_byte_seq_set_contains(@set, 64u64));
+    let r64a: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(@mutable set, @mutable entries[..], @mutable slots[..], 64u64);
+    let r64b: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(@mutable set, @mutable entries[..], @mutable slots[..], 64u64);
+    require_true(r64a.ok && r64a.inserted && r64b.ok && !r64b.inserted && |sal|::immutable_byte_seq_set_contains(@set, @entries[..], @slots[..], 64u64));
 
-    let r255a: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(@mutable set, 255u64);
-    let r255b: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(@mutable set, 255u64);
-    require_true(r255a.ok && r255a.inserted && r255b.ok && !r255b.inserted && |sal|::immutable_byte_seq_set_contains(@set, 255u64));
+    let r255a: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(@mutable set, @mutable entries[..], @mutable slots[..], 255u64);
+    let r255b: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(@mutable set, @mutable entries[..], @mutable slots[..], 255u64);
+    require_true(r255a.ok && r255a.inserted && r255b.ok && !r255b.inserted && |sal|::immutable_byte_seq_set_contains(@set, @entries[..], @slots[..], 255u64));
 
     require_true(!|sal|::immutable_byte_seq_set_is_empty(@set));
     require_true(!set.has_overflow_slots);
 
     // 36 high places (>= 256) trigger overflow hash table promotion and rehash.
-    require_true(insert_high_places_desc(@mutable set, 36u64));
+    require_true(insert_high_places_desc(@mutable set, @mutable entries[..], @mutable slots[..], 36u64));
     require_true(set.has_overflow_slots);
     require_true(set.overflow_len == 36u64);
-    require_true(verify_high_places_asc(@set, 0u64));
-    require_true(!|sal|::immutable_byte_seq_set_contains(@set, 9999u64));
-    require_true(!|sal|::immutable_byte_seq_set_contains(@set, 2u64));
+    require_true(verify_high_places_asc(@set, @entries[..], @slots[..], 0u64));
+    require_true(!|sal|::immutable_byte_seq_set_contains(@set, @entries[..], @slots[..], 9999u64));
+    require_true(!|sal|::immutable_byte_seq_set_contains(@set, @entries[..], @slots[..], 2u64));
 }
 
 machine make_empty_sa_row(
@@ -336,7 +341,9 @@ machine run_alias_analysis_case(
     off2: u64,
     off3: u64,
     access: |sal|::SaStructuralAccess,
-    add_write_to_derived: bool8
+    add_write_to_derived: bool8,
+    aliases: @mutable [|sal|::ByteSliceArrayAlias],
+    elidable: @mutable [u32]
 ) -> |sal|::ByteSliceArrayAliasPlan {
     mutable params: [|sal|::SaStructuralParam; 1];
     params[0u64] = |sal|::SaStructuralParam {
@@ -450,46 +457,132 @@ machine run_alias_analysis_case(
     let blocks: [|sal|::SaBlockSpan; 1] = [|sal|::SaBlockSpan { inst_start: 0u64, inst_len: 11u64 }];
     let elem_pool: [u32; 4] = [11u32, 13u32, 15u32, 17u32];
 
-    |sal|::analyze_byte_slice_array_aliases(true, @params[..], @func_param_vals[..], @blocks[..], @rows[..], @elem_pool[..])
+    mutable entries: [u64; 12];
+    mutable slots: [u32; 0];
+    mutable constants: [|sal|::ValueConstEntry; 12];
+    mutable derived: [|sal|::PlaceEdge64; 12];
+    mutable writes: [u64; 12];
+    mutable reads: [|sal|::BlockRead64; 12];
+    mutable ops: [u32; 12];
+    |sal|::analyze_byte_slice_array_aliases(
+        true,
+        @params[..],
+        @func_param_vals[..],
+        @blocks[..],
+        @rows[..],
+        @elem_pool[..],
+        aliases,
+        elidable,
+        @mutable entries[..],
+        @mutable slots[..],
+        @mutable constants[..],
+        @mutable derived[..],
+        @mutable writes[..],
+        @mutable reads[..],
+        @mutable ops[..]
+    )
 }
 
 public machine test_byte_slice_array_alias_plan_full_analysis()
     satisfies ScalarArrayAndValueTransportTests::run
     crashes? Trap {
+    mutable aliases: [|sal|::ByteSliceArrayAlias; 2];
+    mutable elidable: [u32; 4];
     // Positive: contiguous offsets [4, 5, 6, 7] on shared `@[u8]` subslice alias cleanly
     // and mark all 4 ByteSequenceRead operations as elidable.
-    let plan: |sal|::ByteSliceArrayAliasPlan = run_alias_analysis_case(4u64, 5u64, 6u64, 7u64, |sal|::SaStructuralAccess::SharedBorrow, false);
-    require_true(|sal|::plan_is_aliased_array(@plan, 30u32));
-    let lk: |sal|::ByteSliceAliasLookup = |sal|::plan_lookup_alias(@plan, 30u32);
+    let plan: |sal|::ByteSliceArrayAliasPlan = run_alias_analysis_case(
+        4u64,
+        5u64,
+        6u64,
+        7u64,
+        |sal|::SaStructuralAccess::SharedBorrow,
+        false,
+        @mutable aliases[..],
+        @mutable elidable[..]
+    );
+    require_true(|sal|::plan_is_aliased_array(plan, @aliases[..], 30u32));
+    let lk: |sal|::ByteSliceAliasLookup = |sal|::plan_lookup_alias(plan, @aliases[..], 30u32);
     require_true(lk.found && lk.alias.operation_id == 30u32 && lk.alias.sequence_place_id == 500u64 && lk.alias.base_offset == 4u32);
-    require_true(|sal|::plan_is_elidable_read(@plan, 11u32));
-    require_true(|sal|::plan_is_elidable_read(@plan, 13u32));
-    require_true(|sal|::plan_is_elidable_read(@plan, 15u32));
-    require_true(|sal|::plan_is_elidable_read(@plan, 17u32));
-    require_true(!|sal|::plan_is_elidable_read(@plan, 10u32));
+    require_true(|sal|::plan_is_elidable_read(plan, @elidable[..], 11u32));
+    require_true(|sal|::plan_is_elidable_read(plan, @elidable[..], 13u32));
+    require_true(|sal|::plan_is_elidable_read(plan, @elidable[..], 15u32));
+    require_true(|sal|::plan_is_elidable_read(plan, @elidable[..], 17u32));
+    require_true(!|sal|::plan_is_elidable_read(plan, @elidable[..], 10u32));
 
     // Negative: non-contiguous offsets [0, 2, 1, 3] must not alias.
-    let reordered: |sal|::ByteSliceArrayAliasPlan = run_alias_analysis_case(0u64, 2u64, 1u64, 3u64, |sal|::SaStructuralAccess::SharedBorrow, false);
-    require_true(!|sal|::plan_is_aliased_array(@reordered, 30u32));
-    require_true(!|sal|::plan_is_elidable_read(@reordered, 11u32));
+    let reordered: |sal|::ByteSliceArrayAliasPlan = run_alias_analysis_case(
+        0u64,
+        2u64,
+        1u64,
+        3u64,
+        |sal|::SaStructuralAccess::SharedBorrow,
+        false,
+        @mutable aliases[..],
+        @mutable elidable[..]
+    );
+    require_true(!|sal|::plan_is_aliased_array(reordered, @aliases[..], 30u32));
+    require_true(!|sal|::plan_is_elidable_read(reordered, @elidable[..], 11u32));
 
     // Negative: mutable `@mutable [u8]` slice must not alias.
-    let mut_plan: |sal|::ByteSliceArrayAliasPlan = run_alias_analysis_case(0u64, 1u64, 2u64, 3u64, |sal|::SaStructuralAccess::MutableBorrow, false);
-    require_true(!|sal|::plan_is_aliased_array(@mut_plan, 30u32));
+    let mut_plan: |sal|::ByteSliceArrayAliasPlan = run_alias_analysis_case(
+        0u64,
+        1u64,
+        2u64,
+        3u64,
+        |sal|::SaStructuralAccess::MutableBorrow,
+        false,
+        @mutable aliases[..],
+        @mutable elidable[..]
+    );
+    require_true(!|sal|::plan_is_aliased_array(mut_plan, @aliases[..], 30u32));
 
     // Negative: ByteSequenceWrite to derived subslice place 500 fails closed.
-    let written_plan: |sal|::ByteSliceArrayAliasPlan = run_alias_analysis_case(0u64, 1u64, 2u64, 3u64, |sal|::SaStructuralAccess::SharedBorrow, true);
-    require_true(!|sal|::plan_is_aliased_array(@written_plan, 30u32));
+    let written_plan: |sal|::ByteSliceArrayAliasPlan = run_alias_analysis_case(
+        0u64,
+        1u64,
+        2u64,
+        3u64,
+        |sal|::SaStructuralAccess::SharedBorrow,
+        true,
+        @mutable aliases[..],
+        @mutable elidable[..]
+    );
+    require_true(!|sal|::plan_is_aliased_array(written_plan, @aliases[..], 30u32));
+}
+
+machine fixture_emit_state(
+) -> |sal|::SaEmitState {
+    |sal|::SaEmitState {
+        next_reg: 100u32,
+        next_slot: 1u32,
+        has_byte_literal_image_address_key: true,
+        byte_literal_image_address_key: 7u32,
+        inst_len: 0u64,
+        local_slot_len: 0u64,
+        pointer_len: 0u64,
+        view_len: 0u64,
+        value_len: 0u64,
+        pending_provenance_op_len: 0u64,
+        pending_provenance_work_total: 0u64
+    }
 }
 
 public machine test_scalar_array_establish_pooled_unpooled_aliased_and_wide()
     satisfies ScalarArrayAndValueTransportTests::run
     crashes? Trap {
+    mutable aliases: [|sal|::ByteSliceArrayAlias; 2];
+    mutable elidable: [u32; 4];
+    mutable insts: [|sal|::SaEmittedInstruction; 6];
+    mutable local_slots: [|sal|::SaLocalSlot; 2];
+    mutable pointers: [|sal|::SaPointerBinding; 2];
+    mutable views: [|sal|::SaTransportView; 1];
+    mutable values: [|sal|::SaValueBinding; 2];
+    mutable pending_provenance_ops: [u32; 1];
     let empty_plan: |sal|::ByteSliceArrayAliasPlan = |sal|::byte_slice_alias_plan_empty();
     let elems2: [u32; 2] = [1u32, 2u32];
 
     // 1. Pooled constant [u32; 2]: emits single ImageAddressByteLiteral, zero local slots.
-    mutable st_pool: |sal|::SaEmitState = |sal|::sa_emit_state_new();
+    mutable st_pool: |sal|::SaEmitState = fixture_emit_state();
     let pooled_in: |sal|::SaEstablishInput = |sal|::SaEstablishInput {
         operation_id: 10u32,
         established_place_id: 1u64,
@@ -507,7 +600,19 @@ public machine test_scalar_array_establish_pooled_unpooled_aliased_and_wide()
             alignment: 4u16
         }
     };
-    let r_pool: |sal|::SaEstablishStatus = |sal|::emit_scalar_array_establish(pooled_in, @elems2[..], @empty_plan, @mutable st_pool);
+    let r_pool: |sal|::SaEstablishStatus = |sal|::emit_scalar_array_establish(
+        pooled_in,
+        @elems2[..],
+        empty_plan,
+        @aliases[..],
+        @mutable st_pool,
+        @mutable insts[..],
+        @mutable local_slots[..],
+        @mutable pointers[..],
+        @views[..],
+        @values[..],
+        @mutable pending_provenance_ops[..]
+    );
     require_true(
         match r_pool {
             |sal|::SaEstablishStatus::Ok -> true,
@@ -516,9 +621,9 @@ public machine test_scalar_array_establish_pooled_unpooled_aliased_and_wide()
     );
     require_true(st_pool.local_slot_len == 0u64 && st_pool.inst_len == 1u64 && st_pool.pointer_len == 1u64);
     require_true(
-        match st_pool.insts[0u64].kind {
+        match insts[0u64].kind {
             |sal|::SaEmittedKind::ImageAddressByteLiteral ->
-                st_pool.insts[0u64].operation_id == 10u32 && st_pool.insts[0u64].place_id == 1u64 && st_pool.insts[0u64].constraint_key == 7u32,
+                insts[0u64].operation_id == 10u32 && insts[0u64].place_id == 1u64 && insts[0u64].constraint_key == 7u32,
             _ -> false
         }
     );
@@ -526,23 +631,35 @@ public machine test_scalar_array_establish_pooled_unpooled_aliased_and_wide()
     // Negative twin: pooled literal alignment below shape alignment fails closed.
     mutable bad_pool_in: |sal|::SaEstablishInput = pooled_in;
     bad_pool_in.literal.alignment = 2u16;
-    mutable st_bad_pool: |sal|::SaEmitState = |sal|::sa_emit_state_new();
+    mutable st_bad_pool: |sal|::SaEmitState = fixture_emit_state();
     require_true(
-        match |sal|::emit_scalar_array_establish(bad_pool_in, @elems2[..], @empty_plan, @mutable st_bad_pool) {
+        match |sal|::emit_scalar_array_establish(
+                bad_pool_in,
+                @elems2[..],
+                empty_plan,
+                @aliases[..],
+                @mutable st_bad_pool,
+                @mutable insts[..],
+                @mutable local_slots[..],
+                @mutable pointers[..],
+                @views[..],
+                @values[..],
+                @mutable pending_provenance_ops[..]
+            ) {
             |sal|::SaEstablishStatus::CustodyError -> true,
             _ -> false
         }
     );
 
     // 2. Unpooled [u32; 2]: allocates 1 local slot, emits FrameAddress + 2 displaced Stores.
-    mutable st_unpooled: |sal|::SaEmitState = |sal|::sa_emit_state_new();
-    st_unpooled.values[0u64] = |sal|::SaValueBinding {
+    mutable st_unpooled: |sal|::SaEmitState = fixture_emit_state();
+    values[0u64] = |sal|::SaValueBinding {
         value_id: 1u32,
         is_wide: false,
         reg_or_slot: 10u32,
         scalar_type_id: 32u32
     };
-    st_unpooled.values[1u64] = |sal|::SaValueBinding {
+    values[1u64] = |sal|::SaValueBinding {
         value_id: 2u32,
         is_wide: false,
         reg_or_slot: 11u32,
@@ -552,46 +669,79 @@ public machine test_scalar_array_establish_pooled_unpooled_aliased_and_wide()
     mutable unpooled_in: |sal|::SaEstablishInput = pooled_in;
     unpooled_in.literal.present = false;
     require_true(
-        match |sal|::emit_scalar_array_establish(unpooled_in, @elems2[..], @empty_plan, @mutable st_unpooled) {
+        match |sal|::emit_scalar_array_establish(
+                unpooled_in,
+                @elems2[..],
+                empty_plan,
+                @aliases[..],
+                @mutable st_unpooled,
+                @mutable insts[..],
+                @mutable local_slots[..],
+                @mutable pointers[..],
+                @views[..],
+                @values[..],
+                @mutable pending_provenance_ops[..]
+            ) {
             |sal|::SaEstablishStatus::Ok -> true,
             _ -> false
         }
     );
     require_true(st_unpooled.local_slot_len == 1u64 && st_unpooled.inst_len == 3u64 && st_unpooled.pointer_len == 1u64);
     require_true(
-        match st_unpooled.insts[0u64].kind {
-            |sal|::SaEmittedKind::FrameAddress -> st_unpooled.insts[0u64].byte_width == 8u32 && st_unpooled.insts[0u64].is_write,
+        match insts[0u64].kind {
+            |sal|::SaEmittedKind::FrameAddress -> insts[0u64].byte_width == 8u32 && insts[0u64].is_write,
             _ -> false
         }
     );
     require_true(
-        match st_unpooled.insts[1u64].kind {
-            |sal|::SaEmittedKind::StoreScalarToPlace -> st_unpooled.insts[1u64].byte_offset == 0u32 && st_unpooled.insts[1u64].src_reg == 10u32,
+        match insts[1u64].kind {
+            |sal|::SaEmittedKind::StoreScalarToPlace -> insts[1u64].byte_offset == 0u32 && insts[1u64].src_reg == 10u32,
             _ -> false
         }
     );
     require_true(
-        match st_unpooled.insts[2u64].kind {
-            |sal|::SaEmittedKind::StoreScalarToPlace -> st_unpooled.insts[2u64].byte_offset == 4u32 && st_unpooled.insts[2u64].src_reg == 11u32,
+        match insts[2u64].kind {
+            |sal|::SaEmittedKind::StoreScalarToPlace -> insts[2u64].byte_offset == 4u32 && insts[2u64].src_reg == 11u32,
             _ -> false
         }
     );
 
     // Negative twin: scalar type mismatch fails closed with CustodyError.
-    st_unpooled.values[1u64].scalar_type_id = 64u32;
+    values[1u64].scalar_type_id = 64u32;
     require_true(
-        match |sal|::emit_scalar_array_establish(unpooled_in, @elems2[..], @empty_plan, @mutable st_unpooled) {
+        match |sal|::emit_scalar_array_establish(
+                unpooled_in,
+                @elems2[..],
+                empty_plan,
+                @aliases[..],
+                @mutable st_unpooled,
+                @mutable insts[..],
+                @mutable local_slots[..],
+                @mutable pointers[..],
+                @views[..],
+                @values[..],
+                @mutable pending_provenance_ops[..]
+            ) {
             |sal|::SaEstablishStatus::CustodyError -> true,
             _ -> false
         }
     );
 
     // 3. Contiguous byte-slice alias with TransportView + base_offset=4 -> ByteViewAddress + AddressOffset, 0 local slots.
-    let alias_plan: |sal|::ByteSliceArrayAliasPlan = run_alias_analysis_case(4u64, 5u64, 6u64, 7u64, |sal|::SaStructuralAccess::SharedBorrow, false);
-    mutable st_alias_view: |sal|::SaEmitState = |sal|::sa_emit_state_new();
-    st_alias_view.pointers[0u64] = |sal|::SaPointerBinding { place_id: 500u64, pointer_reg: 50u32 };
+    let alias_plan: |sal|::ByteSliceArrayAliasPlan = run_alias_analysis_case(
+        4u64,
+        5u64,
+        6u64,
+        7u64,
+        |sal|::SaStructuralAccess::SharedBorrow,
+        false,
+        @mutable aliases[..],
+        @mutable elidable[..]
+    );
+    mutable st_alias_view: |sal|::SaEmitState = fixture_emit_state();
+    pointers[0u64] = |sal|::SaPointerBinding { place_id: 500u64, pointer_reg: 50u32 };
     st_alias_view.pointer_len = 1u64;
-    st_alias_view.views[0u64] = |sal|::SaTransportView { place_id: 500u64, byte_offset_reg: 51u32 };
+    views[0u64] = |sal|::SaTransportView { place_id: 500u64, byte_offset_reg: 51u32 };
     st_alias_view.view_len = 1u64;
     let alias_in: |sal|::SaEstablishInput = |sal|::SaEstablishInput {
         operation_id: 30u32,
@@ -612,50 +762,107 @@ public machine test_scalar_array_establish_pooled_unpooled_aliased_and_wide()
     };
     let elems4: [u32; 4] = [11u32, 13u32, 15u32, 17u32];
     require_true(
-        match |sal|::emit_scalar_array_establish(alias_in, @elems4[..], @alias_plan, @mutable st_alias_view) {
+        match |sal|::emit_scalar_array_establish(
+                alias_in,
+                @elems4[..],
+                alias_plan,
+                @aliases[..],
+                @mutable st_alias_view,
+                @mutable insts[..],
+                @mutable local_slots[..],
+                @mutable pointers[..],
+                @views[..],
+                @values[..],
+                @mutable pending_provenance_ops[..]
+            ) {
             |sal|::SaEstablishStatus::Ok -> true,
             _ -> false
         }
     );
     require_true(st_alias_view.local_slot_len == 0u64 && st_alias_view.inst_len == 2u64 && st_alias_view.pointer_len == 2u64);
     require_true(
-        match st_alias_view.insts[0u64].kind {
-            |sal|::SaEmittedKind::ByteViewAddress -> st_alias_view.insts[0u64].src_reg == 50u32 && st_alias_view.insts[0u64].aux_reg == 51u32,
+        match insts[0u64].kind {
+            |sal|::SaEmittedKind::ByteViewAddress -> insts[0u64].src_reg == 50u32 && insts[0u64].aux_reg == 51u32,
             _ -> false
         }
     );
     require_true(
-        match st_alias_view.insts[1u64].kind {
-            |sal|::SaEmittedKind::AddressOffset ->
-                st_alias_view.insts[1u64].byte_offset == 4u32 && st_alias_view.insts[1u64].src_reg == st_alias_view.insts[0u64].dst_reg,
+        match insts[1u64].kind {
+            |sal|::SaEmittedKind::AddressOffset -> insts[1u64].byte_offset == 4u32 && insts[1u64].src_reg == insts[0u64].dst_reg,
             _ -> false
         }
     );
 
     // 4. Contiguous byte-slice alias with base_offset=0 and NO TransportView -> 0 insts, records pending_provenance.
-    let alias_plan_zero: |sal|::ByteSliceArrayAliasPlan = run_alias_analysis_case(0u64, 1u64, 2u64, 3u64, |sal|::SaStructuralAccess::SharedBorrow, false);
-    mutable st_alias_zero: |sal|::SaEmitState = |sal|::sa_emit_state_new();
-    st_alias_zero.pointers[0u64] = |sal|::SaPointerBinding { place_id: 500u64, pointer_reg: 50u32 };
+    let alias_plan_zero: |sal|::ByteSliceArrayAliasPlan = run_alias_analysis_case(
+        0u64,
+        1u64,
+        2u64,
+        3u64,
+        |sal|::SaStructuralAccess::SharedBorrow,
+        false,
+        @mutable aliases[..],
+        @mutable elidable[..]
+    );
+    mutable st_alias_zero: |sal|::SaEmitState = fixture_emit_state();
+    pointers[0u64] = |sal|::SaPointerBinding { place_id: 500u64, pointer_reg: 50u32 };
     st_alias_zero.pointer_len = 1u64;
     require_true(
-        match |sal|::emit_scalar_array_establish(alias_in, @elems4[..], @alias_plan_zero, @mutable st_alias_zero) {
+        match |sal|::emit_scalar_array_establish(
+                alias_in,
+                @elems4[..],
+                alias_plan_zero,
+                @aliases[..],
+                @mutable st_alias_zero,
+                @mutable insts[..],
+                @mutable local_slots[..],
+                @mutable pointers[..],
+                @views[..],
+                @values[..],
+                @mutable pending_provenance_ops[..]
+            ) {
             |sal|::SaEstablishStatus::Ok -> true,
             _ -> false
         }
     );
     require_true(st_alias_zero.local_slot_len == 0u64 && st_alias_zero.inst_len == 0u64);
-    require_true(st_alias_zero.pending_provenance_op_len == 1u64 && st_alias_zero.pending_provenance_ops[0u64] == 30u32 && st_alias_zero.pending_provenance_work_total == 2u64);
-    require_true(st_alias_zero.pointer_len == 2u64 && st_alias_zero.pointers[1u64].pointer_reg == 50u32);
+    require_true(st_alias_zero.pending_provenance_op_len == 1u64 && pending_provenance_ops[0u64] == 30u32 && st_alias_zero.pending_provenance_work_total == 2u64);
+    require_true(st_alias_zero.pointer_len == 2u64 && pointers[1u64].pointer_reg == 50u32);
+
+    // The backing pointer can be reused without allocating a register, but
+    // the provenance work must fit before the operation can be committed.
+    st_alias_zero.pointer_len = 1u64;
+    st_alias_zero.pending_provenance_op_len = 0u64;
+    st_alias_zero.pending_provenance_work_total = 18446744073709551615u64;
+    require_true(
+        match |sal|::emit_scalar_array_establish(
+                alias_in,
+                @elems4[..],
+                alias_plan_zero,
+                @aliases[..],
+                @mutable st_alias_zero,
+                @mutable insts[..],
+                @mutable local_slots[..],
+                @mutable pointers[..],
+                @views[..],
+                @values[..],
+                @mutable pending_provenance_ops[..]
+            ) {
+            |sal|::SaEstablishStatus::CapacityError ->
+                st_alias_zero.pending_provenance_op_len == 0 && st_alias_zero.pointer_len == 1 && st_alias_zero.pending_provenance_work_total == 18446744073709551615u64,
+            _ -> false
+        }
+    );
 
     // 5. Wide-integer [u128; 2]: allocates 1 local slot and emits 2 StoreWideToMemory at offsets 0 and 16.
-    mutable st_wide: |sal|::SaEmitState = |sal|::sa_emit_state_new();
-    st_wide.values[0u64] = |sal|::SaValueBinding {
+    mutable st_wide: |sal|::SaEmitState = fixture_emit_state();
+    values[0u64] = |sal|::SaValueBinding {
         value_id: 1u32,
         is_wide: true,
         reg_or_slot: 70u32,
         scalar_type_id: 128u32
     };
-    st_wide.values[1u64] = |sal|::SaValueBinding {
+    values[1u64] = |sal|::SaValueBinding {
         value_id: 2u32,
         is_wide: true,
         reg_or_slot: 71u32,
@@ -680,39 +887,53 @@ public machine test_scalar_array_establish_pooled_unpooled_aliased_and_wide()
         }
     };
     require_true(
-        match |sal|::emit_scalar_array_establish(wide_in, @elems2[..], @empty_plan, @mutable st_wide) {
+        match |sal|::emit_scalar_array_establish(
+                wide_in,
+                @elems2[..],
+                empty_plan,
+                @aliases[..],
+                @mutable st_wide,
+                @mutable insts[..],
+                @mutable local_slots[..],
+                @mutable pointers[..],
+                @views[..],
+                @values[..],
+                @mutable pending_provenance_ops[..]
+            ) {
             |sal|::SaEstablishStatus::Ok -> true,
             _ -> false
         }
     );
     require_true(st_wide.local_slot_len == 1u64 && st_wide.inst_len == 3u64);
     require_true(
-        match st_wide.insts[1u64].kind {
-            |sal|::SaEmittedKind::StoreWideToMemory -> st_wide.insts[1u64].slot_id == 70u32 && st_wide.insts[1u64].byte_offset == 0u32,
+        match insts[1u64].kind {
+            |sal|::SaEmittedKind::StoreWideToMemory -> insts[1u64].slot_id == 70u32 && insts[1u64].byte_offset == 0u32,
             _ -> false
         }
     );
     require_true(
-        match st_wide.insts[2u64].kind {
-            |sal|::SaEmittedKind::StoreWideToMemory -> st_wide.insts[2u64].slot_id == 71u32 && st_wide.insts[2u64].byte_offset == 16u32,
+        match insts[2u64].kind {
+            |sal|::SaEmittedKind::StoreWideToMemory -> insts[2u64].slot_id == 71u32 && insts[2u64].byte_offset == 16u32,
             _ -> false
         }
     );
 }
 
-public machine test_wired_scalar_array_and_value_transport_entrypoints()
+public machine test_scalar_array_shape_and_place_hash()
     satisfies ScalarArrayAndValueTransportTests::run
     crashes? Trap {
-    require_true(|ep|::scalar_array_is_byte_slice_candidate(16u64, true, 16u64, 1u64));
-    require_true(!|ep|::scalar_array_is_byte_slice_candidate(16u64, false, 16u64, 1u64));
-    let h1: u64 = |ep|::scalar_array_hash_place_id(11u64);
-    let h2: u64 = |ep|::scalar_array_hash_place_id(12u64);
-    require_true(h1 == |ep|::scalar_array_hash_place_id(11u64) && h1 != h2);
+    require_true(|svt|::is_byte_slice_array_candidate_shape(16u64, true, 16u64, 1u64));
+    require_true(!|svt|::is_byte_slice_array_candidate_shape(16u64, false, 16u64, 1u64));
+    let h1: u64 = |sal|::hash_place_id(11u64);
+    let h2: u64 = |sal|::hash_place_id(12u64);
+    require_true(h1 == |sal|::hash_place_id(11u64) && h1 != h2);
 }
 
 public machine test_byte_slice_array_alias_plan_reverse_order_heapsorts()
     satisfies ScalarArrayAndValueTransportTests::run
     crashes? Trap {
+    mutable aliases: [|sal|::ByteSliceArrayAlias; 2];
+    mutable elidable: [u32; 4];
     // Exercises unsorted heapsort paths for all 4 tables:
     // - ValueConstEntry (descending result_value_id: 40, 30, 20, 10)
     // - BlockRead64 (descending result_value_id: 41, 31, 21, 11)
@@ -804,7 +1025,7 @@ public machine test_byte_slice_array_alias_plan_reverse_order_heapsorts()
     rows[8u64].index_value_id = 10u32;
     rows[8u64].length_value_id = 1u32;
 
-    // Two EstablishScalarArray ops in descending operation_id order (90 then 50) sharing overlapping reads.
+    // Seven uses share four read IDs. Only those four IDs must fit.
     rows[9u64] = make_empty_sa_row();
     rows[9u64].operation_id = 90u32;
     rows[9u64].kind = |sal|::SaInstructionKind::EstablishScalarArray;
@@ -828,25 +1049,41 @@ public machine test_byte_slice_array_alias_plan_reverse_order_heapsorts()
     let blocks: [|sal|::SaBlockSpan; 1] = [|sal|::SaBlockSpan { inst_start: 0u64, inst_len: 11u64 }];
     let elem_pool: [u32; 4] = [41u32, 31u32, 21u32, 11u32];
 
+    mutable entries: [u64; 16];
+    mutable slots: [u32; 0];
+    mutable constants: [|sal|::ValueConstEntry; 16];
+    mutable derived: [|sal|::PlaceEdge64; 16];
+    mutable writes: [u64; 16];
+    mutable reads: [|sal|::BlockRead64; 16];
+    mutable ops: [u32; 16];
     let plan: |sal|::ByteSliceArrayAliasPlan = |sal|::analyze_byte_slice_array_aliases(
         true,
         @params[..],
         @func_param_vals[..],
         @blocks[..],
         @rows[..],
-        @elem_pool[..]
+        @elem_pool[..],
+        @mutable aliases[..],
+        @mutable elidable[..],
+        @mutable entries[..],
+        @mutable slots[..],
+        @mutable constants[..],
+        @mutable derived[..],
+        @mutable writes[..],
+        @mutable reads[..],
+        @mutable ops[..]
     );
-    require_true(plan.alias_len == 2u64);
-    require_true(plan.aliases[0u64].operation_id == 50u32 && plan.aliases[1u64].operation_id == 90u32);
-    let lk50: |sal|::ByteSliceAliasLookup = |sal|::plan_lookup_alias(@plan, 50u32);
-    let lk90: |sal|::ByteSliceAliasLookup = |sal|::plan_lookup_alias(@plan, 90u32);
+    require_true(!plan.overflowed && plan.alias_len == 2u64);
+    require_true(aliases[0u64].operation_id == 50u32 && aliases[1u64].operation_id == 90u32);
+    let lk50: |sal|::ByteSliceAliasLookup = |sal|::plan_lookup_alias(plan, @aliases[..], 50u32);
+    let lk90: |sal|::ByteSliceAliasLookup = |sal|::plan_lookup_alias(plan, @aliases[..], 90u32);
     require_true(lk50.found && lk50.alias.sequence_place_id == 500u64 && lk50.alias.base_offset == 11u32);
     require_true(lk90.found && lk90.alias.sequence_place_id == 500u64 && lk90.alias.base_offset == 10u32);
     require_true(plan.elidable_read_len == 4u64);
-    require_true(plan.elidable_reads[0u64] == 55u32 && plan.elidable_reads[1u64] == 66u32 && plan.elidable_reads[2u64] == 77u32 && plan.elidable_reads[3u64] == 88u32);
-    require_true(|sal|::plan_is_elidable_read(@plan, 55u32));
-    require_true(|sal|::plan_is_elidable_read(@plan, 88u32));
-    require_true(!|sal|::plan_is_elidable_read(@plan, 89u32));
+    require_true(elidable[0u64] == 55u32 && elidable[1u64] == 66u32 && elidable[2u64] == 77u32 && elidable[3u64] == 88u32);
+    require_true(|sal|::plan_is_elidable_read(plan, @elidable[..], 55u32));
+    require_true(|sal|::plan_is_elidable_read(plan, @elidable[..], 88u32));
+    require_true(!|sal|::plan_is_elidable_read(plan, @elidable[..], 89u32));
 
     // Negative twin: breaking offset contiguity of element 0 (10 -> 99) drops op 90 while keeping op 50 (offsets 11, 12, 13).
     rows[1u64].constant_u64 = 99u64;
@@ -856,17 +1093,26 @@ public machine test_byte_slice_array_alias_plan_reverse_order_heapsorts()
         @func_param_vals[..],
         @blocks[..],
         @rows[..],
-        @elem_pool[..]
+        @elem_pool[..],
+        @mutable aliases[..],
+        @mutable elidable[..],
+        @mutable entries[..],
+        @mutable slots[..],
+        @mutable constants[..],
+        @mutable derived[..],
+        @mutable writes[..],
+        @mutable reads[..],
+        @mutable ops[..]
     );
     require_true(partial.alias_len == 1u64);
-    require_true(|sal|::plan_is_aliased_array(@partial, 50u32));
-    require_true(!|sal|::plan_is_aliased_array(@partial, 90u32));
+    require_true(|sal|::plan_is_aliased_array(partial, @aliases[..], 50u32));
+    require_true(!|sal|::plan_is_aliased_array(partial, @aliases[..], 90u32));
     require_true(partial.elidable_read_len == 3u64);
-    require_true(!|sal|::plan_is_elidable_read(@partial, 88u32));
+    require_true(!|sal|::plan_is_elidable_read(partial, @elidable[..], 88u32));
 }
 
 machine insert_high_place_range_loop(
-    hdr: @mutable |sal|::ImmutableByteSeqSetHeader,
+    hdr: @mutable |sal|::ImmutableByteSeqSet,
     entries: @mutable [u64],
     slots: @mutable [u32],
     idx: u64,
@@ -877,7 +1123,7 @@ machine insert_high_place_range_loop(
     transition idx < count {
         false -> true,
         true -> {
-            let res: |sal|::ImmutableSetInsertResult = |ep|::scalar_array_immutable_set_insert_slices(hdr, entries, slots, 1000u64 + idx * 3u64);
+            let res: |sal|::ImmutableSetInsertResult = |sal|::immutable_byte_seq_set_insert(hdr, entries, slots, 1000u64 + idx * 3u64);
             match res.ok && res.inserted {
                 false -> false,
                 true -> insert_high_place_range_loop(hdr, entries, slots, idx + 1u64, count)
@@ -887,7 +1133,7 @@ machine insert_high_place_range_loop(
 }
 
 machine check_high_place_range_loop(
-    hdr: @|sal|::ImmutableByteSeqSetHeader,
+    hdr: @|sal|::ImmutableByteSeqSet,
     entries: @[u64],
     slots: @[u32],
     idx: u64,
@@ -898,7 +1144,7 @@ machine check_high_place_range_loop(
     transition idx < count {
         false -> true,
         true ->
-            match |ep|::scalar_array_immutable_set_contains_slices(hdr, entries, slots, 1000u64 + idx * 3u64) {
+            match |sal|::immutable_byte_seq_set_contains(hdr, entries, slots, 1000u64 + idx * 3u64) {
                 false -> false,
                 true -> check_high_place_range_loop(hdr, entries, slots, idx + 1u64, count)
             }
@@ -1031,21 +1277,23 @@ public machine test_unbounded_scalar_array_slices_and_fail_closed_overflow()
     satisfies ScalarArrayAndValueTransportTests::run
     crashes? Trap {
     // 1. ImmutableByteSeqSet slices: 300 high place IDs (> former 256 cap, rehashes to 1024 slots > former 512 cap).
-    mutable set_hdr: |sal|::ImmutableByteSeqSetHeader = |sal|::immutable_byte_seq_set_header_new();
+    mutable set_hdr: |sal|::ImmutableByteSeqSet = |sal|::immutable_byte_seq_set_new();
     mutable set_entries: [u64; 512];
     mutable set_slots: [u32; 1024];
     require_true(insert_high_place_range_loop(@mutable set_hdr, @mutable set_entries[..], @mutable set_slots[..], 0u64, 300u64));
     require_true(set_hdr.overflow_len == 300u64 && set_hdr.overflow_slot_count == 1024u64);
     require_true(check_high_place_range_loop(@set_hdr, @set_entries[..], @set_slots[..], 0u64, 300u64));
-    require_true(!|ep|::scalar_array_immutable_set_contains_slices(@set_hdr, @set_entries[..], @set_slots[..], 1001u64));
+    require_true(!|sal|::immutable_byte_seq_set_contains(@set_hdr, @set_entries[..], @set_slots[..], 1001u64));
 
     // Negative twin: undersized slot slice (32 slots) fails cleanly once >16 entries need 64 slots.
-    mutable small_hdr: |sal|::ImmutableByteSeqSetHeader = |sal|::immutable_byte_seq_set_header_new();
+    mutable small_hdr: |sal|::ImmutableByteSeqSet = |sal|::immutable_byte_seq_set_new();
     mutable small_entries: [u64; 32];
     mutable small_slots: [u32; 32];
     require_true(!insert_high_place_range_loop(@mutable small_hdr, @mutable small_entries[..], @mutable small_slots[..], 0u64, 20u64));
 
-    // 2. analyze_byte_slice_array_aliases_slices beyond every former cap:
+    require_true(small_hdr.overflow_len == 16 && !small_hdr.has_overflow_slots);
+
+    // 2. Analyze a large function with caller-owned storage.
     //    280 constants (>256), 140 derived edges (>128), 280 block reads (>128),
     //    70 aliases (>64) including an 80-element array (>64), 280 elidable reads (>256).
     let params: [|sal|::SaStructuralParam; 1] = [|sal|::SaStructuralParam { place_id: 500u64, param_access: |sal|::SaStructuralAccess::SharedBorrow, carrier: |sal|::SaByteSeqCarrier::BorrowedView, has_carrier_access: true, carrier_access: |sal|::SaStructuralAccess::SharedBorrow }];
@@ -1065,7 +1313,7 @@ public machine test_unbounded_scalar_array_slices_and_fail_closed_overflow()
     mutable block_reads: [|sal|::BlockRead64; 512];
     mutable read_ops: [u32; 128];
 
-    let plan_hdr: |sal|::ByteSliceArrayAliasPlanHeader = |ep|::scalar_array_analyze_byte_slice_aliases_slices(
+    let plan_hdr: |sal|::ByteSliceArrayAliasPlan = |sal|::analyze_byte_slice_array_aliases(
         true,
         @params[..],
         @func_param_vals[..],
@@ -1085,19 +1333,19 @@ public machine test_unbounded_scalar_array_slices_and_fail_closed_overflow()
     require_true(!plan_hdr.overflowed);
     require_true(plan_hdr.alias_len == 70u64);
     require_true(plan_hdr.elidable_read_len == 280u64);
-    let lk_first: |sal|::ByteSliceAliasLookup = |ep|::scalar_array_plan_lookup_alias_slices(plan_hdr, @aliases[..], 5000u32);
-    let lk_last: |sal|::ByteSliceAliasLookup = |ep|::scalar_array_plan_lookup_alias_slices(plan_hdr, @aliases[..], 5068u32);
-    let lk_big: |sal|::ByteSliceAliasLookup = |ep|::scalar_array_plan_lookup_alias_slices(plan_hdr, @aliases[..], 5999u32);
+    let lk_first: |sal|::ByteSliceAliasLookup = |sal|::plan_lookup_alias(plan_hdr, @aliases[..], 5000u32);
+    let lk_last: |sal|::ByteSliceAliasLookup = |sal|::plan_lookup_alias(plan_hdr, @aliases[..], 5068u32);
+    let lk_big: |sal|::ByteSliceAliasLookup = |sal|::plan_lookup_alias(plan_hdr, @aliases[..], 5999u32);
     require_true(lk_first.found && lk_first.alias.sequence_place_id == 640u64 && lk_first.alias.base_offset == 0u32);
     require_true(lk_last.found && lk_last.alias.sequence_place_id == 640u64 && lk_last.alias.base_offset == 272u32);
     require_true(lk_big.found && lk_big.alias.sequence_place_id == 640u64 && lk_big.alias.base_offset == 200u32);
-    require_true(|ep|::scalar_array_plan_is_aliased_array_slices(plan_hdr, @aliases[..], 5999u32));
-    require_true(|ep|::scalar_array_plan_is_elidable_read_slices(plan_hdr, @elidable_reads[..], 3000u32));
-    require_true(|ep|::scalar_array_plan_is_elidable_read_slices(plan_hdr, @elidable_reads[..], 3279u32));
+    require_true(|sal|::plan_is_aliased_array(plan_hdr, @aliases[..], 5999u32));
+    require_true(|sal|::plan_is_elidable_read(plan_hdr, @elidable_reads[..], 3000u32));
+    require_true(|sal|::plan_is_elidable_read(plan_hdr, @elidable_reads[..], 3279u32));
 
     // Negative twin 1: undersized block_reads_scratch fails closed instead of silently dropping reads.
     mutable tiny_reads: [|sal|::BlockRead64; 64];
-    let ovf_reads: |sal|::ByteSliceArrayAliasPlanHeader = |ep|::scalar_array_analyze_byte_slice_aliases_slices(
+    let ovf_reads: |sal|::ByteSliceArrayAliasPlan = |sal|::analyze_byte_slice_array_aliases(
         true,
         @params[..],
         @func_param_vals[..],
@@ -1115,12 +1363,12 @@ public machine test_unbounded_scalar_array_slices_and_fail_closed_overflow()
         @mutable read_ops[..]
     );
     require_true(ovf_reads.overflowed && ovf_reads.alias_len == 0u64 && ovf_reads.elidable_read_len == 0u64);
-    require_true(!|ep|::scalar_array_plan_is_aliased_array_slices(ovf_reads, @aliases[..], 5000u32));
-    require_true(!|ep|::scalar_array_plan_is_elidable_read_slices(ovf_reads, @elidable_reads[..], 3000u32));
+    require_true(!|sal|::plan_is_aliased_array(ovf_reads, @aliases[..], 5000u32));
+    require_true(!|sal|::plan_is_elidable_read(ovf_reads, @elidable_reads[..], 3000u32));
 
     // Negative twin 2: undersized read_ops_scratch fails closed when the 80-element array exceeds 32 slots.
     mutable tiny_read_ops: [u32; 32];
-    let ovf_ops: |sal|::ByteSliceArrayAliasPlanHeader = |ep|::scalar_array_analyze_byte_slice_aliases_slices(
+    let ovf_ops: |sal|::ByteSliceArrayAliasPlan = |sal|::analyze_byte_slice_array_aliases(
         true,
         @params[..],
         @func_param_vals[..],
@@ -1139,8 +1387,8 @@ public machine test_unbounded_scalar_array_slices_and_fail_closed_overflow()
     );
     require_true(ovf_ops.overflowed && ovf_ops.alias_len == 0u64);
 
-    // 3. emit_scalar_array_establish_slices: 80-element local-slot array (80 values > 32, 81 insts > 64).
-    mutable st_hdr: |sal|::SaEmitStateHeader = |sal|::sa_emit_state_header_new();
+    // 3. emit_scalar_array_establish: 80-element local-slot array (80 values > 32, 81 insts > 64).
+    mutable st_hdr: |sal|::SaEmitState = fixture_emit_state();
     st_hdr.value_len = 80u64;
     mutable emitted: [|sal|::SaEmittedInstruction; 128];
     mutable local_slots: [|sal|::SaLocalSlot; 32];
@@ -1150,7 +1398,7 @@ public machine test_unbounded_scalar_array_slices_and_fail_closed_overflow()
     mutable elems: [u32; 80];
     fill_large_emit_values(@mutable values[..], @mutable elems[..], 0u64);
     mutable pending_ops: [u32; 32];
-    let empty_plan_hdr: |sal|::ByteSliceArrayAliasPlanHeader = |sal|::byte_slice_alias_plan_header_empty();
+    let empty_plan_hdr: |sal|::ByteSliceArrayAliasPlan = |sal|::byte_slice_alias_plan_empty();
     let empty_aliases: [|sal|::ByteSliceArrayAlias; 0] = [];
 
     let est_in: |sal|::SaEstablishInput = |sal|::SaEstablishInput {
@@ -1170,7 +1418,7 @@ public machine test_unbounded_scalar_array_slices_and_fail_closed_overflow()
             alignment: 0u16
         }
     };
-    let st_ok: |sal|::SaEstablishStatus = |ep|::scalar_array_emit_establish_slices(
+    let st_ok: |sal|::SaEstablishStatus = |sal|::emit_scalar_array_establish(
         est_in,
         @elems[..],
         empty_plan_hdr,
@@ -1192,10 +1440,10 @@ public machine test_unbounded_scalar_array_slices_and_fail_closed_overflow()
     require_true(emitted[80u64].byte_offset == 79u32 && emitted[80u64].src_reg == 579u32);
 
     // Negative twin 3: undersized insts slice returns CapacityError cleanly.
-    mutable st_small: |sal|::SaEmitStateHeader = |sal|::sa_emit_state_header_new();
+    mutable st_small: |sal|::SaEmitState = fixture_emit_state();
     st_small.value_len = 80u64;
     mutable tiny_emitted: [|sal|::SaEmittedInstruction; 32];
-    let st_cap: |sal|::SaEstablishStatus = |ep|::scalar_array_emit_establish_slices(
+    let st_cap: |sal|::SaEstablishStatus = |sal|::emit_scalar_array_establish(
         est_in,
         @elems[..],
         empty_plan_hdr,
@@ -1212,7 +1460,29 @@ public machine test_unbounded_scalar_array_slices_and_fail_closed_overflow()
         |sal|::SaEstablishStatus::CapacityError -> true,
         _ -> false
     };
-    require_true(cap_is_err);
+    require_true(cap_is_err && st_small.inst_len == 0 && st_small.local_slot_len == 0 && st_small.pointer_len == 0 && st_small.next_reg == 100
+        && st_small.next_slot == 1);
+    st_small.next_reg = 4294967295u32;
+    let exhausted: |sal|::SaEstablishStatus = |sal|::emit_scalar_array_establish(
+        est_in,
+        @elems[..],
+        empty_plan_hdr,
+        @empty_aliases[..],
+        @mutable st_small,
+        @mutable emitted[..],
+        @mutable local_slots[..],
+        @mutable pointers[..],
+        @empty_views[..],
+        @values[..],
+        @mutable pending_ops[..]
+    );
+    require_true(
+        match exhausted {
+            |sal|::SaEstablishStatus::CapacityError ->
+                st_small.next_reg == 4294967295u32 && st_small.next_slot == 1 && st_small.local_slot_len == 0 && st_small.inst_len == 0,
+            _ -> false
+        }
+    );
 }
 
 machine init_1100_chain_csr(
@@ -1281,7 +1551,7 @@ public machine test_unbounded_transport_caps_and_csr_worklists()
     mutable worklist_places: [u32; 1100];
     init_1100_chain_csr(@mutable offsets[..], @mutable targets[..], @mutable immutable_flags[..], 0u64);
     let no_writes: [u32; 0] = [];
-    require_true(|ep|::scalar_array_propagate_immutable_byte_sequences_csr(
+    require_true(|svt|::propagate_immutable_byte_sequences_csr(
         @offsets[..],
         @targets[..],
         @no_writes[..],
@@ -1293,7 +1563,7 @@ public machine test_unbounded_transport_caps_and_csr_worklists()
     // Negative twin: writing place 1099 (transitively immutable) fails closed.
     let write_end: [u32; 1] = [1099u32];
     init_1100_chain_csr(@mutable offsets[..], @mutable targets[..], @mutable immutable_flags[..], 0u64);
-    require_true(!|ep|::scalar_array_propagate_immutable_byte_sequences_csr(
+    require_true(!|svt|::propagate_immutable_byte_sequences_csr(
         @offsets[..],
         @targets[..],
         @write_end[..],
@@ -1305,7 +1575,7 @@ public machine test_unbounded_transport_caps_and_csr_worklists()
     offsets[500u64] = 999u32;
     init_1100_chain_csr(@mutable offsets[..], @mutable targets[..], @mutable immutable_flags[..], 0u64);
     offsets[500u64] = 999u32;
-    require_true(!|ep|::scalar_array_propagate_immutable_byte_sequences_csr(
+    require_true(!|svt|::propagate_immutable_byte_sequences_csr(
         @offsets[..],
         @targets[..],
         @no_writes[..],
@@ -1318,26 +1588,20 @@ public machine test_unbounded_transport_caps_and_csr_worklists()
     mutable sorted_reads: [|svt|::BlockByteRead; 1100];
     mutable matched_ops: [u32; 1100];
     init_1100_sorted_reads(@mutable elem_vals[..], @mutable sorted_reads[..], 0u64);
-    let m_ok: |svt|::ByteSliceAliasMatch = |ep|::scalar_array_match_consecutive_byte_reads_sorted(@elem_vals[..], @sorted_reads[..], @mutable matched_ops[..]);
+    let m_ok: |svt|::ByteSliceAliasMatch = |svt|::match_consecutive_byte_reads_sorted(@elem_vals[..], @sorted_reads[..], @mutable matched_ops[..]);
     require_true(m_ok.matched && m_ok.sequence_place_id == 77u32 && m_ok.base_offset == 100u32);
     require_true(matched_ops[0u64] == 5000u32 && matched_ops[1099u64] == 6099u32);
 
     // Negative twin: gap in constant_offset at index 1099 rejects match.
     sorted_reads[1099u64].constant_offset = 1200u64;
-    require_true(!|ep|::scalar_array_match_consecutive_byte_reads_sorted(@elem_vals[..], @sorted_reads[..], @mutable matched_ops[..]).matched);
+    require_true(!|svt|::match_consecutive_byte_reads_sorted(@elem_vals[..], @sorted_reads[..], @mutable matched_ops[..]).matched);
 
     // 3. O(V+E) compute_required_values_bitset_csr over 1100-node chain (> 1024 legacy edge cap).
     init_1100_chain_csr(@mutable offsets[..], @mutable targets[..], @mutable immutable_flags[..], 0u64);
     let roots: [u32; 1] = [0u32];
     mutable words: [u64; 18];
     mutable req_worklist: [u32; 1100];
-    let marked: u64 = |ep|::scalar_array_compute_required_values_bitset_csr(
-        @roots[..],
-        @offsets[..],
-        @targets[..],
-        @mutable words[..],
-        @mutable req_worklist[..]
-    );
+    let marked: u64 = |svt|::compute_required_values_bitset_csr(@roots[..], @offsets[..], @targets[..], @mutable words[..], @mutable req_worklist[..]);
     require_true(marked == 1100u64);
     require_true(|svt|::bitset_contains_value(@words[..], 0u32) && |svt|::bitset_contains_value(@words[..], 550u32) && |svt|::bitset_contains_value(
         @words[..],
@@ -1348,7 +1612,7 @@ public machine test_unbounded_transport_caps_and_csr_worklists()
     // Negative twin: undersized words bitset fails closed and clears words.
     mutable small_words: [u64; 10];
     small_words[0u64] = 0xffffffffffffffffu64;
-    let marked_fail: u64 = |ep|::scalar_array_compute_required_values_bitset_csr(
+    let marked_fail: u64 = |svt|::compute_required_values_bitset_csr(
         @roots[..],
         @offsets[..],
         @targets[..],
@@ -1359,12 +1623,6 @@ public machine test_unbounded_transport_caps_and_csr_worklists()
 
     // Negative twin: malformed CSR offsets fail closed and clear words.
     offsets[500u64] = 999u32;
-    let marked_bad_csr: u64 = |ep|::scalar_array_compute_required_values_bitset_csr(
-        @roots[..],
-        @offsets[..],
-        @targets[..],
-        @mutable words[..],
-        @mutable req_worklist[..]
-    );
+    let marked_bad_csr: u64 = |svt|::compute_required_values_bitset_csr(@roots[..], @offsets[..], @targets[..], @mutable words[..], @mutable req_worklist[..]);
     require_true(marked_bad_csr == 0u64 && words[0u64] == 0u64);
 }

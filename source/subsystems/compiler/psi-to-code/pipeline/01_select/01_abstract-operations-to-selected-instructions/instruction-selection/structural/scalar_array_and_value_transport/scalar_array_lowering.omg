@@ -25,19 +25,9 @@ use scalar_array_and_value_transport.omg as svt;
 // ImmutableByteSeqSet (inline 256-bit bitset + open-addressed overflow table)
 // -----------------------------------------------------------------------------
 
-public data ImmutableByteSeqSetHeader [copy] {
-    inline_words: [u64; 4];
-    overflow_len: u64;
-    overflow_slot_count: u64;
-    has_overflow_slots: bool8;
-    non_empty: bool8;
-}
-
 public data ImmutableByteSeqSet [copy] {
     inline_words: [u64; 4];
-    overflow_entries: [u64; 256];
     overflow_len: u64;
-    overflow_slots: [u32; 512];
     overflow_slot_count: u64;
     has_overflow_slots: bool8;
     non_empty: bool8;
@@ -65,9 +55,9 @@ machine bit_flag_u64(
     }
 }
 
-public machine immutable_byte_seq_set_header_new(
-) -> ImmutableByteSeqSetHeader {
-    ImmutableByteSeqSetHeader {
+public machine immutable_byte_seq_set_new(
+) -> ImmutableByteSeqSet {
+    ImmutableByteSeqSet {
         inline_words: [0u64, 0u64, 0u64, 0u64],
         overflow_len: 0u64,
         overflow_slot_count: 0u64,
@@ -76,27 +66,10 @@ public machine immutable_byte_seq_set_header_new(
     }
 }
 
-public machine immutable_byte_seq_set_header_is_empty(
-    hdr: @ImmutableByteSeqSetHeader
+public machine immutable_byte_seq_set_is_empty(
+    hdr: @ImmutableByteSeqSet
 ) -> bool8 {
     !hdr.non_empty
-}
-
-public machine immutable_byte_seq_set_new(
-) -> ImmutableByteSeqSet {
-    mutable set: ImmutableByteSeqSet;
-    set.inline_words = [0u64, 0u64, 0u64, 0u64];
-    set.overflow_len = 0u64;
-    set.overflow_slot_count = 0u64;
-    set.has_overflow_slots = false;
-    set.non_empty = false;
-    set
-}
-
-public machine immutable_byte_seq_set_is_empty(
-    set: @ImmutableByteSeqSet
-) -> bool8 {
-    !set.non_empty
 }
 
 machine overflow_entries_contains(
@@ -118,7 +91,7 @@ machine overflow_entries_contains(
     }
 }
 
-machine probe_overflow_contains_slices(
+machine probe_overflow_contains(
     overflow_entries: @[u64],
     overflow_len: u64,
     overflow_slots: @[u32],
@@ -151,7 +124,7 @@ machine probe_overflow_contains_slices(
                                     transition next_pos < overflow_slot_count {
                                         false -> false,
                                         true ->
-                                            probe_overflow_contains_slices(
+                                            probe_overflow_contains(
                                                 overflow_entries,
                                                 overflow_len,
                                                 overflow_slots,
@@ -171,8 +144,8 @@ machine probe_overflow_contains_slices(
     }
 }
 
-public machine immutable_byte_seq_set_contains_slices(
-    hdr: @ImmutableByteSeqSetHeader,
+public machine immutable_byte_seq_set_contains(
+    hdr: @ImmutableByteSeqSet,
     overflow_entries: @[u64],
     overflow_slots: @[u32],
     place_id: u64
@@ -200,7 +173,7 @@ public machine immutable_byte_seq_set_contains_slices(
                                     transition start_pos < slot_count {
                                         false -> false,
                                         true ->
-                                            probe_overflow_contains_slices(
+                                            probe_overflow_contains(
                                                 overflow_entries,
                                                 overflow_len,
                                                 overflow_slots,
@@ -316,8 +289,8 @@ machine probe_and_place_slot(
     }
 }
 
-machine place_overflow_slot_slices(
-    hdr: @ImmutableByteSeqSetHeader,
+machine place_overflow_slot(
+    hdr: @ImmutableByteSeqSet,
     overflow_entries: @[u64],
     overflow_slots: @mutable [u32],
     entry_index: u64
@@ -338,8 +311,8 @@ machine place_overflow_slot_slices(
     }
 }
 
-machine rehash_entries_loop_slices(
-    hdr: @ImmutableByteSeqSetHeader,
+machine rehash_entries_loop(
+    hdr: @ImmutableByteSeqSet,
     overflow_entries: @[u64],
     overflow_slots: @mutable [u32],
     count: u64,
@@ -351,15 +324,15 @@ machine rehash_entries_loop_slices(
     transition entry_index < count {
         false -> true,
         true ->
-            match place_overflow_slot_slices(hdr, overflow_entries, overflow_slots, entry_index) {
+            match place_overflow_slot(hdr, overflow_entries, overflow_slots, entry_index) {
                 false -> false,
-                true -> rehash_entries_loop_slices(hdr, overflow_entries, overflow_slots, count, entry_index + 1u64)
+                true -> rehash_entries_loop(hdr, overflow_entries, overflow_slots, count, entry_index + 1u64)
             }
     }
 }
 
-machine rehash_overflow_slices(
-    hdr: @mutable ImmutableByteSeqSetHeader,
+machine rehash_overflow(
+    hdr: @mutable ImmutableByteSeqSet,
     overflow_entries: @[u64],
     overflow_slots: @mutable [u32]
 ) -> bool8 {
@@ -374,22 +347,22 @@ machine rehash_overflow_slices(
                     hdr.overflow_slot_count = slot_count;
                     hdr.has_overflow_slots = true;
                     _ = clear_overflow_slots(overflow_slots, slot_count, 0u64);
-                    rehash_entries_loop_slices(hdr, overflow_entries, overflow_slots, count, 0u64)
+                    rehash_entries_loop(hdr, overflow_entries, overflow_slots, count, 0u64)
                 }
             }
         }
     }
 }
 
-public machine immutable_byte_seq_set_insert_slices(
-    hdr: @mutable ImmutableByteSeqSetHeader,
+public machine immutable_byte_seq_set_insert(
+    hdr: @mutable ImmutableByteSeqSet,
     overflow_entries: @mutable [u64],
     overflow_slots: @mutable [u32],
     place_id: u64
 ) -> ImmutableSetInsertResult {
-    hdr.non_empty = true;
     transition place_id < 256u64 {
         true -> {
+            hdr.non_empty = true;
             let word_index: u64 = place_id / 64u64;
             let bit_offset: u64 = place_id % 64u64;
             let mask: u64 = bit_flag_u64(bit_offset);
@@ -403,7 +376,7 @@ public machine immutable_byte_seq_set_insert_slices(
             }
         },
         false ->
-            match immutable_byte_seq_set_contains_slices(hdr, @overflow_entries[..], @overflow_slots[..], place_id) {
+            match immutable_byte_seq_set_contains(hdr, @overflow_entries[..], @overflow_slots[..], place_id) {
                 true -> ImmutableSetInsertResult { ok: true, inserted: false },
                 false -> {
                     let entry_index: u64 = hdr.overflow_len;
@@ -412,75 +385,27 @@ public machine immutable_byte_seq_set_insert_slices(
                         true -> {
                             overflow_entries[entry_index] = place_id;
                             let new_len: u64 = entry_index + 1u64;
-                            hdr.overflow_len = new_len;
-                            match hdr.has_overflow_slots {
-                                true ->
-                                    match new_len > hdr.overflow_slot_count / 2u64 {
-                                        true ->
-                                            match rehash_overflow_slices(hdr, @overflow_entries[..], overflow_slots) {
-                                                false -> ImmutableSetInsertResult { ok: false, inserted: false },
-                                                true -> ImmutableSetInsertResult { ok: true, inserted: true }
-                                            },
-                                        false ->
-                                            match place_overflow_slot_slices(hdr, @overflow_entries[..], overflow_slots, entry_index) {
-                                                false -> ImmutableSetInsertResult { ok: false, inserted: false },
-                                                true -> ImmutableSetInsertResult { ok: true, inserted: true }
-                                            }
-                                    },
-                                false ->
-                                    match new_len > 16u64 {
-                                        true ->
-                                            match rehash_overflow_slices(hdr, @overflow_entries[..], overflow_slots) {
-                                                false -> ImmutableSetInsertResult { ok: false, inserted: false },
-                                                true -> ImmutableSetInsertResult { ok: true, inserted: true }
-                                            },
-                                        false -> ImmutableSetInsertResult { ok: true, inserted: true }
-                                    }
+                            mutable next: ImmutableByteSeqSet = $hdr;
+                            next.overflow_len = new_len;
+                            next.non_empty = true;
+                            let placed: bool8 = match {
+                                new_len <= 16u64 -> true,
+                                !next.has_overflow_slots || new_len > next.overflow_slot_count / 2u64 ->
+                                    rehash_overflow(@mutable next, @overflow_entries[..], overflow_slots),
+                                _ -> place_overflow_slot(@next, @overflow_entries[..], overflow_slots, entry_index)
+                            };
+                            match placed {
+                                false -> ImmutableSetInsertResult { ok: false, inserted: false },
+                                true -> {
+                                    $hdr = next;
+                                    ImmutableSetInsertResult { ok: true, inserted: true }
+                                }
                             }
                         }
                     }
                 }
             }
     }
-}
-
-machine immutable_byte_seq_set_header_from_legacy(
-    set: @ImmutableByteSeqSet
-) -> ImmutableByteSeqSetHeader {
-    ImmutableByteSeqSetHeader {
-        inline_words: set.inline_words,
-        overflow_len: set.overflow_len,
-        overflow_slot_count: set.overflow_slot_count,
-        has_overflow_slots: set.has_overflow_slots,
-        non_empty: set.non_empty
-    }
-}
-
-public machine immutable_byte_seq_set_contains(
-    set: @ImmutableByteSeqSet,
-    place_id: u64
-) -> bool8 {
-    let hdr: ImmutableByteSeqSetHeader = immutable_byte_seq_set_header_from_legacy(set);
-    immutable_byte_seq_set_contains_slices(@hdr, @set.overflow_entries[..], @set.overflow_slots[..], place_id)
-}
-
-public machine immutable_byte_seq_set_insert(
-    set: @mutable ImmutableByteSeqSet,
-    place_id: u64
-) -> ImmutableSetInsertResult {
-    mutable hdr: ImmutableByteSeqSetHeader = immutable_byte_seq_set_header_from_legacy(set);
-    let res: ImmutableSetInsertResult = immutable_byte_seq_set_insert_slices(
-        @mutable hdr,
-        @mutable set.overflow_entries[..],
-        @mutable set.overflow_slots[..],
-        place_id
-    );
-    set.inline_words = hdr.inline_words;
-    set.overflow_len = hdr.overflow_len;
-    set.overflow_slot_count = hdr.overflow_slot_count;
-    set.has_overflow_slots = hdr.has_overflow_slots;
-    set.non_empty = hdr.non_empty;
-    res
 }
 
 // -----------------------------------------------------------------------------
@@ -561,16 +486,8 @@ public data ByteSliceAliasLookup [copy] {
     alias: ByteSliceArrayAlias;
 }
 
-public data ByteSliceArrayAliasPlanHeader [copy] {
-    alias_len: u64;
-    elidable_read_len: u64;
-    overflowed: bool8;
-}
-
 public data ByteSliceArrayAliasPlan [copy] {
-    aliases: [ByteSliceArrayAlias; 64];
     alias_len: u64;
-    elidable_reads: [u32; 256];
     elidable_read_len: u64;
     overflowed: bool8;
 }
@@ -597,23 +514,14 @@ public data BlockRead64 [copy] {
     constant_offset: u64;
 }
 
-public machine byte_slice_alias_plan_header_empty(
-) -> ByteSliceArrayAliasPlanHeader {
-    ByteSliceArrayAliasPlanHeader { alias_len: 0u64, elidable_read_len: 0u64, overflowed: false }
-}
-
-machine byte_slice_alias_plan_header_overflowed(
-) -> ByteSliceArrayAliasPlanHeader {
-    ByteSliceArrayAliasPlanHeader { alias_len: 0u64, elidable_read_len: 0u64, overflowed: true }
-}
-
 public machine byte_slice_alias_plan_empty(
 ) -> ByteSliceArrayAliasPlan {
-    mutable plan: ByteSliceArrayAliasPlan;
-    plan.alias_len = 0u64;
-    plan.elidable_read_len = 0u64;
-    plan.overflowed = false;
-    plan
+    ByteSliceArrayAliasPlan { alias_len: 0u64, elidable_read_len: 0u64, overflowed: false }
+}
+
+machine byte_slice_alias_plan_overflowed(
+) -> ByteSliceArrayAliasPlan {
+    ByteSliceArrayAliasPlan { alias_len: 0u64, elidable_read_len: 0u64, overflowed: true }
 }
 
 machine is_shared_byte_slice_param(
@@ -635,10 +543,10 @@ machine is_shared_byte_slice_param(
     carrier_shared || param_shared
 }
 
-machine seed_immutable_params_loop_slices(
+machine seed_immutable_params_loop(
     params: @[SaStructuralParam],
     idx: u64,
-    set_hdr: @mutable ImmutableByteSeqSetHeader,
+    set_hdr: @mutable ImmutableByteSeqSet,
     overflow_entries: @mutable [u64],
     overflow_slots: @mutable [u32]
 ) -> bool8
@@ -649,12 +557,12 @@ machine seed_immutable_params_loop_slices(
         true -> {
             let p: SaStructuralParam = params[idx];
             match is_shared_byte_slice_param(p) {
-                false -> seed_immutable_params_loop_slices(params, idx + 1u64, set_hdr, overflow_entries, overflow_slots),
+                false -> seed_immutable_params_loop(params, idx + 1u64, set_hdr, overflow_entries, overflow_slots),
                 true -> {
-                    let ins: ImmutableSetInsertResult = immutable_byte_seq_set_insert_slices(set_hdr, overflow_entries, overflow_slots, p.place_id);
+                    let ins: ImmutableSetInsertResult = immutable_byte_seq_set_insert(set_hdr, overflow_entries, overflow_slots, p.place_id);
                     match ins.ok {
                         false -> false,
-                        true -> seed_immutable_params_loop_slices(params, idx + 1u64, set_hdr, overflow_entries, overflow_slots)
+                        true -> seed_immutable_params_loop(params, idx + 1u64, set_hdr, overflow_entries, overflow_slots)
                     }
                 }
             }
@@ -662,7 +570,7 @@ machine seed_immutable_params_loop_slices(
     }
 }
 
-data ScanScratchHeader [copy] {
+data ScanScratch [copy] {
     has_u8_array: bool8;
     const_len: u64;
     edge_len: u64;
@@ -670,16 +578,10 @@ data ScanScratchHeader [copy] {
     overflowed: bool8;
 }
 
-data ScanScratch [copy] {
-    constants: [ValueConstEntry; 256];
-    derived_edges: [PlaceEdge64; 128];
-    written_seqs: [u64; 128];
-}
-
-machine scan_instructions_loop_slices(
+machine scan_instructions_loop(
     rows: @[SaInstructionRow],
     idx: u64,
-    scratch: @mutable ScanScratchHeader,
+    scratch: @mutable ScanScratch,
     constants: @mutable [ValueConstEntry],
     derived_edges: @mutable [PlaceEdge64],
     written_seqs: @mutable [u64]
@@ -698,11 +600,11 @@ machine scan_instructions_loop_slices(
                         },
                         false -> {}
                     };
-                    scan_instructions_loop_slices(rows, idx + 1u64, scratch, constants, derived_edges, written_seqs)
+                    scan_instructions_loop(rows, idx + 1u64, scratch, constants, derived_edges, written_seqs)
                 },
                 SaInstructionKind::ConstantUnsigned -> {
                     match row.has_result {
-                        false -> scan_instructions_loop_slices(rows, idx + 1u64, scratch, constants, derived_edges, written_seqs),
+                        false -> scan_instructions_loop(rows, idx + 1u64, scratch, constants, derived_edges, written_seqs),
                         true -> {
                             let c_len: u64 = scratch.const_len;
                             transition c_len < constants.length {
@@ -716,7 +618,7 @@ machine scan_instructions_loop_slices(
                                         constant_u64: row.constant_u64
                                     };
                                     scratch.const_len = c_len + 1u64;
-                                    scan_instructions_loop_slices(rows, idx + 1u64, scratch, constants, derived_edges, written_seqs)
+                                    scan_instructions_loop(rows, idx + 1u64, scratch, constants, derived_edges, written_seqs)
                                 }
                             }
                         }
@@ -724,7 +626,7 @@ machine scan_instructions_loop_slices(
                 },
                 SaInstructionKind::ByteSequenceSubslice -> {
                     match row.source_path_empty && row.indices_empty {
-                        false -> scan_instructions_loop_slices(rows, idx + 1u64, scratch, constants, derived_edges, written_seqs),
+                        false -> scan_instructions_loop(rows, idx + 1u64, scratch, constants, derived_edges, written_seqs),
                         true -> {
                             let e_len: u64 = scratch.edge_len;
                             transition e_len < derived_edges.length {
@@ -738,7 +640,7 @@ machine scan_instructions_loop_slices(
                                         destination_place_id: row.place_id
                                     };
                                     scratch.edge_len = e_len + 1u64;
-                                    scan_instructions_loop_slices(rows, idx + 1u64, scratch, constants, derived_edges, written_seqs)
+                                    scan_instructions_loop(rows, idx + 1u64, scratch, constants, derived_edges, written_seqs)
                                 }
                             }
                         }
@@ -746,7 +648,7 @@ machine scan_instructions_loop_slices(
                 },
                 SaInstructionKind::StructuralLeafCopyOrdinary -> {
                     match row.source_path_empty && row.indices_empty && row.byte_offset == 0u32 {
-                        false -> scan_instructions_loop_slices(rows, idx + 1u64, scratch, constants, derived_edges, written_seqs),
+                        false -> scan_instructions_loop(rows, idx + 1u64, scratch, constants, derived_edges, written_seqs),
                         true -> {
                             let e_len: u64 = scratch.edge_len;
                             transition e_len < derived_edges.length {
@@ -760,7 +662,7 @@ machine scan_instructions_loop_slices(
                                         destination_place_id: row.place_id
                                     };
                                     scratch.edge_len = e_len + 1u64;
-                                    scan_instructions_loop_slices(rows, idx + 1u64, scratch, constants, derived_edges, written_seqs)
+                                    scan_instructions_loop(rows, idx + 1u64, scratch, constants, derived_edges, written_seqs)
                                 }
                             }
                         }
@@ -776,11 +678,11 @@ machine scan_instructions_loop_slices(
                         true -> {
                             written_seqs[w_len] = row.place_id;
                             scratch.written_len = w_len + 1u64;
-                            scan_instructions_loop_slices(rows, idx + 1u64, scratch, constants, derived_edges, written_seqs)
+                            scan_instructions_loop(rows, idx + 1u64, scratch, constants, derived_edges, written_seqs)
                         }
                     }
                 },
-                _ -> scan_instructions_loop_slices(rows, idx + 1u64, scratch, constants, derived_edges, written_seqs)
+                _ -> scan_instructions_loop(rows, idx + 1u64, scratch, constants, derived_edges, written_seqs)
             }
         }
     }
@@ -942,12 +844,12 @@ data FixpointSweepResult [copy] {
     added: bool8;
 }
 
-machine sweep_derived_edges_64_slices(
+machine sweep_derived_edges_64(
     edges: @[PlaceEdge64],
     edge_len: u64,
     idx: u64,
     added: bool8,
-    set_hdr: @mutable ImmutableByteSeqSetHeader,
+    set_hdr: @mutable ImmutableByteSeqSet,
     overflow_entries: @mutable [u64],
     overflow_slots: @mutable [u32]
 ) -> FixpointSweepResult
@@ -958,13 +860,13 @@ machine sweep_derived_edges_64_slices(
         false -> FixpointSweepResult { ok: true, added: added },
         true -> {
             let e: PlaceEdge64 = edges[idx];
-            match immutable_byte_seq_set_contains_slices(set_hdr, @overflow_entries[..], @overflow_slots[..], e.source_place_id) {
-                false -> sweep_derived_edges_64_slices(edges, edge_len, idx + 1u64, added, set_hdr, overflow_entries, overflow_slots),
+            match immutable_byte_seq_set_contains(set_hdr, @overflow_entries[..], @overflow_slots[..], e.source_place_id) {
+                false -> sweep_derived_edges_64(edges, edge_len, idx + 1u64, added, set_hdr, overflow_entries, overflow_slots),
                 true -> {
-                    let ins: ImmutableSetInsertResult = immutable_byte_seq_set_insert_slices(set_hdr, overflow_entries, overflow_slots, e.destination_place_id);
+                    let ins: ImmutableSetInsertResult = immutable_byte_seq_set_insert(set_hdr, overflow_entries, overflow_slots, e.destination_place_id);
                     match ins.ok {
                         false -> FixpointSweepResult { ok: false, added: false },
-                        true -> sweep_derived_edges_64_slices(edges, edge_len, idx + 1u64, added || ins.inserted, set_hdr, overflow_entries, overflow_slots)
+                        true -> sweep_derived_edges_64(edges, edge_len, idx + 1u64, added || ins.inserted, set_hdr, overflow_entries, overflow_slots)
                     }
                 }
             }
@@ -972,11 +874,11 @@ machine sweep_derived_edges_64_slices(
     }
 }
 
-machine run_derived_fixpoint_slices(
+machine run_derived_fixpoint(
     edges: @[PlaceEdge64],
     edge_len: u64,
     remaining_rounds: u64,
-    set_hdr: @mutable ImmutableByteSeqSetHeader,
+    set_hdr: @mutable ImmutableByteSeqSet,
     overflow_entries: @mutable [u64],
     overflow_slots: @mutable [u32]
 ) -> bool8
@@ -985,24 +887,24 @@ machine run_derived_fixpoint_slices(
     transition remaining_rounds > 0u64 {
         false -> false,
         true -> {
-            let r: FixpointSweepResult = sweep_derived_edges_64_slices(edges, edge_len, 0u64, false, set_hdr, overflow_entries, overflow_slots);
+            let r: FixpointSweepResult = sweep_derived_edges_64(edges, edge_len, 0u64, false, set_hdr, overflow_entries, overflow_slots);
             match r.ok {
                 false -> false,
                 true ->
                     match r.added {
                         false -> true,
-                        true -> run_derived_fixpoint_slices(edges, edge_len, remaining_rounds - 1u64, set_hdr, overflow_entries, overflow_slots)
+                        true -> run_derived_fixpoint(edges, edge_len, remaining_rounds - 1u64, set_hdr, overflow_entries, overflow_slots)
                     }
             }
         }
     }
 }
 
-machine any_written_seq_is_immutable_slices(
+machine any_written_seq_is_immutable(
     written: @[u64],
     written_len: u64,
     idx: u64,
-    set_hdr: @ImmutableByteSeqSetHeader,
+    set_hdr: @ImmutableByteSeqSet,
     overflow_entries: @[u64],
     overflow_slots: @[u32]
 ) -> bool8
@@ -1012,9 +914,9 @@ machine any_written_seq_is_immutable_slices(
     transition idx < written_len {
         false -> false,
         true ->
-            match immutable_byte_seq_set_contains_slices(set_hdr, overflow_entries, overflow_slots, written[idx]) {
+            match immutable_byte_seq_set_contains(set_hdr, overflow_entries, overflow_slots, written[idx]) {
                 true -> true,
-                false -> any_written_seq_is_immutable_slices(written, written_len, idx + 1u64, set_hdr, overflow_entries, overflow_slots)
+                false -> any_written_seq_is_immutable(written, written_len, idx + 1u64, set_hdr, overflow_entries, overflow_slots)
             }
     }
 }
@@ -1310,40 +1212,53 @@ machine match_block_elements_loop(
     }
 }
 
-machine append_elidable_reads_loop_slices(
+// A full buffer is always sorted and unique. Further reads of the same
+// operations need no additional space, even across overlapping arrays.
+machine compact_reads(
+    reads: @mutable [u32],
+    len: u64
+) -> u64
+    requires len <= reads.length
+    ensures result <= len {
+    sort_u32(reads, len);
+    dedup_u32_loop(reads, len, 0u64, 0u64)
+}
+
+machine append_elidable_reads_loop(
     read_ops: @[u32],
     count: u64,
     idx: u64,
-    plan_hdr: @mutable ByteSliceArrayAliasPlanHeader,
+    plan_hdr: @mutable ByteSliceArrayAliasPlan,
     elidable_reads: @mutable [u32]
 ) -> bool8
-    requires count <= read_ops.length
-    requires idx <= count
+    requires count <= read_ops.length && idx <= count
     terminates by count - idx {
     transition idx < count {
         false -> true,
         true -> {
-            let cur_len: u64 = plan_hdr.elidable_read_len;
-            transition cur_len < elidable_reads.length {
-                false -> false,
-                true -> {
-                    elidable_reads[cur_len] = read_ops[idx];
-                    plan_hdr.elidable_read_len = cur_len + 1u64;
-                    append_elidable_reads_loop_slices(read_ops, count, idx + 1u64, plan_hdr, elidable_reads)
-                }
+            let len: u64 = plan_hdr.elidable_read_len;
+            let op: u32 = read_ops[idx];
+            transition {
+                len < elidable_reads.length -> {
+                    elidable_reads[len] = op;
+                    let next_len: u64 = len + 1u64;
+                    plan_hdr.elidable_read_len = match next_len == elidable_reads.length {
+                        true -> compact_reads(elidable_reads, next_len),
+                        false -> next_len
+                    };
+                    append_elidable_reads_loop(read_ops, count, idx + 1u64, plan_hdr, elidable_reads)
+                },
+                len == elidable_reads.length && bsearch_u32(@elidable_reads[..], len, op, 0u64, len) ->
+                    append_elidable_reads_loop(read_ops, count, idx + 1u64, plan_hdr, elidable_reads),
+                _ -> false
             }
         }
     }
 }
 
-data BlockMatchScratchHeader [copy] {
+data BlockMatchScratch [copy] {
     block_read_len: u64;
     block_reads_sorted: bool8;
-}
-
-data BlockMatchScratch [copy] {
-    block_reads: [BlockRead64; 128];
-    read_ops: [u32; 64];
 }
 
 machine is_block_read_still_sorted(
@@ -1363,21 +1278,21 @@ machine is_block_read_still_sorted(
     }
 }
 
-machine process_block_instructions_loop_slices(
+machine process_block_instructions_loop(
     rows: @[SaInstructionRow],
     element_pool: @[u32],
     param_values: @[u32],
     constants: @[ValueConstEntry],
     const_len: u64,
-    immutable_hdr: @ImmutableByteSeqSetHeader,
+    immutable_hdr: @ImmutableByteSeqSet,
     immutable_overflow_entries: @[u64],
     immutable_overflow_slots: @[u32],
     end_idx: u64,
     idx: u64,
-    scratch: @mutable BlockMatchScratchHeader,
+    scratch: @mutable BlockMatchScratch,
     block_reads: @mutable [BlockRead64],
     read_ops: @mutable [u32],
-    plan_hdr: @mutable ByteSliceArrayAliasPlanHeader,
+    plan_hdr: @mutable ByteSliceArrayAliasPlan,
     aliases: @mutable [ByteSliceArrayAlias],
     elidable_reads: @mutable [u32]
 ) -> bool8
@@ -1392,11 +1307,11 @@ machine process_block_instructions_loop_slices(
             match row.kind {
                 SaInstructionKind::ByteSequenceRead -> {
                     let qualifies: bool8 = row.has_result && row.result_is_u8 && !row.has_ownership && row.source_path_empty && row.indices_empty
-                        && immutable_byte_seq_set_contains_slices(immutable_hdr, immutable_overflow_entries, immutable_overflow_slots, row.source_place_id)
+                        && immutable_byte_seq_set_contains(immutable_hdr, immutable_overflow_entries, immutable_overflow_slots, row.source_place_id)
                         && !is_function_param_value(param_values, row.length_value_id, 0u64);
                     match qualifies {
                         false ->
-                            process_block_instructions_loop_slices(
+                            process_block_instructions_loop(
                                 rows,
                                 element_pool,
                                 param_values,
@@ -1418,7 +1333,7 @@ machine process_block_instructions_loop_slices(
                             let c_lk: ConstLookup = bsearch_constant(constants, const_len, row.index_value_id, 0u64, const_len);
                             match c_lk.found {
                                 false ->
-                                    process_block_instructions_loop_slices(
+                                    process_block_instructions_loop(
                                         rows,
                                         element_pool,
                                         param_values,
@@ -1454,7 +1369,7 @@ machine process_block_instructions_loop_slices(
                                                 constant_offset: c_lk.value
                                             };
                                             scratch.block_read_len = r_len + 1u64;
-                                            process_block_instructions_loop_slices(
+                                            process_block_instructions_loop(
                                                 rows,
                                                 element_pool,
                                                 param_values,
@@ -1486,7 +1401,7 @@ machine process_block_instructions_loop_slices(
                         && row.elem_start <= element_pool.length && row.elem_len <= element_pool.length - row.elem_start;
                     match guard_ok {
                         false ->
-                            process_block_instructions_loop_slices(
+                            process_block_instructions_loop(
                                 rows,
                                 element_pool,
                                 param_values,
@@ -1530,7 +1445,7 @@ machine process_block_instructions_loop_slices(
                                     );
                                     match matched.matched {
                                         false ->
-                                            process_block_instructions_loop_slices(
+                                            process_block_instructions_loop(
                                                 rows,
                                                 element_pool,
                                                 param_values,
@@ -1559,10 +1474,10 @@ machine process_block_instructions_loop_slices(
                                                         base_offset: matched.base_offset
                                                     };
                                                     plan_hdr.alias_len = a_len + 1u64;
-                                                    match append_elidable_reads_loop_slices(@read_ops[..], row.elem_len, 0u64, plan_hdr, elidable_reads) {
+                                                    match append_elidable_reads_loop(@read_ops[..], row.elem_len, 0u64, plan_hdr, elidable_reads) {
                                                         false -> false,
                                                         true ->
-                                                            process_block_instructions_loop_slices(
+                                                            process_block_instructions_loop(
                                                                 rows,
                                                                 element_pool,
                                                                 param_values,
@@ -1591,7 +1506,7 @@ machine process_block_instructions_loop_slices(
                     }
                 },
                 _ ->
-                    process_block_instructions_loop_slices(
+                    process_block_instructions_loop(
                         rows,
                         element_pool,
                         param_values,
@@ -1614,21 +1529,21 @@ machine process_block_instructions_loop_slices(
     }
 }
 
-machine process_blocks_loop_slices(
+machine process_blocks_loop(
     blocks: @[SaBlockSpan],
     rows: @[SaInstructionRow],
     element_pool: @[u32],
     param_values: @[u32],
     constants: @[ValueConstEntry],
     const_len: u64,
-    immutable_hdr: @ImmutableByteSeqSetHeader,
+    immutable_hdr: @ImmutableByteSeqSet,
     immutable_overflow_entries: @[u64],
     immutable_overflow_slots: @[u32],
     block_idx: u64,
-    scratch: @mutable BlockMatchScratchHeader,
+    scratch: @mutable BlockMatchScratch,
     block_reads: @mutable [BlockRead64],
     read_ops: @mutable [u32],
-    plan_hdr: @mutable ByteSliceArrayAliasPlanHeader,
+    plan_hdr: @mutable ByteSliceArrayAliasPlan,
     aliases: @mutable [ByteSliceArrayAlias],
     elidable_reads: @mutable [u32]
 ) -> bool8
@@ -1647,7 +1562,7 @@ machine process_blocks_loop_slices(
                     scratch.block_read_len = 0u64;
                     scratch.block_reads_sorted = true;
                     let end_idx: u64 = blk.inst_start + blk.inst_len;
-                    match process_block_instructions_loop_slices(
+                    match process_block_instructions_loop(
                             rows,
                             element_pool,
                             param_values,
@@ -1667,7 +1582,7 @@ machine process_blocks_loop_slices(
                         ) {
                         false -> false,
                         true ->
-                            process_blocks_loop_slices(
+                            process_blocks_loop(
                                 blocks,
                                 rows,
                                 element_pool,
@@ -1949,7 +1864,7 @@ machine dedup_u32_loop(
     }
 }
 
-public machine analyze_byte_slice_array_aliases_slices(
+public machine analyze_byte_slice_array_aliases(
     has_structural: bool8,
     structural_params: @[SaStructuralParam],
     function_param_values: @[u32],
@@ -1965,35 +1880,35 @@ public machine analyze_byte_slice_array_aliases_slices(
     written_seqs_scratch: @mutable [u64],
     block_reads_scratch: @mutable [BlockRead64],
     read_ops_scratch: @mutable [u32]
-) -> ByteSliceArrayAliasPlanHeader {
+) -> ByteSliceArrayAliasPlan {
     match has_structural {
-        false -> byte_slice_alias_plan_header_empty(),
+        false -> byte_slice_alias_plan_empty(),
         true -> {
-            mutable immutable_hdr: ImmutableByteSeqSetHeader = immutable_byte_seq_set_header_new();
-            match seed_immutable_params_loop_slices(structural_params, 0u64, @mutable immutable_hdr, overflow_entries_scratch, overflow_slots_scratch) {
-                false -> byte_slice_alias_plan_header_overflowed(),
+            mutable immutable_hdr: ImmutableByteSeqSet = immutable_byte_seq_set_new();
+            match seed_immutable_params_loop(structural_params, 0u64, @mutable immutable_hdr, overflow_entries_scratch, overflow_slots_scratch) {
+                false -> byte_slice_alias_plan_overflowed(),
                 true ->
-                    match immutable_byte_seq_set_header_is_empty(@immutable_hdr) {
-                        true -> byte_slice_alias_plan_header_empty(),
+                    match immutable_byte_seq_set_is_empty(@immutable_hdr) {
+                        true -> byte_slice_alias_plan_empty(),
                         false -> {
-                            mutable scan: ScanScratchHeader = ScanScratchHeader {
+                            mutable scan: ScanScratch = ScanScratch {
                                 has_u8_array: false,
                                 const_len: 0u64,
                                 edge_len: 0u64,
                                 written_len: 0u64,
                                 overflowed: false
                             };
-                            match scan_instructions_loop_slices(rows, 0u64, @mutable scan, constants_scratch, derived_edges_scratch, written_seqs_scratch) {
-                                false -> byte_slice_alias_plan_header_overflowed(),
+                            match scan_instructions_loop(rows, 0u64, @mutable scan, constants_scratch, derived_edges_scratch, written_seqs_scratch) {
+                                false -> byte_slice_alias_plan_overflowed(),
                                 true ->
                                     match !scan.has_u8_array || scan.const_len == 0u64 {
-                                        true -> byte_slice_alias_plan_header_empty(),
+                                        true -> byte_slice_alias_plan_empty(),
                                         false -> {
                                             let const_len: u64 = scan.const_len;
                                             let edge_len: u64 = scan.edge_len;
                                             let written_len: u64 = scan.written_len;
                                             transition const_len <= constants_scratch.length && edge_len <= derived_edges_scratch.length && written_len <= written_seqs_scratch.length {
-                                                false -> byte_slice_alias_plan_header_overflowed(),
+                                                false -> byte_slice_alias_plan_overflowed(),
                                                 true -> {
                                                     sort_constants(constants_scratch, const_len);
                                                     let fp_ok: bool8 = match edge_len > 0u64 {
@@ -2002,7 +1917,7 @@ public machine analyze_byte_slice_array_aliases_slices(
                                                             match edge_len < 18446744073709551615u64 {
                                                                 false -> false,
                                                                 true ->
-                                                                    run_derived_fixpoint_slices(
+                                                                    run_derived_fixpoint(
                                                                         @derived_edges_scratch[..],
                                                                         edge_len,
                                                                         edge_len + 1u64,
@@ -2013,9 +1928,9 @@ public machine analyze_byte_slice_array_aliases_slices(
                                                             }
                                                     };
                                                     match !fp_ok {
-                                                        true -> byte_slice_alias_plan_header_overflowed(),
+                                                        true -> byte_slice_alias_plan_overflowed(),
                                                         false ->
-                                                            match any_written_seq_is_immutable_slices(
+                                                            match any_written_seq_is_immutable(
                                                                     @written_seqs_scratch[..],
                                                                     written_len,
                                                                     0u64,
@@ -2023,14 +1938,14 @@ public machine analyze_byte_slice_array_aliases_slices(
                                                                     @overflow_entries_scratch[..],
                                                                     @overflow_slots_scratch[..]
                                                                 ) {
-                                                                true -> byte_slice_alias_plan_header_empty(),
+                                                                true -> byte_slice_alias_plan_empty(),
                                                                 false -> {
-                                                                    mutable plan_hdr: ByteSliceArrayAliasPlanHeader = byte_slice_alias_plan_header_empty();
-                                                                    mutable bscratch: BlockMatchScratchHeader = BlockMatchScratchHeader {
+                                                                    mutable plan_hdr: ByteSliceArrayAliasPlan = byte_slice_alias_plan_empty();
+                                                                    mutable bscratch: BlockMatchScratch = BlockMatchScratch {
                                                                         block_read_len: 0u64,
                                                                         block_reads_sorted: true
                                                                     };
-                                                                    match process_blocks_loop_slices(
+                                                                    match process_blocks_loop(
                                                                             blocks,
                                                                             rows,
                                                                             element_pool,
@@ -2048,21 +1963,15 @@ public machine analyze_byte_slice_array_aliases_slices(
                                                                             aliases,
                                                                             elidable_reads
                                                                         ) {
-                                                                        false -> byte_slice_alias_plan_header_overflowed(),
+                                                                        false -> byte_slice_alias_plan_overflowed(),
                                                                         true -> {
                                                                             let alias_len: u64 = plan_hdr.alias_len;
                                                                             let elidable_len: u64 = plan_hdr.elidable_read_len;
                                                                             transition alias_len <= aliases.length && elidable_len <= elidable_reads.length {
-                                                                                false -> byte_slice_alias_plan_header_overflowed(),
+                                                                                false -> byte_slice_alias_plan_overflowed(),
                                                                                 true -> {
                                                                                     sort_aliases(aliases, alias_len);
-                                                                                    sort_u32(elidable_reads, elidable_len);
-                                                                                    plan_hdr.elidable_read_len = dedup_u32_loop(
-                                                                                        elidable_reads,
-                                                                                        elidable_len,
-                                                                                        0u64,
-                                                                                        0u64
-                                                                                    );
+                                                                                    plan_hdr.elidable_read_len = compact_reads(elidable_reads, elidable_len);
                                                                                     plan_hdr
                                                                                 }
                                                                             }
@@ -2081,41 +1990,6 @@ public machine analyze_byte_slice_array_aliases_slices(
             }
         }
     }
-}
-
-public machine analyze_byte_slice_array_aliases(
-    has_structural: bool8,
-    structural_params: @[SaStructuralParam],
-    function_param_values: @[u32],
-    blocks: @[SaBlockSpan],
-    rows: @[SaInstructionRow],
-    element_pool: @[u32]
-) -> ByteSliceArrayAliasPlan {
-    mutable plan: ByteSliceArrayAliasPlan = byte_slice_alias_plan_empty();
-    mutable immutable_set: ImmutableByteSeqSet = immutable_byte_seq_set_new();
-    mutable scan_scratch: ScanScratch;
-    mutable block_scratch: BlockMatchScratch;
-    let hdr: ByteSliceArrayAliasPlanHeader = analyze_byte_slice_array_aliases_slices(
-        has_structural,
-        structural_params,
-        function_param_values,
-        blocks,
-        rows,
-        element_pool,
-        @mutable plan.aliases[..],
-        @mutable plan.elidable_reads[..],
-        @mutable immutable_set.overflow_entries[..],
-        @mutable immutable_set.overflow_slots[..],
-        @mutable scan_scratch.constants[..],
-        @mutable scan_scratch.derived_edges[..],
-        @mutable scan_scratch.written_seqs[..],
-        @mutable block_scratch.block_reads[..],
-        @mutable block_scratch.read_ops[..]
-    );
-    plan.alias_len = hdr.alias_len;
-    plan.elidable_read_len = hdr.elidable_read_len;
-    plan.overflowed = hdr.overflowed;
-    plan
 }
 
 machine bsearch_alias(
@@ -2218,8 +2092,8 @@ machine bsearch_u32(
     }
 }
 
-public machine plan_lookup_alias_slices(
-    hdr: ByteSliceArrayAliasPlanHeader,
+public machine plan_lookup_alias(
+    hdr: ByteSliceArrayAliasPlan,
     aliases: @[ByteSliceArrayAlias],
     operation_id: u32
 ) -> ByteSliceAliasLookup {
@@ -2236,16 +2110,16 @@ public machine plan_lookup_alias_slices(
     }
 }
 
-public machine plan_is_aliased_array_slices(
-    hdr: ByteSliceArrayAliasPlanHeader,
+public machine plan_is_aliased_array(
+    hdr: ByteSliceArrayAliasPlan,
     aliases: @[ByteSliceArrayAlias],
     operation_id: u32
 ) -> bool8 {
-    plan_lookup_alias_slices(hdr, aliases, operation_id).found
+    plan_lookup_alias(hdr, aliases, operation_id).found
 }
 
-public machine plan_is_elidable_read_slices(
-    hdr: ByteSliceArrayAliasPlanHeader,
+public machine plan_is_elidable_read(
+    hdr: ByteSliceArrayAliasPlan,
     elidable_reads: @[u32],
     operation_id: u32
 ) -> bool8 {
@@ -2253,37 +2127,6 @@ public machine plan_is_elidable_read_slices(
         false -> false,
         true -> bsearch_u32(elidable_reads, hdr.elidable_read_len, operation_id, 0u64, hdr.elidable_read_len)
     }
-}
-
-machine byte_slice_alias_plan_header_from_legacy(
-    plan: @ByteSliceArrayAliasPlan
-) -> ByteSliceArrayAliasPlanHeader {
-    ByteSliceArrayAliasPlanHeader {
-        alias_len: plan.alias_len,
-        elidable_read_len: plan.elidable_read_len,
-        overflowed: plan.overflowed
-    }
-}
-
-public machine plan_lookup_alias(
-    plan: @ByteSliceArrayAliasPlan,
-    operation_id: u32
-) -> ByteSliceAliasLookup {
-    plan_lookup_alias_slices(byte_slice_alias_plan_header_from_legacy(plan), @plan.aliases[..], operation_id)
-}
-
-public machine plan_is_aliased_array(
-    plan: @ByteSliceArrayAliasPlan,
-    operation_id: u32
-) -> bool8 {
-    plan_is_aliased_array_slices(byte_slice_alias_plan_header_from_legacy(plan), @plan.aliases[..], operation_id)
-}
-
-public machine plan_is_elidable_read(
-    plan: @ByteSliceArrayAliasPlan,
-    operation_id: u32
-) -> bool8 {
-    plan_is_elidable_read_slices(byte_slice_alias_plan_header_from_legacy(plan), @plan.elidable_reads[..], operation_id)
 }
 
 // -----------------------------------------------------------------------------
@@ -2366,89 +2209,22 @@ public data SaEstablishInput [copy] {
     literal: SaByteLiteral;
 }
 
-public data SaEmitStateHeader [copy] {
-    next_reg: u32;
-    next_slot: u32;
-    has_byte_literal_image_address_key: bool8;
-    byte_literal_image_address_key: u32;
-    inst_len: u64;
-    local_slot_len: u64;
-    pointer_len: u64;
-    view_len: u64;
-    value_len: u64;
-    pending_provenance_op_len: u64;
-    pending_provenance_work_total: u64;
-}
-
 public data SaEmitState [copy] {
     next_reg: u32;
     next_slot: u32;
     has_byte_literal_image_address_key: bool8;
     byte_literal_image_address_key: u32;
-    insts: [SaEmittedInstruction; 64];
     inst_len: u64;
-    local_slots: [SaLocalSlot; 16];
     local_slot_len: u64;
-    pointers: [SaPointerBinding; 32];
     pointer_len: u64;
-    views: [SaTransportView; 16];
     view_len: u64;
-    values: [SaValueBinding; 32];
     value_len: u64;
-    pending_provenance_ops: [u32; 16];
     pending_provenance_op_len: u64;
     pending_provenance_work_total: u64;
 }
 
-public machine sa_emit_state_header_new(
-) -> SaEmitStateHeader {
-    SaEmitStateHeader {
-        next_reg: 100u32,
-        next_slot: 1u32,
-        has_byte_literal_image_address_key: true,
-        byte_literal_image_address_key: 7u32,
-        inst_len: 0u64,
-        local_slot_len: 0u64,
-        pointer_len: 0u64,
-        view_len: 0u64,
-        value_len: 0u64,
-        pending_provenance_op_len: 0u64,
-        pending_provenance_work_total: 0u64
-    }
-}
-
-public machine sa_emit_state_new(
-) -> SaEmitState {
-    mutable st: SaEmitState;
-    st.next_reg = 100u32;
-    st.next_slot = 1u32;
-    st.has_byte_literal_image_address_key = true;
-    st.byte_literal_image_address_key = 7u32;
-    st.inst_len = 0u64;
-    st.local_slot_len = 0u64;
-    st.pointer_len = 0u64;
-    st.view_len = 0u64;
-    st.value_len = 0u64;
-    st.pending_provenance_op_len = 0u64;
-    st.pending_provenance_work_total = 0u64;
-    st
-}
-
-machine alloc_reg_slices(
-    st: @mutable SaEmitStateHeader
-) -> u32 {
-    let r: u32 = st.next_reg;
-    transition r < 4294967295u32 {
-        false -> r,
-        true -> {
-            st.next_reg = r + 1u32;
-            r
-        }
-    }
-}
-
-machine emit_inst_slices(
-    st: @mutable SaEmitStateHeader,
+machine emit_inst(
+    st: @mutable SaEmitState,
     insts: @mutable [SaEmittedInstruction],
     inst: SaEmittedInstruction
 ) -> SaEstablishStatus {
@@ -2463,8 +2239,8 @@ machine emit_inst_slices(
     }
 }
 
-machine register_pointer_slices(
-    st: @mutable SaEmitStateHeader,
+machine register_pointer(
+    st: @mutable SaEmitState,
     pointers: @mutable [SaPointerBinding],
     place_id: u64,
     pointer_reg: u32
@@ -2483,6 +2259,19 @@ machine register_pointer_slices(
 data RegLookup [copy] {
     found: bool8;
     reg: u32;
+}
+
+machine allocate_register(
+    state: @mutable SaEmitState
+) -> RegLookup {
+    let reg: u32 = state.next_reg;
+    match reg < 4294967295u32 {
+        false -> RegLookup { found: false, reg: 0u32 },
+        true -> {
+            state.next_reg = reg + 1u32;
+            RegLookup { found: true, reg: reg }
+        }
+    }
 }
 
 machine lookup_pointer_loop(
@@ -2555,12 +2344,12 @@ machine lookup_value_loop(
     }
 }
 
-machine emit_elements_loop_slices(
+machine emit_elements_loop(
     input: SaEstablishInput,
     elements: @[u32],
     pointer_reg: u32,
     ordinal: u64,
-    st: @mutable SaEmitStateHeader,
+    st: @mutable SaEmitState,
     insts: @mutable [SaEmittedInstruction],
     values: @[SaValueBinding]
 ) -> SaEstablishStatus
@@ -2591,7 +2380,7 @@ machine emit_elements_loop_slices(
                                                     let offset_u32: u32 = off64 as u32;
                                                     match vlk.binding.is_wide {
                                                         true -> {
-                                                            let st_em: SaEstablishStatus = emit_inst_slices(
+                                                            let st_em: SaEstablishStatus = emit_inst(
                                                                 st,
                                                                 insts,
                                                                 SaEmittedInstruction {
@@ -2612,7 +2401,7 @@ machine emit_elements_loop_slices(
                                                             );
                                                             match st_em {
                                                                 SaEstablishStatus::Ok ->
-                                                                    emit_elements_loop_slices(input, elements, pointer_reg, ordinal + 1u64, st, insts, values),
+                                                                    emit_elements_loop(input, elements, pointer_reg, ordinal + 1u64, st, insts, values),
                                                                 _ -> st_em
                                                             }
                                                         },
@@ -2622,7 +2411,7 @@ machine emit_elements_loop_slices(
                                                             match width_ok {
                                                                 false -> SaEstablishStatus::CustodyError,
                                                                 true -> {
-                                                                    let st_em: SaEstablishStatus = emit_inst_slices(
+                                                                    let st_em: SaEstablishStatus = emit_inst(
                                                                         st,
                                                                         insts,
                                                                         SaEmittedInstruction {
@@ -2643,15 +2432,7 @@ machine emit_elements_loop_slices(
                                                                     );
                                                                     match st_em {
                                                                         SaEstablishStatus::Ok ->
-                                                                            emit_elements_loop_slices(
-                                                                                input,
-                                                                                elements,
-                                                                                pointer_reg,
-                                                                                ordinal + 1u64,
-                                                                                st,
-                                                                                insts,
-                                                                                values
-                                                                            ),
+                                                                            emit_elements_loop(input, elements, pointer_reg, ordinal + 1u64, st, insts, values),
                                                                         _ -> st_em
                                                                     }
                                                                 }
@@ -2671,10 +2452,10 @@ machine emit_elements_loop_slices(
     }
 }
 
-machine emit_local_slot_path_slices(
+machine emit_local_slot_path(
     input: SaEstablishInput,
     elements: @[u32],
-    st: @mutable SaEmitStateHeader,
+    st: @mutable SaEmitState,
     insts: @mutable [SaEmittedInstruction],
     local_slots: @mutable [SaLocalSlot],
     pointers: @mutable [SaPointerBinding],
@@ -2701,35 +2482,42 @@ machine emit_local_slot_path_slices(
                         alignment: input.shape_alignment
                     };
                     st.local_slot_len = s_idx + 1u64;
-                    let ptr: u32 = alloc_reg_slices(st);
-                    let st_fa: SaEstablishStatus = emit_inst_slices(
-                        st,
-                        insts,
-                        SaEmittedInstruction {
-                            kind: SaEmittedKind::FrameAddress,
-                            dst_reg: ptr,
-                            src_reg: 0u32,
-                            aux_reg: 0u32,
-                            operation_id: input.operation_id,
-                            place_id: input.established_place_id,
-                            slot_id: slot_id,
-                            byte_offset: 0u32,
-                            byte_width: slot_bytes,
-                            constraint_key: 0u32,
-                            element_value_id: 0u32,
-                            scalar_type_id: 0u32,
-                            is_write: true
-                        }
-                    );
-                    match st_fa {
-                        SaEstablishStatus::Ok -> {
-                            let st_elems: SaEstablishStatus = emit_elements_loop_slices(input, elements, ptr, 0u64, st, insts, values);
-                            match st_elems {
-                                SaEstablishStatus::Ok -> register_pointer_slices(st, pointers, input.established_place_id, ptr),
-                                _ -> st_elems
+                    let allocated_ptr: RegLookup = allocate_register(st);
+                    match allocated_ptr.found {
+                        false -> SaEstablishStatus::CapacityError,
+                        true -> {
+                            let ptr: u32 = allocated_ptr.reg;
+
+                            let st_fa: SaEstablishStatus = emit_inst(
+                                st,
+                                insts,
+                                SaEmittedInstruction {
+                                    kind: SaEmittedKind::FrameAddress,
+                                    dst_reg: ptr,
+                                    src_reg: 0u32,
+                                    aux_reg: 0u32,
+                                    operation_id: input.operation_id,
+                                    place_id: input.established_place_id,
+                                    slot_id: slot_id,
+                                    byte_offset: 0u32,
+                                    byte_width: slot_bytes,
+                                    constraint_key: 0u32,
+                                    element_value_id: 0u32,
+                                    scalar_type_id: 0u32,
+                                    is_write: true
+                                }
+                            );
+                            match st_fa {
+                                SaEstablishStatus::Ok -> {
+                                    let st_elems: SaEstablishStatus = emit_elements_loop(input, elements, ptr, 0u64, st, insts, values);
+                                    match st_elems {
+                                        SaEstablishStatus::Ok -> register_pointer(st, pointers, input.established_place_id, ptr),
+                                        _ -> st_elems
+                                    }
+                                },
+                                _ -> st_fa
                             }
-                        },
-                        _ -> st_fa
+                        }
                     }
                 }
             }
@@ -2737,40 +2525,47 @@ machine emit_local_slot_path_slices(
     }
 }
 
-machine resolve_alias_base_pointer_slices(
+machine resolve_alias_base_pointer(
     input: SaEstablishInput,
     base_offset: u32,
     backing_reg: u32,
     view_lk: RegLookup,
-    st: @mutable SaEmitStateHeader,
+    st: @mutable SaEmitState,
     insts: @mutable [SaEmittedInstruction],
     pending_provenance_ops: @mutable [u32]
 ) -> RegLookup {
     match view_lk.found {
         true -> {
-            let vptr: u32 = alloc_reg_slices(st);
-            let st_v: SaEstablishStatus = emit_inst_slices(
-                st,
-                insts,
-                SaEmittedInstruction {
-                    kind: SaEmittedKind::ByteViewAddress,
-                    dst_reg: vptr,
-                    src_reg: backing_reg,
-                    aux_reg: view_lk.reg,
-                    operation_id: input.operation_id,
-                    place_id: input.established_place_id,
-                    slot_id: 0u32,
-                    byte_offset: 0u32,
-                    byte_width: 0u32,
-                    constraint_key: 0u32,
-                    element_value_id: 0u32,
-                    scalar_type_id: 0u32,
-                    is_write: false
+            let allocated_vptr: RegLookup = allocate_register(st);
+            match allocated_vptr.found {
+                false -> RegLookup { found: false, reg: 0u32 },
+                true -> {
+                    let vptr: u32 = allocated_vptr.reg;
+
+                    let st_v: SaEstablishStatus = emit_inst(
+                        st,
+                        insts,
+                        SaEmittedInstruction {
+                            kind: SaEmittedKind::ByteViewAddress,
+                            dst_reg: vptr,
+                            src_reg: backing_reg,
+                            aux_reg: view_lk.reg,
+                            operation_id: input.operation_id,
+                            place_id: input.established_place_id,
+                            slot_id: 0u32,
+                            byte_offset: 0u32,
+                            byte_width: 0u32,
+                            constraint_key: 0u32,
+                            element_value_id: 0u32,
+                            scalar_type_id: 0u32,
+                            is_write: false
+                        }
+                    );
+                    match st_v {
+                        SaEstablishStatus::Ok -> RegLookup { found: true, reg: vptr },
+                        _ -> RegLookup { found: false, reg: 0u32 }
+                    }
                 }
-            );
-            match st_v {
-                SaEstablishStatus::Ok -> RegLookup { found: true, reg: vptr },
-                _ -> RegLookup { found: false, reg: 0u32 }
             }
         },
         false ->
@@ -2778,12 +2573,14 @@ machine resolve_alias_base_pointer_slices(
                 false -> RegLookup { found: true, reg: backing_reg },
                 true -> {
                     let pp_idx: u64 = st.pending_provenance_op_len;
-                    transition pp_idx < pending_provenance_ops.length {
+                    let work: u64 = input.work_count as u64;
+                    let total: u64 = st.pending_provenance_work_total;
+                    transition pp_idx < pending_provenance_ops.length && total <= 18446744073709551615u64 - work {
                         false -> RegLookup { found: false, reg: 0u32 },
                         true -> {
                             pending_provenance_ops[pp_idx] = input.operation_id;
                             st.pending_provenance_op_len = pp_idx + 1u64;
-                            st.pending_provenance_work_total = st.pending_provenance_work_total +% (input.work_count as u64);
+                            st.pending_provenance_work_total = total + work;
                             RegLookup { found: true, reg: backing_reg }
                         }
                     }
@@ -2792,12 +2589,14 @@ machine resolve_alias_base_pointer_slices(
     }
 }
 
-public machine emit_scalar_array_establish_slices(
+// Only committed lengths expose rows. Capacity or custody failures leave
+// register, slot, pointer and provenance state available for a retry.
+public machine emit_scalar_array_establish(
     input: SaEstablishInput,
     elements: @[u32],
-    plan_hdr: ByteSliceArrayAliasPlanHeader,
+    plan_hdr: ByteSliceArrayAliasPlan,
     plan_aliases: @[ByteSliceArrayAlias],
-    st: @mutable SaEmitStateHeader,
+    st: @mutable SaEmitState,
     insts: @mutable [SaEmittedInstruction],
     local_slots: @mutable [SaLocalSlot],
     pointers: @mutable [SaPointerBinding],
@@ -2805,152 +2604,133 @@ public machine emit_scalar_array_establish_slices(
     values: @[SaValueBinding],
     pending_provenance_ops: @mutable [u32]
 ) -> SaEstablishStatus {
-    // 1. Pooled constant byte literal fast path.
-    match input.literal.present {
-        true -> {
-            let lit_ok: bool8 = input.literal.place_id == input.established_place_id && input.literal.byte_len == input.shape_byte_size && input.literal.alignment >= input.shape_alignment
-                && st.has_byte_literal_image_address_key;
-            match lit_ok {
-                false -> SaEstablishStatus::CustodyError,
+    let before: SaEmitState = $st;
+    let status: SaEstablishStatus = match {
+        plan_hdr.overflowed || plan_hdr.alias_len > plan_aliases.length -> SaEstablishStatus::CapacityError,
+        _ ->
+            // 1. Pooled constant byte literal fast path.
+            match input.literal.present {
                 true -> {
-                    let ptr: u32 = alloc_reg_slices(st);
-                    let key: u32 = st.byte_literal_image_address_key;
-                    let st_em: SaEstablishStatus = emit_inst_slices(
-                        st,
-                        insts,
-                        SaEmittedInstruction {
-                            kind: SaEmittedKind::ImageAddressByteLiteral,
-                            dst_reg: ptr,
-                            src_reg: 0u32,
-                            aux_reg: 0u32,
-                            operation_id: input.operation_id,
-                            place_id: input.established_place_id,
-                            slot_id: 0u32,
-                            byte_offset: 0u32,
-                            byte_width: input.shape_byte_size,
-                            constraint_key: key,
-                            element_value_id: 0u32,
-                            scalar_type_id: 0u32,
-                            is_write: false
-                        }
-                    );
-                    match st_em {
-                        SaEstablishStatus::Ok -> register_pointer_slices(st, pointers, input.established_place_id, ptr),
-                        _ -> st_em
-                    }
-                }
-            }
-        },
-        false -> {
-            // 2. Contiguous byte-slice alias fast path (when unsliced payload offset == 0).
-            let alias_lk: ByteSliceAliasLookup = plan_lookup_alias_slices(plan_hdr, plan_aliases, input.operation_id);
-            match alias_lk.found && input.unsliced_payload_offset == 0u32 {
-                true -> {
-                    let pointer_len: u64 = st.pointer_len;
-                    let view_len: u64 = st.view_len;
-                    transition pointer_len <= pointers.length && view_len <= views.length {
+                    let lit_ok: bool8 = input.literal.place_id == input.established_place_id && input.literal.byte_len == input.shape_byte_size
+                        && input.literal.alignment >= input.shape_alignment && st.has_byte_literal_image_address_key;
+                    match lit_ok {
                         false -> SaEstablishStatus::CustodyError,
                         true -> {
-                            let backing_lk: RegLookup = lookup_pointer_loop(@pointers[..], pointer_len, alias_lk.alias.sequence_place_id);
-                            match backing_lk.found {
-                                false -> SaEstablishStatus::CustodyError,
+                            let allocated_ptr: RegLookup = allocate_register(st);
+                            match allocated_ptr.found {
+                                false -> SaEstablishStatus::CapacityError,
                                 true -> {
-                                    let view_lk: RegLookup = lookup_view_loop(views, view_len, alias_lk.alias.sequence_place_id);
-                                    let base_ok_and_ptr: RegLookup = resolve_alias_base_pointer_slices(
-                                        input,
-                                        alias_lk.alias.base_offset,
-                                        backing_lk.reg,
-                                        view_lk,
+                                    let ptr: u32 = allocated_ptr.reg;
+
+                                    let key: u32 = st.byte_literal_image_address_key;
+                                    let st_em: SaEstablishStatus = emit_inst(
                                         st,
                                         insts,
-                                        pending_provenance_ops
+                                        SaEmittedInstruction {
+                                            kind: SaEmittedKind::ImageAddressByteLiteral,
+                                            dst_reg: ptr,
+                                            src_reg: 0u32,
+                                            aux_reg: 0u32,
+                                            operation_id: input.operation_id,
+                                            place_id: input.established_place_id,
+                                            slot_id: 0u32,
+                                            byte_offset: 0u32,
+                                            byte_width: input.shape_byte_size,
+                                            constraint_key: key,
+                                            element_value_id: 0u32,
+                                            scalar_type_id: 0u32,
+                                            is_write: false
+                                        }
                                     );
-                                    match base_ok_and_ptr.found {
-                                        false -> SaEstablishStatus::CapacityError,
-                                        true ->
-                                            match alias_lk.alias.base_offset == 0u32 {
-                                                true -> register_pointer_slices(st, pointers, input.established_place_id, base_ok_and_ptr.reg),
-                                                false -> {
-                                                    let shifted: u32 = alloc_reg_slices(st);
-                                                    let st_off: SaEstablishStatus = emit_inst_slices(
-                                                        st,
-                                                        insts,
-                                                        SaEmittedInstruction {
-                                                            kind: SaEmittedKind::AddressOffset,
-                                                            dst_reg: shifted,
-                                                            src_reg: base_ok_and_ptr.reg,
-                                                            aux_reg: 0u32,
-                                                            operation_id: input.operation_id,
-                                                            place_id: input.established_place_id,
-                                                            slot_id: 0u32,
-                                                            byte_offset: alias_lk.alias.base_offset,
-                                                            byte_width: 0u32,
-                                                            constraint_key: 0u32,
-                                                            element_value_id: 0u32,
-                                                            scalar_type_id: 0u32,
-                                                            is_write: false
-                                                        }
-                                                    );
-                                                    match st_off {
-                                                        SaEstablishStatus::Ok -> register_pointer_slices(st, pointers, input.established_place_id, shifted),
-                                                        _ -> st_off
-                                                    }
-                                                }
-                                            }
+                                    match st_em {
+                                        SaEstablishStatus::Ok -> register_pointer(st, pointers, input.established_place_id, ptr),
+                                        _ -> st_em
                                     }
                                 }
                             }
                         }
                     }
                 },
-                false -> emit_local_slot_path_slices(input, elements, st, insts, local_slots, pointers, values)
-            }
-        }
-    }
-}
+                false -> {
+                    // 2. Contiguous byte-slice alias fast path (when unsliced payload offset == 0).
+                    let alias_lk: ByteSliceAliasLookup = plan_lookup_alias(plan_hdr, plan_aliases, input.operation_id);
+                    match alias_lk.found && input.unsliced_payload_offset == 0u32 {
+                        true -> {
+                            let pointer_len: u64 = st.pointer_len;
+                            let view_len: u64 = st.view_len;
+                            transition pointer_len <= pointers.length && view_len <= views.length {
+                                false -> SaEstablishStatus::CustodyError,
+                                true -> {
+                                    let backing_lk: RegLookup = lookup_pointer_loop(@pointers[..], pointer_len, alias_lk.alias.sequence_place_id);
+                                    match backing_lk.found {
+                                        false -> SaEstablishStatus::CustodyError,
+                                        true -> {
+                                            let view_lk: RegLookup = lookup_view_loop(views, view_len, alias_lk.alias.sequence_place_id);
+                                            let base_ok_and_ptr: RegLookup = resolve_alias_base_pointer(
+                                                input,
+                                                alias_lk.alias.base_offset,
+                                                backing_lk.reg,
+                                                view_lk,
+                                                st,
+                                                insts,
+                                                pending_provenance_ops
+                                            );
+                                            match base_ok_and_ptr.found {
+                                                false -> SaEstablishStatus::CapacityError,
+                                                true ->
+                                                    match alias_lk.alias.base_offset == 0u32 {
+                                                        true -> register_pointer(st, pointers, input.established_place_id, base_ok_and_ptr.reg),
+                                                        false -> {
+                                                            let allocated_shifted: RegLookup = allocate_register(st);
+                                                            match allocated_shifted.found {
+                                                                false -> SaEstablishStatus::CapacityError,
+                                                                true -> {
+                                                                    let shifted: u32 = allocated_shifted.reg;
 
-public machine emit_scalar_array_establish(
-    input: SaEstablishInput,
-    elements: @[u32],
-    plan: @ByteSliceArrayAliasPlan,
-    st: @mutable SaEmitState
-) -> SaEstablishStatus {
-    mutable st_hdr: SaEmitStateHeader = SaEmitStateHeader {
-        next_reg: st.next_reg,
-        next_slot: st.next_slot,
-        has_byte_literal_image_address_key: st.has_byte_literal_image_address_key,
-        byte_literal_image_address_key: st.byte_literal_image_address_key,
-        inst_len: st.inst_len,
-        local_slot_len: st.local_slot_len,
-        pointer_len: st.pointer_len,
-        view_len: st.view_len,
-        value_len: st.value_len,
-        pending_provenance_op_len: st.pending_provenance_op_len,
-        pending_provenance_work_total: st.pending_provenance_work_total
+                                                                    let st_off: SaEstablishStatus = emit_inst(
+                                                                        st,
+                                                                        insts,
+                                                                        SaEmittedInstruction {
+                                                                            kind: SaEmittedKind::AddressOffset,
+                                                                            dst_reg: shifted,
+                                                                            src_reg: base_ok_and_ptr.reg,
+                                                                            aux_reg: 0u32,
+                                                                            operation_id: input.operation_id,
+                                                                            place_id: input.established_place_id,
+                                                                            slot_id: 0u32,
+                                                                            byte_offset: alias_lk.alias.base_offset,
+                                                                            byte_width: 0u32,
+                                                                            constraint_key: 0u32,
+                                                                            element_value_id: 0u32,
+                                                                            scalar_type_id: 0u32,
+                                                                            is_write: false
+                                                                        }
+                                                                    );
+                                                                    match st_off {
+                                                                        SaEstablishStatus::Ok ->
+                                                                            register_pointer(st, pointers, input.established_place_id, shifted),
+                                                                        _ -> st_off
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> emit_local_slot_path(input, elements, st, insts, local_slots, pointers, values)
+                    }
+                }
+            }
     };
-    let status: SaEstablishStatus = emit_scalar_array_establish_slices(
-        input,
-        elements,
-        byte_slice_alias_plan_header_from_legacy(plan),
-        @plan.aliases[..],
-        @mutable st_hdr,
-        @mutable st.insts[..],
-        @mutable st.local_slots[..],
-        @mutable st.pointers[..],
-        @st.views[..],
-        @st.values[..],
-        @mutable st.pending_provenance_ops[..]
-    );
-    st.next_reg = st_hdr.next_reg;
-    st.next_slot = st_hdr.next_slot;
-    st.has_byte_literal_image_address_key = st_hdr.has_byte_literal_image_address_key;
-    st.byte_literal_image_address_key = st_hdr.byte_literal_image_address_key;
-    st.inst_len = st_hdr.inst_len;
-    st.local_slot_len = st_hdr.local_slot_len;
-    st.pointer_len = st_hdr.pointer_len;
-    st.view_len = st_hdr.view_len;
-    st.value_len = st_hdr.value_len;
-    st.pending_provenance_op_len = st_hdr.pending_provenance_op_len;
-    st.pending_provenance_work_total = st_hdr.pending_provenance_work_total;
+    match status {
+        SaEstablishStatus::Ok -> {},
+        _ -> {
+            $st = before;
+        }
+    };
     status
 }
