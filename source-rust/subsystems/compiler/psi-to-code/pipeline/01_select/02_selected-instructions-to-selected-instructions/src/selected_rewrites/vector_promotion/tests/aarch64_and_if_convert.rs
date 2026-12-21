@@ -1182,7 +1182,7 @@ fn check_scalar_diamonds(target: NativeTarget) {
     direct
         .virtual_registers
         .retain(|register| !matches!(register.id.0, 2 | 3));
-    for count in 1..=3 {
+    for count in 1..=5 {
         let SelectedTerminator::ConditionalBranchI64LessThan {
             when_less,
             when_not_less,
@@ -1213,9 +1213,12 @@ fn check_scalar_diamonds(target: NativeTarget) {
         }
         let mut candidate = direct.clone();
         candidate.blocks = SelectedBlocks::from(vec![header.clone(), func.blocks[3].clone()]);
-        assert_eq!(convert(&mut candidate), count <= 2);
-        if count <= 2 {
-            check_selects(&candidate, &[(0, 1), (1, 0)][..count as usize]);
+        assert_eq!(convert(&mut candidate), count <= 4);
+        if count <= 4 {
+            check_selects(
+                &candidate,
+                &[(0, 1), (1, 0), (0, 1), (1, 0)][..count as usize],
+            );
         }
     }
 
@@ -1260,9 +1263,9 @@ fn check_scalar_diamonds(target: NativeTarget) {
     assert!(convert(&mut pair));
     check_selects(&pair, &[(2, 3), (1, 0)]);
 
-    // Count work on both sides, even when every instruction is pure.
+    // Count work on both sides, even when every instruction is pure (MAX_TOTAL_NON_COPY = 4).
     let mut costly = func.clone();
-    for extra in 0..2 {
+    for extra in 0..3 {
         let register = 5 + extra;
         costly.virtual_registers.push(mk_vreg(
             register,
@@ -1281,8 +1284,8 @@ fn check_scalar_diamonds(target: NativeTarget) {
             &[VirtualRegisterId(register)],
         ));
         let mut candidate = costly.clone();
-        assert_eq!(convert(&mut candidate), extra == 0);
-        if extra == 1 {
+        assert_eq!(convert(&mut candidate), extra < 2);
+        if extra == 2 {
             assert!(matches!(
                 candidate.blocks[0].terminator,
                 SelectedTerminator::ConditionalBranchI64LessThan { .. }
