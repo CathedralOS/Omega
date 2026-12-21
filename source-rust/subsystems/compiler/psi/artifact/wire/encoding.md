@@ -71,6 +71,11 @@ table spelling. An entry count larger than the remaining bytes rejects as
 truncation before any entry is read. Encoding and decoding walk a table with an
 explicit stack; nesting depth never consumes host stack.
 
+Marker 326 gives every scalar predicate in section 36 the same record layout.
+The declaration always comes first. A counted list of erased type ordinals
+follows it, including a zero count for a scalar-only definition. The predicate
+body carries an explicit tag. Regenerate earlier artifacts with the current writer.
+
 Marker 325 removes the redundant suspend and block boolean flags from
 `CallAcknowledgementRow` (shrinking each row from 6 bytes to 4 bytes; the
 3-state `suspend_modality` and `block_modality` tags remain).
@@ -1864,7 +1869,7 @@ Older markers are rejected before their payload is read.
 | 33 | float-meaning projections | counted projection rows |
 | 34 | float-meaning equalities | counted equality rows |
 | 35 | proposition declarations | counted proposition declaration rows |
-| 36 | scalar predicate definitions | counted rows: `u32` declaration identity-table index + counted parameter value declarations + body proposition |
+| 36 | scalar predicate definitions | counted rows of `u32` declaration identity-table index + counted strictly increasing `u32` erased type ordinals + counted parameter value declarations + body (`u8` tag 1 followed by a proposition, or tag 2 followed by a `u32` ordinal in the erased list) |
 | 37 | proposition applications | counted proposition application rows |
 | 38 | evidence terms | counted evidence term rows |
 | 39 | evidence contract lanes | counted evidence lane rows |
@@ -3882,7 +3887,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 325 | yes |
+| semantic module | `PSITERM\0` | 326 | yes |
 | canonical artifact | `PSIART\0\0` | 4 | no |
 | operation evidence | `PSIOEVD\0` | 1 | yes |
 | debug map | `PSIDBG\0\0` | 1 | yes |

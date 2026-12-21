@@ -104,7 +104,7 @@ public machine test_empty_fast_paths_and_combined_empty_stream()
     let floats: |catalog|::FloatMeaningCatalogResult = |catalog|::decode_float_meaning_catalogs(@bytes[0..10], 2u64);
     require_true(floats.status == |codec|::CODEC_OK && floats.projection_count == 0u64 && floats.equality_count == 0u64 && floats.next_offset == 10u64);
 
-    let proofs: |catalog|::ProofDeclarationsAndEvidenceResult = |catalog|::decode_proof_declarations_and_evidence(@bytes[0..22], 2u64, @mutable scratch[..]);
+    let proofs: |catalog|::ProofDeclarationsAndEvidenceResult = |catalog|::decode_proof_declarations_and_evidence(@bytes[0..22], 2u64);
     require_true(proofs.status == |codec|::CODEC_OK && proofs.proposition_declaration_count == 0u64 && proofs.scalar_predicate_count == 0u64);
     require_true(proofs.proposition_application_count == 0u64 && proofs.evidence_term_count == 0u64 && proofs.evidence_contract_lane_count == 0u64
         && proofs.next_offset == 22u64);
@@ -700,22 +700,26 @@ public machine test_proof_declarations_and_evidence_roundtrip()
     // 2. scalar_predicate_definitions: 2 rows (plain + erased type telescope)
     require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
     // Row 0: declaration=2, 1 parameter (id=100, Boolean, qual=0), body=Truth
+    let declaration_offset: u64 = writer.offset;
     require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32) == |codec|::CODEC_OK);
+    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
     require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
     require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 100u64) == |codec|::CODEC_OK);
     require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
     require_true(|wire|::write_u64(@mutable writer, @mutable buffer[..], 0u64) == |codec|::CODEC_OK);
+    let body_tag_offset: u64 = writer.offset;
+    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
     write_truth_proposition(@mutable writer, @mutable buffer[..]);
-    // Row 1: absent marker 0, type_parameters=[0], declaration=5, 1 param, body=TypeParameter(0)
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
-    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
+    // Row 1: declaration=5, type_parameters=[0], 1 parameter, body=TypeParameter(0)
     require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 5u32) == |codec|::CODEC_OK);
+    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
+    let ordinal_offset: u64 = writer.offset;
+    require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
     require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
     require_true(|wire|::write_id(@mutable writer, @mutable buffer[..], 101u64) == |codec|::CODEC_OK);
     require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 1u8) == |codec|::CODEC_OK);
     require_true(|wire|::write_u64(@mutable writer, @mutable buffer[..], 0u64) == |codec|::CODEC_OK);
-    require_true(|wire|::write_bool(@mutable writer, @mutable buffer[..], true) == |codec|::CODEC_OK);
+    require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
     let type_param_slot_offset: u64 = writer.offset;
     require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 0u32) == |codec|::CODEC_OK);
 
@@ -770,26 +774,37 @@ public machine test_proof_declarations_and_evidence_roundtrip()
     require_true(|wire|::write_u8(@mutable writer, @mutable buffer[..], 2u8) == |codec|::CODEC_OK);
     require_true(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32) == |codec|::CODEC_OK);
     let total_length: u64 = writer.offset;
-    match total_length <= buffer.length && type_param_slot_offset < buffer.length && path_segment_tag_offset < buffer.length {
+    match total_length <= buffer.length && declaration_offset < buffer.length && body_tag_offset < buffer.length && ordinal_offset < buffer.length
+            && type_param_slot_offset < buffer.length && path_segment_tag_offset < buffer.length {
         true -> {
-            mutable scratch: [|fields|::CanonicalStructuralSegment; 4];
-            let decoded: |catalog|::ProofDeclarationsAndEvidenceResult = |catalog|::decode_proof_declarations_and_evidence(
-                @buffer[0..total_length],
-                0u64,
-                @mutable scratch[..]
-            );
+            let decoded: |catalog|::ProofDeclarationsAndEvidenceResult = |catalog|::decode_proof_declarations_and_evidence(@buffer[0..total_length], 0u64);
             require_true(decoded.status == |codec|::CODEC_OK && decoded.next_offset == total_length);
             require_true(decoded.proposition_declaration_count == 1u64 && decoded.scalar_predicate_count == 2u64 && decoded.proposition_application_count == 1u64);
             require_true(decoded.evidence_term_count == 1u64 && decoded.evidence_contract_lane_count == 1u64);
 
+            // An absent declaration cannot introduce another record layout.
+            buffer[declaration_offset] = 0u8;
+            require_true(|catalog|::decode_proof_declarations_and_evidence(@buffer[0..total_length], 0u64).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+            buffer[declaration_offset] = 2u8;
+
+            buffer[body_tag_offset] = 0u8;
+            require_true(|catalog|::decode_proof_declarations_and_evidence(@buffer[0..total_length], 0u64).status == |codec|::CODEC_ERR_INVALID_TAG);
+            buffer[body_tag_offset] = 2u8;
+            require_true(|catalog|::decode_proof_declarations_and_evidence(@buffer[0..total_length], 0u64).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+            buffer[body_tag_offset] = 1u8;
+
+            buffer[ordinal_offset] = 2u8;
+            require_true(|catalog|::decode_proof_declarations_and_evidence(@buffer[0..total_length], 0u64).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+            buffer[ordinal_offset] = 0u8;
+
             // TypeParameter slot not present in telescope is refused.
             buffer[type_param_slot_offset] = 1u8;
-            require_true(|catalog|::decode_proof_declarations_and_evidence(@buffer[0..total_length], 0u64, @mutable scratch[..]).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+            require_true(|catalog|::decode_proof_declarations_and_evidence(@buffer[0..total_length], 0u64).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
             buffer[type_param_slot_offset] = 0u8;
 
             // AllElements (10) is forbidden in operand structural paths.
             buffer[path_segment_tag_offset] = 10u8;
-            require_true(|catalog|::decode_proof_declarations_and_evidence(@buffer[0..total_length], 0u64, @mutable scratch[..]).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+            require_true(|catalog|::decode_proof_declarations_and_evidence(@buffer[0..total_length], 0u64).status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
         },
         false -> {
             crash Trap;
@@ -1089,9 +1104,9 @@ public machine test_combined_nonempty_catalogs_and_suspension_validation()
 
             // Length-bomb counts for proposition declarations / applications / evidence terms fail closed immediately.
             let decl_bomb: [u8; 8] = [1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
-            require_true(|catalog|::decode_proof_declarations_and_evidence(@decl_bomb[..], 0u64, @mutable scratch[..]).status == |codec|::CODEC_ERR_UNEXPECTED_END);
+            require_true(|catalog|::decode_proof_declarations_and_evidence(@decl_bomb[..], 0u64).status == |codec|::CODEC_ERR_UNEXPECTED_END);
             let huge_bomb: [u8; 4] = [255u8, 255u8, 255u8, 255u8];
-            require_true(|catalog|::decode_proof_declarations_and_evidence(@huge_bomb[..], 0u64, @mutable scratch[..]).status == |codec|::CODEC_ERR_UNEXPECTED_END);
+            require_true(|catalog|::decode_proof_declarations_and_evidence(@huge_bomb[..], 0u64).status == |codec|::CODEC_ERR_UNEXPECTED_END);
         },
         false -> {
             crash Trap;
