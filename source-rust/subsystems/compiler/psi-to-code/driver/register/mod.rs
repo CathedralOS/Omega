@@ -95,9 +95,18 @@ pub(super) fn produce(
         observation.complete();
         return Ok(result);
     }
+    let object_count = (1 + components.products.len()) as u64;
+    let archive = native_artifact::NativeImageArchive::new(
+        std::sync::Arc::clone(artifact),
+        native_artifact::NativeImageProviders::retain(
+            &realization.admitted.providers,
+            planning.admission.providers.selected_provider_plans,
+        )?
+        .with_behavior_exclusion_receipt(realization.admitted.behavior_exclusion_receipt.clone()),
+        components.products,
+    );
     if let Some((cohort_entries, on_image)) = cohort {
-        let (mut image, hosted_entries) = image::prepare_cohort_program_image(
-            std::sync::Arc::clone(artifact),
+        let (image, hosted_entries) = image::prepare_cohort_program_image(
             realization,
             planning,
             image_request,
@@ -105,10 +114,9 @@ pub(super) fn produce(
             &observation,
         )?;
         observation.enter(NativePipelineStage::ImageEmission);
-        image.components = components.products;
         let emit_start = std::env::var_os("OMEGA_TEST_TIMINGS").map(|_| std::time::Instant::now());
         let entry_count = hosted_entries.len();
-        let (terminal, runtime) = image.emit_cohort(hosted_entries, on_image)?;
+        let (terminal, runtime) = archive.publish_cohort(image, hosted_entries, on_image)?;
         if let Some(started) = emit_start {
             eprintln!(
                 "OMEGA_TEST_TIMINGS cohort_emit_images count={} elapsed={:.3}s",
@@ -119,22 +127,15 @@ pub(super) fn produce(
         observation.complete();
         return Ok(Produced::Cohort(terminal, runtime));
     }
-    let (mut image, stage_inputs) = image::prepare_program_image(
-        std::sync::Arc::clone(artifact),
-        realization,
-        planning,
-        image_request,
-        &observation,
-    )?;
+    let (image, stage_inputs) =
+        image::prepare_program_image(realization, planning, image_request, &observation)?;
     observation.enter(NativePipelineStage::ImageEmission);
-    image.components = components.products;
     let stage_inputs = stage_inputs
         .with_components(components.originals)
         .map_err(|why| vec![why])?;
-    let object_count = (1 + image.components.len()) as u64;
     let image = clock.measure_counted(
         StageMeta::new("Native 15", "Objects", "ExecutableImage"),
-        || image.emit(),
+        || archive.publish(image.emit()?),
         |result| match result {
             Ok(emitted) => BoundaryCounts::new(
                 object_count,

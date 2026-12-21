@@ -1395,7 +1395,7 @@ fn check_canonical_publication(
             runtime: None,
             physical_entry: None,
             hosted_entry: None,
-            program_entry: None,
+            physical_originals: Default::default(),
             private_functions: &[],
             retain_composition_source: retain_native_stage_inputs,
         },
@@ -1438,17 +1438,18 @@ fn check_canonical_publication(
     let image_providers =
         native_artifact::NativeImageProviders::from_admission(providers, &selected)
             .expect("retain provider evidence for the admitted root");
-    let requested = native_artifact::ProgramImageInput {
-        components: Vec::new(),
-        terminal: artifact,
-        published,
-        image: image_emission::ExecutableImageEmissionRequest::direct(3),
-        providers: image_providers,
-        coverage: Some(coverage),
-        physical_originals: Default::default(),
-    }
-    .emit()
-    .expect("emit native image with retained physical scope");
+    let image_archive =
+        native_artifact::NativeImageArchive::new(artifact, image_providers, Vec::new());
+    let requested = image_archive
+        .publish(
+            native_artifact::ProgramImageInput {
+                published,
+                image: image_emission::ExecutableImageEmissionRequest::direct(3),
+            }
+            .emit()
+            .expect("link published fragment"),
+        )
+        .expect("emit native image with retained physical scope");
     let (requested, runtime) = requested.into_parts();
     assert!(
         runtime.is_none(),

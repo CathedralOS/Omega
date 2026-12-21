@@ -120,15 +120,15 @@ pub(super) fn derive_native_artifact_identity(
     digest.raw(&fields.foreign_call_custody_digest);
     digest.len(fields.selected_provider_plans.len());
     for plan in fields.selected_provider_plans {
-        digest.raw(&plan.report_identity.to_le_bytes());
-        digest.raw(plan.plan_digest.as_bytes());
-        digest.len(plan.requirement_identities.len());
-        for requirement in &plan.requirement_identities {
+        digest.raw(&plan.report_identity().to_le_bytes());
+        digest.raw(plan.plan_digest().as_bytes());
+        digest.len(plan.requirement_identities().len());
+        for requirement in plan.requirement_identities() {
             digest.bytes(requirement.as_bytes());
         }
-        digest.len(plan.external_requirement_applications.len());
-        let identities = &plan.identities;
-        for row in &plan.external_requirement_applications {
+        digest.len(plan.external_requirement_applications().len());
+        let identities = plan.identities();
+        for row in plan.external_requirement_applications() {
             digest.raw(&row.provider_plan_report_identity.to_le_bytes());
             digest.raw(row.provider_plan_digest.as_bytes());
             hash_identity_text(&mut digest, identities, row.selected_requirement_identity);

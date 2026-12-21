@@ -2,7 +2,9 @@
 
 Start at [native_artifact.rs](src/native_artifact/native_artifact.rs). `NativeArtifact` bundles the canonical Terminal artifact, target object, executable image, and selected provider records.
 
-Its [requested-image builder](src/native_artifact/native_artifact.rs) takes `NativeArtifactParts<ExecutableImageEmissionRequest>`, emits the image, and constructs either a Direct or Dynamic-ELF artifact, each with different permissions. `RequestedNativeArtifact::emit` accepts only source-free records and writes no files. `NativeSelectedProviderPlan::project_selection` copies retained provider selection evidence into backend records, preserving each plan's strong digest and closed requirement list (replacing template IDs with specialized requirements, matching provider admission) so the compiler passes evidence through without rebuilding that list. Both image products share the parts layout but have distinct result types and replay rules.
+The [image builder](src/native_artifact/native_artifact.rs) takes a published fragment and a target request. `ProgramImageInput::emit` produces a Direct or Dynamic-ELF image. `NativeImageArchive::publish` then checks the object's provider closure and binding authority against the retained archive and seals the artifact. The emitter has no access to the archive.
+
+[Provider admission](../../../../representations/abstract-operations/verified-optimization-input/src/foreign_calls.rs) resolves each boundary to a plan index and digest, normalized binding and inline-run classification. It records ordinary calls and external completions by invocation site. The fragment carries those records, operator coverage, layout facts and the entry contract through selection and framing into emission.
 
 [Component publication](src/component_description.rs) writes selected provider receipts, emitted stack demand, and image identity into the component description. The [component reader](../../../../verification/component-description/description.rs) rebuilds verified export and permission lists from the embedded Psi artifact.
 
@@ -11,7 +13,7 @@ The rest of the lifecycle lives in `native_artifact.rs`. `from_emitted_parts` se
 Supporting modules:
 
 - [dynamic_elf.rs](src/native_artifact/dynamic_elf.rs): separate non-installable dynamic-ELF product with its own reconstruction and checks.
-- [provider_execution.rs](src/native_artifact/provider_execution.rs): rebuilds required provider executions from Terminal boundaries and foreign calls, checks exact stack contributions, and compares all selected-plan reports. Direct artifacts supply image rows while dynamic ELF supplies object rows after replaying its image, sharing the same requirement checks.
+- [provider_execution.rs](src/native_artifact/provider_execution.rs): checks required provider executions against admitted boundary supplies and foreign calls, checks exact stack contributions, and compares all selected-plan reports. Direct artifacts supply image rows while dynamic ELF supplies object rows after replaying its image, sharing the same requirement checks.
 - [identity.rs](src/native_artifact/identity.rs): serializes exact identity fields, including foreign-call records, without replacing replay.
 - [native_artifact.rs](src/native_artifact/native_artifact.rs) and [mixed_structural_scalar.rs](src/native_artifact/mixed_structural_scalar.rs): narrow semantic-to-object checks shared by both products.
 

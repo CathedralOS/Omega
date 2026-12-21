@@ -14,16 +14,14 @@ use native_artifact::{
 };
 use provider_admission::realization_error;
 use published_object_verification::RetainedStageInputs;
-use target_bound_proposal::ValidatedNativeProgramEntrySettlement;
+use target_bound_program::entry_settlement::{admit_hosted_receiver, admit_physical_entry};
 
 pub(crate) struct EmittedRealizationObject {
     pub stage_inputs: RetainedStageInputs,
-    pub physical_originals: native_artifact::NativePhysicalOriginals,
     pub object: PublishedFragmentObject,
 }
 
 pub(crate) struct EmittedCohortRealizationObject {
-    pub physical_originals: native_artifact::NativePhysicalOriginals,
     pub object: CohortFragmentObject,
     pub hosted_entries: Vec<(
         semantic_vocabulary::MachineId,
@@ -65,7 +63,6 @@ impl<Root, Private: Send> BodyRoster<Root, Private> {
 
 pub(crate) fn emit_realization_object(
     roster: super::plan_callables::PlannedProgramBodies<'_>,
-    program_entry: Option<&ValidatedNativeProgramEntrySettlement>,
     runtime_provisions: Option<
         crate::driver::runtime::NativeRuntimePlan<
             crate::driver::runtime::NativeForeignAdapterRequest,
@@ -75,12 +72,16 @@ pub(crate) fn emit_realization_object(
     observation: &crate::driver::observations::NativePipelineObservation,
 ) -> Result<EmittedRealizationObject, Vec<Diagnostic>> {
     let (target, prepared_callbacks) = PreparedCallbackBodies::from_roster(roster)?;
-    let physical_root = program_entry
-        .filter(|entry| entry.source().target_slot().owner == target::TargetProfile::UefiX64)
+    let physical_root = target
+        .plan
+        .semantic_facts()
+        .admission
+        .program_entry()
+        .filter(|entry| entry.source.target_slot().owner == target::TargetProfile::UefiX64)
         .and_then(|entry| {
             entry.physical_entry_machine().map(|adapter| {
                 installation_conditions::InstalledPhysicalStackRoot {
-                    semantic_entry: entry.checked_entry().terminal_entry(),
+                    semantic_entry: entry.checked_entry.terminal_entry(),
                     adapter,
                 }
             })
@@ -108,17 +109,23 @@ pub(crate) fn emit_realization_object(
     let physical = compile_body::prepare_physical_body(target, None, requirements, observation)
         .map_err(root_error)?;
     let private_bodies = prepared_callbacks.finish_physical()?;
+    let program_entry = physical.stage.facts().semantic.admission.program_entry();
     let hosted_entry = if !is_shared_library
         && entry_planning::HostedProgramEntryRequest::is_needed(
             &physical.stage.program().frame,
             &physical.stage.facts().semantic.program,
-            program_entry.map(|entry| entry.source().target_slot().owner),
+            program_entry.map(|entry| entry.source.target_slot().owner),
         ) {
         let demand = super::body_resources::plan(&physical, &private_bodies, None)?;
         let program = &physical.stage.program().frame.instructions;
         let receiver = program_entry
             .map(|entry| {
-                entry.admit_hosted_receiver(
+                admit_hosted_receiver(
+                    runtime_provisions
+                        .as_ref()
+                        .map(|runtime| runtime.private_entry_ram())
+                        .unwrap_or_default(),
+                    entry,
                     program.target,
                     program.contracts.profile(),
                     &physical.stage.facts().semantic.admission,
@@ -150,7 +157,7 @@ pub(crate) fn emit_realization_object(
         None
     };
     let physical_entry = program_entry
-        .filter(|entry| entry.source().target_slot().owner == target::TargetProfile::UefiX64)
+        .filter(|entry| entry.source.target_slot().owner == target::TargetProfile::UefiX64)
         .map(|entry| {
             let physical_machine = entry.physical_entry_machine().ok_or_else(|| {
                 realization_error(
@@ -164,18 +171,15 @@ pub(crate) fn emit_realization_object(
                     "physical root is not the selected physical entry",
                 ));
             }
-            let calling = entry.physical_calling_plan().ok_or_else(|| {
+            let calling = entry.physical_calling.as_ref().ok_or_else(|| {
                 realization_error("physical program entry", "missing physical calling plan")
             })?;
-            let contract = entry
-                .storage_entry()
-                .and_then(|storage| storage.physical_contract())
-                .ok_or_else(|| {
-                    realization_error(
-                        "physical program entry",
-                        "missing selected physical entry contract",
-                    )
-                })?;
+            let contract = entry.physical_contract.as_ref().ok_or_else(|| {
+                realization_error(
+                    "physical program entry",
+                    "missing selected physical entry contract",
+                )
+            })?;
             let private_entries = private_bodies
                 .iter()
                 .map(|body| entry_planning::PrivatePhysicalEntry {
@@ -193,8 +197,7 @@ pub(crate) fn emit_realization_object(
             entry_planning::plan(entry_planning::PhysicalEntryPlanning(
                 entry_planning::PhysicalEntryPlanningRequest {
                     frame: &physical.stage.program().frame,
-                    selection: entry
-                        .admit_physical_entry(&physical.stage.facts().semantic.admission)
+                    selection: admit_physical_entry(&physical.stage.facts().semantic.admission)
                         .map_err(|reason| realization_error("physical image entry", reason))?,
                     installations: physical.stage.installations().for_entry_planning(),
                     private_entries: &private_entries,
@@ -322,9 +325,9 @@ pub(crate) fn emit_realization_object(
                 objects.root.projection,
                 FragmentObjectPublicationRequest {
                     runtime: runtime_provisions,
-                    program_entry,
                     physical_entry,
                     hosted_entry,
+                    physical_originals,
                     private_functions: &private_functions,
                     retain_composition_source,
                 },
@@ -346,7 +349,6 @@ pub(crate) fn emit_realization_object(
         .map_err(|error| vec![error])?;
     Ok(EmittedRealizationObject {
         stage_inputs,
-        physical_originals,
         object,
     })
 }
@@ -440,15 +442,14 @@ pub(crate) fn emit_cohort_realization_object(
         objects.root.projection,
         FragmentObjectPublicationRequest {
             runtime: runtime_provisions,
-            program_entry: None,
             physical_entry: None,
             hosted_entry: None,
+            physical_originals,
             private_functions: &private_functions,
             retain_composition_source: true,
         },
     )?;
     Ok(EmittedCohortRealizationObject {
-        physical_originals,
         object,
         hosted_entries: encoded_hosted_entries,
     })

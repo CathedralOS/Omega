@@ -2044,27 +2044,6 @@ fn physical_evidence_gap_identity_binds_the_exact_subject() {
 }
 
 #[test]
-fn inline_run_classification_excludes_unresolved_and_provider_boundaries() {
-    use super::evidence::inline_run_execution;
-    use language_core::sealed_intrinsics::{ByteRunOperation, RunSliceOperation};
-    use terminal_psi::CheckedBoundaryExecution;
-
-    assert!(inline_run_execution(Some(
-        CheckedBoundaryExecution::RunSlice(RunSliceOperation::Mutable)
-    )));
-    assert!(inline_run_execution(Some(
-        CheckedBoundaryExecution::ByteRun(ByteRunOperation::InitializeZeroedBytes)
-    )));
-    assert!(!inline_run_execution(None));
-    assert!(!inline_run_execution(Some(
-        CheckedBoundaryExecution::Provider
-    )));
-    assert!(!inline_run_execution(Some(
-        CheckedBoundaryExecution::NumericPrimitive
-    )));
-}
-
-#[test]
 fn physical_evidence_gap_names_the_blocking_occurrence() {
     use crate::physical::NativePhysicalEvidenceGapSubject;
     use crate::physical::derivation::hashing::physical_evidence_gap_identity;

@@ -23,6 +23,7 @@ use psi_target_layouts::TerminalTargetContext;
 
 pub mod borrowed_storage;
 mod emission_admission;
+mod foreign_calls;
 pub use emission_admission::EmissionAdmission;
 pub mod publication;
 
@@ -52,6 +53,8 @@ pub struct VerifiedPsiOptimizationInput {
     native_seed: Option<Box<optimization_unit::PsiOptimizationUnit>>,
     native_calls: native_calls::NativeCalls,
     stack_abi: Option<Box<stack_abi::StackAbi>>,
+    boundary_calls: std::sync::Arc<target_vocabulary::foreign_calls::BoundaryCalls>,
+    settled_entry: Option<std::sync::Arc<target_vocabulary::program_entry::ProgramEntryFacts>>,
     borrowed_storage: borrowed_storage::AdmittedBorrowedStorage,
     native_execution_scope: Option<std::sync::Arc<NativeExecutionScope>>, // When present, bounds the exact machine reach and must match `selected_provider_closure`.
     selected_provider_closure: Option<[u8; 32]>, // SHA-256 digest of the closed provider selection.
@@ -261,6 +264,8 @@ impl VerifiedPsiOptimizationInput {
             native_execution_scope: None,
             selected_provider_closure: None,
             scalar_applications: None,
+            boundary_calls: Default::default(),
+            settled_entry: None,
             selected_program_entry_call: None,
             admitted_native_callbacks: provider_admission::AdmittedNativeCallbackCohort::empty(
                 plan.psi,
@@ -478,6 +483,14 @@ impl VerifiedPsiOptimizationInput {
         self.scalar_applications.as_ref()
     }
 
+    pub fn retain_program_entry(
+        &mut self,
+        entry: &target_bound_program::entry_settlement::ValidatedNativeProgramEntrySettlement,
+    ) -> Result<(), &'static str> {
+        self.settled_entry = Some(std::sync::Arc::new(entry.emission_entry()?));
+        Ok(())
+    }
+
     pub const fn selected_program_entry_call(&self) -> Option<&SelectedProgramEntryCall> {
         self.selected_program_entry_call.as_ref()
     }
@@ -491,6 +504,8 @@ impl VerifiedPsiOptimizationInput {
             entry: self.plan.entry,
             native_execution_scope: self.native_execution_scope,
             selected_provider_closure: self.selected_provider_closure,
+            boundary_calls: self.boundary_calls,
+            settled_entry: self.settled_entry,
             program_entry: self.selected_program_entry_call,
             artifact: self.context.artifact,
             target_context: self.target_context,
@@ -574,6 +589,8 @@ impl VerifiedPsiOptimizationContext {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdmittedLoweringFacts {
     native_calls: native_calls::NativeCalls,
+    boundary_calls: std::sync::Arc<target_vocabulary::foreign_calls::BoundaryCalls>,
+    settled_entry: Option<std::sync::Arc<target_vocabulary::program_entry::ProgramEntryFacts>>,
     borrowed_storage: borrowed_storage::AdmittedBorrowedStorage,
     terminal: terminal_psi::TerminalPsiIdentity,
     entry: semantic_vocabulary::MachineId,

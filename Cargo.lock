@@ -3112,6 +3112,8 @@ dependencies = [
 name = "target-vocabulary"
 version = "0.1.0"
 dependencies = [
+ "boundary-applications",
+ "build-providers",
  "calling-conventions",
  "function-identity",
  "language-core",
@@ -3123,8 +3125,10 @@ dependencies = [
  "provider-stack-contribution",
  "psi-callable-encoding",
  "psi-declaration-encoding",
+ "psi-publication-records",
  "runtime-abi",
  "semantic-vocabulary",
+ "service-surface",
  "structural-storage",
  "target",
  "terminal-psi",
@@ -3441,6 +3445,7 @@ name = "verified-optimization-input"
 version = "0.1.0"
 dependencies = [
  "abstract-operations",
+ "boundary-applications",
  "build-providers",
  "calling-conventions",
  "diagnostics",

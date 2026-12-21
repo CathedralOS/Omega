@@ -461,6 +461,23 @@ impl VerifiedNativeArtifactInput {
             .retain_admitted_installed_interrupts(entries);
     }
 
+    pub(crate) fn bind_boundary_calls(
+        &mut self,
+        coverage: Option<&boundary_applications::TerminalBoundaryApplicationCoverage>,
+        selection: &build_providers::selections::SelectedProviderPlanFacts,
+        providers: &provider_admission::AdmittedNativeProviders<'_>,
+    ) -> Result<(), &'static str> {
+        self.optimization_input
+            .bind_boundary_calls(selection, providers, coverage)
+    }
+
+    pub fn retain_program_entry(
+        &mut self,
+        entry: &target_bound_program::entry_settlement::ValidatedNativeProgramEntrySettlement,
+    ) -> Result<(), &'static str> {
+        self.optimization_input.retain_program_entry(entry)
+    }
+
     pub const fn optimization_input(&self) -> &VerifiedPsiOptimizationInput {
         &self.optimization_input
     }

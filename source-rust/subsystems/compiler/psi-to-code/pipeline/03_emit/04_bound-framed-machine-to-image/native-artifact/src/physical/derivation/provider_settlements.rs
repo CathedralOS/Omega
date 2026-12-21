@@ -17,14 +17,11 @@ use crate::physical::derivation::provider_custody::rejoin_admitted_provider_exec
 use crate::physical::derivation::provider_custody::settlement_completion_custody_is_exact;
 use crate::physical::derivation::settlement_identity::admitted_provider_settlement_identity;
 use crate::physical::native_byte_span;
-use crate::physical::sole_terminal_operation;
 use machine_code::BoundaryExecutionRecord;
 use target::NativeTarget;
 use target_vocabulary::BoundaryRealization;
-use terminal_psi::OperationKind;
 
 pub(super) fn derive_admitted_provider_settlement_child(
-    module: &terminal_psi::TerminalModule,
     object: &image_emission::ObjectArtifact,
     image: &[u8],
     occurrence: &OptimizedBoundaryOccurrence,
@@ -52,45 +49,55 @@ pub(super) fn derive_admitted_provider_settlement_child(
     if !supported {
         return Ok(None);
     }
-    let operation = occurrence
-        .operation()
-        .and_then(|operation| sole_terminal_operation(module, occurrence.machine(), operation))
-        .ok_or("installed D41 settlement does not rejoin one Terminal operation")?;
-    let OperationKind::BoundaryCall {
-        boundary,
-        arguments,
-        structural_arguments,
-        completion_receipts,
-        requirement_obligations: _,
-    } = &operation.kind
-    else {
-        return Err("installed D41 settlement owner is not a Terminal boundary call");
-    };
-    let declaration =
-        terminal_psi::find_boundary_machine(&module.interfaces.boundary_machines, *boundary)
-            .ok_or("installed D41 settlement names an absent boundary")?;
+    let admission = &object.emission_facts().admission;
+    let calls = admission
+        .calls()
+        .ok_or("settlement has no admitted calls")?;
+    let call = calls
+        .site(occurrence.machine(), occurrence.invocation_site())
+        .ok_or("settlement has no admitted site")?;
+    let operation = call
+        .result
+        .as_ref()
+        .ok_or("settlement requires a returning operation")?;
+    let boundary = &call.boundary;
+    let arguments = &call.arguments;
+    let structural_arguments = &call.structural_arguments;
+    let completion_receipts = &call.receipts;
+    let declaration = calls
+        .supply(*boundary)
+        .ok_or("missing admitted boundary")?
+        .declaration
+        .as_ref();
     if *boundary != occurrence.boundary()
         || settlement.invocation_site != occurrence.invocation_site()
         || settlement.boundary != *boundary
-        || module.identities.text(declaration.identity) != Some(requirement_identity)
+        || admission
+            .entry_facts()
+            .identities
+            .text(declaration.identity)
+            != Some(requirement_identity)
         || !arguments.is_empty()
         || *structural_arguments != settlement.arguments
         || *completion_receipts != settlement.completion_receipts
     {
         return Err("installed D41 settlement changed its semantic operation custody");
     }
-    if !settlement_completion_custody_is_exact(settlement, &module.identities) {
+    if !settlement_completion_custody_is_exact(settlement, &admission.entry_facts().identities) {
         return Err("installed D41 settlement changed its completion custody");
     }
     let function = object
         .function_on_machine(occurrence.machine())
         .ok_or("installed D41 settlement names an absent object function")?;
-    if !function.provenance.operations.contains(&operation.id) {
+    if !function.provenance.operations.contains(
+        &occurrence
+            .operation()
+            .ok_or("settlement has no operation")?,
+    ) {
         return Err("installed D41 settlement operation left its function provenance");
     }
     let port_effect = match &settlement.realization {
         BoundaryRealization::MetadataOnlyPort(realization) => Some(metadata_port_effect_custody(
-            module,
             object,
             image,
             occurrence,
@@ -123,7 +130,7 @@ pub(super) fn derive_admitted_provider_settlement_child(
                 Some(function.bytes(object)),
             ) || function.unit_stack.is_none()
                 || function.scalar_stack.is_some()
-                || !matches!(operation.result, terminal_psi::OperationResult::Unit)
+                || !matches!(operation, terminal_psi::OperationResult::Unit)
                 || !declaration.result.is_unit()
             {
                 return Err("installed D41 write-line custody is incomplete or substituted");
@@ -136,7 +143,7 @@ pub(super) fn derive_admitted_provider_settlement_child(
                 || !settlement.byte_sequence_arguments.is_empty()
                 || !settlement.native_result.is_unit()
                 || settlement.byte_count != 0
-                || !matches!(operation.result, terminal_psi::OperationResult::Unit)
+                || !matches!(operation, terminal_psi::OperationResult::Unit)
                 || !declaration.result.is_unit()
             {
                 return Err("installed D41 claim-completion custody is incomplete or substituted");

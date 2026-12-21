@@ -805,7 +805,7 @@ fn check_callback_publication(retain_body_source: bool) {
             runtime: None,
             physical_entry: None,
             hosted_entry: None,
-            program_entry: None,
+            physical_originals,
             private_functions: &[private],
             retain_composition_source: true,
         },
@@ -840,17 +840,18 @@ fn check_callback_publication(retain_body_source: bool) {
     let image_providers =
         native_artifact::NativeImageProviders::from_admission(providers, &fixture.selected)
             .expect("retain provider evidence for the admitted root");
-    let requested = native_artifact::ProgramImageInput {
-        components: Vec::new(),
-        terminal: Arc::clone(artifact),
-        published,
-        image: image_emission::ExecutableImageEmissionRequest::direct(3),
-        providers: image_providers,
-        coverage: Some(coverage),
-        physical_originals,
-    }
-    .emit()
-    .expect("publish physical evidence over root and relocated private body");
+    let archive =
+        native_artifact::NativeImageArchive::new(Arc::clone(artifact), image_providers, Vec::new());
+    let requested = archive
+        .publish(
+            native_artifact::ProgramImageInput {
+                published,
+                image: image_emission::ExecutableImageEmissionRequest::direct(3),
+            }
+            .emit()
+            .expect("link published fragment"),
+        )
+        .expect("publish physical evidence over root and relocated private body");
     let (requested, runtime) = requested.into_parts();
     assert!(
         runtime.is_none(),

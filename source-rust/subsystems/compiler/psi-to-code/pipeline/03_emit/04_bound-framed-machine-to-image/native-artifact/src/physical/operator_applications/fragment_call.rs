@@ -7,12 +7,12 @@ use super::{
 
 pub(super) fn derive(
     occurrence: &OptimizedOperatorOccurrence,
-    operation: &terminal_psi::Operation,
+    operation: target_vocabulary::foreign_calls::OperatorFact,
     target: NativeTarget,
     object: &image_emission::ObjectArtifact,
     image: &[u8],
 ) -> Result<Option<OperatorPhysicalSpan>, &'static str> {
-    let Some(expected_callee) = super::direct_call_callee(&operation.kind) else {
+    let target_vocabulary::foreign_calls::OperatorFact::Direct(expected_callee) = operation else {
         return Ok(None);
     };
     let function = object

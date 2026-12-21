@@ -8,8 +8,8 @@
 // re-deriving physical evidence. Receivers and explicit audits call `validate`
 // or `physical_evidence`, which replay the direct image, verify mixed
 // structural/scalar ABIs, D29 boundary-application coverage, and provider
-// executions, and re-derive physical evidence directly from canonical Terminal
-// bytes and emitted `.text`.
+// executions, and derive physical evidence from the admitted operations
+// and emitted `.text`.
 
 // We keep `NativeArtifact` (installable direct image) separate from
 // `DynamicElfNativeArtifact`, `WasmNativeArtifact`, `AlphaTape`, and
@@ -25,9 +25,7 @@
 // `mixed_structural_scalar/tests.rs`.
 
 use ::boundary_applications::TerminalBoundaryApplicationCoverage;
-use build_providers::selections::{
-    SelectedExternalRequirementApplication, SelectedProviderPlanFacts,
-};
+use build_providers::selections::SelectedProviderPlanFacts;
 use diagnostics::Diagnostic;
 use image_emission::{ExecutableImageEmissionRequest, RequestedExecutableImage};
 use provider_admission::AdmittedNativeProviders;
@@ -36,7 +34,7 @@ use terminal_authority_receipts::{
     TerminalAuthorityClosureReviewReceipt, TerminalAuthorityPermissionPolicyIdentity,
     TerminalAuthorityPolicyIdentity,
 };
-use terminal_psi::{TerminalIdentityTable, TerminalModule};
+use terminal_psi::TerminalModule;
 
 mod alpha;
 mod dynamic_elf;
@@ -278,37 +276,70 @@ impl FinishedNativeImage {
     }
 }
 
-/// Pairs the root object with its accepted runtime requirements.
+/// Stage 15 consumes only the published fragment and the requested image format.
 pub struct ProgramImageInput {
-    pub components: Vec<std::sync::Arc<crate::NativeComponentProduct>>,
-    pub terminal: std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
     pub published: crate::PublishedFragmentObject,
     pub image: ExecutableImageEmissionRequest,
-    pub providers: NativeImageProviders,
-    pub coverage: Option<TerminalBoundaryApplicationCoverage>,
-    pub physical_originals: crate::NativePhysicalOriginals,
+}
+
+pub struct EmittedProgramImage {
+    published: crate::PublishedFragmentObject,
+    image: RequestedExecutableImage,
 }
 
 impl ProgramImageInput {
-    pub fn emit(self) -> Result<FinishedNativeImage, Vec<Diagnostic>> {
-        if self.published.object.entry() != self.providers.entry {
+    pub fn emit(self) -> Result<EmittedProgramImage, Vec<Diagnostic>> {
+        let image = image_emission::emit_executable_image(self.published.object(), self.image)
+            .map_err(|error| vec![error.diagnostic().clone()])?;
+        Ok(EmittedProgramImage {
+            published: self.published,
+            image,
+        })
+    }
+}
+
+/// Publication retains the original artifact for independent receiver checks.
+/// No image emitter receives the archive or can consult its source graph.
+pub struct NativeImageArchive {
+    terminal: std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
+    providers: NativeImageProviders,
+    components: Vec<std::sync::Arc<crate::NativeComponentProduct>>,
+}
+
+impl NativeImageArchive {
+    pub fn new(
+        terminal: std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
+        providers: NativeImageProviders,
+        components: Vec<std::sync::Arc<crate::NativeComponentProduct>>,
+    ) -> Self {
+        Self {
+            terminal,
+            providers,
+            components,
+        }
+    }
+
+    pub fn publish(
+        self,
+        emitted: EmittedProgramImage,
+    ) -> Result<FinishedNativeImage, Vec<Diagnostic>> {
+        if emitted.published.object.entry() != self.providers.entry {
             return Err(crate::native_artifact_error(
                 "native image providers",
-                "provider admission differs from the published program, entry or target",
+                "provider admission differs from the published entry",
             ));
         }
-        let (parts, runtime) = self.prepare()?;
-        let artifact = RequestedNativeArtifact::emit(parts)?;
+        let (parts, runtime) = self.bind_archive(emitted.published)?;
+        let artifact = RequestedNativeArtifact::publish(parts, emitted.image)?;
         Ok(FinishedNativeImage { artifact, runtime })
     }
 
-    // Admit the common object once. A cohort selects its actual entry only
-    // after this step, then validates the image against the rebound object.
-    fn prepare(
+    fn bind_archive(
         self,
+        published: crate::PublishedFragmentObject,
     ) -> Result<
         (
-            NativeArtifactParts<ExecutableImageEmissionRequest>,
+            NativeArtifactParts<()>,
             Option<crate::TerminalRuntimeProvisions>,
         ),
         Vec<Diagnostic>,
@@ -316,13 +347,13 @@ impl ProgramImageInput {
         let Self {
             components,
             terminal,
-            published,
-            image,
             providers,
-            coverage: boundary_application_coverage,
-            physical_originals,
         } = self;
-        let crate::PublishedFragmentObject { object, runtime } = published;
+        let crate::PublishedFragmentObject {
+            object,
+            runtime,
+            physical_originals,
+        } = published;
         if runtime.as_ref().is_some_and(|plan| {
             !plan.matches_image(
                 &terminal,
@@ -379,6 +410,19 @@ impl ProgramImageInput {
                 "published object and provider admission name different selections",
             ));
         }
+        let calls = object.emission_facts().admission.calls().ok_or_else(|| {
+            crate::native_artifact_error("physical publication", "missing admitted boundary calls")
+        })?;
+        if calls.native_digest != providers.native_bindings.identity_digest()
+            || calls.calling != providers.native_calling
+        {
+            return Err(crate::native_artifact_error(
+                "native image providers",
+                "published object changed its native binding or calling authority",
+            ));
+        }
+        let selected_provider_plans = calls.plans.clone();
+        let boundary_application_coverage = calls.operations.coverage.clone();
         let coverage = boundary_application_coverage.as_ref().ok_or_else(|| {
             crate::native_artifact_error(
                 "physical publication",
@@ -392,11 +436,11 @@ impl ProgramImageInput {
             target,
             psi_artifact: terminal,
             object,
-            image,
+            image: (),
             selected_provider_closure_report_identity: providers
                 .selected_provider_closure_report_identity,
             selected_provider_closure_digest: providers.selected_provider_closure_digest,
-            selected_provider_plans: providers.selected_provider_plans,
+            selected_provider_plans,
             native_bindings: providers.native_bindings,
             native_calling: providers.native_calling,
             provider_executions: providers.provider_executions,
@@ -414,19 +458,15 @@ impl ProgramImageInput {
 }
 
 pub struct CohortImageInput {
-    pub components: Vec<std::sync::Arc<crate::NativeComponentProduct>>,
-    pub terminal: std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
     pub published: crate::CohortFragmentObject,
     pub image: ExecutableImageEmissionRequest,
     pub elf_interpreter: Option<target::NormalizedElfInterpreterPlan>,
-    pub providers: NativeImageProviders,
-    pub coverage: Option<TerminalBoundaryApplicationCoverage>,
-    pub physical_originals: crate::NativePhysicalOriginals,
 }
 
-impl CohortImageInput {
-    pub fn emit_cohort(
+impl NativeImageArchive {
+    pub fn publish_cohort(
         self,
+        input: CohortImageInput,
         entries: Vec<(
             semantic_vocabulary::MachineId,
             Option<image_emission::EncodedHostedProgramEntry>,
@@ -443,23 +483,16 @@ impl CohortImageInput {
 
         let crate::CohortFragmentObject {
             base_object,
+            physical_originals,
             runtime,
-        } = self.published;
-        let (parts, runtime) = ProgramImageInput {
-            components: self.components,
-            terminal: self.terminal,
-            published: crate::PublishedFragmentObject {
-                object: base_object,
-                runtime,
-            },
-            image: self.image,
-            providers: self.providers,
-            coverage: self.coverage,
-            physical_originals: self.physical_originals,
-        }
-        .prepare()?;
+        } = input.published;
+        let (parts, runtime) = self.bind_archive(crate::PublishedFragmentObject {
+            object: base_object,
+            physical_originals,
+            runtime,
+        })?;
         let terminal = std::sync::Arc::clone(&parts.psi_artifact);
-        let interpreter = self.elf_interpreter.as_ref();
+        let interpreter = input.elf_interpreter.as_ref();
         // Keep at most one pending image per worker. repeat_n transfers the
         // original object to the last entry, even for a one-entry cohort.
         let workers = worker_budget::current_workers().max(1);
@@ -471,7 +504,26 @@ impl CohortImageInput {
             let images = chunk
                 .into_par_iter()
                 .map(|(index, (parts, (entry, hosted)))| {
-                    let image = parts.emit_cohort_entry(entry, hosted, interpreter)?;
+                    let mut parts = parts;
+                    let emitted = emit_cohort_entry(
+                        &mut parts.object,
+                        input.image.clone(),
+                        entry,
+                        hosted,
+                        interpreter,
+                    )?;
+                    let artifact = RequestedNativeArtifact::publish(parts, emitted)?;
+                    if let RequestedNativeArtifact::Direct(direct) = &artifact {
+                        image_emission::validate_direct_executable_image(
+                            direct.object(),
+                            direct.image(),
+                        )
+                        .map_err(|error| vec![error])?;
+                    }
+                    let image = FinishedNativeImage {
+                        artifact,
+                        runtime: None,
+                    };
                     Ok((index, image))
                 })
                 .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
@@ -483,45 +535,34 @@ impl CohortImageInput {
     }
 }
 
-impl NativeArtifactParts<ExecutableImageEmissionRequest> {
-    fn emit_cohort_entry(
-        mut self,
-        entry: semantic_vocabulary::MachineId,
-        hosted: Option<image_emission::EncodedHostedProgramEntry>,
-        interpreter: Option<&target::NormalizedElfInterpreterPlan>,
-    ) -> Result<FinishedNativeImage, Vec<Diagnostic>> {
-        self.object
-            .select_hosted_cohort_entry(entry)
-            .map_err(|error| vec![error])?;
-        if let Some(hosted) = hosted {
-            image_emission::bind_hosted_program_entry(&mut self.object, hosted)
-                .map_err(|error| vec![error])?;
-        }
-        self.image = self
-            .object
-            .settle_elf_loader(self.image, interpreter)
-            .map_err(|error| vec![error.diagnostic().clone()])?;
-        let artifact = RequestedNativeArtifact::emit(self)?;
-        if let RequestedNativeArtifact::Direct(direct) = &artifact {
-            image_emission::validate_direct_executable_image(direct.object(), direct.image())
-                .map_err(|error| vec![error])?;
-        }
-        Ok(FinishedNativeImage {
-            artifact,
-            runtime: None,
-        })
+fn emit_cohort_entry(
+    object: &mut image_emission::ObjectArtifact,
+    request: ExecutableImageEmissionRequest,
+    entry: semantic_vocabulary::MachineId,
+    hosted: Option<image_emission::EncodedHostedProgramEntry>,
+    interpreter: Option<&target::NormalizedElfInterpreterPlan>,
+) -> Result<RequestedExecutableImage, Vec<Diagnostic>> {
+    object
+        .select_hosted_cohort_entry(entry)
+        .map_err(|error| vec![error])?;
+    if let Some(hosted) = hosted {
+        image_emission::bind_hosted_program_entry(object, hosted).map_err(|error| vec![error])?;
     }
+    let request = object
+        .settle_elf_loader(request, interpreter)
+        .map_err(|error| vec![error.diagnostic().clone()])?;
+    image_emission::emit_executable_image(object, request)
+        .map_err(|error| vec![error.diagnostic().clone()])
 }
 
-/// Provider records published with an accepted root. Image emission consumes
-/// them after native planning finishes resolving providers.
+/// Retained receiver authority for publication. The emitted object supplies
+/// the selected plans and the admission digest that binds them to this authority.
 pub struct NativeImageProviders {
     psi: terminal_psi::TerminalPsiIdentity,
     entry: semantic_vocabulary::MachineId,
     profile: target::TargetProfile,
     selected_provider_closure_report_identity: u64,
     selected_provider_closure_digest: NativeSelectedProviderClosureDigest,
-    selected_provider_plans: Vec<NativeSelectedProviderPlan>,
     provider_executions: Vec<NativeProviderExecution>,
     native_bindings: native_binding_admission::RetainedNativeBindings,
     native_calling: Vec<calling_conventions::BoundaryCallingApplication>,
@@ -535,6 +576,13 @@ pub struct NativeImageProviders {
 impl NativeImageProviders {
     pub fn from_admission(
         providers: AdmittedNativeProviders<'_>,
+        selected: &SelectedProviderPlanFacts,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        Self::retain(&providers, selected)
+    }
+
+    pub fn retain(
+        providers: &AdmittedNativeProviders<'_>,
         selected: &SelectedProviderPlanFacts,
     ) -> Result<Self, Vec<Diagnostic>> {
         let psi = providers.callable_authority().subject();
@@ -556,12 +604,12 @@ impl NativeImageProviders {
             selected_provider_closure_digest: NativeSelectedProviderClosureDigest::from_digest(
                 *selected.identity_digest().as_bytes(),
             ),
-            selected_provider_plans: NativeSelectedProviderPlan::project_selection(selected),
             native_bindings,
             native_calling,
             provider_executions: providers
                 .executions
-                .into_iter()
+                .iter()
+                .copied()
                 .map(NativeProviderExecution::from_evidence)
                 .collect(),
             terminal_authority_policy_identity: providers.terminal_authority_policy_identity,
@@ -582,12 +630,10 @@ impl NativeImageProviders {
 }
 
 impl RequestedNativeArtifact {
-    fn emit(
-        parts: NativeArtifactParts<ExecutableImageEmissionRequest>,
+    fn publish(
+        parts: NativeArtifactParts<()>,
+        image: RequestedExecutableImage,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let (parts, request) = parts.take_image();
-        let image = image_emission::emit_executable_image(&parts.object, request)
-            .map_err(|error| vec![error.diagnostic().clone()])?;
         match image {
             RequestedExecutableImage::Direct(image) => {
                 NativeArtifact::from_emitted_parts(parts.with_image(image))
@@ -646,34 +692,6 @@ pub struct NativeArtifactParts<Image = image_emission::ExecutableImage> {
 }
 
 impl<Image> NativeArtifactParts<Image> {
-    fn take_image(self) -> (NativeArtifactParts<()>, Image) {
-        let image = self.image;
-        (
-            NativeArtifactParts {
-                target: self.target,
-                psi_artifact: self.psi_artifact,
-                object: self.object,
-                image: (),
-                selected_provider_closure_report_identity: self
-                    .selected_provider_closure_report_identity,
-                selected_provider_closure_digest: self.selected_provider_closure_digest,
-                selected_provider_plans: self.selected_provider_plans,
-                provider_executions: self.provider_executions,
-                native_bindings: self.native_bindings,
-                native_calling: self.native_calling,
-                terminal_authority_policy_identity: self.terminal_authority_policy_identity,
-                terminal_authority_permission_policy_identity: self
-                    .terminal_authority_permission_policy_identity,
-                terminal_authority_closure_review: self.terminal_authority_closure_review,
-                behavior_exclusion_receipt: self.behavior_exclusion_receipt,
-                boundary_application_coverage: self.boundary_application_coverage,
-                physical_evidence_scope: self.physical_evidence_scope,
-                physical_originals: self.physical_originals,
-            },
-            image,
-        )
-    }
-
     fn with_image<EmittedImage>(self, image: EmittedImage) -> NativeArtifactParts<EmittedImage> {
         NativeArtifactParts {
             target: self.target,
@@ -807,16 +825,11 @@ impl<Image> NativeArtifactParts<Image> {
     ) -> Result<NativePhysicalEvidenceDerivation, &'static str> {
         derive_physical_evidence(
             &self.physical_evidence_scope,
-            self.psi_artifact.view().into(),
             self.target,
             &self.object,
             &image_output.final_text_bytes,
             final_image_symbol_digest,
-            &self.selected_provider_plans,
             &self.provider_executions,
-            &self.native_bindings,
-            &self.native_calling,
-            self.boundary_application_coverage.as_ref(),
             &self.physical_originals,
             seal_digests,
         )
@@ -905,7 +918,6 @@ impl RetainedNativeArtifact {
         }
         image_emission::validate_direct_executable_image(&self.parts.object, &self.parts.image)
             .map_err(NativeArtifactValidationError::ImageReplay)?;
-        let module = self.parts.psi_artifact.semantic_module();
         self.parts.validate_terminal_module()?;
         if self.parts.selected_provider_closure_report_identity == 0 {
             return Err(
@@ -914,7 +926,7 @@ impl RetainedNativeArtifact {
         }
 
         provider_execution::replay_provider_executions(
-            module,
+            &self.parts.object.emission_facts().admission,
             self.parts.image.boundary_settlements(),
             self.parts.image.foreign_calls(),
             &self.parts.selected_provider_plans,
@@ -1064,7 +1076,9 @@ impl std::fmt::Display for NativeArtifactIdentity {
 }
 
 publication_digest!(NativeSelectedProviderClosureDigest);
-publication_digest!(NativeSelectedProviderPlanDigest);
+pub use target_vocabulary::provider_plans::{
+    NativeSelectedProviderPlan, NativeSelectedProviderPlanDigest,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NativePhysicalEvidenceScope {
@@ -1094,220 +1108,6 @@ impl NativePhysicalEvidenceScope {
             self,
             Self::UnoptimizedCompleteBoundaryEvidence | Self::ValidatedOptimizedProjection(_)
         )
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NativeSelectedProviderPlan {
-    report_identity: u64,
-    plan_digest: NativeSelectedProviderPlanDigest,
-    requirement_identities: Vec<String>,
-    external_requirement_applications: Vec<SelectedExternalRequirementApplication>,
-    identities: TerminalIdentityTable,
-    closed_requirement_rows: Vec<(String, String)>,
-}
-
-impl NativeSelectedProviderPlan {
-    pub(crate) fn project_selection(selection: &SelectedProviderPlanFacts) -> Vec<Self> {
-        let mut plans = selection
-            .plans()
-            .iter()
-            .map(|plan| {
-                let report_identity = plan.report_fingerprint();
-                let mut requirement_identities: Vec<String> = plan
-                    .rows
-                    .iter()
-                    .flat_map(|row| {
-                        selection.selected_row_requirement_identities(
-                            report_identity,
-                            plan.identities.text(row.requirement_identity),
-                        )
-                    })
-                    .map(str::to_owned)
-                    .collect();
-                if requirement_identities.len() > 1 {
-                    if !requirement_identities.is_sorted() {
-                        requirement_identities.sort_unstable();
-                    }
-                    requirement_identities.dedup();
-                }
-                let mut closed_requirement_rows: Vec<(String, String)> =
-                    if selection.specialized_requirement_rows().is_empty() {
-                        Vec::new()
-                    } else {
-                        selection
-                            .specialized_requirement_rows()
-                            .iter()
-                            .filter(|row| row.provider_plan_report_identity == report_identity)
-                            .map(|row| {
-                                let text = |identity| {
-                                    selection
-                                        .identities()
-                                        .text(identity)
-                                        .unwrap_or_default()
-                                        .to_owned()
-                                };
-                                (
-                                    text(row.requirement_identity),
-                                    text(row.selected_requirement_identity),
-                                )
-                            })
-                            .collect()
-                    };
-                if closed_requirement_rows.len() > 1
-                    && !closed_requirement_rows
-                        .windows(2)
-                        .all(|pair| pair[0].0 <= pair[1].0)
-                {
-                    closed_requirement_rows.sort_by(|left, right| left.0.cmp(&right.0));
-                }
-                let external_requirement_applications =
-                    if selection.external_requirement_applications().is_empty() {
-                        Vec::new()
-                    } else {
-                        selection
-                            .external_requirement_applications()
-                            .iter()
-                            .filter(|row| row.provider_plan_report_identity == report_identity)
-                            .cloned()
-                            .collect()
-                    };
-                Self {
-                    report_identity,
-                    plan_digest: NativeSelectedProviderPlanDigest::from_digest(
-                        *plan.identity_digest().as_bytes(),
-                    ),
-                    requirement_identities,
-                    external_requirement_applications,
-                    identities: selection.identities().clone(),
-                    closed_requirement_rows,
-                }
-            })
-            .collect::<Vec<_>>();
-        if plans.len() > 1 && !plans.is_sorted_by_key(Self::report_identity) {
-            plans.sort_unstable_by_key(Self::report_identity);
-        }
-        plans
-    }
-
-    pub fn new(
-        report_identity: u64,
-        plan_digest: NativeSelectedProviderPlanDigest,
-        mut requirement_identities: Vec<String>,
-    ) -> Self {
-        if requirement_identities.len() > 1 {
-            if !requirement_identities.is_sorted() {
-                requirement_identities.sort_unstable();
-            }
-            requirement_identities.dedup();
-        }
-        Self {
-            report_identity,
-            plan_digest,
-            requirement_identities,
-            external_requirement_applications: Vec::new(),
-            identities: TerminalIdentityTable::from(vec![String::new()]),
-            closed_requirement_rows: Vec::new(),
-        }
-    }
-
-    pub const fn report_identity(&self) -> u64 {
-        self.report_identity
-    }
-
-    pub const fn plan_digest(&self) -> NativeSelectedProviderPlanDigest {
-        self.plan_digest
-    }
-
-    pub fn requirement_identities(&self) -> &[String] {
-        &self.requirement_identities
-    }
-
-    pub fn external_requirement_applications(&self) -> &[SelectedExternalRequirementApplication] {
-        &self.external_requirement_applications
-    }
-
-    pub(crate) fn validate_external_requirement_applications(&self) -> Result<(), &'static str> {
-        let closed_sorted = self.closed_requirement_rows.len() <= 1
-            || self
-                .closed_requirement_rows
-                .windows(2)
-                .all(|pair| pair[0].0 <= pair[1].0);
-        let mut previous = None;
-        for row in &self.external_requirement_applications {
-            let requirement = self
-                .identities
-                .text(row.requirement_identity)
-                .filter(|identity| !identity.is_empty())
-                .ok_or("native external coordinate lost its closed requirement")?;
-            let selected = self
-                .identities
-                .text(row.selected_requirement_identity)
-                .filter(|identity| !identity.is_empty())
-                .ok_or("native external coordinate lost its selected requirement")?;
-            let conflicts_with_closed = if closed_sorted {
-                let start = self
-                    .closed_requirement_rows
-                    .partition_point(|(closed, _)| closed.as_str() < requirement);
-                self.closed_requirement_rows[start..]
-                    .iter()
-                    .take_while(|(closed, _)| closed.as_str() == requirement)
-                    .any(|(_, closed_selected)| closed_selected.as_str() != selected)
-            } else {
-                self.closed_requirement_rows
-                    .iter()
-                    .any(|(closed, closed_selected)| {
-                        closed == requirement && closed_selected.as_str() != selected
-                    })
-            };
-            if previous.is_some_and(|previous| previous >= requirement)
-                || requirement == selected
-                || row.provider_plan_report_identity != self.report_identity
-                || row.provider_plan_digest.as_bytes() != self.plan_digest.as_bytes()
-                || self
-                    .requirement_identities
-                    .binary_search_by(|identity| identity.as_str().cmp(requirement))
-                    .is_err()
-                || conflicts_with_closed
-            {
-                return Err(
-                    "native external coordinate changed its exact selected plan or requirement roster",
-                );
-            }
-            previous = Some(requirement);
-        }
-        Ok(())
-    }
-
-    pub fn identities(&self) -> &TerminalIdentityTable {
-        &self.identities
-    }
-
-    pub fn selected_requirement_identity<'a>(&'a self, requirement: &'a str) -> &'a str {
-        if let Some(row) = self
-            .external_requirement_applications
-            .iter()
-            .find(|row| self.identities.text(row.requirement_identity) == Some(requirement))
-        {
-            return self
-                .identities
-                .text(row.selected_requirement_identity)
-                .unwrap_or(requirement);
-        }
-        if self.closed_requirement_rows.len() <= 4 {
-            return self
-                .closed_requirement_rows
-                .iter()
-                .find(|(closed, _)| closed == requirement)
-                .map_or(requirement, |(_, selected)| selected.as_str());
-        }
-        let start = self
-            .closed_requirement_rows
-            .partition_point(|(closed, _)| closed.as_str() < requirement);
-        self.closed_requirement_rows
-            .get(start)
-            .filter(|(closed, _)| closed.as_str() == requirement)
-            .map_or(requirement, |(_, selected)| selected.as_str())
     }
 }
 

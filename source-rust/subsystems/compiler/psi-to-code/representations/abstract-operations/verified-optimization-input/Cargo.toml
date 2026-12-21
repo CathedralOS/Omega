@@ -15,6 +15,7 @@ language-core = { path = "../../../../foundation/language-core" }
 optimization-unit-semantics = { path = "../optimization-unit-semantics" }
 terminal-work = { path = "../../../../psi/semantics/work" }
 host-provider-inputs = { path = "../../admitted-native-inputs/host-providers" }
+boundary-applications = { path = "../../operation-evidence/boundary-applications" }
 abstract-operations = { path = ".." }
 build-providers = { path = "../../../../build/providers" }
 calling-conventions = { path = "../../../targets/calling-conventions" }

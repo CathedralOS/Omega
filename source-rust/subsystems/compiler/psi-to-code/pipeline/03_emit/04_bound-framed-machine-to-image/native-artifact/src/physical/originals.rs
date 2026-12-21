@@ -2,7 +2,7 @@
 
 use boundary_applications::TerminalBoundaryApplicationCoverage;
 use function_identity::MachineFunctionIdentity;
-use terminal_codec::{RetainedTerminalCode, TerminalExecutionView};
+use terminal_codec::RetainedTerminalCode;
 use terminal_psi::TerminalPsiIdentity;
 
 #[derive(Clone)]
@@ -36,8 +36,8 @@ impl PrivatePhysicalOriginal {
         Ok(Self { code, coverage })
     }
 
-    pub(crate) fn view(&self) -> TerminalExecutionView<'_> {
-        self.code.view()
+    pub(crate) fn identity(&self) -> TerminalPsiIdentity {
+        self.code.view().identity()
     }
     pub(crate) fn coverage(&self) -> &TerminalBoundaryApplicationCoverage {
         &self.coverage

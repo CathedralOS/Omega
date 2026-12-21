@@ -11,9 +11,7 @@ use crate::NormalizedForeignCallbackRelocations;
 use crate::OptimizedBoundaryOccurrence;
 use crate::PhysicalChildParent;
 use crate::PhysicalRelocationDisposition;
-use crate::native_artifact::provider_execution::{
-    NativeForeignLookupIndex, rejoin_native_foreign_execution_indexed,
-};
+use crate::native_artifact::provider_execution::check_foreign_supply;
 use crate::physical::derivation::evidence::{PhysicalChildPlacement, ranges_overlap, span};
 use crate::physical::derivation::fragment_custody::fragment_normalized_foreign_rejoin;
 use crate::physical::derivation::settlement_identity::admitted_provider_boundary_trait_settlement_identity;
@@ -22,7 +20,6 @@ use crate::physical::native_byte_span;
 use crate::physical::normalized_foreign_call_import_field;
 use crate::physical::normalized_foreign_call_relocation;
 use crate::physical::normalized_foreign_callback_relocation;
-use crate::physical::sole_terminal_operation;
 use calling_conventions::NativePlace;
 use calling_conventions::validate_boundary_entry_plan;
 use image_emission::{ObjectCodeAttribution, ObjectForeignCall, ObjectFunction};
@@ -34,7 +31,6 @@ use target::Architecture;
 use target::NativeTarget;
 use target_vocabulary::TargetBoundaryResult;
 use terminal_psi::BoundaryMachineResult;
-use terminal_psi::OperationKind;
 use terminal_psi::OperationResult;
 
 pub(super) fn derive_normalized_foreign_child(
@@ -43,10 +39,8 @@ pub(super) fn derive_normalized_foreign_child(
     placement: PhysicalChildPlacement,
     requirement_identity: &str,
     selected_plan: Option<&NativeSelectedProviderPlan>,
-    native_index: &NativeForeignLookupIndex<'_>,
     provider_executions: &[NativeProviderExecution],
     target: NativeTarget,
-    module: &terminal_psi::TerminalModule,
     object: &image_emission::ObjectArtifact,
     object_foreign_calls: &[(
         (
@@ -63,96 +57,49 @@ pub(super) fn derive_normalized_foreign_child(
 ) -> Result<Option<NativePhysicalChild>, &'static str> {
     let invocation_site = occurrence.invocation_site();
     let source_operation = invocation_site.operation();
-    let (boundary, arguments, structural_arguments, source_result, completion) =
-        match invocation_site {
-            semantic_vocabulary::InvocationSite::InvokeNoNormal(_) => {
-                return Err("ordinary no-normal invocation cannot acquire foreign-call authority");
-            }
-            semantic_vocabulary::InvocationSite::Cleanup { .. } => {
-                return Err("owned module cleanup cannot acquire foreign-call authority");
-            }
-            semantic_vocabulary::InvocationSite::Operation(operation_id) => {
-                let Some(operation) =
-                    sole_terminal_operation(module, occurrence.machine(), operation_id)
-                else {
-                    return Err(
-                        "normalized foreign occurrence does not rejoin one Terminal operation",
-                    );
-                };
-                let OperationKind::BoundaryCall {
-                    boundary,
-                    arguments,
-                    structural_arguments,
-                    completion_receipts,
-                    ..
-                } = &operation.kind
-                else {
-                    return Err("normalized foreign occurrence is not a Terminal boundary call");
-                };
-                if !completion_receipts.is_empty() {
-                    return Ok(None);
-                }
-                (
-                    boundary,
-                    arguments,
-                    structural_arguments,
-                    Some(&operation.result),
-                    semantic_vocabulary::BoundaryCompletion::NormalReturn,
-                )
-            }
-            semantic_vocabulary::InvocationSite::ExternalCompletion(edge_id) => {
-                let mut completions = module
-                    .machine(occurrence.machine())
-                    .into_iter()
-                    .flat_map(|machine| &machine.blocks)
-                    .filter_map(|block| {
-                        if let terminal_psi::Terminator::ExternalCompletion {
-                            edge,
-                            boundary,
-                            arguments,
-                            structural_arguments,
-                            kind,
-                            ..
-                        } = &block.terminator
-                            && *edge == edge_id
-                        {
-                            Some((boundary, arguments, structural_arguments, kind))
-                        } else {
-                            None
-                        }
-                    });
-                let (Some((boundary, arguments, structural_arguments, kind)), None) =
-                    (completions.next(), completions.next())
-                else {
-                    return Err(
-                        "normalized foreign occurrence does not rejoin one Terminal completion",
-                    );
-                };
-                if foreign.scalar_result.is_some()
-                    || !foreign.callback_addresses.is_empty()
-                    || foreign.x86_floating_control.is_some()
-                    || foreign.aarch64_floating_control.is_some()
-                    || foreign.binding.boundary_entry_plan.call.result.is_some()
-                {
-                    return Err("normalized foreign completion retained returning-call custody");
-                }
-                (
-                    boundary,
-                    arguments,
-                    structural_arguments,
-                    None,
-                    semantic_vocabulary::BoundaryCompletion::External(*kind),
-                )
-            }
-        };
-    let declaration =
-        terminal_psi::find_boundary_machine(&module.interfaces.boundary_machines, *boundary)
-            .ok_or("normalized foreign D41 occurrence names an absent boundary")?;
+    let call = object
+        .emission_facts()
+        .admission
+        .calls()
+        .and_then(|calls| calls.site(occurrence.machine(), invocation_site))
+        .ok_or("normalized foreign occurrence has no admitted call")?;
+    if !call.receipts.is_empty() {
+        return Ok(None);
+    }
+    if matches!(
+        invocation_site,
+        semantic_vocabulary::InvocationSite::ExternalCompletion(_)
+    ) && (foreign.scalar_result.is_some()
+        || !foreign.callback_addresses.is_empty()
+        || foreign.x86_floating_control.is_some()
+        || foreign.aarch64_floating_control.is_some()
+        || foreign.binding.boundary_entry_plan.call.result.is_some())
+    {
+        return Err("normalized foreign completion retained returning-call custody");
+    }
+    let boundary = &call.boundary;
+    let arguments = &call.arguments;
+    let structural_arguments = &call.structural_arguments;
+    let source_result = call.result.as_ref();
+    let completion = call.completion;
+    let declaration = object
+        .emission_facts()
+        .admission
+        .calls()
+        .and_then(|calls| calls.supply(*boundary))
+        .map(|supply| supply.declaration.as_ref())
+        .ok_or("normalized foreign D41 occurrence names an absent boundary")?;
     if declaration.completion != completion {
         return Err("normalized foreign invocation changed its completion contract");
     }
     if *boundary != occurrence.boundary()
-        || module.identities.text(declaration.identity) != Some(requirement_identity)
+        || object
+            .emission_facts()
+            .admission
+            .entry_facts()
+            .identities
+            .text(declaration.identity)
+            != Some(requirement_identity)
     {
         return Ok(None);
     }
@@ -229,8 +176,12 @@ pub(super) fn derive_normalized_foreign_child(
         }
         Some(shapes)
     } else if !structural_arguments.is_empty() || !declaration.structural_parameters.is_empty() {
-        let caller = module
-            .machine(occurrence.machine())
+        let caller = object
+            .emission_facts()
+            .program
+            .functions
+            .iter()
+            .find(|function| function.machine == occurrence.machine())
             .ok_or("normalized foreign D41 child names an absent caller machine")?;
         let Some(shapes) = normalized_foreign_structural_parameter_shapes(
             structural_arguments,
@@ -259,7 +210,12 @@ pub(super) fn derive_normalized_foreign_child(
             if !terminal_semantics::inhabitation::external_result_is_erased(
                 completion,
                 declared.structural(),
-                &module.types.structural_types,
+                &object
+                    .emission_facts()
+                    .admission
+                    .calls()
+                    .ok_or("missing admitted layouts")?
+                    .layouts,
             )
             .map_err(|_| "normalized foreign completion result is not proved uninhabited")?
             {
@@ -592,17 +548,19 @@ pub(super) fn derive_normalized_foreign_child(
         .binding
         .boundary_entry_plan
         .contract_commitment_digest();
+    let supply = object
+        .emission_facts()
+        .admission
+        .calls()
+        .and_then(|calls| calls.supply(*boundary))
+        .ok_or("normalized foreign call has no admitted supply")?;
+    check_foreign_supply(supply, selected_plan, foreign)?;
     let (selected_supply, execution) = match foreign.provider_execution {
         machine_code::ExternalExecutionRecord::FixedActivation(binding) => {
             if selected_plan.is_some() {
                 return Err("fixed activation also names a foreign provider plan");
             }
-            let execution = crate::native_artifact::provider_execution::rejoin_fixed_activation(
-                module,
-                declaration,
-                foreign,
-                binding,
-            )?;
+            let execution = target_vocabulary::ExternalExecutionBinding::FixedActivation(binding);
             (
                 crate::physical::NativeSelectedSupply::FixedActivation(binding),
                 execution,
@@ -614,13 +572,7 @@ pub(super) fn derive_normalized_foreign_child(
             if target != import.locator().target().native_target() {
                 return Err("compiler import belongs to another target");
             }
-            let execution = crate::native_artifact::provider_execution::rejoin_compiler_import(
-                module,
-                declaration,
-                foreign,
-                import,
-                selected,
-            )?;
+            let execution = target_vocabulary::ExternalExecutionBinding::CompilerImport(import);
             (
                 crate::physical::NativeSelectedSupply::ProviderPlan(selected.plan_digest()),
                 execution,
@@ -633,7 +585,7 @@ pub(super) fn derive_normalized_foreign_child(
                 requirement_identity,
                 foreign,
                 std::slice::from_ref(selected_plan),
-                &module.identities,
+                &object.emission_facts().admission.entry_facts().identities,
             )?;
             let execution = super::provider_custody::rejoin_admitted_provider_execution(
                 requirement_identity,
@@ -646,12 +598,11 @@ pub(super) fn derive_normalized_foreign_child(
                 target_vocabulary::ExternalExecutionBinding::Provider(execution),
             )
         }
-        machine_code::ExternalExecutionRecord::NativeBinding(_) => {
+        machine_code::ExternalExecutionRecord::NativeBinding(execution) => {
             if selected_plan.is_some() {
                 return Err("native binding also names a selected provider plan");
             }
-            let execution =
-                rejoin_native_foreign_execution_indexed(module, *boundary, foreign, native_index)?;
+
             (
                 crate::physical::NativeSelectedSupply::NativeBinding(execution.receipt()),
                 target_vocabulary::ExternalExecutionBinding::NativeBinding(execution),

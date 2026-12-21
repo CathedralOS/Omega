@@ -21,12 +21,11 @@ use boundary_applications::BoundaryApplicationRealization;
 use native_object::{RelocationKind, RelocationOrigin, RelocationRecord, SectionKind};
 use target::{Architecture, NativeTarget};
 use target_vocabulary::CallSiteOwner;
-use terminal_psi::OperationKind;
+use target_vocabulary::foreign_calls::OperatorFact;
 
 pub(super) use super::derivation::evidence::{ranges_overlap, span, text_relocation_overlaps};
 use super::{
     NativeByteSpan, OptimizedOperatorOccurrence, PhysicalRelocationDisposition, native_byte_span,
-    sole_terminal_operation,
 };
 
 pub(super) struct OperatorPhysicalSpan {
@@ -44,13 +43,24 @@ mod fragment_comparison;
 pub(super) fn derive_operator_physical_span(
     occurrence: &OptimizedOperatorOccurrence,
     realization: &BoundaryApplicationRealization,
-    module: &terminal_psi::TerminalModule,
     target: NativeTarget,
     object: &image_emission::ObjectArtifact,
     image: &[u8],
     fragment_publication: bool,
 ) -> Result<Option<OperatorPhysicalSpan>, &'static str> {
-    let operation = exact_terminal_operation(module, occurrence)?;
+    let facts = object
+        .emission_facts()
+        .admission
+        .calls()
+        .ok_or("missing operator admission")?;
+    let mut matches = facts
+        .operations
+        .operators
+        .iter()
+        .filter(|row| row.0 == occurrence.machine() && row.1 == occurrence.operation());
+    let (Some(&(_, _, _, operation)), None) = (matches.next(), matches.next()) else {
+        return Err("D29 occurrence has no unique admitted operator");
+    };
     match realization {
         BoundaryApplicationRealization::NativeBinding { .. } => {
             Err("native boundary operator needs its exact foreign execution occurrence")
@@ -64,16 +74,10 @@ pub(super) fn derive_operator_physical_span(
             }
         }
         BoundaryApplicationRealization::ExactCompilerIntrinsic { execution } => {
-            if fragment_publication
-                && matches!(operation.kind, OperationKind::IeeeFloatCompare { .. })
-            {
+            if fragment_publication && operation == OperatorFact::FloatComparison {
                 return fragment_comparison::derive(occurrence, object, image);
             }
-            if matches!(
-                operation.kind,
-                OperationKind::IntegerEqual { .. }
-                    | terminal_psi::integer_less_or_equal_pair_pattern!(..)
-            ) {
+            if operation == OperatorFact::IntegerComparison {
                 return derive_integer_comparison_span(occurrence, execution, object, image);
             }
             Ok(None)
@@ -81,150 +85,14 @@ pub(super) fn derive_operator_physical_span(
     }
 }
 
-fn exact_terminal_operation<'module>(
-    module: &'module terminal_psi::TerminalModule,
-    occurrence: &OptimizedOperatorOccurrence,
-) -> Result<&'module terminal_psi::Operation, &'static str> {
-    let operation = sole_terminal_operation(module, occurrence.machine(), occurrence.operation())
-        .ok_or("D29 physical occurrence does not rejoin one Terminal operation")?;
-    Ok(operation)
-}
-
-pub(super) fn direct_call_callee(kind: &OperationKind) -> Option<semantic_vocabulary::MachineId> {
-    match kind {
-        OperationKind::Call { callee, .. }
-        | OperationKind::CallUnit { callee, .. }
-        | OperationKind::CallStructural { callee, .. }
-        | OperationKind::CallStructuralScalar { callee, .. }
-        | OperationKind::CallStructuralWithScalarArguments { callee, .. } => Some(*callee),
-        OperationKind::CpuSupports { .. }
-        | OperationKind::ActivateTaskRegister { .. }
-        | OperationKind::PackedIntegerUnary { .. }
-        | OperationKind::PackedIntegerBinary { .. }
-        | OperationKind::PackedIntegerTernary { .. }
-        | OperationKind::PackedFloatUnary { .. }
-        | OperationKind::PackedFloatBinary { .. }
-        | OperationKind::PackedFloatTernary { .. }
-        | OperationKind::ReadTaskRegister { .. }
-        | OperationKind::ReloadSegmentDescriptors { .. }
-        | OperationKind::ReadSegmentSelector { .. }
-        | OperationKind::ReadScalarApplication { .. }
-        | OperationKind::EstablishNativeCodeLayout { .. }
-        | OperationKind::MachineAddress { .. }
-        | OperationKind::BorrowAt { .. }
-        | OperationKind::UpgradeMutability { .. }
-        | OperationKind::StorageAddress { .. }
-        | OperationKind::StorageAlignment { .. }
-        | OperationKind::FixedArrayLength { .. }
-        | OperationKind::GlobalDescriptorTable { .. }
-        | OperationKind::FxState { .. }
-        | OperationKind::EstablishAccessReference { .. }
-        | OperationKind::EstablishReference { .. }
-        | OperationKind::ReleaseReference { .. }
-        | OperationKind::EstablishScalarArray { .. }
-        | OperationKind::EstablishActivationClaim { .. }
-        | OperationKind::ReleaseActivationClaim { .. }
-        | OperationKind::SplitActivationClaim { .. }
-        | OperationKind::MergeActivationClaim { .. }
-        | OperationKind::EstablishStructuralArray { .. }
-        | OperationKind::EstablishZeroedStructural { .. }
-        | OperationKind::EstablishStructuralLocal { .. }
-        | OperationKind::EstablishPrimitiveLocal { .. }
-        | OperationKind::PrimitiveScalarRead { .. }
-        | OperationKind::StructuralByteSequenceFieldLength { .. }
-        | OperationKind::StructuralByteSequenceFieldByteStore { .. }
-        | OperationKind::WriteOnlyPrimitiveStore { .. }
-        | OperationKind::ByteSequenceStore { .. }
-        | OperationKind::StructuralByteSequenceFieldStore { .. }
-        | OperationKind::StructuralByteViewFieldStore { .. }
-        | OperationKind::StructuralByteSequenceFieldRead { .. }
-        | OperationKind::StructuralScalarFieldStore { .. }
-        | OperationKind::MoveStructuralField { .. }
-        | OperationKind::StoreStructuralField { .. }
-        | OperationKind::EstablishScalarCase { .. }
-        | OperationKind::EstablishStructuralCase { .. }
-        | OperationKind::StructuralCaseMembership { .. }
-        | OperationKind::MoveStructuralValue { .. }
-        | OperationKind::DecomposeStructuralValue { .. }
-        | OperationKind::TransformContent { .. }
-        | OperationKind::StructuralLeafCopy { .. }
-        | OperationKind::StructuralCaseLeafCopy { .. }
-        | OperationKind::EstablishByteSequenceConcatenation { .. }
-        | OperationKind::EstablishByteSequenceLiteral { .. }
-        | OperationKind::ByteSequenceLength { .. }
-        | OperationKind::ByteSequenceRead { .. }
-        | OperationKind::ByteSequenceWrite { .. }
-        | OperationKind::ByteSequenceSubslice { .. }
-        | OperationKind::ByteSequencePredicate { .. }
-        | OperationKind::ByteSequenceEqual { .. }
-        | OperationKind::EstablishElementView { .. }
-        | OperationKind::EstablishMutableElementView { .. }
-        | OperationKind::ElementViewLength { .. }
-        | OperationKind::ElementViewRead { .. }
-        | OperationKind::ElementViewSubslice { .. }
-        | OperationKind::ElementViewFixedArray { .. }
-        | OperationKind::ElementViewWrite { .. }
-        | OperationKind::EstablishTrivialAffineLocal { .. }
-        | OperationKind::EstablishRecord { .. }
-        | OperationKind::SelectMachine { .. }
-        | OperationKind::CallMachine { .. }
-        | OperationKind::BoundaryCall { .. }
-        | OperationKind::PortWrite { .. }
-        | OperationKind::RegisterAccess { .. }
-        | OperationKind::IntegerConstant { .. }
-        | OperationKind::BooleanConstant { .. }
-        | OperationKind::IeeeFloatConstant { .. }
-        | OperationKind::FloatResultPolicy { .. }
-        | OperationKind::IeeeFloatCompare { .. }
-        | OperationKind::ScalarRepresentationView { .. }
-        | OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-        | OperationKind::BooleanStructuralField { .. }
-        | OperationKind::ScalarStructuralField { .. }
-        | OperationKind::BooleanNot { .. }
-        | OperationKind::BooleanEqual { .. }
-        | OperationKind::IntegerEqual { .. }
-        | OperationKind::IntegerLessThan { .. }
-        | OperationKind::IntegerLessOrEqual { .. }
-        | OperationKind::IntegerBitwiseNot { .. }
-        | OperationKind::IntegerBitOp { .. }
-        | OperationKind::IntegerWiden { .. }
-        | OperationKind::IntegerExactCast { .. }
-        | OperationKind::IntegerBitwiseAnd { .. }
-        | OperationKind::IntegerBitwiseOr { .. }
-        | OperationKind::IntegerBitwiseXor { .. }
-        | OperationKind::WrappingIntegerShiftLeft { .. }
-        | OperationKind::WrappingIntegerShiftRight { .. }
-        | OperationKind::ExactIntegerShiftLeft { .. }
-        | OperationKind::ExactIntegerShiftRight { .. }
-        | OperationKind::ExactIntegerAdd { .. }
-        | OperationKind::ExactIntegerSubtract { .. }
-        | OperationKind::ExactIntegerMultiply { .. }
-        | OperationKind::ExactIntegerDivide { .. }
-        | OperationKind::ExactIntegerRemainder { .. }
-        | OperationKind::WrappingIntegerDivide { .. }
-        | OperationKind::WrappingIntegerRemainder { .. }
-        | OperationKind::SaturatingIntegerDivide { .. }
-        | OperationKind::SaturatingIntegerRemainder { .. }
-        | OperationKind::WrappingIntegerAdd { .. }
-        | OperationKind::SaturatingIntegerAdd { .. }
-        | OperationKind::WrappingIntegerSubtract { .. }
-        | OperationKind::SaturatingIntegerSubtract { .. }
-        | OperationKind::WrappingIntegerMultiply { .. }
-        | OperationKind::SaturatingIntegerMultiply { .. }
-        | OperationKind::TrappingInteger { .. }
-        | OperationKind::AtomicAccess { .. }
-        | OperationKind::AtomicFence { .. } => None,
-    }
-}
-
 fn derive_checked_call_span(
     occurrence: &OptimizedOperatorOccurrence,
-    operation: &terminal_psi::Operation,
+    operation: OperatorFact,
     target: NativeTarget,
     object: &image_emission::ObjectArtifact,
     image: &[u8],
 ) -> Result<Option<OperatorPhysicalSpan>, &'static str> {
-    let Some(expected_callee) = direct_call_callee(&operation.kind) else {
+    let OperatorFact::Direct(expected_callee) = operation else {
         return Ok(None);
     };
     let function = object

@@ -156,9 +156,6 @@ impl<'a> From<&'a TerminalCallbackOccurrenceProposal> for PrivateEntryContract<'
 pub struct PlannedNativeProgram<'contract> {
     pub bodies: PlannedProgramBodies<'contract>,
     pub providers: provider_admission::AdmittedNativeProviders<'contract>,
-    pub boundary_application_coverage:
-        Option<boundary_applications::TerminalBoundaryApplicationCoverage>,
-    pub behavior_exclusion_receipt: native_behavior_exclusions::BehaviorExclusionReceipt,
 }
 
 pub fn plan_program<'contract>(
@@ -192,8 +189,6 @@ pub fn plan_program<'contract>(
     Ok(PlannedNativeProgram {
         bodies,
         providers: admitted.providers,
-        boundary_application_coverage: admitted.boundary_application_coverage,
-        behavior_exclusion_receipt: admitted.behavior_exclusion_receipt,
     })
 }
 

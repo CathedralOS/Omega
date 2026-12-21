@@ -394,6 +394,15 @@ pub fn admit_prepared_native_realization<'execution>(
             ]
         })?;
     }
+    input
+        .bind_boundary_calls(
+            request.boundary_application_coverage,
+            scoped_providers.selected_provider_plans,
+            &providers,
+        )
+        .map_err(|reason| {
+            provider_admission::realization_error("boundary call admission", reason)
+        })?;
     input.retain_admitted_native_callbacks(providers.take_native_callbacks());
     let installed_interrupts = providers.take_installed_interrupts();
     if installed_interrupts.psi() != input.plan().psi {

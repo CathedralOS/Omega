@@ -9,6 +9,8 @@ name = "target_vocabulary"
 path = "src/lib.rs"
 
 [dependencies]
+build-providers = { path = "../../../../build/providers" }
+boundary-applications = { path = "../../operation-evidence/boundary-applications" }
 native-execution-reach = { path = "../../target-bound-program/execution-reach" }
 operation-evidence = { path = "../../operation-evidence" }
 operation-operands = { path = "../../operation-operands" }
@@ -29,3 +31,6 @@ runtime-abi = { path = "../../../targets/runtime-abi" }
 optimization-core = { path = "../../optimization-records" }
 psi-declaration-encoding = { path = "../../../../psi/artifact/declaration-encoding" }
 psi-callable-encoding = { path = "../../../../psi/artifact/callable-encoding" }
+
+service-surface = { path = "../../../../psi/interfaces/service-surface" }
+psi-publication-records = { path = "../../../../psi/artifact/publication" }
