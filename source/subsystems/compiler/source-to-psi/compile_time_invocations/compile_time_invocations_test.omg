@@ -821,6 +821,8 @@ machine check_layout(
     mutable out_case_payloads: [|layout_schema_pkg|::CheckedSchemaField; 1024] = zero_value::<[|layout_schema_pkg|::CheckedSchemaField; 1024]>();
     mutable out_case_retirements: [u64; 1024] = zero_value::<[u64; 1024]>();
     mutable out_top_case_retirements: [u64; 32] = zero_value::<[u64; 32]>();
+    mutable filtered_calls: [|layout_place_pkg|::EmittedCallRow; 1];
+    mutable sorted_receipts: [|layout_place_pkg|::ReceiptRow; 1];
     mutable matched_sites: [|layout_place_pkg|::MatchedSiteRow; 16] = zero_value::<[|layout_place_pkg|::MatchedSiteRow; 16]>();
     mutable closed_groups: [|layout_place_pkg|::ClosedSlotGroup; 16] = zero_value::<[|layout_place_pkg|::ClosedSlotGroup; 16]>();
     mutable closed_plans: [|layout_place_pkg|::FieldLayoutPlan; 32] = zero_value::<[|layout_place_pkg|::FieldLayoutPlan; 32]>();
@@ -859,6 +861,8 @@ machine check_layout(
         @mutable out_case_payloads[..],
         @mutable out_case_retirements[..],
         @mutable out_top_case_retirements[..],
+        @mutable filtered_calls[..],
+        @mutable sorted_receipts[..],
         @mutable matched_sites[..],
         @mutable closed_groups[..],
         @mutable closed_plans[..],
@@ -1820,8 +1824,14 @@ public machine test_wide_frontier_and_insufficient_scratch()
     require_ok(small_scope.refusal.code == |ref|::CTI_ERR_SPECIALIZED_SCOPE_CAPACITY);
 }
 
+// More receipts than slots exercises grouping as well as sorting.
+const WIDE_SITES: u64 = 72u64;
+const WIDE_RECEIPTS: u64 = 88u64;
+
 data ShortLayoutsBuffer [copy] {
     case None;
+    case FilteredCalls;
+    case SortedReceipts;
     case MatchedSites;
     case ClosedPlans;
     case WorkingSpans;
@@ -1852,20 +1862,18 @@ machine wide_layouts(
     let existing_layouts: [|layout_inv_pkg|::ExistingLayoutRow; 1] = [|layout_inv_pkg|::ExistingLayoutRow { identity: 100u64, is_invariant: false, target_start: 0u64, target_end: 1u64 }];
     let installed_targets: [u32; 1] = [1u32];
 
-    // 64 schema fields (at Rust `schema.rs::FIELD_CAPACITY = 64`), 20 emitted/source calls,
-    // 36 receipts across 20 slot groups (> 16 groups and > 32 closed plans), and 40 bit spans.
     mutable in_fields: [|layout_schema_pkg|::InputSchemaField; 64];
     fill_64_schema_fields(0u64, @mutable in_fields[0u64..64u64]);
     let in_cases: [|layout_schema_pkg|::InputSchemaCase; 0] = [];
     let case_payloads: [|layout_schema_pkg|::InputSchemaField; 0] = [];
     let no_retired: [u64; 0] = [];
 
-    mutable emitted_calls: [|layout_place_pkg|::EmittedCallRow; 20];
-    mutable source_calls: [|layout_place_pkg|::SourceCallRow; 20];
-    fill_20_calls(0u64, @mutable emitted_calls[0u64..20u64], @mutable source_calls[0u64..20u64]);
+    mutable emitted_calls: [|layout_place_pkg|::EmittedCallRow; WIDE_SITES];
+    mutable source_calls: [|layout_place_pkg|::SourceCallRow; WIDE_SITES];
+    fill_calls(0u64, @mutable emitted_calls[..], @mutable source_calls[..]);
 
-    mutable receipts: [|layout_place_pkg|::ReceiptRow; 36];
-    fill_36_receipts(0u64, @mutable receipts[0u64..36u64]);
+    mutable receipts: [|layout_place_pkg|::ReceiptRow; WIDE_RECEIPTS];
+    fill_receipts(0u64, @mutable receipts[..]);
 
     let raw_plan: |layout_place_pkg|::RawFieldPlanInput = |layout_place_pkg|::RawFieldPlanInput {
         is_int_offset: false,
@@ -1938,9 +1946,11 @@ machine wide_layouts(
     mutable out_case_payloads: [|layout_schema_pkg|::CheckedSchemaField; 1024];
     mutable out_case_retirements: [u64; 1024];
     mutable out_top_case_retirements: [u64; 32];
-    mutable matched_sites: [|layout_place_pkg|::MatchedSiteRow; 20];
-    mutable closed_groups: [|layout_place_pkg|::ClosedSlotGroup; 20];
-    mutable closed_plans: [|layout_place_pkg|::FieldLayoutPlan; 36];
+    mutable filtered_calls: [|layout_place_pkg|::EmittedCallRow; WIDE_SITES];
+    mutable sorted_receipts: [|layout_place_pkg|::ReceiptRow; WIDE_RECEIPTS];
+    mutable matched_sites: [|layout_place_pkg|::MatchedSiteRow; WIDE_SITES];
+    mutable closed_groups: [|layout_place_pkg|::ClosedSlotGroup; WIDE_SITES];
+    mutable closed_plans: [|layout_place_pkg|::FieldLayoutPlan; WIDE_RECEIPTS];
     mutable working_spans: [|layout_place_pkg|::BitSpanRow; 40];
     mutable schema_pending: [u64; 8];
     mutable schema_visited: [|layout_schema_pkg|::VisitedTypeKey; 8];
@@ -1949,12 +1959,20 @@ machine wide_layouts(
     mutable walker_pending: [u32; 8];
     mutable walker_storage: [u32; 8];
 
+    let filter_count: u64 = match short in ShortLayoutsBuffer::FilteredCalls {
+        true -> filtered_calls.length - 1,
+        false -> filtered_calls.length
+    };
+    let sort_count: u64 = match short in ShortLayoutsBuffer::SortedReceipts {
+        true -> sorted_receipts.length - 1,
+        false -> sorted_receipts.length
+    };
     let matched_sites_count: u64 = match short in ShortLayoutsBuffer::MatchedSites {
-        true -> 19u64,
+        true -> matched_sites.length - 1,
         false -> matched_sites.length
     };
     let closed_plans_count: u64 = match short in ShortLayoutsBuffer::ClosedPlans {
-        true -> 35u64,
+        true -> closed_plans.length - 1,
         false -> closed_plans.length
     };
     let working_spans_count: u64 = match short in ShortLayoutsBuffer::WorkingSpans {
@@ -1989,6 +2007,8 @@ machine wide_layouts(
         @mutable out_case_payloads[..],
         @mutable out_case_retirements[..],
         @mutable out_top_case_retirements[..],
+        @mutable filtered_calls[..filter_count],
+        @mutable sorted_receipts[..sort_count],
         @mutable matched_sites[..matched_sites_count],
         @mutable closed_groups[..],
         @mutable closed_plans[..closed_plans_count],
@@ -2026,17 +2046,17 @@ machine wide_layouts(
         }
     }
 
-    machine fill_20_calls(
+    machine fill_calls(
         call_index: u64,
         dest_emitted: @mutable [|layout_place_pkg|::EmittedCallRow],
         dest_source: @mutable [|layout_place_pkg|::SourceCallRow]
     )
         reaches none
-        requires dest_emitted.length == 20u64
-        requires dest_source.length == 20u64
-        requires call_index <= 20u64
-        terminates by 20u64 - call_index {
-        match call_index < 20u64 {
+        requires dest_emitted.length == WIDE_SITES
+        requires dest_source.length == WIDE_SITES
+        requires call_index <= WIDE_SITES
+        terminates by WIDE_SITES - call_index {
+        match call_index < WIDE_SITES {
             false -> {},
             true -> {
                 let site_id: u64 = 10u64 + call_index;
@@ -2055,23 +2075,23 @@ machine wide_layouts(
                     is_sealed_private_decl: true,
                     slot_symbol: slot_id
                 };
-                fill_20_calls(call_index + 1u64, dest_emitted, dest_source)
+                fill_calls(call_index + 1u64, dest_emitted, dest_source)
             }
         }
     }
 
-    machine fill_36_receipts(
+    machine fill_receipts(
         receipt_index: u64,
         dest_receipts: @mutable [|layout_place_pkg|::ReceiptRow]
     )
         reaches none
-        requires dest_receipts.length == 36u64
-        requires receipt_index <= 36u64
-        terminates by 36u64 - receipt_index {
-        match receipt_index < 36u64 {
+        requires dest_receipts.length == WIDE_RECEIPTS
+        requires receipt_index <= WIDE_RECEIPTS
+        terminates by WIDE_RECEIPTS - receipt_index {
+        match receipt_index < WIDE_RECEIPTS {
             false -> {},
             true -> {
-                let group_index: u64 = receipt_index % 20u64;
+                let group_index: u64 = receipt_index % WIDE_SITES;
                 let slot_id: u64 = 100u64 + group_index;
                 dest_receipts[receipt_index] = |layout_place_pkg|::ReceiptRow {
                     slot_symbol: slot_id,
@@ -2088,7 +2108,7 @@ machine wide_layouts(
                         width: 8u64
                     }
                 };
-                fill_36_receipts(receipt_index + 1u64, dest_receipts)
+                fill_receipts(receipt_index + 1u64, dest_receipts)
             }
         }
     }
@@ -2118,20 +2138,22 @@ public machine test_wide_layouts_and_insufficient_scratch()
     let ok_wide: |layouts_stage|::FixedLayoutsPipelineOutcome = wide_layouts(ShortLayoutsBuffer::None);
     require_ok(|ref|::refusal_is_ok(ok_wide.refusal));
     require_ok(ok_wide.schema_field_count == 64u64);
-    require_ok(ok_wide.matched_site_count == 20u64);
-    require_ok(ok_wide.closed_group_count == 20u64);
-    require_ok(ok_wide.closed_plan_count == 36u64);
+    require_ok(ok_wide.matched_site_count == WIDE_SITES);
+    require_ok(ok_wide.closed_group_count == WIDE_SITES);
+    require_ok(ok_wide.closed_plan_count == WIDE_RECEIPTS);
     require_ok(ok_wide.schema_recast_count == 1u64 && ok_wide.walker_recast_count == 1u64);
 
-    // Negative twin 1: undersized matched_sites fails closed on placement site matching.
+    let short_filter: |layouts_stage|::FixedLayoutsPipelineOutcome = wide_layouts(ShortLayoutsBuffer::FilteredCalls);
+    require_ok(short_filter.refusal.code == |ref|::CTI_ERR_LAYOUT_PLACEMENT_SITE_FAILED);
+    let short_sort: |layouts_stage|::FixedLayoutsPipelineOutcome = wide_layouts(ShortLayoutsBuffer::SortedReceipts);
+    require_ok(short_sort.refusal.code == |ref|::CTI_ERR_LAYOUT_PLACEMENT_RECEIPT_FAILED);
+
     let small_sites: |layouts_stage|::FixedLayoutsPipelineOutcome = wide_layouts(ShortLayoutsBuffer::MatchedSites);
     require_ok(small_sites.refusal.code == |ref|::CTI_ERR_LAYOUT_PLACEMENT_SITE_FAILED);
 
-    // Negative twin 2: undersized closed_plans fails closed on receipt closure.
     let small_plans: |layouts_stage|::FixedLayoutsPipelineOutcome = wide_layouts(ShortLayoutsBuffer::ClosedPlans);
     require_ok(small_plans.refusal.code == |ref|::CTI_ERR_LAYOUT_PLACEMENT_RECEIPT_FAILED);
 
-    // Negative twin 3: undersized working_spans fails closed on bit-span check.
     let small_spans: |layouts_stage|::FixedLayoutsPipelineOutcome = wide_layouts(ShortLayoutsBuffer::WorkingSpans);
     require_ok(small_spans.refusal.code == |ref|::CTI_ERR_LAYOUT_PLACEMENT_BIT_OVERLAP);
 }

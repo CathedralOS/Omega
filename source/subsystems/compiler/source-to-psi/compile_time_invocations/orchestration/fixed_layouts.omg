@@ -210,6 +210,8 @@ public machine orchestrate_fixed_layouts(
     out_case_payloads: @mutable [|layout_schema_pkg|::CheckedSchemaField],
     out_case_retirements: @mutable [u64],
     out_top_case_retirements: @mutable [u64],
+    filtered_calls: @mutable [|layout_place_pkg|::EmittedCallRow],
+    sorted_receipts: @mutable [|layout_place_pkg|::ReceiptRow],
     matched_sites: @mutable [|layout_place_pkg|::MatchedSiteRow],
     closed_groups: @mutable [|layout_place_pkg|::ClosedSlotGroup],
     closed_plans: @mutable [|layout_place_pkg|::FieldLayoutPlan],
@@ -282,7 +284,7 @@ public machine orchestrate_fixed_layouts(
                                             transition |ref|::refusal_is_ok(field_align_refusal) {
                                                 false -> empty_layouts_outcome(field_align_refusal),
                                                 true ->
-                                                    orchestrate_placements_and_recasts_with_scratch(
+                                                    check_placements_and_recasts(
                                                         geometry_contract,
                                                         requests_geometry,
                                                         install_decision.status,
@@ -299,6 +301,8 @@ public machine orchestrate_fixed_layouts(
                                                         walker_recast_nodes,
                                                         walker_recast_members,
                                                         walker_recast_root,
+                                                        filtered_calls,
+                                                        sorted_receipts,
                                                         matched_sites,
                                                         closed_groups,
                                                         closed_plans,
@@ -323,7 +327,7 @@ public machine orchestrate_fixed_layouts(
     }
 }
 
-machine orchestrate_placements_and_recasts_with_scratch(
+machine check_placements_and_recasts(
     geometry_contract: FixedLayoutGeometryContract,
     requests_geometry: bool8,
     install_status: u8,
@@ -340,6 +344,8 @@ machine orchestrate_placements_and_recasts_with_scratch(
     walker_recast_nodes: @[|layout_recast_pkg|::TypeRefNode],
     walker_recast_members: @[|layout_recast_pkg|::MemberField],
     walker_recast_root: u32,
+    filtered_calls: @mutable [|layout_place_pkg|::EmittedCallRow],
+    sorted_receipts: @mutable [|layout_place_pkg|::ReceiptRow],
     matched_sites: @mutable [|layout_place_pkg|::MatchedSiteRow],
     closed_groups: @mutable [|layout_place_pkg|::ClosedSlotGroup],
     closed_plans: @mutable [|layout_place_pkg|::FieldLayoutPlan],
@@ -353,7 +359,12 @@ machine orchestrate_placements_and_recasts_with_scratch(
 ) -> FixedLayoutsPipelineOutcome
     reaches none {
     // 4. Match placement sites, decode field plan, group & close receipts, and verify bit-container & disjointness.
-    let match_outcome: |layout_place_pkg|::MatchSitesOutcome = |layout_place_pkg|::match_executed_sites(emitted_calls, source_calls, matched_sites);
+    let match_outcome: |layout_place_pkg|::MatchSitesOutcome = |layout_place_pkg|::match_executed_sites(
+        emitted_calls,
+        source_calls,
+        filtered_calls,
+        matched_sites
+    );
     transition match_outcome.error == |layout_place_pkg|::CALLBACK_OK {
         false -> empty_layouts_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_PLACEMENT_SITE_FAILED, match_outcome.error, 0u64)),
         true -> {
@@ -365,6 +376,7 @@ machine orchestrate_placements_and_recasts_with_scratch(
                         placement_receipts,
                         geometry_contract.expected_layout_identity,
                         geometry_contract.expected_semantic_identity,
+                        sorted_receipts,
                         closed_groups,
                         closed_plans
                     );

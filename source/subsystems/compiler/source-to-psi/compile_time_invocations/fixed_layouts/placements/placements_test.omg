@@ -61,23 +61,24 @@ public machine test_executed_sites_matching_and_refusals()
         }
     ];
     mutable sites: [|pl|::MatchedSiteRow; 4];
-    let mo: |pl|::MatchSitesOutcome = |pl|::match_executed_sites(@emitted[..], @src_ok[..], @mutable sites[..]);
+    mutable filtered: [|pl|::EmittedCallRow; 3];
+    let mo: |pl|::MatchSitesOutcome = |pl|::match_executed_sites(@emitted[..], @src_ok[..], @mutable filtered[..], @mutable sites[..]);
     require_true(mo.error == |pl|::CALLBACK_OK && mo.site_count == 2u64);
     require_true(sites[0u64].caller == 1u64 && sites[0u64].site == 5u64 && sites[0u64].slot_symbol == 78u64);
     require_true(sites[1u64].caller == 2u64 && sites[1u64].site == 10u64 && sites[1u64].slot_symbol == 77u64);
 
     // Missing source declaration for an emitted private placement is refused.
-    let mo_miss: |pl|::MatchSitesOutcome = |pl|::match_executed_sites(@emitted[..], @src_ok[0u64..1u64], @mutable sites[..]);
+    let mo_miss: |pl|::MatchSitesOutcome = |pl|::match_executed_sites(@emitted[..], @src_ok[0u64..1u64], @mutable filtered[..], @mutable sites[..]);
     require_true(mo_miss.error == |pl|::CALLBACK_ERR_MISSING_SLOT_DECL);
 
     // Duplicate site in source calls is refused.
     let src_dup: [|pl|::SourceCallRow; 2] = [src_ok[0u64], src_ok[0u64]];
-    let mo_dup: |pl|::MatchSitesOutcome = |pl|::match_executed_sites(@emitted[..], @src_dup[..], @mutable sites[..]);
+    let mo_dup: |pl|::MatchSitesOutcome = |pl|::match_executed_sites(@emitted[..], @src_dup[..], @mutable filtered[..], @mutable sites[..]);
     require_true(mo_dup.error == |pl|::CALLBACK_ERR_DUPLICATE_SITE);
 
     // Wrong callee symbol is refused.
     let src_wrong: [|pl|::SourceCallRow; 1] = [|pl|::SourceCallRow { caller: 2u64, site: 10u64, target_parent_symbol: 901u64, is_sealed_private_decl: true, slot_symbol: 77u64 }];
-    let mo_wrong: |pl|::MatchSitesOutcome = |pl|::match_executed_sites(@emitted[..], @src_wrong[..], @mutable sites[..]);
+    let mo_wrong: |pl|::MatchSitesOutcome = |pl|::match_executed_sites(@emitted[..], @src_wrong[..], @mutable filtered[..], @mutable sites[..]);
     require_true(mo_wrong.error == |pl|::CALLBACK_ERR_WRONG_CALLEE);
 }
 
@@ -159,7 +160,15 @@ public machine test_decode_close_and_bit_span_validation()
     ];
     mutable groups: [|pl|::ClosedSlotGroup; 4];
     mutable plans: [|pl|::FieldLayoutPlan; 4];
-    let cl: |pl|::CloseReceiptsOutcome = |pl|::group_and_close_receipts(@receipts[..], 100u64, 200u64, @mutable groups[..], @mutable plans[..]);
+    mutable sorted: [|pl|::ReceiptRow; 3];
+    let cl: |pl|::CloseReceiptsOutcome = |pl|::group_and_close_receipts(
+        @receipts[..],
+        100u64,
+        200u64,
+        @mutable sorted[..],
+        @mutable groups[..],
+        @mutable plans[..]
+    );
     require_true(cl.error == |pl|::CALLBACK_OK && cl.group_count == 2u64 && cl.plan_count == 3u64);
     require_true(groups[0u64].slot_symbol == 10u64 && groups[0u64].plan_len == 1u64);
     require_true(groups[1u64].slot_symbol == 20u64 && groups[1u64].plan_len == 2u64);
@@ -179,17 +188,17 @@ public machine test_decode_close_and_bit_span_validation()
     require_true(|pl|::validate_bit_span_disjointness(@mutable spans[..], 3u64) == |pl|::CALLBACK_ERR_COLLISION);
 }
 
-public machine test_match_sites_and_close_receipts_with_scratch_exceed_legacy_64_cap()
+public machine test_reverse_order_sites_and_receipts_with_short_scratch()
     satisfies CompileTimeFixedLayoutsPlacementsTests::run
     crashes? Trap {
-    // 80 emitted private placement callbacks (> legacy 64 cap) in reverse order.
+    // 80 emitted private placement callbacks in reverse order.
     mutable emitted: [|pl|::EmittedCallRow; 80];
     mutable source_calls: [|pl|::SourceCallRow; 80];
     fill_80_callback_sites(0u64, @mutable emitted[..], @mutable source_calls[..]);
 
     mutable filtered_scratch: [|pl|::EmittedCallRow; 80];
     mutable matched_sites: [|pl|::MatchedSiteRow; 80];
-    let matched: |pl|::MatchSitesOutcome = |pl|::match_executed_sites_with_scratch(
+    let matched: |pl|::MatchSitesOutcome = |pl|::match_executed_sites(
         @emitted[..],
         @source_calls[..],
         @mutable filtered_scratch[..],
@@ -200,7 +209,7 @@ public machine test_match_sites_and_close_receipts_with_scratch_exceed_legacy_64
     require_true(matched_sites[79u64].caller == 80u64 && matched_sites[79u64].site == 89u64 && matched_sites[79u64].slot_symbol == 579u64);
 
     // Negative twin: undersized filtered scratch slice fails closed with CALLBACK_ERR_CAPACITY.
-    let small_filtered: |pl|::MatchSitesOutcome = |pl|::match_executed_sites_with_scratch(
+    let small_filtered: |pl|::MatchSitesOutcome = |pl|::match_executed_sites(
         @emitted[..],
         @source_calls[..],
         @mutable filtered_scratch[0u64..64u64],
@@ -208,14 +217,14 @@ public machine test_match_sites_and_close_receipts_with_scratch_exceed_legacy_64
     );
     require_true(small_filtered.error == |pl|::CALLBACK_ERR_CAPACITY && small_filtered.site_count == 0u64);
 
-    // 80 placement receipts across 40 slots (2 plans per slot, reverse order; > legacy 64 cap).
+    // 80 placement receipts across 40 slots (2 plans per slot, reverse order).
     mutable receipts: [|pl|::ReceiptRow; 80];
     fill_80_receipts(0u64, @mutable receipts[..]);
 
     mutable sorted_scratch: [|pl|::ReceiptRow; 80];
     mutable closed_groups: [|pl|::ClosedSlotGroup; 40];
     mutable closed_plans: [|pl|::FieldLayoutPlan; 80];
-    let closed: |pl|::CloseReceiptsOutcome = |pl|::group_and_close_receipts_with_scratch(
+    let closed: |pl|::CloseReceiptsOutcome = |pl|::group_and_close_receipts(
         @receipts[..],
         100u64,
         200u64,
@@ -230,7 +239,7 @@ public machine test_match_sites_and_close_receipts_with_scratch_exceed_legacy_64
     require_true(closed_plans[78u64].offset_or_container == 312u64 && closed_plans[79u64].offset_or_container == 316u64);
 
     // Negative twin: undersized receipt sort scratch slice fails closed with CALLBACK_ERR_CAPACITY.
-    let small_sorted: |pl|::CloseReceiptsOutcome = |pl|::group_and_close_receipts_with_scratch(
+    let small_sorted: |pl|::CloseReceiptsOutcome = |pl|::group_and_close_receipts(
         @receipts[..],
         100u64,
         200u64,
