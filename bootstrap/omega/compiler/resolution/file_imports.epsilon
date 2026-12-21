@@ -226,12 +226,33 @@ machine OmegaScalarCompiler::unit_declaration(
     return self.matching_declaration(source, owner, unit, start, end, kind, -1, -1);
 }
 
-// Qualified Build lookups can skip unrelated Product files. Bare test
-// operands (unit -1) still have to establish uniqueness across the package.
+// The construction directory already holds cumulative row counts for
+// every file, including omitted files and the final sentinel. A Build
+// instead has sparse parser boundaries and can still request another file.
+// Bare test operands (unit -1) require package-wide uniqueness.
 machine OmegaScalarCompiler::file_declaration_boundary(@mutable self, unit: i32, kind: OmegaDeclarationKind, past: i32) -> i32 {
-    transition (unit >= 0) && (unit < self.parser.build_file_count) {
-        true -> product()
-        _ -> full()
+    transition (unit >= 0) && (unit < self.parser.sources.unit_count) && (self.construction.active == 1) {
+        true -> indexed(self.construction.units[unit + past])
+        _ -> parsed()
+    }
+    machine indexed(row: OmegaConstructionUnit) {
+        transition kind {
+            OmegaDeclarationKind::Machine -> row.machine_count
+            OmegaDeclarationKind::OrdinaryTrait -> row.trait_count
+            OmegaDeclarationKind::Data -> row.data_count
+            OmegaDeclarationKind::Const -> row.const_count
+            OmegaDeclarationKind::Alias -> row.alias_count
+            OmegaDeclarationKind::Service -> row.service_count
+            OmegaDeclarationKind::BoundaryMachine -> row.boundary_machine_count
+            OmegaDeclarationKind::Implementation -> row.implementation_count
+            OmegaDeclarationKind::Domain -> row.domain_count
+        }
+    }
+    machine parsed() {
+        transition (unit >= 0) && (unit < self.parser.build_file_count) {
+            true -> product()
+            _ -> full()
+        }
     }
     machine product() {
         transition self.parser.sources.unit_included(unit) {
