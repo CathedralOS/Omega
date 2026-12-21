@@ -618,18 +618,7 @@ impl<'a> Permissions<'_, 'a> {
         set: semantic_vocabulary::ScalarQualificationSetId,
         requirements: &mut Vec<PolicyRequirement>,
     ) {
-        if set.is_empty() {
-            return;
-        }
-        let Some(domains) = crate::scalar_qualifications::qualification_domains(self.module, set)
-        else {
-            return;
-        };
-        for id in domains {
-            if scalar_has_operation_rules(self.module, *id) {
-                requirements.push(PolicyRequirement::Scalar(*id));
-            }
-        }
+        push_scalar_set(self.module, set, requirements);
     }
 
     fn scalar_policy_requirements(
@@ -664,62 +653,14 @@ impl<'a> Permissions<'_, 'a> {
             );
         } else if let Some(tip) = crate::runtime_structural_path_tip(types, base_carrier, tail) {
             match &tip.shape {
-                StructuralTypeShape::PrimitiveScalar(_) => {
+                StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::AtomicCell(_) => {
                     self.push_scalar_set(
                         crate::scalar_qualifications::primitive_qualifications(self.module, tip.id),
                         requirements,
                     );
                 }
                 _ if include_contents => {
-                    let mut pending = vec![tip.id];
-                    let mut visited = Vec::new();
-                    while let Some(ty_id) = pending.pop() {
-                        if visited.contains(&ty_id) {
-                            continue;
-                        }
-                        visited.push(ty_id);
-                        let Some(ty) = types.find(ty_id) else {
-                            continue;
-                        };
-                        match &ty.shape {
-                            StructuralTypeShape::PrimitiveScalar(_) => {
-                                self.push_scalar_set(
-                                    crate::scalar_qualifications::primitive_qualifications(
-                                        self.module,
-                                        ty.id,
-                                    ),
-                                    requirements,
-                                );
-                            }
-                            StructuralTypeShape::FixedArray { element, .. }
-                            | StructuralTypeShape::ElementView { element, .. } => {
-                                pending.push(*element);
-                            }
-                            StructuralTypeShape::Record { .. }
-                            | StructuralTypeShape::Sum { .. }
-                            | StructuralTypeShape::Mixed { .. } => {
-                                for (_, field) in ty.shape.fields_with_case() {
-                                    if field.relevance.is_erased() {
-                                        continue;
-                                    }
-                                    if let terminal_psi::StructuralFieldType::Structural(next) =
-                                        field.field_type
-                                    {
-                                        pending.push(next);
-                                    } else {
-                                        self.push_scalar_set(
-                                            crate::scalar_qualifications::field_qualifications(
-                                                self.module,
-                                                field.id,
-                                            ),
-                                            requirements,
-                                        );
-                                    }
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
+                    collect_governed_scalar_requirements(self.module, types, tip.id, requirements);
                 }
                 _ => {}
             }
@@ -3197,6 +3138,76 @@ fn scalar_has_operation_rules(
     })
 }
 
+fn push_scalar_set(
+    module: &TerminalModule,
+    set: semantic_vocabulary::ScalarQualificationSetId,
+    requirements: &mut Vec<PolicyRequirement>,
+) {
+    if set.is_empty() {
+        return;
+    }
+    let Some(domains) = crate::scalar_qualifications::qualification_domains(module, set) else {
+        return;
+    };
+    for id in domains {
+        if scalar_has_operation_rules(module, *id) {
+            requirements.push(PolicyRequirement::Scalar(*id));
+        }
+    }
+}
+
+fn collect_governed_scalar_requirements(
+    module: &TerminalModule,
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    root: StructuralTypeId,
+    requirements: &mut Vec<PolicyRequirement>,
+) {
+    let mut pending = vec![root];
+    let mut visited = Vec::new();
+    while let Some(ty_id) = pending.pop() {
+        if visited.contains(&ty_id) {
+            continue;
+        }
+        visited.push(ty_id);
+        let Some(ty) = types.find(ty_id) else {
+            continue;
+        };
+        match &ty.shape {
+            StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::AtomicCell(_) => {
+                push_scalar_set(
+                    module,
+                    crate::scalar_qualifications::primitive_qualifications(module, ty.id),
+                    requirements,
+                );
+            }
+            StructuralTypeShape::FixedArray { element, .. }
+            | StructuralTypeShape::ElementView { element, .. } => {
+                pending.push(*element);
+            }
+            StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. } => {
+                for (_, field) in ty.shape.fields_with_case() {
+                    if field.relevance.is_erased() {
+                        continue;
+                    }
+                    if let terminal_psi::StructuralFieldType::Structural(next) = field.field_type {
+                        pending.push(next);
+                    } else {
+                        push_scalar_set(
+                            module,
+                            crate::scalar_qualifications::field_qualifications(module, field.id),
+                            requirements,
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn type_has_governed_scalar(module: &TerminalModule, root: StructuralTypeId) -> bool {
     let mut pending = vec![root];
     let mut visited = Vec::new();
@@ -3213,7 +3224,7 @@ fn type_has_governed_scalar(module: &TerminalModule, root: StructuralTypeId) -> 
                 .is_some_and(|ids| ids.iter().any(|id| scalar_has_operation_rules(module, *id)))
         };
         match &ty.shape {
-            StructuralTypeShape::PrimitiveScalar(_) => {
+            StructuralTypeShape::PrimitiveScalar(_) | StructuralTypeShape::AtomicCell(_) => {
                 if set_governed(crate::scalar_qualifications::primitive_qualifications(
                     module, ty.id,
                 )) {
@@ -3229,7 +3240,8 @@ fn type_has_governed_scalar(module: &TerminalModule, root: StructuralTypeId) -> 
             } => pending.push(*referent),
             StructuralTypeShape::Record { .. }
             | StructuralTypeShape::Sum { .. }
-            | StructuralTypeShape::Mixed { .. } => {
+            | StructuralTypeShape::Mixed { .. }
+            | StructuralTypeShape::TargetSum { .. } => {
                 for (_, field) in ty.shape.fields_with_case() {
                     if field.relevance.is_erased() {
                         continue;
@@ -4033,5 +4045,272 @@ mod flat_map_tests {
             load_and_compare_exchange,
             AtomicAccessOperation::FetchAdd(MemoryOrdering::NoOrdering)
         ));
+    }
+
+    #[test]
+    fn governed_scalar_discovery_walks_target_sums_and_atomic_cells() {
+        use language_core::BindingRelevance;
+        use semantic_vocabulary::{
+            DomainSemanticId, MachineId, QualifiedScalarType, ScalarDomainId,
+            ScalarQualificationSetId, ScalarType, StructuralCaseId, StructuralFieldId,
+            StructuralTypeId,
+        };
+        use terminal_psi::{
+            LayoutApplicationId, ScalarDomainDeclaration, ScalarFieldQualification,
+            ScalarPrimitiveQualification, ScalarQualificationSet, StructuralCaseDeclaration,
+            StructuralDomainAccessPlan, StructuralFieldDeclaration, StructuralFieldType,
+            StructuralMultiplicity, StructuralSumStorage, StructuralTypeDeclaration,
+            StructuralTypeShape, TerminalIdentityIndex, TerminalModule,
+        };
+
+        let mut module = TerminalModule::for_entry(MachineId::new(1).unwrap());
+        let governed_domain = ScalarDomainId::new(1).unwrap();
+        let ungoverned_domain = ScalarDomainId::new(2).unwrap();
+        let governed_set = ScalarQualificationSetId::new(1);
+        let ungoverned_set = ScalarQualificationSetId::new(2);
+        let root_node = schema_reflection::SchemaNodeHandle::from_index(1);
+        let schema = schema_reflection::SemanticSchemaGraph::from_nodes(
+            vec![
+                schema_reflection::SchemaNode::Invalid,
+                schema_reflection::SchemaNode::Declaration(
+                    schema_reflection::DeclarationDescription {
+                        owner_identity: "pkg::Flag".into(),
+                        identity_is_hermetic: true,
+                        name: "Flag".into(),
+                        shape: schema_reflection::SchemaShape::Empty,
+                        supply: "Ordinary".into(),
+                        multiplicity: "Unrestricted".into(),
+                        type_parameters: Vec::new(),
+                        lifetime_parameters: Vec::new(),
+                        parameter_references: Vec::new(),
+                        application_identity: Some("pkg::Flag".into()),
+                        members: Vec::new(),
+                        retired_identities: Vec::new(),
+                    },
+                ),
+            ],
+            root_node,
+            schema_reflection::SchemaQueryAuthority::OwningScope {
+                requester_identity: "pkg::Flag".into(),
+            },
+            Vec::new(),
+        )
+        .unwrap();
+        let policy = StructuralDomainAccessPlan {
+            schema,
+            issuance: None,
+            readers: vec![((root_node, None), Vec::new())],
+            writers: Vec::new(),
+            observations: Vec::new(),
+            reach: Default::default(),
+        };
+        module.types.scalar_qualifications.domains.extend([
+            ScalarDomainDeclaration {
+                id: governed_domain,
+                semantic_domain: DomainSemanticId::new(1).unwrap(),
+                identity: TerminalIdentityIndex(1),
+                carrier: ScalarType::Boolean,
+                predicate: None,
+                establishment_routes: None,
+                required_memberships: None,
+                access_policy: Some(policy),
+            },
+            ScalarDomainDeclaration {
+                id: ungoverned_domain,
+                semantic_domain: DomainSemanticId::new(2).unwrap(),
+                identity: TerminalIdentityIndex(2),
+                carrier: ScalarType::Boolean,
+                predicate: None,
+                establishment_routes: None,
+                required_memberships: None,
+                access_policy: None,
+            },
+        ]);
+        module.types.scalar_qualifications.sets.extend([
+            ScalarQualificationSet {
+                id: governed_set,
+                domains: vec![governed_domain],
+            },
+            ScalarQualificationSet {
+                id: ungoverned_set,
+                domains: vec![ungoverned_domain],
+            },
+        ]);
+
+        let atomic_id = StructuralTypeId::new(1).unwrap();
+        let shared_field_sum_id = StructuralTypeId::new(2).unwrap();
+        let case_field_sum_id = StructuralTypeId::new(3).unwrap();
+        let nested_atomic_sum_id = StructuralTypeId::new(4).unwrap();
+        let erased_and_ungoverned_sum_id = StructuralTypeId::new(5).unwrap();
+
+        let shared_field_id = StructuralFieldId::new(10).unwrap();
+        let case_field_id = StructuralFieldId::new(11).unwrap();
+        let erased_field_id = StructuralFieldId::new(12).unwrap();
+        let ungoverned_field_id = StructuralFieldId::new(13).unwrap();
+        let nested_field_id = StructuralFieldId::new(14).unwrap();
+
+        let make_field = |id, relevance, field_type| StructuralFieldDeclaration {
+            id,
+            identity: TerminalIdentityIndex(id.get() as u32),
+            declaration_identity: Default::default(),
+            inline_carrier: None,
+            relevance,
+            storage: None,
+            field_type,
+        };
+        let make_type = |id: StructuralTypeId, shape| StructuralTypeDeclaration {
+            id,
+            identity: TerminalIdentityIndex(id.get() as u32),
+            declaration_identity: Default::default(),
+            requires: Vec::new(),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+            shape,
+        };
+
+        module.types.structural_types.extend([
+            make_type(
+                atomic_id,
+                StructuralTypeShape::AtomicCell(
+                    StructuralFieldType::Atomic(ScalarType::Boolean)
+                        .atomic_cell_type()
+                        .unwrap(),
+                ),
+            ),
+            make_type(
+                shared_field_sum_id,
+                StructuralTypeShape::TargetSum {
+                    storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
+                    fields: vec![make_field(
+                        shared_field_id,
+                        BindingRelevance::Relevant,
+                        StructuralFieldType::Scalar(ScalarType::Boolean),
+                    )],
+                    cases: Vec::new(),
+                },
+            ),
+            make_type(
+                case_field_sum_id,
+                StructuralTypeShape::TargetSum {
+                    storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
+                    fields: Vec::new(),
+                    cases: vec![StructuralCaseDeclaration {
+                        declaration_identity: Default::default(),
+                        id: StructuralCaseId::new(1).unwrap(),
+                        identity: TerminalIdentityIndex(100),
+                        fields: vec![make_field(
+                            case_field_id,
+                            BindingRelevance::Relevant,
+                            StructuralFieldType::Scalar(ScalarType::Boolean),
+                        )],
+                    }],
+                },
+            ),
+            make_type(
+                nested_atomic_sum_id,
+                StructuralTypeShape::TargetSum {
+                    storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
+                    fields: Vec::new(),
+                    cases: vec![StructuralCaseDeclaration {
+                        declaration_identity: Default::default(),
+                        id: StructuralCaseId::new(2).unwrap(),
+                        identity: TerminalIdentityIndex(101),
+                        fields: vec![make_field(
+                            nested_field_id,
+                            BindingRelevance::Relevant,
+                            StructuralFieldType::Structural(atomic_id),
+                        )],
+                    }],
+                },
+            ),
+            make_type(
+                erased_and_ungoverned_sum_id,
+                StructuralTypeShape::TargetSum {
+                    storage: StructuralSumStorage::Target(LayoutApplicationId(1)),
+                    fields: vec![make_field(
+                        erased_field_id,
+                        BindingRelevance::Erased,
+                        StructuralFieldType::Scalar(ScalarType::Boolean),
+                    )],
+                    cases: vec![StructuralCaseDeclaration {
+                        declaration_identity: Default::default(),
+                        id: StructuralCaseId::new(3).unwrap(),
+                        identity: TerminalIdentityIndex(102),
+                        fields: vec![make_field(
+                            ungoverned_field_id,
+                            BindingRelevance::Relevant,
+                            StructuralFieldType::Scalar(ScalarType::Boolean),
+                        )],
+                    }],
+                },
+            ),
+        ]);
+        module
+            .types
+            .scalar_qualifications
+            .primitives
+            .push(ScalarPrimitiveQualification {
+                structural_type: atomic_id,
+                value_type: QualifiedScalarType {
+                    scalar_type: ScalarType::Boolean,
+                    qualifications: governed_set,
+                },
+            });
+        for (field, qualifications) in [
+            (shared_field_id, governed_set),
+            (case_field_id, governed_set),
+            (erased_field_id, governed_set),
+            (ungoverned_field_id, ungoverned_set),
+        ] {
+            module
+                .types
+                .scalar_qualifications
+                .fields
+                .push(ScalarFieldQualification {
+                    field,
+                    value_type: QualifiedScalarType {
+                        scalar_type: ScalarType::Boolean,
+                        qualifications,
+                    },
+                });
+        }
+
+        let types =
+            crate::descriptor_lifetimes::StructuralTypeIndex::new(&module.types.structural_types);
+        for governed_type in [
+            atomic_id,
+            shared_field_sum_id,
+            case_field_sum_id,
+            nested_atomic_sum_id,
+        ] {
+            assert!(super::type_has_governed_scalar(&module, governed_type));
+            let mut requirements = Vec::new();
+            super::collect_governed_scalar_requirements(
+                &module,
+                &types,
+                governed_type,
+                &mut requirements,
+            );
+            assert!(requirements == [super::PolicyRequirement::Scalar(governed_domain)]);
+        }
+
+        assert!(!super::type_has_governed_scalar(
+            &module,
+            erased_and_ungoverned_sum_id
+        ));
+        let mut requirements = Vec::new();
+        super::collect_governed_scalar_requirements(
+            &module,
+            &types,
+            erased_and_ungoverned_sum_id,
+            &mut requirements,
+        );
+        assert!(requirements.is_empty());
     }
 }
