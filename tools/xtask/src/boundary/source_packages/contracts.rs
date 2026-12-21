@@ -79,6 +79,9 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
     }
 
     match (consumer, input) {
+        ("source-to-psi/representations/evaluation-receipts", "build/build-time") => {
+            reads(&["receipts.omg"])
+        }
         // Stage 05 consults the same emptiness facts as Psi. It owns the
         // result-type decision, while the solver has no source dependency.
         (LOWERING_BODY, INHABITATION) => {
@@ -293,6 +296,25 @@ mod tests {
     use super::*;
     use crate::boundary::{build_fixture, source_subsystem_violations};
     use std::fs;
+
+    #[test]
+    fn source_receipts_only_read_the_build_time_charge_policy() {
+        let owner = format!("{COMPILER}source-to-psi/representations/evaluation-receipts");
+        let provider = format!("{COMPILER}build/build-time");
+        assert!(permits(&owner, &provider, "build.omg", None));
+        assert!(permits(
+            &owner,
+            &provider,
+            "accounting.omg",
+            Some("receipts.omg")
+        ));
+        assert!(!permits(
+            &owner,
+            &provider,
+            "accounting.omg",
+            Some("scalars.omg")
+        ));
+    }
 
     #[test]
     fn lowering_body_reads_only_the_semantic_inhabitation_solver() {

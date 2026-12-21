@@ -25,8 +25,7 @@ machine checked_sum_u64(
     ) -> SumResult
         requires i <= vs.length
         requires acc <= PURE_PSI_WORK_BUDGET
-        terminates by vs.length - i
-    {
+        terminates by vs.length - i {
         transition i < vs.length {
             true -> {
                 let v: u64 = vs[i];
@@ -35,13 +34,32 @@ machine checked_sum_u64(
                         let next: u64 = acc + v;
                         match next <= PURE_PSI_WORK_BUDGET {
                             true -> scan(vs, i + 1, next),
-                            _ -> SumResult { ok: false, total: 0 }
+                            false -> SumResult { ok: false, total: 0 }
                         }
                     },
-                    _ -> SumResult { ok: false, total: 0 }
+                    false -> SumResult { ok: false, total: 0 }
                 }
             },
-            _ -> SumResult { ok: true, total: acc }
+            false -> SumResult { ok: true, total: acc }
+        }
+    }
+}
+
+// Both canonical scalars and source invocations use the same schedule,
+// budget and overflow-checked attribution rule.
+public machine validate_work_charge(
+    schedule_matches: bool,
+    total_units: u64,
+    attribution_units: @[u64]
+) -> u8 {
+    transition !schedule_matches || total_units > PURE_PSI_WORK_BUDGET {
+        true -> CHARGE_POLICY_CHANGED,
+        false -> {
+            let sum: SumResult = checked_sum_u64(attribution_units);
+            transition sum.ok && sum.total == total_units {
+                false -> CHARGE_ATTRIBUTION_INCONSISTENT,
+                true -> CHARGE_OK
+            }
         }
     }
 }
@@ -52,18 +70,9 @@ public machine validate_scalar_charge(
     attribution_units: @[u64],
     is_evaluate_entry: bool
 ) -> u8 {
-    match !schedule_matches || total_units > PURE_PSI_WORK_BUDGET {
-        true -> CHARGE_POLICY_CHANGED,
-        _ -> {
-            let sum: SumResult = checked_sum_u64(attribution_units);
-            match !sum.ok || sum.total != total_units {
-                true -> CHARGE_ATTRIBUTION_INCONSISTENT,
-                _ ->
-                    match !is_evaluate_entry {
-                        true -> CHARGE_NO_EVALUATION_ENTRY,
-                        _ -> CHARGE_OK
-                    }
-            }
-        }
+    let charge: u8 = validate_work_charge(schedule_matches, total_units, attribution_units);
+    transition charge == CHARGE_OK && !is_evaluate_entry {
+        true -> CHARGE_NO_EVALUATION_ENTRY,
+        false -> charge
     }
 }

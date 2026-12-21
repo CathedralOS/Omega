@@ -606,7 +606,6 @@
 3 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/publication/publication.omg
 1 source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/production/machines/callbacks.omg
 1 source/subsystems/compiler/source-to-psi/representations/checked-program/checked_program.omg
-8 source/subsystems/compiler/source-to-psi/representations/evaluation-receipts/accounting.omg
 2 source/subsystems/compiler/source-to-psi/representations/lowered-program/control_flow/edges.omg
 4 source/subsystems/compiler/source-to-psi/representations/lowered-program/proofs/propositions.omg
 2 source/subsystems/compiler/source-to-psi/representations/lowered-program/proofs/propositions_arena.omg

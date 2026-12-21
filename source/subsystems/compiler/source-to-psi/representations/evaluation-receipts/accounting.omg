@@ -1,19 +1,20 @@
-// Source completion evaluation receipts, charge validation, and occurrence-deduped
-// accounting tables.
-// Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/evaluation-receipts/accounting.rs`
-// in the self-host Omega subset with zero heap allocations and inline-16-to-open-addressed tables.
+// Source preparation owns the symbol reach index. Receipt rows and their
+// attribution spans survive release of that index. The caller supplies all
+// three stores and the cursors delimit their live prefixes.
 
 use {compiler_build_model}/contracts.omg as c;
+use {build_time_evaluation}/receipts.omg as policy;
 
-public const PURE_PSI_WORK_BUDGET: u64 = 100000u64;
-public const U64_MAX: u64 = 18446744073709551615u64;
+public data ReceiptKind [copy] {
+    case CanonicalScalar;
+    case Invocation;
+}
 
-public const REC_KIND_CANONICAL_SCALAR: u8 = 0u8;
-public const REC_KIND_INVOCATION: u8 = 1u8;
-
-public const OUTCOME_MATERIALIZED: u8 = 0u8;
-public const OUTCOME_FAILED: u8 = 1u8;
-public const OUTCOME_RETURNED: u8 = 2u8;
+public data EvaluationOutcome [copy] {
+    case Materialized;
+    case Failed;
+    case Returned;
+}
 
 public const CHARGE_OK: u8 = 0u8;
 public const CHARGE_ERR_EXECUTION_INPUTS: u8 = 1u8;
@@ -25,16 +26,9 @@ public const CHARGE_ERR_STORAGE_USAGE_INVALID: u8 = 6u8;
 public const CHARGE_ERR_WORK_STORAGE_MISMATCH: u8 = 7u8;
 public const CHARGE_ERR_RETURNED_NOT_MATERIALIZED: u8 = 8u8;
 public const CHARGE_ERR_SITE_MISMATCH: u8 = 9u8;
-public const CHARGE_ERR_CONSTANT_INPUT_MISSING: u8 = 10u8;
 
-public const MAX_ATTR_ROWS: u64 = 16u64;
-public const MAX_RECEIPTS: u64 = 64u64;
-public const ACCOUNTING_INLINE_LIMIT: u64 = 16u64;
-public const MAX_CONSTANT_INPUTS: u64 = 32u64;
-public const MAX_CONSTANT_REACHES: u64 = 32u64;
-public const ACCOUNTING_SLOT_COUNT: u64 = 64u64;
-const ACCOUNTING_SLOT_MASK: u64 = 63u64;
-public const MAX_REACH_POOL: u64 = 128u64;
+// Switch from linear lookup to hashing after the inline prefix.
+const ACCOUNTING_INLINE_LIMIT: u64 = 16u64;
 
 public data SymbolKey [copy] {
     arena_index: u32;
@@ -42,23 +36,22 @@ public data SymbolKey [copy] {
 }
 
 public data PureEvaluationReceipt [copy] {
-    record_kind: u8;
+    kind: ReceiptKind;
     occurrence_id: u64;
     machine_sym: SymbolKey;
     requester_sym: SymbolKey;
     caller_sym: SymbolKey;
     requested_by_constant: bool;
-    requesting_source_token: u64;
     arguments_token: u64;
     inputs_token: u64;
     has_execution: bool;
     execution_inputs_ok: bool;
     execution_total_units: u64;
-    outcome_kind: u8;
+    outcome: EvaluationOutcome;
     usage_schedule_marker: u32;
     usage_total_units: u64;
     attr_count: u64;
-    attr_units: [u64; 16];
+    attr_start: u64;
     storage_usage: |c|::BuildEvaluationUsage;
 }
 
@@ -68,23 +61,6 @@ public data ReachLookupResult [copy] {
     len: u64;
 }
 
-public data SourceCompletionAccounting {
-    receipt_count: u64;
-    receipts: [PureEvaluationReceipt; 64];
-    const_input_count: u64;
-    const_input_tokens: [u64; 32];
-    const_input_slots: [u16; 64];
-    const_input_promoted: bool;
-    reach_count: u64;
-    reach_keys: [SymbolKey; 32];
-    reach_starts: [u64; 32];
-    reach_lens: [u64; 32];
-    reach_slots: [u16; 64];
-    reach_promoted: bool;
-    reach_pool_len: u64;
-    reach_pool: [SymbolKey; 128];
-}
-
 public machine symbol_key_eq(
     a: SymbolKey,
     b: SymbolKey
@@ -92,19 +68,12 @@ public machine symbol_key_eq(
     a.arena_index == b.arena_index && a.generation == b.generation
 }
 
-public machine symbol_key_lt(
-    a: SymbolKey,
-    b: SymbolKey
-) -> bool {
-    a.arena_index < b.arena_index || (a.arena_index == b.arena_index && a.generation < b.generation)
-}
-
 public machine receipt_has_complete_usage(
     rec: @PureEvaluationReceipt
 ) -> bool {
-    match rec.record_kind {
-        0u8 -> rec.outcome_kind == OUTCOME_RETURNED,
-        _ -> rec.outcome_kind == OUTCOME_MATERIALIZED
+    match rec.kind {
+        ReceiptKind::CanonicalScalar -> rec.outcome in EvaluationOutcome::Returned,
+        ReceiptKind::Invocation -> rec.outcome in EvaluationOutcome::Materialized
     }
 }
 
@@ -113,166 +82,90 @@ public machine receipt_require_site(
     machine_sym: SymbolKey,
     requester_sym: SymbolKey,
     caller_sym: SymbolKey,
+    requested_by_constant: bool,
     arguments_token: u64,
     inputs_token: u64
 ) -> u8 {
     match symbol_key_eq(rec.machine_sym, machine_sym) && symbol_key_eq(rec.requester_sym, requester_sym) && symbol_key_eq(rec.caller_sym, caller_sym)
-            && rec.arguments_token == arguments_token && rec.inputs_token == inputs_token {
+            && rec.requested_by_constant == requested_by_constant && rec.arguments_token == arguments_token && rec.inputs_token == inputs_token {
         true -> CHARGE_OK,
-        _ -> CHARGE_ERR_SITE_MISMATCH
-    }
-}
-
-machine sum_attribution_checked_slice(
-    units: @[u64],
-    count: u64,
-    expected: u64
-) -> bool {
-    match count <= units.length {
-        true -> loop_sum(units, count, 0u64, 0u64, expected),
-        _ -> false
-    }
-
-    machine loop_sum(
-        units: @[u64],
-        count: u64,
-        i: u64,
-        acc: u64,
-        expected: u64
-    ) -> bool
-        requires count <= units.length && i <= count
-        terminates by count - i {
-        transition i < count {
-            true -> {
-                let u: u64 = units[i];
-                match u <= U64_MAX - acc {
-                    true -> loop_sum(units, count, i + 1u64, acc + u, expected),
-                    _ -> false
-                }
-            },
-            _ -> {
-                acc == expected
-            }
-        }
-    }
-}
-
-// Validates a receipt's charge against a caller-supplied attribution slice of any length.
-public machine receipt_validate_charge_with_attrs(
-    rec: @PureEvaluationReceipt,
-    attr_units: @[u64],
-    attr_count: u64
-) -> u8 {
-    match rec.record_kind {
-        0u8 -> validate_scalar(rec, attr_units, attr_count),
-        _ -> validate_invocation(rec, attr_units, attr_count)
-    }
-
-    machine validate_scalar(
-        rec: @PureEvaluationReceipt,
-        attr_units: @[u64],
-        attr_count: u64
-    ) -> u8 {
-        match rec.usage_schedule_marker != |c|::CURRENT_WORK_SCHEDULE_MARKER || rec.usage_total_units > PURE_PSI_WORK_BUDGET {
-            true -> CHARGE_ERR_POLICY_CHANGED,
-            _ ->
-                match !sum_attribution_checked_slice(attr_units, attr_count, rec.usage_total_units) {
-                    true -> CHARGE_ERR_ATTRIBUTION_INCONSISTENT,
-                    _ -> CHARGE_OK
-                }
-        }
-    }
-
-    machine validate_invocation(
-        rec: @PureEvaluationReceipt,
-        attr_units: @[u64],
-        attr_count: u64
-    ) -> u8 {
-        match rec.has_execution {
-            true ->
-                match !rec.execution_inputs_ok {
-                    true -> CHARGE_ERR_EXECUTION_INPUTS,
-                    _ ->
-                        match rec.execution_total_units != rec.usage_total_units {
-                            true -> CHARGE_ERR_EXECUTION_USAGE_CHANGED,
-                            _ -> validate_invocation_policy(rec, attr_units, attr_count)
-                        }
-                },
-            _ ->
-                match rec.outcome_kind == OUTCOME_MATERIALIZED {
-                    true -> CHARGE_ERR_MISSING_EXECUTION,
-                    _ -> validate_invocation_policy(rec, attr_units, attr_count)
-                }
-        }
-    }
-
-    machine validate_invocation_policy(
-        rec: @PureEvaluationReceipt,
-        attr_units: @[u64],
-        attr_count: u64
-    ) -> u8 {
-        match rec.usage_schedule_marker != |c|::CURRENT_WORK_SCHEDULE_MARKER || rec.usage_total_units > PURE_PSI_WORK_BUDGET {
-            true -> CHARGE_ERR_POLICY_CHANGED,
-            _ ->
-                match !sum_attribution_checked_slice(attr_units, attr_count, rec.usage_total_units) {
-                    true -> CHARGE_ERR_ATTRIBUTION_INCONSISTENT,
-                    _ ->
-                        match rec.outcome_kind {
-                            0u8 ->
-                                match |c|::usage_validate(@rec.storage_usage) != |c|::USAGE_OK {
-                                    true -> CHARGE_ERR_STORAGE_USAGE_INVALID,
-                                    _ ->
-                                        match rec.storage_usage.work_units != rec.usage_total_units {
-                                            true -> CHARGE_ERR_WORK_STORAGE_MISMATCH,
-                                            _ -> CHARGE_OK
-                                        }
-                                },
-                            1u8 -> CHARGE_OK,
-                            _ -> CHARGE_ERR_RETURNED_NOT_MATERIALIZED
-                        }
-                }
-        }
+        false -> CHARGE_ERR_SITE_MISMATCH
     }
 }
 
 public machine receipt_validate_charge(
-    rec: @PureEvaluationReceipt
+    rec: @PureEvaluationReceipt,
+    attribution: @[u64]
 ) -> u8 {
-    receipt_validate_charge_with_attrs(rec, @rec.attr_units[..], rec.attr_count)
-}
+    let execution: u8 = match rec.kind {
+        ReceiptKind::CanonicalScalar -> CHARGE_OK,
+        ReceiptKind::Invocation -> check_execution(rec)
+    };
+    transition execution == CHARGE_OK {
+        false -> execution,
+        true ->
+            match rec.attr_start <= attribution.length && rec.attr_count <= attribution.length - rec.attr_start {
+                false -> CHARGE_ERR_ATTRIBUTION_INCONSISTENT,
+                true -> {
+                    let charge: u8 = |policy|::validate_work_charge(
+                        rec.usage_schedule_marker == |c|::CURRENT_WORK_SCHEDULE_MARKER,
+                        rec.usage_total_units,
+                        @attribution[rec.attr_start..rec.attr_start + rec.attr_count]
+                    );
+                    match charge == |policy|::CHARGE_OK {
+                        true ->
+                            match rec.kind {
+                                ReceiptKind::Invocation -> check_storage(rec),
+                                ReceiptKind::CanonicalScalar -> CHARGE_OK
+                            },
+                        false ->
+                            match charge == |policy|::CHARGE_POLICY_CHANGED {
+                                true -> CHARGE_ERR_POLICY_CHANGED,
+                                false -> CHARGE_ERR_ATTRIBUTION_INCONSISTENT
+                            }
+                    }
+                }
+            }
+    }
 
-public machine accounting_init(
-    acc: @mutable SourceCompletionAccounting
-) {
-    acc.receipt_count = 0u64;
-    acc.const_input_count = 0u64;
-    acc.const_input_promoted = false;
-    acc.const_input_slots = zero_value::<[u16; 64]>();
-    acc.reach_count = 0u64;
-    acc.reach_promoted = false;
-    acc.reach_slots = zero_value::<[u16; 64]>();
-    acc.reach_pool_len = 0u64;
-}
+    machine check_execution(
+        rec: @PureEvaluationReceipt
+    ) -> u8 {
+        transition rec.has_execution {
+            true ->
+                match rec.execution_inputs_ok {
+                    false -> CHARGE_ERR_EXECUTION_INPUTS,
+                    true ->
+                        match rec.execution_total_units == rec.usage_total_units {
+                            false -> CHARGE_ERR_EXECUTION_USAGE_CHANGED,
+                            true -> CHARGE_OK
+                        }
+                },
+            false ->
+                match rec.outcome in EvaluationOutcome::Materialized {
+                    true -> CHARGE_ERR_MISSING_EXECUTION,
+                    false -> CHARGE_OK
+                }
+        }
+    }
 
-public machine accounting_release_constant_inputs(
-    acc: @mutable SourceCompletionAccounting
-) {
-    acc.const_input_count = 0u64;
-    acc.const_input_promoted = false;
-    acc.const_input_slots = zero_value::<[u16; 64]>();
-    acc.reach_count = 0u64;
-    acc.reach_promoted = false;
-    acc.reach_slots = zero_value::<[u16; 64]>();
-    acc.reach_pool_len = 0u64;
-}
-
-machine hash_u64_token(
-    token: u64
-) -> u64 {
-    let lo: u64 = token & 4294967295u64;
-    let hi: u64 = (token >> 32u64) & 4294967295u64;
-    let combined: u64 = (lo * 2654435761u64) ^ (hi * 2246822519u64);
-    combined ^ (combined >> 16u64) ^ (combined >> 32u64)
+    machine check_storage(
+        rec: @PureEvaluationReceipt
+    ) -> u8 {
+        match rec.outcome {
+            EvaluationOutcome::Materialized ->
+                match |c|::usage_validate(@rec.storage_usage) == |c|::USAGE_OK {
+                    false -> CHARGE_ERR_STORAGE_USAGE_INVALID,
+                    true ->
+                        match rec.storage_usage.work_units == rec.usage_total_units {
+                            false -> CHARGE_ERR_WORK_STORAGE_MISMATCH,
+                            true -> CHARGE_OK
+                        }
+                },
+            EvaluationOutcome::Failed -> CHARGE_OK,
+            EvaluationOutcome::Returned -> CHARGE_ERR_RETURNED_NOT_MATERIALIZED
+        }
+    }
 }
 
 machine hash_symbol_key(
@@ -284,583 +177,6 @@ machine hash_symbol_key(
     combined ^ (combined >> 16u64) ^ (combined >> 32u64)
 }
 
-machine accounting_place_slot(
-    slots: @mutable [u16],
-    entry_index: u64,
-    slot_position: u64,
-    remaining_probes: u64
-)
-    requires entry_index < MAX_CONSTANT_INPUTS && slot_position < ACCOUNTING_SLOT_COUNT && slots.length == ACCOUNTING_SLOT_COUNT
-    terminates by remaining_probes {
-    transition remaining_probes == 0u64 {
-        true -> {},
-        false ->
-            match slots[slot_position] == 0u16 {
-                true -> {
-                    slots[slot_position] = (entry_index + 1u64) as u16;
-                },
-                false -> accounting_place_slot(slots, entry_index, (slot_position + 1u64) & ACCOUNTING_SLOT_MASK, remaining_probes - 1u64)
-            }
-    }
-}
-
-machine const_input_find_inline(
-    tokens: @[u64],
-    count: u64,
-    token: u64,
-    position: u64
-) -> u64
-    requires position <= count && count <= tokens.length
-    terminates by count - position {
-    transition position == count {
-        true -> MAX_CONSTANT_INPUTS,
-        false ->
-            match tokens[position] == token {
-                true -> position,
-                false -> const_input_find_inline(tokens, count, token, position + 1u64)
-            }
-    }
-}
-
-machine const_input_probe_slot(
-    tokens: @[u64],
-    slots: @[u16],
-    token: u64,
-    slot_position: u64,
-    remaining_probes: u64
-) -> u64
-    requires slot_position < ACCOUNTING_SLOT_COUNT && slots.length == ACCOUNTING_SLOT_COUNT
-    terminates by remaining_probes {
-    transition remaining_probes == 0u64 {
-        true -> ACCOUNTING_SLOT_COUNT,
-        false -> {
-            let encoded: u64 = slots[slot_position] as u64;
-            match encoded > 0u64 {
-                false -> slot_position,
-                true -> {
-                    let entry_index: u64 = encoded - 1u64;
-                    match entry_index < tokens.length && tokens[entry_index] == token {
-                        true -> slot_position,
-                        false -> const_input_probe_slot(tokens, slots, token, (slot_position + 1u64) & ACCOUNTING_SLOT_MASK, remaining_probes - 1u64)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine const_input_promote_loop(
-    acc: @mutable SourceCompletionAccounting,
-    entry_index: u64
-)
-    requires entry_index <= acc.const_input_count && acc.const_input_count <= MAX_CONSTANT_INPUTS
-    terminates by acc.const_input_count - entry_index {
-    transition entry_index == acc.const_input_count {
-        true -> {},
-        false -> {
-            let start_slot: u64 = hash_u64_token(acc.const_input_tokens[entry_index]) & ACCOUNTING_SLOT_MASK;
-            accounting_place_slot(@mutable acc.const_input_slots[..], entry_index, start_slot, ACCOUNTING_SLOT_COUNT);
-            const_input_promote_loop(acc, entry_index + 1u64)
-        }
-    }
-}
-
-public machine accounting_has_constant_input(
-    acc: @SourceCompletionAccounting,
-    token: u64
-) -> bool {
-    match acc.const_input_count > MAX_CONSTANT_INPUTS {
-        true -> false,
-        false ->
-            match !acc.const_input_promoted {
-                true -> const_input_find_inline(@acc.const_input_tokens[..], acc.const_input_count, token, 0u64) < MAX_CONSTANT_INPUTS,
-                false -> {
-                    let start_slot: u64 = hash_u64_token(token) & ACCOUNTING_SLOT_MASK;
-                    let slot: u64 = const_input_probe_slot(@acc.const_input_tokens[..], @acc.const_input_slots[..], token, start_slot, ACCOUNTING_SLOT_COUNT);
-                    match slot < ACCOUNTING_SLOT_COUNT {
-                        true -> acc.const_input_slots[slot] != 0u16,
-                        false -> false
-                    }
-                }
-            }
-    }
-}
-
-public machine accounting_require_constant_input(
-    acc: @SourceCompletionAccounting,
-    rec: @PureEvaluationReceipt
-) -> u8 {
-    match !rec.requested_by_constant {
-        true -> CHARGE_OK,
-        _ ->
-            match accounting_has_constant_input(acc, rec.requesting_source_token) {
-                true -> CHARGE_OK,
-                _ -> CHARGE_ERR_CONSTANT_INPUT_MISSING
-            }
-    }
-}
-
-public machine accounting_record_constant_input(
-    acc: @mutable SourceCompletionAccounting,
-    token: u64
-) -> bool {
-    match acc.const_input_count > MAX_CONSTANT_INPUTS {
-        true -> false,
-        false ->
-            match !acc.const_input_promoted {
-                true ->
-                    match const_input_find_inline(@acc.const_input_tokens[..], acc.const_input_count, token, 0u64) < MAX_CONSTANT_INPUTS {
-                        true -> true,
-                        false ->
-                            match acc.const_input_count < MAX_CONSTANT_INPUTS {
-                                false -> false,
-                                true -> {
-                                    let entry_index: u64 = acc.const_input_count;
-                                    acc.const_input_tokens[entry_index] = token;
-                                    acc.const_input_count = entry_index + 1u64;
-                                    match acc.const_input_count > ACCOUNTING_INLINE_LIMIT {
-                                        true -> {
-                                            acc.const_input_promoted = true;
-                                            const_input_promote_loop(acc, 0u64);
-                                        },
-                                        false -> {}
-                                    };
-                                    true
-                                }
-                            }
-                    },
-                false -> {
-                    let start_slot: u64 = hash_u64_token(token) & ACCOUNTING_SLOT_MASK;
-                    let slot: u64 = const_input_probe_slot(@acc.const_input_tokens[..], @acc.const_input_slots[..], token, start_slot, ACCOUNTING_SLOT_COUNT);
-                    match slot < ACCOUNTING_SLOT_COUNT {
-                        false -> false,
-                        true ->
-                            match acc.const_input_slots[slot] != 0u16 {
-                                true -> true,
-                                false ->
-                                    match acc.const_input_count < MAX_CONSTANT_INPUTS {
-                                        false -> false,
-                                        true -> {
-                                            let entry_index: u64 = acc.const_input_count;
-                                            acc.const_input_tokens[entry_index] = token;
-                                            acc.const_input_count = entry_index + 1u64;
-                                            acc.const_input_slots[slot] = (entry_index + 1u64) as u16;
-                                            true
-                                        }
-                                    }
-                            }
-                    }
-                }
-            }
-    }
-}
-
-machine reach_find_inline(
-    keys: @[SymbolKey],
-    count: u64,
-    key: SymbolKey,
-    position: u64
-) -> u64
-    requires position <= count && count <= keys.length
-    terminates by count - position {
-    transition position == count {
-        true -> MAX_CONSTANT_REACHES,
-        false ->
-            match symbol_key_eq(keys[position], key) {
-                true -> position,
-                false -> reach_find_inline(keys, count, key, position + 1u64)
-            }
-    }
-}
-
-machine reach_probe_slot(
-    keys: @[SymbolKey],
-    slots: @[u16],
-    key: SymbolKey,
-    slot_position: u64,
-    remaining_probes: u64
-) -> u64
-    requires slot_position < ACCOUNTING_SLOT_COUNT && slots.length == ACCOUNTING_SLOT_COUNT
-    terminates by remaining_probes {
-    transition remaining_probes == 0u64 {
-        true -> ACCOUNTING_SLOT_COUNT,
-        false -> {
-            let encoded: u64 = slots[slot_position] as u64;
-            match encoded > 0u64 {
-                false -> slot_position,
-                true -> {
-                    let entry_index: u64 = encoded - 1u64;
-                    match entry_index < keys.length && symbol_key_eq(keys[entry_index], key) {
-                        true -> slot_position,
-                        false -> reach_probe_slot(keys, slots, key, (slot_position + 1u64) & ACCOUNTING_SLOT_MASK, remaining_probes - 1u64)
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine reach_promote_loop(
-    acc: @mutable SourceCompletionAccounting,
-    entry_index: u64
-)
-    requires entry_index <= acc.reach_count && acc.reach_count <= MAX_CONSTANT_REACHES
-    terminates by acc.reach_count - entry_index {
-    transition entry_index == acc.reach_count {
-        true -> {},
-        false -> {
-            let start_slot: u64 = hash_symbol_key(acc.reach_keys[entry_index]) & ACCOUNTING_SLOT_MASK;
-            accounting_place_slot(@mutable acc.reach_slots[..], entry_index, start_slot, ACCOUNTING_SLOT_COUNT);
-            reach_promote_loop(acc, entry_index + 1u64)
-        }
-    }
-}
-
-public machine accounting_constant_reach(
-    acc: @SourceCompletionAccounting,
-    symbol: SymbolKey
-) -> ReachLookupResult {
-    match acc.reach_count > MAX_CONSTANT_REACHES {
-        true -> ReachLookupResult { found: false, start: 0u64, len: 0u64 },
-        false ->
-            match !acc.reach_promoted {
-                true -> {
-                    let found_index: u64 = reach_find_inline(@acc.reach_keys[..], acc.reach_count, symbol, 0u64);
-                    match found_index < MAX_CONSTANT_REACHES {
-                        true -> ReachLookupResult {
-                                found: true,
-                                start: acc.reach_starts[found_index],
-                                len: acc.reach_lens[found_index]
-                            },
-                        false -> ReachLookupResult { found: false, start: 0u64, len: 0u64 }
-                    }
-                },
-                false -> {
-                    let start_slot: u64 = hash_symbol_key(symbol) & ACCOUNTING_SLOT_MASK;
-                    let slot: u64 = reach_probe_slot(@acc.reach_keys[..], @acc.reach_slots[..], symbol, start_slot, ACCOUNTING_SLOT_COUNT);
-                    match slot < ACCOUNTING_SLOT_COUNT {
-                        false -> ReachLookupResult { found: false, start: 0u64, len: 0u64 },
-                        true -> {
-                            let encoded: u64 = acc.reach_slots[slot] as u64;
-                            match encoded > 0u64 && encoded - 1u64 < MAX_CONSTANT_REACHES {
-                                true -> ReachLookupResult {
-                                        found: true,
-                                        start: acc.reach_starts[encoded - 1u64],
-                                        len: acc.reach_lens[encoded - 1u64]
-                                    },
-                                false -> ReachLookupResult { found: false, start: 0u64, len: 0u64 }
-                            }
-                        }
-                    }
-                }
-            }
-    }
-}
-
-public machine accounting_record_constant_reach(
-    acc: @mutable SourceCompletionAccounting,
-    symbol: SymbolKey,
-    reached: @[SymbolKey]
-) -> bool {
-    let plen: u64 = acc.reach_pool_len;
-    match acc.reach_count <= MAX_CONSTANT_REACHES && plen <= MAX_REACH_POOL && reached.length <= MAX_REACH_POOL - plen {
-        false -> false,
-        true ->
-            match !acc.reach_promoted {
-                true -> {
-                    let existing_index: u64 = reach_find_inline(@acc.reach_keys[..], acc.reach_count, symbol, 0u64);
-                    match existing_index < MAX_CONSTANT_REACHES {
-                        true -> {
-                            copy_pool(acc, reached, 0u64, plen);
-                            acc.reach_starts[existing_index] = plen;
-                            acc.reach_lens[existing_index] = reached.length;
-                            acc.reach_pool_len = plen + reached.length;
-                            true
-                        },
-                        false ->
-                            match acc.reach_count < MAX_CONSTANT_REACHES {
-                                false -> false,
-                                true -> {
-                                    let entry_index: u64 = acc.reach_count;
-                                    copy_pool(acc, reached, 0u64, plen);
-                                    acc.reach_keys[entry_index] = symbol;
-                                    acc.reach_starts[entry_index] = plen;
-                                    acc.reach_lens[entry_index] = reached.length;
-                                    acc.reach_count = entry_index + 1u64;
-                                    acc.reach_pool_len = plen + reached.length;
-                                    match acc.reach_count > ACCOUNTING_INLINE_LIMIT {
-                                        true -> {
-                                            acc.reach_promoted = true;
-                                            reach_promote_loop(acc, 0u64);
-                                        },
-                                        false -> {}
-                                    };
-                                    true
-                                }
-                            }
-                    }
-                },
-                false -> {
-                    let start_slot: u64 = hash_symbol_key(symbol) & ACCOUNTING_SLOT_MASK;
-                    let slot: u64 = reach_probe_slot(@acc.reach_keys[..], @acc.reach_slots[..], symbol, start_slot, ACCOUNTING_SLOT_COUNT);
-                    match slot < ACCOUNTING_SLOT_COUNT {
-                        false -> false,
-                        true -> {
-                            let encoded: u64 = acc.reach_slots[slot] as u64;
-                            match encoded > 0u64 {
-                                true ->
-                                    match encoded - 1u64 < MAX_CONSTANT_REACHES {
-                                        true -> {
-                                            copy_pool(acc, reached, 0u64, plen);
-                                            acc.reach_starts[encoded - 1u64] = plen;
-                                            acc.reach_lens[encoded - 1u64] = reached.length;
-                                            acc.reach_pool_len = plen + reached.length;
-                                            true
-                                        },
-                                        false -> false
-                                    },
-                                false ->
-                                    match acc.reach_count < MAX_CONSTANT_REACHES {
-                                        false -> false,
-                                        true -> {
-                                            let entry_index: u64 = acc.reach_count;
-                                            copy_pool(acc, reached, 0u64, plen);
-                                            acc.reach_keys[entry_index] = symbol;
-                                            acc.reach_starts[entry_index] = plen;
-                                            acc.reach_lens[entry_index] = reached.length;
-                                            acc.reach_count = entry_index + 1u64;
-                                            acc.reach_pool_len = plen + reached.length;
-                                            acc.reach_slots[slot] = (entry_index + 1u64) as u16;
-                                            true
-                                        }
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
-    }
-
-    machine copy_pool(
-        acc: @mutable SourceCompletionAccounting,
-        src: @[SymbolKey],
-        i: u64,
-        dst: u64
-    )
-        requires i <= src.length && dst <= MAX_REACH_POOL
-        terminates by src.length - i {
-        transition i < src.length && dst < MAX_REACH_POOL {
-            true -> {
-                acc.reach_pool[dst] = src[i];
-                copy_pool(acc, src, i + 1u64, dst + 1u64)
-            },
-            _ -> {}
-        }
-    }
-}
-
-public machine accounting_push_receipt(
-    acc: @mutable SourceCompletionAccounting,
-    rec: PureEvaluationReceipt
-) -> bool {
-    match acc.receipt_count < MAX_RECEIPTS {
-        true -> {
-            let idx: u64 = acc.receipt_count;
-            acc.receipts[idx] = rec;
-            acc.receipt_count = idx + 1u64;
-            true
-        },
-        _ -> false
-    }
-}
-
-public machine accounting_has_complete_usage(
-    acc: @SourceCompletionAccounting
-) -> bool {
-    match acc.receipt_count <= MAX_RECEIPTS {
-        true -> scan(acc, 0u64, acc.receipt_count),
-        _ -> false
-    }
-
-    machine scan(
-        acc: @SourceCompletionAccounting,
-        i: u64,
-        n: u64
-    ) -> bool
-        requires n <= MAX_RECEIPTS && i <= n
-        terminates by n - i {
-        transition i < n {
-            true ->
-                match receipt_has_complete_usage(@acc.receipts[i]) {
-                    true -> scan(acc, i + 1u64, n),
-                    _ -> false
-                },
-            _ -> true
-        }
-    }
-}
-
-public machine accounting_validate_charges(
-    acc: @SourceCompletionAccounting
-) -> u8 {
-    match acc.receipt_count <= MAX_RECEIPTS {
-        true -> scan(acc, 0u64, acc.receipt_count),
-        _ -> CHARGE_ERR_POLICY_CHANGED
-    }
-
-    machine scan(
-        acc: @SourceCompletionAccounting,
-        i: u64,
-        n: u64
-    ) -> u8
-        requires n <= MAX_RECEIPTS && i <= n
-        terminates by n - i {
-        transition i < n {
-            true -> {
-                let st: u8 = receipt_validate_charge(@acc.receipts[i]);
-                match st == CHARGE_OK {
-                    true -> scan(acc, i + 1u64, n),
-                    _ -> st
-                }
-            },
-            _ -> CHARGE_OK
-        }
-    }
-}
-
-machine contains_occurrence(
-    acc: @SourceCompletionAccounting,
-    limit: u64,
-    kind: u8,
-    occ_id: u64
-) -> bool
-    requires limit <= MAX_RECEIPTS {
-    scan(acc, 0u64, limit, kind, occ_id)
-
-    machine scan(
-        acc: @SourceCompletionAccounting,
-        i: u64,
-        limit: u64,
-        kind: u8,
-        occ_id: u64
-    ) -> bool
-        requires limit <= MAX_RECEIPTS && i <= limit
-        terminates by limit - i {
-        transition i < limit {
-            true ->
-                match acc.receipts[i].record_kind == kind && acc.receipts[i].occurrence_id == occ_id {
-                    true -> true,
-                    _ -> scan(acc, i + 1u64, limit, kind, occ_id)
-                },
-            _ -> false
-        }
-    }
-}
-
-// Appends `other` into `dst`, preserving existing occurrences and incoming
-// receipt order while deduplicating by `(record_kind, occurrence_id)`.
-// Merges sorted `constant_inputs` and `constant_reaches` (overwrite-latest).
-public machine accounting_append(
-    dst: @mutable SourceCompletionAccounting,
-    other: @SourceCompletionAccounting
-) -> bool {
-    let ok_in: bool = match other.const_input_count <= MAX_CONSTANT_INPUTS {
-        true -> merge_inputs(dst, other, 0u64, other.const_input_count),
-        _ -> false
-    };
-    let ok_reach: bool = match ok_in && other.reach_count <= MAX_CONSTANT_REACHES {
-        true -> merge_reaches(dst, other, 0u64, other.reach_count),
-        _ -> false
-    };
-    match ok_reach && other.receipt_count <= MAX_RECEIPTS && dst.receipt_count <= MAX_RECEIPTS {
-        true -> merge_receipts(dst, other, 0u64, other.receipt_count),
-        _ -> false
-    }
-
-    machine merge_inputs(
-        dst: @mutable SourceCompletionAccounting,
-        other: @SourceCompletionAccounting,
-        i: u64,
-        n: u64
-    ) -> bool
-        requires n <= MAX_CONSTANT_INPUTS && i <= n
-        terminates by n - i {
-        transition i < n {
-            true ->
-                match accounting_record_constant_input(dst, other.const_input_tokens[i]) {
-                    true -> merge_inputs(dst, other, i + 1u64, n),
-                    _ -> false
-                },
-            _ -> true
-        }
-    }
-
-    machine merge_reaches(
-        dst: @mutable SourceCompletionAccounting,
-        other: @SourceCompletionAccounting,
-        i: u64,
-        n: u64
-    ) -> bool
-        requires n <= MAX_CONSTANT_REACHES && i <= n
-        terminates by n - i {
-        transition i < n {
-            true -> {
-                let s: u64 = other.reach_starts[i];
-                let l: u64 = other.reach_lens[i];
-                match s <= MAX_REACH_POOL && l <= MAX_REACH_POOL - s {
-                    true ->
-                        match accounting_record_constant_reach(dst, other.reach_keys[i], @other.reach_pool[s..s + l]) {
-                            true -> merge_reaches(dst, other, i + 1u64, n),
-                            _ -> false
-                        },
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
-    }
-
-    machine merge_receipts(
-        dst: @mutable SourceCompletionAccounting,
-        other: @SourceCompletionAccounting,
-        i: u64,
-        n: u64
-    ) -> bool
-        requires n <= MAX_RECEIPTS && i <= n
-        terminates by n - i {
-        transition i < n {
-            true -> {
-                let rec: PureEvaluationReceipt = other.receipts[i];
-                let cur: u64 = dst.receipt_count;
-                match cur <= MAX_RECEIPTS {
-                    true ->
-                        match contains_occurrence(dst, cur, rec.record_kind, rec.occurrence_id) {
-                            true -> merge_receipts(dst, other, i + 1u64, n),
-                            _ ->
-                                match accounting_push_receipt(dst, rec) {
-                                    true -> merge_receipts(dst, other, i + 1u64, n),
-                                    _ -> false
-                                }
-                        },
-                    _ -> false
-                }
-            },
-            _ -> true
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Unbounded caller-slice accounting API (lifts MAX_RECEIPTS=64,
-// MAX_CONSTANT_INPUTS=32, MAX_CONSTANT_REACHES=32, MAX_REACH_POOL=128,
-// and ACCOUNTING_SLOT_COUNT=64).
-// ---------------------------------------------------------------------------
-
-public data ConstantInputCursor [copy] {
-    count: u64;
-    promoted: bool;
-}
-
 public data ConstantReachCursor [copy] {
     count: u64;
     pool_len: u64;
@@ -869,12 +185,7 @@ public data ConstantReachCursor [copy] {
 
 public data ReceiptCursor [copy] {
     count: u64;
-}
-
-public machine constant_input_cursor_init(
-) -> ConstantInputCursor
-    ensures result.count == 0u64 && !result.promoted {
-    ConstantInputCursor { count: 0u64, promoted: false }
+    attribution_len: u64;
 }
 
 public machine constant_reach_cursor_init(
@@ -886,7 +197,19 @@ public machine constant_reach_cursor_init(
 public machine receipt_cursor_init(
 ) -> ReceiptCursor
     ensures result.count == 0u64 {
-    ReceiptCursor { count: 0u64 }
+    ReceiptCursor { count: 0u64, attribution_len: 0u64 }
+}
+
+public machine accounting_release_constant_inputs(
+    reaches: @mutable ConstantReachCursor
+)
+    ensures
+    reaches.count == 0u64 &&
+    reaches.pool_len == 0u64 && !
+    reaches.promoted {
+    reaches.count = 0u64;
+    reaches.pool_len = 0u64;
+    reaches.promoted = false;
 }
 
 machine zero_u32_slice(
@@ -926,182 +249,6 @@ machine place_u32_slot(
                         false -> 0u64
                     };
                     place_u32_slot(slots, entry_index, next_slot, remaining_probes - 1u64)
-                }
-            }
-    }
-}
-
-machine const_input_find_inline_slice(
-    tokens: @[u64],
-    count: u64,
-    token: u64,
-    position: u64
-) -> u64
-    requires position <= count && count <= tokens.length
-    ensures result <= count
-    terminates by count - position {
-    transition position == count {
-        true -> count,
-        false ->
-            match tokens[position] == token {
-                true -> position,
-                false -> const_input_find_inline_slice(tokens, count, token, position + 1u64)
-            }
-    }
-}
-
-machine const_input_probe_u32_slot(
-    tokens: @[u64],
-    slots: @[u32],
-    token: u64,
-    slot_position: u64,
-    remaining_probes: u64
-) -> u64
-    requires slot_position < slots.length
-    ensures result <= slots.length
-    terminates by remaining_probes {
-    transition remaining_probes == 0u64 {
-        true -> slots.length,
-        false -> {
-            let encoded: u64 = slots[slot_position] as u64;
-            match encoded > 0u64 {
-                false -> slot_position,
-                true -> {
-                    let entry_index: u64 = encoded - 1u64;
-                    match entry_index < tokens.length && tokens[entry_index] == token {
-                        true -> slot_position,
-                        false -> {
-                            let next_slot: u64 = match slot_position + 1u64 < slots.length {
-                                true -> slot_position + 1u64,
-                                false -> 0u64
-                            };
-                            const_input_probe_u32_slot(tokens, slots, token, next_slot, remaining_probes - 1u64)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine promote_const_inputs_into(
-    tokens: @[u64],
-    count: u64,
-    slots: @mutable [u32],
-    entry_index: u64
-) -> bool
-    requires count <= tokens.length && entry_index <= count && slots.length > 0u64
-    terminates by count - entry_index {
-    transition entry_index == count {
-        true -> true,
-        false ->
-            match entry_index < 4294967295u64 {
-                false -> false,
-                true -> {
-                    let start_slot: u64 = hash_u64_token(tokens[entry_index]) % slots.length;
-                    match place_u32_slot(slots, entry_index, start_slot, slots.length) {
-                        false -> false,
-                        true -> promote_const_inputs_into(tokens, count, slots, entry_index + 1u64)
-                    }
-                }
-            }
-    }
-}
-
-public machine accounting_has_constant_input_from(
-    tokens: @[u64],
-    count: u64,
-    slots: @[u32],
-    promoted: bool,
-    token: u64
-) -> bool
-    requires count <= tokens.length {
-    match !promoted {
-        true -> const_input_find_inline_slice(tokens, count, token, 0u64) < count,
-        false ->
-            match slots.length == 0u64 {
-                true -> false,
-                false -> {
-                    let start_slot: u64 = hash_u64_token(token) % slots.length;
-                    let slot: u64 = const_input_probe_u32_slot(tokens, slots, token, start_slot, slots.length);
-                    match slot < slots.length {
-                        true -> slots[slot] != 0u32,
-                        false -> false
-                    }
-                }
-            }
-    }
-}
-
-public machine accounting_record_constant_input_into(
-    tokens: @mutable [u64],
-    slots: @mutable [u32],
-    cursor: @mutable ConstantInputCursor,
-    token: u64
-) -> bool
-    requires cursor.count <= tokens.length
-    ensures cursor.count <= tokens.length {
-    match !cursor.promoted {
-        true ->
-            match const_input_find_inline_slice(@tokens[..], cursor.count, token, 0u64) < cursor.count {
-                true -> true,
-                false ->
-                    match cursor.count < tokens.length && cursor.count < 4294967295u64 {
-                        false -> false,
-                        true -> {
-                            let next_count: u64 = cursor.count + 1u64;
-                            match next_count > ACCOUNTING_INLINE_LIMIT {
-                                true ->
-                                    match slots.length >= next_count {
-                                        false -> false,
-                                        true -> {
-                                            let entry_index: u64 = cursor.count;
-                                            tokens[entry_index] = token;
-                                            zero_u32_slice(slots, 0u64);
-                                            match promote_const_inputs_into(@tokens[..], next_count, slots, 0u64) {
-                                                false -> false,
-                                                true -> {
-                                                    cursor.count = next_count;
-                                                    cursor.promoted = true;
-                                                    true
-                                                }
-                                            }
-                                        }
-                                    },
-                                false -> {
-                                    let entry_index: u64 = cursor.count;
-                                    tokens[entry_index] = token;
-                                    cursor.count = next_count;
-                                    true
-                                }
-                            }
-                        }
-                    }
-            },
-        false ->
-            match slots.length == 0u64 {
-                true -> false,
-                false -> {
-                    let start_slot: u64 = hash_u64_token(token) % slots.length;
-                    let slot: u64 = const_input_probe_u32_slot(@tokens[..], @slots[..], token, start_slot, slots.length);
-                    match slot < slots.length {
-                        false -> false,
-                        true ->
-                            match slots[slot] != 0u32 {
-                                true -> true,
-                                false ->
-                                    match cursor.count < tokens.length && cursor.count < 4294967295u64 {
-                                        false -> false,
-                                        true -> {
-                                            let entry_index: u64 = cursor.count;
-                                            tokens[entry_index] = token;
-                                            cursor.count = entry_index + 1u64;
-                                            slots[slot] = (entry_index + 1u64) as u32;
-                                            true
-                                        }
-                                    }
-                            }
-                    }
                 }
             }
     }
@@ -1397,21 +544,49 @@ public machine accounting_record_constant_reach_into(
     record_constant_reach_span_into(reach_keys, reach_starts, reach_lens, reach_slots, reach_pool, cursor, symbol, reached, 0u64, reached.length)
 }
 
+// A receipt can come from another account. Copy the attribution span
+// before publishing the row, rebasing it into this account's pool.
 public machine accounting_push_receipt_into(
     receipts: @mutable [PureEvaluationReceipt],
+    attribution: @mutable [u64],
     cursor: @mutable ReceiptCursor,
-    rec: PureEvaluationReceipt
+    rec: PureEvaluationReceipt,
+    source: @[u64]
 ) -> bool
     requires cursor.count <= receipts.length
     ensures cursor.count <= receipts.length {
-    match cursor.count < receipts.length {
+    transition cursor.count < receipts.length && cursor.attribution_len <= attribution.length && rec.attr_count <= attribution.length - cursor.attribution_len
+            && rec.attr_start <= source.length && rec.attr_count <= source.length - rec.attr_start {
+        false -> false,
         true -> {
-            let idx: u64 = cursor.count;
-            receipts[idx] = rec;
-            cursor.count = idx + 1u64;
+            let start: u64 = cursor.attribution_len;
+            let index: u64 = cursor.count;
+            copy_units(attribution, start, source, rec.attr_start, rec.attr_count, 0u64);
+            receipts[index] = rec;
+            receipts[index].attr_start = start;
+            cursor.attribution_len = start + rec.attr_count;
+            cursor.count = index + 1u64;
             true
-        },
-        _ -> false
+        }
+    }
+
+    machine copy_units(
+        dst: @mutable [u64],
+        start: u64,
+        src: @[u64],
+        offset: u64,
+        count: u64,
+        i: u64
+    )
+        requires start <= dst.length && count <= dst.length - start && offset <= src.length && count <= src.length - offset && i <= count
+        terminates by count - i {
+        transition i < count {
+            false -> {},
+            true -> {
+                dst[start + i] = src[offset + i];
+                copy_units(dst, start, src, offset, count, i + 1u64)
+            }
+        }
     }
 }
 
@@ -1433,22 +608,24 @@ public machine accounting_has_complete_usage_from(
             true ->
                 match receipt_has_complete_usage(@receipts[i]) {
                     true -> scan(receipts, i + 1u64, n),
-                    _ -> false
+                    false -> false
                 },
-            _ -> true
+            false -> true
         }
     }
 }
 
 public machine accounting_validate_charges_from(
     receipts: @[PureEvaluationReceipt],
+    attribution: @[u64],
     count: u64
 ) -> u8
     requires count <= receipts.length {
-    scan(receipts, 0u64, count)
+    scan(receipts, attribution, 0u64, count)
 
     machine scan(
         receipts: @[PureEvaluationReceipt],
+        attribution: @[u64],
         i: u64,
         n: u64
     ) -> u8
@@ -1456,13 +633,13 @@ public machine accounting_validate_charges_from(
         terminates by n - i {
         transition i < n {
             true -> {
-                let st: u8 = receipt_validate_charge(@receipts[i]);
+                let st: u8 = receipt_validate_charge(@receipts[i], attribution);
                 match st == CHARGE_OK {
-                    true -> scan(receipts, i + 1u64, n),
-                    _ -> st
+                    true -> scan(receipts, attribution, i + 1u64, n),
+                    false -> st
                 }
             },
-            _ -> CHARGE_OK
+            false -> CHARGE_OK
         }
     }
 }
@@ -1470,7 +647,7 @@ public machine accounting_validate_charges_from(
 machine contains_occurrence_slice(
     receipts: @[PureEvaluationReceipt],
     limit: u64,
-    kind: u8,
+    kind: ReceiptKind,
     occ_id: u64
 ) -> bool
     requires limit <= receipts.length {
@@ -1480,30 +657,28 @@ machine contains_occurrence_slice(
         receipts: @[PureEvaluationReceipt],
         i: u64,
         limit: u64,
-        kind: u8,
+        kind: ReceiptKind,
         occ_id: u64
     ) -> bool
         requires limit <= receipts.length && i <= limit
         terminates by limit - i {
         transition i < limit {
             true ->
-                match receipts[i].record_kind == kind && receipts[i].occurrence_id == occ_id {
+                match (receipts[i].kind in ReceiptKind::Invocation) == (kind in ReceiptKind::Invocation) && receipts[i].occurrence_id == occ_id {
                     true -> true,
-                    _ -> scan(receipts, i + 1u64, limit, kind, occ_id)
+                    false -> scan(receipts, i + 1u64, limit, kind, occ_id)
                 },
-            _ -> false
+            false -> false
         }
     }
 }
 
 // Appends caller-owned accounting slices from `src_*` into `dst_*`,
-// deduplicating receipts by `(record_kind, occurrence_id)`.
+// deduplicating receipts by `(kind, occurrence_id)`.
 public machine accounting_append_into(
     dst_receipts: @mutable [PureEvaluationReceipt],
+    dst_attribution: @mutable [u64],
     dst_receipt_cursor: @mutable ReceiptCursor,
-    dst_tokens: @mutable [u64],
-    dst_token_slots: @mutable [u32],
-    dst_input_cursor: @mutable ConstantInputCursor,
     dst_reach_keys: @mutable [SymbolKey],
     dst_reach_starts: @mutable [u64],
     dst_reach_lens: @mutable [u64],
@@ -1511,9 +686,8 @@ public machine accounting_append_into(
     dst_reach_pool: @mutable [SymbolKey],
     dst_reach_cursor: @mutable ConstantReachCursor,
     src_receipts: @[PureEvaluationReceipt],
+    src_attribution: @[u64],
     src_receipt_count: u64,
-    src_tokens: @[u64],
-    src_token_count: u64,
     src_reach_keys: @[SymbolKey],
     src_reach_starts: @[u64],
     src_reach_lens: @[u64],
@@ -1522,65 +696,37 @@ public machine accounting_append_into(
     src_reach_pool_len: u64
 ) -> bool
     requires dst_receipt_cursor.count <= dst_receipts.length
-        && dst_input_cursor.count <= dst_tokens.length
         && dst_reach_cursor.count <= dst_reach_keys.length
         && dst_reach_cursor.count <= dst_reach_starts.length
         && dst_reach_cursor.count <= dst_reach_lens.length
         && dst_reach_cursor.pool_len <= dst_reach_pool.length
         && src_receipt_count <= src_receipts.length
-        && src_token_count <= src_tokens.length
         && src_reach_count <= src_reach_keys.length
         && src_reach_count <= src_reach_starts.length
         && src_reach_count <= src_reach_lens.length
         && src_reach_pool_len <= src_reach_pool.length
     ensures dst_receipt_cursor.count <= dst_receipts.length
-        && dst_input_cursor.count <= dst_tokens.length
         && dst_reach_cursor.count <= dst_reach_keys.length
         && dst_reach_cursor.count <= dst_reach_starts.length
         && dst_reach_cursor.count <= dst_reach_lens.length
         && dst_reach_cursor.pool_len <= dst_reach_pool.length {
-    match merge_inputs(dst_tokens, dst_token_slots, dst_input_cursor, src_tokens, 0u64, src_token_count) {
+    match merge_reaches(
+            dst_reach_keys,
+            dst_reach_starts,
+            dst_reach_lens,
+            dst_reach_slots,
+            dst_reach_pool,
+            dst_reach_cursor,
+            src_reach_keys,
+            src_reach_starts,
+            src_reach_lens,
+            src_reach_pool,
+            src_reach_pool_len,
+            0u64,
+            src_reach_count
+        ) {
         false -> false,
-        true ->
-            match merge_reaches(
-                    dst_reach_keys,
-                    dst_reach_starts,
-                    dst_reach_lens,
-                    dst_reach_slots,
-                    dst_reach_pool,
-                    dst_reach_cursor,
-                    src_reach_keys,
-                    src_reach_starts,
-                    src_reach_lens,
-                    src_reach_pool,
-                    src_reach_pool_len,
-                    0u64,
-                    src_reach_count
-                ) {
-                false -> false,
-                true -> merge_receipts(dst_receipts, dst_receipt_cursor, src_receipts, 0u64, src_receipt_count)
-            }
-    }
-
-    machine merge_inputs(
-        dst_tokens: @mutable [u64],
-        dst_token_slots: @mutable [u32],
-        dst_cursor: @mutable ConstantInputCursor,
-        src_tokens: @[u64],
-        i: u64,
-        n: u64
-    ) -> bool
-        requires dst_cursor.count <= dst_tokens.length && n <= src_tokens.length && i <= n
-        ensures dst_cursor.count <= dst_tokens.length
-        terminates by n - i {
-        transition i < n {
-            true ->
-                match accounting_record_constant_input_into(dst_tokens, dst_token_slots, dst_cursor, src_tokens[i]) {
-                    true -> merge_inputs(dst_tokens, dst_token_slots, dst_cursor, src_tokens, i + 1u64, n),
-                    _ -> false
-                },
-            _ -> true
-        }
+        true -> merge_receipts(dst_receipts, dst_attribution, dst_receipt_cursor, src_receipts, src_attribution, 0u64, src_receipt_count)
     }
 
     machine merge_reaches(
@@ -1646,19 +792,21 @@ public machine accounting_append_into(
                                     i + 1u64,
                                     n
                                 ),
-                            _ -> false
+                            false -> false
                         },
-                    _ -> false
+                    false -> false
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 
     machine merge_receipts(
         dst_receipts: @mutable [PureEvaluationReceipt],
+        dst_attribution: @mutable [u64],
         dst_cursor: @mutable ReceiptCursor,
         src_receipts: @[PureEvaluationReceipt],
+        src_attribution: @[u64],
         i: u64,
         n: u64
     ) -> bool
@@ -1668,16 +816,16 @@ public machine accounting_append_into(
         transition i < n {
             true -> {
                 let rec: PureEvaluationReceipt = src_receipts[i];
-                match contains_occurrence_slice(@dst_receipts[..], dst_cursor.count, rec.record_kind, rec.occurrence_id) {
-                    true -> merge_receipts(dst_receipts, dst_cursor, src_receipts, i + 1u64, n),
-                    _ ->
-                        match accounting_push_receipt_into(dst_receipts, dst_cursor, rec) {
-                            true -> merge_receipts(dst_receipts, dst_cursor, src_receipts, i + 1u64, n),
-                            _ -> false
+                match contains_occurrence_slice(@dst_receipts[..], dst_cursor.count, rec.kind, rec.occurrence_id) {
+                    true -> merge_receipts(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, i + 1u64, n),
+                    false ->
+                        match accounting_push_receipt_into(dst_receipts, dst_attribution, dst_cursor, rec, src_attribution) {
+                            true -> merge_receipts(dst_receipts, dst_attribution, dst_cursor, src_receipts, src_attribution, i + 1u64, n),
+                            false -> false
                         }
                 }
             },
-            _ -> true
+            false -> true
         }
     }
 }

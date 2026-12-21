@@ -1,23 +1,9 @@
 use {compiler_build_model}/contracts.omg as c;
 use accounting.omg as acc;
-
-public data AccountingTestBufs {
-    acc_a: |acc|::SourceCompletionAccounting;
-    acc_b: |acc|::SourceCompletionAccounting;
-}
-
-public data AccountingTestFn = machine(bufs: @mutable AccountingTestBufs) crashes? Trap;
-
-public machine with_accounting_bufs<const Test: AccountingTestFn>()
-    crashes? Trap {
-    mutable bufs: AccountingTestBufs;
-    Test(@mutable bufs);
-}
+use {build_time_evaluation}/receipts.omg as policy;
 
 public trait EvaluationReceiptsTests {
-    machine run(
-        bufs: @mutable AccountingTestBufs
-    )
+    machine run()
         crashes? Trap;
 }
 
@@ -40,7 +26,7 @@ machine valid_usage(
         measurement: |c|::measurement_current(),
         usage_schema_version: |c|::CURRENT_USAGE_SCHEMA_VERSION,
         step_schedule_marker: |c|::CURRENT_WORK_SCHEDULE_MARKER,
-        invocation_work_budget: |acc|::PURE_PSI_WORK_BUDGET,
+        invocation_work_budget: |policy|::PURE_PSI_WORK_BUDGET,
         has_sponsor_schema_version: false,
         sponsor_schema_version: 0u32,
         has_session_work_budget: false,
@@ -73,67 +59,48 @@ machine valid_usage(
 }
 
 machine make_receipt(
-    kind: u8,
+    kind: |acc|::ReceiptKind,
     occ_id: u64,
-    outcome_kind: u8,
+    outcome: |acc|::EvaluationOutcome,
     has_exec: bool,
     work_units: u64,
-    req_const: bool,
-    src_token: u64
+    req_const: bool
 ) -> |acc|::PureEvaluationReceipt {
     |acc|::PureEvaluationReceipt {
-        record_kind: kind,
+        kind: kind,
         occurrence_id: occ_id,
         machine_sym: |acc|::SymbolKey { arena_index: 10u32, generation: 1u32 },
         requester_sym: |acc|::SymbolKey { arena_index: 20u32, generation: 1u32 },
         caller_sym: |acc|::SymbolKey { arena_index: 30u32, generation: 1u32 },
         requested_by_constant: req_const,
-        requesting_source_token: src_token,
         arguments_token: 101u64,
         inputs_token: 202u64,
         has_execution: has_exec,
         execution_inputs_ok: true,
         execution_total_units: work_units,
-        outcome_kind: outcome_kind,
+        outcome: outcome,
         usage_schedule_marker: |c|::CURRENT_WORK_SCHEDULE_MARKER,
         usage_total_units: work_units,
-        attr_count: 2u64,
-        attr_units: [
-            work_units / 2u64,
-            work_units - work_units / 2u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64
-        ],
+        attr_start: 0u64,
+        attr_count: 1u64,
         storage_usage: valid_usage(work_units)
     }
 }
 
-public machine test_receipt_charge_validation_and_site_checks(
-    bufs: @mutable AccountingTestBufs
-)
+public machine test_receipt_charge_validation_and_site_checks()
     satisfies EvaluationReceiptsTests::run
     crashes? Trap {
-    |acc|::accounting_init(@mutable bufs.acc_a);
-    let ok_inv: |acc|::PureEvaluationReceipt = make_receipt(|acc|::REC_KIND_INVOCATION, 1u64, |acc|::OUTCOME_MATERIALIZED, true, 500u64, false, 0u64);
-    require_ok(|acc|::receipt_validate_charge(@ok_inv) == |acc|::CHARGE_OK);
+    let units: [u64; 1] = [500u64];
+    let failed_units: [u64; 1] = [50u64];
+    let ok_inv: |acc|::PureEvaluationReceipt = make_receipt(|acc|::ReceiptKind::Invocation, 1u64, |acc|::EvaluationOutcome::Materialized, true, 500u64, false);
+    require_ok(|acc|::receipt_validate_charge(@ok_inv, @units[..]) == |acc|::CHARGE_OK);
     require_ok(|acc|::receipt_has_complete_usage(@ok_inv));
     require_ok(|acc|::receipt_require_site(
         @ok_inv,
         |acc|::SymbolKey { arena_index: 10u32, generation: 1u32 },
         |acc|::SymbolKey { arena_index: 20u32, generation: 1u32 },
         |acc|::SymbolKey { arena_index: 30u32, generation: 1u32 },
+        false,
         101u64,
         202u64
     ) == |acc|::CHARGE_OK);
@@ -142,63 +109,75 @@ public machine test_receipt_charge_validation_and_site_checks(
         |acc|::SymbolKey { arena_index: 10u32, generation: 1u32 },
         |acc|::SymbolKey { arena_index: 20u32, generation: 1u32 },
         |acc|::SymbolKey { arena_index: 30u32, generation: 1u32 },
+        false,
         999u64,
         202u64
     ) == |acc|::CHARGE_ERR_SITE_MISMATCH);
 
+    require_ok(|acc|::receipt_require_site(@ok_inv, ok_inv.machine_sym, ok_inv.requester_sym, ok_inv.caller_sym, true, 101u64, 202u64) == |acc|::CHARGE_ERR_SITE_MISMATCH);
+
     // Failed invocation without execution is valid but incomplete.
-    let failed_inv: |acc|::PureEvaluationReceipt = make_receipt(|acc|::REC_KIND_INVOCATION, 2u64, |acc|::OUTCOME_FAILED, false, 50u64, false, 0u64);
-    require_ok(|acc|::receipt_validate_charge(@failed_inv) == |acc|::CHARGE_OK);
+    let failed_inv: |acc|::PureEvaluationReceipt = make_receipt(|acc|::ReceiptKind::Invocation, 2u64, |acc|::EvaluationOutcome::Failed, false, 50u64, false);
+    require_ok(|acc|::receipt_validate_charge(@failed_inv, @failed_units[..]) == |acc|::CHARGE_OK);
     require_ok(!|acc|::receipt_has_complete_usage(@failed_inv));
 
     // Materialized invocation without execution is rejected.
-    let no_exec: |acc|::PureEvaluationReceipt = make_receipt(|acc|::REC_KIND_INVOCATION, 3u64, |acc|::OUTCOME_MATERIALIZED, false, 50u64, false, 0u64);
-    require_ok(|acc|::receipt_validate_charge(@no_exec) == |acc|::CHARGE_ERR_MISSING_EXECUTION);
+    let no_exec: |acc|::PureEvaluationReceipt = make_receipt(|acc|::ReceiptKind::Invocation, 3u64, |acc|::EvaluationOutcome::Materialized, false, 50u64, false);
+    require_ok(|acc|::receipt_validate_charge(@no_exec, @failed_units[..]) == |acc|::CHARGE_ERR_MISSING_EXECUTION);
 
     // Returned outcome on invocation is rejected.
-    let ret_inv: |acc|::PureEvaluationReceipt = make_receipt(|acc|::REC_KIND_INVOCATION, 4u64, |acc|::OUTCOME_RETURNED, true, 50u64, false, 0u64);
-    require_ok(|acc|::receipt_validate_charge(@ret_inv) == |acc|::CHARGE_ERR_RETURNED_NOT_MATERIALIZED);
+    let ret_inv: |acc|::PureEvaluationReceipt = make_receipt(|acc|::ReceiptKind::Invocation, 4u64, |acc|::EvaluationOutcome::Returned, true, 50u64, false);
+    require_ok(|acc|::receipt_validate_charge(@ret_inv, @failed_units[..]) == |acc|::CHARGE_ERR_RETURNED_NOT_MATERIALIZED);
 
     // Exceeding PURE_PSI_WORK_BUDGET is rejected.
     let over_budget: |acc|::PureEvaluationReceipt = make_receipt(
-        |acc|::REC_KIND_INVOCATION,
+        |acc|::ReceiptKind::Invocation,
         5u64,
-        |acc|::OUTCOME_MATERIALIZED,
+        |acc|::EvaluationOutcome::Materialized,
         true,
-        |acc|::PURE_PSI_WORK_BUDGET + 1u64,
-        false,
-        0u64
+        |policy|::PURE_PSI_WORK_BUDGET + 1u64,
+        false
     );
-    require_ok(|acc|::receipt_validate_charge(@over_budget) == |acc|::CHARGE_ERR_POLICY_CHANGED);
+    require_ok(|acc|::receipt_validate_charge(@over_budget, @units[..]) == |acc|::CHARGE_ERR_POLICY_CHANGED);
 
     // Tampered execution units, attribution sum, and storage work_units are rejected.
     mutable bad_exec: |acc|::PureEvaluationReceipt = ok_inv;
     bad_exec.execution_total_units = 499u64;
-    require_ok(|acc|::receipt_validate_charge(@bad_exec) == |acc|::CHARGE_ERR_EXECUTION_USAGE_CHANGED);
+    require_ok(|acc|::receipt_validate_charge(@bad_exec, @units[..]) == |acc|::CHARGE_ERR_EXECUTION_USAGE_CHANGED);
 
-    mutable bad_attr: |acc|::PureEvaluationReceipt = ok_inv;
-    bad_attr.attr_units[0u64] = 1u64;
-    require_ok(|acc|::receipt_validate_charge(@bad_attr) == |acc|::CHARGE_ERR_ATTRIBUTION_INCONSISTENT);
+    require_ok(|acc|::receipt_validate_charge(@ok_inv, @failed_units[..]) == |acc|::CHARGE_ERR_ATTRIBUTION_INCONSISTENT);
 
     mutable bad_storage: |acc|::PureEvaluationReceipt = ok_inv;
     bad_storage.storage_usage.work_units = 400u64;
-    require_ok(|acc|::receipt_validate_charge(@bad_storage) == |acc|::CHARGE_ERR_WORK_STORAGE_MISMATCH);
+    require_ok(|acc|::receipt_validate_charge(@bad_storage, @units[..]) == |acc|::CHARGE_ERR_WORK_STORAGE_MISMATCH);
 }
 
-public machine test_constant_inputs_reaches_and_release(
-    bufs: @mutable AccountingTestBufs
-)
+public machine test_receipt_rejects_invalid_attribution_spans_and_charges()
     satisfies EvaluationReceiptsTests::run
     crashes? Trap {
-    |acc|::accounting_init(@mutable bufs.acc_a);
-    let rec_const: |acc|::PureEvaluationReceipt = make_receipt(|acc|::REC_KIND_INVOCATION, 10u64, |acc|::OUTCOME_MATERIALIZED, true, 120u64, true, 777u64);
-    require_ok(|acc|::accounting_require_constant_input(@bufs.acc_a, @rec_const) == |acc|::CHARGE_ERR_CONSTANT_INPUT_MISSING);
-    require_ok(|acc|::accounting_record_constant_input(@mutable bufs.acc_a, 900u64));
-    require_ok(|acc|::accounting_record_constant_input(@mutable bufs.acc_a, 777u64));
-    require_ok(|acc|::accounting_record_constant_input(@mutable bufs.acc_a, 777u64));
-    require_ok(bufs.acc_a.const_input_count == 2u64);
-    require_ok(|acc|::accounting_require_constant_input(@bufs.acc_a, @rec_const) == |acc|::CHARGE_OK);
+    mutable rec: |acc|::PureEvaluationReceipt = make_receipt(|acc|::ReceiptKind::CanonicalScalar, 7u64, |acc|::EvaluationOutcome::Returned, false, 1u64, false);
+    let attributes: [u64; 2] = [18446744073709551615u64, 1u64];
+    rec.attr_start = 18446744073709551615u64;
+    require_ok(|acc|::receipt_validate_charge(@rec, @attributes[..]) == |acc|::CHARGE_ERR_ATTRIBUTION_INCONSISTENT);
+    rec.attr_start = 0u64;
+    rec.attr_count = 2u64;
+    require_ok(|acc|::receipt_validate_charge(@rec, @attributes[..]) == |acc|::CHARGE_ERR_ATTRIBUTION_INCONSISTENT);
+    rec.attr_start = 1u64;
+    rec.attr_count = 1u64;
+    require_ok(|acc|::receipt_validate_charge(@rec, @attributes[..]) == |acc|::CHARGE_OK);
+    rec.usage_schedule_marker = 0u32;
+    require_ok(|acc|::receipt_validate_charge(@rec, @attributes[..]) == |acc|::CHARGE_ERR_POLICY_CHANGED);
+}
 
+public machine test_constant_reach_update_and_release()
+    satisfies EvaluationReceiptsTests::run
+    crashes? Trap {
+    mutable slots: [u32; 1];
+    mutable keys: [|acc|::SymbolKey; 2];
+    mutable starts: [u64; 2];
+    mutable lens: [u64; 2];
+    mutable pool: [|acc|::SymbolKey; 4];
+    mutable reaches: |acc|::ConstantReachCursor = |acc|::constant_reach_cursor_init();
     let k1: |acc|::SymbolKey = |acc|::SymbolKey { arena_index: 5u32, generation: 1u32 };
     let k2: |acc|::SymbolKey = |acc|::SymbolKey { arena_index: 2u32, generation: 1u32 };
     let r_a: [|acc|::SymbolKey; 2] = [
@@ -206,134 +185,93 @@ public machine test_constant_inputs_reaches_and_release(
         |acc|::SymbolKey { arena_index: 101u32, generation: 1u32 }
     ];
     let r_b: [|acc|::SymbolKey; 1] = [|acc|::SymbolKey { arena_index: 200u32, generation: 2u32 }];
-    require_ok(|acc|::accounting_record_constant_reach(@mutable bufs.acc_a, k1, @r_a[..]));
-    require_ok(|acc|::accounting_record_constant_reach(@mutable bufs.acc_a, k2, @r_b[..]));
-    require_ok(bufs.acc_a.reach_count == 2u64);
+    require_ok(|acc|::accounting_record_constant_reach_into(
+        @mutable keys[..],
+        @mutable starts[..],
+        @mutable lens[..],
+        @mutable slots[..],
+        @mutable pool[..],
+        @mutable reaches,
+        k1,
+        @r_a[..]
+    ));
+    require_ok(|acc|::accounting_record_constant_reach_into(
+        @mutable keys[..],
+        @mutable starts[..],
+        @mutable lens[..],
+        @mutable slots[..],
+        @mutable pool[..],
+        @mutable reaches,
+        k2,
+        @r_b[..]
+    ));
+    require_ok(reaches.count == 2u64);
 
-    let lk1: |acc|::ReachLookupResult = |acc|::accounting_constant_reach(@bufs.acc_a, k1);
-    match lk1.found && lk1.len == 2u64 && lk1.start < |acc|::MAX_REACH_POOL {
-        true -> require_ok(bufs.acc_a.reach_pool[lk1.start].arena_index == 100u32),
+    let lk1: |acc|::ReachLookupResult = |acc|::accounting_constant_reach_from(
+        @keys[..],
+        @starts[..],
+        @lens[..],
+        reaches.count,
+        @slots[..],
+        reaches.promoted,
+        k1
+    );
+    match lk1.found && lk1.len == 2u64 && lk1.start < pool.length {
+        true -> require_ok(pool[lk1.start].arena_index == 100u32),
         _ -> {
             crash Trap;
         }
     };
 
-    let lk2: |acc|::ReachLookupResult = |acc|::accounting_constant_reach(@bufs.acc_a, k2);
-    match lk2.found && lk2.len == 1u64 && lk2.start < |acc|::MAX_REACH_POOL {
-        true -> require_ok(bufs.acc_a.reach_pool[lk2.start].arena_index == 200u32),
+    let lk2: |acc|::ReachLookupResult = |acc|::accounting_constant_reach_from(
+        @keys[..],
+        @starts[..],
+        @lens[..],
+        reaches.count,
+        @slots[..],
+        reaches.promoted,
+        k2
+    );
+    match lk2.found && lk2.len == 1u64 && lk2.start < pool.length {
+        true -> require_ok(pool[lk2.start].arena_index == 200u32),
         _ -> {
             crash Trap;
         }
     };
 
     // Overwrite k1 and verify updated slice.
-    require_ok(|acc|::accounting_record_constant_reach(@mutable bufs.acc_a, k1, @r_b[..]));
-    require_ok(bufs.acc_a.reach_count == 2u64);
-    let lk1_new: |acc|::ReachLookupResult = |acc|::accounting_constant_reach(@bufs.acc_a, k1);
-    match lk1_new.found && lk1_new.len == 1u64 && lk1_new.start < |acc|::MAX_REACH_POOL {
-        true -> require_ok(bufs.acc_a.reach_pool[lk1_new.start].arena_index == 200u32),
+    require_ok(|acc|::accounting_record_constant_reach_into(
+        @mutable keys[..],
+        @mutable starts[..],
+        @mutable lens[..],
+        @mutable slots[..],
+        @mutable pool[..],
+        @mutable reaches,
+        k1,
+        @r_b[..]
+    ));
+    require_ok(reaches.count == 2u64);
+    let lk1_new: |acc|::ReachLookupResult = |acc|::accounting_constant_reach_from(
+        @keys[..],
+        @starts[..],
+        @lens[..],
+        reaches.count,
+        @slots[..],
+        reaches.promoted,
+        k1
+    );
+    match lk1_new.found && lk1_new.len == 1u64 && lk1_new.start < pool.length {
+        true -> require_ok(pool[lk1_new.start].arena_index == 200u32),
         _ -> {
             crash Trap;
         }
     };
 
-    // Release clears constant inputs/reaches but preserves receipts.
-    require_ok(|acc|::accounting_push_receipt(@mutable bufs.acc_a, rec_const));
-    |acc|::accounting_release_constant_inputs(@mutable bufs.acc_a);
-    require_ok(bufs.acc_a.const_input_count == 0u64 && bufs.acc_a.reach_count == 0u64);
-    require_ok(bufs.acc_a.receipt_count == 1u64);
+    |acc|::accounting_release_constant_inputs(@mutable reaches);
+    require_ok(reaches.count == 0u64 && reaches.pool_len == 0u64);
 }
 
-public machine test_accounting_append_dedup_and_order(
-    bufs: @mutable AccountingTestBufs
-)
-    satisfies EvaluationReceiptsTests::run
-    crashes? Trap {
-    |acc|::accounting_init(@mutable bufs.acc_a);
-    |acc|::accounting_init(@mutable bufs.acc_b);
-
-    let r1: |acc|::PureEvaluationReceipt = make_receipt(|acc|::REC_KIND_CANONICAL_SCALAR, 10u64, |acc|::OUTCOME_RETURNED, false, 10u64, false, 0u64);
-    let r2: |acc|::PureEvaluationReceipt = make_receipt(|acc|::REC_KIND_INVOCATION, 20u64, |acc|::OUTCOME_MATERIALIZED, true, 20u64, false, 0u64);
-    let r3: |acc|::PureEvaluationReceipt = make_receipt(|acc|::REC_KIND_INVOCATION, 30u64, |acc|::OUTCOME_MATERIALIZED, true, 30u64, false, 0u64);
-    let r4: |acc|::PureEvaluationReceipt = make_receipt(|acc|::REC_KIND_CANONICAL_SCALAR, 40u64, |acc|::OUTCOME_RETURNED, false, 40u64, false, 0u64);
-
-    // acc_a has [r1, r2]; acc_b has [r3, r2 (dup of acc_a), r4, r3 (dup within acc_b)].
-    require_ok(|acc|::accounting_push_receipt(@mutable bufs.acc_a, r1));
-    require_ok(|acc|::accounting_push_receipt(@mutable bufs.acc_a, r2));
-    require_ok(|acc|::accounting_push_receipt(@mutable bufs.acc_b, r3));
-    require_ok(|acc|::accounting_push_receipt(@mutable bufs.acc_b, r2));
-    require_ok(|acc|::accounting_push_receipt(@mutable bufs.acc_b, r4));
-    require_ok(|acc|::accounting_push_receipt(@mutable bufs.acc_b, r3));
-
-    require_ok(|acc|::accounting_record_constant_input(@mutable bufs.acc_a, 100u64));
-    require_ok(|acc|::accounting_record_constant_input(@mutable bufs.acc_b, 50u64));
-    require_ok(|acc|::accounting_record_constant_input(@mutable bufs.acc_b, 100u64));
-
-    require_ok(|acc|::accounting_append(@mutable bufs.acc_a, @bufs.acc_b));
-    require_ok(bufs.acc_a.const_input_count == 2u64);
-    require_ok(|acc|::accounting_has_constant_input(@bufs.acc_a, 50u64) && |acc|::accounting_has_constant_input(@bufs.acc_a, 100u64));
-    require_ok(bufs.acc_a.receipt_count == 4u64);
-    require_ok(bufs.acc_a.receipts[0u64].occurrence_id == 10u64);
-    require_ok(bufs.acc_a.receipts[1u64].occurrence_id == 20u64);
-    require_ok(bufs.acc_a.receipts[2u64].occurrence_id == 30u64);
-    require_ok(bufs.acc_a.receipts[3u64].occurrence_id == 40u64);
-    require_ok(|acc|::accounting_has_complete_usage(@bufs.acc_a));
-    require_ok(|acc|::accounting_validate_charges(@bufs.acc_a) == |acc|::CHARGE_OK);
-}
-
-machine fill_constant_tables_reverse(
-    acc: @mutable |acc|::SourceCompletionAccounting,
-    current_id: u64,
-    min_id: u64
-)
-    requires current_id >= min_id && min_id >= 1u64 && current_id <= 32u64
-    terminates by current_id - min_id
-    crashes? Trap {
-    let key: |acc|::SymbolKey = |acc|::SymbolKey { arena_index: current_id as u32, generation: 1u32 };
-    let reached: [|acc|::SymbolKey; 1] = [|acc|::SymbolKey { arena_index: (current_id + 100u64) as u32, generation: 1u32 }];
-    require_ok(|acc|::accounting_record_constant_input(acc, current_id * 10u64));
-    require_ok(|acc|::accounting_record_constant_reach(acc, key, @reached[..]));
-    transition current_id == min_id {
-        true -> {},
-        false -> fill_constant_tables_reverse(acc, current_id - 1u64, min_id)
-    }
-}
-
-public machine test_constant_tables_promote_past_inline_threshold(
-    bufs: @mutable AccountingTestBufs
-)
-    satisfies EvaluationReceiptsTests::run
-    crashes? Trap {
-    |acc|::accounting_init(@mutable bufs.acc_a);
-    fill_constant_tables_reverse(@mutable bufs.acc_a, 24u64, 1u64);
-    require_ok(bufs.acc_a.const_input_promoted && bufs.acc_a.const_input_count == 24u64);
-    require_ok(bufs.acc_a.reach_promoted && bufs.acc_a.reach_count == 24u64);
-    require_ok(|acc|::accounting_has_constant_input(@bufs.acc_a, 70u64));
-    require_ok(!|acc|::accounting_has_constant_input(@bufs.acc_a, 999u64));
-    let k7: |acc|::SymbolKey = |acc|::SymbolKey { arena_index: 7u32, generation: 1u32 };
-    let hit7: |acc|::ReachLookupResult = |acc|::accounting_constant_reach(@bufs.acc_a, k7);
-    match hit7.found && hit7.len == 1u64 && hit7.start < |acc|::MAX_REACH_POOL {
-        true -> require_ok(bufs.acc_a.reach_pool[hit7.start].arena_index == 107u32),
-        _ -> {
-            crash Trap;
-        }
-    };
-    let overwrite_row: [|acc|::SymbolKey; 1] = [|acc|::SymbolKey { arena_index: 777u32, generation: 2u32 }];
-    require_ok(|acc|::accounting_record_constant_reach(@mutable bufs.acc_a, k7, @overwrite_row[..]));
-    require_ok(bufs.acc_a.reach_count == 24u64);
-    let updated7: |acc|::ReachLookupResult = |acc|::accounting_constant_reach(@bufs.acc_a, k7);
-    match updated7.found && updated7.len == 1u64 && updated7.start < |acc|::MAX_REACH_POOL {
-        true -> require_ok(bufs.acc_a.reach_pool[updated7.start].arena_index == 777u32),
-        _ -> {
-            crash Trap;
-        }
-    };
-}
-
-machine fill_unbounded_inputs_and_reaches(
-    tokens: @mutable [u64],
-    token_slots: @mutable [u32],
-    input_cursor: @mutable |acc|::ConstantInputCursor,
+machine fill_reaches(
     reach_keys: @mutable [|acc|::SymbolKey],
     reach_starts: @mutable [u64],
     reach_lens: @mutable [u64],
@@ -343,15 +281,13 @@ machine fill_unbounded_inputs_and_reaches(
     idx: u64,
     count: u64
 )
-    requires input_cursor.count <= tokens.length
-        && reach_cursor.count <= reach_keys.length
+    requires reach_cursor.count <= reach_keys.length
         && reach_cursor.count <= reach_starts.length
         && reach_cursor.count <= reach_lens.length
         && reach_cursor.pool_len <= reach_pool.length
         && idx <= count
         && count <= 128u64
-    ensures input_cursor.count <= tokens.length
-        && reach_cursor.count <= reach_keys.length
+    ensures reach_cursor.count <= reach_keys.length
         && reach_cursor.count <= reach_starts.length
         && reach_cursor.count <= reach_lens.length
         && reach_cursor.pool_len <= reach_pool.length
@@ -360,7 +296,6 @@ machine fill_unbounded_inputs_and_reaches(
     transition idx < count {
         false -> {},
         true -> {
-            require_ok(|acc|::accounting_record_constant_input_into(tokens, token_slots, input_cursor, 1000u64 + idx));
             let key: |acc|::SymbolKey = |acc|::SymbolKey { arena_index: (idx + 1u64) as u32, generation: 1u32 };
             let target_rows: [|acc|::SymbolKey; 2] = [
                 |acc|::SymbolKey { arena_index: (200u64 + idx) as u32, generation: 1u32 },
@@ -376,25 +311,14 @@ machine fill_unbounded_inputs_and_reaches(
                 key,
                 @target_rows[..]
             ));
-            fill_unbounded_inputs_and_reaches(
-                tokens,
-                token_slots,
-                input_cursor,
-                reach_keys,
-                reach_starts,
-                reach_lens,
-                reach_slots,
-                reach_pool,
-                reach_cursor,
-                idx + 1u64,
-                count
-            )
+            fill_reaches(reach_keys, reach_starts, reach_lens, reach_slots, reach_pool, reach_cursor, idx + 1u64, count)
         }
     }
 }
 
-machine fill_unbounded_receipts(
+machine fill_receipts(
     receipts: @mutable [|acc|::PureEvaluationReceipt],
+    attribution: @mutable [u64],
     cursor: @mutable |acc|::ReceiptCursor,
     idx: u64,
     count: u64
@@ -406,16 +330,17 @@ machine fill_unbounded_receipts(
     transition idx < count {
         false -> {},
         true -> {
-            mutable rec: |acc|::PureEvaluationReceipt;
-            rec.record_kind = |acc|::REC_KIND_CANONICAL_SCALAR;
-            rec.occurrence_id = idx + 1u64;
-            rec.outcome_kind = |acc|::OUTCOME_RETURNED;
-            rec.usage_schedule_marker = |c|::CURRENT_WORK_SCHEDULE_MARKER;
-            rec.usage_total_units = 10u64;
-            rec.attr_count = 1u64;
-            rec.attr_units[0u64] = 10u64;
-            require_ok(|acc|::accounting_push_receipt_into(receipts, cursor, rec));
-            fill_unbounded_receipts(receipts, cursor, idx + 1u64, count)
+            let rec: |acc|::PureEvaluationReceipt = make_receipt(
+                |acc|::ReceiptKind::CanonicalScalar,
+                idx + 1u64,
+                |acc|::EvaluationOutcome::Returned,
+                false,
+                idx + 1u64,
+                false
+            );
+            let units: [u64; 1] = [idx + 1u64];
+            require_ok(|acc|::accounting_push_receipt_into(receipts, attribution, cursor, rec, @units[..]));
+            fill_receipts(receipts, attribution, cursor, idx + 1u64, count)
         }
     }
 }
@@ -436,39 +361,35 @@ machine fill_attr_ones(
     }
 }
 
-public machine test_unbounded_accounting_slices_over_64(
-    bufs: @mutable AccountingTestBufs
-)
+public machine test_unbounded_accounting_slices_over_64()
     satisfies EvaluationReceiptsTests::run
     crashes? Trap {
-    // 1. Validate a receipt with 70 attribution rows (exceeding legacy MAX_ATTR_ROWS = 16).
+    // One invocation has as many attribution rows as the whole account has receipts.
     mutable attrs: [u64; 70];
     fill_attr_ones(@mutable attrs[..], 0u64, 70u64);
-    mutable big_rec: |acc|::PureEvaluationReceipt;
-    big_rec.record_kind = |acc|::REC_KIND_CANONICAL_SCALAR;
-    big_rec.outcome_kind = |acc|::OUTCOME_RETURNED;
-    big_rec.usage_schedule_marker = |c|::CURRENT_WORK_SCHEDULE_MARKER;
-    big_rec.usage_total_units = 70u64;
-    require_ok(|acc|::receipt_validate_charge_with_attrs(@big_rec, @attrs[..], 70u64) == |acc|::CHARGE_OK);
-    require_ok(|acc|::receipt_validate_charge_with_attrs(@big_rec, @attrs[..], 69u64) == |acc|::CHARGE_ERR_ATTRIBUTION_INCONSISTENT);
+    mutable big_rec: |acc|::PureEvaluationReceipt = make_receipt(
+        |acc|::ReceiptKind::Invocation,
+        1u64,
+        |acc|::EvaluationOutcome::Materialized,
+        true,
+        70u64,
+        false
+    );
+    big_rec.attr_count = 70u64;
+    require_ok(|acc|::receipt_validate_charge(@big_rec, @attrs[..]) == |acc|::CHARGE_OK);
+    require_ok(|acc|::receipt_validate_charge(@big_rec, @attrs[0..69]) == |acc|::CHARGE_ERR_ATTRIBUTION_INCONSISTENT);
 
-    // 2. Record 70 constant inputs (>32), 70 constant reaches (>32, 140 pool items >128), and 70 receipts (>64).
-    mutable tokens: [u64; 70];
-    mutable token_slots: [u32; 128];
-    mutable input_cursor: |acc|::ConstantInputCursor = |acc|::constant_input_cursor_init();
     mutable reach_keys: [|acc|::SymbolKey; 70];
     mutable reach_starts: [u64; 70];
     mutable reach_lens: [u64; 70];
     mutable reach_slots: [u32; 128];
-    mutable reach_pool: [|acc|::SymbolKey; 140];
+    mutable reach_pool: [|acc|::SymbolKey; 141];
     mutable reach_cursor: |acc|::ConstantReachCursor = |acc|::constant_reach_cursor_init();
-    mutable receipts: [|acc|::PureEvaluationReceipt; 70];
+    mutable receipts: [|acc|::PureEvaluationReceipt; 71];
+    mutable attribution: [u64; 140];
     mutable receipt_cursor: |acc|::ReceiptCursor = |acc|::receipt_cursor_init();
 
-    fill_unbounded_inputs_and_reaches(
-        @mutable tokens[..],
-        @mutable token_slots[..],
-        @mutable input_cursor,
+    fill_reaches(
         @mutable reach_keys[..],
         @mutable reach_starts[..],
         @mutable reach_lens[..],
@@ -478,14 +399,15 @@ public machine test_unbounded_accounting_slices_over_64(
         0u64,
         70u64
     );
-    fill_unbounded_receipts(@mutable receipts[..], @mutable receipt_cursor, 0u64, 70u64);
-    require_ok(input_cursor.promoted && input_cursor.count == 70u64);
+    fill_receipts(@mutable receipts[..], @mutable attribution[..], @mutable receipt_cursor, 0u64, 69u64);
+    require_ok(!|acc|::accounting_push_receipt_into(@mutable receipts[..], @mutable attribution[0..138], @mutable receipt_cursor, big_rec, @attrs[..]));
+    require_ok(!|acc|::accounting_push_receipt_into(@mutable receipts[..], @mutable attribution[..], @mutable receipt_cursor, big_rec, @attrs[0..69]));
+    require_ok(receipt_cursor.count == 69u64 && receipt_cursor.attribution_len == 69u64);
+    require_ok(|acc|::accounting_push_receipt_into(@mutable receipts[..], @mutable attribution[..], @mutable receipt_cursor, big_rec, @attrs[..]));
     require_ok(reach_cursor.promoted && reach_cursor.count == 70u64 && reach_cursor.pool_len == 140u64);
     require_ok(receipt_cursor.count == 70u64);
 
-    // Positive lookups past legacy caps (index 69 -> token 1069, key arena_index 70).
-    require_ok(|acc|::accounting_has_constant_input_from(@tokens[..], input_cursor.count, @token_slots[..], input_cursor.promoted, 1069u64));
-    require_ok(!|acc|::accounting_has_constant_input_from(@tokens[..], input_cursor.count, @token_slots[..], input_cursor.promoted, 9999u64));
+    // Check the final reach after promotion.
     let k70: |acc|::SymbolKey = |acc|::SymbolKey { arena_index: 70u32, generation: 1u32 };
     let hit70: |acc|::ReachLookupResult = |acc|::accounting_constant_reach_from(
         @reach_keys[..],
@@ -498,16 +420,35 @@ public machine test_unbounded_accounting_slices_over_64(
     );
     require_ok(hit70.found && hit70.len == 2u64 && hit70.start == 138u64 && reach_pool[139u64].arena_index == 469u32);
     require_ok(|acc|::accounting_has_complete_usage_from(@receipts[..], receipt_cursor.count));
-    require_ok(|acc|::accounting_validate_charges_from(@receipts[..], receipt_cursor.count) == |acc|::CHARGE_OK);
+    require_ok(|acc|::accounting_validate_charges_from(@receipts[..], @attribution[..], receipt_cursor.count) == |acc|::CHARGE_OK);
 
-    // Negative twin: 71st distinct input into a full 70-slot slice fails closed.
-    require_ok(!|acc|::accounting_record_constant_input_into(@mutable tokens[..], @mutable token_slots[..], @mutable input_cursor, 9999u64));
-    require_ok(input_cursor.count == 70u64);
+    // Overwrite a promoted reach without changing its key count.
+    let update: [|acc|::SymbolKey; 1] = [|acc|::SymbolKey { arena_index: 777u32, generation: 2u32 }];
+    require_ok(|acc|::accounting_record_constant_reach_into(
+        @mutable reach_keys[..],
+        @mutable reach_starts[..],
+        @mutable reach_lens[..],
+        @mutable reach_slots[..],
+        @mutable reach_pool[..],
+        @mutable reach_cursor,
+        k70,
+        @update[..]
+    ));
+    let changed: |acc|::ReachLookupResult = |acc|::accounting_constant_reach_from(
+        @reach_keys[..],
+        @reach_starts[..],
+        @reach_lens[..],
+        reach_cursor.count,
+        @reach_slots[..],
+        reach_cursor.promoted,
+        k70
+    );
+    require_ok(changed.found && changed.start == 140u64 && changed.len == 1u64 && reach_pool[140u64].arena_index == 777u32 && reach_cursor.count == 70u64);
 
-    // 3. Append into a fresh 72-slot destination slice, deduplicating overlapping receipts.
-    mutable dst_tokens: [u64; 72];
-    mutable dst_token_slots: [u32; 128];
-    mutable dst_input_cursor: |acc|::ConstantInputCursor = |acc|::constant_input_cursor_init();
+    // Repeat an occurrence inside the source account as well as across accounts.
+    let duplicate: |acc|::PureEvaluationReceipt = receipts[0u64];
+    let first: [u64; 1] = [1u64];
+    require_ok(|acc|::accounting_push_receipt_into(@mutable receipts[..], @mutable attribution[..], @mutable receipt_cursor, duplicate, @first[..]));
     mutable dst_reach_keys: [|acc|::SymbolKey; 72];
     mutable dst_reach_starts: [u64; 72];
     mutable dst_reach_lens: [u64; 72];
@@ -517,14 +458,19 @@ public machine test_unbounded_accounting_slices_over_64(
     mutable dst_receipts: [|acc|::PureEvaluationReceipt; 72];
     mutable dst_receipt_cursor: |acc|::ReceiptCursor = |acc|::receipt_cursor_init();
 
-    // Seed occurrence_id 1 so append deduplicates it and yields exactly 70 receipts total.
-    require_ok(|acc|::accounting_push_receipt_into(@mutable dst_receipts[..], @mutable dst_receipt_cursor, receipts[0u64]));
+    // Seed the destination in a different order to force attribution rebasing.
+    mutable dst_attribution: [u64; 139];
+    require_ok(|acc|::accounting_push_receipt_into(
+        @mutable dst_receipts[..],
+        @mutable dst_attribution[..],
+        @mutable dst_receipt_cursor,
+        receipts[1u64],
+        @attribution[..]
+    ));
     require_ok(|acc|::accounting_append_into(
         @mutable dst_receipts[..],
+        @mutable dst_attribution[..],
         @mutable dst_receipt_cursor,
-        @mutable dst_tokens[..],
-        @mutable dst_token_slots[..],
-        @mutable dst_input_cursor,
         @mutable dst_reach_keys[..],
         @mutable dst_reach_starts[..],
         @mutable dst_reach_lens[..],
@@ -532,9 +478,8 @@ public machine test_unbounded_accounting_slices_over_64(
         @mutable dst_reach_pool[..],
         @mutable dst_reach_cursor,
         @receipts[..],
+        @attribution[..],
         receipt_cursor.count,
-        @tokens[..],
-        input_cursor.count,
         @reach_keys[..],
         @reach_starts[..],
         @reach_lens[..],
@@ -542,6 +487,14 @@ public machine test_unbounded_accounting_slices_over_64(
         @reach_pool[..],
         reach_cursor.pool_len
     ));
-    require_ok(dst_receipt_cursor.count == 70u64 && dst_input_cursor.count == 70u64 && dst_reach_cursor.count == 70u64);
-    |acc|::accounting_init(@mutable bufs.acc_a);
+    require_ok(dst_receipt_cursor.count == 70u64 && dst_reach_cursor.count == 70u64);
+    require_ok(dst_receipt_cursor.attribution_len == 139u64);
+    require_ok(dst_receipts[0u64].occurrence_id == 2u64 && dst_receipts[1u64].occurrence_id == 1u64 && dst_receipts[2u64].occurrence_id == 3u64);
+    require_ok(dst_receipts[69u64].kind in |acc|::ReceiptKind::Invocation && dst_receipts[69u64].attr_count == 70u64);
+    require_ok(dst_attribution[0u64] == 2u64 && dst_attribution[1u64] == 1u64);
+    |acc|::accounting_release_constant_inputs(@mutable dst_reach_cursor);
+    require_ok(!dst_reach_cursor.promoted && dst_reach_cursor.pool_len == 0u64);
+    require_ok(|acc|::accounting_validate_charges_from(@dst_receipts[..], @dst_attribution[..], dst_receipt_cursor.count) == |acc|::CHARGE_OK);
+    dst_attribution[138u64] = 2u64;
+    require_ok(|acc|::accounting_validate_charges_from(@dst_receipts[..], @dst_attribution[..], dst_receipt_cursor.count) == |acc|::CHARGE_ERR_ATTRIBUTION_INCONSISTENT);
 }
