@@ -1,0 +1,49 @@
+// Only free machine names in this file participate in Build entry selection.
+use source-syntax/source_syntax.omg as syntax;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+
+public data Page = |syntax|::ParsedText;
+public const NAME_CAPACITY: u64 = |parser|::ROOT_ITEM_CAPACITY;
+
+public data Declaration [copy] {
+    case Invalid;
+    case End;
+    case Other;
+    case FreeMachine(source_id: u64, start: u64, end: u64);
+}
+
+public machine declaration(
+    page: @Page,
+    index: u64
+) -> Declaration {
+    transition {
+        index == page.roots.count -> Declaration::End,
+        index > page.roots.count || index >= page.roots.items.length -> Declaration::Invalid,
+        _ -> {
+            let item: |parser|::Root = page.roots.items[index];
+            match item {
+                |parser|::Root::Machine { declaration as machine_item } -> {
+                    let slot: u64 = machine_item.path.start.arena_index as u64;
+                    match {
+                        machine_item.path.count != 1 || machine_item.file_qualifier.kind != |ids|::IDENT_KIND_MISSING -> Declaration::Other,
+                        slot == 0 || slot > page.roots.members.length || slot >(page.roots.used as u64) -> Declaration::Invalid,
+                        _ -> {
+                            let name: |ids|::Identifier = page.roots.members[slot - 1];
+                            match name.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
+                                false -> Declaration::Invalid,
+                                true ->
+                                    Declaration::FreeMachine {
+                                        source_id: name.source_span.source_id,
+                                        start: name.source_span.span.start,
+                                        end: name.source_span.span.end
+                                    }
+                            }
+                        }
+                    }
+                },
+                _ -> Declaration::Other
+            }
+        }
+    }
+}

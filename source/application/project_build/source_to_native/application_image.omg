@@ -223,7 +223,7 @@ machine finish_application(
     crashes? Trap {
     // The native reader installs provider candidates against the selected
     // entry contract. Give it the same sealed policy as a saved application.
-    let application: |frontend|::ApplicationPublication = match portable || workspace.publication.publication.input.boundary_machine_count != 0 {
+    let application: |frontend|::ApplicationPublication = match portable || |publication_api|::target_input(@workspace.publication.publication).boundary_machine_count != 0 {
         true ->
             |installed|::publish(
                 slot,

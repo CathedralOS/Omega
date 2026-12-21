@@ -1,19 +1,20 @@
 // Like build/inputs/source/entry.rs::build_profiles, inspect only the initial
 // file's free machines. Keep suffix spans in declaration order until we know
 // whether this is an authored Build. In an implicit Build they are helpers.
-use build_entry.omg as entry;
 use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as build_source;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {backend_target}/target_profile.omg as text;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/names/machine_declarations.omg as declarations;
-use {syntax_trees_text}/storage/relocation.omg as spans;
+public data Span [copy] {
+    start: u64;
+    end: u64;
+}
 
 // The CLI displays the suffix. The planner needs the exact name span used
 // by resolution, including the prefix and the original source identity.
 public data Name [copy] {
-    declaration: |spans|::SyntaxSourceSpan;
-    suffix: |spans|::SyntaxSpan;
+    source_id: u64;
+    declaration: Span;
+    suffix: Span;
 }
 
 public data Catalog {
@@ -21,13 +22,13 @@ public data Catalog {
     duplicate_build: bool;
     count: u64;
     invalid: bool;
-    rejected: |spans|::SyntaxSpan;
+    rejected: Span;
 }
 
 public data Listing [copy] {
     case Ready(count: u64);
     case DuplicateBuild;
-    case InvalidProfile(name: |spans|::SyntaxSpan);
+    case InvalidProfile(name: Span);
 }
 
 public machine finish(
@@ -45,45 +46,40 @@ public machine finish(
 // root, so the list has the same capacity as the syntax page.
 public machine record(
     source: @[u8],
-    members: @[|ids|::Identifier],
-    declaration: |declarations|::Machine,
+    source_id: u64,
+    start: u64,
+    end: u64,
     names: @mutable [Name],
     catalog: @mutable Catalog
 ) -> bool {
-    let slot: u64 = declaration.path.start.arena_index as u64;
+    let prefix: @[u8] = "build_profile_";
     transition {
-        !|entry|::is_free_machine(declaration) -> true,
-        slot == 0 || slot > members.length -> false,
+        start > end || end > source.length -> false,
+        |text|::bytes_eq(@source[start..end], "build") -> {
+            catalog.duplicate_build = catalog.authored;
+            catalog.authored = true;
+            true
+        },
+        catalog.invalid || prefix.length > end - start || !|text|::bytes_eq(@source[start..start + prefix.length], prefix) -> true,
+        catalog.count >= names.length -> false,
         _ -> {
-            let name: |ids|::Identifier = members[slot - 1];
-            let start: u64 = name.source_span.span.start;
-            let end: u64 = name.source_span.span.end;
-            let prefix: @[u8] = "build_profile_";
-            transition {
-                name.kind != |ids|::IDENT_KIND_SOURCE_BACKED || start > end || end > source.length -> false,
-                |text|::bytes_eq(@source[start..end], "build") -> {
-                    catalog.duplicate_build = catalog.authored;
-                    catalog.authored = true;
-                    true
+            let suffix: Span = Span { start: start + prefix.length, end: end };
+            let value: @[u8] = @source[start + prefix.length..end];
+            match value.length == 0 || |text|::bytes_eq(value, "default") || already_listed(source, names, catalog.count, value) {
+                true -> {
+                    catalog.invalid = true;
+                    catalog.rejected = suffix;
                 },
-                catalog.invalid || prefix.length > end - start || !|text|::bytes_eq(@source[start..start + prefix.length], prefix) -> true,
-                catalog.count >= names.length -> false,
-                _ -> {
-                    let suffix: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: start + prefix.length, end: end };
-                    let value: @[u8] = @source[start + prefix.length..end];
-                    match value.length == 0 || |text|::bytes_eq(value, "default") || already_listed(source, names, catalog.count, value) {
-                        true -> {
-                            catalog.invalid = true;
-                            catalog.rejected = suffix;
-                        },
-                        false -> {
-                            names[catalog.count] = Name { declaration: name.source_span, suffix: suffix };
-                            catalog.count = catalog.count + 1;
-                        }
+                false -> {
+                    names[catalog.count] = Name {
+                        source_id: source_id,
+                        declaration: Span { start: start, end: end },
+                        suffix: suffix
                     };
-                    true
+                    catalog.count = catalog.count + 1;
                 }
-            }
+            };
+            true
         }
     }
 }
@@ -99,7 +95,7 @@ machine already_listed(
     transition remaining == 0 {
         true -> false,
         false -> {
-            let prior: |spans|::SyntaxSpan = names[remaining - 1].suffix;
+            let prior: Span = names[remaining - 1].suffix;
             transition prior.start <= prior.end && prior.end <= source.length && |text|::bytes_eq(@source[prior.start..prior.end], value) {
                 true -> true,
                 false -> already_listed(source, names, remaining - 1, value)
@@ -154,12 +150,11 @@ public machine select(
         transition index < names.length {
             false -> false,
             true -> {
-                let declaration: |spans|::SyntaxSourceSpan = names[index].declaration;
-                let span: |spans|::SyntaxSpan = declaration.span;
+                let span: Span = names[index].declaration;
                 transition {
                     span.start >= span.end || span.end > source.length -> false,
                     matches_entry(@source[span.start..span.end], requested) -> {
-                        entries.authored_entry = |build_source|::build_source_authored(declaration.source_id, span.start, span.end);
+                        entries.authored_entry = |build_source|::build_source_authored(names[index].source_id, span.start, span.end);
                         true
                     },
                     _ -> find(source, names, requested, entries, index + 1)

@@ -99,3 +99,29 @@ public machine native_import(
         }
     }
 }
+
+public machine target_input(
+    workspace: @Workspace
+) -> @|publisher|::NativePublicationInput {
+    @workspace.input
+}
+
+public machine target_input_mut(
+    workspace: @mutable Workspace
+) -> @mutable |publisher|::NativePublicationInput {
+    @mutable workspace.input
+}
+
+public machine encode_installed_source(
+    workspace: @mutable Workspace,
+    output: @mutable [u8]
+) -> |publisher|::NativePublicationResult {
+    |publisher|::encode_installed_source(workspace, output)
+}
+
+public machine encode_saved_targets(
+    workspace: @mutable Workspace,
+    output: @mutable [u8]
+) -> |publisher|::NativePublicationResult {
+    |publisher|::encode_saved_targets(workspace, output)
+}

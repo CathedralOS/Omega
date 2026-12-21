@@ -166,23 +166,18 @@ machine parameter_kinds(
             false -> {
                 let parameter: u32 = parameters[index];
                 let kind: u8 = |typed_table|::type_kind(pool, parameter);
-                let carrier: u8 = match {
-                    kind == |typed_table|::TY_KIND_SLICE -> 3u8,
-                    kind == |typed_table|::TY_KIND_REFERENCE -> {
-                        let referent: u8 = |typed_table|::type_kind(pool, |typed_table|::type_data_a(pool, parameter));
-                        match {
-                            referent == |typed_table|::TY_KIND_SLICE -> 3u8,
-                            referent >= |typed_table|::TY_KIND_UNIT && referent <= |typed_table|::TY_KIND_INPUT_INDEX -> 2u8,
-                            _ -> 0u8
-                        }
-                    },
-                    kind >= |typed_table|::TY_KIND_UNIT && kind <= |typed_table|::TY_KIND_INPUT_INDEX -> 1u8,
-                    _ -> 0u8
+                let referent: u8 = match kind == |typed_table|::TY_KIND_REFERENCE {
+                    true -> |typed_table|::type_kind(pool, |typed_table|::type_data_a(pool, parameter)),
+                    false -> kind
                 };
-                transition carrier == 0 {
+                transition referent < |typed_table|::TY_KIND_UNIT || referent > |typed_table|::TY_KIND_INPUT_INDEX {
                     true -> 9u64,
                     false -> {
-                        kinds[index] = carrier;
+                        kinds[index] = match {
+                            referent == |typed_table|::TY_KIND_SLICE -> 3u8,
+                            kind == |typed_table|::TY_KIND_REFERENCE -> 2u8,
+                            _ -> 1u8
+                        };
                         fill(pool, parameters, kinds, index + 1)
                     }
                 }

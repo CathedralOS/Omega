@@ -2,7 +2,7 @@
 // same parsed roots, validate the whole catalog and use declaration order.
 // Only selection supplies a machine to the target planner.
 use {build_entry}/profiles.omg as discovery;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {compiler_facade}/source_declarations.omg as declarations;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/console/stderr.omg as err;
@@ -22,12 +22,17 @@ public machine inspect(
     command: Command,
     path: @[u8],
     source: @[u8],
-    roots: @|parser|::ParsedRootItems,
+    page: @|declarations|::Page,
     names: @mutable [|discovery|::Name]
 ) -> Catalog
     reaches |process|::StandardError {
     mutable catalog: |discovery|::Catalog;
-    transition collect(source, roots, 0, names, @mutable catalog) {
+    mutable machines: [|declarations|::Name; |declarations|::NAME_CAPACITY];
+    let listed: bool = match |declarations|::free_machines(page, @mutable machines[..]) {
+        |declarations|::Listing::Invalid -> false,
+        |declarations|::Listing::Ready { count } -> count <= machines.length && collect(source, @machines[..count], 0, names, @mutable catalog)
+    };
+    transition listed {
         false -> {
             |err|::ErrorConsole::write_line("omega: invalid Build profile declaration");
             Catalog::Refused
@@ -59,25 +64,20 @@ public machine inspect(
 
 machine collect(
     source: @[u8],
-    roots: @|parser|::ParsedRootItems,
+    machines: @[|declarations|::Name],
     index: u64,
     names: @mutable [|discovery|::Name],
     catalog: @mutable |discovery|::Catalog
 ) -> bool
-    requires index <= roots.count
-    terminates by roots.count - index {
-    transition {
-        index == roots.count -> true,
-        index >= roots.items.length -> false,
-        _ -> {
-            let item: |parser|::Root = roots.items[index];
-            let ok: bool = match item {
-                |parser|::Root::Machine { declaration } -> |discovery|::record(source, @roots.members[..], declaration, names, catalog),
-                _ -> true
-            };
-            transition ok {
-                false -> false,
-                true -> collect(source, roots, index + 1, names, catalog)
+    requires index <= machines.length
+    terminates by machines.length - index {
+    transition index == machines.length {
+        true -> true,
+        false -> {
+            let name: |declarations|::Name = machines[index];
+            transition |discovery|::record(source, name.source_id, name.start, name.end, names, catalog) {
+                true -> collect(source, machines, index + 1, names, catalog),
+                false -> false
             }
         }
     }
@@ -87,13 +87,13 @@ public machine select_initial(
     command: Command,
     path: @[u8],
     source: @[u8],
-    roots: @|parser|::ParsedRootItems,
+    page: @|declarations|::Page,
     requested: @[u8],
     entries: @mutable |planner|::EntryDeclarations
 ) -> bool
     reaches |process|::StandardError {
-    mutable names: [|discovery|::Name; |parser|::ROOT_ITEM_CAPACITY];
-    transition inspect(command, path, source, roots, @mutable names[..]) {
+    mutable names: [|discovery|::Name; |declarations|::NAME_CAPACITY];
+    transition inspect(command, path, source, page, @mutable names[..]) {
         Catalog::Refused -> false,
         Catalog::Ready { count } -> {
             transition {

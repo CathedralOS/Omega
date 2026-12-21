@@ -28,14 +28,13 @@ public machine seal(
     base: u64,
     policy: u32,
     machine_id: u64,
-    input: @mutable |canon|::CanonicalPublishInput,
-    scratch: @mutable |canon|::CanonicalPublishScratch,
+    workspace: @mutable |driver|::Workspace,
     output: @mutable [u8]
 ) -> |canon|::CanonicalPublishResult {
     transition {
-        !|canon|::publish_entry_abis(input, address_bits) -> |canon|::CanonicalPublishResult { .. },
-        !|canon|::bind_installed_policy(input, 0, base, policy, machine_id) -> |canon|::CanonicalPublishResult { .. },
-        _ -> |canon|::publish_source_psiart_v4(input, scratch, output)
+        !|canon|::publish_entry_abis(|driver|::target_input_mut(workspace), address_bits) -> |canon|::CanonicalPublishResult { .. },
+        !|canon|::bind_installed_policy(|driver|::target_input_mut(workspace), 0, base, policy, machine_id) -> |canon|::CanonicalPublishResult { .. },
+        _ -> |driver|::encode_installed_source(workspace, output)
     }
 }
 
@@ -85,4 +84,23 @@ public machine populate_external_imports(
             }
         }
     }
+}
+
+public machine target_input(
+    workspace: @|driver|::Workspace
+) -> @|canon|::CanonicalPublishInput {
+    |driver|::target_input(workspace)
+}
+
+public machine target_input_mut(
+    workspace: @mutable |driver|::Workspace
+) -> @mutable |canon|::CanonicalPublishInput {
+    |driver|::target_input_mut(workspace)
+}
+
+public machine encode_saved_targets(
+    workspace: @mutable |driver|::Workspace,
+    output: @mutable [u8]
+) -> |canon|::CanonicalPublishResult {
+    |driver|::encode_saved_targets(workspace, output)
 }

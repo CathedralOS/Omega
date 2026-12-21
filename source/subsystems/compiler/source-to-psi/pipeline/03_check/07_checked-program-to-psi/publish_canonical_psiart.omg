@@ -817,3 +817,22 @@ public machine verify_canonical_psiart_v4_bytes(
     mutable scratch: |report|::ReopenWorkspace;
     |report|::verify_publication(bytes, @mutable scratch)
 }
+
+// Installed target publication extends the same canonical input. Keep its
+// scratch and native bindings together until the last encoding completes.
+public data NativePublicationInput = |canonical_publish|::CanonicalPublishInput;
+public data NativePublicationResult = |canonical_publish|::CanonicalPublishResult;
+
+public machine encode_installed_source(
+    workspace: @mutable CanonicalPsiPublishWorkspace,
+    output: @mutable [u8]
+) -> NativePublicationResult {
+    |canonical_publish|::publish_source_psiart_v4(@mutable workspace.input, @mutable workspace.scratch, output)
+}
+
+public machine encode_saved_targets(
+    workspace: @mutable CanonicalPsiPublishWorkspace,
+    output: @mutable [u8]
+) -> NativePublicationResult {
+    |canonical_publish|::publish_canonical_psiart_v4(@workspace.input, @mutable workspace.scratch, output)
+}

@@ -1,3 +1,4 @@
+use {compiler_facade}/installed_publication.omg as publication_api;
 // End-to-end positive and negative twin tests compiling real Omega source text
 // through Stage 00-07 (`source-to-psi` canonical sealed `PSIART` v4) and
 // `psi-to-code/driver/canonical_native_pipeline` (Stages 00-04) into native
@@ -229,52 +230,56 @@ machine prepare_saved_targets(
         @mutable buffers.application_workspace.policy_sources,
         1,
         @mutable candidates,
-        @mutable buffers.application_workspace.publication.publication.input
+        |publication_api|::target_input_mut(@mutable buffers.application_workspace.publication.publication)
     ));
     require_ok(|installed|::append_installed_target(
         windows,
         @mutable buffers.application_workspace.policy_sources,
         1,
         @mutable candidates,
-        @mutable buffers.application_workspace.publication.publication.input
+        |publication_api|::target_input_mut(@mutable buffers.application_workspace.publication.publication)
     ));
-    require_ok(buffers.application_workspace.publication.publication.input.interfaces.schema_count == 2);
-    require_ok(buffers.application_workspace.publication.publication.input.interfaces.entries[0].schema_index == 0);
-    require_ok(buffers.application_workspace.publication.publication.input.interfaces.entries[1].schema_index == 1);
-    require_ok(buffers.application_workspace.publication.publication.input.interfaces.schemas[0].surface.len == 4648);
-    require_ok(buffers.application_workspace.publication.publication.input.interfaces.schemas[1].surface.len == 4567);
+    require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.schema_count == 2);
+    require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.entries[0].schema_index == 0);
+    require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.entries[1].schema_index == 1);
+    require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.schemas[0].surface.len == 4648);
+    require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.schemas[1].surface.len == 4567);
     // Rust --emit-psi on an empty main. Both applications inherit the same storage entry.
-    require_ok(buffers.application_workspace.publication.publication.input.interfaces.schemas[0].entry_signatures.first.id == 1433601028826102168u64);
-    require_ok(buffers.application_workspace.publication.publication.input.interfaces.schemas[0].entry_signatures.second.id == 15350951604359561639u64);
-    require_ok(buffers.application_workspace.publication.publication.input.interfaces.schemas[1].entry_signatures.first.id == 1433601028826102168u64);
-    require_ok(buffers.application_workspace.publication.publication.input.interfaces.schemas[1].entry_signatures.second.id == 4382190995507478815u64);
-    let linux_storage: |signatures|::Signature = buffers.application_workspace.publication.publication.input.interfaces.schemas[0].entry_signatures.first;
-    let linux_entry: |signatures|::Signature = buffers.application_workspace.publication.publication.input.interfaces.schemas[0].entry_signatures.second;
-    let windows_entry: |signatures|::Signature = buffers.application_workspace.publication.publication.input.interfaces.schemas[1].entry_signatures.second;
+    require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.schemas[0].entry_signatures.first.id == 1433601028826102168u64);
+    require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.schemas[0].entry_signatures.second.id == 15350951604359561639u64);
+    require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.schemas[1].entry_signatures.first.id == 1433601028826102168u64);
+    require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.schemas[1].entry_signatures.second.id == 4382190995507478815u64);
+    let linux_storage: |signatures|::Signature = |publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.schemas[0].entry_signatures.first;
+    let linux_entry: |signatures|::Signature = |publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.schemas[0].entry_signatures.second;
+    let windows_entry: |signatures|::Signature = |publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.schemas[1].entry_signatures.second;
     require_ok(linux_storage.parameter_count == 2 && linux_storage.result_type.len == 0);
     require_ok(linux_storage.parameters[0].identity == 12740400836491786325u64 && linux_storage.parameters[1].identity == 5023087418127288592u64);
     require_ok(linux_entry.parameter_count == 1 && linux_entry.parameters[0].identity == 17083278440202919985u64);
     require_ok(matches_type(
-        @buffers.application_workspace.publication.publication.input.name_pool[..],
+        @|publication_api|::target_input(@buffers.application_workspace.publication.publication).name_pool[..],
         linux_entry.parameters[0].type_name,
         "named(name(address))"
     ));
-    require_ok(matches_type(@buffers.application_workspace.publication.publication.input.name_pool[..], linux_entry.result_type, "named(name(i32))"));
+    require_ok(matches_type(
+        @|publication_api|::target_input(@buffers.application_workspace.publication.publication).name_pool[..],
+        linux_entry.result_type,
+        "named(name(i32))"
+    ));
     require_ok(windows_entry.parameter_count == 0 && matches_type(
-        @buffers.application_workspace.publication.publication.input.name_pool[..],
+        @|publication_api|::target_input(@buffers.application_workspace.publication.publication).name_pool[..],
         windows_entry.result_type,
         "named(name(u32))"
     ));
-    let name_length: u64 = buffers.application_workspace.publication.publication.input.name_len;
+    let name_length: u64 = |publication_api|::target_input(@buffers.application_workspace.publication.publication).name_len;
     require_ok(!|installed|::append_installed_target(
         primary,
         @mutable buffers.application_workspace.policy_sources,
         1,
         @mutable candidates,
-        @mutable buffers.application_workspace.publication.publication.input
+        |publication_api|::target_input_mut(@mutable buffers.application_workspace.publication.publication)
     ));
-    require_ok(buffers.application_workspace.publication.publication.input.name_len == name_length && buffers.application_workspace.publication.publication.input.interfaces.entry_count == 2);
-    require_ok(buffers.application_workspace.publication.publication.input.interfaces.schema_count == 2);
+    require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).name_len == name_length && |publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.entry_count == 2);
+    require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.schema_count == 2);
     checked.entry_machine_id
 }
 
@@ -309,12 +314,12 @@ public machine test_hosted_policy_identities(
         profiles,
         @mutable buffers.application_workspace.policy_sources,
         @mutable candidates,
-        @mutable buffers.application_workspace.publication.publication.input,
+        |publication_api|::target_input_mut(@mutable buffers.application_workspace.publication.publication),
         0
     );
-    require_ok(buffers.application_workspace.publication.publication.input.interfaces.schema_count == 6);
+    require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.schema_count == 6);
     check_policy_identity(
-        @buffers.application_workspace.publication.publication.input,
+        |publication_api|::target_input(@buffers.application_workspace.publication.publication),
         0,
         "nominal(toolchain-source-owner(32:38c9815b6cad2cba71c8daaeae0b5b92ff53c56146f575bd4f4991b6b380624a),path(entry/platforms/linux/x86_64/entry.omg::plan))",
         "nominal(toolchain-source-owner(32:38c9815b6cad2cba71c8daaeae0b5b92ff53c56146f575bd4f4991b6b380624a),path(entry/platforms/linux/x86_64/entry.omg::plan::plan))",
@@ -322,7 +327,7 @@ public machine test_hosted_policy_identities(
         92
     );
     check_policy_identity(
-        @buffers.application_workspace.publication.publication.input,
+        |publication_api|::target_input(@buffers.application_workspace.publication.publication),
         1,
         "nominal(toolchain-source-owner(32:83c7092b4dcb1a9c893630d52c9598bbbaae5d163b770570c6c4e7ea449e8d41),path(entry/platforms/windows/x86_64/entry.omg::plan))",
         "nominal(toolchain-source-owner(32:83c7092b4dcb1a9c893630d52c9598bbbaae5d163b770570c6c4e7ea449e8d41),path(entry/platforms/windows/x86_64/entry.omg::plan::plan))",
@@ -330,7 +335,7 @@ public machine test_hosted_policy_identities(
         96
     );
     check_policy_identity(
-        @buffers.application_workspace.publication.publication.input,
+        |publication_api|::target_input(@buffers.application_workspace.publication.publication),
         2,
         "nominal(toolchain-source-owner(32:4406b0eed48a4cd0ccc13baa02b581f66cdce41cbabfdfe32382ff334e9f426e),path(entry/platforms/linux/arm64/entry.omg::plan))",
         "nominal(toolchain-source-owner(32:4406b0eed48a4cd0ccc13baa02b581f66cdce41cbabfdfe32382ff334e9f426e),path(entry/platforms/linux/arm64/entry.omg::plan::plan))",
@@ -338,7 +343,7 @@ public machine test_hosted_policy_identities(
         90
     );
     check_policy_identity(
-        @buffers.application_workspace.publication.publication.input,
+        |publication_api|::target_input(@buffers.application_workspace.publication.publication),
         3,
         "nominal(toolchain-source-owner(32:1e6ced770fee14bf0ea5a261830d3dc8f7e2f322c81292e33659903c6067df4d),path(entry/platforms/darwin/arm64/entry.omg::plan))",
         "nominal(toolchain-source-owner(32:1e6ced770fee14bf0ea5a261830d3dc8f7e2f322c81292e33659903c6067df4d),path(entry/platforms/darwin/arm64/entry.omg::plan::plan))",
@@ -346,7 +351,7 @@ public machine test_hosted_policy_identities(
         90
     );
     check_policy_identity(
-        @buffers.application_workspace.publication.publication.input,
+        |publication_api|::target_input(@buffers.application_workspace.publication.publication),
         4,
         "nominal(toolchain-source-owner(32:0e147a7be03ebc3392982218902dbfc53b4d8937bd77c3e245f71b00a11e5605),path(entry/platforms/darwin/x86_64/entry.omg::plan))",
         "nominal(toolchain-source-owner(32:0e147a7be03ebc3392982218902dbfc53b4d8937bd77c3e245f71b00a11e5605),path(entry/platforms/darwin/x86_64/entry.omg::plan::plan))",
@@ -354,17 +359,17 @@ public machine test_hosted_policy_identities(
         89
     );
     check_policy_identity(
-        @buffers.application_workspace.publication.publication.input,
+        |publication_api|::target_input(@buffers.application_workspace.publication.publication),
         5,
         "nominal(toolchain-source-owner(32:de83a0239a767ab971db4d697b1aee0277537f6b6c9a1a7ae242eae5e17c09f3),path(entry/platforms/windows/arm64/entry.omg::plan))",
         "nominal(toolchain-source-owner(32:de83a0239a767ab971db4d697b1aee0277537f6b6c9a1a7ae242eae5e17c09f3),path(entry/platforms/windows/arm64/entry.omg::plan::plan))",
         "toolchain-contract::declaration(path(targets::windows_arm64::WindowsArm64CallingPolicy::plan),named-callable(path(nominal\\(toolchain-owner\\,path\\(targets::windows_arm64::WindowsArm64CallingPolicy::plan\\)\\)),parameters(parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(nominal\\\\\\(toolchain-owner\\\\\\,path\\\\\\(BoundarySignature\\\\\\)\\\\\\)\\)\\)\\)),result-dispatch()))",
         94
     );
-    require_ok(|publisher|::publish_entry_abis(@mutable buffers.application_workspace.publication.publication.input, 64u16));
-    require_ok(buffers.application_workspace.publication.publication.input.interfaces.calling.signature_count == 12);
-    require_ok(buffers.application_workspace.publication.publication.input.interfaces.calling.abi_count == 7);
-    require_ok(buffers.application_workspace.publication.publication.input.interfaces.calling.instance_count == 0);
+    require_ok(|publisher|::publish_entry_abis(|publication_api|::target_input_mut(@mutable buffers.application_workspace.publication.publication), 64u16));
+    require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.calling.signature_count == 12);
+    require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.calling.abi_count == 7);
+    require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.calling.instance_count == 0);
 
     machine select_remaining(
         profiles: [u8; 4],
@@ -451,9 +456,8 @@ machine publish_saved_targets(
 ) -> |frontend|::ApplicationPublication
     ensures result.written > 0
     crashes? Trap {
-    let published: |publisher|::CanonicalPublishResult = |publisher|::publish_canonical_psiart_v4(
-        @buffers.application_workspace.publication.publication.input,
-        @mutable buffers.application_workspace.publication.publication.scratch,
+    let published: |publisher|::CanonicalPublishResult = |publication_api|::encode_saved_targets(
+        @mutable buffers.application_workspace.publication.publication,
         @mutable buffers.application_workspace.artifact[..]
     );
     require_ok(published.ok && published.written > 0 && published.written <= buffers.application_workspace.artifact.length);
@@ -473,14 +477,15 @@ public machine test_checked_saved_application_refusals(
     let entry_machine_id: u64 = prepare_saved_targets(buffers, "machine main() {}");
     let missing: |frontend|::ApplicationPublication = publish_saved_targets(buffers, entry_machine_id);
     require_ok(|application|::verify_portable_application(missing, |target_profile_mod|::PROFILE_LINUX_X64, @mutable buffers.application_workspace) in |application|::Outcome::MissingEntryContract);
-    require_ok(|entry_fixture|::add_installed_calling(@mutable buffers.application_workspace.publication.publication.input));
-    require_ok(buffers.application_workspace.publication.publication.input.interfaces.calling.parameter_count == 3);
-    require_ok(buffers.application_workspace.publication.publication.input.interfaces.calling.parameters[2].identity == 17083278440202919985u64);
-    require_ok(buffers.application_workspace.publication.publication.input.interfaces.calling.parameters[0].identity == 12740400836491786325u64);
-    require_ok(buffers.application_workspace.publication.publication.input.interfaces.calling.parameters[1].identity == 5023087418127288592u64);
-    let storage_id: u64 = buffers.application_workspace.publication.publication.input.interfaces.calling.parameters[0].structural_type;
-    require_ok(storage_id != 0 && storage_id == buffers.application_workspace.publication.publication.input.interfaces.calling.parameters[1].structural_type);
-    require_ok(buffers.application_workspace.publication.publication.input.interfaces.calling.abis[1].result_type != 0 && buffers.application_workspace.publication.publication.input.interfaces.calling.abis[2].result_type != 0);
+    require_ok(|entry_fixture|::add_installed_calling(|publication_api|::target_input_mut(@mutable buffers.application_workspace.publication.publication)));
+    require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.calling.parameter_count == 3);
+    require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.calling.parameters[2].identity == 17083278440202919985u64);
+    require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.calling.parameters[0].identity == 12740400836491786325u64);
+    require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.calling.parameters[1].identity == 5023087418127288592u64);
+    let storage_id: u64 = |publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.calling.parameters[0].structural_type;
+    require_ok(storage_id != 0 && storage_id == |publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.calling.parameters[1].structural_type);
+    require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.calling.abis[1].result_type != 0
+        && |publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.calling.abis[2].result_type != 0);
     let linux: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
     let published: |frontend|::ApplicationPublication = publish_saved_targets(buffers, entry_machine_id);
     mutable publication: |frontend|::ApplicationPublication = published;
@@ -497,7 +502,7 @@ machine retain_saved_targets(
 )
     crashes? Trap {
     let entry_machine_id: u64 = prepare_saved_targets(buffers, source);
-    require_ok(|entry_fixture|::add_installed_calling(@mutable buffers.application_workspace.publication.publication.input));
+    require_ok(|entry_fixture|::add_installed_calling(|publication_api|::target_input_mut(@mutable buffers.application_workspace.publication.publication)));
     let linux: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
     let publication: |frontend|::ApplicationPublication = publish_saved_targets(buffers, entry_machine_id);
     match |application|::verify_portable_application(publication, linux, @mutable buffers.application_workspace) {
@@ -559,7 +564,7 @@ public machine test_direct_native_binding_keeps_the_selected_entry(
         @mutable buffers.application_workspace,
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::Ready);
-    require_ok(buffers.application_workspace.publication.publication.input.service_count == 0);
+    require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).service_count == 0);
     require_ok(buffers.application_workspace.backend_workspace.input_program.entry_machine_id == 2);
     require_ok(buffers.image_output[0] == 127 && buffers.image_output[1] == 69);
 }
@@ -594,9 +599,9 @@ public machine test_saved_binding_retains_the_selected_machine(
             @mutable buffers.image_output[..0]
         ) {
         |application|::Outcome::Portable { length, manifest } -> {
-            let policy: u64 = buffers.application_workspace.publication.publication.input.interfaces.calling.instances[0].machine_id;
-            require_ok(policy > 3 && policy <= buffers.application_workspace.publication.publication.input.machine_count);
-            require_ok(buffers.application_workspace.publication.publication.input.interfaces.entries[0].machine_id == 2);
+            let policy: u64 = |publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.calling.instances[0].machine_id;
+            require_ok(policy > 3 && policy <= |publication_api|::target_input(@buffers.application_workspace.publication.publication).machine_count);
+            require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.entries[0].machine_id == 2);
             require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, length, manifest));
         },
         _ -> {
@@ -691,7 +696,7 @@ public machine test_local_case_requires_named_host_policy(
     satisfies SavedLocalStorageTests::run
     crashes? Trap {
     let entry: u64 = prepare_saved_targets(buffers, local_case_source());
-    require_ok(|entry_fixture|::add_installed_calling(@mutable buffers.application_workspace.publication.publication.input));
+    require_ok(|entry_fixture|::add_installed_calling(|publication_api|::target_input_mut(@mutable buffers.application_workspace.publication.publication)));
     let publication: |frontend|::ApplicationPublication = publish_saved_targets(buffers, entry);
     let length: u64 = publication.written;
     transition length <= buffers.application_workspace.artifact.length {
@@ -769,9 +774,9 @@ public machine test_default_portable_application_retains_the_checked_installed_p
             @mutable buffers.image_output[..0]
         ) {
         |application|::Outcome::Portable { length, manifest } -> {
-            let policy: u64 = buffers.application_workspace.publication.publication.input.interfaces.calling.instances[0].machine_id;
-            require_ok(policy > 1 && policy <= buffers.application_workspace.publication.publication.input.machine_count);
-            require_ok(buffers.application_workspace.publication.publication.input.interfaces.entries[0].machine_id == 1);
+            let policy: u64 = |publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.calling.instances[0].machine_id;
+            require_ok(policy > 1 && policy <= |publication_api|::target_input(@buffers.application_workspace.publication.publication).machine_count);
+            require_ok(|publication_api|::target_input(@buffers.application_workspace.publication.publication).interfaces.entries[0].machine_id == 1);
             require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, length, manifest));
         },
         _ -> {

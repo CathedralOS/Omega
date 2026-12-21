@@ -1,0 +1,39 @@
+// Both command parsing and Build selection report the original byte range.
+// Keep lexer and declaration diagnostics with the parser that produced them.
+use source-syntax/source_syntax.omg as syntax;
+use pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
+
+public data Page = |syntax|::ParsedText;
+
+public data Result [copy] {
+    case Complete;
+    case TokenCapacity;
+    case Incomplete;
+    case Rejected(start: u64, end: u64, written: u64);
+}
+
+public machine parse(
+    source: @[u8],
+    page: @mutable Page,
+    message: @mutable [u8]
+) -> Result
+    crashes? Trap {
+    transition |syntax|::parse_text(source, page) {
+        |syntax|::ParseResult::Complete -> Result::Complete,
+        |syntax|::ParseResult::TokenCapacity -> Result::TokenCapacity,
+        |syntax|::ParseResult::Incomplete -> Result::Incomplete,
+        |syntax|::ParseResult::Lex { error } ->
+            Result::Rejected {
+                start: error.span_start,
+                end: error.span_end,
+                written: |lexer|::error_message(source, error, message)
+            },
+        |syntax|::ParseResult::Parse { error } ->
+            Result::Rejected {
+                start: error.start,
+                end: error.end,
+                written: |expected|::error_message(source, error, message)
+            }
+    }
+}

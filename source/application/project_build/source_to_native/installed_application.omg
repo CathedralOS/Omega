@@ -19,7 +19,7 @@ public machine publish(
 ) -> |frontend|::ApplicationPublication
     crashes? Trap {
     let failed: |frontend|::ApplicationPublication = |frontend|::ApplicationPublication { .. };
-    let base: u64 = workspace.input.machine_count;
+    let base: u64 = |publication|::target_input(workspace).machine_count;
     let address_bits: |targets|::OptU32 = |targets|::profile_address_bits(slot.owner);
     mutable selected: |selection|::EntryContractSelection;
     mutable suppliers: [u8; |selection|::CONTRACT_COUNT];
@@ -31,7 +31,7 @@ public machine publish(
         // This projection has its own source and symbol tables, starting at one.
         |seed|::seed_entry_contracts(@selected, @suppliers[..], 1, 1, @mutable sources.bytes[..], 0, @mutable sources.contracts) != |selection|::SEED_OK ->
             failed,
-        !|installed|::append_installed_target(slot, sources, 1, projection, @mutable workspace.input) -> failed,
+        !|installed|::append_installed_target(slot, sources, 1, projection, |publication|::target_input_mut(workspace)) -> failed,
         _ -> {
             let policy: u32 = projection.helpers.policy.entry_id;
             transition |publication|::append_policy(
@@ -44,15 +44,7 @@ public machine publish(
                 ) {
                 |publication|::AppendResult::Refused -> failed,
                 |publication|::AppendResult::Appended { machine_id } -> {
-                    let sealed: |canon|::CanonicalPublishResult = |publication|::seal(
-                        address_bits.value as u16,
-                        base,
-                        policy,
-                        machine_id,
-                        @mutable workspace.input,
-                        @mutable workspace.scratch,
-                        output
-                    );
+                    let sealed: |canon|::CanonicalPublishResult = |publication|::seal(address_bits.value as u16, base, policy, machine_id, workspace, output);
                     |frontend|::ApplicationPublication {
                         ok: sealed.ok,
                         written: sealed.written,

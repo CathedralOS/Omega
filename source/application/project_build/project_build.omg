@@ -90,8 +90,7 @@ use {build_entry}/build_entry.omg as entry;
 use project_build/profiles.omg;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_facade}/compiler.omg as facade;
-use {compiler_source_to_psi}/pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
-use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
+use {compiler_facade}/parse_diagnostics.omg;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
@@ -308,28 +307,24 @@ public machine parse_source(
             false
         },
         |src|::SourceEncoding::Valid -> {
-            transition |syntax|::parse_text(source_bytes, parsed) {
-                |syntax|::ParseResult::Lex { error } -> {
-                    mutable reason: [u8; 128];
-                    let count: u64 = |lexer|::error_message(source_bytes, error, @mutable reason[..]);
-                    report_source_error(command, display_path, source_bytes, error.span_start, @reason[0u64..count]);
+            mutable reason: [u8; 1024];
+            transition |parse_diagnostics|::parse(source_bytes, parsed, @mutable reason[..]) {
+                |parse_diagnostics|::Result::Rejected { start, written,.. } -> {
+                    match written <= reason.length {
+                        true -> report_source_error(command, display_path, source_bytes, start, @reason[..written]),
+                        false -> source_error(command, "cannot report source error in ", display_path, "", "", "")
+                    };
                     false
                 },
-                |syntax|::ParseResult::Parse { error } -> {
-                    mutable reason: [u8; 1024];
-                    let count: u64 = |expected|::error_message(source_bytes, error, @mutable reason[..]);
-                    report_source_error(command, display_path, source_bytes, error.start, @reason[0u64..count]);
-                    false
-                },
-                |syntax|::ParseResult::TokenCapacity -> {
+                |parse_diagnostics|::Result::TokenCapacity -> {
                     |err|::ErrorConsole::write_line("omega: build manifest exceeds hosted token storage");
                     false
                 },
-                |syntax|::ParseResult::Incomplete -> {
+                |parse_diagnostics|::Result::Incomplete -> {
                     |err|::ErrorConsole::write_line("omega: build manifest declaration parsing is incomplete");
                     false
                 },
-                |syntax|::ParseResult::Complete -> {
+                |parse_diagnostics|::Result::Complete -> {
                     let entries: |planner|::EntryDeclarations = read_entries(source_bytes, parsed);
                     roots.free_build_machine_count = entries.free_build_machine_count;
                     roots.free_main_machine_count = entries.free_main_machine_count;
@@ -376,7 +371,7 @@ public machine parse_initial_source(
                 },
                 display_path,
                 source_bytes,
-                @parsed.roots,
+                parsed,
                 |capture|::profile_name(inventory),
                 roots
             )
