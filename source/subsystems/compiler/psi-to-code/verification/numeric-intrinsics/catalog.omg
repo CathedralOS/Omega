@@ -2,6 +2,7 @@
 // and check scalar signatures against the operation catalog.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/numeric-intrinsics/catalog.rs` 1:1.
 
+use {compiler_foundation}/language-core/intrinsics/builtin_function.omg as bf;
 use {compiler_foundation}/numerics/arithmetic.omg as arith;
 use {compiler_foundation}/numerics/integer_carrier.omg as ic;
 use {compiler_foundation}/semantic-records/scalars/scalars.omg as sc;
@@ -161,7 +162,17 @@ public machine empty_realization(
 public machine exec_id_is_numeric(
     id: CompilerIntrinsicExecutionIdentity
 ) -> bool8 {
-    id.kind >= EXEC_ID_PRIMITIVE_FLOAT_BINARY && id.kind <= EXEC_ID_NAMED_FLOAT_CONVERSION
+    match id.kind {
+        1u8 -> true,
+        2u8 ->
+            match |bf|::builtin_fn_is_float_family(id.builtin_ordinal) {
+                true -> true,
+                _ -> false
+            },
+        3u8 -> true,
+        4u8 -> true,
+        _ -> false
+    }
 }
 
 public machine exec_id_eq(
@@ -569,12 +580,20 @@ public machine realization_signature_matches(
                 _ -> |sc|::IEEE_FMT_BINARY32
             };
             let carrier_valid: bool8 = r.carrier >= CARRIER_I8 && r.carrier <= CARRIER_U64;
+            let compare_rel_valid: bool8 = r.compare_rel <= |sc|::IEEE_CMP_GREATER_OR_EQUAL;
+            let bin_op_valid: bool8 = r.binary_op >= FBIN_ADD && r.binary_op <= FBIN_DIVIDE;
+            let rounding_valid: bool8 = r.rounding >= ROUND_TOWARD_ZERO && r.rounding <= ROUND_TOWARD_NEGATIVE;
+            let trunc_domain_valid: bool8 = r.trunc_domain >= F2I_EXACT && r.trunc_domain <= F2I_TRAPPING;
             match r.operation {
                 1u8 -> scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, f),
                 2u8 -> scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, f),
                 3u8 -> scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, f),
                 4u8 -> scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, f),
-                5u8 -> scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, b),
+                5u8 ->
+                    compare_rel_valid && scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(
+                        result_scalar,
+                        b
+                    ),
                 6u8 -> scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, f),
                 7u8 -> scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, f),
                 8u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(result_scalar, f),
@@ -589,17 +608,24 @@ public machine realization_signature_matches(
                 16u8 ->
                     scalar_params.length == 3u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(scalar_params[2], f)
                         && scalar_eq(result_scalar, f),
-                17u8 -> scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, f),
-                18u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(result_scalar, f),
-                19u8 ->
-                    scalar_params.length == 3u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(scalar_params[2], f)
+                17u8 ->
+                    bin_op_valid && rounding_valid && scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f)
                         && scalar_eq(result_scalar, f),
+                18u8 -> rounding_valid && scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(result_scalar, f),
+                19u8 ->
+                    rounding_valid && scalar_params.length == 3u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(
+                        scalar_params[2],
+                        f
+                    ) && scalar_eq(result_scalar, f),
                 20u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(result_scalar, f),
                 21u8 -> scalar_params.length == 1u64 && scalar_eq(scalar_params[0], scalar_float(other_fmt)) && scalar_eq(result_scalar, f),
                 22u8 ->
                     carrier_valid && scalar_params.length == 1u64 && scalar_eq(scalar_params[0], carrier_to_scalar(r.carrier)) && scalar_eq(result_scalar, f),
                 23u8 ->
-                    carrier_valid && scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(result_scalar, carrier_to_scalar(r.carrier)),
+                    carrier_valid && trunc_domain_valid && scalar_params.length == 1u64 && scalar_eq(scalar_params[0], f) && scalar_eq(
+                        result_scalar,
+                        carrier_to_scalar(r.carrier)
+                    ),
                 _ -> false
             }
         }

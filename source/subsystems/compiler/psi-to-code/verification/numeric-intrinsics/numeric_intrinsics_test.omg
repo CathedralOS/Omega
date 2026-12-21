@@ -265,6 +265,14 @@ public machine test_custody_and_reconcile_numeric_meaning()
     require_true(|adm|::reconcile_numeric_meaning(false, none_id, true, hosted_exit) == |adm|::ADMIT_OK);
     require_true(|adm|::reconcile_numeric_meaning(false, none_id, false, none_id) == |adm|::ADMIT_OK);
 
+    // Non-float builtin (AsmNop) is not numeric: allowed when boundary has no numeric meaning,
+    // and rejected when boundary claims numeric meaning.
+    let asm_nop: |cat|::CompilerIntrinsicExecutionIdentity = builtin_id(|bf|::BF_ASM_NOP);
+    require_true(!|cat|::exec_id_is_numeric(asm_nop));
+    require_true(|cat|::exec_id_is_numeric(meaning));
+    require_true(|adm|::reconcile_numeric_meaning(false, none_id, true, asm_nop) == |adm|::ADMIT_OK);
+    require_true(|adm|::reconcile_numeric_meaning(true, asm_nop, true, asm_nop) == |adm|::ADMIT_ERR_MEANING_CONFLICT);
+
     // Competing selected execution rejected; direct numeric merge updates FMA if op matches, refuses mismatch.
     mutable ops: [|adm|::AdmittedOperation; 4] = [
         |adm|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() },
@@ -336,7 +344,12 @@ public machine test_retained_provider_owners_and_signatures()
     let bad_cls_params: [|sc|::ScalarTypeDesc; 1] = [|cat|::scalar_float(99u8)];
     mutable bad_cls_boundary: |sig|::BoundaryDeclSummary = cls_boundary;
     bad_cls_boundary.numeric_realization = bad_cls_realization;
-    require_true(|sig|::float_arithmetic_signature(bad_cls_realization, bad_cls_boundary, @bad_cls_params[..], @st_types[..]).error == |sig|::SIG_ERR_CLASSIFY_RESULT);
+    let bad_cls_res: |sig|::SignatureResult = |sig|::float_arithmetic_signature(bad_cls_realization, bad_cls_boundary, @bad_cls_params[..], @st_types[..]);
+    require_true(bad_cls_res.error == |sig|::SIG_ERR_CLASSIFY_RESULT && bad_cls_res.realization.operation == |cat|::OP_NONE);
+
+    // Sealed supply is ignored when has_realization is false (matching Rust selection.rs).
+    let rows_no_real_sealed: [|sel|::SelectedRowOwnerView; 1] = [|sel|::SelectedRowOwnerView { plan_index: 0u64, is_compiler_intrinsic: true, requirement_id: 100u64, has_realization: false, realization_empty: false, realization_id: 0u64, has_sealed_supply: true, sealed_requirement_id: 999u64, sealed_package_id: 999u64, sealed_owner_id: 999u64 }];
+    require_true(|sel|::validate_retained_provider_owners(@plans[..], @rows_no_real_sealed[..], @empty_ext[..], @retained_match[..]) == |sel|::SEL_OK);
 }
 
 public machine test_deployed_fma_requires_exact_features()
@@ -361,6 +374,19 @@ public machine test_deployed_fma_requires_exact_features()
     require_true(|dir|::deployed_fma(|dir|::PROFILE_LINUX_X64, |sc|::IEEE_FMT_BINARY32, absent).error == |dir|::FMA_ERR_REQUIRES_AVX_AND_FMA3);
     require_true(|dir|::deployed_fma(|dir|::PROFILE_WINDOWS_X64, |sc|::IEEE_FMT_BINARY64, linux_fma).error == |dir|::FMA_ERR_REQUIRES_AVX_AND_FMA3);
     require_true(|dir|::deployed_fma(|dir|::PROFILE_LINUX_ARM64, |sc|::IEEE_FMT_BINARY64, linux_fma).error == |dir|::FMA_ERR_NOT_X86_PROFILE);
+
+    // attach_deployed_fma refuses OP_NONE and clears forged has_x86_fma when requires_x86_fma3 is false.
+    let empty_r: |cat|::NearestIeeeFloatArithmeticRealization = |cat|::empty_realization();
+    require_true(!|dir|::attach_deployed_fma(empty_r, false, |dir|::PROFILE_LINUX_ARM64, absent).some);
+    let r_fma_opt: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|bf|::BF_FLOAT_FUSED_MULTIPLY_ADD_F64), false, 0u8);
+    require_true(r_fma_opt.some);
+    mutable forged_r: |cat|::NearestIeeeFloatArithmeticRealization = r_fma_opt.value;
+    forged_r.has_x86_fma = true;
+    forged_r.x86_fma_profile = |dir|::PROFILE_LINUX_X64;
+    let stripped: |cat|::OptRealization = |dir|::attach_deployed_fma(forged_r, false, |dir|::PROFILE_LINUX_ARM64, absent);
+    require_true(stripped.some && !stripped.value.has_x86_fma && stripped.value.x86_fma_profile == 0u8);
+    let attached: |cat|::OptRealization = |dir|::attach_deployed_fma(r_fma_opt.value, true, |dir|::PROFILE_LINUX_X64, linux_fma);
+    require_true(attached.some && attached.value.has_x86_fma && attached.value.x86_fma_profile == |dir|::PROFILE_LINUX_X64);
 }
 
 public machine test_sorted_admission_selection_and_schema_lookups()
@@ -558,6 +584,10 @@ public machine test_realization_signature_matches_all_operations()
     mutable r: |cat|::NearestIeeeFloatArithmeticRealization = |cat|::empty_realization();
     r.format = |sc|::IEEE_FMT_BINARY64;
     r.carrier = |cat|::CARRIER_I32;
+    r.binary_op = |cat|::FBIN_ADD;
+    r.compare_rel = |sc|::IEEE_CMP_LESS;
+    r.rounding = |cat|::ROUND_TOWARD_ZERO;
+    r.trunc_domain = |cat|::F2I_EXACT;
 
     // Binary float -> float ops: ADD, SUBTRACT, MULTIPLY, DIVIDE, MINIMUM, MAXIMUM, DIRECTED_BINARY
     r.operation = |cat|::OP_ADD;
@@ -634,6 +664,32 @@ public machine test_realization_signature_matches_all_operations()
     require_true(!|cat|::realization_signature_matches(r, @p1_bad_c[..], f64_s));
     r.operation = |cat|::OP_TRUNCATE_TO_INTEGER;
     require_true(!|cat|::realization_signature_matches(r, @p1_f64[..], bad_c));
+
+    // Malformed operation-specific sub-tags (compare_rel, binary_op, rounding, trunc_domain) fail closed.
+    r.carrier = |cat|::CARRIER_I32;
+    r.operation = |cat|::OP_COMPARE;
+    r.compare_rel = 99u8;
+    require_true(!|cat|::realization_signature_matches(r, @p2_f64[..], bool_s));
+    r.compare_rel = |sc|::IEEE_CMP_EQUAL;
+    require_true(|cat|::realization_signature_matches(r, @p2_f64[..], bool_s));
+
+    r.operation = |cat|::OP_DIRECTED_BINARY;
+    r.binary_op = |cat|::FBIN_NONE;
+    require_true(!|cat|::realization_signature_matches(r, @p2_f64[..], f64_s));
+    r.binary_op = |cat|::FBIN_ADD;
+    r.rounding = |cat|::ROUND_NONE;
+    require_true(!|cat|::realization_signature_matches(r, @p2_f64[..], f64_s));
+    r.operation = |cat|::OP_DIRECTED_SQUARE_ROOT;
+    require_true(!|cat|::realization_signature_matches(r, @p1_f64[..], f64_s));
+    r.operation = |cat|::OP_DIRECTED_FMA;
+    require_true(!|cat|::realization_signature_matches(r, @p3_f64[..], f64_s));
+    r.rounding = |cat|::ROUND_TOWARD_ZERO;
+
+    r.operation = |cat|::OP_TRUNCATE_TO_INTEGER;
+    r.trunc_domain = |cat|::F2I_NONE;
+    require_true(!|cat|::realization_signature_matches(r, @p1_f64[..], i32_s));
+    r.trunc_domain = |cat|::F2I_EXACT;
+    require_true(|cat|::realization_signature_matches(r, @p1_f64[..], i32_s));
 }
 
 public machine test_wired_all_numeric_intrinsics_entrypoints()
