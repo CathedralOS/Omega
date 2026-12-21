@@ -5,6 +5,7 @@
 
 use {psi_semantics_structural_projections}/static_path.omg as sp;
 use affine_frontier.omg as af;
+use qualification_binding.omg as membership;
 
 public const BIND_OK: u8 = 0u8;
 public const BIND_ERR_ARGUMENT_COUNT: u8 = 1u8;
@@ -48,24 +49,14 @@ public data StructuralParameterSpec [copy] {
     structural_type: u64;
     access: u8;
     multiplicity: u8;
-    qual_count: u64;
-    qual_0: u64;
-    qual_1: u64;
-    proj_qual_count: u64;
-    proj_qual_0: u64;
-    proj_qual_1: u64;
+    qualifications: |membership|::Qualifications;
 }
 
 public data StructuralArgumentValue [copy] {
     opaque_identity: u64;
     structural_type: u64;
     path: |sp|::PathSpan;
-    qual_count: u64;
-    qual_0: u64;
-    qual_1: u64;
-    proj_qual_count: u64;
-    proj_qual_0: u64;
-    proj_qual_1: u64;
+    qualifications: |membership|::Qualifications;
 }
 
 public data StructuralArgumentSource [copy] {
@@ -155,38 +146,6 @@ public machine is_exclusive_access(
     access: u8
 ) -> bool8 {
     access == |af|::ACCESS_OWNED || access == |af|::ACCESS_MUTABLE_BORROW
-}
-
-machine qualifications_canonical(
-    entry_count: u64,
-    first_entry: u64,
-    second_entry: u64
-) -> bool8 {
-    match entry_count <= 1u64 {
-        true -> true,
-        false -> entry_count == 2u64 && first_entry < second_entry
-    }
-}
-
-machine qualification_set_contains(
-    entry_count: u64,
-    first_entry: u64,
-    second_entry: u64,
-    wanted_entry: u64
-) -> bool8 {
-    (entry_count > 0u64 && first_entry == wanted_entry) || (entry_count > 1u64 && second_entry == wanted_entry)
-}
-
-machine required_qualifications_satisfied(
-    required_count: u64,
-    required_0: u64,
-    required_1: u64,
-    actual_count: u64,
-    actual_0: u64,
-    actual_1: u64
-) -> bool8 {
-    required_count <= 2u64 && actual_count <= 2u64 && (required_count == 0u64 || qualification_set_contains(actual_count, actual_0, actual_1, required_0))
-        && (required_count <= 1u64 || qualification_set_contains(actual_count, actual_0, actual_1, required_1))
 }
 
 public machine bind_scalar_arguments(
@@ -450,6 +409,11 @@ machine param_place_seen_earlier(
 
 public machine bind_structural_arguments(
     path_steps: @[|sp|::PathSegment],
+    types: @[|sp|::StructuralTypeRow],
+    fields: @[|sp|::StructuralFieldRow],
+    cases: @[|sp|::StructuralCaseRow],
+    stored: @[|membership|::StoredCase],
+    qualifications: @[|membership|::Qualification],
     parameters: @[StructuralParameterSpec],
     arguments: @[StructuralArgumentValue],
     sources: @[StructuralArgumentSource],
@@ -457,51 +421,43 @@ public machine bind_structural_arguments(
     use_retained_sources: bool8,
     out_bound_places: @mutable [u64]
 ) -> StructuralBindResult {
-    match arguments.length != parameters.length {
-        true ->
-            StructuralBindResult {
-                status: BIND_ERR_STRUCTURAL_ARGUMENT_COUNT,
-                bound_count: 0u64,
-                expected_count: parameters.length,
-                actual_count: arguments.length,
-                offending_place_id: 0u64,
-                offending_identity: 0u64,
-                expected_type: 0u64,
-                actual_type: 0u64
-            },
-        false -> {
-            let sources_invalid: bool8 = use_retained_sources && (sources.length != parameters.length || provenance.length != parameters.length);
-            match sources_invalid || parameters.length > out_bound_places.length {
-                true ->
-                    StructuralBindResult {
-                        status: BIND_ERR_MALFORMED,
-                        bound_count: 0u64,
-                        expected_count: parameters.length,
-                        actual_count: arguments.length,
-                        offending_place_id: 0u64,
-                        offending_identity: 0u64,
-                        expected_type: 0u64,
-                        actual_type: 0u64
-                    },
-                false -> {
-                    let check: StructuralBindResult = validate_structural_loop(
-                        path_steps,
-                        parameters,
-                        arguments,
-                        sources,
-                        provenance,
-                        use_retained_sources,
-                        0u64
-                    );
-                    match check.status != BIND_OK {
-                        true -> check,
-                        false -> {
-                            write_structural_places_loop(parameters, out_bound_places, 0u64);
-                            check
-                        }
-                    }
-                }
-            }
+    let initial: StructuralBindResult = StructuralBindResult {
+        status: BIND_OK,
+        expected_count: parameters.length,
+        actual_count: arguments.length,
+        ..
+    };
+    mutable result: StructuralBindResult = initial;
+    match {
+        arguments.length != parameters.length -> {
+            result.status = BIND_ERR_STRUCTURAL_ARGUMENT_COUNT;
+            result
+        },
+        use_retained_sources && (sources.length != parameters.length || provenance.length != parameters.length) || parameters.length > out_bound_places.length -> {
+            result.status = BIND_ERR_MALFORMED;
+            result
+        },
+        _ -> {
+            let check: StructuralBindResult = validate_structural_loop(
+                path_steps,
+                types,
+                fields,
+                cases,
+                stored,
+                qualifications,
+                parameters,
+                arguments,
+                sources,
+                provenance,
+                use_retained_sources,
+                0,
+                initial
+            );
+            match check.status == BIND_OK {
+                true -> write_structural_places_loop(parameters, out_bound_places, 0),
+                false -> {}
+            };
+            check
         }
     }
 
@@ -558,165 +514,101 @@ public machine bind_structural_arguments(
 
     machine validate_structural_loop(
         path_steps: @[|sp|::PathSegment],
+        types: @[|sp|::StructuralTypeRow],
+        fields: @[|sp|::StructuralFieldRow],
+        cases: @[|sp|::StructuralCaseRow],
+        stored: @[|membership|::StoredCase],
+        qualifications: @[|membership|::Qualification],
         param_table: @[StructuralParameterSpec],
         arg_table: @[StructuralArgumentValue],
         source_table: @[StructuralArgumentSource],
         prov_table: @[StructuralArgumentProvenance],
         check_retained: bool8,
-        argument_index: u64
+        argument_index: u64,
+        first: StructuralBindResult
     ) -> StructuralBindResult
         requires param_table.length == arg_table.length
         requires !check_retained || (source_table.length == param_table.length && prov_table.length == param_table.length)
         requires argument_index <= param_table.length
         terminates by param_table.length - argument_index {
-        transition argument_index < param_table.length {
-            true -> {
+        mutable next: StructuralBindResult = first;
+        transition {
+            argument_index == param_table.length -> {
+                match first.status == BIND_OK {
+                    true -> {
+                        next.bound_count = param_table.length;
+                    },
+                    false -> {}
+                };
+                next
+            },
+            _ -> {
                 let parameter: @StructuralParameterSpec = @param_table[argument_index];
                 let argument: @StructuralArgumentValue = @arg_table[argument_index];
-                let source_malformed: bool8 = match check_retained {
-                    true ->
-                        !|sp|::valid_runtime_path(path_steps, source_table[argument_index].path, false) || source_table[argument_index].access > |af|::ACCESS_MUTABLE_BORROW
-                            || !|sp|::valid_runtime_path(path_steps, prov_table[argument_index].reference_path, false),
-                    false -> false
-                };
-                let param_malformed: bool8 = parameter.qual_count > 2u64 || parameter.proj_qual_count > 2u64 || parameter.access > |af|::ACCESS_MUTABLE_BORROW
-                    || parameter.multiplicity > |af|::MULT_LINEAR || !|sp|::valid_runtime_path(path_steps, argument.path, false) || source_malformed;
-                match param_malformed {
-                    true ->
-                        StructuralBindResult {
-                            status: BIND_ERR_MALFORMED,
-                            bound_count: argument_index,
-                            expected_count: param_table.length,
-                            actual_count: arg_table.length,
-                            offending_place_id: parameter.place_id,
-                            offending_identity: argument.opaque_identity,
-                            expected_type: parameter.structural_type,
-                            actual_type: argument.structural_type
-                        },
-                    false -> {
-                        let canonical_ok: bool8 = qualifications_canonical(argument.qual_count, argument.qual_0, argument.qual_1) && qualifications_canonical(
-                            argument.proj_qual_count,
-                            argument.proj_qual_0,
-                            argument.proj_qual_1
-                        );
-                        match !canonical_ok {
-                            true ->
-                                StructuralBindResult {
-                                    status: BIND_ERR_STRUCTURAL_QUALIFICATIONS_NON_CANONICAL,
-                                    bound_count: argument_index,
-                                    expected_count: param_table.length,
-                                    actual_count: arg_table.length,
-                                    offending_place_id: parameter.place_id,
-                                    offending_identity: argument.opaque_identity,
-                                    expected_type: parameter.structural_type,
-                                    actual_type: argument.structural_type
-                                },
-                            false ->
-                                match parameter.structural_type != argument.structural_type {
-                                    true ->
-                                        StructuralBindResult {
-                                            status: BIND_ERR_STRUCTURAL_ARGUMENT_TYPE,
-                                            bound_count: argument_index,
-                                            expected_count: param_table.length,
-                                            actual_count: arg_table.length,
-                                            offending_place_id: parameter.place_id,
-                                            offending_identity: argument.opaque_identity,
-                                            expected_type: parameter.structural_type,
-                                            actual_type: argument.structural_type
-                                        },
-                                    false -> {
-                                        let quals_ok: bool8 = required_qualifications_satisfied(
-                                            parameter.qual_count,
-                                            parameter.qual_0,
-                                            parameter.qual_1,
-                                            argument.qual_count,
-                                            argument.qual_0,
-                                            argument.qual_1
-                                        ) && required_qualifications_satisfied(
-                                            parameter.proj_qual_count,
-                                            parameter.proj_qual_0,
-                                            parameter.proj_qual_1,
-                                            argument.proj_qual_count,
-                                            argument.proj_qual_0,
-                                            argument.proj_qual_1
-                                        );
-                                        match !quals_ok {
-                                            true ->
-                                                StructuralBindResult {
-                                                    status: BIND_ERR_STRUCTURAL_QUALIFICATION_MISSING,
-                                                    bound_count: argument_index,
-                                                    expected_count: param_table.length,
-                                                    actual_count: arg_table.length,
-                                                    offending_place_id: parameter.place_id,
-                                                    offending_identity: argument.opaque_identity,
-                                                    expected_type: parameter.structural_type,
-                                                    actual_type: argument.structural_type
-                                                },
-                                            false ->
-                                                match has_disallowed_aliasing(
-                                                        path_steps,
-                                                        param_table,
-                                                        arg_table,
-                                                        source_table,
-                                                        prov_table,
-                                                        check_retained,
-                                                        argument_index,
-                                                        0u64
-                                                    ) {
-                                                    true ->
-                                                        StructuralBindResult {
-                                                            status: BIND_ERR_STRUCTURAL_ARGUMENT_ALIASING,
-                                                            bound_count: argument_index,
-                                                            expected_count: param_table.length,
-                                                            actual_count: arg_table.length,
-                                                            offending_place_id: parameter.place_id,
-                                                            offending_identity: argument.opaque_identity,
-                                                            expected_type: parameter.structural_type,
-                                                            actual_type: argument.structural_type
-                                                        },
-                                                    false ->
-                                                        match param_place_seen_earlier(param_table, argument_index, parameter.place_id, 0u64) {
-                                                            true ->
-                                                                StructuralBindResult {
-                                                                    status: BIND_ERR_DUPLICATE_PLACE,
-                                                                    bound_count: argument_index,
-                                                                    expected_count: param_table.length,
-                                                                    actual_count: arg_table.length,
-                                                                    offending_place_id: parameter.place_id,
-                                                                    offending_identity: argument.opaque_identity,
-                                                                    expected_type: parameter.structural_type,
-                                                                    actual_type: argument.structural_type
-                                                                },
-                                                            false ->
-                                                                validate_structural_loop(
-                                                                    path_steps,
-                                                                    param_table,
-                                                                    arg_table,
-                                                                    source_table,
-                                                                    prov_table,
-                                                                    check_retained,
-                                                                    argument_index + 1u64
-                                                                )
-                                                        }
-                                                }
-                                        }
-                                    }
-                                }
+                // Rust resolves every required case before reporting the first
+                // ordinary binding error. Retain that error while visiting later cases.
+                let required: |membership|::RequirementCheck = |membership|::check_requirements(
+                    path_steps,
+                    types,
+                    fields,
+                    cases,
+                    stored,
+                    argument.opaque_identity,
+                    argument.path,
+                    argument.structural_type,
+                    qualifications,
+                    parameter.qualifications,
+                    argument.qualifications
+                );
+                let status: u8 = match {
+                    !required.valid -> BIND_ERR_MALFORMED,
+                    first.status != BIND_OK -> BIND_OK,
+                    parameter.access > |af|::ACCESS_MUTABLE_BORROW || parameter.multiplicity > |af|::MULT_LINEAR || !|sp|::valid_runtime_path(path_steps, argument.path, false) ->
+                        BIND_ERR_MALFORMED,
+                    check_retained && (!|sp|::valid_runtime_path(path_steps, source_table[argument_index].path, false) || source_table[argument_index].access > |af|::ACCESS_MUTABLE_BORROW || !|sp|::valid_runtime_path(path_steps, prov_table[argument_index].reference_path, false)) ->
+                        BIND_ERR_MALFORMED,
+                    !|membership|::canonical(path_steps, qualifications, argument.qualifications) -> BIND_ERR_STRUCTURAL_QUALIFICATIONS_NON_CANONICAL,
+                    parameter.structural_type != argument.structural_type -> BIND_ERR_STRUCTURAL_ARGUMENT_TYPE,
+                    required.missing -> BIND_ERR_STRUCTURAL_QUALIFICATION_MISSING,
+                    has_disallowed_aliasing(path_steps, param_table, arg_table, source_table, prov_table, check_retained, argument_index, 0) ->
+                        BIND_ERR_STRUCTURAL_ARGUMENT_ALIASING,
+                    _ ->
+                        match param_place_seen_earlier(param_table, argument_index, parameter.place_id, 0) {
+                            true -> BIND_ERR_DUPLICATE_PLACE,
+                            false -> BIND_OK
                         }
-                    }
+                };
+                match status != BIND_OK {
+                    true -> {
+                        next.status = status;
+                        next.offending_place_id = parameter.place_id;
+                        next.offending_identity = argument.opaque_identity;
+                        next.expected_type = parameter.structural_type;
+                        next.actual_type = argument.structural_type;
+                        next.bound_count = argument_index;
+                    },
+                    false -> {}
+                };
+                match required.valid {
+                    false -> next,
+                    true ->
+                        validate_structural_loop(
+                            path_steps,
+                            types,
+                            fields,
+                            cases,
+                            stored,
+                            qualifications,
+                            param_table,
+                            arg_table,
+                            source_table,
+                            prov_table,
+                            check_retained,
+                            argument_index + 1,
+                            next
+                        )
                 }
-            },
-            false ->
-                StructuralBindResult {
-                    status: BIND_OK,
-                    bound_count: param_table.length,
-                    expected_count: param_table.length,
-                    actual_count: arg_table.length,
-                    offending_place_id: 0u64,
-                    offending_identity: 0u64,
-                    expected_type: 0u64,
-                    actual_type: 0u64
-                }
+            }
         }
     }
 

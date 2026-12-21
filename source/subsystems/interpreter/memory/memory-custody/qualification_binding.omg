@@ -1,0 +1,243 @@
+// Call entry checks whole and projected domains in one ordered stream.
+// An empty path denotes the whole value. Other paths are relative to it.
+use {psi_semantics_structural_projections}/static_path.omg as sp;
+use affine_frontier.omg as af;
+
+public data Qualification [copy] {
+    path: |sp|::PathSpan;
+    domain: u64;
+}
+
+public data Qualifications [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data StoredCase [copy] {
+    opaque_identity: u64;
+    home: |sp|::PathSpan;
+    structural_type: u64;
+    case_id: u64;
+}
+
+public data RequirementCheck [copy] {
+    valid: bool8;
+    missing: bool8;
+}
+
+machine compare(
+    steps: @[|sp|::PathSegment],
+    left: Qualification,
+    right: Qualification
+) -> i8 {
+    let paths: i8 = |af|::compare_paths(steps, left.path, right.path);
+    transition {
+        paths != |af|::CMP_EQ -> paths,
+        left.domain < right.domain -> |af|::CMP_LT,
+        left.domain > right.domain -> |af|::CMP_GT,
+        _ -> |af|::CMP_EQ
+    }
+}
+
+public machine canonical(
+    steps: @[|sp|::PathSegment],
+    rows: @[Qualification],
+    span: Qualifications
+) -> bool8 {
+    transition {
+        span.start > span.end || span.end > rows.length -> false,
+        _ -> ordered(steps, @rows[span.start..span.end], 0)
+    }
+
+    machine ordered(
+        steps: @[|sp|::PathSegment],
+        rows: @[Qualification],
+        row_index: u64
+    ) -> bool8
+        requires row_index <= rows.length
+        terminates by rows.length - row_index {
+        transition {
+            row_index == rows.length -> true,
+            rows[row_index].domain == 0 || !|sp|::valid_runtime_path(steps, rows[row_index].path, false) -> false,
+            row_index > 0 && compare(steps, rows[row_index - 1], rows[row_index]) != |af|::CMP_LT -> false,
+            _ -> ordered(steps, rows, row_index + 1)
+        }
+    }
+}
+
+// Compare a stored home against the argument base followed by the
+// relative path to the sum. No temporary concatenation is necessary.
+machine stored_at(
+    steps: @[|sp|::PathSegment],
+    cases: @[StoredCase],
+    identity: u64,
+    base: |sp|::PathSpan,
+    prefix: |sp|::PathSpan,
+    case_index: u64,
+    found: u64
+) -> u64
+    requires case_index <= cases.length
+    terminates by cases.length - case_index {
+    transition {
+        case_index == cases.length -> found,
+        _ -> {
+            let row: StoredCase = cases[case_index];
+            let home: |sp|::PathSpan = row.home;
+            match {
+                row.opaque_identity != identity || home.len < base.len || home.len - base.len != prefix.len || !|sp|::structural_path_starts_with(steps, home, base) ->
+                    stored_at(steps, cases, identity, base, prefix, case_index + 1, found),
+                home.start > 18446744073709551615 - base.len -> cases.length,
+                _ -> {
+                    let suffix: |sp|::PathSpan = |sp|::PathSpan { start: home.start + base.len, len: prefix.len };
+                    match {
+                        !|af|::path_eq(steps, suffix, prefix) -> stored_at(steps, cases, identity, base, prefix, case_index + 1, found),
+                        found != cases.length -> cases.length,
+                        _ -> stored_at(steps, cases, identity, base, prefix, case_index + 1, case_index)
+                    }
+                }
+            }
+        }
+    }
+}
+
+const INVALID: u8 = 0;
+const ACTIVE: u8 = 1;
+const INACTIVE: u8 = 2;
+
+machine membership(
+    steps: @[|sp|::PathSegment],
+    types: @[|sp|::StructuralTypeRow],
+    fields: @[|sp|::StructuralFieldRow],
+    cases: @[|sp|::StructuralCaseRow],
+    stored: @[StoredCase],
+    identity: u64,
+    base: |sp|::PathSpan,
+    root: u64,
+    path: |sp|::PathSpan,
+    step_index: u64
+) -> u8
+    requires step_index <= path.len
+    terminates by path.len - step_index {
+    transition {
+        step_index == path.len -> ACTIVE,
+        path.start > steps.length || step_index >= steps.length - path.start -> INVALID,
+        _ -> {
+            let step: |sp|::PathSegment = steps[path.start + step_index];
+            match {
+                step.kind != |sp|::SP_SEG_CASE -> membership(steps, types, fields, cases, stored, identity, base, root, path, step_index + 1),
+                _ -> {
+                    let prefix: |sp|::PathSpan = |sp|::PathSpan { start: path.start, len: step_index };
+                    let selected: u64 = stored_at(steps, stored, identity, base, prefix, 0, stored.length);
+                    match {
+                        selected >= stored.length -> INVALID,
+                        _ -> {
+                            let row: StoredCase = stored[selected];
+                            let owner: u64 = |sp|::qualification_case_owner(
+                                types,
+                                fields,
+                                cases,
+                                root,
+                                @steps[path.start..path.start + step_index],
+                                row.case_id
+                            );
+                            match {
+                                owner == 0 || owner != row.structural_type -> INVALID,
+                                row.case_id != step.a -> INACTIVE,
+                                _ -> membership(steps, types, fields, cases, stored, identity, base, root, path, step_index + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Both ranges are in path/domain order. Advance through supplied rows just
+// once. Even after a miss, later selections may still expose malformed state.
+public machine check_requirements(
+    steps: @[|sp|::PathSegment],
+    types: @[|sp|::StructuralTypeRow],
+    fields: @[|sp|::StructuralFieldRow],
+    cases: @[|sp|::StructuralCaseRow],
+    stored: @[StoredCase],
+    identity: u64,
+    base: |sp|::PathSpan,
+    root: u64,
+    rows: @[Qualification],
+    required: Qualifications,
+    supplied: Qualifications
+) -> RequirementCheck {
+    transition {
+        !canonical(steps, rows, required) || supplied.start > supplied.end || supplied.end > rows.length -> RequirementCheck { valid: false, .. },
+        required.start > required.end || required.end > rows.length -> RequirementCheck { valid: false, .. },
+        _ ->
+            walk(
+                steps,
+                types,
+                fields,
+                cases,
+                stored,
+                identity,
+                base,
+                root,
+                @rows[required.start..required.end],
+                @rows[supplied.start..supplied.end],
+                0,
+                0,
+                false
+            )
+    }
+
+    machine advance(
+        steps: @[|sp|::PathSegment],
+        supplied: @[Qualification],
+        wanted: Qualification,
+        supplied_index: u64
+    ) -> u64
+        requires supplied_index <= supplied.length
+        ensures result <= supplied.length
+        terminates by supplied.length - supplied_index {
+        transition {
+            supplied_index == supplied.length -> supplied_index,
+            compare(steps, supplied[supplied_index], wanted) != |af|::CMP_LT -> supplied_index,
+            _ -> advance(steps, supplied, wanted, supplied_index + 1)
+        }
+    }
+
+    machine walk(
+        steps: @[|sp|::PathSegment],
+        types: @[|sp|::StructuralTypeRow],
+        fields: @[|sp|::StructuralFieldRow],
+        cases: @[|sp|::StructuralCaseRow],
+        stored: @[StoredCase],
+        identity: u64,
+        base: |sp|::PathSpan,
+        root: u64,
+        required: @[Qualification],
+        supplied: @[Qualification],
+        required_index: u64,
+        supplied_index: u64,
+        missing: bool8
+    ) -> RequirementCheck
+        requires required_index <= required.length && supplied_index <= supplied.length
+        terminates by required.length - required_index {
+        transition {
+            required_index == required.length -> RequirementCheck { valid: true, missing: missing },
+            _ -> {
+                let row: Qualification = required[required_index];
+                let state: u8 = membership(steps, types, fields, cases, stored, identity, base, root, row.path, 0);
+                match {
+                    state == INVALID -> RequirementCheck { valid: false, .. },
+                    missing || state == INACTIVE ->
+                        walk(steps, types, fields, cases, stored, identity, base, root, required, supplied, required_index + 1, supplied_index, missing),
+                    _ -> {
+                        let at: u64 = advance(steps, supplied, row, supplied_index);
+                        let absent: bool8 = at >= supplied.length || compare(steps, supplied[at], row) != |af|::CMP_EQ;
+                        walk(steps, types, fields, cases, stored, identity, base, root, required, supplied, required_index + 1, at, absent)
+                    }
+                }
+            }
+        }
+    }
+}

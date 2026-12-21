@@ -1575,7 +1575,6 @@ machine move_window(
                 _ -> {
                     let removed: ClaimRemoveOutcome = remove_claim(working, count, row.claim_id);
                     match {
-                        removed.count > working.length -> ClaimOutcome { status: CUSTODY_ERR_MALFORMED, count: count },
                         !dest_is_owned ->
                             move_window(
                                 path_steps,

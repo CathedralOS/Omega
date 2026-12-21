@@ -5,6 +5,7 @@
 use {psi_semantics_structural_projections}/static_path.omg as sp;
 use affine_frontier.omg as af;
 use argument_binding.omg as ab;
+use qualification_binding.omg as membership;
 use complete_values.omg as cv;
 use custody.omg as cu;
 use field_stores.omg as fs;
@@ -359,43 +360,88 @@ public machine test_complete_value_component_prefix()
     assert_true(mixed_frontier[0u64].place == 2u64 && mixed_frontier[1u64].place == 7u64);
 }
 
-machine bind_projected_argument(
-    path_steps: @[|sp|::PathSegment],
-    required_count: u64,
-    argument_type: u64,
-    actual_count: u64,
-    first_entry: u64,
-    second_entry: u64
-) -> |ab|::StructuralBindResult {
-    let parameters: [|ab|::StructuralParameterSpec; 1] = [|ab|::StructuralParameterSpec { place_id: 7u64, structural_type: 10u64, access: |af|::ACCESS_SHARED_BORROW, multiplicity: |af|::MULT_UNRESTRICTED, qual_count: 0u64, qual_0: 0u64, qual_1: 0u64, proj_qual_count: required_count, proj_qual_0: 3u64, proj_qual_1: 5u64 }];
-    let arguments: [|ab|::StructuralArgumentValue; 1] = [|ab|::StructuralArgumentValue { opaque_identity: 100u64, structural_type: argument_type, path: |af|::empty_path(), qual_count: 0u64, qual_0: 0u64, qual_1: 0u64, proj_qual_count: actual_count, proj_qual_0: first_entry, proj_qual_1: second_entry }];
-    let sources: [|ab|::StructuralArgumentSource; 1] = [|ab|::StructuralArgumentSource { place_id: 0u64, access: |af|::ACCESS_SHARED_BORROW, path: |af|::empty_path(), inline_storage_valid: true }];
-    let provenance: [|ab|::StructuralArgumentProvenance; 1] = [|ab|::empty_provenance()];
-    mutable bound_places: [u64; 1];
-    |ab|::bind_structural_arguments(path_steps, @parameters[..], @arguments[..], @sources[..], @provenance[..], false, @mutable bound_places[..])
+machine domains(
+    start: u64,
+    end: u64
+) -> |membership|::Qualifications {
+    |membership|::Qualifications { start: start, end: end }
+}
+
+machine domain(
+    path: |sp|::PathSpan,
+    id: u64
+) -> |membership|::Qualification {
+    |membership|::Qualification { path: path, domain: id }
 }
 
 public machine test_projected_qualifications_and_binding_error_order()
     satisfies InterpreterMemoryCustodyTests::run
     crashes? Trap {
-    let path_steps: [|sp|::PathSegment; 160] = fixture_paths();
-    let inactive: |ab|::StructuralBindResult = bind_projected_argument(@path_steps[..], 0u64, 10u64, 0u64, 0u64, 0u64);
-    assert_true(inactive.status == |ab|::BIND_OK);
-    let second: |ab|::StructuralBindResult = bind_projected_argument(@path_steps[..], 1u64, 10u64, 2u64, 1u64, 3u64);
-    assert_true(second.status == |ab|::BIND_OK);
-    let missing: |ab|::StructuralBindResult = bind_projected_argument(@path_steps[..], 2u64, 10u64, 1u64, 3u64, 5u64);
-    assert_true(missing.status == |ab|::BIND_ERR_STRUCTURAL_QUALIFICATION_MISSING && missing.offending_place_id == 7u64);
-    let wrong_type: |ab|::StructuralBindResult = bind_projected_argument(@path_steps[..], 2u64, 11u64, 1u64, 3u64, 5u64);
-    assert_true(wrong_type.status == |ab|::BIND_ERR_STRUCTURAL_ARGUMENT_TYPE);
-    let duplicate: |ab|::StructuralBindResult = bind_projected_argument(@path_steps[..], 2u64, 11u64, 2u64, 3u64, 3u64);
-    assert_true(duplicate.status == |ab|::BIND_ERR_STRUCTURAL_QUALIFICATIONS_NON_CANONICAL);
-    let malformed_param: |ab|::StructuralBindResult = bind_projected_argument(@path_steps[..], 3u64, 10u64, 2u64, 3u64, 5u64);
-    assert_true(malformed_param.status == |ab|::BIND_ERR_MALFORMED);
+    let steps: [|sp|::PathSegment; 160] = fixture_paths();
+    let path: |sp|::PathSpan = span(27, 1);
+    let rows: [|membership|::Qualification; 6] = [
+        domain(path, 3),
+        domain(path, 5),
+        domain(path, 1),
+        domain(path, 3),
+        domain(path, 3),
+        domain(span(1, 1), 3)
+    ];
+    assert_true(bind_requirements(@steps[..], @rows[..], domains(0, 0), domains(0, 0), 10).status == |ab|::BIND_OK);
+    assert_true(bind_requirements(@steps[..], @rows[..], domains(0, 1), domains(2, 4), 10).status == |ab|::BIND_OK);
+    let missing: |ab|::StructuralBindResult = bind_requirements(@steps[..], @rows[..], domains(0, 2), domains(0, 1), 10);
+    assert_true(missing.status == |ab|::BIND_ERR_STRUCTURAL_QUALIFICATION_MISSING && missing.offending_place_id == 7);
+    assert_true(bind_requirements(@steps[..], @rows[..], domains(0, 2), domains(0, 1), 11).status == |ab|::BIND_ERR_STRUCTURAL_ARGUMENT_TYPE);
+    assert_true(bind_requirements(@steps[..], @rows[..], domains(0, 2), domains(3, 5), 11).status == |ab|::BIND_ERR_STRUCTURAL_QUALIFICATIONS_NON_CANONICAL);
+    assert_true(bind_requirements(@steps[..], @rows[..], domains(0, 7), domains(0, 2), 10).status == |ab|::BIND_ERR_MALFORMED);
+    assert_true(bind_requirements(@steps[..], @rows[..], domains(0, 1), domains(5, 6), 10).status == |ab|::BIND_ERR_STRUCTURAL_QUALIFICATION_MISSING);
+}
+
+machine bind_requirements(
+    steps: @[|sp|::PathSegment],
+    rows: @[|membership|::Qualification],
+    required: |membership|::Qualifications,
+    supplied: |membership|::Qualifications,
+    actual_type: u64
+) -> |ab|::StructuralBindResult {
+    let types: [|sp|::StructuralTypeRow; 0] = [];
+    let fields: [|sp|::StructuralFieldRow; 0] = [];
+    let cases: [|sp|::StructuralCaseRow; 0] = [];
+    let stored: [|membership|::StoredCase; 0] = [];
+    let parameters: [|ab|::StructuralParameterSpec; 1] = [|ab|::StructuralParameterSpec { place_id: 7, structural_type: 10, access: |af|::ACCESS_SHARED_BORROW, qualifications: required,.. }];
+    let arguments: [|ab|::StructuralArgumentValue; 1] = [|ab|::StructuralArgumentValue { opaque_identity: 100, structural_type: actual_type, qualifications: supplied,.. }];
+    let sources: [|ab|::StructuralArgumentSource; 0] = [];
+    let provenance: [|ab|::StructuralArgumentProvenance; 0] = [];
+    mutable bound: [u64; 1];
+    |ab|::bind_structural_arguments(
+        steps,
+        @types[..],
+        @fields[..],
+        @cases[..],
+        @stored[..],
+        rows,
+        @parameters[..],
+        @arguments[..],
+        @sources[..],
+        @provenance[..],
+        false,
+        @mutable bound[..]
+    )
 }
 
 public machine test_argument_binding_scalar_structural_and_retained_lenders()
     satisfies InterpreterMemoryCustodyTests::run
     crashes? Trap {
+    let declarations: [|sp|::StructuralTypeRow; 0] = [];
+    let members: [|sp|::StructuralFieldRow; 0] = [];
+    let variants: [|sp|::StructuralCaseRow; 0] = [];
+    let selections: [|membership|::StoredCase; 0] = [];
+    let qualifications: [|membership|::Qualification; 4] = [
+        domain(|af|::empty_path(), 3),
+        domain(|af|::empty_path(), 5),
+        domain(|af|::empty_path(), 3),
+        domain(|af|::empty_path(), 7)
+    ];
     let path_steps: [|sp|::PathSegment; 160] = fixture_paths();
     // 1. Scalar argument binding: happy path, count mismatch, type mismatch, integer range violation.
     let scalar_params: [|ab|::ScalarParameterDecl; 2] = [
@@ -468,14 +514,19 @@ public machine test_argument_binding_scalar_structural_and_retained_lenders()
     let field_0_path: |sp|::PathSpan = span(0, 1);
     let field_1_path: |sp|::PathSpan = span(1, 1);
 
-    let non_canon_params: [|ab|::StructuralParameterSpec; 1] = [|ab|::StructuralParameterSpec { place_id: 1u64, structural_type: 10u64, access: |af|::ACCESS_SHARED_BORROW, multiplicity: |af|::MULT_UNRESTRICTED, qual_count: 1u64, qual_0: 3u64, qual_1: 0u64, proj_qual_count: 0u64, proj_qual_0: 0u64, proj_qual_1: 0u64 }];
-    let non_canon_args: [|ab|::StructuralArgumentValue; 1] = [|ab|::StructuralArgumentValue { opaque_identity: 100u64, structural_type: 10u64, path: empty_path, qual_count: 2u64, qual_0: 5u64, qual_1: 3u64, proj_qual_count: 0u64, proj_qual_0: 0u64, proj_qual_1: 0u64 }];
+    let non_canon_params: [|ab|::StructuralParameterSpec; 1] = [|ab|::StructuralParameterSpec { place_id: 1u64, structural_type: 10u64, access: |af|::ACCESS_SHARED_BORROW, multiplicity: |af|::MULT_UNRESTRICTED, qualifications: domains(0, 1) }];
+    let non_canon_args: [|ab|::StructuralArgumentValue; 1] = [|ab|::StructuralArgumentValue { opaque_identity: 100u64, structural_type: 10u64, path: empty_path, qualifications: domains(1, 3) }];
     let empty_sources: [|ab|::StructuralArgumentSource; 1] = [|ab|::StructuralArgumentSource { place_id: 0u64, access: |af|::ACCESS_SHARED_BORROW, path: empty_path, inline_storage_valid: true }];
     let empty_provs: [|ab|::StructuralArgumentProvenance; 1] = [|ab|::empty_provenance()];
     mutable bound_places: [u64; 4];
 
     let non_canon_res: |ab|::StructuralBindResult = |ab|::bind_structural_arguments(
         @path_steps[..],
+        @declarations[..],
+        @members[..],
+        @variants[..],
+        @selections[..],
+        @qualifications[..],
         @non_canon_params[..],
         @non_canon_args[..],
         @empty_sources[..],
@@ -486,9 +537,14 @@ public machine test_argument_binding_scalar_structural_and_retained_lenders()
     assert_true(non_canon_res.status == |ab|::BIND_ERR_STRUCTURAL_QUALIFICATIONS_NON_CANONICAL);
 
     // Missing required qualification
-    let missing_qual_args: [|ab|::StructuralArgumentValue; 1] = [|ab|::StructuralArgumentValue { opaque_identity: 100u64, structural_type: 10u64, path: empty_path, qual_count: 1u64, qual_0: 7u64, qual_1: 0u64, proj_qual_count: 0u64, proj_qual_0: 0u64, proj_qual_1: 0u64 }];
+    let missing_qual_args: [|ab|::StructuralArgumentValue; 1] = [|ab|::StructuralArgumentValue { opaque_identity: 100u64, structural_type: 10u64, path: empty_path, qualifications: domains(3, 4) }];
     let missing_qual_res: |ab|::StructuralBindResult = |ab|::bind_structural_arguments(
         @path_steps[..],
+        @declarations[..],
+        @members[..],
+        @variants[..],
+        @selections[..],
+        @qualifications[..],
         @non_canon_params[..],
         @missing_qual_args[..],
         @empty_sources[..],
@@ -505,24 +561,14 @@ public machine test_argument_binding_scalar_structural_and_retained_lenders()
             structural_type: 10u64,
             access: |af|::ACCESS_MUTABLE_BORROW,
             multiplicity: |af|::MULT_UNRESTRICTED,
-            qual_count: 0u64,
-            qual_0: 0u64,
-            qual_1: 0u64,
-            proj_qual_count: 0u64,
-            proj_qual_0: 0u64,
-            proj_qual_1: 0u64
+            qualifications: domains(0, 0)
         },
         |ab|::StructuralParameterSpec {
             place_id: 2u64,
             structural_type: 11u64,
             access: |af|::ACCESS_SHARED_BORROW,
             multiplicity: |af|::MULT_UNRESTRICTED,
-            qual_count: 0u64,
-            qual_0: 0u64,
-            qual_1: 0u64,
-            proj_qual_count: 0u64,
-            proj_qual_0: 0u64,
-            proj_qual_1: 0u64
+            qualifications: domains(0, 0)
         }
     ];
     let overlap_args: [|ab|::StructuralArgumentValue; 2] = [
@@ -530,23 +576,13 @@ public machine test_argument_binding_scalar_structural_and_retained_lenders()
             opaque_identity: 42u64,
             structural_type: 10u64,
             path: empty_path,
-            qual_count: 0u64,
-            qual_0: 0u64,
-            qual_1: 0u64,
-            proj_qual_count: 0u64,
-            proj_qual_0: 0u64,
-            proj_qual_1: 0u64
+            qualifications: domains(0, 0)
         },
         |ab|::StructuralArgumentValue {
             opaque_identity: 42u64,
             structural_type: 11u64,
             path: field_0_path,
-            qual_count: 0u64,
-            qual_0: 0u64,
-            qual_1: 0u64,
-            proj_qual_count: 0u64,
-            proj_qual_0: 0u64,
-            proj_qual_1: 0u64
+            qualifications: domains(0, 0)
         }
     ];
     let retained_sources: [|ab|::StructuralArgumentSource; 2] = [
@@ -587,6 +623,11 @@ public machine test_argument_binding_scalar_structural_and_retained_lenders()
     ];
     let alias_err: |ab|::StructuralBindResult = |ab|::bind_structural_arguments(
         @path_steps[..],
+        @declarations[..],
+        @members[..],
+        @variants[..],
+        @selections[..],
+        @qualifications[..],
         @lender_params[..],
         @overlap_args[..],
         @retained_sources[..],
@@ -598,6 +639,11 @@ public machine test_argument_binding_scalar_structural_and_retained_lenders()
 
     let retained_ok: |ab|::StructuralBindResult = |ab|::bind_structural_arguments(
         @path_steps[..],
+        @declarations[..],
+        @members[..],
+        @variants[..],
+        @selections[..],
+        @qualifications[..],
         @lender_params[..],
         @overlap_args[..],
         @retained_sources[..],
@@ -676,27 +722,22 @@ public machine test_argument_binding_scalar_structural_and_retained_lenders()
             opaque_identity: 42u64,
             structural_type: 10u64,
             path: field_0_path,
-            qual_count: 0u64,
-            qual_0: 0u64,
-            qual_1: 0u64,
-            proj_qual_count: 0u64,
-            proj_qual_0: 0u64,
-            proj_qual_1: 0u64
+            qualifications: domains(0, 0)
         },
         |ab|::StructuralArgumentValue {
             opaque_identity: 42u64,
             structural_type: 11u64,
             path: field_1_path,
-            qual_count: 0u64,
-            qual_0: 0u64,
-            qual_1: 0u64,
-            proj_qual_count: 0u64,
-            proj_qual_0: 0u64,
-            proj_qual_1: 0u64
+            qualifications: domains(0, 0)
         }
     ];
     let disjoint_ok: |ab|::StructuralBindResult = |ab|::bind_structural_arguments(
         @path_steps[..],
+        @declarations[..],
+        @members[..],
+        @variants[..],
+        @selections[..],
+        @qualifications[..],
         @lender_params[..],
         @disjoint_args[..],
         @retained_sources[..],
@@ -2617,6 +2658,16 @@ public machine test_custody_atomicity_and_field_store_capacity()
 public machine test_affine_frontier_and_argument_binding_hardening()
     satisfies InterpreterMemoryCustodyTests::run
     crashes? Trap {
+    let declarations: [|sp|::StructuralTypeRow; 0] = [];
+    let members: [|sp|::StructuralFieldRow; 0] = [];
+    let variants: [|sp|::StructuralCaseRow; 0] = [];
+    let selections: [|membership|::StoredCase; 0] = [];
+    let qualifications: [|membership|::Qualification; 4] = [
+        domain(|af|::empty_path(), 3),
+        domain(|af|::empty_path(), 5),
+        domain(|af|::empty_path(), 3),
+        domain(|af|::empty_path(), 7)
+    ];
     mutable path_steps: [|sp|::PathSegment; 160] = fixture_paths();
     mutable path_end: u64 = 74;
     let empty_path: |sp|::PathSpan = |af|::empty_path();
@@ -2787,24 +2838,14 @@ public machine test_affine_frontier_and_argument_binding_hardening()
             structural_type: 10u64,
             access: |af|::ACCESS_MUTABLE_BORROW,
             multiplicity: |af|::MULT_UNRESTRICTED,
-            qual_count: 0u64,
-            qual_0: 0u64,
-            qual_1: 0u64,
-            proj_qual_count: 0u64,
-            proj_qual_0: 0u64,
-            proj_qual_1: 0u64
+            qualifications: domains(0, 0)
         },
         |ab|::StructuralParameterSpec {
             place_id: 2u64,
             structural_type: 10u64,
             access: |af|::ACCESS_MUTABLE_BORROW,
             multiplicity: |af|::MULT_UNRESTRICTED,
-            qual_count: 0u64,
-            qual_0: 0u64,
-            qual_1: 0u64,
-            proj_qual_count: 0u64,
-            proj_qual_0: 0u64,
-            proj_qual_1: 0u64
+            qualifications: domains(0, 0)
         }
     ];
     let st_args_out_of_bounds: [|ab|::StructuralArgumentValue; 2] = [
@@ -2812,23 +2853,13 @@ public machine test_affine_frontier_and_argument_binding_hardening()
             opaque_identity: 500u64,
             structural_type: 10u64,
             path: path_len2,
-            qual_count: 0u64,
-            qual_0: 0u64,
-            qual_1: 0u64,
-            proj_qual_count: 0u64,
-            proj_qual_0: 0u64,
-            proj_qual_1: 0u64
+            qualifications: domains(0, 0)
         },
         |ab|::StructuralArgumentValue {
             opaque_identity: 500u64,
             structural_type: 10u64,
             path: path_out_of_bounds,
-            qual_count: 0u64,
-            qual_0: 0u64,
-            qual_1: 0u64,
-            proj_qual_count: 0u64,
-            proj_qual_0: 0u64,
-            proj_qual_1: 0u64
+            qualifications: domains(0, 0)
         }
     ];
     let no_sources: [|ab|::StructuralArgumentSource; 0] = [];
@@ -2836,6 +2867,11 @@ public machine test_affine_frontier_and_argument_binding_hardening()
     mutable bound_places: [u64; 2] = [555u64, 666u64];
     let st_res: |ab|::StructuralBindResult = |ab|::bind_structural_arguments(
         @path_steps[..],
+        @declarations[..],
+        @members[..],
+        @variants[..],
+        @selections[..],
+        @qualifications[..],
         @st_params[..],
         @st_args_out_of_bounds[..],
         @no_sources[..],
@@ -2952,5 +2988,154 @@ machine fill_projection(
             target [at] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_INDEX, .. };
             fill_projection(target, at + 1)
         }
+    }
+}
+
+public machine test_whole_and_projected_domains_share_path_order()
+    satisfies InterpreterMemoryCustodyTests::run
+    crashes? Trap {
+    let steps: [|sp|::PathSegment; 160] = fixture_paths();
+    let root: |sp|::PathSpan = |af|::empty_path();
+    let field: |sp|::PathSpan = span(27, 1);
+    let rows: [|membership|::Qualification; 12] = [
+        domain(root, 2),
+        domain(root, 3),
+        domain(root, 4),
+        domain(field, 2),
+        domain(field, 3),
+        domain(span(28, 1), 1),
+        domain(root, 2),
+        domain(root, 3),
+        domain(root, 4),
+        domain(span(29, 1), 2),
+        domain(span(29, 1), 3),
+        domain(span(0, 1), 1)
+    ];
+    assert_true(bind_requirements(@steps[..], @rows[..], domains(0, 6), domains(6, 12), 10).status == |ab|::BIND_OK);
+    assert_true(bind_requirements(@steps[..], @rows[..], domains(0, 6), domains(6, 11), 10).status == |ab|::BIND_ERR_STRUCTURAL_QUALIFICATION_MISSING);
+    assert_true(bind_requirements(@steps[..], @rows[..], domains(3, 5), domains(6, 9), 10).status == |ab|::BIND_ERR_STRUCTURAL_QUALIFICATION_MISSING);
+    assert_true(bind_requirements(@steps[..], @rows[..], domains(0, 0), domains(0, 7), 10).status == |ab|::BIND_ERR_STRUCTURAL_QUALIFICATIONS_NON_CANONICAL);
+}
+
+public machine test_active_case_membership_at_argument_home()
+    satisfies InterpreterMemoryCustodyTests::run
+    crashes? Trap {
+    mutable stored: [|membership|::StoredCase; 2] = [
+        |membership|::StoredCase {
+            opaque_identity: 100,
+            home: span(0, 1),
+            structural_type: 10,
+            case_id: 7
+        },
+        |membership|::StoredCase {
+            opaque_identity: 100,
+            home: span(0, 3),
+            structural_type: 20,
+            case_id: 9
+        }
+    ];
+    mutable arguments: [|ab|::StructuralArgumentValue; 2] = [
+        |ab|::StructuralArgumentValue { opaque_identity: 99, structural_type: 10, .. },
+        |ab|::StructuralArgumentValue {
+            opaque_identity: 100,
+            structural_type: 10,
+            path: span(0, 1),
+            ..
+        }
+    ];
+    mutable bound: [u64; 2] = [77, 88];
+    // A missing inner selection takes precedence over the first argument's missing domain.
+    let invalid: |ab|::StructuralBindResult = bind_pair(@arguments[..], @stored[..1], @mutable bound[..]);
+    assert_true(invalid.status == |ab|::BIND_ERR_MALFORMED && invalid.offending_place_id == 2);
+    let earlier: |ab|::StructuralBindResult = bind_pair(@arguments[..], @stored[..], @mutable bound[..]);
+    assert_true(earlier.status == |ab|::BIND_ERR_STRUCTURAL_QUALIFICATION_MISSING && earlier.offending_place_id == 1);
+    arguments[0].qualifications = domains(0, 1);
+    let missing: |ab|::StructuralBindResult = bind_pair(@arguments[..], @stored[..], @mutable bound[..]);
+    assert_true(missing.status == |ab|::BIND_ERR_STRUCTURAL_QUALIFICATION_MISSING && missing.offending_place_id == 2);
+    assert_true(bound[0] == 77 && bound[1] == 88);
+    arguments[1].qualifications = domains(1, 2);
+    assert_true(bind_pair(@arguments[..], @stored[..], @mutable bound[..]).status == |ab|::BIND_OK && bound[0] == 1 && bound[1] == 2);
+    arguments[1].qualifications = domains(0, 0);
+    stored[1].case_id = 10;
+    assert_true(bind_pair(@arguments[..], @stored[..], @mutable bound[..]).status == |ab|::BIND_OK);
+    stored[1].opaque_identity = 99;
+    assert_true(bind_pair(@arguments[..], @stored[..], @mutable bound[..]).status == |ab|::BIND_ERR_MALFORMED);
+    stored[1].opaque_identity = 100;
+    stored[1].home = span(1, 3);
+    assert_true(bind_pair(@arguments[..], @stored[..], @mutable bound[..]).status == |ab|::BIND_ERR_MALFORMED);
+    stored[1].home = span(0, 3);
+    stored[1].case_id = 8;
+    assert_true(bind_pair(@arguments[..], @stored[..], @mutable bound[..]).status == |ab|::BIND_ERR_MALFORMED);
+    stored[1].case_id = 10;
+    stored[1].structural_type = 10;
+    assert_true(bind_pair(@arguments[..], @stored[..], @mutable bound[..]).status == |ab|::BIND_ERR_MALFORMED);
+    stored[0].case_id = 8;
+    assert_true(bind_pair(@arguments[..], @stored[..1], @mutable bound[..]).status == |ab|::BIND_OK);
+
+    machine bind_pair(
+        arguments: @[|ab|::StructuralArgumentValue],
+        stored: @[|membership|::StoredCase],
+        bound: @mutable [u64]
+    ) -> |ab|::StructuralBindResult {
+        let types: [|sp|::StructuralTypeRow; 3] = [
+            |sp|::StructuralTypeRow { type_id: 10, shape: |sp|::SP_SHAPE_SUM, cases_len: 2, .. },
+            |sp|::StructuralTypeRow {
+                type_id: 20,
+                shape: |sp|::SP_SHAPE_SUM,
+                cases_start: 2,
+                cases_len: 2,
+                ..
+            },
+            |sp|::StructuralTypeRow { type_id: 30, shape: |sp|::SP_SHAPE_LEAF, .. }
+        ];
+        let fields: [|sp|::StructuralFieldRow; 2] = [
+            |sp|::StructuralFieldRow { field_id: 101, identity: 1, child_type: 20, .. },
+            |sp|::StructuralFieldRow { field_id: 102, identity: 2, child_type: 30, .. }
+        ];
+        let cases: [|sp|::StructuralCaseRow; 4] = [
+            |sp|::StructuralCaseRow { case_id: 7, fields_len: 1, .. },
+            |sp|::StructuralCaseRow { case_id: 8, .. },
+            |sp|::StructuralCaseRow { case_id: 9, fields_start: 1, fields_len: 1 },
+            |sp|::StructuralCaseRow { case_id: 10, .. }
+        ];
+        let steps: [|sp|::PathSegment; 5] = [
+            |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_INDEX, a: 5, .. },
+            |sp|::PathSegment { kind: |sp|::SP_SEG_CASE, a: 7, .. },
+            |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 1, .. },
+            |sp|::PathSegment { kind: |sp|::SP_SEG_CASE, a: 9, .. },
+            |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 2, .. }
+        ];
+        let rows: [|membership|::Qualification; 2] = [domain(|af|::empty_path(), 1), domain(span(1, 4), 2)];
+        let parameters: [|ab|::StructuralParameterSpec; 2] = [
+            |ab|::StructuralParameterSpec {
+                place_id: 1,
+                structural_type: 10,
+                qualifications: domains(0, 1),
+                ..
+            },
+            |ab|::StructuralParameterSpec {
+                place_id: 2,
+                structural_type: 10,
+                qualifications: domains(1, 2),
+                ..
+            }
+        ];
+        let sources: [|ab|::StructuralArgumentSource; 0] = [];
+        let provenance: [|ab|::StructuralArgumentProvenance; 0] = [];
+
+        |ab|::bind_structural_arguments(
+            @steps[..],
+            @types[..],
+            @fields[..],
+            @cases[..],
+            stored,
+            @rows[..],
+            @parameters[..],
+            arguments,
+            @sources[..],
+            @provenance[..],
+            false,
+            bound
+        )
     }
 }

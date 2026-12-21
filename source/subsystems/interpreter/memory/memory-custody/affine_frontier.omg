@@ -234,7 +234,7 @@ machine segment_rank(
     }
 }
 
-machine compare_paths(
+public machine compare_paths(
     path_steps: @[|sp|::PathSegment],
     a: |sp|::PathSpan,
     b: |sp|::PathSpan
