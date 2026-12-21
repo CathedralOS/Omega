@@ -681,6 +681,11 @@ pub(crate) fn shifted_byte_region_endpoint(
     byte_offset: usize,
     byte_length: usize,
 ) -> Result<PrimitiveStorageEndpoint, TerminalInterpretError> {
+    let shifted_range = |base: usize| -> Result<_, TerminalInterpretError> {
+        let start = base.checked_add(byte_offset).ok_or(malformed())?;
+        let end = start.checked_add(byte_length).ok_or(malformed())?;
+        Ok(start..end)
+    };
     match endpoint {
         PrimitiveStorageEndpoint::Projection {
             fragments,
@@ -688,7 +693,7 @@ pub(crate) fn shifted_byte_region_endpoint(
             stored,
         } => {
             let width = usize::from(reference_storage_byte_width(*stored).ok_or(malformed())?);
-            let end = byte_offset.checked_add(byte_length).ok_or(malformed())?;
+            let end = shifted_range(0)?.end;
             if end > width {
                 return Err(malformed());
             }
@@ -717,48 +722,37 @@ pub(crate) fn shifted_byte_region_endpoint(
             })
         }
         PrimitiveStorageEndpoint::ArrayElement { array, index } => {
-            let start = index.checked_add(byte_offset).ok_or(malformed())?;
-            start.checked_add(byte_length).ok_or(malformed())?;
             Ok(PrimitiveStorageEndpoint::ArrayElement {
                 array: array.clone(),
-                index: start,
+                index: shifted_range(*index)?.start,
             })
         }
         PrimitiveStorageEndpoint::OwnedArrayElement { home, index } => {
-            let start = index.checked_add(byte_offset).ok_or(malformed())?;
-            start.checked_add(byte_length).ok_or(malformed())?;
             Ok(PrimitiveStorageEndpoint::OwnedArrayElement {
                 home: *home,
-                index: start,
+                index: shifted_range(*index)?.start,
             })
         }
         PrimitiveStorageEndpoint::RepresentationByte(byte) => {
-            let index = byte.index.checked_add(byte_offset).ok_or(malformed())?;
-            if index >= byte.view.len()
-                || index
-                    .checked_add(byte_length)
-                    .is_none_or(|end| end > byte.view.len())
-            {
+            let range = shifted_range(byte.index)?;
+            if range.start >= byte.view.len() || range.end > byte.view.len() {
                 return Err(malformed());
             }
             Ok(PrimitiveStorageEndpoint::RepresentationByte(
                 super::RepresentationByte {
                     view: byte.view.clone(),
-                    index,
+                    index: range.start,
                 },
             ))
         }
         PrimitiveStorageEndpoint::ViewByte { bytes, index } => {
-            let start = index.checked_add(byte_offset).ok_or(malformed())?;
-            if start
-                .checked_add(byte_length)
-                .is_none_or(|end| end > bytes.len())
-            {
+            let range = shifted_range(*index)?;
+            if range.end > bytes.len() {
                 return Err(malformed());
             }
             Ok(PrimitiveStorageEndpoint::ViewByte {
                 bytes: bytes.clone(),
-                index: start,
+                index: range.start,
             })
         }
         PrimitiveStorageEndpoint::CaseTagByte { .. } if byte_offset == 0 && byte_length <= 1 => {
@@ -1302,6 +1296,8 @@ mod tests {
         assert!(shifted_byte_region_endpoint(&view_endpoint, 1, 2).is_ok());
         assert!(shifted_byte_region_endpoint(&view_endpoint, 1, 3).is_err());
         assert!(shifted_byte_region_endpoint(&view_endpoint, 0, usize::MAX).is_err());
+        assert!(shifted_byte_region_endpoint(&view_endpoint, usize::MAX, 0).is_err());
+        assert!(shifted_byte_region_endpoint(&view_endpoint, 3, 0).is_ok());
 
         let element_view = Arc::new(ElementView::structural(
             TerminalStructuralValue::minted(1, StructuralTypeId::new(1).unwrap(), Vec::new()),
@@ -1318,6 +1314,8 @@ mod tests {
         assert!(shifted_byte_region_endpoint(&repr_endpoint, 1, 2).is_ok());
         assert!(shifted_byte_region_endpoint(&repr_endpoint, 1, 3).is_err());
         assert!(shifted_byte_region_endpoint(&repr_endpoint, 0, usize::MAX).is_err());
+        assert!(shifted_byte_region_endpoint(&repr_endpoint, usize::MAX, 0).is_err());
+        assert!(shifted_byte_region_endpoint(&repr_endpoint, 3, 0).is_err());
 
         let tag_endpoint = PrimitiveStorageEndpoint::CaseTagByte {
             home: crate::boundary::values::StructuralRuntimePlace {
