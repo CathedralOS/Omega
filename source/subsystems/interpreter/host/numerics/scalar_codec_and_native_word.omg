@@ -29,8 +29,6 @@ public const PAYLOAD_PATH_ERR_UNSUPPORTED_SHAPE: u8 = 6u8;
 public const PAYLOAD_PATH_ERR_CAPACITY: u8 = 7u8;
 
 const U64_ALL_ONES: u64 = 18446744073709551615u64;
-const PAYLOAD_VISIT_CAPACITY: u64 = 64u64;
-public const MAX_UNBOUNDED_PAYLOAD_DECLS: u64 = 1048576u64;
 
 public data ScalarCarrierSpec [copy] {
     kind: u8;
@@ -577,21 +575,19 @@ data PayloadDeclLookup [copy] {
 
 machine find_payload_decl_loop(
     decls: @[NativeWordTypeDecl],
-    decl_count: u64,
     target_id: u64,
     index: u64
 ) -> PayloadDeclLookup
-    requires decl_count <= decls.length
-    requires index <= decl_count
-    ensures !result.found || result.decl_index < decl_count
-    terminates by decl_count - index
+    requires index <= decls.length
+    ensures !result.found || result.decl_index < decls.length
+    terminates by decls.length - index
     reaches none {
-    match index < decl_count {
+    match index < decls.length {
         false -> PayloadDeclLookup { found: false, decl_index: 0u64 },
         true ->
             match decls[index].type_id == target_id {
                 true -> PayloadDeclLookup { found: true, decl_index: index },
-                false -> find_payload_decl_loop(decls, decl_count, target_id, index + 1u64)
+                false -> find_payload_decl_loop(decls, target_id, index + 1u64)
             }
     }
 }
@@ -652,99 +648,83 @@ machine find_single_relevant_field_loop(
 
 machine resolve_scalar_payload_marked_loop(
     decls: @[NativeWordTypeDecl],
-    decl_count: u64,
     fields: @[NativeWordFieldDecl],
     current_type_id: u64,
     expected_scalar_tag: u32,
     visited_marks: @mutable [u8],
     out_field_ids: @mutable [u64],
-    path_len: u64,
-    remaining_steps: u64
+    path_len: u64
 ) -> ScalarPayloadPathResult
-    requires decl_count <= decls.length
-    requires decl_count <= visited_marks.length
+    requires decls.length <= visited_marks.length
+    requires path_len <= decls.length
     requires path_len <= out_field_ids.length
     ensures result.status != PAYLOAD_PATH_OK || result.path_len <= out_field_ids.length
-    terminates by remaining_steps
+    terminates by decls.length - path_len
     reaches none {
-    match remaining_steps == 0u64 {
-        true -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_CYCLIC, path_len: 0u64 },
-        false -> {
-            let found: PayloadDeclLookup = find_payload_decl_loop(decls, decl_count, current_type_id, 0u64);
-            match found.found {
-                false -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_TYPE_ABSENT, path_len: 0u64 },
-                true -> {
-                    let decl_pos: u64 = found.decl_index;
-                    match visited_marks[decl_pos] != 0u8 {
-                        true -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_CYCLIC, path_len: 0u64 },
-                        false -> {
-                            visited_marks[decl_pos] = 1u8;
-                            let decl: NativeWordTypeDecl = decls[decl_pos];
-                            match decl.shape_kind == PAYLOAD_SHAPE_PRIMITIVE_SCALAR {
-                                true ->
-                                    match decl.primitive_scalar_tag == expected_scalar_tag {
-                                        true -> ScalarPayloadPathResult { status: PAYLOAD_PATH_OK, path_len: path_len },
-                                        false -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_UNSUPPORTED_SHAPE, path_len: 0u64 }
-                                    },
-                                false ->
-                                    match decl.shape_kind == PAYLOAD_SHAPE_RECORD && decl.field_start <= fields.length && decl.field_count <= fields.length - decl.field_start {
-                                        false -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_UNSUPPORTED_SHAPE, path_len: 0u64 },
+    let found: PayloadDeclLookup = find_payload_decl_loop(decls, current_type_id, 0u64);
+    match found.found {
+        false -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_TYPE_ABSENT, path_len: 0u64 },
+        true -> {
+            let decl_pos: u64 = found.decl_index;
+            match path_len == decls.length || visited_marks[decl_pos] != 0u8 {
+                true -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_CYCLIC, path_len: 0u64 },
+                false -> {
+                    visited_marks[decl_pos] = 1u8;
+                    let decl: NativeWordTypeDecl = decls[decl_pos];
+                    match decl.shape_kind == PAYLOAD_SHAPE_PRIMITIVE_SCALAR {
+                        true ->
+                            match decl.primitive_scalar_tag == expected_scalar_tag {
+                                true -> ScalarPayloadPathResult { status: PAYLOAD_PATH_OK, path_len: path_len },
+                                false -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_UNSUPPORTED_SHAPE, path_len: 0u64 }
+                            },
+                        false ->
+                            match decl.shape_kind == PAYLOAD_SHAPE_RECORD && decl.field_start <= fields.length && decl.field_count <= fields.length - decl.field_start {
+                                false -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_UNSUPPORTED_SHAPE, path_len: 0u64 },
+                                true -> {
+                                    let relevant: SingleRelevantFieldResult = find_single_relevant_field_loop(
+                                        fields,
+                                        decl.field_start,
+                                        decl.field_count,
+                                        0u64,
+                                        0u64,
+                                        0u64
+                                    );
+                                    match relevant.count == 1u64 {
+                                        false -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_WRONG_FIELD_COUNT, path_len: 0u64 },
                                         true -> {
-                                            let relevant: SingleRelevantFieldResult = find_single_relevant_field_loop(
-                                                fields,
-                                                decl.field_start,
-                                                decl.field_count,
-                                                0u64,
-                                                0u64,
-                                                0u64
-                                            );
-                                            match relevant.count == 1u64 {
-                                                false -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_WRONG_FIELD_COUNT, path_len: 0u64 },
-                                                true -> {
-                                                    let field: NativeWordFieldDecl = fields[relevant.field_index];
-                                                    match field.has_authored_storage || field.field_kind == PAYLOAD_FIELD_ATOMIC || field.field_kind == PAYLOAD_FIELD_ATOMIC_BOUNDED_INTEGER {
-                                                        true -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_ATOMIC_OR_ENCODED, path_len: 0u64 },
-                                                        false ->
-                                                            match path_len < out_field_ids.length {
-                                                                false -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_CAPACITY, path_len: 0u64 },
-                                                                true -> {
-                                                                    out_field_ids[path_len] = field.field_id;
-                                                                    match field.field_kind == PAYLOAD_FIELD_STRUCTURAL {
-                                                                        true ->
-                                                                            resolve_scalar_payload_marked_loop(
-                                                                                decls,
-                                                                                decl_count,
-                                                                                fields,
-                                                                                field.child_type_id,
-                                                                                expected_scalar_tag,
-                                                                                visited_marks,
-                                                                                out_field_ids,
-                                                                                path_len + 1u64,
-                                                                                remaining_steps - 1u64
-                                                                            ),
+                                            let field: NativeWordFieldDecl = fields[relevant.field_index];
+                                            match field.has_authored_storage || field.field_kind == PAYLOAD_FIELD_ATOMIC || field.field_kind == PAYLOAD_FIELD_ATOMIC_BOUNDED_INTEGER {
+                                                true -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_ATOMIC_OR_ENCODED, path_len: 0u64 },
+                                                false ->
+                                                    match path_len < out_field_ids.length {
+                                                        false -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_CAPACITY, path_len: 0u64 },
+                                                        true -> {
+                                                            out_field_ids[path_len] = field.field_id;
+                                                            match field.field_kind == PAYLOAD_FIELD_STRUCTURAL {
+                                                                true ->
+                                                                    resolve_scalar_payload_marked_loop(
+                                                                        decls,
+                                                                        fields,
+                                                                        field.child_type_id,
+                                                                        expected_scalar_tag,
+                                                                        visited_marks,
+                                                                        out_field_ids,
+                                                                        path_len + 1u64
+                                                                    ),
+                                                                false ->
+                                                                    match field.field_kind == PAYLOAD_FIELD_SCALAR && field.scalar_type_tag == expected_scalar_tag {
+                                                                        true -> ScalarPayloadPathResult { status: PAYLOAD_PATH_OK, path_len: path_len + 1u64 },
                                                                         false ->
-                                                                            match field.field_kind == PAYLOAD_FIELD_SCALAR && field.scalar_type_tag == expected_scalar_tag {
-                                                                                true ->
-                                                                                    ScalarPayloadPathResult {
-                                                                                        status: PAYLOAD_PATH_OK,
-                                                                                        path_len: path_len + 1u64
-                                                                                    },
-                                                                                false ->
-                                                                                    ScalarPayloadPathResult {
-                                                                                        status: PAYLOAD_PATH_ERR_SCALAR_MISMATCH,
-                                                                                        path_len: 0u64
-                                                                                    }
-                                                                            }
+                                                                            ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_SCALAR_MISMATCH, path_len: 0u64 }
                                                                     }
-                                                                }
                                                             }
+                                                        }
                                                     }
-                                                }
                                             }
                                         }
                                     }
+                                }
                             }
-                        }
                     }
                 }
             }
@@ -752,57 +732,22 @@ machine resolve_scalar_payload_marked_loop(
     }
 }
 
-// Unbounded slice-backed scalar payload path resolution with O(1) dense cycle marks.
-// Lifts the legacy 64-declaration depth cap; requires `visited_marks.length >= decl_count`
-// and clears `visited_marks[0..decl_count]` on entry so dirty caller buffers are safe.
-public machine resolve_scalar_payload_path_with_scratch(
+// Use one cycle mark per declaration. Only the active prefix of the caller-supplied marks is cleared.
+public machine resolve_scalar_payload_path(
     decls: @[NativeWordTypeDecl],
-    decl_count: u64,
     fields: @[NativeWordFieldDecl],
     root_type_id: u64,
     expected_scalar_tag: u32,
     out_field_ids: @mutable [u64],
     visited_marks: @mutable [u8]
 ) -> ScalarPayloadPathResult
-    requires decl_count <= decls.length
     ensures result.status != PAYLOAD_PATH_OK || result.path_len <= out_field_ids.length
     reaches none {
-    match decl_count > MAX_UNBOUNDED_PAYLOAD_DECLS || visited_marks.length < decl_count {
+    match visited_marks.length < decls.length {
         true -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_CAPACITY, path_len: 0u64 },
         false -> {
-            clear_visited_marks(visited_marks, decl_count, 0u64);
-            resolve_scalar_payload_marked_loop(
-                decls,
-                decl_count,
-                fields,
-                root_type_id,
-                expected_scalar_tag,
-                visited_marks,
-                out_field_ids,
-                0u64,
-                decl_count + 1u64
-            )
-        }
-    }
-}
-
-// Fixed-capacity (64-declaration) compatibility wrapper over `resolve_scalar_payload_path_with_scratch`.
-public machine resolve_scalar_payload_path(
-    decls: @[NativeWordTypeDecl],
-    decl_count: u64,
-    fields: @[NativeWordFieldDecl],
-    root_type_id: u64,
-    expected_scalar_tag: u32,
-    out_field_ids: @mutable [u64]
-) -> ScalarPayloadPathResult
-    requires decl_count <= decls.length
-    ensures result.status != PAYLOAD_PATH_OK || result.path_len <= out_field_ids.length
-    reaches none {
-    match decl_count > PAYLOAD_VISIT_CAPACITY {
-        true -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_CAPACITY, path_len: 0u64 },
-        false -> {
-            mutable visited_marks: [u8; 64] = zero_value::<[u8; 64]>();
-            resolve_scalar_payload_path_with_scratch(decls, decl_count, fields, root_type_id, expected_scalar_tag, out_field_ids, @mutable visited_marks[..])
+            clear_visited_marks(visited_marks, decls.length, 0u64);
+            resolve_scalar_payload_marked_loop(decls, fields, root_type_id, expected_scalar_tag, visited_marks, out_field_ids, 0u64)
         }
     }
 }

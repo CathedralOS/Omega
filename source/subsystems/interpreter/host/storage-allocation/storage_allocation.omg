@@ -43,7 +43,7 @@ public machine sa_geometry_is_active(
     |bg|::is_active(path, records, record_pool)
 }
 
-public machine sa_expand_coordinates_with_scratch(
+public machine sa_expand_coordinates(
     path: @mutable [|bg|::PathSegment],
     byte_offset: u64,
     dims: @[|bg|::StorageRepetition],
@@ -51,7 +51,7 @@ public machine sa_expand_coordinates_with_scratch(
     out_cells: @mutable [|bg|::ExpandedCell],
     out_paths: @mutable [|bg|::PathSegment]
 ) -> |bg|::ExpandResult {
-    |bg|::expand_coordinates_with_scratch(path, byte_offset, dims, indices, out_cells, out_paths)
+    |bg|::expand_coordinates(path, byte_offset, dims, indices, out_cells, out_paths)
 }
 
 public machine sa_coalesce_sorted_intervals(

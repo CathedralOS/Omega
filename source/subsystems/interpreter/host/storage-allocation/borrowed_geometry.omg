@@ -306,7 +306,7 @@ machine restore_path_indices_loop(
 // odometer scratch: mutates `path` in place across `dims.length` dimensions,
 // fails closed with `GEOM_ERR_CAPACITY` if `indices.length < dims.length`, and
 // restores each index to 0 on exit.
-public machine expand_coordinates_with_scratch(
+public machine expand_coordinates(
     path: @mutable [PathSegment],
     byte_offset: u64,
     dims: @[StorageRepetition],
@@ -343,19 +343,6 @@ public machine expand_coordinates_with_scratch(
             }
         }
     }
-}
-
-// Mirrors `geometry.rs::expand_coordinates_in_place` with a 16-dimension fixed
-// stack scratch.
-public machine expand_coordinates(
-    path: @mutable [PathSegment],
-    byte_offset: u64,
-    dims: @[StorageRepetition],
-    out_cells: @mutable [ExpandedCell],
-    out_paths: @mutable [PathSegment]
-) -> ExpandResult {
-    mutable indices: [u64; 16];
-    expand_coordinates_with_scratch(path, byte_offset, dims, @mutable indices[..], out_cells, out_paths)
 }
 
 machine path_cmp_at(

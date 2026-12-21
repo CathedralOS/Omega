@@ -190,12 +190,12 @@ public machine hi_translate_linux_stat_to_wasi(
     |wfp|::translate_linux_stat_to_wasi(linux_stat_bytes)
 }
 
-public machine hi_normalize_wasi_rel_path_with_scratch(
+public machine hi_normalize_wasi_rel_path(
     raw: @[u8],
     segments: @mutable [|wfp|::PathSegmentSpan],
     out_buf: @mutable [u8]
 ) -> |wfp|::WasiPathNormalizeResult {
-    |wfp|::normalize_wasi_rel_path_with_scratch(raw, segments, out_buf)
+    |wfp|::normalize_wasi_rel_path(raw, segments, out_buf)
 }
 
 public machine hi_translate_wasi_errno_to_preview2(

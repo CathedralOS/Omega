@@ -52,16 +52,14 @@ public machine num_c_word_class(
     |srec|::c_word_class(scalar)
 }
 
-public machine num_resolve_scalar_payload_path_with_scratch(
+public machine num_resolve_scalar_payload_path(
     decls: @[|scnw|::NativeWordTypeDecl],
-    decl_count: u64,
     fields: @[|scnw|::NativeWordFieldDecl],
     root_type_id: u64,
     expected_scalar_tag: u32,
     out_field_ids: @mutable [u64],
     visited_marks: @mutable [u8]
 ) -> |scnw|::ScalarPayloadPathResult
-    requires decl_count <= decls.length
     ensures result.status != |scnw|::PAYLOAD_PATH_OK || result.path_len <= out_field_ids.length {
-    |scnw|::resolve_scalar_payload_path_with_scratch(decls, decl_count, fields, root_type_id, expected_scalar_tag, out_field_ids, visited_marks)
+    |scnw|::resolve_scalar_payload_path(decls, fields, root_type_id, expected_scalar_tag, out_field_ids, visited_marks)
 }
