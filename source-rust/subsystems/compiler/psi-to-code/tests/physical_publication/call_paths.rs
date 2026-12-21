@@ -9,9 +9,9 @@
 // not test leaf computation or machine-code decoding here.
 
 // The checked-in Psi fixture (`checked.psi`, SHA-256
-// `e3807a59ba5d3b2c5e844ca98557d8ace20fd34caf182ce02b3f63b0fea6fa2c`) was captured
-// from the Linux debug CLI at `4822ad21edabe6264a70808b7ef639af0ae011da`. To
-// reproduce from the worktree root with `OMEGA_LIBRARY_ROOT=source/library`, run
+// `b18b71ae110365d3f3705f9cf42097d281eb75bfddc5e9d8822935f202c57ffa`) was captured
+// with the Linux release CLI built at `5278c99be43` and the bundled library
+// at `9797654f77d`. From the worktree root with `OMEGA_LIBRARY_ROOT=source/library`, run
 // `omega --emit-psi build/calls.psi source-rust/subsystems/compiler/psi-to-code/tests/fixtures/physical_publication/positive/call_paths/main.omg`
 // and set `OMEGA_CHECKED_CALL_PSI` to the output path for an additional replay.
 
@@ -395,7 +395,7 @@ fn check_calls(bytes: &[u8]) {
         expected.verify_object(&selected, &sites, rows).unwrap();
         expected.challenge_object(&selected, &sites, rows);
         eprintln!(
-            "{profile:?} verified {} ordered call sites and rejected 12 mutations",
+            "{profile:?} verified {} ordered call sites and rejected 14 mutations",
             sites.len()
         );
     }
