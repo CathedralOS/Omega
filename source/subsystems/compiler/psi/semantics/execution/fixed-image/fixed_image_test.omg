@@ -150,8 +150,8 @@ public machine fixed_image_selection_and_custody_test()
     let hosted: [|fi|::ExternalSupplyRow; 1] = [|fi|::ExternalSupplyRow { has_owner: true, owner_declaration: 10u64, owner_identity: 20u64, has_owner_package: false, owner_package: 0u64, requirement_id: 30u64, sealed_kind: |fi|::SEALED_HOSTED, has_supply_target: false, supply_target_id: 0u64, member_verified: true }];
     assert_true(|fi|::select_sealed_supply(fixed_choice, @hosted[..]).status == |fi|::SEL_ERR_HOSTED_UNADMITTED);
 
-    // Wasm primitive requires a WebAssembly target and no supply target override.
-    let wasm_choice: |fi|::ProviderChoice = |fi|::ProviderChoice {
+    // A primitive requires linear memory support and no supply target override.
+    let primitive_choice: |fi|::ProviderChoice = |fi|::ProviderChoice {
         provider_declaration: 10u64,
         provider_identity: 20u64,
         has_provider_package: false,
@@ -160,13 +160,15 @@ public machine fixed_image_selection_and_custody_test()
         custody_is_toolchain: true,
         has_provider_application: false,
         composition_is_fused: true,
-        target_class: |fi|::TARGET_CLASS_WEB_ASSEMBLY,
+        target_class: |fi|::TARGET_CLASS_LINEAR_MEMORY,
         target_id: 42u64
     };
-    let wasm_row: [|fi|::ExternalSupplyRow; 1] = [|fi|::ExternalSupplyRow { has_owner: true, owner_declaration: 10u64, owner_identity: 20u64, has_owner_package: false, owner_package: 0u64, requirement_id: 30u64, sealed_kind: |fi|::SEALED_WASM, has_supply_target: false, supply_target_id: 0u64, member_verified: true }];
-    let rw: |fi|::SelectionResult = |fi|::select_sealed_supply(wasm_choice, @wasm_row[..]);
+    let primitive_row: [|fi|::ExternalSupplyRow; 1] = [|fi|::ExternalSupplyRow { has_owner: true, owner_declaration: 10u64, owner_identity: 20u64, has_owner_package: false, owner_package: 0u64, requirement_id: 30u64, sealed_kind: |fi|::SEALED_LINEAR_MEMORY, has_supply_target: false, supply_target_id: 0u64, member_verified: true }];
+    let rw: |fi|::SelectionResult = |fi|::select_sealed_supply(primitive_choice, @primitive_row[..]);
     assert_true(rw.status == |fi|::SEL_MATCHED && rw.matched_position == 0u64);
-    assert_true(|fi|::select_sealed_supply(fixed_choice, @wasm_row[..]).status == |fi|::SEL_ERR_WASM_TARGET);
+    assert_true(|fi|::select_sealed_supply(fixed_choice, @primitive_row[..]).status == |fi|::SEL_ERR_MISSING_CAPABILITY);
+    let duplicates: [|fi|::ExternalSupplyRow; 2] = [primitive_row[0], primitive_row[0]];
+    assert_true(|fi|::select_sealed_supply(primitive_choice, @duplicates[..]).status == |fi|::SEL_ERR_COMPETING_PRIMITIVE);
 }
 
 public machine fixed_image_obligations_and_operations_test()
@@ -276,10 +278,10 @@ public machine fixed_image_obligations_and_operations_test()
     assert_true(!|fi|::fixed_image_operation_matches(|fi|::OP_PROGRAM_STORAGE_ENTRY, storage_aliased));
 }
 
-public machine wasm_primitive_signatures_test()
+public machine linear_memory_signatures_test()
     satisfies PsiSemanticsFixedImageTests::run
     crashes? Trap {
-    let grow_sig: |fi|::WasmSignatureShape = |fi|::WasmSignatureShape {
+    let grow_sig: |fi|::ProviderSignatureShape = |fi|::ProviderSignatureShape {
         structural_param_count: 0u64,
         scalar_param_count: 1u64,
         scalar_param0: |fi|::SCALAR_U64,
@@ -288,10 +290,11 @@ public machine wasm_primitive_signatures_test()
         result_scalar: |fi|::SCALAR_I64,
         published_may_block: false
     };
-    assert_true(|fi|::wasm_signature_matches(|fi|::WASM_MEMORY_GROW, grow_sig));
-    assert_true(!|fi|::wasm_signature_matches(|fi|::WASM_ATOMIC_NOTIFY, grow_sig));
+    assert_true(|fi|::primitive_signature_matches(|fi|::LINEAR_MEMORY_GROW, grow_sig));
+    assert_true(!|fi|::primitive_signature_matches(|fi|::LINEAR_MEMORY_ATOMIC_NOTIFY, grow_sig));
+    assert_true(!|fi|::primitive_signature_matches(255u8, grow_sig));
 
-    let wait32_sig: |fi|::WasmSignatureShape = |fi|::WasmSignatureShape {
+    let wait32_sig: |fi|::ProviderSignatureShape = |fi|::ProviderSignatureShape {
         structural_param_count: 1u64,
         scalar_param_count: 2u64,
         scalar_param0: |fi|::SCALAR_U32,
@@ -300,10 +303,10 @@ public machine wasm_primitive_signatures_test()
         result_scalar: |fi|::SCALAR_I32,
         published_may_block: true
     };
-    assert_true(|fi|::wasm_signature_matches(|fi|::WASM_ATOMIC_WAIT32, wait32_sig));
-    assert_true(!|fi|::wasm_signature_matches(|fi|::WASM_ATOMIC_WAIT64, wait32_sig));
+    assert_true(|fi|::primitive_signature_matches(|fi|::LINEAR_MEMORY_ATOMIC_WAIT32, wait32_sig));
+    assert_true(!|fi|::primitive_signature_matches(|fi|::LINEAR_MEMORY_ATOMIC_WAIT64, wait32_sig));
 
-    let wait64_sig: |fi|::WasmSignatureShape = |fi|::WasmSignatureShape {
+    let wait64_sig: |fi|::ProviderSignatureShape = |fi|::ProviderSignatureShape {
         structural_param_count: 1u64,
         scalar_param_count: 2u64,
         scalar_param0: |fi|::SCALAR_U64,
@@ -312,10 +315,10 @@ public machine wasm_primitive_signatures_test()
         result_scalar: |fi|::SCALAR_I32,
         published_may_block: true
     };
-    assert_true(|fi|::wasm_signature_matches(|fi|::WASM_ATOMIC_WAIT64, wait64_sig));
-    assert_true(|fi|::wasm_signature_matches(|fi|::WASM_ATOMIC_CELL_WAIT64, wait64_sig));
+    assert_true(|fi|::primitive_signature_matches(|fi|::LINEAR_MEMORY_ATOMIC_WAIT64, wait64_sig));
+    assert_true(|fi|::primitive_signature_matches(|fi|::LINEAR_MEMORY_ATOMIC_CELL_WAIT64, wait64_sig));
 
-    let notify_sig: |fi|::WasmSignatureShape = |fi|::WasmSignatureShape {
+    let notify_sig: |fi|::ProviderSignatureShape = |fi|::ProviderSignatureShape {
         structural_param_count: 1u64,
         scalar_param_count: 1u64,
         scalar_param0: |fi|::SCALAR_U32,
@@ -324,7 +327,7 @@ public machine wasm_primitive_signatures_test()
         result_scalar: |fi|::SCALAR_I32,
         published_may_block: false
     };
-    assert_true(|fi|::wasm_signature_matches(|fi|::WASM_ATOMIC_NOTIFY, notify_sig));
-    assert_true(|fi|::wasm_signature_matches(|fi|::WASM_ATOMIC_CELL_NOTIFY, notify_sig));
-    assert_true(!|fi|::wasm_signature_matches(|fi|::WASM_ATOMIC_WAIT32, notify_sig));
+    assert_true(|fi|::primitive_signature_matches(|fi|::LINEAR_MEMORY_ATOMIC_NOTIFY, notify_sig));
+    assert_true(|fi|::primitive_signature_matches(|fi|::LINEAR_MEMORY_ATOMIC_CELL_NOTIFY, notify_sig));
+    assert_true(!|fi|::primitive_signature_matches(|fi|::LINEAR_MEMORY_ATOMIC_WAIT32, notify_sig));
 }

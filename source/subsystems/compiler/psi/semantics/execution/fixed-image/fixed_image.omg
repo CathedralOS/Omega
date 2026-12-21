@@ -2,22 +2,22 @@
 
 public const SEALED_NONE: u8 = 0u8;
 public const SEALED_FIXED_IMAGE: u8 = 1u8;
-public const SEALED_WASM: u8 = 2u8;
+public const SEALED_LINEAR_MEMORY: u8 = 2u8;
 public const SEALED_HOSTED: u8 = 3u8;
 
 public const TARGET_CLASS_HOSTED: u8 = 0u8;
 public const TARGET_CLASS_FIXED_IMAGE: u8 = 1u8;
-public const TARGET_CLASS_WEB_ASSEMBLY: u8 = 2u8;
+public const TARGET_CLASS_LINEAR_MEMORY: u8 = 2u8;
 
 public const OP_RETAINED_SUFFIX_START: u8 = 0u8;
 public const OP_PROGRAM_STORAGE_ENTRY: u8 = 1u8;
 
-public const WASM_MEMORY_GROW: u8 = 0u8;
-public const WASM_ATOMIC_WAIT32: u8 = 1u8;
-public const WASM_ATOMIC_WAIT64: u8 = 2u8;
-public const WASM_ATOMIC_CELL_WAIT64: u8 = 3u8;
-public const WASM_ATOMIC_NOTIFY: u8 = 4u8;
-public const WASM_ATOMIC_CELL_NOTIFY: u8 = 5u8;
+public const LINEAR_MEMORY_GROW: u8 = 0u8;
+public const LINEAR_MEMORY_ATOMIC_WAIT32: u8 = 1u8;
+public const LINEAR_MEMORY_ATOMIC_WAIT64: u8 = 2u8;
+public const LINEAR_MEMORY_ATOMIC_CELL_WAIT64: u8 = 3u8;
+public const LINEAR_MEMORY_ATOMIC_NOTIFY: u8 = 4u8;
+public const LINEAR_MEMORY_ATOMIC_CELL_NOTIFY: u8 = 5u8;
 
 public const SCALAR_OTHER: u8 = 0u8;
 public const SCALAR_I32: u8 = 1u8;
@@ -32,8 +32,8 @@ public const SEL_ERR_BUNDLED_CUSTODY: u8 = 2u8;
 public const SEL_ERR_FIXED_IMAGE_TARGET: u8 = 3u8;
 public const SEL_ERR_COMPETING_FIXED_IMAGE: u8 = 4u8;
 public const SEL_ERR_HOSTED_UNADMITTED: u8 = 5u8;
-public const SEL_ERR_WASM_TARGET: u8 = 6u8;
-public const SEL_ERR_COMPETING_WASM: u8 = 7u8;
+public const SEL_ERR_MISSING_CAPABILITY: u8 = 6u8;
+public const SEL_ERR_COMPETING_PRIMITIVE: u8 = 7u8;
 public const SEL_ERR_MEMBER_MISMATCH: u8 = 8u8;
 public const SEL_ERR_UNKNOWN_INTRINSIC: u8 = 9u8;
 
@@ -107,7 +107,7 @@ public data FixedImageOpShape [copy] {
     result_type_is_unit: bool8;
 }
 
-public data WasmSignatureShape [copy] {
+public data ProviderSignatureShape [copy] {
     structural_param_count: u64;
     scalar_param_count: u64;
     scalar_param0: u8;
@@ -191,33 +191,25 @@ public machine fixed_image_operation_matches(
     }
 }
 
-// 1:1 with `verify_wasm_member` `signature_ok` check.
-public machine wasm_signature_matches(
+// Check structural and scalar operands, result and blocking modality together.
+public machine primitive_signature_matches(
     op: u8,
-    sig: WasmSignatureShape
+    sig: ProviderSignatureShape
 ) -> bool8 {
-    transition op {
-        0u8 -> {
+    match {
+        op == LINEAR_MEMORY_GROW -> {
             sig.structural_param_count == 0u64 && sig.scalar_param_count == 1u64 && sig.scalar_param0 == SCALAR_U64 && sig.result_is_scalar && sig.result_scalar == SCALAR_I64
                 && !sig.published_may_block
         },
-        1u8 -> {
+        op == LINEAR_MEMORY_ATOMIC_WAIT32 -> {
             sig.structural_param_count == 1u64 && sig.scalar_param_count == 2u64 && sig.scalar_param0 == SCALAR_U32 && sig.scalar_param1 == SCALAR_I64
                 && sig.result_is_scalar && sig.result_scalar == SCALAR_I32 && sig.published_may_block
         },
-        2u8 -> {
+        op == LINEAR_MEMORY_ATOMIC_WAIT64 || op == LINEAR_MEMORY_ATOMIC_CELL_WAIT64 -> {
             sig.structural_param_count == 1u64 && sig.scalar_param_count == 2u64 && sig.scalar_param0 == SCALAR_U64 && sig.scalar_param1 == SCALAR_I64
                 && sig.result_is_scalar && sig.result_scalar == SCALAR_I32 && sig.published_may_block
         },
-        3u8 -> {
-            sig.structural_param_count == 1u64 && sig.scalar_param_count == 2u64 && sig.scalar_param0 == SCALAR_U64 && sig.scalar_param1 == SCALAR_I64
-                && sig.result_is_scalar && sig.result_scalar == SCALAR_I32 && sig.published_may_block
-        },
-        4u8 -> {
-            sig.structural_param_count == 1u64 && sig.scalar_param_count == 1u64 && sig.scalar_param0 == SCALAR_U32 && sig.result_is_scalar && sig.result_scalar == SCALAR_I32
-                && !sig.published_may_block
-        },
-        5u8 -> {
+        op == LINEAR_MEMORY_ATOMIC_NOTIFY || op == LINEAR_MEMORY_ATOMIC_CELL_NOTIFY -> {
             sig.structural_param_count == 1u64 && sig.scalar_param_count == 1u64 && sig.scalar_param0 == SCALAR_U32 && sig.result_is_scalar && sig.result_scalar == SCALAR_I32
                 && !sig.published_may_block
         },
@@ -293,12 +285,12 @@ machine select_loop(
                                     }
                                 },
                                 2u8 -> {
-                                    let wasm_ok: bool8 = !row.has_supply_target && choice.target_class == TARGET_CLASS_WEB_ASSEMBLY;
-                                    transition wasm_ok {
-                                        false -> SelectionResult { status: SEL_ERR_WASM_TARGET, matched_position: 0u64 },
+                                    let primitive_ok: bool8 = !row.has_supply_target && choice.target_class == TARGET_CLASS_LINEAR_MEMORY;
+                                    transition primitive_ok {
+                                        false -> SelectionResult { status: SEL_ERR_MISSING_CAPABILITY, matched_position: 0u64 },
                                         true -> {
                                             transition has_match {
-                                                true -> SelectionResult { status: SEL_ERR_COMPETING_WASM, matched_position: 0u64 },
+                                                true -> SelectionResult { status: SEL_ERR_COMPETING_PRIMITIVE, matched_position: 0u64 },
                                                 false -> {
                                                     transition row.member_verified {
                                                         true -> select_loop(choice, supplies, idx + 1u64, true, idx),

@@ -6,7 +6,7 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "stage05_lowering_body" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "body_and_signatures" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../psi/semantics/proofs/claims/inhabitation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "inhabitation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../components" }));
     _ = builder.tests.group::<|btest|::Stage05LoweringBodyTests::run>();
 }
