@@ -39,6 +39,17 @@ public LinuxWindowHost satisfies |api|::WindowHost {
         }
     }
 
+    machine resize_surface(
+        window: @mutable |api|::Window,
+        width: u32,
+        height: u32
+    ) -> bool8 {
+        transition window.backend == 1 {
+            true -> |wayland|::wayland_resize(window, width, height),
+            false -> window.backend == 2 && |api|::resize_borrowed_surface(window, width, height)
+        }
+    }
+
     machine present(
         window: @mutable |api|::Window,
         pixels: @[u32]
@@ -88,6 +99,14 @@ public X11WindowHost satisfies |api|::WindowHost {
     ) -> bool8
         blocks? {
         blocks? x_wait(window)
+    }
+
+    machine resize_surface(
+        window: @mutable |api|::Window,
+        width: u32,
+        height: u32
+    ) -> bool8 {
+        window.backend == 2 && |api|::resize_borrowed_surface(window, width, height)
     }
 
     machine present(

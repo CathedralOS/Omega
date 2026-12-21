@@ -120,6 +120,14 @@ public WaylandWindowHost satisfies |api|::WindowHost {
         blocks? wait_for_input(window)
     }
 
+    machine resize_surface(
+        window: @mutable |api|::Window,
+        width: u32,
+        height: u32
+    ) -> bool8 {
+        wayland_resize(window, width, height)
+    }
+
     machine present(
         window: @mutable |api|::Window,
         pixels: @[u32]
@@ -241,8 +249,7 @@ machine receive(
     }
 }
 
-// One connection per owner. Object IDs are fixed for the lifetime of this
-// connection: display 1, registry 2, sync 3, compositor 4, wm_base 5, shm 6,
+// One connection per owner. Initial object IDs are display 1, registry 2, sync 3, compositor 4, wm_base 5, shm 6,
 // surface 7, xdg_surface 8, toplevel 9, pool 10, buffers 11 and 12.
 machine discover(
     window: @mutable |api|::Window
@@ -359,7 +366,7 @@ machine configure(
     Transport::send(window.descriptor, @packet, 156, 16384) == 156
 }
 
-// Allocate optional protocol objects consecutively after the two buffers.
+// Allocate new objects consecutively after the initial buffers.
 // Seats and outputs can appear in either order, including after the first commit.
 public machine new_object(
     window: @mutable |api|::Window
@@ -578,34 +585,71 @@ machine handle(
         words[0] == 9 && words[1] == 0x80001 -> {
             event.kind = |api|::CLOSE_REQUESTED;
         },
-        words[0] == 11 && words[1] == 0x80000 -> {
+        window.pool >= 0 && words[0] == window.buffers[0] && words[1] == 0x80000 -> {
             window.busy[0] = false;
         },
-        words[0] == 12 && words[1] == 0x80000 -> {
+        window.pool >= 0 && words[0] == window.buffers[1] && words[1] == 0x80000 -> {
             window.busy[1] = false;
         },
         _ -> {}
     }
 }
 
-// SCM_RIGHTS accompanies wl_shm.create_pool. The descriptor remains ours.
+machine buffer_request_size(
+    window: @|api|::Window
+) -> u64 {
+    // create_pool, two create_buffer requests and pool.destroy, plus
+    // two buffer.destroy requests when replacing an existing pair.
+    transition window.pool < 0 {
+        true -> 88,
+        false -> 104
+    }
+}
+
+// Send the new pool and both buffers together. The buffers hold references
+// to the pool after wl_shm_pool.destroy. Retire the old protocol objects,
+// never writing their backing file again, even if a release is in flight.
 machine share(
     window: @|api|::Window,
-    size: u32
-) -> bool {
+    pool: i32,
+    identity: u32,
+    width: u32,
+    height: u32
+) -> i64
+    requires width > 0 && width <= 8192 && height > 0 && height <= 8192
+    requires identity <= 0xFEFFFFFD {
+    let stride: u32 = width * 4;
+    let size: u32 = stride * height;
     mutable packet: [u32; 64];
     packet[0] = 6;
     packet[1] = 0x100000;
-    packet[2] = 10;
-    packet[3] = size;
-    let vector: |transport|::Vector = |transport|::Vector { base: address_of(@packet), length: 16 };
-    let control: |transport|::Control = |transport|::Control {
-        length: 20,
-        level: 1,
-        kind: 1,
-        descriptor: window.pool,
-        padding: 0
-    };
+    packet[2] = identity;
+    packet[3] = size * 2;
+    packet[4] = identity;
+    packet[5] = 0x200000;
+    packet[6] = identity + 1;
+    packet[7] = 0;
+    packet[8] = width;
+    packet[9] = height;
+    packet[10] = stride;
+    packet[11] = 1;
+    packet[12] = identity;
+    packet[13] = 0x200000;
+    packet[14] = identity + 2;
+    packet[15] = size;
+    packet[16] = width;
+    packet[17] = height;
+    packet[18] = stride;
+    packet[19] = 1;
+    packet[20] = identity;
+    packet[21] = 0x80001;
+    packet[22] = window.buffers[0];
+    packet[23] = 0x80000;
+    packet[24] = window.buffers[1];
+    packet[25] = 0x80000;
+    let length: u64 = buffer_request_size(window);
+    let vector: |transport|::Vector = |transport|::Vector { base: address_of(@packet), length: length };
+    let control: |transport|::Control = |transport|::Control { length: 20, level: 1, kind: 1, descriptor: pool, padding: 0 };
     let header: |transport|::Message = |transport|::Message {
         name: 0,
         name_size: 0,
@@ -615,40 +659,68 @@ machine share(
         size: 24,
         flags: 0
     };
-    Transport::sendmsg(window.descriptor, @header, 16384) == 16
+    Transport::sendmsg(window.descriptor, @header, 16384)
 }
 
 machine allocate(
-    window: @mutable |api|::Window
-) -> bool {
-    let name: [u8; 7] = "window\0";
-    let pool: i32 = Transport::memfd_create(@name, 1);
-    window.pool = pool;
-    transition pool >= 0 && window.width > 0 && window.width <= 8192 && window.height > 0 && window.height <= 8192 {
+    window: @mutable |api|::Window,
+    width: u32,
+    height: u32,
+    identity: u32
+) -> bool8 {
+    transition width > 0 && width <= 8192 && height > 0 && height <= 8192 && identity >= 10 && identity <= 0xFEFFFFFD {
+        false -> false,
         true -> {
-            let stride: u32 = window.width * 4;
-            let size: u32 = stride * window.height;
-            let total: u32 = size * 2;
-            mutable packet: [u32; 64];
-            packet[0] = 10;
-            packet[1] = 0x200000;
-            packet[2] = 11;
-            packet[3] = 0;
-            packet[4] = window.width;
-            packet[5] = window.height;
-            packet[6] = stride;
-            packet[7] = 1;
-            packet[8] = 10;
-            packet[9] = 0x200000;
-            packet[10] = 12;
-            packet[11] = size;
-            packet[12] = window.width;
-            packet[13] = window.height;
-            packet[14] = stride;
-            packet[15] = 1;
-            Transport::ftruncate(pool, total as i64) == 0 && share(window, total) && Transport::send(window.descriptor, @packet, 64, 16384) == 64
+            let name: [u8; 7] = "window\0";
+            let pool: i32 = Transport::memfd_create(@name, 1);
+            let total: u32 = width * height * 8;
+            let sent: i64 = match pool >= 0 && Transport::ftruncate(pool, total as i64) == 0 {
+                true -> share(window, pool, identity, width, height),
+                false -> -1
+            };
+            transition sent > 0 && sent as u64 == buffer_request_size(window) {
+                true -> {
+                    close_if_open(window.pool);
+                    window.pool = pool;
+                    window.buffers[0] = identity + 1;
+                    window.buffers[1] = identity + 2;
+                    window.busy[0] = false;
+                    window.busy[1] = false;
+                    window.width = width;
+                    window.height = height;
+                    true
+                },
+                false -> {
+                    close_if_open(pool);
+                    // A partial message loses protocol framing. Do not
+                    // submit another frame on that connection.
+                    match sent > 0 {
+                        true -> {
+                            window.configured = false;
+                        },
+                        false -> {}
+                    };
+                    false
+                }
+            }
+        }
+    }
+}
+
+public machine wayland_resize(
+    window: @mutable |api|::Window,
+    width: u32,
+    height: u32
+) -> bool8 {
+    let identity: u32 = window.next_object;
+    transition {
+        window.backend != 1 || !window.configured || window.pool < 0 -> false,
+        width == window.width && height == window.height -> true,
+        identity >= 13 && identity <= 0xFEFFFFFD && allocate(window, width, height, identity) -> {
+            window.next_object = identity + 3;
+            true
         },
-        false -> false
+        _ -> false
     }
 }
 
@@ -665,7 +737,7 @@ machine submit(
             mutable packet: [u32; 64];
             packet[0] = 7;
             packet[1] = 0x140001;
-            packet[2] = 11 + (slot as u32);
+            packet[2] = window.buffers[slot];
             packet[3] = 0;
             packet[4] = 0;
             packet[5] = 7;
@@ -707,7 +779,7 @@ public machine wait_for_input(
 ) -> bool8
     blocks? {
     transition {
-        window.backend != 1 || window.descriptor < 0 -> false,
+        window.backend != 1 || window.descriptor < 0 || !window.configured -> false,
         window.input.pending != 0 -> true,
         _ -> {
             mutable entry: PollEntry = PollEntry { descriptor: window.descriptor, events: 1, ready: 0 };
@@ -722,12 +794,16 @@ public machine poll_event(
 ) -> bool
     terminates? {
     event.kind = 0;
-    transition window.backend == 1 {
-        true -> {
+    transition {
+        window.backend == 1 && !window.configured -> {
+            event.kind = |api|::DISCONNECTED;
+            true
+        },
+        window.backend == 1 -> {
             drop_request(window);
             |api|::pending_text(@mutable window.input, event) || pump(window, event, false, 64)
         },
-        false -> false
+        _ -> false
     }
 }
 
@@ -804,7 +880,7 @@ public machine wayland_open(
                             @mutable event,
                             true,
                             128
-                        ) && window.configured && allocate(window) && bind_globals(window) {
+                        ) && window.configured && allocate(window, width, height, 10) && bind_globals(window) {
                         true -> true,
                         false -> {
                             wayland_close(window);

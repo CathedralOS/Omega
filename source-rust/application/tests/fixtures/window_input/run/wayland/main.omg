@@ -30,7 +30,8 @@ public machine main()
             let first: bool = |api|::WindowHost::present(@mutable window, @pixels[..]);
             let second: bool = |api|::WindowHost::present(@mutable window, @pixels[..]);
             let busy: bool = |api|::WindowHost::present(@mutable window, @pixels[..]);
-            let ready: bool = blocks? |api|::WindowHost::wait(@window) && blocks? receive_layout(@mutable window, 100);
+            let resized: bool8 = blocks? |api|::WindowHost::wait(@window) && blocks? resize_and_present(@mutable window);
+            let ready: bool = resized && blocks? receive_layout(@mutable window, 100);
             let correct: bool = ready && blocks? input_test(@mutable window) && first && second && (window.backend != 1 || !busy);
             |api|::WindowHost::close(@mutable window);
             transition correct && window.backend == 0 {
@@ -42,6 +43,40 @@ public machine main()
         },
         false -> {
             |process|::ProcessExit::exit_process(77);
+        }
+    }
+}
+
+// Both slots are busy on entry. A resized pair must accept frames
+// immediately, then become reusable on a release for the new size.
+machine resize_and_present(
+    window: @mutable |api|::Window
+) -> bool8
+    blocks?
+    terminates? {
+    mutable pixels: [u32; 6144];
+    pixels[0] = 0xFF118844;
+    let resized: bool8 = |api|::WindowHost::resize_surface(window, 96, 64);
+    let submitted: bool8 = |api|::WindowHost::present(window, @pixels[..]) && |api|::WindowHost::present(window, @pixels[..]);
+    resized && submitted && !|api|::WindowHost::present(window, @pixels[..]) && blocks? reuse(window, @pixels[..], 100)
+}
+
+machine reuse(
+    window: @mutable |api|::Window,
+    pixels: @[u32],
+    remaining: u32
+) -> bool8
+    blocks?
+    terminates? {
+    mutable event: |api|::Event;
+    _ = |api|::WindowHost::poll(window, @mutable event);
+    transition {
+        event.kind == |api|::DISCONNECTED -> false,
+        |api|::WindowHost::present(window, pixels) -> true,
+        remaining == 0 -> false,
+        _ -> {
+            _ = blocks? Pause::sleep_test(20000);
+            blocks? reuse(window, pixels, remaining - 1)
         }
     }
 }
