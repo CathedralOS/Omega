@@ -1,0 +1,5 @@
+public data Extent [linear] { base: address; length: u64; }
+data Bad [linear] requires self.missing > 0 {
+    spare: Extent in Extent::Granted & Extent::Vacant;
+}
+machine main() -> u8 { 42 }

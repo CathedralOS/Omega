@@ -1,0 +1,4 @@
+data Bad [linear] requires length > 0 {
+    length: u64;
+}
+machine main() -> u8 { 42 }

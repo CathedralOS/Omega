@@ -1,0 +1,6 @@
+public data Extent [linear] { base: address; length: u64; }
+data Builder [linear] requires self.spare.length > 0 {
+    spare: Extent in Extent::Granted & Extent::Vacant;
+}
+machine read_base(b: @Builder) -> u64 { b.spare.base as u64 }
+machine main() -> u8 { 42 }
