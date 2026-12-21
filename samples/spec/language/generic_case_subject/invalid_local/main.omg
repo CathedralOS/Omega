@@ -28,7 +28,7 @@ machine empty(
 
 machine flag(
 ) -> Choice<bool8> {
-    wrap(true)
+    wrap::<bool8>(true)
 }
 
 machine observe_flag(

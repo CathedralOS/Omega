@@ -1,10 +1,12 @@
 use main/provider.omg;
 
+const Enabled: bool8 = true;
+
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "reading_provider" };
-    configure::<true, (8u64 + 9u64)>(builder);
+    configure::<Enabled, (8u64 + 9u64)>(builder);
 }
 
 machine configure<const Flag: bool8, const Tag: u64>(
