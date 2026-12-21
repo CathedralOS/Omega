@@ -150,6 +150,16 @@ pub(super) fn argument(schema: &LayoutSchema) -> Result<Value, String> {
         }
         cases.push(empty_case);
     }
+    // Numbered schemas are canonicalized by identity. Retain the inverse
+    // permutation for policies that place live fields in declaration order.
+    let mut declaration_order = vec![count(0); FIELD_CAPACITY];
+    for (index, field) in schema.fields.iter().enumerate() {
+        let position = field.declaration_position as usize;
+        if position >= schema.fields.len() || position >= FIELD_CAPACITY {
+            return Err("invalid layout field declaration position".into());
+        }
+        declaration_order[position] = count(index as u64);
+    }
     let field_retirements = if !schema.fields.is_empty() || schema.cases.is_empty() {
         schema.retired.as_slice()
     } else {
@@ -167,6 +177,7 @@ pub(super) fn argument(schema: &LayoutSchema) -> Result<Value, String> {
                 "fields",
                 field_list(&schema.fields, &placeholder, FIELD_CAPACITY)?,
             ),
+            ("field_declaration_order", Value::Array(declaration_order)),
             ("field_count", count(schema.fields.len() as u64)),
             (
                 "retired_field_identities",

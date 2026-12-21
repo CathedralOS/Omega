@@ -1,0 +1,15 @@
+use memory/layout.omg;
+use memory/record_layout.omg;
+
+// Default fixed record storage, including nested default fields.
+public data OmegaLayout<T> = |layout|::LayoutStorage<T, OmegaPolicy<T>>;
+
+public OmegaPolicy<T> satisfies |layout|::Layout<T> {
+    public machine plan(
+        schema: |layout|::Schema,
+        target: |layout|::LayoutTarget
+    ) -> |layout|::LayoutPlan
+        reaches none {
+        |record_layout|::plan(schema, false)
+    }
+}
