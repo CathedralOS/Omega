@@ -46,7 +46,9 @@ pub(crate) use machine_contracts::{
 pub(super) use math_and_types::{
     callback_result_relation_declaration, callback_subject_record_type, static_callback,
 };
-pub(super) use propositions::{is_identity, lookup_record_or_sum_field, scalar_type_from_type_id};
+pub(super) use propositions::{
+    is_identity, is_mere_call, lookup_record_or_sum_field, scalar_type_from_type_id,
+};
 
 use domains::*;
 pub(super) use domains::{
@@ -845,22 +847,23 @@ pub(crate) fn resolve_theorem_contract_signature(
                 );
             is_unit_return.then_some(*signature)
         }
-        syntax_trees::types::TypeReferenceNode::Named(ident) => {
-            let target_name = ident.as_str(context.syntax);
-            let leaf = target_name.rsplit("::").next().unwrap_or(target_name);
-            for item in context.syntax.root_items() {
-                if let syntax_trees::item::Item::TypeAlias(alias) = item
-                    && alias.name.as_str(context.syntax) == leaf
-                {
-                    let target = if alias.authored_expansion.is_valid() {
-                        alias.authored_expansion
-                    } else {
-                        alias.expansion
-                    };
-                    return resolve_theorem_contract_signature(context, target);
-                }
-            }
-            None
+        syntax_trees::types::TypeReferenceNode::Named(_) => {
+            let symbol = context
+                .resolved
+                .type_symbol(context.dense_index, type_reference)?;
+            let syntax_trees::item::Item::TypeAlias(alias) = context
+                .syntax
+                .items
+                .item(context.item_for_symbol(symbol.raw())?)
+            else {
+                return None;
+            };
+            let target = if alias.authored_expansion.is_valid() {
+                alias.authored_expansion
+            } else {
+                alias.expansion
+            };
+            resolve_theorem_contract_signature(context, target)
         }
         _ => None,
     }

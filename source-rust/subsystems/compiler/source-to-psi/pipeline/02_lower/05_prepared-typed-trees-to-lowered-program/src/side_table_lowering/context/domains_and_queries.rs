@@ -921,9 +921,7 @@ impl<'a> SideTableContext<'a> {
             .domain_items
             .iter()
             .filter_map(|(symbol, declared, handle)| {
-                let short = declared.rsplit("::").next().unwrap_or(declared);
-                if *declared != name && short != name && !self.resolved.domain_named(*symbol, name)
-                {
+                if *declared != name && !self.resolved.domain_named(*symbol, name) {
                     return None;
                 }
                 let Item::Domain(definition) = self.syntax.items.item(*handle) else {

@@ -4,6 +4,8 @@ Lifecycle plans select base and length by resolved extent ordinals. Access issue
 
 Lowering uses typed operands for scalar layout and contract checks. Each nominal record retains its declaration identity separately from its specialized storage identity.
 
+Structural law lowering selects quotient relations and conformances by their Stage 02 symbols. Boundary operator families retain all overloads declared by the selected owner.
+
 Access views bind prepared layout and policy rows to lowered field geometry before admission. Mathematical terms read exact decimal operands from their typed slots.
 
 When [record lowering](src/side_table_lowering/context/records.rs) specializes a run, it checks the element type for borrowed storage. The run retains those loans through an erased lifetime because its inline fields hold only the backing extent and count. [Boundary declarations](src/declare/boundaries.rs) use that lifetime to connect initialization and extraction to their inputs.

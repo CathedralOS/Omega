@@ -1,5 +1,5 @@
 use super::declaration_scope_checks::validate_side_table_declaration_scope;
-use super::root_selection::disabled_test_group_machine_items;
+use super::root_selection::test_groups;
 use super::{Arc, Diagnostic, stages};
 use artifacts::compile_timings::StageMeta;
 
@@ -14,18 +14,7 @@ pub(super) fn resolve_product(
     let syntax_nodes =
         crate::driver::frontend_stats::SyntaxStageCounts::from_syntax_trees(&resolution.syntax)
             .total_node_count;
-    let deferred_body_items = timings.record_scope(
-        StageMeta::new("Product/defer tests", "SyntaxTrees", "DeferredBodies"),
-        |_| {
-            disabled_test_group_machine_items(
-                &resolution.syntax,
-                &source.parsed.files,
-                &source.parsed.imports,
-                &source.product,
-                test_bindings,
-            )
-        },
-    );
+    let groups = test_groups(&source.product, test_bindings);
     let mut resolved = timings.record_scope(stages::RESOLVE_SOURCE, |timings| {
         timings.record_scope_counted(
             stages::RESOLVE,
@@ -33,7 +22,7 @@ pub(super) fn resolve_product(
                 syntax_trees_to_symbol_resolved_trees::resolve_to_side_table_with_imported_interfaces_and_deferred_bodies(
                     resolution,
                     imported_interfaces,
-                    &deferred_body_items,
+                    &groups,
                 )
             },
             |resolved| {
@@ -132,13 +121,6 @@ pub(super) fn resolve_product(
                 .map(|(_, handle)| handle)
                 .collect();
             syntax.roots.items = kept;
-            let retry_deferred = disabled_test_group_machine_items(
-                &syntax,
-                &source.parsed.files,
-                &source.parsed.imports,
-                &source.product,
-                test_bindings,
-            );
             resolved = timings.record_scope(stages::RESOLVE_SOURCE, |_| {
                 syntax_trees_to_symbol_resolved_trees::resolve_to_side_table_with_imported_interfaces_and_deferred_bodies(
                     syntax_trees_to_symbol_resolved_trees::ResolutionRequest {
@@ -147,7 +129,7 @@ pub(super) fn resolve_product(
                         top_level_bindings: source.parsed.imports.clone(),
                     },
                     imported_interfaces,
-                    &retry_deferred,
+                    &groups,
                 )
             });
         }

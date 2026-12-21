@@ -1614,14 +1614,15 @@ impl<'a> SideTableContext<'a> {
                 .type_references
                 .constraints(constraints)
                 .iter()
-                .any(|constraint| {
-                    let raw = constraint.name.as_str(self.syntax);
-                    let short = raw.rsplit("::").next().unwrap_or(raw);
-                    self.scalar_applications.iter().any(|application| {
-                        application.name == raw
-                            || application.name == short
-                            || application.name.rsplit("::").next() == Some(short)
-                    })
+                .enumerate()
+                .any(|(ordinal, _)| {
+                    self.resolved
+                        .constraint_domain(self.dense_index, type_reference, ordinal)
+                        .is_some_and(|domain| {
+                            self.scalar_applications.iter().any(|application| {
+                                application.instance.declaration.arena_index() == domain.raw()
+                            })
+                        })
                 })
             && let Some(ValueType::Scalar(scalar, _)) =
                 self.lower_type(machine_id, type_id, spec_type_args)?

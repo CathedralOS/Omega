@@ -215,6 +215,8 @@ pub(crate) fn index_file_aliases(
                 | BundledFile::CoreNumericPolicy
                 | BundledFile::CoreRun
                 | BundledFile::CoreExtent
+                | BundledFile::CoreUnsafe
+                | BundledFile::CoreRelation
                 | BundledFile::CoreAccess),
             ) = core
             {
@@ -1232,6 +1234,9 @@ fn index_item(
                 Some(item_handle),
             );
             sink.bind_item_symbol(item_handle, data_symbol);
+            sink.side_table
+                .data_declarations
+                .push((data.name.source_span(), data_symbol));
             if symbols.layout_modules.contains(&parent_scope)
                 && SealedIntrinsicCatalog::classify_bundled(
                     BundledFile::CoreLayout,
@@ -2347,7 +2352,7 @@ fn index_data_members(
                     );
                     continue;
                 }
-                symbols.insert_symbol(
+                let field_symbol = symbols.insert_symbol(
                     SideTableSymbolKind::Field,
                     Some(data_symbol),
                     name_id,
@@ -2355,6 +2360,9 @@ fn index_data_members(
                     true,
                     None,
                 );
+                sink.side_table
+                    .field_owners
+                    .push((field_symbol, data_symbol));
             }
             DataMember::Variant(variant) => {
                 let name_id = symbols.intern_identifier(ast, &variant.name);
@@ -2399,7 +2407,7 @@ fn index_data_members(
                         );
                         continue;
                     }
-                    symbols.insert_symbol(
+                    let field_symbol = symbols.insert_symbol(
                         SideTableSymbolKind::Field,
                         Some(variant_symbol),
                         field_name_id,
@@ -2407,6 +2415,9 @@ fn index_data_members(
                         true,
                         None,
                     );
+                    sink.side_table
+                        .field_owners
+                        .push((field_symbol, data_symbol));
                 }
             }
             DataMember::Retired(_) => {}

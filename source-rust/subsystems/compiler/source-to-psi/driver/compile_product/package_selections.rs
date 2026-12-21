@@ -785,42 +785,18 @@ fn capture_operand_type(
                                 | ProductOperandType::CanonicalConst(_)
                                 | ProductOperandType::ConstExpression(_) => None,
                             })
-                            && let Some(domain_def) =
-                                syntax.root_item_handles().iter().find_map(|&handle| {
-                                    let Item::Domain(domain) = syntax.root_item(handle) else {
-                                        return None;
-                                    };
-                                    (domain.name.source_span() == decl_span).then_some(domain)
-                                })
-                            && domain_def.target_type.is_valid()
-                            && let Some(base_data) =
-                                syntax.root_item_handles().iter().find_map(|&handle| {
-                                    let Item::Data(data) = syntax.root_item(handle) else {
-                                        return None;
-                                    };
-                                    (data.name.source_span() == base_decl_span).then_some(data)
-                                })
+                            && let Some((_, base_symbol)) = resolved
+                                .data_declarations
+                                .iter()
+                                .find(|row| row.0 == base_decl_span)
                         {
-                            let target_matches = match syntax
-                                .type_references
-                                .type_reference(domain_def.target_type)
-                            {
-                                syntax_trees::types::TypeReferenceNode::Named(ident)
-                                | syntax_trees::types::TypeReferenceNode::Generic {
-                                    base_name: ident,
-                                    ..
-                                } => {
-                                    let target_name = ident.as_str(syntax);
-                                    let base_name = base_data.name.as_str(syntax);
-                                    target_name == base_name
-                                        || target_name.rsplit("::").next() == Some(base_name)
-                                }
-                                _ => true,
-                            };
-                            if !target_matches {
-                                let base_name = base_data.name.as_str(syntax);
+                            let carrier = resolved
+                                .domain_carriers
+                                .iter()
+                                .find_map(|&(span, symbol)| (span == decl_span).then_some(symbol));
+                            if carrier != Some(*base_symbol) {
                                 return Err(invalid(format!(
-                                    "domain `{name_text}` does not qualify `{base_name}`"
+                                    "domain `{name_text}` does not qualify `{base_identity}`"
                                 )));
                             }
                         }
@@ -2540,13 +2516,7 @@ pub(crate) fn validate_native_access_provider_arguments(
             | Some(ProductOperandType::Generic { name: nh, .. }) => graph
                 .names
                 .try_get(*nh)
-                .map(|e| {
-                    e.text
-                        .rsplit("::")
-                        .next()
-                        .unwrap_or(e.text.as_str())
-                        .to_owned()
-                })
+                .map(|entry| entry.text.clone())
                 .unwrap_or_else(|| "<unknown>".to_owned()),
             _ => "<unknown>".to_owned(),
         };

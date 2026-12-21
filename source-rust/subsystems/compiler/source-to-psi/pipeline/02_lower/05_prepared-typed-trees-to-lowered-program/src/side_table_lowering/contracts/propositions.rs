@@ -2612,34 +2612,11 @@ pub(in super::super) fn is_identity(
         || content::foundation_identity(context, call)
 }
 
-pub(super) fn is_mere_call(
+pub(in super::super) fn is_mere_call(
     context: &SideTableContext<'_>,
     expression: ExpressionHandle,
     call: &syntax_trees::expression::TableCallExpression,
 ) -> bool {
-    let target_leaf = call
-        .target
-        .as_str(context.syntax)
-        .rsplit("::")
-        .next()
-        .unwrap_or("");
-    let callee_leaf = if call.callee.is_valid()
-        && let ExpressionNode::Name { members, .. } =
-            context.syntax.expressions.expression(call.callee)
-    {
-        context
-            .syntax
-            .expressions
-            .identifier_path_members(*members)
-            .last()
-            .map(|ident| ident.as_str(context.syntax))
-            .unwrap_or("")
-    } else {
-        ""
-    };
-    if target_leaf != "IsMere" && callee_leaf != "IsMere" {
-        return false;
-    }
     let sym = context
         .resolved
         .expression_symbol(context.dense_index, expression)
@@ -2653,12 +2630,8 @@ pub(super) fn is_mere_call(
                 })
                 .flatten()
         });
-    sym.is_none_or(|symbol| {
-        context
-            .resolved
-            .mathematical_definitions
-            .iter()
-            .any(|(known, _)| *known == symbol)
+    sym.is_some_and(|symbol| {
+        context.resolved.intrinsic(symbol.raw()) == Some(IntrinsicDeclaration::IsMere)
     })
 }
 

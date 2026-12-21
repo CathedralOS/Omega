@@ -345,17 +345,65 @@ fn resolve_item_body_inner(
                         ast, sink, symbols, item_scope, source_id, arg,
                     );
                 }
-                let rel_idents = ast.items.identifier_path_members(quotient.relation);
-                if !rel_idents.is_empty() {
-                    with_identifier_path_segments(ast, rel_idents, |segments| {
-                        let _ = symbols.resolve_qualified_path(
+                if let Some(carrier) = sink.type_symbol(quotient.carrier) {
+                    sink.side_table
+                        .quotient_carriers
+                        .push((item_scope, carrier));
+                }
+                let mut resolve_relation = |path| {
+                    let identifiers = ast.items.identifier_path_members(path);
+                    with_identifier_path_segments(ast, identifiers, |segments| {
+                        match symbols.resolve_qualified_path(
                             sink.side_table,
                             item_scope,
                             source_id,
                             segments,
                             NS_VALUE | NS_MATHEMATICAL,
-                        );
-                    });
+                        ) {
+                            QualifiedNameLookup::Resolved { symbol, .. } => Some(symbol),
+                            QualifiedNameLookup::NotFound
+                            | QualifiedNameLookup::UnknownMember { .. } => None,
+                        }
+                    })
+                };
+                let relation = resolve_relation(quotient.relation);
+                let selected_relation = quotient
+                    .equivalence
+                    .as_ref()
+                    .and_then(|selection| resolve_relation(selection.relation));
+                if let Some(symbol) = relation {
+                    sink.side_table
+                        .quotient_relations
+                        .push((item_scope, symbol));
+                }
+                if let Some(selection) = &quotient.equivalence
+                    && relation.is_some()
+                    && selected_relation == relation
+                    && let QualifiedNameLookup::Resolved {
+                        symbol: selected_trait,
+                        ..
+                    } = symbols.resolve_path_str(
+                        sink.side_table,
+                        item_scope,
+                        source_id,
+                        selection.trait_name.as_str(ast),
+                        NS_TYPE,
+                    )
+                    && let QualifiedNameLookup::Resolved {
+                        symbol: conformance,
+                        ..
+                    } = symbols.resolve_path_str(
+                        sink.side_table,
+                        item_scope,
+                        source_id,
+                        selection.conformance_name.as_str(ast),
+                        NS_CONFORMANCE,
+                    )
+                    && sink.side_table.conformance_trait(conformance) == Some(selected_trait)
+                {
+                    sink.side_table
+                        .quotient_equivalences
+                        .push((item_scope, conformance));
                 }
                 if let Some(equivalence) = &quotient.equivalence {
                     for &arg in ast
@@ -744,6 +792,11 @@ fn resolve_item_body_inner(
                     source_id,
                     domain.target_type,
                 );
+                if let Some(symbol) = carrier {
+                    sink.side_table
+                        .domain_carriers
+                        .push((domain.name.source_span(), symbol));
+                }
                 if let (Some(owner), Some(member)) = (carrier, domain.qualified_member.as_deref())
                     && let Some(name) = symbols.names.lookup(member.as_str(ast))
                     && let Some(existing) = symbols.find_direct_child_by_name_and_kind(
@@ -1134,6 +1187,9 @@ pub(super) fn resolve_satisfied_traits(
     machine_scope: SymbolId,
     machine: &Machine,
 ) {
+    if !machine.satisfies.is_empty() {
+        sink.side_table.satisfying_machines.push(machine_scope);
+    }
     let source_id = machine.name.source_span().source_id;
     for clause in ast.items.satisfies_clauses(machine.satisfies) {
         let span = clause.trait_name.source_span();
@@ -3727,6 +3783,11 @@ fn resolve_expression_inner(
                         QualifiedNameLookup::Resolved { symbol, .. } => {
                             if segments.len() > 1 || symbols.unique_domain_declaration(symbol) {
                                 sink.bind_expression_symbol(handle, symbol);
+                                if let Some(name) = domain_idents.last() {
+                                    sink.side_table
+                                        .cast_domains
+                                        .push((name.source_span(), symbol));
+                                }
                             }
                         }
                         QualifiedNameLookup::UnknownMember { .. } => {

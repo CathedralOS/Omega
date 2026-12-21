@@ -26,14 +26,15 @@ fn formal(
 }
 
 fn relation_arguments<'syntax>(
-    syntax: &'syntax syntax_trees::SyntaxTrees,
+    context: &SideTableContext<'syntax>,
     expression: ExpressionHandle,
-    relation: &str,
+    relation: u32,
 ) -> Option<&'syntax [ExpressionHandle]> {
+    let syntax = context.syntax;
     let ExpressionNode::Call(call) = syntax.expressions.expression(expression) else {
         return None;
     };
-    (call_leaf_name(syntax, call) == relation)
+    (call_target_machine_symbol(context, expression, call)? == relation)
         .then(|| syntax.expressions.expression_handles(call.arguments))
 }
 
@@ -86,17 +87,17 @@ fn check_relation_identity_carrier(
     context: &SideTableContext<'_>,
     machine: MachineId,
     definition: &DataDefinition,
-    relation: &str,
+    relation: u32,
 ) -> Checked<()> {
     let syntax = context.syntax;
-    let Some(math_def) = syntax
-        .roots
-        .mathematical_definitions
-        .iter()
-        .find_map(|&handle| {
-            let def = syntax.root_mathematical_definition(handle);
-            (def.name.as_str(syntax) == relation).then_some(def)
-        })
+    let Some(math_def) =
+        context
+            .resolved
+            .mathematical_definitions
+            .iter()
+            .find_map(|&(symbol, handle)| {
+                (symbol.raw() == relation).then(|| syntax.root_mathematical_definition(handle))
+            })
     else {
         return Ok(());
     };
@@ -107,7 +108,7 @@ fn check_relation_identity_carrier(
     let ExpressionNode::Call(inner_call) = syntax.expressions.expression(body_expr) else {
         return Ok(());
     };
-    if call_leaf_name(syntax, inner_call) != "Identity" {
+    if !super::super::contracts::is_identity(context, body_expr, inner_call) {
         return Ok(());
     }
     let static_arg = inner_call.machine_arguments.first().or_else(|| {
@@ -253,48 +254,30 @@ pub(in crate::side_table_lowering) fn formation(
     }
     let missing = || invalid("quotient must select a closed MereEquivalence conformance");
     let selection = quotient.equivalence.as_ref().ok_or_else(missing)?;
+    let relation_symbol = context
+        .resolved
+        .quotient_relation(definition_symbol)
+        .ok_or_else(missing)?
+        .raw();
     let relation = syntax
         .items
         .identifier_path_members(quotient.relation)
         .last()
         .ok_or_else(missing)?
         .as_str(syntax);
-    if syntax
-        .items
-        .identifier_path_members(selection.relation)
-        .last()
-        .map(|name| name.as_str(syntax))
-        != Some(relation)
-    {
-        return Err(invalid(
-            "quotient selects an equivalence for a different relation",
-        ));
-    }
-    let selected = selection
-        .conformance_name
-        .as_str(syntax)
-        .rsplit("::")
-        .next()
+    let symbol = context
+        .resolved
+        .quotient_equivalence(definition_symbol)
         .ok_or_else(missing)?;
-    let mut candidates = syntax.root_items().filter_map(|item| {
-        let Item::Conformance(conformance) = item else {
-            return None;
-        };
-        conformance
-            .alias
-            .as_ref()
-            .filter(|name| name.as_str(syntax) == selected)
-            .map(|_| conformance)
-    });
-    let conformance = candidates
-        .next()
-        .ok_or_else(|| invalid("quotient equivalence conformance was not resolved"))?;
-    if candidates.next().is_some()
-        || selection.trait_name.as_str(syntax).rsplit("::").next() != Some("MereEquivalence")
-        || conformance.trait_name.as_str(syntax).rsplit("::").next() != Some("MereEquivalence")
-    {
+    let handle = context.item_for_symbol(symbol.raw()).ok_or_else(missing)?;
+    let Item::Conformance(conformance) = syntax.items.item(handle) else {
         return Err(missing());
-    }
+    };
+    let selected = conformance
+        .alias
+        .as_ref()
+        .ok_or_else(missing)?
+        .as_str(syntax);
     let arguments = syntax
         .type_references
         .type_reference_handles(selection.conformance_arguments);
@@ -343,7 +326,8 @@ pub(in crate::side_table_lowering) fn formation(
         let facts = proof_facts(syntax, member, state)
             .ok_or_else(|| invalid("invalid quotient law contract"))?;
         let matches_pair = |expression, expected: [usize; 2]| {
-            let Some([left, right]) = relation_arguments(syntax, expression, relation) else {
+            let Some([left, right]) = relation_arguments(context, expression, relation_symbol)
+            else {
                 return false;
             };
             formal(context, state, *left) == Some(expected[0])
@@ -424,7 +408,13 @@ pub(in crate::side_table_lowering) fn formation(
             ));
         }
         if law == "proofs_agree" {
-            let Some([inner]) = relation_arguments(syntax, *conclusion, "IsMere") else {
+            let ExpressionNode::Call(call) = syntax.expressions.expression(*conclusion) else {
+                return Err(missing());
+            };
+            if !super::super::contracts::is_mere_call(context, *conclusion, call) {
+                return Err(missing());
+            }
+            let [inner] = syntax.expressions.expression_handles(call.arguments) else {
                 return Err(invalid("quotient proof agreement requires IsMere"));
             };
             if !matches_pair(*inner, output) {
@@ -434,15 +424,15 @@ pub(in crate::side_table_lowering) fn formation(
             return Err(invalid("wrong formal in quotient equivalence conclusion"));
         }
     }
-    check_relation_identity_carrier(context, machine, definition, relation)?;
+    check_relation_identity_carrier(context, machine, definition, relation_symbol)?;
     Ok(())
 }
 
 pub(in crate::side_table_lowering) fn congruence(
     context: &SideTableContext<'_>,
     machine: MachineId,
-    operation: &str,
-    theorem: &str,
+    operation: u32,
+    theorem_symbol: u32,
 ) -> Checked<()> {
     let syntax = context.syntax;
     let invalid = || {
@@ -452,14 +442,15 @@ pub(in crate::side_table_lowering) fn congruence(
             Unserved::Call("quotient congruence representative call passes the wrong formal"),
         )
     };
-    let mut candidates = syntax.root_items().filter_map(|item| {
-        let Item::Machine(body) = item else {
-            return None;
-        };
-        (body.name.as_str(syntax) == theorem).then_some(body)
-    });
-    let body = candidates.next().ok_or_else(invalid)?;
-    if candidates.next().is_some() || body.boundary || body.bodyless {
+    let Item::Machine(body) = syntax.items.item(
+        context
+            .item_for_symbol(theorem_symbol)
+            .ok_or_else(invalid)?,
+    ) else {
+        return Err(invalid());
+    };
+    let theorem = body.name.as_str(syntax);
+    if body.boundary || body.bodyless {
         return Err(invalid());
     }
     let state = entry(syntax, body).ok_or_else(invalid)?;
@@ -502,8 +493,8 @@ pub(in crate::side_table_lowering) fn congruence(
         }
         _ => return Err(invalid()),
     };
-    let first = relation_arguments(syntax, left, operation).ok_or_else(invalid)?;
-    let second = relation_arguments(syntax, right, operation).ok_or_else(invalid)?;
+    let first = relation_arguments(context, left, operation).ok_or_else(invalid)?;
+    let second = relation_arguments(context, right, operation).ok_or_else(invalid)?;
     let mut position = 0;
     for (&left, &right) in first.iter().zip(second) {
         let partner = related.get(position).ok_or_else(invalid)?;

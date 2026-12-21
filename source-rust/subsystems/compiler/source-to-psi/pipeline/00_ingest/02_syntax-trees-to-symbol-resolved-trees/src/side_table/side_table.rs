@@ -153,7 +153,7 @@ impl ResolveSink<'_> {
 /// Callers check [`ResolvedSyntaxProgram::is_ok`] and inspect
 /// `program.side_table.refusals()` for fail-closed Stage 02 resolution diagnostics.
 pub fn resolve_to_side_table(request: ResolutionRequest) -> ResolvedSyntaxProgram {
-    resolve(request, &[], None, &mut Vec::new(), false, &[])
+    resolve(request, &[], None, &mut Vec::new(), false, None)
 }
 
 /// Resolve a [`ResolutionRequest`] with pre-verified upstream Section 6 `.psi`
@@ -173,8 +173,124 @@ pub fn resolve_to_side_table_with_imported_interfaces(
         None,
         &mut Vec::new(),
         false,
-        &[],
+        None,
     )
+}
+
+/// Build registrations use each author's import scope. Resolve the trait before
+/// deciding whether a satisfier can defer checking its body.
+pub struct TestGroupRequest<'a> {
+    pub author: source_text::SourceId,
+    pub path: &'a str,
+    pub applied_member: Option<&'a str>,
+    pub disabled: bool,
+}
+
+#[derive(Default)]
+pub struct TestGroups<'a> {
+    pub registrations: Vec<TestGroupRequest<'a>>,
+    pub selected: Vec<source_text::SourceSpan>,
+    pub subject: Option<semantic_vocabulary::PackageKeyIdentity>,
+}
+
+fn resolve_test_groups(
+    ast: &syntax_trees::SyntaxTrees,
+    sink: &mut ResolveSink<'_>,
+    symbols: &mut SideTableSymbolIndex,
+    files: &crate::source_inputs::SourceMap,
+    groups: &TestGroups<'_>,
+) -> Vec<ItemHandle> {
+    let requirements: Vec<_> = groups
+        .registrations
+        .iter()
+        .filter_map(|group| {
+            let path = semantic_vocabulary::SourceLocator::parse(group.path)?;
+            let (owner, method) = match group.applied_member {
+                Some(method) => (path, method),
+                None => path.member()?,
+            };
+            let name = owner
+                .declaration
+                .split_once('<')
+                .map_or(owner.declaration, |(base, _)| base);
+            let target =
+                if let Some(alias) = path.alias {
+                    let author = files.rejoined_source_id(files.get(group.author)?)?;
+                    let mut targets = sink.side_table.product_aliases.iter().filter_map(
+                        |(source, key, target)| {
+                            (*source == author && key == alias).then_some(*target)
+                        },
+                    );
+                    let target = targets.next()?;
+                    if targets.next().is_some() {
+                        return None;
+                    }
+                    Some(target)
+                } else {
+                    None
+                };
+            let mut candidates = ast.root_item_handles().iter().filter_map(|&handle| {
+                let syntax_trees::item::Item::Trait(definition) = ast.root_item(handle) else {
+                    return None;
+                };
+                let source = definition.name.source_span().source_id;
+                let file = files.get(source)?;
+                (definition.name.as_str(ast) == name
+                    && files.source_is_selected(source)
+                    && file.dependency_scope == source_provenance::DependencyScope::Product
+                    && target.map_or(file.package_identity == groups.subject, |expected| {
+                        expected == source
+                    }))
+                .then(|| sink.item_symbol(handle))
+                .flatten()
+            });
+            let owner = candidates.next()?;
+            candidates
+                .next()
+                .is_none()
+                .then_some((owner, method, group.disabled))
+        })
+        .collect();
+    let mut deferred = Vec::new();
+    if requirements.is_empty() {
+        return deferred;
+    }
+    for &handle in ast.root_item_handles() {
+        let Some(machine) = ast.root_item(handle).as_machine() else {
+            continue;
+        };
+        if machine.bodyless || machine.attached_data.is_some() || machine.satisfies.is_empty() {
+            continue;
+        }
+        let Some(scope) = sink.item_symbol(handle) else {
+            continue;
+        };
+        for clause in ast.items.satisfies_clauses(machine.satisfies) {
+            let Some(member) = &clause.requirement else {
+                continue;
+            };
+            let symbols::QualifiedNameLookup::Resolved { symbol, .. } = symbols.resolve_path_str(
+                sink.side_table,
+                scope,
+                machine.name.source_span().source_id,
+                clause.trait_name.as_str(ast),
+                symbols::NS_TYPE,
+            ) else {
+                continue;
+            };
+            if let Some(&(_, _, disabled)) = requirements
+                .iter()
+                .find(|&&(owner, method, _)| owner == symbol && member.as_str(ast) == method)
+            {
+                sink.side_table.registered_test_machines.push(scope);
+                if disabled && !groups.selected.contains(&machine.name.source_span()) {
+                    deferred.push(handle);
+                }
+                break;
+            }
+        }
+    }
+    deferred
 }
 
 /// Resolve a [`ResolutionRequest`] with imported interfaces while deferring body resolution
@@ -183,7 +299,7 @@ pub fn resolve_to_side_table_with_imported_interfaces(
 pub fn resolve_to_side_table_with_imported_interfaces_and_deferred_bodies(
     request: ResolutionRequest,
     imported_interfaces: &[ImportedInterfaceSummary],
-    deferred_body_items: &[ItemHandle],
+    groups: &TestGroups<'_>,
 ) -> ResolvedSyntaxProgram {
     resolve(
         request,
@@ -191,7 +307,7 @@ pub fn resolve_to_side_table_with_imported_interfaces_and_deferred_bodies(
         None,
         &mut Vec::new(),
         false,
-        deferred_body_items,
+        Some(groups),
     )
 }
 
@@ -208,7 +324,7 @@ pub fn resolve_member_types(
     member: &MemberTypes,
 ) -> ResolvedMemberTypes {
     let mut declarations = Vec::new();
-    let program = resolve(request, &[], Some(member), &mut declarations, false, &[]);
+    let program = resolve(request, &[], Some(member), &mut declarations, false, None);
     ResolvedMemberTypes {
         program,
         declarations,
@@ -216,7 +332,7 @@ pub fn resolve_member_types(
 }
 
 pub fn index_product_declarations(request: ResolutionRequest) -> ResolvedSyntaxProgram {
-    resolve(request, &[], None, &mut Vec::new(), true, &[])
+    resolve(request, &[], None, &mut Vec::new(), true, None)
 }
 
 fn index_imported_interfaces(
@@ -391,7 +507,7 @@ fn resolve(
     member: Option<&MemberTypes>,
     declarations: &mut Vec<ItemHandle>,
     index_only: bool,
-    deferred_body_items: &[ItemHandle],
+    groups: Option<&TestGroups<'_>>,
 ) -> ResolvedSyntaxProgram {
     let ResolutionRequest {
         syntax,
@@ -468,7 +584,13 @@ fn resolve(
                 );
             }
         } else {
-            bodies::resolve_all_bodies(ast, &mut sink, &mut symbol_index, deferred_body_items);
+            let deferred = groups
+                .zip(sources.as_deref())
+                .map(|(groups, files)| {
+                    resolve_test_groups(ast, &mut sink, &mut symbol_index, files, groups)
+                })
+                .unwrap_or_default();
+            bodies::resolve_all_bodies(ast, &mut sink, &mut symbol_index, &deferred);
         }
         symbol_index.publish_intrinsics(sink.side_table);
     }

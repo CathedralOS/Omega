@@ -1565,64 +1565,16 @@ fn lower_enable_unsafe_selection(
             Unserved::Call("Build::enable_unsafe requires a specific Unsafe service type argument"),
         )
     })?;
-    let leaf = service_path.rsplit("::").next().unwrap_or(&service_path);
-    let resolved_from_core = call.machine_arguments.first().is_some_and(|arg| {
-        let check_source = |source_id: source_text::SourceId| {
+    let Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::UnsafeAtom(atom)) = call
+        .machine_arguments
+        .first()
+        .and_then(|argument| {
             lowerer
                 .context
-                .sources
-                .and_then(|sources| sources.get(source_id))
-                .is_some_and(|file| file.origin.is_toolchain())
-        };
-        if arg.type_reference.is_valid()
-            && let Some(sym) = lowerer
-                .context
                 .resolved
-                .type_symbol(lowerer.context.dense_index, arg.type_reference)
-            && let Some(item_handle) = lowerer.context.item_for_symbol(sym.raw())
-            && let syntax_trees::item::Item::Trait(def) = syntax.items.item(item_handle)
-        {
-            return check_source(def.name.source_span().source_id);
-        }
-        // When `|alias|::Atom` was parsed as a path, check if `alias` imports from `{omega}`.
-        if let Some((qualifier, _)) = service_path.split_once("::")
-            && let Some(alias) = qualifier
-                .strip_prefix('|')
-                .and_then(|s| s.strip_suffix('|'))
-        {
-            return syntax.root_items().any(|item| {
-                let syntax_trees::item::Item::Use(import) = item else {
-                    return false;
-                };
-                import.span.source_id == call_span.source_id
-                    && import.alias.as_str(syntax) == alias
-                    && import
-                        .root
-                        .as_ref()
-                        .is_some_and(|root| root.as_str(syntax) == "omega")
-            });
-        }
-        // Unqualified name is only core if no local user trait shadows it and a toolchain trait exists.
-        if !service_path.contains("::") {
-            let local_shadow = syntax.root_item_handles().iter().any(|&h| {
-                matches!(
-                    syntax.root_item(h),
-                    syntax_trees::item::Item::Trait(def)
-                        if def.name.as_str(syntax) == leaf
-                            && !check_source(def.name.source_span().source_id)
-                )
-            });
-            return !local_shadow;
-        }
-        false
-    });
-    let Some(atom) = resolved_from_core
-        .then(|| {
-            language_core::core_vocabulary::UnsafeAtom::ALL
-                .into_iter()
-                .find(|candidate| candidate.name() == leaf)
+                .static_argument_symbol(lowerer.context.dense_index, argument)
         })
-        .flatten()
+        .and_then(|symbol| lowerer.context.resolved.intrinsic(symbol.raw()))
     else {
         return Err(crate::reject(
             lowerer.machine_id,

@@ -1537,19 +1537,17 @@ pub(super) fn declarations(
             Ok(resolved)
         };
         let routes = issuers(operands)?;
-        let target_name = context.format_schema_type_reference(definition.target_type);
-        let target_short = target_name
-            .rsplit("::")
-            .next()
-            .unwrap_or(target_name.as_str());
+        let target = context
+            .resolved
+            .type_symbol(context.dense_index, definition.target_type)
+            .map(|symbol| symbol.raw());
         let lower_rules =
             |rules: Vec<(PolicyRegion, Vec<ExpressionHandle>)>| -> Checked<Vec<AccessRule>> {
                 rules
                     .into_iter()
                     .map(|(region, callers)| {
                         if let PolicyRegion::Field { ref owner, .. } = region
-                            && owner != &target_name
-                            && owner != target_short
+                            && Some(*owner) != target
                         {
                             return Err(unsupported(machine));
                         }
@@ -1579,8 +1577,7 @@ pub(super) fn declarations(
             .into_iter()
             .map(|(region, demand)| {
                 if let PolicyRegion::Field { ref owner, .. } = region
-                    && owner != &target_name
-                    && owner != target_short
+                    && Some(*owner) != target
                 {
                     return Err(unsupported(machine));
                 }

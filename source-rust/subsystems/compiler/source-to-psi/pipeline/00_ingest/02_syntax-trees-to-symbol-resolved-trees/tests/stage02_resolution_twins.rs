@@ -380,3 +380,36 @@ fn build_and_assembly_roles_require_toolchain_ownership() {
         }
     }
 }
+
+#[test]
+fn same_named_requirements_retain_their_distinct_trait_owners() {
+    let program = resolve_program(
+        "
+        trait First<Value> { machine apply(item: @mutable Value); }
+        trait Second<Value> { machine apply(item: @mutable Value); }
+        machine reset(item: @mutable i32) satisfies First<i32>::apply {}
+        machine clear(item: @mutable i32) satisfies Second<i32>::apply {}
+    ",
+    );
+    assert!(program.is_ok(), "{:?}", program.resolution_diagnostics());
+    let resolved = &program.side_table;
+    let owners = program
+        .ast
+        .root_item_handles()
+        .iter()
+        .filter_map(|&handle| {
+            let syntax_trees::item::Item::Trait(_) = program.ast.root_item(handle) else {
+                return None;
+            };
+            resolved.item_symbol(&program.dense_index, handle)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(owners.len(), 2);
+    assert_ne!(owners[0], owners[1]);
+    let selected = resolved
+        .satisfied_traits
+        .iter()
+        .map(|&(_, owner)| owner)
+        .collect::<Vec<_>>();
+    assert_eq!(selected, owners);
+}

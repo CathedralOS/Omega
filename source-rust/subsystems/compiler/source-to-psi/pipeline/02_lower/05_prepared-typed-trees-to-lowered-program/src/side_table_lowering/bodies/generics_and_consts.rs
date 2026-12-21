@@ -1208,20 +1208,22 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 Unserved::Call("Quotient::lift missing respects proof argument"),
             ));
         };
-        let op_name = op_arg
-            .selected_members(self.context.syntax)
-            .last()
-            .map(|ident| ident.as_str(self.context.syntax))
-            .unwrap_or_default();
-        let respects_name = respects_arg
-            .selected_members(self.context.syntax)
-            .last()
-            .map(|ident| ident.as_str(self.context.syntax))
-            .unwrap_or_default();
-        let Some(op_plan) = self.context.machine_plans.iter().find(|plan| {
+        let selected = |argument| {
             self.context
-                .machine_decl(plan.source)
-                .is_some_and(|decl| decl.name.as_str(self.context.syntax) == op_name)
+                .resolved
+                .static_argument_symbol(self.context.dense_index, argument)
+                .ok_or_else(|| {
+                    refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Call("unresolved quotient argument"),
+                    )
+                })
+        };
+        let operation = selected(op_arg)?;
+        let theorem = selected(respects_arg)?;
+        let Some(op_plan) = self.context.machine_plans.iter().find(|plan| {
+            matches!(plan.source, super::super::context::MachineSource::Item(handle) if self.context.resolved.item_symbol(self.context.dense_index, handle) == Some(operation))
         }) else {
             return Err(refuse(
                 self.machine_id,
@@ -1232,8 +1234,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         super::super::structural_laws::quotient_contracts::congruence(
             self.context,
             self.machine_id,
-            op_name,
-            respects_name,
+            operation.raw(),
+            theorem.raw(),
         )?;
         let op_machine_id = op_plan.machine_id;
         let op_sig_info = self

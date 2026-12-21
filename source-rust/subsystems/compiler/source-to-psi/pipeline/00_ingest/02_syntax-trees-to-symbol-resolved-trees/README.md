@@ -2,6 +2,8 @@
 
 Stage 02 records same-package sibling imports and identifies the BuildPlan receiver, assembly services and authenticated SIMD routines by declaration. SIMD recognition checks the complete implementation digest.
 
+Stage 02 binds quotient relations, satisfied traits, test groups, field owners and cast domains to declaration symbols. Test registrations select a trait in the author’s import scope before body deferral.
+
 Domain policy aliases bind to conformance symbols alongside other static arguments. Stage 04 keys closed plans by these symbols.
 
 Each generated entry state has a scope for parameters, locals and contracts.

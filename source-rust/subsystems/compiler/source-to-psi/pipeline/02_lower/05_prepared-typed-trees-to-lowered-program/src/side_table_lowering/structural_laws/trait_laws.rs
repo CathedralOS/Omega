@@ -4,39 +4,6 @@
 
 use super::*;
 
-fn find_trait_for_satisfies<'syntax>(
-    context: &SideTableContext<'syntax>,
-    clause: &syntax_trees::item::SatisfiesClause,
-) -> Option<(
-    Option<source_text::SourceId>,
-    String,
-    &'syntax syntax_trees::item::TraitDefinition,
-)> {
-    let syntax = context.syntax;
-    let raw_name = clause.trait_name.as_str(syntax);
-    let source_id = clause.trait_name.source_span().source_id;
-    let (trait_source, trait_name) = match context.resolved.product_path(source_id, raw_name) {
-        Some(locator) => (locator.source, locator.declaration.to_owned()),
-        None => (None, raw_name.to_owned()),
-    };
-    let leaf = trait_name.rsplit("::").next().unwrap_or(&trait_name);
-    let trait_def = syntax.roots.items.iter().find_map(|&item_handle| {
-        let Item::Trait(definition) = syntax.items.item(item_handle) else {
-            return None;
-        };
-        if definition.name.as_str(syntax) != leaf {
-            return None;
-        }
-        if let Some(expected_source) = trait_source
-            && definition.name.source_span().source_id != expected_source
-        {
-            return None;
-        }
-        Some(definition)
-    })?;
-    Some((trait_source, trait_name, trait_def))
-}
-
 pub(super) fn inherited_trait_law<'syntax>(
     context: &SideTableContext<'syntax>,
     machine: &Machine,
@@ -64,7 +31,15 @@ pub(super) fn inherited_trait_law<'syntax>(
         } else {
             record_carrier(context, carrier_sym)?
         };
-        let (trait_source, trait_name, trait_def) = find_trait_for_satisfies(context, clause)?;
+        let trait_symbol = context
+            .resolved
+            .satisfied_trait(clause.trait_name.source_span())?;
+        let Item::Trait(trait_def) = syntax
+            .items
+            .item(context.item_for_symbol(trait_symbol.raw())?)
+        else {
+            return None;
+        };
         let req_sig = syntax
             .items
             .state_signatures(trait_def.machines)
@@ -84,19 +59,11 @@ pub(super) fn inherited_trait_law<'syntax>(
         if !has_ensures {
             continue;
         }
-        let target_key = ConformanceKey {
-            trait_source,
-            trait_name,
-            carrier_symbol: carrier_sym,
-        };
         let mut sibling_ops = Vec::new();
-        for &item_handle in &syntax.roots.items {
-            let Item::Machine(candidate) = syntax.items.item(item_handle) else {
-                continue;
-            };
-            let Some(cand_sym) = context
-                .resolved
-                .item_symbol(context.dense_index, item_handle)
+        for &cand_sym in &context.resolved.satisfying_machines {
+            let Some(candidate) = context
+                .item_for_symbol(cand_sym.raw())
+                .and_then(|handle| syntax.items.item(handle).as_machine())
             else {
                 continue;
             };
@@ -110,19 +77,11 @@ pub(super) fn inherited_trait_law<'syntax>(
                 if cand_args.len() != 1 || data_symbol(context, cand_args[0]) != Some(carrier_sym) {
                     continue;
                 }
-                let cand_raw = cand_clause.trait_name.as_str(syntax);
-                let cand_sid = cand_clause.trait_name.source_span().source_id;
-                let (cand_source, cand_name) =
-                    match context.resolved.product_path(cand_sid, cand_raw) {
-                        Some(locator) => (locator.source, locator.declaration.to_owned()),
-                        None => (None, cand_raw.to_owned()),
-                    };
-                let cand_key = ConformanceKey {
-                    trait_source: cand_source,
-                    trait_name: cand_name,
-                    carrier_symbol: carrier_sym,
-                };
-                if cand_key == target_key {
+                if context
+                    .resolved
+                    .satisfied_trait(cand_clause.trait_name.source_span())
+                    == Some(trait_symbol)
+                {
                     sibling_ops.push((cand_req.as_str(syntax).to_owned(), cand_sym.raw()));
                 }
             }
@@ -210,7 +169,6 @@ fn abstract_trait_law_info<'syntax>(
                 syntax.expressions.expression(*expr),
                 ExpressionNode::Call(call)
                     if super::super::contracts::is_identity(context, *expr, call)
-                        || call_leaf_name(syntax, call) == "Identity"
             )
     });
     if !has_identity_ensures {
@@ -460,9 +418,7 @@ pub(super) fn append_abstract_trait_law(
                         supported = false;
                         break;
                     };
-                    if !(super::super::contracts::is_identity(context, *expr_h, call)
-                        || call_leaf_name(syntax, call) == "Identity")
-                    {
+                    if !(super::super::contracts::is_identity(context, *expr_h, call)) {
                         supported = false;
                         break;
                     }
@@ -570,9 +526,7 @@ pub(super) fn append_abstract_trait_law(
         let ExpressionNode::Call(call) = syntax.expressions.expression(expr_h) else {
             return Err(invalid());
         };
-        if !(super::super::contracts::is_identity(context, expr_h, call)
-            || call_leaf_name(syntax, call) == "Identity")
-        {
+        if !(super::super::contracts::is_identity(context, expr_h, call)) {
             return Err(invalid());
         }
         let [left_h, right_h] = syntax.expressions.expression_handles(call.arguments) else {

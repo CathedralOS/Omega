@@ -970,7 +970,47 @@ impl SideTableSymbolIndex {
             {
                 resolved.natural_order_lemmas.push((lemma_kind, symbol));
             }
+            if record.kind == SideTableSymbolKind::Machine
+                && record.parameter_count == 2
+                && record
+                    .parent
+                    .and_then(|parent| self.record(parent))
+                    .is_some_and(|owner| owner.kind == SideTableSymbolKind::Module)
+            {
+                resolved.binary_machines.push(symbol);
+            }
             let intrinsic = match record.kind {
+                SideTableSymbolKind::Trait if module == Some(BundledFile::CoreUnsafe) => {
+                    let Some(atom) = language_core::core_vocabulary::UnsafeAtom::ALL
+                        .into_iter()
+                        .find(|atom| atom.name() == name)
+                    else {
+                        continue;
+                    };
+                    Intrinsic::UnsafeAtom(atom)
+                }
+                SideTableSymbolKind::Trait
+                    if module == Some(BundledFile::CoreRelation) && name == "MereEquivalence" =>
+                {
+                    Intrinsic::MereEquivalence
+                }
+                SideTableSymbolKind::MathematicalDefinition
+                    if module == Some(BundledFile::CoreRelation) && name == "IsMere" =>
+                {
+                    Intrinsic::IsMere
+                }
+                SideTableSymbolKind::BuiltinFunction
+                    if name == "lift"
+                        && record
+                            .parent
+                            .and_then(|parent| self.record(parent))
+                            .is_some_and(|owner| {
+                                owner.kind == SideTableSymbolKind::BuiltinType
+                                    && self.names.spelling(owner.name_id) == Some("Quotient")
+                            }) =>
+                {
+                    Intrinsic::QuotientLift
+                }
                 SideTableSymbolKind::MathematicalDefinition
                     if name == "Bound"
                         && record

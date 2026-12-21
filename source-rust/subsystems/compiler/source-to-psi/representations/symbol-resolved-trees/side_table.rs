@@ -757,6 +757,10 @@ pub enum IntrinsicDeclaration {
     ExtentResident,
     ActivationClaim,
     BorrowingOpaqueActivation,
+    IsMere,
+    MereEquivalence,
+    QuotientLift,
+    UnsafeAtom(language_core::core_vocabulary::UnsafeAtom),
     BuildPlan,
     AssemblyMachineControl,
     AssemblyPortIo,
@@ -822,9 +826,21 @@ pub struct ResolvedSideTable {
     pub build_companions: Vec<(SourceId, language_core::bundled_files::BuildCompanionFile)>,
     /// Mathematical declarations live outside the ordinary item table.
     pub mathematical_definitions: Vec<(SymbolId, syntax_trees::item::MathematicalDefinitionHandle)>,
+    /// Quotient declaration and resolved carrier.
+    pub quotient_carriers: Vec<(SymbolId, SymbolId)>,
+    /// Closed equivalence selections after checking both relation and trait identities.
+    pub quotient_equivalences: Vec<(SymbolId, SymbolId)>,
+    pub quotient_relations: Vec<(SymbolId, SymbolId)>,
+    pub satisfying_machines: Vec<SymbolId>,
+    /// Free binary declarations available for structural laws.
+    pub binary_machines: Vec<SymbolId>,
     pub domain_names: Vec<(SymbolId, String)>, // Sorted by `SymbolId` for binary search.
     /// Built-in type symbols in allocation order, excluding lexical shadows.
     pub builtin_types: Vec<SymbolId>,
+    pub cast_domains: Vec<(SourceSpan, SymbolId)>,
+    pub field_owners: Vec<(SymbolId, SymbolId)>,
+    pub data_declarations: Vec<(SourceSpan, SymbolId)>,
+    pub domain_carriers: Vec<(SourceSpan, SymbolId)>,
     pub intrinsics: Vec<(SymbolId, IntrinsicDeclaration)>, // Sorted by `SymbolId` for binary search.
     pub attached_owners: Vec<(SymbolId, SymbolId)>, // Sorted by machine `SymbolId` for binary search.
     pub proof_memberships: Vec<(SourceSpan, SymbolId)>,
@@ -882,6 +898,7 @@ pub struct ResolvedSideTable {
     /// Machine symbols whose bodies were deferred (e.g. disabled registered test groups) and never referenced.
     #[record(skip)]
     pub deferred_body_symbols: Vec<SymbolId>,
+    pub registered_test_machines: Vec<SymbolId>,
     /// All resolved file import aliases `(importer_source, alias_spelling, target_source)` for diagnostic disambiguation.
     #[record(skip)]
     pub file_alias_spellings: Vec<(SourceId, String, SourceId)>,
@@ -921,9 +938,18 @@ impl PartialEq for ResolvedSideTable {
             && self.mathematical_definitions == other.mathematical_definitions
             && self.sibling_imports == other.sibling_imports
             && self.builtin_types == other.builtin_types
+            && self.quotient_carriers == other.quotient_carriers
+            && self.quotient_equivalences == other.quotient_equivalences
+            && self.quotient_relations == other.quotient_relations
+            && self.satisfying_machines == other.satisfying_machines
+            && self.binary_machines == other.binary_machines
             && self.intrinsics == other.intrinsics
             && self.attached_owners == other.attached_owners
             && self.domain_names == other.domain_names
+            && self.cast_domains == other.cast_domains
+            && self.field_owners == other.field_owners
+            && self.data_declarations == other.data_declarations
+            && self.domain_carriers == other.domain_carriers
             && self.proof_memberships == other.proof_memberships
             && self.variant_owners == other.variant_owners
             && self.core_exit_sources == other.core_exit_sources
@@ -940,6 +966,7 @@ impl PartialEq for ResolvedSideTable {
             && self.selected_machines == other.selected_machines
             && self.conformance_traits == other.conformance_traits
             && self.satisfied_traits == other.satisfied_traits
+            && self.registered_test_machines == other.registered_test_machines
             && self.state_symbols == other.state_symbols
             && self.parameter_symbols == other.parameter_symbols
             && self.parameter_bounds == other.parameter_bounds
@@ -979,8 +1006,17 @@ impl ResolvedSideTable {
             build_sources: Vec::new(),
             build_companions: Vec::new(),
             mathematical_definitions: Vec::new(),
+            quotient_carriers: Vec::new(),
+            quotient_equivalences: Vec::new(),
+            quotient_relations: Vec::new(),
+            satisfying_machines: Vec::new(),
+            binary_machines: Vec::new(),
             domain_names: Vec::new(),
             builtin_types: Vec::new(),
+            cast_domains: Vec::new(),
+            field_owners: Vec::new(),
+            data_declarations: Vec::new(),
+            domain_carriers: Vec::new(),
             intrinsics: Vec::new(),
             attached_owners: Vec::new(),
             proof_memberships: Vec::new(),
@@ -1015,6 +1051,7 @@ impl ResolvedSideTable {
             imported_machine_summaries: Vec::new(),
             resolve_refusals: Vec::new(),
             deferred_body_symbols: Vec::new(),
+            registered_test_machines: Vec::new(),
             file_alias_spellings: Vec::new(),
             call_route_index: SparseKeyIndex::default(),
             constraint_domain_index: SparseKeyIndex::default(),
@@ -1105,6 +1142,29 @@ impl ResolvedSideTable {
     #[inline]
     pub fn is_ok(&self) -> bool {
         self.resolve_refusals.is_empty()
+    }
+
+    /// Resolve a Build operator family against its already selected trait.
+    /// Overloads retain separate symbols even when they share a spelling.
+    pub fn operator_family(
+        &self,
+        syntax: &SyntaxTrees,
+        owner: SymbolId,
+        path: &str,
+    ) -> Option<Vec<SymbolId>> {
+        let (_, name) = semantic_vocabulary::SourceLocator::parse(path)?.direct_member()?;
+        Some(
+            self.boundary_members
+                .iter()
+                .filter_map(|&(handle, member)| {
+                    let signature = syntax.items.state_signature(handle);
+                    (signature.spelling.is_some()
+                        && signature.name.as_str(syntax) == name
+                        && self.trait_method(member)?.0 == owner)
+                        .then_some(member)
+                })
+                .collect(),
+        )
     }
 
     pub fn boundary_member(&self, signature: StateSignatureHandle) -> Option<SymbolId> {
@@ -1240,6 +1300,33 @@ impl ResolvedSideTable {
             .binary_search_by_key(&machine, |entry| entry.0)
             .ok()?;
         Some(self.attached_owners[index].1)
+    }
+
+    pub fn cast_domain(&self, name: SourceSpan) -> Option<SymbolId> {
+        self.cast_domains
+            .iter()
+            .find_map(|&(span, symbol)| (name == span).then_some(symbol))
+    }
+    pub fn domain_name(&self, symbol: u32) -> Option<&str> {
+        let slot = self
+            .domain_names
+            .binary_search_by_key(&symbol, |row| row.0.raw())
+            .ok()?;
+        Some(&self.domain_names[slot].1)
+    }
+
+    pub fn quotient_relation(&self, owner: u32) -> Option<SymbolId> {
+        self.quotient_relations
+            .iter()
+            .find_map(|row| (row.0.raw() == owner).then_some(row.1))
+    }
+    pub fn quotient_equivalence(&self, owner: u32) -> Option<SymbolId> {
+        let (_, conformance) = self
+            .quotient_equivalences
+            .iter()
+            .find(|row| row.0.raw() == owner)?;
+        let role = self.intrinsic(self.conformance_trait(*conformance)?.raw())?;
+        (role == IntrinsicDeclaration::MereEquivalence).then_some(*conformance)
     }
 
     pub fn domain_named(&self, symbol: u32, name: &str) -> bool {

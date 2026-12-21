@@ -694,29 +694,23 @@ pub(super) fn is_mathematical_proof_only_machine(
                 };
                 match syntax.expressions.expression(*expr_h) {
                     syntax_trees::expression::ExpressionNode::Call(call) => {
-                        let target = call.target.as_str(syntax);
-                        let leaf = if !target.is_empty() {
-                            target.rsplit("::").next().unwrap_or(target)
-                        } else if call.callee.is_valid()
-                            && let syntax_trees::expression::ExpressionNode::Name {
-                                members, ..
-                            } = syntax.expressions.expression(call.callee)
-                        {
-                            syntax
-                                .expressions
-                                .identifier_path_members(*members)
-                                .last()
-                                .map(|ident| ident.as_str(syntax))
-                                .unwrap_or("")
-                        } else {
-                            ""
-                        };
-                        leaf == "Identity"
-                            || leaf == "IsMere"
-                            || syntax.roots.mathematical_definitions.iter().any(|&h| {
-                                syntax.root_mathematical_definition(h).name.as_str(syntax) == leaf
-                                    && math_def_is_non_scalar_predicate(context, h)
-                            })
+                        super::super::contracts::is_identity(context, *expr_h, call)
+                            || super::super::contracts::is_mere_call(context, *expr_h, call)
+                            || context
+                                .effective_expression_symbol(None, *expr_h)
+                                .or_else(|| {
+                                    context
+                                        .resolved
+                                        .expression_symbol(context.dense_index, call.callee)
+                                })
+                                .is_some_and(|symbol| {
+                                    context.resolved.mathematical_definitions.iter().any(
+                                        |&(known, handle)| {
+                                            known == symbol
+                                                && math_def_is_non_scalar_predicate(context, handle)
+                                        },
+                                    )
+                                })
                     }
                     _ => false,
                 }
