@@ -96,18 +96,24 @@ pub fn prepare_allocation_legality_for_recovery(
     let (ranges, legality, required) = decompose_facts(facts, required);
     match legality {
         None => stage_optimized_allocation_legality_for_recovery(ranges, required),
-        Some(legality) => StagedOptimizedAllocationLegality::from_published(
-            ranges,
-            ValidatedAllocatorAvailability {
-                plan: legality.availability,
-                receipt: legality.availability_receipt,
-            },
-            ValidatedAllocationLegality {
-                plan: legality.plan,
-                receipt: legality.receipt,
-                function_counts: legality.function_counts,
-            },
-        )
-        .for_availability_for_recovery(required),
+        Some(legality) => {
+            let environment = ranges.register_environment();
+            let availability = ValidatedAllocatorAvailability::from_plan(
+                legality.availability,
+                legality.availability_receipt,
+                environment.physical(),
+                environment.reservations(),
+            );
+            StagedOptimizedAllocationLegality::from_published(
+                ranges,
+                availability,
+                ValidatedAllocationLegality {
+                    plan: legality.plan,
+                    receipt: legality.receipt,
+                    function_counts: legality.function_counts,
+                },
+            )
+            .for_availability_for_recovery(required)
+        }
     }
 }

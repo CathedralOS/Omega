@@ -18,6 +18,8 @@ use register_model::{
     ValidatedRegisterReservationProfile,
 };
 pub mod compute;
+mod views;
+pub(crate) use views::ViewSet;
 
 use register_homes::AllocatorAvailabilityPlan;
 use register_homes::AllocatorAvailabilityPolicy;
@@ -47,17 +49,46 @@ pub fn materialize_allocator_availability(
         physical: physical.identity(),
         reservations: reservations.identity(),
     };
-    Ok(ValidatedAllocatorAvailability { plan, receipt })
+    Ok(ValidatedAllocatorAvailability::from_plan(
+        plan,
+        receipt,
+        physical,
+        reservations,
+    ))
 }
 
 pub use selected_analysis_facts::AllocatorAvailabilityValidationReceipt;
 
-validated_plan_carrier!(
-    ValidatedAllocatorAvailability: AllocatorAvailabilityPlan,
-    AllocatorAvailabilityValidationReceipt
-);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidatedAllocatorAvailability {
+    pub(crate) plan: AllocatorAvailabilityPlan,
+    pub(crate) receipt: AllocatorAvailabilityValidationReceipt,
+    pub(crate) classes: std::sync::Arc<[views::ClassViews]>,
+}
 
 impl ValidatedAllocatorAvailability {
+    pub(crate) fn from_plan(
+        plan: AllocatorAvailabilityPlan,
+        receipt: AllocatorAvailabilityValidationReceipt,
+        physical: &ValidatedPhysicalRegisterModel,
+        reservations: &ValidatedRegisterReservationProfile,
+    ) -> Self {
+        let classes = views::ClassViews::prepare(&plan, physical, reservations);
+        Self {
+            plan,
+            receipt,
+            classes,
+        }
+    }
+
+    pub const fn plan(&self) -> &AllocatorAvailabilityPlan {
+        &self.plan
+    }
+
+    pub const fn receipt(&self) -> &AllocatorAvailabilityValidationReceipt {
+        &self.receipt
+    }
+
     #[inline]
     pub(crate) fn unconstrained_views(&self, class: RegisterClassId) -> Option<&[RegisterViewId]> {
         // Fast-path direct index when `plan.classes` is dense and identity-ordered;
