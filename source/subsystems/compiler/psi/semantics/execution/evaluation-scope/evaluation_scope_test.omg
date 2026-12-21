@@ -207,6 +207,11 @@ public machine exclude_failure_routes_admission_test()
     let buckets_one: [|ec|::CrashRouteBucketRow; 1] = [|ec|::CrashRouteBucketRow { cause: 1u8, alts_start: 0u64, alts_len: 1u64 }];
     expect(|ec|::exclude_failure_routes(@buckets_one[..], 1u64, @alts_zdiv[..]) == |ec|::CRASH_ERR_MALFORMED_OPERAND);
 
+    let unknown: [|ec|::CrashRouteGuardRow; 1] = [|ec|::CrashRouteGuardRow { order_key: 1u64, kind: 99u8 }];
+    expect(|ec|::exclude_failure_routes(@buckets_one[..], 1u64, @unknown[..]) == |ec|::CRASH_ERR_MALFORMED_SUMMARY);
+    let wrapping: [|ec|::CrashRouteBucketRow; 1] = [|ec|::CrashRouteBucketRow { cause: 1u8, alts_start: 0xffffffffffffffffu64, alts_len: 2u64 }];
+    expect(|ec|::exclude_failure_routes(@wrapping[..], 1u64, @alts_ok[..]) == |ec|::CRASH_ERR_MALFORMED_SUMMARY);
+
     // Truth alone can occur; unresolved cannot be proved impossible
     let alts_truth: [|ec|::CrashRouteGuardRow; 1] = [|ec|::CrashRouteGuardRow { order_key: 1u64, kind: |ec|::GUARD_TRUTH }];
     let alts_unres: [|ec|::CrashRouteGuardRow; 1] = [|ec|::CrashRouteGuardRow { order_key: 1u64, kind: |ec|::GUARD_PRED_UNRESOLVED }];
