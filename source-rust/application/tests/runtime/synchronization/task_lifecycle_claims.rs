@@ -30,6 +30,31 @@ machine main() {}
 "#;
 
 #[test]
+fn runtime_authorization_only_traps_on_invalid_ids() {
+    let valid = r#"use {omega}/language/core/concurrency/task.omg;
+public machine get(runtime: u64, context: u64) -> |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized
+    reaches |task|::TaskRuntimeAuthorityIssuer
+    invokes |task|::TaskRuntimeAuthorityIssuer
+    requires runtime != 0u64, context != 0u64 {
+    |task|::TaskRuntimeAuthorityIssuer::authorize(runtime, context)
+}
+machine main() {}"#;
+    let (accepted, report) = check(valid);
+    assert!(accepted, "{report}");
+    for arguments in ["0u64, context", "runtime, 0u64"] {
+        let invalid = valid.replace(
+            "authorize(runtime, context)",
+            &format!("authorize({arguments})"),
+        );
+        let (accepted, report) = check(&invalid);
+        assert!(
+            !accepted && report.contains("uncovered Trap crash"),
+            "{report}"
+        );
+    }
+}
+
+#[test]
 fn an_issued_task_can_be_borrowed_then_consumed_by_its_lifecycle() {
     let (accepted, report) = check(FORWARD);
     assert!(accepted, "{report}");

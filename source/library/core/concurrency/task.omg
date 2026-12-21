@@ -83,8 +83,7 @@ public boundary trait TaskRuntimeAuthorityIssuer {
         context: u64
     ) -> TaskRuntimeAuthority in Authorized
         reaches none
-        crashes? Trap
-        crashes? Abort;
+        crashes? Trap runtime == 0u64 || context == 0u64;
 }
 
 // Task cancellation and completion operations. `request_cancel` borrows the

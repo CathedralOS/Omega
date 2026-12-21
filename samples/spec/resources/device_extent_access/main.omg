@@ -49,32 +49,41 @@ data DmaHarness {}
 // custody, and release the restored range.
 machine stage_dma_read(
     dma_harness: @DmaHarness
-)
+) -> bool8
     terminates?
-    reaches |device|::DeviceLoanProvider
-    crashes? Trap
-    crashes? Abort {
-    let range: |extent|::Extent = |device|::DeviceLoanProvider::reserve(4096);
-    let loan: |device|::DeviceLoan = |device|::DeviceLoanProvider::lend_for_read(range as + |extent|::Extent::Granted);
-    let publication: |device|::DeviceOrderingEvent = |device|::DeviceLoanProvider::publish(@loan);
-    let notification: |device|::DeviceOrderingEvent = |device|::DeviceLoanProvider::notify(publication as + |device|::DeviceOrderingEvent::Publication);
-    |device|::DeviceLoanProvider::settle(notification);
-    let maintenance: |device|::DeviceOrderingEvent = |device|::DeviceLoanProvider::maintain_cache(@loan);
-    |device|::DeviceLoanProvider::settle(maintenance);
-    let consumed: |device|::DeviceLoan = loan;
-    let attempt: |device|::DeviceCompletionAttempt = |device|::DeviceLoanProvider::complete(consumed);
-    transition attempt {
-        |device|::DeviceCompletionAttempt::Completed { completion } -> acquire(dma_harness, completion),
-        |device|::DeviceCompletionAttempt::Pending { loan as pending_loan } -> retry(dma_harness, pending_loan)
+    reaches |device|::DeviceLoanProvider {
+    transition |device|::DeviceLoanProvider::reserve(4096) {
+        |device|::DeviceReservation::Reserved { extent as range } -> {
+            transfer(dma_harness, move range);
+            true
+        },
+        |device|::DeviceReservation::Rejected -> false
+    }
+
+    machine transfer(
+        dma_harness: @DmaHarness,
+        range: |extent|::Extent in |extent|::Extent::Granted
+    )
+        terminates? {
+        let loan: |device|::DeviceLoan = |device|::DeviceLoanProvider::lend_for_read(move range);
+        let publication: |device|::DeviceOrderingEvent = |device|::DeviceLoanProvider::publish(@loan);
+        let notification: |device|::DeviceOrderingEvent = |device|::DeviceLoanProvider::notify(publication as + |device|::DeviceOrderingEvent::Publication);
+        |device|::DeviceLoanProvider::settle(notification);
+        let maintenance: |device|::DeviceOrderingEvent = |device|::DeviceLoanProvider::maintain_cache(@loan);
+        |device|::DeviceLoanProvider::settle(maintenance);
+        let consumed: |device|::DeviceLoan = loan;
+        let attempt: |device|::DeviceCompletionAttempt = |device|::DeviceLoanProvider::complete(consumed);
+        transition attempt {
+            |device|::DeviceCompletionAttempt::Completed { completion } -> acquire(dma_harness, completion),
+            |device|::DeviceCompletionAttempt::Pending { loan as pending_loan } -> retry(dma_harness, pending_loan)
+        }
     }
 
     machine retry(
         dma_harness: @DmaHarness,
         pending: |device|::DeviceLoan
     )
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         transition |device|::DeviceLoanProvider::complete(pending) {
             |device|::DeviceCompletionAttempt::Completed { completion } -> acquire(dma_harness, completion),
             |device|::DeviceCompletionAttempt::Pending { loan } -> retry(dma_harness, loan)
@@ -85,9 +94,7 @@ machine stage_dma_read(
         dma_harness: @DmaHarness,
         completion: |device|::DeviceOrderingEvent in |device|::DeviceOrderingEvent::Completion
     )
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let acquired: |device|::DeviceAcquisitionAttempt = |device|::DeviceLoanProvider::acquire(completion);
         transition acquired {
             |device|::DeviceAcquisitionAttempt::Acquired { extent } -> release(dma_harness, extent),
@@ -98,9 +105,7 @@ machine stage_dma_read(
     machine release(
         dma_harness: @DmaHarness,
         restored: |extent|::Extent in |extent|::Extent::Granted
-    )
-        crashes? Trap
-        crashes? Abort {
+    ) {
         |device|::DeviceLoanProvider::release(restored);
     }
 }
@@ -109,32 +114,41 @@ machine stage_dma_read(
 // `DeviceWrites` qualification.
 machine stage_dma_write(
     dma_harness: @DmaHarness
-)
+) -> bool8
     terminates?
-    reaches |device|::DeviceLoanProvider
-    crashes? Trap
-    crashes? Abort {
-    let range: |extent|::Extent = |device|::DeviceLoanProvider::reserve(4096);
-    let loan: |device|::DeviceLoan = |device|::DeviceLoanProvider::lend_for_write(range as + |extent|::Extent::Granted);
-    let publication: |device|::DeviceOrderingEvent = |device|::DeviceLoanProvider::publish(@loan);
-    let notification: |device|::DeviceOrderingEvent = |device|::DeviceLoanProvider::notify(publication as + |device|::DeviceOrderingEvent::Publication);
-    |device|::DeviceLoanProvider::settle(notification);
-    let maintenance: |device|::DeviceOrderingEvent = |device|::DeviceLoanProvider::maintain_cache(@loan);
-    |device|::DeviceLoanProvider::settle(maintenance);
-    let consumed: |device|::DeviceLoan = loan;
-    let attempt: |device|::DeviceCompletionAttempt = |device|::DeviceLoanProvider::complete(consumed);
-    transition attempt {
-        |device|::DeviceCompletionAttempt::Completed { completion } -> acquire(dma_harness, completion),
-        |device|::DeviceCompletionAttempt::Pending { loan as pending_loan } -> retry(dma_harness, pending_loan)
+    reaches |device|::DeviceLoanProvider {
+    transition |device|::DeviceLoanProvider::reserve(4096) {
+        |device|::DeviceReservation::Reserved { extent as range } -> {
+            transfer(dma_harness, move range);
+            true
+        },
+        |device|::DeviceReservation::Rejected -> false
+    }
+
+    machine transfer(
+        dma_harness: @DmaHarness,
+        range: |extent|::Extent in |extent|::Extent::Granted
+    )
+        terminates? {
+        let loan: |device|::DeviceLoan = |device|::DeviceLoanProvider::lend_for_write(move range);
+        let publication: |device|::DeviceOrderingEvent = |device|::DeviceLoanProvider::publish(@loan);
+        let notification: |device|::DeviceOrderingEvent = |device|::DeviceLoanProvider::notify(publication as + |device|::DeviceOrderingEvent::Publication);
+        |device|::DeviceLoanProvider::settle(notification);
+        let maintenance: |device|::DeviceOrderingEvent = |device|::DeviceLoanProvider::maintain_cache(@loan);
+        |device|::DeviceLoanProvider::settle(maintenance);
+        let consumed: |device|::DeviceLoan = loan;
+        let attempt: |device|::DeviceCompletionAttempt = |device|::DeviceLoanProvider::complete(consumed);
+        transition attempt {
+            |device|::DeviceCompletionAttempt::Completed { completion } -> acquire(dma_harness, completion),
+            |device|::DeviceCompletionAttempt::Pending { loan as pending_loan } -> retry(dma_harness, pending_loan)
+        }
     }
 
     machine retry(
         dma_harness: @DmaHarness,
         pending: |device|::DeviceLoan
     )
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         transition |device|::DeviceLoanProvider::complete(pending) {
             |device|::DeviceCompletionAttempt::Completed { completion } -> acquire(dma_harness, completion),
             |device|::DeviceCompletionAttempt::Pending { loan } -> retry(dma_harness, loan)
@@ -145,9 +159,7 @@ machine stage_dma_write(
         dma_harness: @DmaHarness,
         completion: |device|::DeviceOrderingEvent in |device|::DeviceOrderingEvent::Completion
     )
-        terminates?
-        crashes? Trap
-        crashes? Abort {
+        terminates? {
         let acquired: |device|::DeviceAcquisitionAttempt = |device|::DeviceLoanProvider::acquire(completion);
         transition acquired {
             |device|::DeviceAcquisitionAttempt::Acquired { extent } -> release(dma_harness, extent),
@@ -158,9 +170,7 @@ machine stage_dma_write(
     machine release(
         dma_harness: @DmaHarness,
         restored: |extent|::Extent in |extent|::Extent::Granted
-    )
-        crashes? Trap
-        crashes? Abort {
+    ) {
         |device|::DeviceLoanProvider::release(restored);
     }
 }

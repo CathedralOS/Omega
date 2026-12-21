@@ -101,6 +101,8 @@ public trait ImplicitReclaimer<Backing, Rights> {
 // Provider trait for allocating and freeing vacant `Allocation` handles with
 // matching backing, rights, lifetime, and reclamation policy.
 public boundary trait Allocator<Backing, Rights, Reclamation> {
+    // Strict request: return the promised claim or trap. Use try_allocate
+    // when exhaustion or unsupported geometry is an ordinary outcome.
     machine allocate<'lifetime>(
         size: u64,
         align: u64
@@ -108,8 +110,7 @@ public boundary trait Allocator<Backing, Rights, Reclamation> {
         reaches Allocator<Backing, Rights, Reclamation>
         requires align > 0
         ensures result.extent.length == size, result.align == align
-        crashes? Trap
-        crashes? Abort;
+        crashes? Trap;
 
     machine try_allocate<'lifetime>(
         size: u64,

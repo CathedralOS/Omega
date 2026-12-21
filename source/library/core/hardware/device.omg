@@ -72,21 +72,23 @@ public data DeviceAcquisitionAttempt {
     case Pending(completion: DeviceOrderingEvent in DeviceOrderingEvent::Completion);
 }
 
+// Only a successful reservation carries an extent. Exhaustion or an
+// unsupported request gives the caller no backing and no release debt.
+public data DeviceReservation {
+    case Reserved(extent: |extent|::Extent in |extent|::Extent::Granted);
+    case Rejected;
+}
+
 // Provider interface for DMA range reservation, lending, ordering, and
 // reclamation. The caller supplies a `Granted` range; `lend_for_read` and
 // `lend_for_write` bind the borrower, direction, address space, rights, and
 // completion rules to the returned `DeviceLoan` handle.
 public boundary trait DeviceLoanProvider {
-    // Reserves `length` bytes from the provider's DMA-capable pool and returns
-    // them as `Extent::Granted`. Hosted programs do not receive initial
-    // extents at startup, so this is how they obtain a `Granted` range.
+    // Decline a request before transferring custody of any bytes.
     machine reserve(
         length: u64
-    ) -> |extent|::Extent
-        reaches none
-        ensures result in |extent|::Extent::Granted
-        crashes? Trap
-        crashes? Abort;
+    ) -> DeviceReservation
+        reaches none;
 
     // Returns a restored `Granted` range to the provider's pool. Every
     // reserved extent must be released here unless its owning frame never
