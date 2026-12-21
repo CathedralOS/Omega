@@ -151,13 +151,16 @@ fn observe(
         peak = peak.max(live);
     }
     let machine = ranges.machine.get();
-    use crate::allocation::assignment::runtime_spill::recovery::{LoopTopologyScratch, compute_loop_depths_into};
+    use crate::allocation::assignment::runtime_spill::recovery::{
+        LoopTopologyScratch, compute_loop_depths_into,
+    };
     let mut topology = LoopTopologyScratch::default();
     if !ranges.copy_affinities.is_empty() {
         compute_loop_depths_into(ranges, selected, &mut topology);
     }
     graph::record(attempt, legality, ranges, &topology.depths);
-    let (count, report) = match project(legality, ranges, physical, saved, homes, &topology.depths) {
+    let (count, report) = match project(legality, ranges, physical, saved, homes, &topology.depths)
+    {
         Some((problem, assignment)) => {
             witness(
                 "problems.csv",
@@ -205,9 +208,15 @@ fn observe(
 
 // Repeated unit penalties preserve the capture and certificate formats.
 // Both sides of the equality projection must see the same multiplicities.
-fn weighted_copies<'a>(ranges: &'a FunctionLiveRanges, depths: &'a [u32]) -> impl Iterator<Item=&'a selected_instructions::CopyAffinity> {
+fn weighted_copies<'a>(
+    ranges: &'a FunctionLiveRanges,
+    depths: &'a [u32],
+) -> impl Iterator<Item = &'a selected_instructions::CopyAffinity> {
     ranges.copy_affinities.iter().flat_map(|copy| {
-        std::iter::repeat_n(copy, usize::from(super::prepared_affinities::copy_weight(copy, depths)))
+        std::iter::repeat_n(
+            copy,
+            usize::from(super::prepared_affinities::copy_weight(copy, depths)),
+        )
     })
 }
 
@@ -590,8 +599,8 @@ mod tests {
                 .collect(),
         };
 
-        let (problem, assigned) =
-            project(&legality, &ranges, physical, &[], Some(&homes), &[]).expect("valid projection");
+        let (problem, assigned) = project(&legality, &ranges, physical, &[], Some(&homes), &[])
+            .expect("valid projection");
         assert_eq!(problem.domains.len(), 4);
         assert_eq!(
             problem.domains[0],
@@ -599,6 +608,8 @@ mod tests {
         );
         assert_eq!(problem.interference, vec![(0, 2)]);
         assert_eq!(problem.copies, vec![(0, 1)]);
+        let (weighted, _) = project(&legality, &ranges, physical, &[], Some(&homes), &[2]).unwrap();
+        assert_eq!(weighted.copies, vec![(0, 1); 4]);
         assert_eq!(
             assigned,
             Some(views.iter().map(|view| view.0 as usize).collect())
@@ -607,7 +618,17 @@ mod tests {
         // Negative twin 1: conflicting home views within the same equality component.
         let mut conflicting_homes = homes;
         conflicting_homes.assignments[1].view = views[3];
-        assert!(project(&legality, &ranges, physical, &[], Some(&conflicting_homes), &[]).is_none());
+        assert!(
+            project(
+                &legality,
+                &ranges,
+                physical,
+                &[],
+                Some(&conflicting_homes),
+                &[]
+            )
+            .is_none()
+        );
 
         // Negative twin 2: empty-span virtual register referenced by a tie fails closed.
         let mut empty_tied_legality = legality;

@@ -1865,3 +1865,24 @@ fn fully_inlined_bodies_stay_published_for_external_entries_and_boundary_owners(
         assert_eq!(output.contracts.publication(), contracts.publication());
     }
 }
+
+#[test]
+fn pressure_rule_uses_the_function_budget_without_calls() {
+    let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let function = crate::pressure_order::tests::load_fold();
+    let input = program(environment.target(), vec![function]);
+    let mut evidence = custody(&environment, &input);
+    evidence.budget_per_pass =
+        optimization_core::OptimizationWorkBudget::new(65536, 8, 65536, 4, 1).unwrap();
+    let selection = selections(&[Optimization::SelectedPressureAwareScheduling]);
+    let result = run_structural_rewrites(&input, evidence, &environment, &selection)
+        .unwrap()
+        .unwrap();
+    let rows = &result.output().functions[0].blocks[0].instructions;
+    assert!(
+        rows.iter()
+            .position(|row| row.kind == SelectedInstructionKind::WrappingAddI64)
+            .unwrap()
+            < 14
+    );
+}

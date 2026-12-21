@@ -13,7 +13,8 @@
 // `mode.reassociate` is enabled, any remaining budget is offered to
 // `feedback::plan` for loop-carried XOR input exchanges.
 //
-// Scope boundary: this pass only rewrites closed, single-block, direct-call
+// The x86 scheduler also handles bounded scalar windows in loop bodies.
+// The separate call rewrite only handles closed, single-block, direct-call
 // scalar reductions (no memory accesses, outgoing stack arguments, boundary
 // settlements, or foreign calls) and never converts checked, saturating, or
 // floating-point operations into wrapping machine-word ops. Research-only
@@ -43,6 +44,8 @@ pub(crate) mod latency;
 #[cfg(test)]
 #[path = "pressure_order/predicates.rs"]
 mod predicates;
+#[path = "pressure_order/scalar.rs"]
+mod scalar;
 #[cfg(test)]
 #[path = "pressure_order/tests.rs"]
 pub(crate) mod tests;
@@ -86,11 +89,16 @@ impl Mode {
     }
 }
 
-// Apply at most one certified rewrite to each eligible function.
-pub(crate) fn apply(
+#[cfg(test)]
+fn apply(functions: &mut [SelectedFunction], mode: Mode, budget: OptimizationWorkBudget) -> usize {
+    apply_with_capacity(functions, mode, budget, |_| None)
+}
+
+pub(crate) fn apply_with_capacity(
     functions: &mut [SelectedFunction],
     mode: Mode,
     budget: OptimizationWorkBudget,
+    capacity: impl Fn(&SelectedFunction) -> Option<u16>,
 ) -> usize {
     if mode.reassociate && worker_budget::event_report_enabled() {
         discovery::report(functions);
@@ -183,6 +191,40 @@ pub(crate) fn apply(
                     format_args!("reduce xor_feedback"),
                 );
                 functions[index] = candidate;
+                remaining -= 1;
+                accepted += 1;
+            }
+        }
+    }
+    if mode.schedule {
+        for function in functions {
+            if remaining == 0 || candidates == 0 || visits == 0 || checks == 0 {
+                break;
+            }
+            visits -= 1;
+            let registers = function.virtual_registers.len();
+            if !(2..=128).contains(&registers)
+                || function.blocks.len() > 32
+                || !function.boundary_settlements.is_empty()
+                || !function.normalized_foreign_calls.is_empty()
+            {
+                continue;
+            }
+            let extent = registers
+                + function.blocks.len()
+                + function
+                    .blocks
+                    .iter()
+                    .map(|block| block.instructions.len())
+                    .sum::<usize>();
+            if extent > 1024 || extent as u64 > visits {
+                continue;
+            }
+            visits -= extent as u64;
+            if let Some(limit) = capacity(function)
+                && registers > usize::from(limit)
+                && scalar::schedule(function, limit, &mut visits, &mut checks, &mut candidates)
+            {
                 remaining -= 1;
                 accepted += 1;
             }

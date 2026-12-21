@@ -1,0 +1,11 @@
+use main.omg as app;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Application { name: "scalar_loop" };
+    Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPressureAwareScheduling);
+    _ = builder.tests.group::<|app|::FeedbackTests::run>();
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+}

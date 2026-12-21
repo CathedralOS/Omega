@@ -332,3 +332,141 @@ fn hoisted_scratch_handles_large_and_mixed_function_batches() {
     assert_eq!(batch[1], rejected_snapshot);
     assert_eq!(cost(&batch[2]).peak, 2);
 }
+
+pub(crate) fn load_fold() -> SelectedFunction {
+    let target = NativeTarget::linux_x64();
+    let environment = baseline_target_register_environment(target).unwrap();
+    let keys = environment.selected_keys();
+    let mut function = example(target, [0, 1, 2, 3]);
+    function.calls.clear();
+    function.virtual_registers.truncate(1);
+    function.virtual_registers[0].origin = VirtualRegisterOrigin::EntryParameter {
+        source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
+        parameter_index: 0,
+    };
+    function.blocks[0].instructions.clear();
+    let mut emit = |kind, key, inputs: &[u32]| {
+        let position = SelectedInstructionId(function.blocks[0].instructions.len() as u32);
+        let result = VirtualRegisterId(function.virtual_registers.len() as u32);
+        let operands: Vec<_> = inputs
+            .iter()
+            .copied()
+            .map(VirtualRegisterId)
+            .chain([result])
+            .collect();
+        let row = instruction(
+            position,
+            kind,
+            environment.constraint(key).unwrap(),
+            &operands,
+        );
+        let mut register = function.virtual_registers[0].clone();
+        register.id = result;
+        register.origin = VirtualRegisterOrigin::InstructionScratch {
+            instruction: position,
+            operand: row.operands.last().unwrap().operand,
+        };
+        function.virtual_registers.push(register);
+        function.blocks[0].instructions.push(row);
+        result.0
+    };
+    for offset in 0..18 {
+        emit(
+            Kind::Load64 {
+                byte_offset: offset * 8,
+            },
+            keys.load64.unwrap(),
+            &[0],
+        );
+    }
+    let mut accumulator = emit(Kind::CopyI64, keys.copy_i64, &[1]);
+    for input in 2..=18 {
+        accumulator = emit(Kind::WrappingAddI64, keys.add_i64, &[accumulator, input]);
+    }
+    let terminal = terminator_instruction_mut(&mut function.blocks[0].terminator);
+    terminal.id = SelectedInstructionId(36);
+    terminal.operands[0].virtual_register = VirtualRegisterId(accumulator);
+    function
+}
+
+#[test]
+fn pressure_schedule_preserves_load_order_and_reaches_budget() {
+    let original = load_fold();
+    let mut function = original.clone();
+    let schedule = |function: &mut SelectedFunction, capacity, mut visits| {
+        scalar::schedule(function, capacity, &mut visits, &mut 65536, &mut 4)
+    };
+    assert_eq!(cost(&function).peak, 18);
+    assert!(!schedule(&mut function, 18, 65536));
+    assert!(!schedule(&mut function, 14, 4));
+    assert_eq!(function, original);
+    assert!(schedule(&mut function, 14, 65536));
+    assert!(cost(&function).peak <= 14);
+    let loads = |body: &SelectedFunction| {
+        body.instructions()
+            .filter(|row| matches!(row.kind, Kind::Load64 { .. }))
+            .map(|row| row.kind)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(loads(&function), loads(&original));
+    let mut repeated = original.clone();
+    assert!(schedule(&mut repeated, 14, 65536));
+    assert_eq!(repeated, function);
+}
+
+#[test]
+fn scalar_windows_stop_at_stores_calls_traps_and_flag_observers() {
+    let call = example(NativeTarget::linux_x64(), [0, 1, 2, 3]).blocks[0].instructions[0].kind;
+    for kind in [
+        Kind::StoreEncodedScalar,
+        call,
+        Kind::TrappingInteger {
+            form: selected_instructions::TrappingForm::ALL[0],
+        },
+        Kind::CopyI64,
+    ] {
+        let mut function = load_fold();
+        let barrier = &mut function.blocks[0].instructions[18];
+        barrier.kind = kind;
+        if kind == Kind::CopyI64 {
+            barrier
+                .implicit_uses
+                .push(register_model::RegisterUnitId(96));
+        }
+        let original = function.clone();
+        assert!(!scalar::schedule(
+            &mut function,
+            14,
+            &mut 65536,
+            &mut 65536,
+            &mut 8
+        ));
+        assert_eq!(function, original);
+    }
+}
+
+#[test]
+fn scalar_schedule_keeps_the_last_flag_writer_even_when_ready_first() {
+    let mut function = load_fold();
+    let flags = register_model::RegisterUnitId(96);
+    let rows = &mut function.blocks[0].instructions;
+    // The copy is ready after the first load. Moving it before the
+    // preceding clobber would change which flags reach the terminator.
+    for row in rows.iter_mut() {
+        row.clobbers.clear();
+    }
+    rows[17].clobbers.push(flags);
+    rows[18].clobbers.push(flags);
+    terminator_instruction_mut(&mut function.blocks[0].terminator)
+        .implicit_uses
+        .push(flags);
+    let original = function.clone();
+    assert!(!scalar::schedule(
+        &mut function,
+        14,
+        &mut 65536,
+        &mut 65536,
+        &mut 8
+    ));
+    assert_eq!(function, original);
+}

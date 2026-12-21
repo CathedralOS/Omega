@@ -496,6 +496,20 @@ mod tests {
     }
 
     #[test]
+    fn hot_pair_penalty_wins_over_two_cold_copies_with_two_colors() {
+        let mut problem = triangle();
+        problem.domains = vec![vec![0], vec![1], vec![0, 1]];
+        problem.interference = vec![(0, 1)];
+        problem.copies = vec![(0, 2); 2];
+        problem.copies.extend([(1, 2); 4]);
+        let cold = [0, 1, 0];
+        assert_eq!(problem.score(&cold), Some((0, 4)));
+        assert_eq!(solve(&problem).1, Some((0, 2)));
+        let answer = certificate::certify(&problem, &cold);
+        assert_eq!(answer.homes, [0, 1, 1]);
+    }
+
+    #[test]
     fn first_fit_dead_end_has_a_legal_solution() {
         let problem = triangle();
         assert_eq!(problem.score(&[0, 2, 2]), None);

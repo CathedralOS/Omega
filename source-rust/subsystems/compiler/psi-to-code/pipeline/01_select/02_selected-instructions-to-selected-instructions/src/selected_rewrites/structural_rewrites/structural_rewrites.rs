@@ -159,13 +159,38 @@ impl StructuralRewrite {
                     crate::pressure_order::latency::apply(functions, budget, trial);
                     return Ok(Vec::new());
                 }
-                crate::pressure_order::apply(
+                crate::pressure_order::apply_with_capacity(
                     functions,
                     crate::pressure_order::Mode {
                         schedule: self == Self::PressureAwareScheduling,
                         reassociate: self == Self::ReductionReassociation,
                     },
                     budget,
+                    |function| {
+                        if environment.target().architecture != target::Architecture::X86_64
+                            || requires_assembly_sequence(function.machine)
+                        {
+                            return None;
+                        }
+                        let class = environment
+                            .constraint(environment.selected_keys().materialize_i64)?
+                            .operands
+                            .first()?
+                            .class;
+                        if function
+                            .virtual_registers
+                            .iter()
+                            .any(|register| register.class != class)
+                        {
+                            return None;
+                        }
+                        selected_instruction_analyses::FunctionMachineContext::new(
+                            function,
+                            contracts,
+                            environment,
+                        )
+                        .map(|machine| machine.gpr_capacity())
+                    },
                 );
                 Ok(Vec::new())
             }
