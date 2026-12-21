@@ -1,3 +1,4 @@
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
@@ -334,6 +335,59 @@ public machine record_predicate_summary(
                             _ -> false
                         }
                 }
+            }
+        }
+    }
+}
+
+public data Application [copy] {
+    summary: |ir|::PredicateSummary;
+    argument: u64;
+}
+
+public machine lookup(
+    tables: @|trees|::SyntaxTreeTables,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    call_slot: u64,
+    call: |exprs|::TableCallExpression,
+    program: @|ir|::LoweredProgram
+) -> Application {
+    let missing: Application = Application { .. };
+    let generation: u32 = tables.text.sources[0].generation;
+    let callee: u32 = predicate_callee(prepared, call_slot);
+    let first: u64 = call.arguments.start.arena_index as u64;
+    transition {
+        callee == 0 || call.receiver.arena_index != 0 || call.arguments.count != 1 || call.machine_arguments.count != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) ->
+            missing,
+        call.arguments.start.generation != generation || first == 0 || first > tables.expressions.handle_count as u64 || first > tables.expressions.expression_handles.length ->
+            missing,
+        _ -> {
+            let arg: |rel|::PageHandle = tables.expressions.expression_handles[first - 1];
+            let index: u64 = arg.arena_index as u64;
+            transition arg.generation == generation && index > 0 && index <= call_slot && call_slot < tables.expressions.count && call_slot < tables.expressions.nodes.length {
+                true -> Application {
+                        summary: |ir|::find_predicate_summary(program, callee),
+                        argument: index - 1
+                    },
+                false -> missing
+            }
+        }
+    }
+}
+
+// The prepared call identifies the same body used by executable lowering.
+// A spelling can denote an overload group or a runtime callable instead.
+machine predicate_callee(
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    slot: u64
+) -> u32 {
+    transition slot < prepared.calls.length {
+        false -> 0,
+        true -> {
+            let instance: u64 = |pside|::machine_spec(prepared.calls[slot]) as u64;
+            match instance > 0 && instance <= prepared.specs.count as u64 && instance <= |pside|::MAX_SPECS && prepared.specs.arg_count[instance - 1] == 0 {
+                true -> prepared.specs.template_sym[instance - 1],
+                false -> 0
             }
         }
     }
