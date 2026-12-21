@@ -1,7 +1,6 @@
 use entry_reachability_and_homes.omg as er;
 use flat_reachability_merge.omg as frm;
 use payload_reachability.omg as pr;
-use payload_reachability_entrypoints.omg as entry;
 
 public trait PayloadReachabilityTests {
     machine run()
@@ -203,20 +202,39 @@ public machine test_predecessors_and_compatible_frontier()
             bindings_len: 0u64
         }
     ];
-    let r_a: |pr|::ReachSet = |pr|::predecessors_backward(@pos_a[..], @edges_a[..], @binds_a[..], true, 2u64);
-    require_true((r_a.edges & |pr|::bit_u64(0u64)) != 0u64);
-    require_true((r_a.edges & |pr|::bit_u64(1u64)) == 0u64);
-    require_true((r_a.positions & |pr|::bit_u64(3u64)) == 0u64);
-
-    // Passing has_any_predicates=false must still respect edge predicates instead of taking the predicate-free fast path.
-    let r_a_hint_false: |pr|::ReachSet = |pr|::predecessors_backward(@pos_a[..], @edges_a[..], @binds_a[..], false, 2u64);
-    require_true((r_a_hint_false.edges & |pr|::bit_u64(0u64)) != 0u64);
-    require_true((r_a_hint_false.edges & |pr|::bit_u64(1u64)) == 0u64);
+    mutable conditions: [|pr|::BoolConds; 5];
+    mutable queued: [bool8; 5];
+    mutable queue: [u64; 5];
+    mutable positions: [u64; 1];
+    mutable selected: [u64; 1];
+    require_true(|pr|::predecessors_backward(
+        @pos_a[..],
+        @edges_a[..],
+        @binds_a[..],
+        2,
+        @mutable positions[..],
+        @mutable selected[..],
+        @mutable conditions[..],
+        @mutable queued[..],
+        @mutable queue[..]
+    ));
+    require_true((selected[0] & |pr|::bit_u64(0)) != 0);
+    require_true((selected[0] & |pr|::bit_u64(1)) == 0);
+    require_true((positions[0] & |pr|::bit_u64(3)) == 0);
 
     // OOB edge endpoint in predecessors_backward fails closed.
     let oob_edges: [|pr|::FlowEdgeDesc; 1] = [|pr|::FlowEdgeDesc { src: 9u64, dst: 1u64, dst_is_block_entry: true, has_predicate: false, pred_polarity: false, pred_term: no_term, bindings_start: 0u64, bindings_len: 0u64 }];
-    let r_oob: |pr|::ReachSet = |pr|::predecessors_backward(@pos_a[..], @oob_edges[..], @binds_a[..], false, 1u64);
-    require_true(r_oob.positions == 0u64 && r_oob.edges == 0u64);
+    require_true(!|pr|::predecessors_backward(
+        @pos_a[..],
+        @oob_edges[..],
+        @binds_a[..],
+        1,
+        @mutable positions[..],
+        @mutable selected[..],
+        @mutable conditions[..],
+        @mutable queued[..],
+        @mutable queue[..]
+    ));
 
     // Part B: predicate-free diamond 0 -> {1, 2} -> 3 -> 4 and compatible_frontier checks.
     let pos_b: [|pr|::PositionDesc; 5] = [
@@ -279,38 +297,71 @@ public machine test_predecessors_and_compatible_frontier()
         }
     ];
     let empty_binds: [|pr|::EdgeBinding; 0] = [];
-    let left: |pr|::ReachSet = |pr|::predecessors_backward(@pos_b[..], @edges_b[..], @empty_binds[..], false, 1u64);
-    let right: |pr|::ReachSet = |pr|::predecessors_backward(@pos_b[..], @edges_b[..], @empty_binds[..], false, 2u64);
-    let after: |pr|::ReachSet = |pr|::predecessors_backward(@pos_b[..], @edges_b[..], @empty_binds[..], false, 4u64);
+    mutable left_positions: [u64; 1];
+    mutable left_edges: [u64; 1];
+    require_true(|pr|::predecessors_backward(
+        @pos_b[..],
+        @edges_b[..],
+        @empty_binds[..],
+        1,
+        @mutable left_positions[..],
+        @mutable left_edges[..],
+        @mutable conditions[..],
+        @mutable queued[..],
+        @mutable queue[..]
+    ));
+    mutable right_positions: [u64; 1];
+    mutable right_edges: [u64; 1];
+    require_true(|pr|::predecessors_backward(
+        @pos_b[..],
+        @edges_b[..],
+        @empty_binds[..],
+        2,
+        @mutable right_positions[..],
+        @mutable right_edges[..],
+        @mutable conditions[..],
+        @mutable queued[..],
+        @mutable queue[..]
+    ));
+    mutable after_positions: [u64; 1];
+    mutable after_edges: [u64; 1];
+    require_true(|pr|::predecessors_backward(
+        @pos_b[..],
+        @edges_b[..],
+        @empty_binds[..],
+        4,
+        @mutable after_positions[..],
+        @mutable after_edges[..],
+        @mutable conditions[..],
+        @mutable queued[..],
+        @mutable queue[..]
+    ));
 
-    let f1: |pr|::FrontierResult = |pr|::compatible_frontier(@edges_b[..], right, left);
-    require_true(f1.compatible);
-    require_true(f1.frontier == |pr|::bit_u64(0u64));
+    mutable frontier: [u64; 1];
+    require_true(|pr|::compatible_frontier(@edges_b[..], 5, @right_positions[..], @right_edges[..], @left_positions[..], @left_edges[..], @mutable frontier[..]));
+    require_true(frontier[0] == |pr|::bit_u64(0));
+    positions[0] = left_positions[0] | right_positions[0];
+    selected[0] = left_edges[0] | right_edges[0];
+    require_true(|pr|::compatible_frontier(@edges_b[..], 5, @after_positions[..], @after_edges[..], @positions[..], @selected[..], @mutable frontier[..]));
+    require_true(frontier[0] == (|pr|::bit_u64(1) | |pr|::bit_u64(2)));
 
-    let merged: |pr|::ReachSet = |pr|::ReachSet {
-        positions: left.positions | right.positions,
-        edges: left.edges | right.edges
-    };
-    let f2: |pr|::FrontierResult = |pr|::compatible_frontier(@edges_b[..], after, merged);
-    require_true(f2.compatible);
-    require_true(f2.frontier == (|pr|::bit_u64(1u64) | |pr|::bit_u64(2u64)));
-
-    // Filtered set containing pos 3 with only one of its two incoming edges is incompatible with `after`.
-    let filtered: |pr|::ReachSet = |pr|::ReachSet {
-        positions: |pr|::bit_u64(0u64) | |pr|::bit_u64(1u64) | |pr|::bit_u64(3u64),
-        edges: |pr|::bit_u64(0u64) | |pr|::bit_u64(2u64)
-    };
-    let f3: |pr|::FrontierResult = |pr|::compatible_frontier(@edges_b[..], after, filtered);
-    require_true(!f3.compatible);
-
-    // Stray edge bit outside edges.length or edge endpoint >= 64 fails closed in compatible_frontier.
-    let stray: |pr|::ReachSet = |pr|::ReachSet {
-        positions: right.positions,
-        edges: right.edges | |pr|::bit_u64(5u64)
-    };
-    require_true(!|pr|::compatible_frontier(@edges_b[..], stray, left).compatible);
+    // Position 3 has only one of its two incoming edges.
+    positions[0] = |pr|::bit_u64(0) | |pr|::bit_u64(1) | |pr|::bit_u64(3);
+    selected[0] = |pr|::bit_u64(0) | |pr|::bit_u64(2);
+    require_true(!|pr|::compatible_frontier(@edges_b[..], 5, @after_positions[..], @after_edges[..], @positions[..], @selected[..], @mutable frontier[..]));
+    right_edges[0] = right_edges[0] | |pr|::bit_u64(5);
+    require_true(!|pr|::compatible_frontier(
+        @edges_b[..],
+        5,
+        @right_positions[..],
+        @right_edges[..],
+        @left_positions[..],
+        @left_edges[..],
+        @mutable frontier[..]
+    ));
     let bad_ep_edges: [|pr|::FlowEdgeDesc; 1] = [|pr|::FlowEdgeDesc { src: 64u64, dst: 1u64, dst_is_block_entry: true, has_predicate: false, pred_polarity: false, pred_term: no_term, bindings_start: 0u64, bindings_len: 0u64 }];
-    require_true(!|pr|::compatible_frontier(@bad_ep_edges[..], |pr|::ReachSet { positions: 0u64, edges: 0u64 }, |pr|::ReachSet { positions: 0u64, edges: 0u64 }).compatible);
+    let empty: [u64; 1] = [0];
+    require_true(!|pr|::compatible_frontier(@bad_ep_edges[..], 5, @empty[..], @empty[..], @empty[..], @empty[..], @mutable frontier[..]));
 }
 
 public machine test_reaches_entry_dense_and_pending_homes()
@@ -351,43 +402,39 @@ public machine test_reaches_entry_dense_and_pending_homes()
         }
     ];
     mutable known: [bool8; 5];
+    mutable visited: [bool8; 5];
+    mutable queue: [u64; 5];
     // Querying 1 reaches entry 0 and marks known[1] = true
-    let r1: |er|::EntryReachOutcome = |er|::reaches_entry_dense(@edges[..], 5u64, 0u64, 1u64, @mutable known[..]);
+    let r1: |er|::EntryReachOutcome = |er|::reaches_entry_dense(@edges[..], 5u64, 0u64, 1u64, @mutable known[..], @mutable visited[..], @mutable queue[..]);
     require_true(r1.valid && r1.reaches && known[1u64]);
     // Querying 2 hits known[1] immediately and marks known[2] = true
-    let r2: |er|::EntryReachOutcome = |er|::reaches_entry_dense(@edges[..], 5u64, 0u64, 2u64, @mutable known[..]);
+    let r2: |er|::EntryReachOutcome = |er|::reaches_entry_dense(@edges[..], 5u64, 0u64, 2u64, @mutable known[..], @mutable visited[..], @mutable queue[..]);
     require_true(r2.valid && r2.reaches && known[2u64]);
     // Disconnected node 4 cannot reach entry 0 and stays false in known
-    let r4: |er|::EntryReachOutcome = |er|::reaches_entry_dense(@edges[..], 5u64, 0u64, 4u64, @mutable known[..]);
+    let r4: |er|::EntryReachOutcome = |er|::reaches_entry_dense(@edges[..], 5u64, 0u64, 4u64, @mutable known[..], @mutable visited[..], @mutable queue[..]);
     require_true(r4.valid && !r4.reaches && !known[4u64]);
     // Mismatched known slice length fails closed (valid == false)
-    let r_bad: |er|::EntryReachOutcome = |er|::reaches_entry_dense(@edges[..], 4u64, 0u64, 1u64, @mutable known[..]);
+    let r_bad: |er|::EntryReachOutcome = |er|::reaches_entry_dense(@edges[..], 4u64, 0u64, 1u64, @mutable known[..], @mutable visited[..], @mutable queue[..]);
     require_true(!r_bad.valid);
     // Out-of-bounds edge endpoint fails closed (valid == false)
     let oob_er_edges: [|pr|::FlowEdgeDesc; 1] = [|pr|::FlowEdgeDesc { src: 0u64, dst: 5u64, dst_is_block_entry: true, has_predicate: false, pred_polarity: false, pred_term: no_term, bindings_start: 0u64, bindings_len: 0u64 }];
-    require_true(!|er|::reaches_entry_dense(@oob_er_edges[..], 5u64, 0u64, 0u64, @mutable known[..]).valid);
+    require_true(!|er|::reaches_entry_dense(@oob_er_edges[..], 5u64, 0u64, 0u64, @mutable known[..], @mutable visited[..], @mutable queue[..]).valid);
 
     // PendingHomes sorted binary-search removal (mirrors match_reference_initializer)
-    mutable pending: |er|::PendingHomes;
-    pending.len = 3u64;
-    pending.ids[0u64] = 10u64;
-    pending.ids[1u64] = 25u64;
-    pending.ids[2u64] = 40u64;
-    // Absent capture leaves pending unchanged
-    require_true(!|er|::pending_homes_remove(@mutable pending, 15u64) && pending.len == 3u64);
-    // Remove middle, then first, then last -> returns true when drained
-    require_true(!|er|::pending_homes_remove(@mutable pending, 25u64) && pending.len == 2u64);
-    require_true(!|er|::pending_homes_remove(@mutable pending, 10u64) && pending.len == 1u64);
-    require_true(|er|::pending_homes_remove(@mutable pending, 40u64) && pending.len == 0u64);
+    mutable pending: [u64; 3] = [10, 25, 40];
+    let absent: |er|::PendingHomesRemoveResult = |er|::pending_homes_remove(@mutable pending[..], 3, 15);
+    require_true(absent.valid && !absent.removed && !absent.empty && absent.new_len == 3);
+    let middle: |er|::PendingHomesRemoveResult = |er|::pending_homes_remove(@mutable pending[..], absent.new_len, 25);
+    require_true(middle.valid && middle.removed && !middle.empty && middle.new_len == 2 && pending[1] == 40);
+    let first: |er|::PendingHomesRemoveResult = |er|::pending_homes_remove(@mutable pending[..], middle.new_len, 10);
+    require_true(first.valid && first.removed && !first.empty && first.new_len == 1 && pending[0] == 40);
+    let last: |er|::PendingHomesRemoveResult = |er|::pending_homes_remove(@mutable pending[..], first.new_len, 40);
+    require_true(last.valid && last.removed && last.empty && last.new_len == 0);
 
-    // Unsorted or duplicate pending ids fail closed without mutating pending.
-    mutable unsorted_pending: |er|::PendingHomes;
-    unsorted_pending.len = 2u64;
-    unsorted_pending.ids[0u64] = 40u64;
-    unsorted_pending.ids[1u64] = 10u64;
-    require_true(!|er|::pending_homes_remove(@mutable unsorted_pending, 40u64) && unsorted_pending.len == 2u64);
-    unsorted_pending.ids[1u64] = 40u64;
-    require_true(!|er|::pending_homes_remove(@mutable unsorted_pending, 40u64) && unsorted_pending.len == 2u64);
+    mutable invalid: [u64; 2] = [40, 10];
+    require_true(!|er|::pending_homes_remove(@mutable invalid[..], 2, 40).valid && invalid[0] == 40 && invalid[1] == 10);
+    invalid[1] = 40;
+    require_true(!|er|::pending_homes_remove(@mutable invalid[..], 2, 40).valid && invalid[0] == 40 && invalid[1] == 40);
 }
 
 public machine test_flat_merge_sorted_unique_and_incoming_csr()
@@ -440,61 +487,16 @@ public machine test_flat_merge_sorted_unique_and_incoming_csr()
             bindings_len: 0u64
         }
     ];
-    mutable offsets: [u64; 17] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    let zedge: |frm|::IncomingEdge = |frm|::IncomingEdge { src_idx: 0u64, ordinal: 0u64 };
-    mutable incoming_edges: [|frm|::IncomingEdge; 32] = [
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge,
-        zedge
-    ];
-    let built: |frm|::IncomingCsrBuildResult = |frm|::build_incoming_csr(3u64, @edges[..], @mutable offsets[..], @mutable incoming_edges[..]);
+    mutable offsets: [u64; 4];
+    mutable incoming_edges: [|frm|::IncomingEdge; 3];
+    mutable cursors: [u64; 3];
+    let built: |frm|::IncomingCsrBuildResult = |frm|::build_incoming_csr(
+        3u64,
+        @edges[..],
+        @mutable offsets[..],
+        @mutable incoming_edges[..],
+        @mutable cursors[..]
+    );
     require_true(built.valid && built.total_edges == 3u64);
 
     let r0: |frm|::IncomingRange = |frm|::incoming_csr_range(@offsets[..], 3u64, 0u64);
@@ -508,7 +510,13 @@ public machine test_flat_merge_sorted_unique_and_incoming_csr()
 
     // Negative: edge referencing an out-of-range destination fails closed (valid == false).
     let bad_edges: [|pr|::FlowEdgeDesc; 1] = [|pr|::FlowEdgeDesc { src: 0u64, dst: 9u64, dst_is_block_entry: true, has_predicate: false, pred_polarity: false, pred_term: no_term, bindings_start: 0u64, bindings_len: 0u64 }];
-    let bad: |frm|::IncomingCsrBuildResult = |frm|::build_incoming_csr(3u64, @bad_edges[..], @mutable offsets[..], @mutable incoming_edges[..]);
+    let bad: |frm|::IncomingCsrBuildResult = |frm|::build_incoming_csr(
+        3u64,
+        @bad_edges[..],
+        @mutable offsets[..],
+        @mutable incoming_edges[..],
+        @mutable cursors[..]
+    );
     require_true(!bad.valid);
 }
 
@@ -600,61 +608,16 @@ public machine test_forward_csr_entry_reachability_and_dense_predecessor_mask()
     require_true(|frm|::bitset_test_bit(@reach_bits[..], 1u64) && |frm|::bitset_test_bit(@reach_bits[..], 2u64) && |frm|::bitset_test_bit(@reach_bits[..], 3u64));
 
     // Incoming CSR + dense predecessor edge mask for query node 2: marks e0, e1, e2, NOT e3 or e4!
-    mutable inc_offsets: [u64; 17] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    let ze: |frm|::IncomingEdge = |frm|::IncomingEdge { src_idx: 0u64, ordinal: 0u64 };
-    mutable inc_edges: [|frm|::IncomingEdge; 32] = [
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze,
-        ze
-    ];
-    let inc_built: |frm|::IncomingCsrBuildResult = |frm|::build_incoming_csr(5u64, @edges[..], @mutable inc_offsets[..], @mutable inc_edges[..]);
+    mutable inc_offsets: [u64; 6];
+    mutable inc_edges: [|frm|::IncomingEdge; 5];
+    mutable inc_cursors: [u64; 5];
+    let inc_built: |frm|::IncomingCsrBuildResult = |frm|::build_incoming_csr(
+        5u64,
+        @edges[..],
+        @mutable inc_offsets[..],
+        @mutable inc_edges[..],
+        @mutable inc_cursors[..]
+    );
     require_true(inc_built.valid && inc_built.total_edges == 5u64);
 
     mutable edge_mask: [u64; 1] = [0u64];
@@ -710,20 +673,22 @@ public machine test_forward_csr_entry_reachability_and_dense_predecessor_mask()
     require_true(!|frm|::root_in_sorted_summary(@large_roots[..], 12u64));
 }
 
-public machine test_wired_all_payload_reachability_entrypoints()
+public machine test_empty_entry_and_word_boundaries()
     satisfies PayloadReachabilityTests::run
     crashes? Trap {
     let no_edges: [|pr|::FlowEdgeDesc; 0] = [];
     mutable known: [bool8; 2] = [false, false];
-    let res: |er|::EntryReachOutcome = |entry|::payload_reachability_reaches_entry_dense(@no_edges[..], 2u64, 0u64, 0u64, @mutable known[..]);
+    mutable visited: [bool8; 2];
+    mutable queue: [u64; 2];
+    let res: |er|::EntryReachOutcome = |er|::reaches_entry_dense(@no_edges[..], 2u64, 0u64, 0u64, @mutable known[..], @mutable visited[..], @mutable queue[..]);
     require_true(res.valid && res.reaches);
 
     let words: [u64; 1] = [8u64];
-    require_true(|entry|::payload_reachability_bitset_test_bit(@words[..], 3u64));
-    require_true(!|entry|::payload_reachability_bitset_test_bit(@words[..], 2u64));
+    require_true(|frm|::bitset_test_bit(@words[..], 3u64));
+    require_true(!|frm|::bitset_test_bit(@words[..], 2u64));
 
-    require_true(|entry|::payload_reachability_bit_u64(4u64) == 16u64);
-    require_true(|entry|::payload_reachability_bitset_words_needed(70u64) == 2u64);
+    require_true(|pr|::bit_u64(4u64) == 16u64);
+    require_true(|pr|::bitset_words_needed(70u64) == 2u64);
 }
 
 machine fill_chain_edges(
@@ -773,9 +738,9 @@ public machine test_unbounded_payload_reachability_past_legacy_caps()
     let no_term: |pr|::BoolTerm = |pr|::BoolTerm { kind: |pr|::TERM_UNKNOWN, const_val: false, var_bit: 0u64 };
     let v0_term: |pr|::BoolTerm = |pr|::BoolTerm { kind: |pr|::TERM_VAR, const_val: false, var_bit: 0u64 };
 
-    // 70 positions (past ER_MAX_POSITIONS=16, CSR_MAX_NODES=16, MAX_POSITIONS=32, and 64-bit word boundary).
+    // 70 positions and 71 edges cross the single-word boundary.
     // Chain 0 -> 1 -> ... -> 67 (67 edges: 0..66), plus fork 66 -> 68 (edge 67), 66 -> 69 (edge 68),
-    // and parallel edge 0 -> 1 (edge 69), plus backedge 68 -> 67 (edge 70). Total 71 edges > MAX_EDGES=64.
+    // and parallel edge 0 -> 1 (edge 69), plus backedge 68 -> 67 (edge 70). Total 71 edges.
     mutable positions: [|pr|::PositionDesc; 70];
     positions[1u64] = |pr|::PositionDesc { param_mask: |pr|::bit_u64(0u64), def_mask: 0u64 };
 
@@ -822,11 +787,11 @@ public machine test_unbounded_payload_reachability_past_legacy_caps()
         bindings_len: 0u64
     };
 
-    // 1. Incoming CSR past CSR_MAX_NODES=16 and CSR_MAX_EDGES=32 (70 nodes, 71 edges).
+    // 1. Incoming CSR (70 nodes, 71 edges).
     mutable csr_offsets: [u64; 71];
     mutable csr_edges: [|frm|::IncomingEdge; 71];
     mutable csr_cursors: [u64; 70];
-    let built: |frm|::IncomingCsrBuildResult = |entry|::payload_reachability_build_incoming_csr_with_scratch(
+    let built: |frm|::IncomingCsrBuildResult = |frm|::build_incoming_csr(
         70u64,
         @edges[..],
         @mutable csr_offsets[..],
@@ -834,55 +799,31 @@ public machine test_unbounded_payload_reachability_past_legacy_caps()
         @mutable csr_cursors[..]
     );
     require_true(built.valid && built.total_edges == 71u64);
-    let r67: |frm|::IncomingRange = |entry|::payload_reachability_incoming_csr_range_slice(@csr_offsets[..], 70u64, 67u64);
+    let r67: |frm|::IncomingRange = |frm|::incoming_csr_range(@csr_offsets[..], 70u64, 67u64);
     require_true(r67.start <= r67.end && r67.end - r67.start == 2u64);
     // Negative twin: undersized cursors scratch fails closed.
     mutable short_cursors: [u64; 69];
-    require_true(!|entry|::payload_reachability_build_incoming_csr_with_scratch(
-        70u64,
-        @edges[..],
-        @mutable csr_offsets[..],
-        @mutable csr_edges[..],
-        @mutable short_cursors[..]
-    ).valid);
+    require_true(!|frm|::build_incoming_csr(70u64, @edges[..], @mutable csr_offsets[..], @mutable csr_edges[..], @mutable short_cursors[..]).valid);
 
-    // 2. Entry reachability past ER_MAX_POSITIONS=16 (70 nodes).
+    // 2. Entry reachability (70 nodes).
     mutable known70: [bool8; 70];
     mutable vis70: [bool8; 70];
     mutable q70: [u64; 70];
-    // Legacy wrapper refuses 70 > 16.
-    require_true(!|er|::reaches_entry_dense(@edges[..], 70u64, 0u64, 69u64, @mutable known70[..]).valid);
-    let er_ok: |er|::EntryReachOutcome = |entry|::payload_reachability_reaches_entry_dense_with_scratch(
-        @edges[..],
-        70u64,
-        0u64,
-        69u64,
-        @mutable known70[..],
-        @mutable vis70[..],
-        @mutable q70[..]
-    );
+    let er_ok: |er|::EntryReachOutcome = |er|::reaches_entry_dense(@edges[..], 70u64, 0u64, 69u64, @mutable known70[..], @mutable vis70[..], @mutable q70[..]);
     require_true(er_ok.valid && er_ok.reaches && known70[69u64]);
     // Negative twin: undersized queue scratch fails closed.
     mutable short_q: [u64; 69];
-    require_true(!|entry|::payload_reachability_reaches_entry_dense_with_scratch(
-        @edges[..],
-        70u64,
-        0u64,
-        68u64,
-        @mutable known70[..],
-        @mutable vis70[..],
-        @mutable short_q[..]
-    ).valid);
+    require_true(!|er|::reaches_entry_dense(@edges[..], 70u64, 0u64, 68u64, @mutable known70[..], @mutable vis70[..], @mutable short_q[..]).valid);
 
-    // 3. Pending homes removal past ER_MAX_POSITIONS=16 (24 sorted homes).
+    // 3. Pending homes removal (24 sorted homes).
     mutable homes24: [u64; 24];
     fill_ascending_homes(@mutable homes24[..], 0u64);
-    let rem_mid: |er|::PendingHomesRemoveResult = |entry|::payload_reachability_pending_homes_remove_slice(@mutable homes24[..], 24u64, 200u64);
+    let rem_mid: |er|::PendingHomesRemoveResult = |er|::pending_homes_remove(@mutable homes24[..], 24u64, 200u64);
     require_true(rem_mid.valid && rem_mid.removed && !rem_mid.empty && rem_mid.new_len == 23u64 && homes24[19u64] == 210u64);
     // Negative twin: len > slice length fails closed.
-    require_true(!|entry|::payload_reachability_pending_homes_remove_slice(@mutable homes24[..], 25u64, 10u64).valid);
+    require_true(!|er|::pending_homes_remove(@mutable homes24[..], 25u64, 10u64).valid);
 
-    // 4. Predicate-free backward reachability & compatible frontier past MAX_POSITIONS=32 and MAX_EDGES=64.
+    // 4. Predicate-free backward reachability & compatible frontier.
     let empty_binds: [|pr|::EdgeBinding; 0] = [];
     mutable left_pos: [u64; 2];
     mutable left_edges: [u64; 2];
@@ -890,11 +831,10 @@ public machine test_unbounded_payload_reachability_past_legacy_caps()
     mutable right_edges: [u64; 2];
     mutable conds70: [|pr|::BoolConds; 70];
     mutable in_q70: [bool8; 70];
-    require_true(|entry|::payload_reachability_predecessors_backward_slices(
+    require_true(|pr|::predecessors_backward(
         @positions[..],
         @edges[..],
         @empty_binds[..],
-        false,
         68u64,
         @mutable left_pos[..],
         @mutable left_edges[..],
@@ -902,11 +842,10 @@ public machine test_unbounded_payload_reachability_past_legacy_caps()
         @mutable in_q70[..],
         @mutable q70[..]
     ));
-    require_true(|entry|::payload_reachability_predecessors_backward_slices(
+    require_true(|pr|::predecessors_backward(
         @positions[..],
         @edges[..],
         @empty_binds[..],
-        false,
         69u64,
         @mutable right_pos[..],
         @mutable right_edges[..],
@@ -918,28 +857,12 @@ public machine test_unbounded_payload_reachability_past_legacy_caps()
     require_true(|frm|::bitset_test_bit(@right_pos[..], 69u64) && |frm|::bitset_test_bit(@right_edges[..], 68u64));
 
     mutable frontier: [u64; 2];
-    require_true(|entry|::payload_reachability_compatible_frontier_slices(
-        @edges[..],
-        70u64,
-        @right_pos[..],
-        @right_edges[..],
-        @left_pos[..],
-        @left_edges[..],
-        @mutable frontier[..]
-    ));
+    require_true(|pr|::compatible_frontier(@edges[..], 70u64, @right_pos[..], @right_edges[..], @left_pos[..], @left_edges[..], @mutable frontier[..]));
     // Frontier between pos 69 and pos 68 is pos 66 (bit 2 of word 1).
     require_true(|frm|::bitset_test_bit(@frontier[..], 66u64) && !|frm|::bitset_test_bit(@frontier[..], 68u64));
     // Negative twin: stray edge bit 71 (>= edges.length) in word 1 fails closed.
     mutable bad_edges: [u64; 2] = [right_edges[0u64], right_edges[1u64] | |pr|::bit_u64(7u64)];
-    require_true(!|entry|::payload_reachability_compatible_frontier_slices(
-        @edges[..],
-        70u64,
-        @right_pos[..],
-        @bad_edges[..],
-        @left_pos[..],
-        @left_edges[..],
-        @mutable frontier[..]
-    ));
+    require_true(!|pr|::compatible_frontier(@edges[..], 70u64, @right_pos[..], @bad_edges[..], @left_pos[..], @left_edges[..], @mutable frontier[..]));
 
     // 5. Predicate-sensitive backward worklist past 64 positions & 64 edges:
     // edge 0 (0 -> 1) binds v0 = true; edge 69 (0 -> 1, in word 1) binds v0 = false;
@@ -964,11 +887,10 @@ public machine test_unbounded_payload_reachability_past_legacy_caps()
     edges[68u64].pred_polarity = true;
     edges[68u64].pred_term = v0_term;
 
-    require_true(|entry|::payload_reachability_predecessors_backward_slices(
+    require_true(|pr|::predecessors_backward(
         @positions[..],
         @edges[..],
         @binds[..],
-        true,
         69u64,
         @mutable right_pos[..],
         @mutable right_edges[..],
@@ -982,11 +904,10 @@ public machine test_unbounded_payload_reachability_past_legacy_caps()
 
     // Negative twin: undersized conds_scratch fails closed.
     mutable short_conds: [|pr|::BoolConds; 69];
-    require_true(!|entry|::payload_reachability_predecessors_backward_slices(
+    require_true(!|pr|::predecessors_backward(
         @positions[..],
         @edges[..],
         @binds[..],
-        true,
         69u64,
         @mutable right_pos[..],
         @mutable right_edges[..],

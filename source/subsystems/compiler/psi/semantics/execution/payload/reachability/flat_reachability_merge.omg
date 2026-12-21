@@ -4,10 +4,6 @@
 
 use payload_reachability.omg as pr;
 
-public const CSR_MAX_NODES: u64 = 16u64;
-public const CSR_MAX_OFFSETS: u64 = 17u64;
-public const CSR_MAX_EDGES: u64 = 32u64;
-
 public data IncomingEdge [copy] {
     src_idx: u64;
     ordinal: u64;
@@ -116,7 +112,7 @@ public machine merge_sorted_unique_u64(
 /// `cursors_scratch` (`>= node_count`). Fails closed (`valid == false`) if dimensions
 /// are undersized or any edge references an out-of-range node.
 /// Mirrors `reachability::incoming_flow`.
-public machine build_incoming_csr_with_scratch(
+public machine build_incoming_csr(
     node_count: u64,
     edges: @[|pr|::FlowEdgeDesc],
     offsets: @mutable [u64],
@@ -227,25 +223,8 @@ public machine build_incoming_csr_with_scratch(
     }
 }
 
-/// Builds a flat CSR incoming-edge table (`offsets[dst]..offsets[dst + 1]` slices into `incoming_edges`)
-/// in two linear passes over `edges`, returning `valid = false` if any edge references an out-of-range node.
-/// Mirrors `reachability::incoming_flow`.
-public machine build_incoming_csr(
-    node_count: u64,
-    edges: @[|pr|::FlowEdgeDesc],
-    offsets: @mutable [u64],
-    incoming_edges: @mutable [IncomingEdge]
-) -> IncomingCsrBuildResult
-    requires node_count <= CSR_MAX_NODES
-    requires edges.length <= CSR_MAX_EDGES
-    requires offsets.length == CSR_MAX_OFFSETS
-    requires incoming_edges.length == CSR_MAX_EDGES {
-    mutable cursors: [u64; 16];
-    build_incoming_csr_with_scratch(node_count, edges, offsets, incoming_edges, @mutable cursors[..])
-}
-
 /// Unbounded slice-backed incoming CSR range lookup for `dst_idx < node_count`.
-public machine incoming_csr_range_slice(
+public machine incoming_csr_range(
     offsets: @[u64],
     node_count: u64,
     dst_idx: u64
@@ -253,17 +232,6 @@ public machine incoming_csr_range_slice(
     requires node_count < offsets.length
     requires dst_idx < node_count {
     IncomingRange { start: offsets[dst_idx], end: offsets[dst_idx + 1u64] }
-}
-
-public machine incoming_csr_range(
-    offsets: @[u64],
-    node_count: u64,
-    dst_idx: u64
-) -> IncomingRange
-    requires node_count <= CSR_MAX_NODES
-    requires offsets.length == CSR_MAX_OFFSETS
-    requires dst_idx < node_count {
-    incoming_csr_range_slice(offsets, node_count, dst_idx)
 }
 
 // =========================================================================
