@@ -1,26 +1,56 @@
+use bitmask_set.omg as s6_bitmask;
+use call_progress.omg as s6_call_progress;
 use call_progress.omg;
-use proofs/bounds/projection_bounds.omg as projections;
+use check_lowered.omg as s6_check_lowered;
+use crash_conditions.omg as s6_crash_cond;
+use deadlock_graph.omg as s6_deadlock;
+use entry_guards.omg as s6_entry_guards;
+use field_restoration.omg as s6_field_rest;
 use fixture_types.omg;
-// Focused wiring tests exercising all wired Stage 06 subsystems (`calls`,
-// `discharge`, `effects/effects_check`, `obligations`, `proofs/{equality,
-// floats,known,laws,ordering,reuse_and_oracle,search}`, `publication`,
-// `reports`, `storage`, `verdict`) through `stage06_entrypoints.omg`.
-
+use proofs/bounds/projection_bounds.omg as projections;
+use result_fields.omg as s6_result_fields;
+use waiting_guarantees.omg as s6_waiting;
+use {checked_program}/checked_program_verdict.omg as cverdict;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {lowered_program_names}/lowered_types.omg;
+use {stage06_calls_and_storage_check}/calls.omg as s6_calls;
 use {stage06_calls_and_storage_check}/generic_storage.omg as s6_calls_gen;
 use {stage06_calls_and_storage_check}/machine_inputs.omg as s6_calls_min;
 use {stage06_calls_and_storage_check}/nominal_calls.omg as s6_calls_nom;
+use {stage06_control_flow_check}/control_flow.omg as s6_cf_entry;
+use {stage06_discharge_knowledge_index}/knowledge_index.omg as s6_discharge;
 use {stage06_effects_check}/ceilings_and_crashes.omg as s6_eff_cc;
 use {stage06_effects_check}/fx_control.omg as s6_eff_fx;
 use {stage06_effects_check}/gs_regime.omg as s6_eff_gs;
 use {stage06_effects_check}/operational.omg as s6_eff_op;
+use {stage06_effects}/crashes.omg as s6_eff_crsh;
+use {stage06_obligations}/obligations.omg as s6_obligations;
+use {stage06_proof_arithmetic}/arithmetic_entrypoints.omg as s6_arith_entry;
+use {stage06_proof_counterexample}/counterexample.omg as s6_ce_entry;
+use {stage06_proof_counterexample}/ranges.omg as s6_ce_rg;
+use {stage06_proof_equality}/declarations_and_search.omg as decl;
+use {stage06_proof_equality}/equality.omg as s6_eq_entry;
+use {stage06_proof_equality}/rearrangement.omg as s6_eq;
+use {stage06_proof_floats}/floats.omg as s6_floats_entry;
 use {stage06_proof_floats}/ieee_float_order.omg as s6_floats;
-use stage06_entrypoints.omg as s6_entrypoints;
-use {lowered_program_names}/lowered_program_ir.omg as lpir;
-use {lowered_program_names}/lowered_types.omg;
-use {checked_program}/checked_program_verdict.omg as cverdict;
-use bitmask_set.omg as s6_bitmask;
-use deadlock_graph.omg as s6_deadlock;
-use waiting_guarantees.omg as s6_waiting;
+use {stage06_proof_known}/known.omg as s6_known_entry;
+use {stage06_proof_known}/normalization.omg as s6_known;
+use {stage06_proof_laws}/judgment.omg as s6_laws;
+use {stage06_proof_laws}/laws.omg as s6_laws_entry;
+use {stage06_proof_ordering}/ordering.omg as s6_ord_entry;
+use {stage06_proof_ordering}/premise_order.omg as s6_ordering;
+use {stage06_proof_reuse_and_oracle}/reuse_and_oracle.omg as s6_reuse_entry;
+use {stage06_proof_reuse_and_oracle}/transport_and_oracle_tables.omg as s6_reuse;
+use {stage06_proof_search}/fact_tables.omg as s6_search;
+use {stage06_proof_search}/search_entrypoints.omg as s6_search_entry;
+use {stage06_publication}/publication_entrypoints.omg as s6_pub;
+use {stage06_reports}/reports.omg as s6_rep_entry;
+use {stage06_reports}/slow_check.omg as s6_reports;
+use {stage06_storage_loans}/loans.omg as s6_loans_entry;
+use {stage06_storage_reaching}/reaching.omg as s6_reach_entry;
+use {stage06_storage}/storage.omg as s6_storage;
+use {stage06_verdict_checks}/verdict_checks.omg as s6_vc_entry;
+use {stage06_verdict}/verdict.omg as s6_verdict;
 
 public data Trap {}
 
@@ -41,82 +71,93 @@ machine require_ok(
     }
 }
 
-public machine test_wired_stage06_subsystems()
+public machine test_stage06_subsystems()
     satisfies Stage06WiringTests::run
     crashes? Trap {
     // 1. calls
-    require_ok(|s6_entrypoints|::stage06_calls_block_exists(3u64, 2u64));
-    require_ok(!|s6_entrypoints|::stage06_calls_block_exists(3u64, 4u64));
+    require_ok(|s6_calls|::arrival_block_exists_in_dense_table(3u64, 2u64));
+    require_ok(!|s6_calls|::arrival_block_exists_in_dense_table(3u64, 4u64));
 
     // 2. discharge
-    require_ok(|s6_entrypoints|::stage06_discharge_interval_dominates(1u64, 10u64, 3u64, 7u64));
-    require_ok(!|s6_entrypoints|::stage06_discharge_interval_dominates(1u64, 5u64, 6u64, 9u64));
+    let outer: |s6_discharge|::DominanceInterval = |s6_discharge|::DominanceInterval { start: 1, end: 10, .. };
+    let inner: |s6_discharge|::DominanceInterval = |s6_discharge|::DominanceInterval { start: 3, end: 7, .. };
+    require_ok(|s6_discharge|::interval_dominates(outer, inner));
+    require_ok(!|s6_discharge|::interval_dominates(
+        |s6_discharge|::DominanceInterval { start: 1, end: 5, .. },
+        |s6_discharge|::DominanceInterval { start: 6, end: 9, .. }
+    ));
 
     // 3. obligations
-    require_ok(|s6_entrypoints|::stage06_obligations_depth_ok(256u64));
-    require_ok(!|s6_entrypoints|::stage06_obligations_depth_ok(257u64));
+    require_ok(|s6_obligations|::formation_check_expression_depth(256) == 0);
+    require_ok(|s6_obligations|::formation_check_expression_depth(257) != 0);
 
     // 4. proofs/equality
-    require_ok(|s6_entrypoints|::stage06_proof_equality_summands_within(true, 4u64, 8u64));
-    require_ok(!|s6_entrypoints|::stage06_proof_equality_summands_within(true, 9u64, 8u64));
-    require_ok(!|s6_entrypoints|::stage06_proof_equality_summands_within(false, 2u64, 8u64));
+    require_ok(|s6_eq|::summands_within_budget(|s6_eq|::SummandCountResult { ok: true, count: 4 }, 8));
+    require_ok(!|s6_eq|::summands_within_budget(|s6_eq|::SummandCountResult { ok: true, count: 9 }, 8));
+    require_ok(!|s6_eq|::summands_within_budget(|s6_eq|::SummandCountResult { ok: false, count: 2 }, 8));
 
     // 5. proofs/floats (quiet NaN vs +0.0)
-    require_ok(|s6_entrypoints|::stage06_proof_floats_is_nan(9221120237041090560u64));
-    require_ok(!|s6_entrypoints|::stage06_proof_floats_is_nan(0u64));
+    require_ok(|s6_floats|::is_f64_nan(9221120237041090560u64));
+    require_ok(!|s6_floats|::is_f64_nan(0u64));
 
     // 6. proofs/known
-    require_ok(|s6_entrypoints|::stage06_proof_known_parent_slot(1u64, 4u64, 1u64, 4u64, 2u64) != 18446744073709551615u64);
-    require_ok(|s6_entrypoints|::stage06_proof_known_parent_slot(1u64, 4u64, 1u64, 4u64, 4u64) == 18446744073709551615u64);
+    let premises: |s6_known|::NormalizedPremisesMeta = |s6_known|::NormalizedPremisesMeta { assumption_count: 1, declared_count: 4, .. };
+    require_ok(|s6_known|::parent_declaration(premises, premises, 2) == 2);
+    require_ok(|s6_known|::parent_declaration(premises, premises, 4) == |s6_known|::INVALID_FACT);
 
     // 7. proofs/laws
-    require_ok(|s6_entrypoints|::stage06_proof_laws_cause_is_incomplete(0u8) || |s6_entrypoints|::stage06_proof_laws_cause_is_incomplete(1u8)
-        || |s6_entrypoints|::stage06_proof_laws_cause_is_incomplete(2u8));
-    require_ok(!|s6_entrypoints|::stage06_proof_laws_cause_is_incomplete(99u8));
+    require_ok(!|s6_laws|::cause_is_incomplete(|s6_laws|::CAUSE_NO_DERIVATION));
+    require_ok(|s6_laws|::cause_is_incomplete(|s6_laws|::CAUSE_BUDGET_EXHAUSTED));
+    require_ok(|s6_laws|::cause_is_incomplete(|s6_laws|::CAUSE_INDEX_EXPANSION_EXHAUSTED));
+    require_ok(!|s6_laws|::cause_is_incomplete(99));
 
     // 8. proofs/ordering
-    require_ok(|s6_entrypoints|::stage06_proof_ordering_checked_add_present(10i64, 20i64));
-    require_ok(!|s6_entrypoints|::stage06_proof_ordering_checked_add_present(9223372036854775807i64, 1i64));
+    let sum: |s6_ordering|::OptI64 = |s6_ordering|::checked_add_i64(10, 20);
+    let overflow: |s6_ordering|::OptI64 = |s6_ordering|::checked_add_i64(9223372036854775807i64, 1);
+    require_ok(sum.present && sum.value == 30);
+    require_ok(!overflow.present);
 
     // 9. proofs/reuse_and_oracle
-    require_ok(|s6_entrypoints|::stage06_proof_reuse_hash_address(1u64) != |s6_entrypoints|::stage06_proof_reuse_hash_address(2u64));
+    require_ok(|s6_reuse|::hash_node_address(1u64) != |s6_reuse|::hash_node_address(2u64));
 
     // 10. proofs/search
-    require_ok(|s6_entrypoints|::stage06_proof_search_leaf_hashable(0u64));
-    require_ok(!|s6_entrypoints|::stage06_proof_search_leaf_hashable(99u64));
+    require_ok(|s6_search|::leaf_is_hashable(|s6_search|::ScalarLeaf { kind: 0, is_integer: true,.. }));
+    require_ok(!|s6_search|::leaf_is_hashable(|s6_search|::ScalarLeaf { kind: 99, is_integer: true,.. }));
 
     // 11. publication
-    require_ok(|s6_entrypoints|::stage06_publication_uniform_arg_state(0u8, 0u64, true, 5u64) == 1u8);
-    require_ok(|s6_entrypoints|::stage06_publication_uniform_arg_state(1u8, 5u64, true, 6u64) == 2u8);
+    require_ok(|s6_pub|::verdict_merge_uniform_arg_state(0u8, 0u64, true, 5u64) == 1u8);
+    require_ok(|s6_pub|::verdict_merge_uniform_arg_state(1u8, 5u64, true, 6u64) == 2u8);
 
     // 12. reports
-    require_ok(|s6_entrypoints|::stage06_reports_threshold_enabled(true, 100u64, 0u64));
-    require_ok(!|s6_entrypoints|::stage06_reports_threshold_enabled(true, 0u64, 1u64));
+    let configured: |s6_reports|::ThresholdConfig = |s6_reports|::effective_threshold_ms(true, 100, 0);
+    let disabled: |s6_reports|::ThresholdConfig = |s6_reports|::effective_threshold_ms(true, 0, 1);
+    require_ok(configured.enabled && configured.threshold_ms == 100);
+    require_ok(!disabled.enabled);
 
     // 13. storage
-    require_ok(|s6_entrypoints|::stage06_storage_views_covers(2u64, 1u64));
-    require_ok(!|s6_entrypoints|::stage06_storage_views_covers(1u64, 2u64));
+    require_ok(|s6_storage|::places_views_access_covers(2u64, 1u64));
+    require_ok(!|s6_storage|::places_views_access_covers(1u64, 2u64));
 
     // 14. verdict
-    require_ok(|s6_entrypoints|::stage06_verdict_reference_end_reason(0u8) != |s6_entrypoints|::stage06_verdict_reference_end_reason(9u8));
+    require_ok(|s6_verdict|::verdict_checks_reference_end_reason(0u8) != |s6_verdict|::verdict_checks_reference_end_reason(9u8));
 }
 
-public machine test_wired_stage06_calls_and_effects_check()
+public machine test_stage06_calls_and_effects_check()
     satisfies Stage06WiringTests::run
     crashes? Trap {
     // 1. calls: generic_storage, machine_inputs, nominal_calls
     let types_ok: [|s6_calls_gen|::StructuralTypeRow; 1] = [|s6_calls_gen|::StructuralTypeRow { identity_hash: 10u64, declaration_identity_hash: 10u64, type_id: 1u32, requires_count: 0u32, shape: |s6_calls_gen|::SHAPE_CONCRETE, multiplicity: 0u8, owns_linear_claim: false, no_code_affine_cleanup: false, descriptor_cleanup: false, has_nominal_cleanup: false, has_quotient_carrier: false, has_scalar_restriction: false }];
     let no_sources: [|s6_calls_gen|::GenericStorageSource; 0] = [];
     let no_binders: [u32; 0] = [];
-    require_ok(|s6_entrypoints|::stage06_calls_validate_generic_storage(1u64, 0u64, 0u64, @types_ok[..], @no_sources[..], @no_binders[..]) == |s6_calls_gen|::GENERIC_OK);
+    require_ok(|s6_calls|::calls_validate_generic_storage(1u64, 0u64, 0u64, @types_ok[..], @no_sources[..], @no_binders[..]) == |s6_calls_gen|::GENERIC_OK);
 
     let src_ranges: [|s6_calls_min|::SourceBranchRange; 1] = [|s6_calls_min|::SourceBranchRange { branches_start: 0u64, branches_count: 2u64 }];
     let no_u32: [u32; 0] = [];
     mutable out_in: [|s6_calls_min|::MachineInputRow; 1];
-    require_ok(|s6_entrypoints|::stage06_calls_prepare_machine_inputs(1u64, 1u64, 0u64, 0u64, @src_ranges[..], @no_u32[..], @no_u32[..], @mutable out_in[..]) == 2u64);
-    let lu_ok: |s6_calls_min|::MachineInputLookup = |s6_entrypoints|::stage06_calls_lookup_machine_input(1u32, 1u64, @out_in[..]);
+    require_ok(|s6_calls|::calls_prepare_machine_inputs(1u64, 1u64, 0u64, 0u64, @src_ranges[..], @no_u32[..], @no_u32[..], @mutable out_in[..]) == 2u64);
+    let lu_ok: |s6_calls_min|::MachineInputLookup = |s6_calls|::calls_lookup_machine_input(1u32, 1u64, @out_in[..]);
     require_ok(lu_ok.status == |s6_calls_min|::INPUTS_OK && lu_ok.row.branches_count == 2u64);
-    let lu_oob: |s6_calls_min|::MachineInputLookup = |s6_entrypoints|::stage06_calls_lookup_machine_input(9u32, 1u64, @out_in[..]);
+    let lu_oob: |s6_calls_min|::MachineInputLookup = |s6_calls|::calls_lookup_machine_input(9u32, 1u64, @out_in[..]);
     require_ok(lu_oob.status == |s6_calls_min|::INPUTS_ERR_PAST_END);
 
     let m_ok: [|s6_calls_nom|::MachineRosterRow; 1] = [|s6_calls_nom|::MachineRosterRow { machine_id: 1u32, total_parameter_count: 0u32, value_parameter_count: 0u32, structural_params_start: 0u64, structural_params_count: 0u64, has_structural_result: false, result_structural_type: 0u32, result_presentation_hash: 0u64, has_record_index_compat_obligation: false, call_sites_start: 0u64, call_sites_count: 0u64 }];
@@ -126,7 +167,7 @@ public machine test_wired_stage06_calls_and_effects_check()
     let no_ntypes: [|s6_calls_nom|::NominalTypePair; 0] = [];
     let no_ncalls: [|s6_calls_nom|::NominalCallRow; 0] = [];
     let no_cargs: [|s6_calls_nom|::ConstArgBindingRow; 0] = [];
-    let nom_ok: |s6_calls_nom|::NominalValidationResult = |s6_entrypoints|::stage06_calls_validate_nominal_calls(
+    let nom_ok: |s6_calls_nom|::NominalValidationResult = |s6_calls|::calls_validate_nominal_calls(
         1u64,
         0u64,
         0u64,
@@ -148,20 +189,11 @@ public machine test_wired_stage06_calls_and_effects_check()
     let no_parents: [u64; 0] = [];
     let row_ok: [u64; 2] = [10u64, 20u64];
     let row_unsorted: [u64; 2] = [20u64, 10u64];
-    require_ok(|s6_entrypoints|::stage06_effects_validate_service_row(@row_ok[..], 2u64, @svc_decls[..], 2u64, @no_parents[..], true) == |s6_eff_op|::REACH_OK);
-    require_ok(|s6_entrypoints|::stage06_effects_validate_service_row(@row_unsorted[..], 2u64, @svc_decls[..], 2u64, @no_parents[..], true) == |s6_eff_op|::REACH_ERR_NOT_INCREASING);
-    let cc_ok: |s6_eff_cc|::CeilingRefusal = |s6_entrypoints|::stage06_effects_check_well_formed_reach(
-        @row_ok[..],
-        2u64,
-        @svc_decls[..],
-        2u64,
-        @no_parents[..],
-        1u64,
-        0u8,
-        0u64
-    );
+    require_ok(|s6_eff_op|::validate_service_row(@row_ok[..], 2u64, @svc_decls[..], 2u64, @no_parents[..], true) == |s6_eff_op|::REACH_OK);
+    require_ok(|s6_eff_op|::validate_service_row(@row_unsorted[..], 2u64, @svc_decls[..], 2u64, @no_parents[..], true) == |s6_eff_op|::REACH_ERR_NOT_INCREASING);
+    let cc_ok: |s6_eff_cc|::CeilingRefusal = |s6_eff_cc|::check_well_formed_reach(@row_ok[..], 2u64, @svc_decls[..], 2u64, @no_parents[..], 1u64, 0u8, 0u64);
     require_ok(cc_ok.reason == |s6_eff_cc|::REFUSAL_OK);
-    let cc_bad: |s6_eff_cc|::CeilingRefusal = |s6_entrypoints|::stage06_effects_check_well_formed_reach(
+    let cc_bad: |s6_eff_cc|::CeilingRefusal = |s6_eff_cc|::check_well_formed_reach(
         @row_unsorted[..],
         2u64,
         @svc_decls[..],
@@ -179,22 +211,8 @@ public machine test_wired_stage06_calls_and_effects_check()
     let loop_succs: [u32; 1] = [0u32];
     mutable reach_buf: [bool8; 2];
     mutable dfs_stack: [u32; 4];
-    require_ok(|s6_entrypoints|::stage06_effects_has_reachable_normal_return(
-        1u64,
-        0u64,
-        @op_ret_blks[..],
-        @loop_succs[..],
-        @mutable reach_buf[..],
-        @mutable dfs_stack[..]
-    ));
-    require_ok(!|s6_entrypoints|::stage06_effects_has_reachable_normal_return(
-        1u64,
-        0u64,
-        @op_loop_blks[..],
-        @loop_succs[..],
-        @mutable reach_buf[..],
-        @mutable dfs_stack[..]
-    ));
+    require_ok(|s6_eff_op|::has_reachable_normal_return(1u64, 0u64, @op_ret_blks[..], @loop_succs[..], @mutable reach_buf[..], @mutable dfs_stack[..]));
+    require_ok(!|s6_eff_op|::has_reachable_normal_return(1u64, 0u64, @op_loop_blks[..], @loop_succs[..], @mutable reach_buf[..], @mutable dfs_stack[..]));
 
     // 4. effects_check/fx_control: canonical return ok vs arbitrary FXRSTOR return refused
     let fx_blks_ok: [|s6_eff_fx|::FxBlock; 1] = [|s6_eff_fx|::FxBlock { op_start: 0u32, op_end: 0u32, term_kind: |s6_eff_fx|::FX_TERM_RETURN, edge_id: 1u32, succ_start: 0u32, succ_end: 0u32 }];
@@ -202,7 +220,7 @@ public machine test_wired_stage06_calls_and_effects_check()
     let fx_ops: [|s6_eff_fx|::FxOp; 1] = [|s6_eff_fx|::FxOp { kind: |s6_eff_fx|::FX_OP_FXRSTOR, op_id: 9u32, image_slot: 0u32, root_mask: 1u64, is_exclusive_static: false }];
     mutable fx_states: [|s6_eff_fx|::FxState; 2];
     mutable fx_wl: [u32; 4];
-    let fx_ok: |s6_eff_fx|::FxCheckResult = |s6_entrypoints|::stage06_effects_validate_fx_control(
+    let fx_ok: |s6_eff_fx|::FxCheckResult = |s6_eff_fx|::validate_fx_control(
         1u64,
         0u64,
         @fx_blks_ok[..],
@@ -212,7 +230,7 @@ public machine test_wired_stage06_calls_and_effects_check()
         @mutable fx_wl[..]
     );
     require_ok(fx_ok.error_code == |s6_eff_fx|::FX_OK);
-    let fx_bad: |s6_eff_fx|::FxCheckResult = |s6_entrypoints|::stage06_effects_validate_fx_control(
+    let fx_bad: |s6_eff_fx|::FxCheckResult = |s6_eff_fx|::validate_fx_control(
         1u64,
         0u64,
         @fx_blks_bad[..],
@@ -224,12 +242,12 @@ public machine test_wired_stage06_calls_and_effects_check()
     require_ok(fx_bad.error_code == |s6_eff_fx|::FX_ERR_RETURN);
 
     // 5. effects_check/gs_regime: toggle/join + kernel GS ok vs user GS at return refused
-    require_ok(|s6_entrypoints|::stage06_effects_toggle_gs(|s6_eff_gs|::GS_KERNEL) == |s6_eff_gs|::GS_USER);
-    require_ok(|s6_entrypoints|::stage06_effects_join_gs(|s6_eff_gs|::GS_KERNEL, |s6_eff_gs|::GS_USER) == |s6_eff_gs|::GS_CONFLICT);
+    require_ok(|s6_eff_gs|::toggle_gs(|s6_eff_gs|::GS_KERNEL) == |s6_eff_gs|::GS_USER);
+    require_ok(|s6_eff_gs|::join_gs(|s6_eff_gs|::GS_KERNEL, |s6_eff_gs|::GS_USER) == |s6_eff_gs|::GS_CONFLICT);
     let gs_blks: [|s6_eff_gs|::GsBlock; 1] = [|s6_eff_gs|::GsBlock { op_start: 0u32, op_end: 0u32, term_kind: |s6_eff_gs|::GS_TERM_RETURN, edge_id: 3u32, succ_start: 0u32, succ_end: 0u32 }];
     let no_gs_ops: [|s6_eff_gs|::GsOp; 0] = [];
     mutable gs_states: [u8; 2];
-    let gs_ok: |s6_eff_gs|::GsCheckResult = |s6_entrypoints|::stage06_effects_validate_gs_regime(
+    let gs_ok: |s6_eff_gs|::GsCheckResult = |s6_eff_gs|::validate_gs_regime(
         1u64,
         0u64,
         false,
@@ -240,7 +258,7 @@ public machine test_wired_stage06_calls_and_effects_check()
         @mutable fx_wl[..]
     );
     require_ok(gs_ok.error_code == |s6_eff_gs|::GS_OK);
-    let gs_bad: |s6_eff_gs|::GsCheckResult = |s6_entrypoints|::stage06_effects_validate_gs_regime(
+    let gs_bad: |s6_eff_gs|::GsCheckResult = |s6_eff_gs|::validate_gs_regime(
         1u64,
         0u64,
         true,
@@ -253,12 +271,12 @@ public machine test_wired_stage06_calls_and_effects_check()
     require_ok(gs_bad.error_code == |s6_eff_gs|::GS_ERR_USER_AT_RETURN);
 }
 
-public machine test_wired_all_stage06_root_sibling_entrypoints()
+public machine test_bitsets_deadlocks_and_waiting()
     satisfies Stage06WiringTests::run
     crashes? Trap {
-    let bm: |s6_bitmask|::InlineBitmaskSet = |s6_entrypoints|::stage06_bitmask_empty();
+    let bm: |s6_bitmask|::InlineBitmaskSet = |s6_bitmask|::bitmask_empty();
     let no_spill: [u64; 0] = [];
-    require_ok(|s6_entrypoints|::stage06_bitmask_is_empty(@bm, @no_spill[..]));
+    require_ok(|s6_bitmask|::bitmask_is_empty(@bm, @no_spill[..]));
 
     mutable program: |lpir|::LoweredProgram;
     |fixture_types|::seed(@mutable program.types);
@@ -266,86 +284,108 @@ public machine test_wired_all_stage06_root_sibling_entrypoints()
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     verdict.admitted = true;
 
-    require_ok(!|s6_entrypoints|::stage06_call_progress_permits_requirement(@program, @program.types, 0u32, 0u32));
-    require_ok(|s6_entrypoints|::stage06_check_lowered_is_admitted(@verdict));
-    require_ok(|s6_entrypoints|::stage06_crash_conditions_forwarded_callback(@program, 0u64) == 0u32);
+    require_ok(!|s6_call_progress|::permits_requirement(@program, @program.types, 0u32, 0u32));
+    require_ok(|s6_check_lowered|::is_admitted(@verdict));
+    require_ok(|s6_crash_cond|::forwarded_callback(@program, 0u64) == 0u32);
 
     mutable dg: |s6_deadlock|::DeadlockGraph;
     dg.has_sync_ops = false;
-    |s6_entrypoints|::stage06_deadlock_reset_graph(@mutable dg);
+    |s6_deadlock|::reset_deadlock_graph(@mutable dg);
     require_ok(!dg.has_sync_ops);
 
-    require_ok(!|s6_entrypoints|::stage06_entry_guards_payload_equal(@program, @program.types, @verdict, 0u32, 0u32));
-    require_ok(|s6_entrypoints|::stage06_field_restoration_unsigned_carrier(@program.types.pool, |lowered_types|::TYPE_U64));
+    require_ok(!|s6_entry_guards|::payload_equal(@program, @program.types, @verdict, 0u32, 0u32));
+    require_ok(|s6_field_rest|::unsigned_carrier(@program.types.pool, |lowered_types|::TYPE_U64));
 
     mutable empty_inst: |lpir|::LoweredInst;
-    require_ok(|s6_entrypoints|::stage06_result_fields_embedded_argument(@program, 0u64, empty_inst, 0u64) == 0u32);
+    require_ok(|s6_result_fields|::embedded_argument(@program, 0u64, empty_inst, 0u64) == 0u32);
 
     mutable waits: |s6_waiting|::Waiting;
-    require_ok(!|s6_entrypoints|::stage06_waiting_guarantees_seed(@program, @program.types, 0u64, 0u64, @mutable waits, false));
+    require_ok(!|s6_waiting|::seed(@program, @program.types, 0u64, 0u64, @mutable waits, false));
 }
 
-public machine test_wired_all_stage06_subpackage_entrypoints()
+public machine test_checker_proof_and_refusal_results()
     satisfies Stage06WiringTests::run
     crashes? Trap {
     // control_flow + joins
-    require_ok(|s6_entrypoints|::stage06_control_flow_joins_dom_dominates(1u64, 10u64, 2u64, 8u64));
-    require_ok(!|s6_entrypoints|::stage06_control_flow_joins_dom_dominates(1u64, 4u64, 5u64, 9u64));
-    require_ok(|s6_entrypoints|::stage06_control_flow_joins_propagate_exact(1u64, true, true));
-    require_ok(!|s6_entrypoints|::stage06_control_flow_joins_propagate_exact(1u64, true, false));
+    require_ok(|s6_cf_entry|::joins_dom_dominates(1u64, 10u64, 2u64, 8u64));
+    require_ok(!|s6_cf_entry|::joins_dom_dominates(1u64, 4u64, 5u64, 9u64));
+    require_ok(|s6_cf_entry|::joins_propagate_formal_view_root_exact(1u64, true, true));
+    require_ok(!|s6_cf_entry|::joins_propagate_formal_view_root_exact(1u64, true, false));
 
-    // effects facade
-    let goal_kind: u64 = |s6_entrypoints|::stage06_effects_compose_crash_goal_parts(0u64, 0u64, 0u64, 0u64, 0u64, 1u64);
-    let goal_kind_other: u64 = |s6_entrypoints|::stage06_effects_compose_crash_goal_parts(1u64, 1u64, 2u64, 1u64, 1u64, 3u64);
-    require_ok(goal_kind != goal_kind_other || goal_kind == 0u64);
+    // effects
+    let covered: |s6_eff_crsh|::ComposedGoal = |s6_eff_crsh|::compose_crash_goal(
+        |s6_eff_crsh|::GUARD_UNLESS,
+        |s6_eff_crsh|::PROP_TRUTH,
+        0,
+        0,
+        |s6_eff_crsh|::PROP_TRUTH,
+        1
+    );
+    let path_goal: |s6_eff_crsh|::ComposedGoal = |s6_eff_crsh|::compose_crash_goal(
+        |s6_eff_crsh|::GUARD_PATH,
+        |s6_eff_crsh|::PROP_FALSEHOOD,
+        2,
+        1,
+        |s6_eff_crsh|::PROP_FALSEHOOD,
+        3
+    );
+    require_ok(covered.kind == |s6_eff_crsh|::PROP_TRUTH && covered.part_count == 0);
+    require_ok(path_goal.kind == |s6_eff_crsh|::PROP_CONJUNCTION && path_goal.part_count == 2 && path_goal.left_id == 2 && path_goal.right_id == 3);
 
-    // proofs/arithmetic facade
-    require_ok(|s6_entrypoints|::stage06_arithmetic_zero_is_zero());
-    require_ok(|s6_entrypoints|::stage06_arithmetic_flip_direction(0u8) != 0u8);
+    // proofs/arithmetic
+    require_ok(|s6_arith_entry|::arithmetic_exact_is_zero(|s6_arith_entry|::arithmetic_exact_zero()));
+    require_ok(|s6_arith_entry|::arithmetic_flip_direction(0u8) != 0u8);
 
-    // proofs/counterexample facade
-    require_ok(|s6_entrypoints|::stage06_counterexample_all_bits(8u32) == 255u64);
-    require_ok(|s6_entrypoints|::stage06_counterexample_carrier_hi(8u32) == 255u64);
+    // proofs/counterexample
+    require_ok(|s6_ce_entry|::counterexample_all_bits_u64(8u32) == 255u64);
+    let byte: |s6_ce_rg|::UnsignedInterval = |s6_ce_entry|::counterexample_carrier_interval_u64(8);
+    require_ok(byte.hi == 255);
 
-    // proofs/equality facade
-    require_ok(|s6_entrypoints|::stage06_equality_preorder_weight(0u64) >= 1u64);
-    require_ok(|s6_entrypoints|::stage06_equality_classify_refusal(0u8) == |s6_entrypoints|::stage06_equality_classify_refusal(0u8));
+    // proofs/equality
+    require_ok(|s6_eq_entry|::equality_preorder_weight(0u64) >= 1u64);
+    require_ok(|s6_eq_entry|::equality_classify_declaration_refusal(0) == |decl|::REFUSAL_REASON_UNSUPPORTED);
+    require_ok(|s6_eq_entry|::equality_classify_declaration_refusal(|decl|::DECL_ERR_MODULE_NO_MACHINE) == |decl|::REFUSAL_REASON_FOREIGN_IDENTITY);
 
-    // proofs/floats facade
-    require_ok(|s6_entrypoints|::stage06_floats_cmp_negated(|s6_floats|::CMP_NE) == |s6_floats|::CMP_EQ);
-    require_ok(|s6_entrypoints|::stage06_floats_cmp_negated(0u8) == 0u8);
+    // proofs/floats
+    require_ok(|s6_floats_entry|::cmp_negated(|s6_floats|::CMP_NE) == |s6_floats|::CMP_EQ);
+    require_ok(|s6_floats_entry|::cmp_negated(0u8) == 0u8);
 
-    // proofs/known facade
-    require_ok(|s6_entrypoints|::stage06_known_parent_declaration(1u64, 4u64, 1u64, 4u64, 2u64) != 18446744073709551615u64);
-    require_ok(|s6_entrypoints|::stage06_known_parent_declaration(1u64, 4u64, 1u64, 4u64, 4u64) == 18446744073709551615u64);
+    // proofs/known
+    let premises: |s6_known|::NormalizedPremisesMeta = |s6_known|::NormalizedPremisesMeta { assumption_count: 1, declared_count: 4, .. };
+    require_ok(|s6_known_entry|::known_parent_declaration(premises, premises, 2) == 2);
+    require_ok(|s6_known_entry|::known_parent_declaration(premises, premises, 4) == |s6_known|::INVALID_FACT);
 
-    // proofs/laws facade
-    require_ok(|s6_entrypoints|::stage06_laws_refusal_kind_for_cause(0u8) == |s6_entrypoints|::stage06_laws_refusal_kind_for_cause(0u8));
+    // proofs/laws
+    require_ok(|s6_laws_entry|::refusal_kind_for_cause(|s6_laws|::CAUSE_NO_DERIVATION) == |s6_laws|::REFUSAL_UNPROVED_LAW);
+    require_ok(|s6_laws_entry|::refusal_kind_for_cause(|s6_laws|::CAUSE_BUDGET_EXHAUSTED) == |s6_laws|::REFUSAL_INCOMPLETE_LAW_PROOF);
 
-    // proofs/ordering facade
-    require_ok(|s6_entrypoints|::stage06_ordering_carrier_min_present(0u64) || !|s6_entrypoints|::stage06_ordering_carrier_min_present(99u64));
+    // proofs/ordering
+    let minimum: |s6_ordering|::OptI64 = |s6_ord_entry|::ordering_carrier_min_i64(|s6_ordering|::CARRIER_I8);
+    let unknown: |s6_ordering|::OptI64 = |s6_ord_entry|::ordering_carrier_min_i64(99);
+    require_ok(minimum.present && minimum.value == -128i64);
+    require_ok(!unknown.present);
 
-    // proofs/reuse_and_oracle facade
-    require_ok(|s6_entrypoints|::stage06_reuse_hash_via_facade(1u64) != |s6_entrypoints|::stage06_reuse_hash_via_facade(2u64));
+    // proofs/reuse_and_oracle
+    require_ok(|s6_reuse_entry|::reuse_hash_node_address(1u64) != |s6_reuse_entry|::reuse_hash_node_address(2u64));
 
-    // proofs/search facade
-    require_ok(|s6_entrypoints|::stage06_search_is_contiguous_low_bit_mask(15u64));
-    require_ok(!|s6_entrypoints|::stage06_search_is_contiguous_low_bit_mask(10u64));
+    // proofs/search
+    require_ok(|s6_search_entry|::search_is_contiguous_low_bit_mask(15u64));
+    require_ok(!|s6_search_entry|::search_is_contiguous_low_bit_mask(10u64));
 
-    // reports facade
-    require_ok(|s6_entrypoints|::stage06_reports_watch_poll_interval(1000u64) > 0u64);
+    // reports
+    require_ok(|s6_rep_entry|::reports_watch_poll_interval_ms(1000u64) > 0u64);
 
-    // storage/places/{loans,reaching} facades
-    require_ok(!|s6_entrypoints|::stage06_loans_access_is_exclusive(0u64));
+    // storage/places/{loans,reaching}
+    require_ok(!|s6_loans_entry|::loans_access_is_exclusive(0u64));
     let crossed: [bool8; 2] = [false, true];
-    require_ok(|s6_entrypoints|::stage06_reaching_current_extent(0u64, @crossed[..]));
-    require_ok(!|s6_entrypoints|::stage06_reaching_current_extent(1u64, @crossed[..]));
+    require_ok(|s6_reach_entry|::reaching_current_extent(0u64, @crossed[..]));
+    require_ok(!|s6_reach_entry|::reaching_current_extent(1u64, @crossed[..]));
 
-    // verdict/verdict_checks facade
-    require_ok(|s6_entrypoints|::stage06_verdict_checks_reference_end_reason(0u8) != |s6_entrypoints|::stage06_verdict_checks_reference_end_reason(9u8));
+    // verdict/verdict_checks
+    require_ok(|s6_vc_entry|::verdict_reference_end_refusal_reason(0u8) != |s6_vc_entry|::verdict_reference_end_refusal_reason(9u8));
 }
 
-public machine test_wired_stage06_csr_entrypoints_beyond_64()
+public machine test_stage06_csr_beyond_64()
     satisfies Stage06WiringTests::run
     crashes? Trap {
     // 1. Deadlock CSR check over 70 locks (> 64): acyclic passes, closing cycle 69 -> 65 rejects.
@@ -361,24 +401,10 @@ public machine test_wired_stage06_csr_entrypoints_beyond_64()
     offsets[70u64] = 2u64;
     targets[0u64] = 68u64;
     targets[1u64] = 69u64;
-    require_ok(|s6_entrypoints|::stage06_deadlock_check_csr(
-        70u64,
-        @offsets[..],
-        @targets[..],
-        @mutable color[..],
-        @mutable stack_node[..],
-        @mutable stack_edge[..]
-    ) == |s6_deadlock|::DEADLOCK_OK);
+    require_ok(|s6_deadlock|::check_deadlock_csr(70u64, @offsets[..], @targets[..], @mutable color[..], @mutable stack_node[..], @mutable stack_edge[..]) == |s6_deadlock|::DEADLOCK_OK);
     offsets[70u64] = 3u64;
     targets[2u64] = 65u64;
-    require_ok(|s6_entrypoints|::stage06_deadlock_check_csr(
-        70u64,
-        @offsets[..],
-        @targets[..],
-        @mutable color[..],
-        @mutable stack_node[..],
-        @mutable stack_edge[..]
-    ) == |s6_deadlock|::DEADLOCK_LOCK_CYCLE);
+    require_ok(|s6_deadlock|::check_deadlock_csr(70u64, @offsets[..], @targets[..], @mutable color[..], @mutable stack_node[..], @mutable stack_edge[..]) == |s6_deadlock|::DEADLOCK_LOCK_CYCLE);
 
     // 2. Tarjan SCC CSR over 70 nodes (> 64): unfiltered finds {65,66,67} and {2,3};
     //    filtering to edge kind 2 splits {2,3} into singletons.
@@ -411,7 +437,7 @@ public machine test_wired_stage06_csr_entrypoints_beyond_64()
     mutable scc_id: [u64; 70];
     mutable scc_size: [u64; 71];
 
-    let all_sccs: u64 = |s6_entrypoints|::stage06_call_progress_tarjan_scc_csr(
+    let all_sccs: u64 = |s6_call_progress|::tarjan_scc_csr(
         70u64,
         5u64,
         @head[..],
@@ -432,7 +458,7 @@ public machine test_wired_stage06_csr_entrypoints_beyond_64()
     require_ok(scc_id[65u64] == scc_id[66u64] && scc_id[66u64] == scc_id[67u64]);
     require_ok(scc_id[2u64] == scc_id[3u64] && scc_id[2u64] != scc_id[65u64]);
 
-    let kind2_sccs: u64 = |s6_entrypoints|::stage06_call_progress_tarjan_scc_csr(
+    let kind2_sccs: u64 = |s6_call_progress|::tarjan_scc_csr(
         70u64,
         5u64,
         @head[..],
@@ -454,24 +480,24 @@ public machine test_wired_stage06_csr_entrypoints_beyond_64()
     require_ok(scc_id[2u64] != scc_id[3u64]);
 }
 
-// #24272 & #24338: live Stage 06 root facade wiring for pointwise byte-array
+// Check pointwise byte-array
 // writes and sum-case vacancy equalization.
-public machine test_wired_byte_writes_and_sum_vacancy_rules()
+public machine test_byte_writes_and_sum_vacancy_rules()
     satisfies Stage06WiringTests::run
     crashes? Trap {
     // AsciiOnly: 65 preserved, 255 opens window; ValidUtf8 requires sibling AsciiOnly & closed window.
-    require_ok(|s6_entrypoints|::stage06_classify_pointwise_byte_element_write(2u64, 65u64, false, false) == 0u8);
-    require_ok(|s6_entrypoints|::stage06_classify_pointwise_byte_element_write(2u64, 255u64, false, false) == 1u8);
-    require_ok(|s6_entrypoints|::stage06_classify_pointwise_byte_element_write(0u64, 65u64, true, false) == 0u8);
-    require_ok(|s6_entrypoints|::stage06_classify_pointwise_byte_element_write(0u64, 65u64, false, false) == 1u8);
-    require_ok(|s6_entrypoints|::stage06_classify_pointwise_byte_element_write(99u64, 65u64, true, false) == 2u8);
+    require_ok(|s6_storage|::storage_classify_pointwise_byte_element_write(2u64, 65u64, false, false) == 0u8);
+    require_ok(|s6_storage|::storage_classify_pointwise_byte_element_write(2u64, 255u64, false, false) == 1u8);
+    require_ok(|s6_storage|::storage_classify_pointwise_byte_element_write(0u64, 65u64, true, false) == 0u8);
+    require_ok(|s6_storage|::storage_classify_pointwise_byte_element_write(0u64, 65u64, false, false) == 1u8);
+    require_ok(|s6_storage|::storage_classify_pointwise_byte_element_write(99u64, 65u64, true, false) == 2u8);
 
     // Sum case vacancy equalization (#24338).
-    require_ok(|s6_entrypoints|::stage06_classify_sum_case_vacancy_equalization(true, true) == 0u8);
-    require_ok(|s6_entrypoints|::stage06_classify_sum_case_vacancy_equalization(true, false) == 1u8);
-    require_ok(|s6_entrypoints|::stage06_classify_sum_case_vacancy_equalization(false, true) == 2u8);
-    require_ok(|s6_entrypoints|::stage06_multi_case_sum_is_fully_vacated(false, 0u64, false, true, 0u64));
-    require_ok(!|s6_entrypoints|::stage06_multi_case_sum_is_fully_vacated(false, 0u64, false, true, 1u64));
+    require_ok(|s6_storage|::storage_classify_sum_case_vacancy_equalization(true, true) == 0u8);
+    require_ok(|s6_storage|::storage_classify_sum_case_vacancy_equalization(true, false) == 1u8);
+    require_ok(|s6_storage|::storage_classify_sum_case_vacancy_equalization(false, true) == 2u8);
+    require_ok(|s6_storage|::storage_multi_case_sum_is_fully_vacated(false, 0u64, false, true, 0u64));
+    require_ok(!|s6_storage|::storage_multi_case_sum_is_fully_vacated(false, 0u64, false, true, 1u64));
 }
 
 public machine test_exclusive_call_preserves_only_separate_inputs()
