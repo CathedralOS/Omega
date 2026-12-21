@@ -21,8 +21,8 @@ or copied. Document capacity limits, failure behavior and iteration order.
 | B-tree with fixed node capacity | Worst-case O(log N) | Worst-case O(log N) | Use a stable total order and account for node allocation. |
 | Seeded hash table with geometric growth | Expected O(1) | Expected amortized O(1) | State the hash family, load bound and input assumptions. A single resize can move O(N) entries. |
 
-For example, [FixedVec](../../source/library/core/collections/fixed_vec.omg)
-requires a live index for access and spare capacity for append. An index below
+For a batch stored in an array, pass readers a slice of the used prefix.
+An append needs space in the owning array. An index below
 capacity can still point outside the live range. If IDs escape, preserve their
 meaning across deletion or compaction, for example by keeping stable slots and
 checking a generation before reuse.

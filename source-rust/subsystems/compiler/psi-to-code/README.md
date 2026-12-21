@@ -101,6 +101,8 @@ checks each body's installation guards against those measurements and issues
 the `BoundFunctionBody` and bound entry recipes that stage 11 encodes. Only that
 module links the [binding issuer](representations/bound-framed-machine/issuer/issuer.rs),
 so stage 11 cannot accept a body or entry that skipped the check.
+Stage 09 measures entry CPU effects when it frames the body and composes callback stack demand before encoding. Stage 15 uses the carried effects for entry bridges. Explicit audits can compare them with encoded instructions and check incoming structural parameter locations.
+
 
 Stage 12 orders the blocks in each function. On x86-64,
 `X86ThreadDirectBranches` lets a branch skip a block whose sole instruction

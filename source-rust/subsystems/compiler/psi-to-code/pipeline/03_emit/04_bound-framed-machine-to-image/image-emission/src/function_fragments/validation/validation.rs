@@ -315,7 +315,12 @@ fn validate(
                 source::publication_function(source, placed.machine)?,
                 &ordinary_rows,
             )?;
-            super::structural::validate_function(source, function, &rows_scratch)?;
+            super::structural::validate_function(
+                source,
+                function,
+                &rows_scratch,
+                artifact.fragment_replay.is_some() || cfg!(test),
+            )?;
         }
     }
     if attribution_cursor != artifact.semantic_code_attribution.len() {

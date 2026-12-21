@@ -392,6 +392,14 @@ pub fn admit_prepared_native_realization<'execution>(
         ]);
     }
     input.retain_admitted_installed_interrupts(installed_interrupts);
+    input
+        .seal_native_calls(providers.installation.as_ref())
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]
+        })?;
     Ok(AdmittedNativeRealization {
         input,
         providers,

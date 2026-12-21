@@ -1,5 +1,4 @@
 use {omega}/language/core/wire/compact_binary.omg;
-use {omega}/language/core/collections/fixed_vec.omg;
 use {omega}/language/core/numeric/numeric_conversion.omg;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
@@ -13,11 +12,11 @@ use {system}/console/console.omg;
 //
 // Wire schema:
 //   RoomHeader  { #0 room_id: u32 }
-//   SensorPacket{ #0 header: RoomHeader; #1 samples: FixedVec<i32, 4>; #2 depth: i32 }
+//   SensorPacket{ #0 header: RoomHeader; #1 samples: SensorReadings; #2 depth: i32 }
 //
 // Test values:
 //   header.room_id = 300
-//   samples = FixedVec([150, -2], capacity 4)
+//   samples = [150, -2] (two readings in four slots)
 //   depth = -64
 //
 // Hand-computed encoded bytes:
@@ -26,13 +25,18 @@ use {system}/console/console.omg;
 //
 // Expected exit: 70.
 
+data SensorReadings {
+    values: [i32; 4];
+    count: u64;
+}
+
 data RoomHeader {
     # 0 room_id: u32;
 }
 
 data SensorPacket {
     # 0 header: RoomHeader;
-    # 1 samples: |fixed_vec|::FixedVec<i32, 4>;
+    # 1 samples: SensorReadings;
     # 2 depth: i32;
 }
 
@@ -42,7 +46,7 @@ data RoomHeaderValue {
 
 data SensorPacketValue {
     # 0 header: RoomHeaderValue;
-    # 1 samples: |fixed_vec|::FixedVec<i32, 4>;
+    # 1 samples: SensorReadings;
     # 2 depth: i32;
 }
 
@@ -70,7 +74,7 @@ machine main(
     |console|::Console::write_line("wire_protocol: encodes a nested sensor packet to bytes and decodes it back");
     let msg: SensorPacketValue = SensorPacketValue {
         header: RoomHeaderValue { room_id: 300 },
-        samples: |fixed_vec|::FixedVec { items: [150, 0 - 2, 0, 0], length: 2 },
+        samples: SensorReadings { values: [150, 0 - 2, 0, 0], count: 2 },
         depth: 0 - 64
     };
 
@@ -78,7 +82,7 @@ machine main(
 
     mutable decoded: SensorPacketValue = SensorPacketValue {
         header: RoomHeaderValue { room_id: 0 },
-        samples: |fixed_vec|::FixedVec { items: [0, 0, 0, 0], length: 0 },
+        samples: SensorReadings { values: [0, 0, 0, 0], count: 0 },
         depth: 0
     };
 
@@ -100,7 +104,7 @@ machine main(
         let bytes_ok: bool = main.buffer[0u64] == 0u8 && main.buffer[1u64] == 0u8 && main.buffer[2u64] == 3u8 && main.buffer[3u64] == 0u8 && main.buffer[4u64] == 172u8
             && main.buffer[5u64] == 2u8 && main.buffer[6u64] == 1u8 && main.buffer[7u64] == 3u8 && main.buffer[8u64] == 172u8 && main.buffer[9u64] == 2u8
             && main.buffer[10u64] == 3u8 && main.buffer[11u64] == 2u8 && main.buffer[12u64] == 127u8;
-        let fields_ok: bool = decoded.header.room_id == 300 && decoded.samples.length == 2 && decoded.samples.items[0] == 150 && decoded.samples.items[1] == 0 - 2
+        let fields_ok: bool = decoded.header.room_id == 300 && decoded.samples.count == 2 && decoded.samples.values[0] == 150 && decoded.samples.values[1] == 0 - 2
             && decoded.depth == 0 - 64;
         transition bytes_ok && fields_ok {
             true -> blocks? good(main),
@@ -293,11 +297,24 @@ machine packet_member<Kind>(
     info: @|reflect|::FieldInfo,
     value: @Kind
 )
-    requires Kind == u32 || Kind == i32 || Kind == |fixed_vec|::FixedVec < i32, 4 > || Kind == RoomHeaderValue {
+    requires Kind == u32 || Kind == i32 || Kind == SensorReadings || Kind == RoomHeaderValue {
     transition {
         Kind == RoomHeaderValue -> packet_header(context, info, value),
-        Kind == |fixed_vec|::FixedVec<i32, 4> -> |compact_binary|::fixed_vec_field::<Kind,
-        i32, 4>(context, info, value), _ -> |compact_binary|::scalar_field::<Kind>(context, info, value)
+        Kind == SensorReadings -> packet_readings(context, info, value),
+        _ -> |compact_binary|::scalar_field::<Kind>(context, info, value)
+    }
+}
+
+machine packet_readings(
+    context: @mutable |wire|::EncodeContext,
+    info: @|reflect|::FieldInfo,
+    readings: @SensorReadings
+) {
+    transition readings.count <= readings.values.length {
+        true -> {
+            |compact_binary|::compact_packed_field::<i32>(context, info, @readings.values[0u64..readings.count]);
+        },
+        false -> { context.valid = false; }
     }
 }
 
@@ -381,7 +398,7 @@ machine packet_plan_member<Kind>(
     context: @mutable |wire|::ScalarPlanContext,
     info: @|reflect|::FieldInfo
 )
-    requires Kind == u32 || Kind == i32 || Kind == |fixed_vec|::FixedVec < i32, 4 > || Kind == RoomHeader {
+    requires Kind == u32 || Kind == i32 || Kind == SensorReadings || Kind == RoomHeader {
     transition {
         Kind == u32 || Kind == i32 -> |compact_binary|::plan_scalar::<Kind>(context, info),
         _ -> |compact_binary|::plan_payload::<Kind>(context, info)
@@ -543,9 +560,9 @@ machine packet_construct(
         |wire|::DecodeResult::Sound {
             value: SensorPacketValue {
                 header: RoomHeaderValue { room_id: room as u32 },
-                samples: |fixed_vec|::FixedVec {
-                    items: [a as i32, b as i32, c as i32, d as i32],
-                    length: count
+                samples: SensorReadings {
+                    values: [a as i32, b as i32, c as i32, d as i32],
+                    count: count
                 },
                 depth: depth as i32
             }
@@ -644,7 +661,7 @@ machine policy_kind<Kind>(
     transition {
         Kind == u32 || Kind == i32 || Kind == bool -> PolicyKind { supported: true, kind: FieldKind::Scalar },
         Kind == RoomHeader -> PolicyKind { supported: true, kind: FieldKind::Nested },
-        Kind == |fixed_vec|::FixedVec<i32, 4> -> PolicyKind { supported: true, kind: FieldKind::Repeated },
+        Kind == SensorReadings -> PolicyKind { supported: true, kind: FieldKind::Repeated },
         _ -> PolicyKind { supported: false, kind: FieldKind::Scalar }
     }
 }

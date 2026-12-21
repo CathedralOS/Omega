@@ -726,6 +726,13 @@ fn encoded_effects(
         | Semantic::PackedAndU8x32Reg
         | Semantic::PackedOrU8x32Reg
         | Semantic::PackedSaturatingAddI8x32Reg
+        | Semantic::PackedSaturatingAddU16x16Reg
+        | Semantic::PackedSaturatingSubU16x16Reg
+        | Semantic::PackedCmpEqI16x16Reg
+        | Semantic::PackedAddI64x4Reg
+        | Semantic::PackedSubI64x4Reg
+        | Semantic::PackedCmpEqI64x4Reg
+        | Semantic::PackedCmpGtI64x4Reg
         | Semantic::PackedSaturatingSubI8x32Reg
         | Semantic::PackedMinI8x32Reg
         | Semantic::PackedMaxI8x32Reg
@@ -1200,6 +1207,13 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedAndU8x32Reg
         | Semantic::PackedOrU8x32Reg
         | Semantic::PackedSaturatingAddI8x32Reg
+        | Semantic::PackedSaturatingAddU16x16Reg
+        | Semantic::PackedSaturatingSubU16x16Reg
+        | Semantic::PackedCmpEqI16x16Reg
+        | Semantic::PackedAddI64x4Reg
+        | Semantic::PackedSubI64x4Reg
+        | Semantic::PackedCmpEqI64x4Reg
+        | Semantic::PackedCmpGtI64x4Reg
         | Semantic::PackedSaturatingSubI8x32Reg
         | Semantic::PackedMinI8x32Reg
         | Semantic::PackedMaxI8x32Reg

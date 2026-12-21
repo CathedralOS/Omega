@@ -43,6 +43,7 @@ public const FIELD_PREDICATE_BYTE_SEQUENCE: u32 = 5u32;
 public const FIELD_ATOMIC: u32 = 6u32;
 public const FIELD_IEEE_FLOAT: u32 = 7u32;
 public const FIELD_ERASED: u32 = 8u32;
+public const FIELD_ATOMIC_BOUNDED_INTEGER: u32 = 9u32;
 
 public const REGION_ORIGIN_PARAMETER: u32 = 0u32;
 public const REGION_ORIGIN_INVOCATION: u32 = 1u32;
@@ -254,8 +255,8 @@ machine shape_immediately_requires_custody(
 machine field_immediately_requires_custody(
     field_kind: u32
 ) -> bool {
-    field_kind > FIELD_ERASED || field_kind == FIELD_BOUNDED_INTEGER || field_kind == FIELD_REFINED_SCALAR || field_kind == FIELD_BYTE_SEQUENCE
-        || field_kind == FIELD_PREDICATE_BYTE_SEQUENCE || field_kind == FIELD_ATOMIC
+    field_kind > FIELD_ATOMIC_BOUNDED_INTEGER || field_kind == FIELD_BOUNDED_INTEGER || field_kind == FIELD_REFINED_SCALAR || field_kind == FIELD_BYTE_SEQUENCE
+        || field_kind == FIELD_PREDICATE_BYTE_SEQUENCE || field_kind == FIELD_ATOMIC || field_kind == FIELD_ATOMIC_BOUNDED_INTEGER
 }
 
 data FieldScanOutcome [copy] {

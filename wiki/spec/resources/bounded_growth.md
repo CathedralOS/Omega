@@ -39,7 +39,7 @@ bound holds.
 
 ## Carrier invariants
 
-An explicitly declared owned variable-fill carrier, such as `FixedVec<Element, CAPACITY>`,
+An explicitly declared owned variable-fill carrier
 has exact capacity and live length. Zero-initialization sets live length to
 zero. A borrowed slice exposes only the live initialized prefix, never unused
 capacity. Domain qualification may constrain elements or content but never

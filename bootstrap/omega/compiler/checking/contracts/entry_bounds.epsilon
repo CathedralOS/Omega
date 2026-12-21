@@ -1944,6 +1944,9 @@ machine OmegaScalarCompiler::prove_call_bounds(
             OmegaEntryBoundKind::PlaceBool{want} -> proved_order(index,
                 self.prove_place_bool_entry(source, state_index, before, bound, argument, want, guard, truth))
             OmegaEntryBoundKind::SumUpper{strict} -> sum_upper(index, bound, argument, strict)
+            OmegaEntryBoundKind::SliceCapacity{inline_limit} -> proved_order(index,
+                self.prove_slice_capacity(state_index, before, argument,
+                    self.equation_argument(bound.right, first_argument, count, target), inline_limit, guard, truth))
         }
     }
     machine literal_set_call(index: i32, bound: OmegaEntryBound, argument: i32, lit_first: i32, lit_count: i32) {
@@ -2256,6 +2259,15 @@ machine OmegaScalarCompiler::prove_call_bounds(
         transition (need == 1) && (sub.start >= 0) && (sub.end >= 0) &&
             (self.prove_actual_scalar_order(source, state_index, before, sub.start, sub.end, guard, truth, 1) == 1) {
             true -> requirement(index + 1)
+            _ -> conditional_order_full_view(index, bound, x_arg, flag_arg, flag_want, need, self.slice_descriptor_slot(x_arg))
+        }
+    }
+    // A full view keeps its descriptor length. A partial view must supply
+    // its own endpoint proof and cannot inherit the backing length.
+    machine conditional_order_full_view(index: i32, bound: OmegaEntryBound, x_arg: i32,
+        flag_arg: i32, flag_want: i32, need: i32, slot: i32) {
+        transition (slot >= 0) && (self.immutable_slice_length_cell(state_index, slot, 8, -1) == 1) {
+            true -> conditional_order_direct_floor_slot(index, bound, x_arg, flag_arg, flag_want, slot, need)
             _ -> conditional_order_direct_floor_inh(index, bound, x_arg, flag_arg, flag_want, need)
         }
     }
@@ -4639,6 +4651,13 @@ machine OmegaScalarCompiler::decode_literal_disjunction(
     machine try_slice_lit() {
         transition self.decode_slice_literal_disjunction(source, state_index, row) {
             1 -> 1
+            _ -> capacity()
+        }
+    }
+    machine capacity() {
+        transition (self.decode_slice_capacity(source, state_index, row.left, row.right) == 1) ||
+            (self.decode_slice_capacity(source, state_index, row.right, row.left) == 1) {
+            true -> 1
             _ -> fail()
         }
     }
@@ -5616,9 +5635,39 @@ machine OmegaScalarCompiler::decode_conditional_target(
                 self.unsigned_formal(source, state_index, 0, rhs, 1))
         }
     }
+    // Over unsigned lengths, count <= floor(capacity / 2) is equivalent
+    // to count + count <= capacity. Keep the sum in the proof domain.
+    machine half_extent(flag_slot: i32, gfield: i32, goff: i32, flag_want: i32, guard_val: i32,
+        lhs: i32, strict: i32, divisor: OmegaBinaryExpressionSyntax) {
+        let whole: i32 = self.slice_length_cell(source, state_index, 0, divisor.left);
+        let first: i32 = self.state_first_parameter(state_index);
+        transition (strict == 0) && (whole >= first) && (whole - first < self.state_parameter_count(state_index)) &&
+            (self.resolve_exit_const_word(source, state_index, divisor.right, 64) == 1) &&
+            (self.literal_high == 0) && (self.literal_value == 2) &&
+            (self.equation_term_count <= 16382) {
+            true -> double_length(flag_slot, gfield, goff, flag_want, guard_val, whole,
+                self.slice_length_cell(source, state_index, 0, lhs), first)
+            _ -> 0
+        }
+    }
+    machine double_length(flag_slot: i32, gfield: i32, goff: i32, flag_want: i32, guard_val: i32,
+        whole: i32, part: i32, first: i32) {
+        transition (part >= first) && (part - first < self.state_parameter_count(state_index)) {
+            true -> save_length(flag_slot, gfield, goff, flag_want, guard_val, whole, part)
+            _ -> 0
+        }
+    }
+    machine save_length(flag_slot: i32, gfield: i32, goff: i32, flag_want: i32, guard_val: i32,
+        whole: i32, part: i32) {
+        let term: i32 = self.equation_term_count;
+        self.equation_terms[term] = OmegaEquationTerm::SliceLength(part);
+        self.equation_term_count = term + 1;
+        transition true { true -> retain_cond_slice_extent(flag_slot, gfield, goff, flag_want, guard_val, whole, term, term, 0) }
+    }
     machine rhs_diff_op(flag_slot: i32, gfield: i32, goff: i32, flag_want: i32, guard_val: i32,
         lhs: i32, rhs: i32, strict: i32, op: OmegaBinaryExpressionSyntax) {
         transition op.operator {
+            OmegaBinaryOperatorKind::Divide -> half_extent(flag_slot, gfield, goff, flag_want, guard_val, lhs, strict, op)
             OmegaBinaryOperatorKind::Subtract -> rhs_diff_slice(flag_slot, gfield, goff, flag_want, guard_val, lhs, rhs, strict, op)
             _ -> scalar_const(flag_slot, gfield, goff, flag_want, guard_val, strict, lhs, rhs,
                 self.unsigned_formal(source, state_index, 0, lhs, 1))
@@ -6318,7 +6367,15 @@ machine OmegaScalarCompiler::prove_conditional_order_in_scope(
 ) -> i32 {
     transition bound_strict == 4 {
         true -> self.prove_bound(source, state_index, before, x_arg, 0, right_offset, g, t)
-        _ -> by_offset()
+        _ -> pair()
+    }
+    // Unary nonzero and floor obligations have no second argument. An
+    // unproved obligation must fail before indexing the expression table.
+    machine pair() {
+        transition (limit_arg >= 0) && ((bound_strict == 0) || (bound_strict == 1)) {
+            true -> by_offset()
+            _ -> 0
+        }
     }
     machine by_offset() {
         transition right_offset {
@@ -15589,5 +15646,135 @@ machine OmegaScalarCompiler::term_const_at_least(@mutable self, term: i32, need_
     transition self.equation_terms[term] {
         OmegaEquationTerm::Constant{value} -> value >= need_c
         _ -> 0
+    }
+}
+
+// A caller may provide either inline capacity or a second slice long
+// enough for the entire first slice. Keep the disjunction until a guard
+// rules out the inline case. Neither length alone is an entry bound.
+machine OmegaScalarCompiler::decode_slice_capacity(
+    @mutable self, source: @[u8], state: i32, small: i32, storage: i32
+) -> i32 {
+    transition self.bound_total < 16384 {
+        true -> left(self.parser.expressions[small])
+        _ -> 0
+    }
+    machine left(node: OmegaExpressionSyntax) {
+        transition node.kind {
+            OmegaExpressionKind::Binary -> right(self.parser.binary_expressions[node.payload0], self.parser.expressions[storage])
+            _ -> 0
+        }
+    }
+    machine right(first: OmegaBinaryExpressionSyntax, node: OmegaExpressionSyntax) {
+        transition node.kind {
+            OmegaExpressionKind::Binary -> comparisons(first, self.parser.binary_expressions[node.payload0])
+            _ -> 0
+        }
+    }
+    machine comparisons(first: OmegaBinaryExpressionSyntax, second: OmegaBinaryExpressionSyntax) {
+        transition first.operator {
+            OmegaBinaryOperatorKind::LessEqual -> pair(first, second)
+            _ -> 0
+        }
+    }
+    machine pair(first: OmegaBinaryExpressionSyntax, second: OmegaBinaryExpressionSyntax) {
+        transition second.operator {
+            OmegaBinaryOperatorKind::LessEqual -> lengths(first.right,
+                self.slice_length_cell(source, state, 0, first.left),
+                self.slice_length_cell(source, state, 0, second.left),
+                self.slice_length_cell(source, state, 0, second.right))
+            _ -> 0
+        }
+    }
+    machine lengths(limit: i32, root: i32, repeated: i32, backing: i32) {
+        transition (root == repeated) && (self.immutable_slice_length_cell(state, root, 8, -1) == 1) &&
+            (self.immutable_slice_length_cell(state, backing, 8, -1) == 1) &&
+            (self.resolve_exit_const_word(source, state, limit, 64) == 1) &&
+            (self.literal_high == 0) && (self.literal_value >= 0) && (self.literal_value < 2147483647) {
+            true -> retain(root, backing, self.literal_value)
+            _ -> 0
+        }
+    }
+    machine retain(root: i32, backing: i32, limit: i32) {
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::SliceCapacity(limit);
+        self.entry_bounds[self.bound_total].root = root;
+        self.entry_bounds[self.bound_total].offset = 8;
+        self.entry_bounds[self.bound_total].field = -1;
+        self.entry_bounds[self.bound_total].right = backing;
+        self.entry_bounds[self.bound_total].right_offset = 8;
+        self.entry_bounds[self.bound_total].right_field = -1;
+        self.entry_bounds[self.bound_total].minimum = -1;
+        self.entry_bounds[self.bound_total].maximum = -1;
+        self.entry_bounds[self.bound_total].ceiling_high = 0;
+        self.bound_total = self.bound_total + 1;
+        return 1;
+    }
+}
+
+machine OmegaScalarCompiler::prove_slice_capacity(
+    @mutable self, state: i32, before: i32, items: i32, storage: i32,
+    limit: i32, guard: i32, truth: i32
+) -> i32 {
+    transition (items >= 0) && (storage >= 0) {
+        true -> slots(self.slice_descriptor_slot(items), self.slice_descriptor_slot(storage))
+        _ -> 0
+    }
+    machine slots(root: i32, backing: i32) {
+        transition (self.immutable_slice_length_cell(state, root, 8, -1) == 1) &&
+            (self.immutable_slice_length_cell(state, backing, 8, -1) == 1) {
+            true -> scan(root, backing, 0)
+            _ -> 0
+        }
+    }
+    machine scan(root: i32, backing: i32, index: i32) {
+        transition index < self.bound_count[state] {
+            true -> examine(root, backing, index, self.entry_bounds[self.bound_first[state] + index])
+            _ -> guards(OmegaGuardGoal::Interval(root, 8, 0, limit), OmegaGuardGoal::OrderedCells(root, 8, backing, 8, 0))
+        }
+    }
+    machine examine(root: i32, backing: i32, index: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::SliceCapacity{inline_limit} -> forward(root, backing, index, row, inline_limit)
+            _ -> scan(root, backing, index + 1)
+        }
+    }
+    machine forward(root: i32, backing: i32, index: i32, row: OmegaEntryBound, inline_limit: i32) {
+        transition (row.root == root) && (row.right == backing) && (inline_limit <= limit) {
+            true -> 1
+            _ -> scan(root, backing, index + 1)
+        }
+    }
+    machine guards(small: OmegaGuardGoal, enough: OmegaGuardGoal) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+        transition ((guard == self.value_guard.condition) && (truth == self.value_guard.truth) &&
+            (self.active_guards_cover(state, small, enough) == 1)) ||
+            (self.covers_guard_alternatives(state, small, enough, guard, truth, 8) == 1) {
+            1 -> 1
+            _ -> enclosing(body, small, enough)
+        }
+    }
+    machine enclosing(body: OmegaMachineStateSyntax, small: OmegaGuardGoal, enough: OmegaGuardGoal) {
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> edge(self.enclosing_match_edges[body.first_statement + before], small, enough)
+            _ -> 0
+        }
+    }
+    machine edge(current: i32, small: OmegaGuardGoal, enough: OmegaGuardGoal) {
+        transition current > 0 {
+            true -> arm(current - 1, 1, small, enough)
+            _ -> otherwise(current, small, enough)
+        }
+    }
+    machine otherwise(current: i32, small: OmegaGuardGoal, enough: OmegaGuardGoal) {
+        transition current < 0 {
+            true -> arm(-1 - current, 0, small, enough)
+            _ -> 0
+        }
+    }
+    machine arm(test: i32, outcome: i32, small: OmegaGuardGoal, enough: OmegaGuardGoal) {
+        transition self.covers_guard_alternatives(state, small, enough, self.parser.statements[test].item_index, outcome, 8) {
+            1 -> 1
+            _ -> edge(self.enclosing_match_edges[test], small, enough)
+        }
     }
 }

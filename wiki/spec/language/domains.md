@@ -10,7 +10,7 @@ Qualification never changes storage representation, capacity, live length,
 layout, or collection kind. `[u8; COUNT] in Domain` has the exact same `COUNT`-byte
 fixed-array carrier as `[u8; COUNT]`: its `.length` is `COUNT`, and dropping `Domain` with a
 cast changes no bits or geometry. A variable-fill owner must declare a
-variable-length carrier such as `FixedVec<u8, COUNT> in Domain`;
+capacity and a live byte count;
 ordinary accessors can then lend its live prefix as `@[u8] in Domain`.
 
 ## Declaration and membership
@@ -1102,7 +1102,7 @@ Fixed capacities never create separate meanings for one normalized byte-domain
 name: declarations on different carriers may share a name only if their
 normalized facts match, rejecting conflicting facts instead of picking by order.
 Carrier capacity and representation stay independent of qualification. Building
-a variable-fill carrier like `FixedVec<u8, COUNT> in Domain` proves its live byte length
+a variable-fill carrier requires proof that its live byte length
 fits capacity rather than truncating or deferring failure; raw `[u8; COUNT] in Domain`
 stays an exact length-`COUNT` fixed array and never gains live-length storage from
 `Domain`.

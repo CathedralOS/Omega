@@ -72,6 +72,14 @@ pub(crate) fn index(
             let entry_call = input
                 .and_then(|input| input.program_entry())
                 .filter(|entry| entry.boundary() == *boundary);
+            if let (Some(facts), InvocationSite::Operation(operation)) = (input, invocation_site)
+                && facts.checked_body(function.machine, operation, *boundary)
+                    != entry_call
+                        .map(|entry| entry.entry())
+                        .or_else(|| installed_call.map(|call| call.provider.candidate))
+            {
+                return Err(invalid());
+            }
             let (callee, origin) = if let Some(entry) = entry_call {
                 // A boundary cannot be simultaneously bound as both a program entry
                 // and an installed provider, and its entry machine must exist in the plan.

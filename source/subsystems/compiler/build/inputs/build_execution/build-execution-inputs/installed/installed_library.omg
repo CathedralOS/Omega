@@ -5,7 +5,7 @@ use installed/installed_math.omg;
 use installed/installed_wire_and_crypto.omg;
 use installed/installed_prelude.omg as installed;
 
-public const FILE_COUNT: u64 = 69;
+public const FILE_COUNT: u64 = 68;
 
 public machine path(
     index: u64
@@ -41,7 +41,7 @@ public machine path(
         27 -> "language/core/process/uefi_handoff_termination.omg",
         28 -> "language/core/types/never.omg",
         29 -> "language/core/collections/byte_observation.omg",
-        30 -> "language/core/collections/fixed_vec.omg",
+        30 -> "language/core/alpha_primitives.omg",
         31 -> "language/core/concurrency/atomic.omg",
         32 -> "language/core/concurrency/fence_ordering.omg",
         33 -> "language/core/float/float.omg",
@@ -79,7 +79,6 @@ public machine path(
         65 -> "language/core/cryptography/sha256.omg",
         66 -> "language/core/hardware/cache_memory.omg",
         67 -> "language/core/memory/allocator.omg",
-        68 -> "language/core/alpha_primitives.omg",
         _ -> ""
     }
 }
@@ -144,7 +143,7 @@ public machine source(
         29 ->
             "// Compiler primitives for reading raw bytes and scalar values from slices.\n// Recognized by their exact path in this core module; returned values copy\n// the observed bytes and grant no ownership of the source slice.\npublic machine valid_utf8<'input>(bytes: @'input [u8]) -> bool\nreaches none\n;\n\npublic machine no_nul<'input>(bytes: @'input [u8]) -> bool\nreaches none\n;\n\npublic machine ascii_only<'input>(bytes: @'input [u8]) -> bool\nreaches none\n;\n\npublic machine non_empty<'input>(bytes: @'input [u8]) -> bool\nreaches none\n;\n\n// Checked unaligned little-endian 32-bit and 64-bit word loads and stores over\n// byte slices. Lowered to single native word memory instructions (`ldr`/`str`\n// on AArch64, `mov` on x86-64) with identical little-endian Psi semantics.\npublic machine load_u32_le<'input>(bytes: @'input [u8], offset: u64) -> u32\nrequires embed(offset) + 4 <= embed(bytes.length)\nreaches none\n;\n\npublic machine load_u64_le<'input>(bytes: @'input [u8], offset: u64) -> u64\nrequires embed(offset) + 8 <= embed(bytes.length)\nreaches none\n;\n\npublic machine store_u32_le<'input>(bytes: @'input mutable [u8], offset: u64, value: u32)\nrequires embed(offset) + 4 <= embed(bytes.length)\nreaches none\n;\n\npublic machine store_u64_le<'input>(bytes: @'input mutable [u8], offset: u64, value: u64)\nrequires embed(offset) + 8 <= embed(bytes.length)\nreaches none\n;\n",
         30 ->
-            "// Fixed-capacity vector backed by an inline `[T; N]` array and a `u64` length.\n// Moves by value and requires no allocator. Capacity `N` is part of the type,\n// so callers must prove spare room before calling `push`.\n//\n// Contract notes:\n//   * `push` requires spare room (`items.length < items.items.length`, where\n//     `items.items.length` equals `N`).\n//   * `pop` requires a non-empty vector (`items.length > 0`).\n//   * `get` requires `index < items.length` (live elements, not capacity).\n//   * `as_slice` borrows the first `length` elements and requires\n//     `items.length <= items.items.length`.\n\npublic data FixedVec<T, const N: u64> {\n    items: [T; N];\n    length: u64;\n}\n\n// Runtime boundary trait for `FixedVec` operations. Each method states the\n// preconditions callers must prove.\nboundary trait FixedVecAccess {\n    // Number of initialized elements (`length`, not capacity `N`), in O(1).\n    machine Length<T, const N: u64>(items: @FixedVec<T, N>) -> u64 reaches none;\n\n    // Appends `value`. Never grows or traps; calling without proving spare\n    // capacity is a compile error.\n    machine push<T, const N: u64>(items: @mutable FixedVec<T, N>, value: T)\n    reaches none\n    requires\n        items.length < items.items.length\n;\n\n    // Removes and returns the last element. Requires proving the vector is\n    // non-empty rather than returning an `Optional<T>`.\n    machine pop<T, const N: u64>(items: @mutable FixedVec<T, N>) -> T\n    reaches none\n    requires\n        items.length > 0\n;\n\n    // Reads the element at `index`, which must be less than `items.length`.\n    machine get<T, const N: u64>(items: @FixedVec<T, N>, index: u64) -> T\n    reaches none\n    requires\n        index < items.length\n;\n\n    // Borrows the initialized elements as a slice whose length equals\n    // `items.length`.\n    machine as_slice<T, const N: u64>(items: @FixedVec<T, N>) -> @[T]\n    reaches none\n    requires\n        items.length <= items.items.length\n    ensures\n        result.length == items.length\n;\n}\n",
+            "use authority/process_authority.omg as process;\n\n// Target-sealed AlphaBootstrapV5 scalar console stream primitives.\n// Admitted only on the `alpha_bootstrap` deployment profile (`0x11 READ`, `0x12 WRITE`).\npublic boundary machine AlphaConsoleReadBytePrimitive(\n) -> i32\n    reaches |process|::StandardInput\n    blocks?;\n\npublic boundary machine AlphaConsoleWriteBytePrimitive(\n    byte: u8\n)\n    reaches |process|::StandardOutput;\n",
         31 ->
             "// Portable memory-fence primitive provided by the compiler at this exact\n// core path.\nuse concurrency/fence_ordering.omg;\n// `ordering` must be a statically known `FenceOrdering` case. A fence alone\n// does not create a synchronization edge without matching atomic operations.\npublic machine fence(ordering: |fence_ordering|::FenceOrdering);\n",
         32 -> "public data FenceOrdering [copy] {\n    case Receive;\n    case Publish;\n    case ReceivePublish;\n}\n",
@@ -200,15 +199,13 @@ public machine source(
             "public machine store_stream_u8x16<'into, 'from>(\n    destination: @'into mutable [u8; 16],\n    value: @'from[u8; 16]\n)\n    reaches none;\n\npublic machine store_stream_f32x8<'into, 'from>(\n    destination: @'into mutable [f32; 8],\n    value: @'from[f32; 8]\n)\n    reaches none;\n\npublic machine prefetch_read_t0<'from>(\n    source: @'from[u8]\n)\n    reaches none;\n\npublic machine prefetch_read_nta<'from>(\n    source: @'from[u8]\n)\n    reaches none;\n\npublic machine cpu_pause()\n    reaches none;\n",
         67 ->
             "use memory/extent.omg;\n\n// Core `Allocator` boundary trait and `Allocation` handle over `Extent`.\n//\n// Allocation strategies (bump, slab, pool, buddy, heap) live in ordinary\n// libraries built on linear `Extent` values, not in the compiler. This module\n// defines the `Allocator` trait and the linear `Allocation` handle that\n// tracks size, alignment, backing type, access rights, `Granted & Vacant`\n// state, lifetime, and reclamation policy.\n//\n// Calling `Allocator` allocates or frees memory through the selected\n// provider. Splitting or merging memory already owned by the caller does not\n// require reaching `Allocator`: two adjacent allocations can be merged\n// whenever their alignment, backing, rights, lifetime, and reclamation match,\n// even if they came from separate calls.\n//\n// Automatic reclamation via `dropped by` must be infallible, non-blocking,\n// and terminating (`reaches none crashes none terminates`). Allocators whose\n// release can fail, block, suspend, or coordinate with other tasks use\n// explicit `deallocate` instead.\n\npublic data ReadOnly {}\npublic data WriteOnly {}\npublic data ReadWrite {}\n\npublic data ExplicitRelease {}\npublic data ImplicitReclaim {}\n\npublic data AllocationFailure {\n    case Exhausted;\n    case UnsupportedAlignment;\n    case IncompatibleBacking;\n}\n\npublic data AllocationOutcome<Claim> {\n    case Allocated(claim: Claim);\n    case Rejected(reason: AllocationFailure);\n}\n\n// Linear handle to an allocated `Granted & Vacant` extent with alignment\n// `align`, backing type `Backing`, access `Rights`, `'lifetime`, and\n// `Reclamation` policy. Linearity prevents silent leaks or double frees,\n// `Granted` enforces non-wrapping interval conservation, and `Vacant` ensures\n// any live values are moved out before the memory is reclaimed.\npublic data Allocation<'lifetime, Backing, Rights, Reclamation> [linear]\nrequires\n    self.align > 0\n{\n    extent: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant;\n    align: u64;\n}\n\npublic data AllocationParts<'lifetime, Backing, Rights, Reclamation> [linear] {\n    left: Allocation<'lifetime, Backing, Rights, Reclamation>;\n    right: Allocation<'lifetime, Backing, Rights, Reclamation>;\n}\n\n// Splits a vacant allocation at an aligned byte offset, keeping the same\n// backing, rights, lifetime, alignment, and reclamation policy on both parts.\npublic machine split_allocation<'lifetime, Backing, Rights, Reclamation>(\n    whole: Allocation<'lifetime, Backing, Rights, Reclamation>,\n    requested: u64\n) -> AllocationParts<'lifetime, Backing, Rights, Reclamation>\nrequires\n    whole.align > 0,\n    requested <= whole.extent.length,\n    requested == 0 || requested == whole.extent.length || (requested % whole.align) == 0\nensures\n    result.left.align == whole.align,\n    result.right.align == whole.align,\n    result.left.extent.base == whole.extent.base,\n    result.left.extent.length == requested,\n    result.right.extent.length == whole.extent.length - requested,\n    requested != 0 || result.right.extent.base == whole.extent.base,\n    result.right.extent.length == 0 || embed(result.right.extent.base) == embed(whole.extent.base) + embed(requested)\n{\n    let { extent, align } = move whole;\n    let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(extent, requested);\n    AllocationParts {\n        left: Allocation { extent: parts.taken, align: align },\n        right: Allocation { extent: parts.rest, align: align },\n    }\n}\n\n// Merges two adjacent vacant allocations with matching backing, rights,\n// lifetime, reclamation policy, and alignment.\npublic machine merge_allocations<'lifetime, Backing, Rights, Reclamation>(\n    left: Allocation<'lifetime, Backing, Rights, Reclamation>,\n    right: Allocation<'lifetime, Backing, Rights, Reclamation>\n) -> Allocation<'lifetime, Backing, Rights, Reclamation>\nrequires\n    left.align == right.align,\n    embed(left.extent.length) + embed(right.extent.length) <= 18446744073709551615,\n    left.extent.length == 0 || right.extent.length == 0 || embed(right.extent.base) == embed(left.extent.base) + embed(left.extent.length)\nensures\n    result.align == left.align,\n    embed(result.extent.length) == embed(left.extent.length) + embed(right.extent.length),\n    left.extent.length == 0 || result.extent.base == left.extent.base,\n    left.extent.length != 0 || result.extent.base == right.extent.base\n{\n    let { extent as left_extent, align as left_align } = move left;\n    let { extent as right_extent, align as _ } = move right;\n    let combined: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =\n        |extent|::merge_vacant_extents(left_extent, right_extent);\n    Allocation { extent: combined, align: left_align }\n}\n\n// Scope-exit reclamation trait for `dropped by`. Implementations must finish\n// without crashing, blocking, or suspending.\npublic trait ImplicitReclaimer<Backing, Rights> {\n    machine reclaim<'lifetime>(\n        allocation: Allocation<'lifetime, Backing, Rights, ImplicitReclaim>\n    )\n    reaches none\n;\n}\n\n// Provider trait for allocating and freeing vacant `Allocation` handles with\n// matching backing, rights, lifetime, and reclamation policy.\npublic boundary trait Allocator<Backing, Rights, Reclamation> {\n    machine allocate<'lifetime>(size: u64, align: u64)\n        -> Allocation<'lifetime, Backing, Rights, Reclamation>\n    reaches Allocator<Backing, Rights, Reclamation>\n    requires align > 0\n    ensures\n        result.extent.length == size,\n        result.align == align\n    crashes? Trap crashes? Abort;\n\n    machine try_allocate<'lifetime>(size: u64, align: u64)\n        -> AllocationOutcome<Allocation<'lifetime, Backing, Rights, Reclamation>>\n    reaches Allocator<Backing, Rights, Reclamation>\n    requires align > 0\n    crashes? Trap crashes? Abort;\n\n    machine deallocate<'lifetime>(\n        allocation: Allocation<'lifetime, Backing, Rights, Reclamation>\n    )\n    reaches Allocator<Backing, Rights, Reclamation>\n    crashes? Trap crashes? Abort;\n}\n",
-        68 ->
-            "use authority/process_authority.omg as process;\n\n// Target-sealed AlphaBootstrapV5 scalar console stream primitives.\n// Admitted only on the `alpha_bootstrap` deployment profile (`0x11 READ`, `0x12 WRITE`).\npublic boundary machine AlphaConsoleReadBytePrimitive(\n) -> i32\n    reaches |process|::StandardInput\n    blocks?;\n\npublic boundary machine AlphaConsoleWriteBytePrimitive(\n    byte: u8\n)\n    reaches |process|::StandardOutput;\n",
         _ -> ""
     }
 }
 
 const CORE: u64 = |installed|::UNIT_COUNT;
 const OPTIONAL: u64 = CORE + |core|::FILE_COUNT;
-public const IMPORT_COUNT: u64 = 96;
+public const IMPORT_COUNT: u64 = 95;
 
 public machine library_import(
     index: u64
@@ -638,60 +635,55 @@ public machine library_import(
         84 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 60,
                 ordinal: 0,
-                target_slot: OPTIONAL + 30
+                target_slot: OPTIONAL + 56
             },
         85 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 60,
                 ordinal: 1,
-                target_slot: OPTIONAL + 56
+                target_slot: CORE + 2
             },
         86 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 60,
                 ordinal: 2,
-                target_slot: CORE + 2
+                target_slot: OPTIONAL + 61
             },
         87 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 60,
                 ordinal: 3,
-                target_slot: OPTIONAL + 61
-            },
-        88 -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 60,
-                ordinal: 4,
                 target_slot: CORE + 7
             },
-        89 -> |core|::InstalledImport {
+        88 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 63,
                 ordinal: 0,
                 target_slot: OPTIONAL + 62
             },
-        90 -> |core|::InstalledImport {
+        89 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 64,
                 ordinal: 0,
                 target_slot: CORE + 11
             },
-        91 -> |core|::InstalledImport {
+        90 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 65,
                 ordinal: 0,
                 target_slot: OPTIONAL + 56
             },
-        92 -> |core|::InstalledImport {
+        91 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 65,
                 ordinal: 1,
                 target_slot: CORE + 7
             },
-        93 -> |core|::InstalledImport {
+        92 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 67,
                 ordinal: 0,
                 target_slot: CORE + 5
             },
-        94 -> |core|::InstalledImport {
+        93 -> |core|::InstalledImport {
                 importer_slot: OPTIONAL + 39,
                 ordinal: 0,
                 target_slot: OPTIONAL + 14
             },
         _ -> |core|::InstalledImport {
-                importer_slot: OPTIONAL + 68,
+                importer_slot: OPTIONAL + 30,
                 ordinal: 0,
                 target_slot: OPTIONAL + 14
             }

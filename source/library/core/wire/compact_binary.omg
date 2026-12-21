@@ -1,4 +1,3 @@
-use collections/fixed_vec.omg;
 use numeric/numeric_conversion.omg;
 use types/reflect.omg;
 use wire/wire.omg;
@@ -1344,7 +1343,8 @@ machine compact_length_field<const Measure: CompactFieldMeasure<Payload>, const 
     }
 }
 
-machine compact_packed_field<Element>(
+// Encode an explicitly supplied slice, including a prefix of caller-owned storage.
+public machine compact_packed_field<Element>(
     context: @mutable |wire|::EncodeContext,
     info: @|reflect|::FieldInfo,
     items: @[Element]
@@ -1607,35 +1607,4 @@ public machine signed_from_word(
     let sign: u64 = ((0u64 as + |numeric_policy|::Wrapping) - ((word & 1u64) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
     let bits: u64 = (word >> 1u64) ^ sign;
     |numeric_conversion|::narrow_u64_to_i64_wrapping(bits)
-}
-
-// Encodes only the initialized prefix (`0..length`) of a `FixedVec`; marks
-// `context` invalid if `length` exceeds capacity `N`.
-public machine fixed_vec_field<Kind, Element, const N: u64>(
-    context: @mutable |wire|::EncodeContext,
-    info: @|reflect|::FieldInfo,
-    value: @|fixed_vec|::FixedVec<Element, N>
-)
-    requires Kind == |fixed_vec|::FixedVec < Element, N >
-        && (Element == u8 || Element == u16 || Element == u32 || Element == u64 || Element == bool || Element == i8 || Element == i16 || Element == i32 || Element == i64) {
-    transition value.length <= value.items.length {
-        true -> live(context, info, value),
-        false -> invalid(context)
-    }
-
-    machine live(
-        context: @mutable |wire|::EncodeContext,
-        info: @|reflect|::FieldInfo,
-        value: @|fixed_vec|::FixedVec<Element, N>
-    )
-        requires value.length <= value.items.length
-            && (Element == u8 || Element == u16 || Element == u32 || Element == u64 || Element == bool || Element == i8 || Element == i16 || Element == i32 || Element == i64) {
-        compact_packed_field::<Element>(context, info, @value.items[0u64..value.length]);
-    }
-
-    machine invalid(
-        context: @mutable |wire|::EncodeContext
-    ) {
-        context.valid = false;
-    }
 }

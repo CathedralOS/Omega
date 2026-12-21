@@ -44,7 +44,7 @@ use generated::admit_generated_files;
 use imports::{SourceRouting, load_imports, parse_admitted};
 use std::path::PathBuf;
 use std::sync::Arc;
-use toolchain::{append_build_prelude, seed_core_vocabulary, sources_mention_floats};
+use toolchain::{append_build_prelude, seed_core_vocabulary};
 
 /// The bundled core belongs to one project walk. Keep only the independently
 /// captured library here. A package supplied by the caller can never seed it.
@@ -499,24 +499,6 @@ impl ImmutableSourceParseCheckpoint {
                 source_provenance::DependencyScope::Build,
             );
         }
-        if sources_mention_floats(&source_storage, source_provenance::DependencyScope::Build) {
-            imports.seed(
-                core_root.join("float/float_operations.omg"),
-                source_provenance::DependencyScope::Build,
-            );
-        }
-        if sources_mention_floats(&source_storage, source_provenance::DependencyScope::Product)
-            || (deferred_product.is_none()
-                && sources_mention_floats(
-                    &source_storage,
-                    source_provenance::DependencyScope::Build,
-                ))
-        {
-            imports.seed(
-                core_root.join("float/float_operations.omg"),
-                source_provenance::DependencyScope::Product,
-            );
-        }
         load_phase!(PackageImportPhase::FrozenView)?;
         let mut handoff_sources = seed_product_subject.then(|| {
             collect_sorted_source_ids(
@@ -532,14 +514,6 @@ impl ImmutableSourceParseCheckpoint {
             }
             load_phase!(PackageImportPhase::FrozenView)?;
             load_selection_seeds!();
-            if sources_mention_floats(&source_storage, source_provenance::DependencyScope::Product)
-            {
-                imports.seed(
-                    core_root.join("float/float_operations.omg"),
-                    source_provenance::DependencyScope::Product,
-                );
-                load_phase!(PackageImportPhase::FrozenView)?;
-            }
         }
         if deferred_product.is_none() && source_storage.seal_product_owner()? {
             handoff_sources = None;

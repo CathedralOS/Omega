@@ -2243,3 +2243,255 @@ public machine bitcast_u8x32_to_i8x32<'source>(
     source: @'source [u8; 32]
 ) -> [i8; 32]
     reaches none;
+
+public machine vpaddw_u16x16<'left, 'right>(
+    left: @'left [u16; 16],
+    right: @'right [u16; 16]
+) -> [u16; 16]
+    reaches none;
+
+public machine vpsubw_u16x16<'left, 'right>(
+    left: @'left [u16; 16],
+    right: @'right [u16; 16]
+) -> [u16; 16]
+    reaches none;
+
+public machine vpmullw_u16x16<'left, 'right>(
+    left: @'left [u16; 16],
+    right: @'right [u16; 16]
+) -> [u16; 16]
+    reaches none;
+
+public machine vpaddusw_u16x16<'left, 'right>(
+    left: @'left [u16; 16],
+    right: @'right [u16; 16]
+) -> [u16; 16]
+    reaches none;
+
+public machine vpsubusw_u16x16<'left, 'right>(
+    left: @'left [u16; 16],
+    right: @'right [u16; 16]
+) -> [u16; 16]
+    reaches none;
+
+public machine vpminuw_u16x16<'left, 'right>(
+    left: @'left [u16; 16],
+    right: @'right [u16; 16]
+) -> [u16; 16]
+    reaches none;
+
+public machine vpmaxuw_u16x16<'left, 'right>(
+    left: @'left [u16; 16],
+    right: @'right [u16; 16]
+) -> [u16; 16]
+    reaches none;
+
+public machine vpcmpeqw_u16x16<'left, 'right>(
+    left: @'left [u16; 16],
+    right: @'right [u16; 16]
+) -> [u16; 16]
+    reaches none;
+
+public machine vpand_u16x16<'left, 'right>(
+    left: @'left [u16; 16],
+    right: @'right [u16; 16]
+) -> [u16; 16]
+    reaches none;
+
+public machine vpor_u16x16<'left, 'right>(
+    left: @'left [u16; 16],
+    right: @'right [u16; 16]
+) -> [u16; 16]
+    reaches none;
+
+public machine vpxor_u16x16<'left, 'right>(
+    left: @'left [u16; 16],
+    right: @'right [u16; 16]
+) -> [u16; 16]
+    reaches none;
+
+public machine vpaddq_i64x4<'left, 'right>(
+    left: @'left [i64; 4],
+    right: @'right [i64; 4]
+) -> [i64; 4]
+    reaches none;
+
+public machine vpsubq_i64x4<'left, 'right>(
+    left: @'left [i64; 4],
+    right: @'right [i64; 4]
+) -> [i64; 4]
+    reaches none;
+
+public machine vpcmpeqq_i64x4<'left, 'right>(
+    left: @'left [i64; 4],
+    right: @'right [i64; 4]
+) -> [u64; 4]
+    reaches none;
+
+public machine vpcmpgtq_i64x4<'left, 'right>(
+    left: @'left [i64; 4],
+    right: @'right [i64; 4]
+) -> [u64; 4]
+    reaches none;
+
+public machine vpand_i64x4<'left, 'right>(
+    left: @'left [i64; 4],
+    right: @'right [i64; 4]
+) -> [i64; 4]
+    reaches none;
+
+public machine vpor_i64x4<'left, 'right>(
+    left: @'left [i64; 4],
+    right: @'right [i64; 4]
+) -> [i64; 4]
+    reaches none;
+
+public machine vpxor_i64x4<'left, 'right>(
+    left: @'left [i64; 4],
+    right: @'right [i64; 4]
+) -> [i64; 4]
+    reaches none;
+
+public machine vpaddw_u16x32<'left, 'right>(
+    left: @'left [u16; 32],
+    right: @'right [u16; 32]
+) -> [u16; 32]
+    reaches none;
+
+public machine vpsubw_u16x32<'left, 'right>(
+    left: @'left [u16; 32],
+    right: @'right [u16; 32]
+) -> [u16; 32]
+    reaches none;
+
+public machine vpmullw_u16x32<'left, 'right>(
+    left: @'left [u16; 32],
+    right: @'right [u16; 32]
+) -> [u16; 32]
+    reaches none;
+
+public machine vpaddusw_u16x32<'left, 'right>(
+    left: @'left [u16; 32],
+    right: @'right [u16; 32]
+) -> [u16; 32]
+    reaches none;
+
+public machine vpsubusw_u16x32<'left, 'right>(
+    left: @'left [u16; 32],
+    right: @'right [u16; 32]
+) -> [u16; 32]
+    reaches none;
+
+public machine vpminuw_u16x32<'left, 'right>(
+    left: @'left [u16; 32],
+    right: @'right [u16; 32]
+) -> [u16; 32]
+    reaches none;
+
+public machine vpmaxuw_u16x32<'left, 'right>(
+    left: @'left [u16; 32],
+    right: @'right [u16; 32]
+) -> [u16; 32]
+    reaches none;
+
+public machine vpand_u16x32<'left, 'right>(
+    left: @'left [u16; 32],
+    right: @'right [u16; 32]
+) -> [u16; 32]
+    reaches none;
+
+public machine vpor_u16x32<'left, 'right>(
+    left: @'left [u16; 32],
+    right: @'right [u16; 32]
+) -> [u16; 32]
+    reaches none;
+
+public machine vpxor_u16x32<'left, 'right>(
+    left: @'left [u16; 32],
+    right: @'right [u16; 32]
+) -> [u16; 32]
+    reaches none;
+
+public machine vpaddq_i64x8<'left, 'right>(
+    left: @'left [i64; 8],
+    right: @'right [i64; 8]
+) -> [i64; 8]
+    reaches none;
+
+public machine vpsubq_i64x8<'left, 'right>(
+    left: @'left [i64; 8],
+    right: @'right [i64; 8]
+) -> [i64; 8]
+    reaches none;
+
+public machine vpand_i64x8<'left, 'right>(
+    left: @'left [i64; 8],
+    right: @'right [i64; 8]
+) -> [i64; 8]
+    reaches none;
+
+public machine vpor_i64x8<'left, 'right>(
+    left: @'left [i64; 8],
+    right: @'right [i64; 8]
+) -> [i64; 8]
+    reaches none;
+
+public machine vpxor_i64x8<'left, 'right>(
+    left: @'left [i64; 8],
+    right: @'right [i64; 8]
+) -> [i64; 8]
+    reaches none;
+
+public machine vpaddb_i8x64<'left, 'right>(
+    left: @'left [i8; 64],
+    right: @'right [i8; 64]
+) -> [i8; 64]
+    reaches none;
+
+public machine vpsubb_i8x64<'left, 'right>(
+    left: @'left [i8; 64],
+    right: @'right [i8; 64]
+) -> [i8; 64]
+    reaches none;
+
+public machine vpaddsb_i8x64<'left, 'right>(
+    left: @'left [i8; 64],
+    right: @'right [i8; 64]
+) -> [i8; 64]
+    reaches none;
+
+public machine vpsubsb_i8x64<'left, 'right>(
+    left: @'left [i8; 64],
+    right: @'right [i8; 64]
+) -> [i8; 64]
+    reaches none;
+
+public machine vpminsb_i8x64<'left, 'right>(
+    left: @'left [i8; 64],
+    right: @'right [i8; 64]
+) -> [i8; 64]
+    reaches none;
+
+public machine vpmaxsb_i8x64<'left, 'right>(
+    left: @'left [i8; 64],
+    right: @'right [i8; 64]
+) -> [i8; 64]
+    reaches none;
+
+public machine vpand_i8x64<'left, 'right>(
+    left: @'left [i8; 64],
+    right: @'right [i8; 64]
+) -> [i8; 64]
+    reaches none;
+
+public machine vpor_i8x64<'left, 'right>(
+    left: @'left [i8; 64],
+    right: @'right [i8; 64]
+) -> [i8; 64]
+    reaches none;
+
+public machine vpxor_i8x64<'left, 'right>(
+    left: @'left [i8; 64],
+    right: @'right [i8; 64]
+) -> [i8; 64]
+    reaches none;

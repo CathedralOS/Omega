@@ -443,6 +443,16 @@ pub enum IntegerBinary512 {
     SubWord,
     AddDword,
     SubDword,
+    AddUnsignedWordSaturating,
+    SubUnsignedWordSaturating,
+    MinUnsignedWord,
+    MaxUnsignedWord,
+    AddQword,
+    SubQword,
+    AddSignedByteSaturating,
+    SubSignedByteSaturating,
+    MinSignedByte,
+    MaxSignedByte,
     AddUnsignedByteSaturating,
     SubUnsignedByteSaturating,
     AddSignedWordSaturating,
@@ -1051,6 +1061,13 @@ pub enum SelectedInstructionKind {
     PackedAndU8x32Reg,
     PackedOrU8x32Reg,
     PackedSaturatingAddI8x32Reg,
+    PackedSaturatingAddU16x16Reg,
+    PackedSaturatingSubU16x16Reg,
+    PackedCmpEqI16x16Reg,
+    PackedAddI64x4Reg,
+    PackedSubI64x4Reg,
+    PackedCmpEqI64x4Reg,
+    PackedCmpGtI64x4Reg,
     PackedSaturatingSubI8x32Reg,
     PackedMinI8x32Reg,
     PackedMaxI8x32Reg,
@@ -2050,6 +2067,13 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedAndU8x32Reg
             | $crate::SelectedInstructionKind::PackedOrU8x32Reg
             | $crate::SelectedInstructionKind::PackedSaturatingAddI8x32Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingAddU16x16Reg
+            | $crate::SelectedInstructionKind::PackedSaturatingSubU16x16Reg
+            | $crate::SelectedInstructionKind::PackedCmpEqI16x16Reg
+            | $crate::SelectedInstructionKind::PackedAddI64x4Reg
+            | $crate::SelectedInstructionKind::PackedSubI64x4Reg
+            | $crate::SelectedInstructionKind::PackedCmpEqI64x4Reg
+            | $crate::SelectedInstructionKind::PackedCmpGtI64x4Reg
             | $crate::SelectedInstructionKind::PackedSaturatingSubI8x32Reg
             | $crate::SelectedInstructionKind::PackedMinI8x32Reg
             | $crate::SelectedInstructionKind::PackedMaxI8x32Reg

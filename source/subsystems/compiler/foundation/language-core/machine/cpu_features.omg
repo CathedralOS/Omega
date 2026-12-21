@@ -1305,7 +1305,49 @@ const PACKED_FEATURE_MASKS: [[u32; 2]; |packed_intrinsics|::PACKED_INTEGER_PRIMI
     [128u32, 1u32], // vpandn_u8x32
     [128u32, 1u32], // vpabsb_i8x32
     [128u32, 1u32], // bitcast_i8x32_to_u8x32
-    [128u32, 1u32] // bitcast_u8x32_to_i8x32
+    [128u32, 1u32], // bitcast_u8x32_to_i8x32
+    [128u32, 1u32], // vpaddw_u16x16
+    [128u32, 1u32], // vpsubw_u16x16
+    [128u32, 1u32], // vpmullw_u16x16
+    [128u32, 1u32], // vpaddusw_u16x16
+    [128u32, 1u32], // vpsubusw_u16x16
+    [128u32, 1u32], // vpminuw_u16x16
+    [128u32, 1u32], // vpmaxuw_u16x16
+    [128u32, 1u32], // vpcmpeqw_u16x16
+    [128u32, 1u32], // vpand_u16x16
+    [128u32, 1u32], // vpor_u16x16
+    [128u32, 1u32], // vpxor_u16x16
+    [128u32, 1u32], // vpaddq_i64x4
+    [128u32, 1u32], // vpsubq_i64x4
+    [128u32, 1u32], // vpcmpeqq_i64x4
+    [128u32, 1u32], // vpcmpgtq_i64x4
+    [128u32, 1u32], // vpand_i64x4
+    [128u32, 1u32], // vpor_i64x4
+    [128u32, 1u32], // vpxor_i64x4
+    [128u32, 1u32], // vpaddw_u16x32
+    [128u32, 1u32], // vpsubw_u16x32
+    [128u32, 1u32], // vpmullw_u16x32
+    [128u32, 1u32], // vpaddusw_u16x32
+    [128u32, 1u32], // vpsubusw_u16x32
+    [128u32, 1u32], // vpminuw_u16x32
+    [128u32, 1u32], // vpmaxuw_u16x32
+    [128u32, 1u32], // vpand_u16x32
+    [128u32, 1u32], // vpor_u16x32
+    [128u32, 1u32], // vpxor_u16x32
+    [128u32, 1u32], // vpaddq_i64x8
+    [128u32, 1u32], // vpsubq_i64x8
+    [128u32, 1u32], // vpand_i64x8
+    [128u32, 1u32], // vpor_i64x8
+    [128u32, 1u32], // vpxor_i64x8
+    [128u32, 1u32], // vpaddb_i8x64
+    [128u32, 1u32], // vpsubb_i8x64
+    [128u32, 1u32], // vpaddsb_i8x64
+    [128u32, 1u32], // vpsubsb_i8x64
+    [128u32, 1u32], // vpminsb_i8x64
+    [128u32, 1u32], // vpmaxsb_i8x64
+    [128u32, 1u32], // vpand_i8x64
+    [128u32, 1u32], // vpor_i8x64
+    [128u32, 1u32] // vpxor_i8x64
 ];
 
 public machine packed_primitive_features(

@@ -43,9 +43,6 @@ impl NativeBodyCpuState {
     pub fn require_without_floating_state(&self) -> Result<(), Error> {
         self.0.require_without_floating_state().map_err(Into::into)
     }
-    pub(super) fn into_effects(self) -> StateEffectsEvidence {
-        self.0.into_effects()
-    }
 }
 
 pub(super) fn collect(

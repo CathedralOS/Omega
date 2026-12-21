@@ -1073,6 +1073,13 @@ impl SelectedConstraintKeys {
             | MachineSemanticKind::PackedAndU8x32Reg
             | MachineSemanticKind::PackedOrU8x32Reg
             | MachineSemanticKind::PackedSaturatingAddI8x32Reg
+            | MachineSemanticKind::PackedSaturatingAddU16x16Reg
+            | MachineSemanticKind::PackedSaturatingSubU16x16Reg
+            | MachineSemanticKind::PackedCmpEqI16x16Reg
+            | MachineSemanticKind::PackedAddI64x4Reg
+            | MachineSemanticKind::PackedSubI64x4Reg
+            | MachineSemanticKind::PackedCmpEqI64x4Reg
+            | MachineSemanticKind::PackedCmpGtI64x4Reg
             | MachineSemanticKind::PackedSaturatingSubI8x32Reg
             | MachineSemanticKind::PackedMinI8x32Reg
             | MachineSemanticKind::PackedMaxI8x32Reg

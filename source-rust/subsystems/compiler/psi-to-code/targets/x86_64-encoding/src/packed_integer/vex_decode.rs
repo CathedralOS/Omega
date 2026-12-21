@@ -236,6 +236,54 @@ impl Instruction {
                         },
                         after_modrm,
                     ),
+                    (1, 1, false, 0xdd) => (
+                        Self::VpadduswYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0xd9) => (
+                        Self::VpsubuswYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0xd4) => (
+                        Self::VpaddqYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0xfb) => (
+                        Self::VpsubqYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x29) => (
+                        Self::VpcmpeqqYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x37) => (
+                        Self::VpcmpgtqYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
                     (1, 1, false, 0xe8) => (
                         Self::VpsubsbYmm {
                             destination_ymm: reg,

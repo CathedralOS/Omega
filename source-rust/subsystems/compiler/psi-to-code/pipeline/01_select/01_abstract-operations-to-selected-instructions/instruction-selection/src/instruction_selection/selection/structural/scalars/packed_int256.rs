@@ -27,6 +27,48 @@ pub(super) fn is_int256_op(kind: &LegalizedScalarInstructionKind) -> bool {
                 | Bin::WrappingAddU8x32
                 | Bin::WrappingSubU8x32
                 | Bin::SaturatingAddI8x32
+                | Bin::WrappingAddU16x16
+                | Bin::WrappingSubU16x16
+                | Bin::WrappingMulU16x16
+                | Bin::SaturatingAddU16x16
+                | Bin::SaturatingSubU16x16
+                | Bin::MinU16x16
+                | Bin::MaxU16x16
+                | Bin::CmpEqU16x16
+                | Bin::BitAndU16x16
+                | Bin::BitOrU16x16
+                | Bin::BitXorU16x16
+                | Bin::WrappingAddI64x4
+                | Bin::WrappingSubI64x4
+                | Bin::CmpEqI64x4
+                | Bin::CmpGtI64x4
+                | Bin::BitAndI64x4
+                | Bin::BitOrI64x4
+                | Bin::BitXorI64x4
+                | Bin::WrappingAddU16x32
+                | Bin::WrappingSubU16x32
+                | Bin::WrappingMulU16x32
+                | Bin::SaturatingAddU16x32
+                | Bin::SaturatingSubU16x32
+                | Bin::MinU16x32
+                | Bin::MaxU16x32
+                | Bin::BitAndU16x32
+                | Bin::BitOrU16x32
+                | Bin::BitXorU16x32
+                | Bin::WrappingAddI64x8
+                | Bin::WrappingSubI64x8
+                | Bin::BitAndI64x8
+                | Bin::BitOrI64x8
+                | Bin::BitXorI64x8
+                | Bin::WrappingAddI8x64
+                | Bin::WrappingSubI8x64
+                | Bin::SaturatingAddI8x64
+                | Bin::SaturatingSubI8x64
+                | Bin::MinI8x64
+                | Bin::MaxI8x64
+                | Bin::BitAndI8x64
+                | Bin::BitOrI8x64
+                | Bin::BitXorI8x64
                 | Bin::SaturatingSubI8x32
                 | Bin::MinI8x32
                 | Bin::MaxI8x32
@@ -124,6 +166,30 @@ fn binary_input_bytes(operation: Bin) -> u32 {
         Bin::ConcatPairU8x16ToU8x32
         | Bin::ConcatPairI16x8ToI16x16
         | Bin::ConcatPairI32x4ToI32x8 => 16,
+        Bin::WrappingAddU16x32
+        | Bin::WrappingSubU16x32
+        | Bin::WrappingMulU16x32
+        | Bin::SaturatingAddU16x32
+        | Bin::SaturatingSubU16x32
+        | Bin::MinU16x32
+        | Bin::MaxU16x32
+        | Bin::BitAndU16x32
+        | Bin::BitOrU16x32
+        | Bin::BitXorU16x32
+        | Bin::WrappingAddI64x8
+        | Bin::WrappingSubI64x8
+        | Bin::BitAndI64x8
+        | Bin::BitOrI64x8
+        | Bin::BitXorI64x8
+        | Bin::WrappingAddI8x64
+        | Bin::WrappingSubI8x64
+        | Bin::SaturatingAddI8x64
+        | Bin::SaturatingSubI8x64
+        | Bin::MinI8x64
+        | Bin::MaxI8x64
+        | Bin::BitAndI8x64
+        | Bin::BitOrI8x64
+        | Bin::BitXorI8x64 => 64,
         _ => 32,
     }
 }
@@ -133,14 +199,20 @@ pub(super) fn emit_int256(
     row: &LegalizedScalarInstruction,
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
-    let wide = matches!(
+    let wide_dot_product = matches!(
         &row.kind,
         LegalizedScalarInstructionKind::PackedIntegerTernary {
             operation: Tern::UsdotAddU8I8x64ToI32x16,
             ..
         }
     );
-    let vector_bytes = if wide { 64u32 } else { 32 };
+    let vector_bytes = if wide_dot_product
+        || matches!(row.kind, LegalizedScalarInstructionKind::PackedIntegerBinary {operation, ..} if binary_input_bytes(operation) == 64)
+    {
+        64
+    } else {
+        32
+    };
     let geometry = source.geometry();
     #[allow(
         clippy::wildcard_enum_match_arm,
@@ -385,7 +457,7 @@ pub(super) fn emit_int256(
     // Prefer a single 512-bit ZMM VNNI instruction for 64-byte dot-accumulate when
     // the target advertises AVX-512 VNNI; otherwise fall through to 32-byte AVX2 or
     // 16-byte chunked loops.
-    if wide
+    if wide_dot_product
         && builder
             .x86_deployment_features
             .contains(target::X86TargetFeature::Avx512Vnni)
@@ -399,6 +471,48 @@ pub(super) fn emit_int256(
             SelectedInstructionKind::PackedUsdotAddU8I8x64ToI32x16,
             MachineSemanticKind::PackedUsdotAddU8I8x64ToI32x16,
         );
+    }
+    if vector_bytes == 64
+        && let LegalizedScalarInstructionKind::PackedIntegerBinary { operation, .. } = row.kind
+    {
+        use selected_instructions::instructions::IntegerBinary512 as Binary;
+        use target::X86TargetFeature::{Avx512bw, Avx512f};
+        #[allow(
+            clippy::wildcard_enum_match_arm,
+            reason = "Only full-width lane-local operations have a ZMM form"
+        )]
+        let (operation, feature) = match operation {
+            Bin::WrappingAddU16x32 => (Binary::AddWord, Avx512bw),
+            Bin::WrappingSubU16x32 => (Binary::SubWord, Avx512bw),
+            Bin::WrappingMulU16x32 => (Binary::MulLowWord, Avx512bw),
+            Bin::SaturatingAddU16x32 => (Binary::AddUnsignedWordSaturating, Avx512bw),
+            Bin::SaturatingSubU16x32 => (Binary::SubUnsignedWordSaturating, Avx512bw),
+            Bin::MinU16x32 => (Binary::MinUnsignedWord, Avx512bw),
+            Bin::MaxU16x32 => (Binary::MaxUnsignedWord, Avx512bw),
+            Bin::BitAndU16x32 | Bin::BitAndI64x8 | Bin::BitAndI8x64 => (Binary::And, Avx512f),
+            Bin::BitOrU16x32 | Bin::BitOrI64x8 | Bin::BitOrI8x64 => (Binary::Or, Avx512f),
+            Bin::BitXorU16x32 | Bin::BitXorI64x8 | Bin::BitXorI8x64 => (Binary::Xor, Avx512f),
+            Bin::WrappingAddI64x8 => (Binary::AddQword, Avx512f),
+            Bin::WrappingSubI64x8 => (Binary::SubQword, Avx512f),
+            Bin::WrappingAddI8x64 => (Binary::AddByte, Avx512bw),
+            Bin::WrappingSubI8x64 => (Binary::SubByte, Avx512bw),
+            Bin::SaturatingAddI8x64 => (Binary::AddSignedByteSaturating, Avx512bw),
+            Bin::SaturatingSubI8x64 => (Binary::SubSignedByteSaturating, Avx512bw),
+            Bin::MinI8x64 => (Binary::MinSignedByte, Avx512bw),
+            Bin::MaxI8x64 => (Binary::MaxSignedByte, Avx512bw),
+            _ => return Err(invalid()),
+        };
+        if builder.x86_deployment_features.contains(feature) {
+            return super::packed_f32x8::emit_zmm_operation(
+                builder,
+                row,
+                &input_ptrs[..input_count],
+                result.place,
+                destination,
+                SelectedInstructionKind::PackedIntegerBinary512 { operation },
+                MachineSemanticKind::PackedIntegerBinary512,
+            );
+        }
     }
     let vec_ty = vec_u128_scalar_type();
     let vec256_ty = vec_u256_scalar_type();
@@ -826,27 +940,99 @@ pub(super) fn emit_int256(
                         SelectedInstructionKind::PackedNarrowI16x16ToU8x32Reg,
                         MachineSemanticKind::PackedNarrowI16x16ToU8x32Reg,
                     ),
-                    Bin::WrappingAddU8x32 => (
+                    Bin::WrappingAddI8x64 | Bin::WrappingAddU8x32 => (
                         SelectedInstructionKind::PackedAddU8x32Reg,
                         MachineSemanticKind::PackedAddU8x32Reg,
                     ),
-                    Bin::WrappingSubU8x32 => (
+                    Bin::WrappingSubI8x64 | Bin::WrappingSubU8x32 => (
                         SelectedInstructionKind::PackedSubU8x32Reg,
                         MachineSemanticKind::PackedSubU8x32Reg,
                     ),
-                    Bin::SaturatingAddI8x32 => (
+                    Bin::SaturatingAddI8x64 | Bin::SaturatingAddI8x32 => (
                         SelectedInstructionKind::PackedSaturatingAddI8x32Reg,
                         MachineSemanticKind::PackedSaturatingAddI8x32Reg,
                     ),
-                    Bin::SaturatingSubI8x32 => (
+                    Bin::WrappingAddU16x32 | Bin::WrappingAddU16x16 => (
+                        SelectedInstructionKind::PackedAddI16x16Reg,
+                        MachineSemanticKind::PackedAddI16x16Reg,
+                    ),
+                    Bin::WrappingSubU16x32 | Bin::WrappingSubU16x16 => (
+                        SelectedInstructionKind::PackedSubI16x16Reg,
+                        MachineSemanticKind::PackedSubI16x16Reg,
+                    ),
+                    Bin::WrappingMulU16x32 | Bin::WrappingMulU16x16 => (
+                        SelectedInstructionKind::PackedMulI16x16Reg,
+                        MachineSemanticKind::PackedMulI16x16Reg,
+                    ),
+                    Bin::SaturatingAddU16x32 | Bin::SaturatingAddU16x16 => (
+                        SelectedInstructionKind::PackedSaturatingAddU16x16Reg,
+                        MachineSemanticKind::PackedSaturatingAddU16x16Reg,
+                    ),
+                    Bin::SaturatingSubU16x32 | Bin::SaturatingSubU16x16 => (
+                        SelectedInstructionKind::PackedSaturatingSubU16x16Reg,
+                        MachineSemanticKind::PackedSaturatingSubU16x16Reg,
+                    ),
+                    Bin::MinU16x32 | Bin::MinU16x16 => (
+                        SelectedInstructionKind::PackedMinU16x16Reg,
+                        MachineSemanticKind::PackedMinU16x16Reg,
+                    ),
+                    Bin::MaxU16x32 | Bin::MaxU16x16 => (
+                        SelectedInstructionKind::PackedMaxU16x16Reg,
+                        MachineSemanticKind::PackedMaxU16x16Reg,
+                    ),
+                    Bin::CmpEqU16x16 => (
+                        SelectedInstructionKind::PackedCmpEqI16x16Reg,
+                        MachineSemanticKind::PackedCmpEqI16x16Reg,
+                    ),
+                    Bin::BitAndU16x32 | Bin::BitAndU16x16 => (
+                        SelectedInstructionKind::PackedAndU8x32Reg,
+                        MachineSemanticKind::PackedAndU8x32Reg,
+                    ),
+                    Bin::BitOrU16x32 | Bin::BitOrU16x16 => (
+                        SelectedInstructionKind::PackedOrU8x32Reg,
+                        MachineSemanticKind::PackedOrU8x32Reg,
+                    ),
+                    Bin::BitXorU16x32 | Bin::BitXorU16x16 => (
+                        SelectedInstructionKind::PackedXorU8x32Reg,
+                        MachineSemanticKind::PackedXorU8x32Reg,
+                    ),
+                    Bin::WrappingAddI64x8 | Bin::WrappingAddI64x4 => (
+                        SelectedInstructionKind::PackedAddI64x4Reg,
+                        MachineSemanticKind::PackedAddI64x4Reg,
+                    ),
+                    Bin::WrappingSubI64x8 | Bin::WrappingSubI64x4 => (
+                        SelectedInstructionKind::PackedSubI64x4Reg,
+                        MachineSemanticKind::PackedSubI64x4Reg,
+                    ),
+                    Bin::CmpEqI64x4 => (
+                        SelectedInstructionKind::PackedCmpEqI64x4Reg,
+                        MachineSemanticKind::PackedCmpEqI64x4Reg,
+                    ),
+                    Bin::CmpGtI64x4 => (
+                        SelectedInstructionKind::PackedCmpGtI64x4Reg,
+                        MachineSemanticKind::PackedCmpGtI64x4Reg,
+                    ),
+                    Bin::BitAndI64x8 | Bin::BitAndI64x4 => (
+                        SelectedInstructionKind::PackedAndU8x32Reg,
+                        MachineSemanticKind::PackedAndU8x32Reg,
+                    ),
+                    Bin::BitOrI64x8 | Bin::BitOrI64x4 => (
+                        SelectedInstructionKind::PackedOrU8x32Reg,
+                        MachineSemanticKind::PackedOrU8x32Reg,
+                    ),
+                    Bin::BitXorI64x8 | Bin::BitXorI64x4 => (
+                        SelectedInstructionKind::PackedXorU8x32Reg,
+                        MachineSemanticKind::PackedXorU8x32Reg,
+                    ),
+                    Bin::SaturatingSubI8x64 | Bin::SaturatingSubI8x32 => (
                         SelectedInstructionKind::PackedSaturatingSubI8x32Reg,
                         MachineSemanticKind::PackedSaturatingSubI8x32Reg,
                     ),
-                    Bin::MinI8x32 => (
+                    Bin::MinI8x64 | Bin::MinI8x32 => (
                         SelectedInstructionKind::PackedMinI8x32Reg,
                         MachineSemanticKind::PackedMinI8x32Reg,
                     ),
-                    Bin::MaxI8x32 => (
+                    Bin::MaxI8x64 | Bin::MaxI8x32 => (
                         SelectedInstructionKind::PackedMaxI8x32Reg,
                         MachineSemanticKind::PackedMaxI8x32Reg,
                     ),
@@ -866,15 +1052,15 @@ pub(super) fn emit_int256(
                         SelectedInstructionKind::PackedSaturatingSubU8x32Reg,
                         MachineSemanticKind::PackedSaturatingSubU8x32Reg,
                     ),
-                    Bin::BitXorU8x32 => (
+                    Bin::BitXorI8x64 | Bin::BitXorU8x32 => (
                         SelectedInstructionKind::PackedXorU8x32Reg,
                         MachineSemanticKind::PackedXorU8x32Reg,
                     ),
-                    Bin::BitAndU8x32 => (
+                    Bin::BitAndI8x64 | Bin::BitAndU8x32 => (
                         SelectedInstructionKind::PackedAndU8x32Reg,
                         MachineSemanticKind::PackedAndU8x32Reg,
                     ),
-                    Bin::BitOrU8x32 => (
+                    Bin::BitOrI8x64 | Bin::BitOrU8x32 => (
                         SelectedInstructionKind::PackedOrU8x32Reg,
                         MachineSemanticKind::PackedOrU8x32Reg,
                     ),
@@ -1396,6 +1582,48 @@ fn emit_integer_chunks_128(
             | Bin::WrappingAddU8x32
             | Bin::WrappingSubU8x32
             | Bin::SaturatingAddI8x32
+            | Bin::WrappingAddU16x16
+            | Bin::WrappingSubU16x16
+            | Bin::WrappingMulU16x16
+            | Bin::SaturatingAddU16x16
+            | Bin::SaturatingSubU16x16
+            | Bin::MinU16x16
+            | Bin::MaxU16x16
+            | Bin::CmpEqU16x16
+            | Bin::BitAndU16x16
+            | Bin::BitOrU16x16
+            | Bin::BitXorU16x16
+            | Bin::WrappingAddI64x4
+            | Bin::WrappingSubI64x4
+            | Bin::CmpEqI64x4
+            | Bin::CmpGtI64x4
+            | Bin::BitAndI64x4
+            | Bin::BitOrI64x4
+            | Bin::BitXorI64x4
+            | Bin::WrappingAddU16x32
+            | Bin::WrappingSubU16x32
+            | Bin::WrappingMulU16x32
+            | Bin::SaturatingAddU16x32
+            | Bin::SaturatingSubU16x32
+            | Bin::MinU16x32
+            | Bin::MaxU16x32
+            | Bin::BitAndU16x32
+            | Bin::BitOrU16x32
+            | Bin::BitXorU16x32
+            | Bin::WrappingAddI64x8
+            | Bin::WrappingSubI64x8
+            | Bin::BitAndI64x8
+            | Bin::BitOrI64x8
+            | Bin::BitXorI64x8
+            | Bin::WrappingAddI8x64
+            | Bin::WrappingSubI8x64
+            | Bin::SaturatingAddI8x64
+            | Bin::SaturatingSubI8x64
+            | Bin::MinI8x64
+            | Bin::MaxI8x64
+            | Bin::BitAndI8x64
+            | Bin::BitOrI8x64
+            | Bin::BitXorI8x64
             | Bin::SaturatingSubI8x32
             | Bin::MinI8x32
             | Bin::MaxI8x32
@@ -1533,27 +1761,99 @@ fn emit_integer_chunks_128(
                         SelectedInstructionKind::PackedAbsDiffI16x8Reg,
                         MachineSemanticKind::PackedAbsDiffI16x8Reg,
                     ),
-                    Bin::WrappingAddU8x32 => (
+                    Bin::WrappingAddI8x64 | Bin::WrappingAddU8x32 => (
                         SelectedInstructionKind::PackedAddU8x16Reg,
                         MachineSemanticKind::PackedAddU8x16Reg,
                     ),
-                    Bin::WrappingSubU8x32 => (
+                    Bin::WrappingSubI8x64 | Bin::WrappingSubU8x32 => (
                         SelectedInstructionKind::PackedSubU8x16Reg,
                         MachineSemanticKind::PackedSubU8x16Reg,
                     ),
-                    Bin::SaturatingAddI8x32 => (
+                    Bin::SaturatingAddI8x64 | Bin::SaturatingAddI8x32 => (
                         SelectedInstructionKind::PackedSaturatingAddI8x16Reg,
                         MachineSemanticKind::PackedSaturatingAddI8x16Reg,
                     ),
-                    Bin::SaturatingSubI8x32 => (
+                    Bin::WrappingAddU16x32 | Bin::WrappingAddU16x16 => (
+                        SelectedInstructionKind::PackedAddI16x8Reg,
+                        MachineSemanticKind::PackedAddI16x8Reg,
+                    ),
+                    Bin::WrappingSubU16x32 | Bin::WrappingSubU16x16 => (
+                        SelectedInstructionKind::PackedSubI16x8Reg,
+                        MachineSemanticKind::PackedSubI16x8Reg,
+                    ),
+                    Bin::WrappingMulU16x32 | Bin::WrappingMulU16x16 => (
+                        SelectedInstructionKind::PackedMulI16x8Reg,
+                        MachineSemanticKind::PackedMulI16x8Reg,
+                    ),
+                    Bin::SaturatingAddU16x32 | Bin::SaturatingAddU16x16 => (
+                        SelectedInstructionKind::PackedSaturatingAddU16x8Reg,
+                        MachineSemanticKind::PackedSaturatingAddU16x8Reg,
+                    ),
+                    Bin::SaturatingSubU16x32 | Bin::SaturatingSubU16x16 => (
+                        SelectedInstructionKind::PackedSaturatingSubU16x8Reg,
+                        MachineSemanticKind::PackedSaturatingSubU16x8Reg,
+                    ),
+                    Bin::MinU16x32 | Bin::MinU16x16 => (
+                        SelectedInstructionKind::PackedMinU16x8Reg,
+                        MachineSemanticKind::PackedMinU16x8Reg,
+                    ),
+                    Bin::MaxU16x32 | Bin::MaxU16x16 => (
+                        SelectedInstructionKind::PackedMaxU16x8Reg,
+                        MachineSemanticKind::PackedMaxU16x8Reg,
+                    ),
+                    Bin::CmpEqU16x16 => (
+                        SelectedInstructionKind::PackedCmpEqI16x8Reg,
+                        MachineSemanticKind::PackedCmpEqI16x8Reg,
+                    ),
+                    Bin::BitAndU16x32 | Bin::BitAndU16x16 => (
+                        SelectedInstructionKind::PackedBitAndU8x16Reg,
+                        MachineSemanticKind::PackedBitAndU8x16Reg,
+                    ),
+                    Bin::BitOrU16x32 | Bin::BitOrU16x16 => (
+                        SelectedInstructionKind::PackedBitOrU8x16Reg,
+                        MachineSemanticKind::PackedBitOrU8x16Reg,
+                    ),
+                    Bin::BitXorU16x32 | Bin::BitXorU16x16 => (
+                        SelectedInstructionKind::PackedBitXorU32x4Reg,
+                        MachineSemanticKind::PackedBitXorU32x4Reg,
+                    ),
+                    Bin::WrappingAddI64x8 | Bin::WrappingAddI64x4 => (
+                        SelectedInstructionKind::PackedAddU64x2Reg,
+                        MachineSemanticKind::PackedAddU64x2Reg,
+                    ),
+                    Bin::WrappingSubI64x8 | Bin::WrappingSubI64x4 => (
+                        SelectedInstructionKind::PackedSubU64x2Reg,
+                        MachineSemanticKind::PackedSubU64x2Reg,
+                    ),
+                    Bin::CmpEqI64x4 => (
+                        SelectedInstructionKind::PackedCmpEqU64x2Reg,
+                        MachineSemanticKind::PackedCmpEqU64x2Reg,
+                    ),
+                    Bin::CmpGtI64x4 => (
+                        SelectedInstructionKind::PackedCmpGtI64x2Reg,
+                        MachineSemanticKind::PackedCmpGtI64x2Reg,
+                    ),
+                    Bin::BitAndI64x8 | Bin::BitAndI64x4 => (
+                        SelectedInstructionKind::PackedBitAndU8x16Reg,
+                        MachineSemanticKind::PackedBitAndU8x16Reg,
+                    ),
+                    Bin::BitOrI64x8 | Bin::BitOrI64x4 => (
+                        SelectedInstructionKind::PackedBitOrU8x16Reg,
+                        MachineSemanticKind::PackedBitOrU8x16Reg,
+                    ),
+                    Bin::BitXorI64x8 | Bin::BitXorI64x4 => (
+                        SelectedInstructionKind::PackedBitXorU32x4Reg,
+                        MachineSemanticKind::PackedBitXorU32x4Reg,
+                    ),
+                    Bin::SaturatingSubI8x64 | Bin::SaturatingSubI8x32 => (
                         SelectedInstructionKind::PackedSaturatingSubI8x16Reg,
                         MachineSemanticKind::PackedSaturatingSubI8x16Reg,
                     ),
-                    Bin::MinI8x32 => (
+                    Bin::MinI8x64 | Bin::MinI8x32 => (
                         SelectedInstructionKind::PackedMinI8x16Reg,
                         MachineSemanticKind::PackedMinI8x16Reg,
                     ),
-                    Bin::MaxI8x32 => (
+                    Bin::MaxI8x64 | Bin::MaxI8x32 => (
                         SelectedInstructionKind::PackedMaxI8x16Reg,
                         MachineSemanticKind::PackedMaxI8x16Reg,
                     ),
@@ -1573,15 +1873,15 @@ fn emit_integer_chunks_128(
                         SelectedInstructionKind::PackedSaturatingSubU8x16Reg,
                         MachineSemanticKind::PackedSaturatingSubU8x16Reg,
                     ),
-                    Bin::BitXorU8x32 => (
+                    Bin::BitXorI8x64 | Bin::BitXorU8x32 => (
                         SelectedInstructionKind::PackedBitXorU64x2Reg,
                         MachineSemanticKind::PackedBitXorU64x2Reg,
                     ),
-                    Bin::BitAndU8x32 => (
+                    Bin::BitAndI8x64 | Bin::BitAndU8x32 => (
                         SelectedInstructionKind::PackedBitAndU8x16Reg,
                         MachineSemanticKind::PackedBitAndU8x16Reg,
                     ),
-                    Bin::BitOrU8x32 => (
+                    Bin::BitOrI8x64 | Bin::BitOrU8x32 => (
                         SelectedInstructionKind::PackedBitOrU8x16Reg,
                         MachineSemanticKind::PackedBitOrU8x16Reg,
                     ),
@@ -1662,7 +1962,7 @@ fn emit_integer_chunks_128(
                     .keys
                     .for_semantic(sem)
                     .ok_or_else(invalid)?;
-                for half in [0u32, 16u32] {
+                for half in (0..vector_bytes).step_by(16) {
                     let vl = emit_load128(builder, input_ptrs[0], half)?;
                     let vr = emit_load128(builder, input_ptrs[1], half)?;
                     let vout = push_typed_scratch(builder, reg_key, 2, vec_ty)?;
@@ -2214,6 +2514,34 @@ mod tests {
 
     #[test]
     fn binary_input_width_tracks_the_declared_memory_extent() {
+        for operation in [
+            Bin::WrappingAddU16x32,
+            Bin::WrappingSubU16x32,
+            Bin::WrappingMulU16x32,
+            Bin::SaturatingAddU16x32,
+            Bin::SaturatingSubU16x32,
+            Bin::MinU16x32,
+            Bin::MaxU16x32,
+            Bin::BitAndU16x32,
+            Bin::BitOrU16x32,
+            Bin::BitXorU16x32,
+            Bin::WrappingAddI64x8,
+            Bin::WrappingSubI64x8,
+            Bin::BitAndI64x8,
+            Bin::BitOrI64x8,
+            Bin::BitXorI64x8,
+            Bin::WrappingAddI8x64,
+            Bin::WrappingSubI8x64,
+            Bin::SaturatingAddI8x64,
+            Bin::SaturatingSubI8x64,
+            Bin::MinI8x64,
+            Bin::MaxI8x64,
+            Bin::BitAndI8x64,
+            Bin::BitOrI8x64,
+            Bin::BitXorI8x64,
+        ] {
+            assert_eq!(binary_input_bytes(operation), 64);
+        }
         assert_eq!(binary_input_bytes(Bin::BroadcastPairI16x4ToI16x16), 8);
         for operation in [
             Bin::ConcatPairU8x16ToU8x32,
@@ -2224,6 +2552,24 @@ mod tests {
         }
         for operation in [
             Bin::SaturatingAddI8x32,
+            Bin::WrappingAddU16x16,
+            Bin::WrappingSubU16x16,
+            Bin::WrappingMulU16x16,
+            Bin::SaturatingAddU16x16,
+            Bin::SaturatingSubU16x16,
+            Bin::MinU16x16,
+            Bin::MaxU16x16,
+            Bin::CmpEqU16x16,
+            Bin::BitAndU16x16,
+            Bin::BitOrU16x16,
+            Bin::BitXorU16x16,
+            Bin::WrappingAddI64x4,
+            Bin::WrappingSubI64x4,
+            Bin::CmpEqI64x4,
+            Bin::CmpGtI64x4,
+            Bin::BitAndI64x4,
+            Bin::BitOrI64x4,
+            Bin::BitXorI64x4,
             Bin::SaturatingSubI8x32,
             Bin::MinI8x32,
             Bin::MaxI8x32,

@@ -203,7 +203,7 @@ pub fn plan_physical_entry(
         .function_abi(program.entry)
         .ok_or_else(|| invalid("physical entry has no current calling contract"))?;
     let cpu = crate::body_cpu::plan(input.frame, program.entry, input.physical.state.preemption)
-        .map_err(|error| invalid(&error.to_string()))?;
+        .map_err(|error| invalid(&error))?;
     let request = physical_recipes::callable_entry::native_entry_request_from_abi(
         program.target,
         abi,

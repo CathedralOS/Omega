@@ -230,8 +230,7 @@ provides operations. Selecting a provider does not construct or capture a mutabl
 runtime allocator. Its state, backing, access and lifecycle must still be
 established. Explicit arena/pool instances remain ordinary library choices.
 
-Use arrays or [fixed-capacity buffers](core/collections/fixed_vec.omg) for
-bounded storage. For dynamically supplied backing, a [typed run](core/memory/run.omg)
+For bounded storage, own an array and lend a slice of its live prefix. For dynamically supplied backing, a [typed run](core/memory/run.omg)
 owns its established elements. Transfer or retire each obligation before
 returning the backing. Keep any unused tail so the original allocation can be
 reassembled exactly.

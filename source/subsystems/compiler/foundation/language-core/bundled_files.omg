@@ -1,7 +1,7 @@
 // 1:1 port of `source-rust/subsystems/compiler/foundation/language-core/src/catalogs/bundled_files.rs`.
 // Package-relative identities of the 54 bundled core library files and 5 Build companion files.
 
-public const BUNDLED_FILE_COUNT: u64 = 54u64;
+public const BUNDLED_FILE_COUNT: u64 = 53u64;
 
 public const BF_CORE_ACCESS: u8 = 0u8;
 public const BF_CORE_ACTIVATION: u8 = 1u8;
@@ -18,7 +18,7 @@ public const BF_CORE_EQUALITY: u8 = 11u8;
 public const BF_CORE_EXTENT: u8 = 12u8;
 public const BF_CORE_EXTERNAL_BINDING: u8 = 13u8;
 public const BF_CORE_FILESYSTEM_AUTHORITY: u8 = 14u8;
-public const BF_CORE_FIXED_VEC: u8 = 15u8;
+public const BF_CORE_ALPHA_PRIMITIVES: u8 = 15u8;
 public const BF_CORE_FLOAT_FORMAT: u8 = 16u8;
 public const BF_CORE_FLOAT_MEANING: u8 = 17u8;
 public const BF_CORE_FLOAT_OPERATIONS: u8 = 18u8;
@@ -56,10 +56,9 @@ public const BF_CORE_X86_64: u8 = 49u8;
 public const BF_CORE_NATURAL_PROJECTION: u8 = 50u8;
 public const BF_CORE_PRESENTATION_AUTHORITY: u8 = 51u8;
 public const BF_CORE_TIME_AUTHORITY: u8 = 52u8;
-public const BF_CORE_ALPHA_PRIMITIVES: u8 = 53u8;
 
 // Mask of bundled core files with pinned toolchain source revisions.
-const PINNED_REVISION_MASK: u64 = 0x207823f4845002u64;
+const PINNED_REVISION_MASK: u64 = 0x007823f484d002u64;
 
 public data BundledFileResult [copy] {
     found: bool;
@@ -123,7 +122,7 @@ public machine bundled_file_core_relative_path(
         12u8 -> "memory/extent.omg",
         13u8 -> "process/external_binding.omg",
         14u8 -> "authority/filesystem_authority.omg",
-        15u8 -> "collections/fixed_vec.omg",
+        15u8 -> "alpha_primitives.omg",
         16u8 -> "float/float_format.omg",
         17u8 -> "float/float_meaning.omg",
         18u8 -> "float/float_operations.omg",
@@ -161,7 +160,6 @@ public machine bundled_file_core_relative_path(
         50u8 -> "math/natural_projection.omg",
         51u8 -> "authority/presentation_authority.omg",
         52u8 -> "authority/time_authority.omg",
-        53u8 -> "alpha_primitives.omg",
         _ -> ""
     }
 }
@@ -206,13 +204,7 @@ public machine bundled_file_from_core_relative_path(
                     21u64 -> match_bundled(path, BF_CORE_REPLY),
                     22u64 -> match_bundled(path, BF_CORE_ATOMIC),
                     24u64 -> match_bundled(path, BF_CORE_INDEXING),
-                    25u64 -> {
-                        transition {
-                            bytes_eq(path, bundled_file_core_relative_path(BF_CORE_FIXED_VEC)) -> BundledFileResult { found: true, file: BF_CORE_FIXED_VEC },
-                            bytes_eq(path, bundled_file_core_relative_path(BF_CORE_WAIT_WAKE)) -> BundledFileResult { found: true, file: BF_CORE_WAIT_WAKE },
-                            _ -> none
-                        }
-                    },
+                    25u64 -> match_bundled(path, BF_CORE_WAIT_WAKE),
                     26u64 -> match_bundled(path, BF_CORE_ACTIVATION),
                     32u64 -> match_bundled(path, BF_CORE_BYTE_OBSERVATION),
                     _ -> none

@@ -1462,6 +1462,17 @@ Selectors 161 through 165 interpret each byte of two `u8x32` inputs as signed
 for saturating add, saturating subtract, minimum, maximum and greater-than.
 Results are raw bytes, with 255 for true and 0 for false. Selector 166
 computes `(~left) & right` over `u8x32`.
+Selectors 167 through 177 operate on `u16x16` in order of wrapping add,
+subtract, multiply, saturating add and subtract, unsigned minimum and maximum,
+equality, AND, OR and XOR. Selectors 178 through 184 operate on `i64x4` in
+order of wrapping add and subtract, equality, signed greater-than, AND, OR
+and XOR. Comparisons return unsigned lanes of the same width, with all bits
+set for true and all bits clear for false.
+Selectors 185 through 194 apply the same word operations as 167 through 177
+to `u16x32`, omitting equality. Selectors 195 through 199 apply wrapping add,
+subtract, AND, OR and XOR to `i64x8`. Selectors 200 through 208 apply wrapping
+add and subtract, saturating add and subtract, signed minimum and maximum,
+AND, OR and XOR to `i8x64`.
 These selectors have no immediate operand.
 A shuffle encodes eight index bytes in result order. Indices 0 through 7
 select from the left input and indices 8 through 15 select from the right.

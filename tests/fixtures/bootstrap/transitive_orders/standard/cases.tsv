@@ -2043,6 +2043,23 @@ guarded-mut-stale	refuse	1	0	graph); },
 guarded-mut-parent	refuse	1	0	machine apply(workspace:
 guarded-mut-readonly	refuse	1	0	graph),
 guarded-mut-bound	refuse	2	0	machine apply(workspace:
+pr400_joined_field_ok	exit	42
+pr400_joined_field_arm_bad	refuse	2	0	bounded(next.position, limit)
+pr400_joined_field_wrong_bad	refuse	2	0	bounded(next.other, limit)
+pr401_guard_cover_ok	exit	42
+pr401_guard_cover_equal_bad	refuse	2	0	+ 1u64, limit)
+pr402_half_extent_ok	exit	42
+pr402_half_extent_divisor_bad	refuse	2	0	reserve(items, true, slots)
+pr402_half_extent_other_bad	refuse	2	0	reserve(items, true, slots)
+pr403_slice_capacity_ok	exit	42
+pr403_slice_capacity_equal_bad	refuse	2	0	backing[index] = 42u8;
+pr403_slice_capacity_limit_bad	refuse	2	0	select_item(items, backing, 2u64)
+pr404_nested_capacity_ok	exit	42
+pr404_nested_capacity_limit_bad	refuse	2	0	reserve(items, backing)
+pr404_nested_capacity_negated_bad	refuse	2	0	reserve(items, backing)
+pr405_full_view_floor_ok	exit	42
+pr405_full_view_floor_empty_bad	refuse	2	0	first(true, @bytes[..0u64])
+pr405_full_view_floor_other_bad	refuse	2	0	first(true, @bytes[..])
 pr500_nested_length_ok	exit	42
 pr500_nested_length_sibling_bad	refuse	2	0	consume(items, progress.previous.used)
 pr500_nested_length_slice_bad	refuse	2	0	consume(other, progress.current.used)

@@ -286,10 +286,17 @@ machine test_ocreq_structure_and_vectors()
     let header: |request|::PackageHeader = |request|::read_package_header(@buffer[..], 20u64, total_length);
     require_true(header.complete && header.owner_kind == |request|::OWNER_NAMED);
     require_true(header.build_offset == 24u64 && header.build_kind == |request|::BUILD_LOCAL);
-    require_true(header.identity_start == 60u64 && header.role_offset == 93u64);
+    require_true(header.role_offset == 93u64);
+    require_true(
+        match header.origin {
+            |request|::PackageOrigin::Named { name, name_end, location,.. } ->
+                name == 64 && name_end == 65 && location in |request|::PackageLocation::Repository,
+            _ -> false
+        }
+    );
     require_true(header.role == |request|::ROLE_PACKAGE && header.snapshot_count == 0u32 && header.snapshots_start == 101u64);
     let truncated: |request|::PackageHeader = |request|::read_package_header(@buffer[..], 20u64, 59u64);
-    require_true(!truncated.complete && truncated.malformed_offset == 59u64);
+    require_true(!truncated.complete && truncated.malformed_offset == 59u64 && truncated.origin in |request|::PackageOrigin::Anonymous);
 
     // Phase 0: empty, short valid prefix, short invalid prefix, bad magic, trailing byte.
     let empty_res: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..0u64]);
@@ -555,7 +562,7 @@ public machine run_lineage_snapshot_edge_vectors()
     _ = put_u32(@mutable buffer[..], 76u64, 0u32);
     let anonymous: |request|::PackageHeader = |request|::read_package_header(@buffer[..], 0u64, 80u64);
     require_true(anonymous.complete && anonymous.build_kind == |request|::BUILD_DEFAULT);
-    require_true(anonymous.identity_start == anonymous.role_offset && anonymous.role_offset == 72u64 && anonymous.snapshots_start == 80u64);
+    require_true(anonymous.origin in |request|::PackageOrigin::Anonymous && anonymous.role_offset == 72u64 && anonymous.snapshots_start == 80u64);
     let short_revision: |request|::PackageHeader = |request|::read_package_header(@buffer[..], 0u64, 71u64);
     require_true(!short_revision.complete && short_revision.malformed_offset == 71u64);
     require_true(short_revision.snapshots_start == 0u64 && short_revision.snapshot_count == 0u32);
@@ -589,7 +596,23 @@ public machine run_lineage_snapshot_edge_vectors()
     require_true(res_ws.complete);
     check_snapshot_edge(@buffer[..len_ws], |request|::SNAPSHOT_SYMBOLIC_LINK, 0u32, 4u64, |request|::EDGE_SCOPE_PRODUCT);
 
-    // Adjacent invalid lineage tag 6 refuses at lineage payload start (offset 16 + 4 + 5 + 4 = 29).
+    let workspace: |request|::PackageHeader = |request|::read_package_header(@buffer[..], 20u64, len_ws);
+    require_true(
+        match workspace.origin {
+            |request|::PackageOrigin::Named { name, name_end, lineage_end, location } ->
+                name == 64 && name_end == 65 && lineage_end == 107 && match location {
+                    |request|::PackageLocation::Directory { family, digest, path, end } ->
+                        family == |request|::LINEAGE_WORKSPACE && digest == 70 && path == 106 && end == lineage_end,
+                    _ -> false
+                },
+            _ -> false
+        }
+    );
+    // A complete directory and truncated revision must not expose a partial owner.
+    let partial: |request|::PackageHeader = |request|::read_package_header(@buffer[..], 20u64, 108u64);
+    require_true(!partial.complete && partial.origin in |request|::PackageOrigin::Anonymous);
+
+    // Invalid lineage tag 6 refuses at the start of the payload.
     let len_bad_lin: u64 = build_rich_request(@mutable buffer[..], 6u8, 1u32, 1u32, 0u32);
     let res_bad_lin: |request|::RequestStructureResult = |request|::check_ocreq_structure(@buffer[0u64..len_bad_lin]);
     require_true(!res_bad_lin.complete && res_bad_lin.outcome_code == 1u32 && res_bad_lin.outcome_coordinate == 69u64);

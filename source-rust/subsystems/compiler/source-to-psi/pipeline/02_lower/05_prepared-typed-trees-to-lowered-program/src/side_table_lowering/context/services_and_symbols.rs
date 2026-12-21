@@ -1009,9 +1009,14 @@ impl<'a> SideTableContext<'a> {
                 if machine.name.as_str(self.syntax) == "width_bits"
                     && let [arg] = static_args
                 {
-                    if arg.type_reference.is_valid()
-                        && let Some(raw_ty) = self.type_reference_type(arg.type_reference)
-                    {
+                    let argument_type = if arg.type_reference.is_valid() {
+                        self.type_reference_type(arg.type_reference)
+                    } else {
+                        self.dense_index
+                            .expression_slot(expr_handle)
+                            .and_then(|slot| self.typed.applied_call_argument(slot, 0))
+                    };
+                    if let Some(raw_ty) = argument_type {
                         let concrete_ty = if let Some((_, spec_args)) = specialization {
                             super::super::declarations::substitute_generic_param_type(
                                 self, raw_ty, spec_args,
@@ -1025,28 +1030,6 @@ impl<'a> SideTableContext<'a> {
                         {
                             return Some(EvaluatedConstArg::U64(u64::from(row.data_second)));
                         }
-                    }
-                    let type_name = if arg.type_reference.is_valid()
-                        && let syntax_trees::types::TypeReferenceNode::Named(ident) = self
-                            .syntax
-                            .type_references
-                            .type_reference(arg.type_reference)
-                    {
-                        Some(ident.as_str(self.syntax))
-                    } else if let [ident] = arg.path.as_ref() {
-                        Some(ident.as_str(self.syntax))
-                    } else {
-                        None
-                    };
-                    if let Some(name) = type_name
-                        && let Some(rest) =
-                            name.strip_prefix('u').or_else(|| name.strip_prefix('i'))
-                        && !rest.is_empty()
-                        && rest.bytes().all(|b| b.is_ascii_digit())
-                        && let Ok(bits) = rest.parse::<u64>()
-                        && bits > 0
-                    {
-                        return Some(EvaluatedConstArg::U64(bits));
                     }
                 }
                 let type_params = self.syntax.items.type_parameters(machine.type_parameters);

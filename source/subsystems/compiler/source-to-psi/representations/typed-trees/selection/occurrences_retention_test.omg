@@ -2,7 +2,6 @@
 
 use type_records/type_occurrences.omg as to;
 use selection/live_application_retention.omg as lr;
-use typed_trees.omg as entry;
 
 public data OccurrencesRetentionTestBufs {
     occ_graph: |to|::OccurrenceGraph;
@@ -53,6 +52,11 @@ public machine test_type_occurrences_ancestors_dedup_and_filter(
 )
     satisfies OccurrencesRetentionTests::run
     crashes? Trap {
+    mutable sym_set: |to|::SortedSymbolSet = |to|::SortedSymbolSet { .. };
+    assert_check(|to|::to_set_insert(@mutable sym_set, 9) == 1);
+    assert_check(|to|::to_set_insert(@mutable sym_set, 9) == 0);
+    assert_check(|to|::to_set_contains(@sym_set, 9) && !|to|::to_set_contains(@sym_set, 10));
+
     // Symbol tree:
     //   10 (Machine, parent=INVALID): current copy desc=1001
     //   11 (Other, parent=10): child scope inside machine 10
@@ -182,6 +186,9 @@ public machine test_live_application_retention_captured_and_removed(
 )
     satisfies OccurrencesRetentionTests::run
     crashes? Trap {
+    let empty_retention: |lr|::RetentionResult = |lr|::RetentionResult { .. };
+    assert_check(!|lr|::lr_has_captured_supply(@empty_retention, 1, 2));
+
     // Hierarchy: 100 (removed) -> child 101; 200 (live) -> child 201.
     bufs.ret_in.parents[0u64] = |lr|::ParentRow { symbol: 101u32, parent: 100u32 };
     bufs.ret_in.parents[1u64] = |lr|::ParentRow { symbol: 201u32, parent: 200u32 };
@@ -351,7 +358,7 @@ public machine test_live_application_retention_unbounded_heapsort_and_capacity(
 
     fill_big_retention(@mutable bufs.big_captures[..], @mutable bufs.big_data_apps[..], @mutable bufs.big_trait_apps[..], 0u64, 80u32);
 
-    let counts: |lr|::RetentionSliceCounts = |entry|::tte_retain_live_applications_into(
+    let counts: |lr|::RetentionSliceCounts = |lr|::lr_retain_live_applications_into(
         @parents[..],
         @removed[..],
         @live_m[..],
@@ -369,8 +376,8 @@ public machine test_live_application_retention_unbounded_heapsort_and_capacity(
     assert_check(counts.retained_data_len == 80u64);
     assert_check(counts.retained_trait_len == 80u64);
     verify_big_supplies(@bufs.big_supplies_out[..], 0u64, 1u32);
-    assert_check(|entry|::tte_has_captured_supply_slice(@bufs.big_supplies_out[..], counts.captured_supplies_len, 42u32, 1042u64));
-    assert_check(!|entry|::tte_has_captured_supply_slice(@bufs.big_supplies_out[..], counts.captured_supplies_len, 42u32, 9999u64));
+    assert_check(|lr|::lr_has_captured_supply_slice(@bufs.big_supplies_out[..], counts.captured_supplies_len, 42u32, 1042u64));
+    assert_check(!|lr|::lr_has_captured_supply_slice(@bufs.big_supplies_out[..], counts.captured_supplies_len, 42u32, 9999u64));
 
     // Fail-closed negative twin 1: 81st distinct capture overflows 80-slot `big_supplies_out`.
     bufs.big_captures[160u64] = |lr|::CapturedSupplyRow {
@@ -379,7 +386,7 @@ public machine test_live_application_retention_unbounded_heapsort_and_capacity(
         decls_start: 0u32,
         decls_len: 1u32
     };
-    let cap_oom: |lr|::RetentionSliceCounts = |entry|::tte_retain_live_applications_into(
+    let cap_oom: |lr|::RetentionSliceCounts = |lr|::lr_retain_live_applications_into(
         @parents[..],
         @removed[..],
         @live_m[..],
@@ -395,7 +402,7 @@ public machine test_live_application_retention_unbounded_heapsort_and_capacity(
     assert_check(cap_oom.status == |lr|::LR_ERR_OVERFLOW);
 
     // Fail-closed negative twin 2: undersized `retained_data_out` (79 < 80) fails closed.
-    let data_oom: |lr|::RetentionSliceCounts = |entry|::tte_retain_live_applications_into(
+    let data_oom: |lr|::RetentionSliceCounts = |lr|::lr_retain_live_applications_into(
         @parents[..],
         @removed[..],
         @live_m[..],

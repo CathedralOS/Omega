@@ -2618,7 +2618,7 @@ fn avx2_f32x8_min_max_and_converts_encode_validate_and_reject_bit_flips() {
 }
 
 #[test]
-fn byte_and_word_ymm_forms_emit_one_instruction_with_exact_operands() {
+fn packed_integer_ymm_forms_emit_one_instruction_with_exact_operands() {
     let physical = crate::validated_x86_64_physical_register_model();
     let cases: &[(Kind, Family, &[&str], &[u8])] = &[
         (
@@ -2650,6 +2650,48 @@ fn byte_and_word_ymm_forms_emit_one_instruction_with_exact_operands() {
             Family::PackedSaturatingAddI8x32Reg,
             &["ymm1", "ymm2", "ymm0"],
             &[0xc5, 0xf5, 0xec, 0xc2],
+        ),
+        (
+            Kind::PackedSaturatingAddU16x16Reg,
+            Family::PackedSaturatingAddU16x16Reg,
+            &["ymm1", "ymm2", "ymm0"],
+            &[0xc5, 0xf5, 0xdd, 0xc2],
+        ),
+        (
+            Kind::PackedSaturatingSubU16x16Reg,
+            Family::PackedSaturatingSubU16x16Reg,
+            &["ymm1", "ymm2", "ymm0"],
+            &[0xc5, 0xf5, 0xd9, 0xc2],
+        ),
+        (
+            Kind::PackedCmpEqI16x16Reg,
+            Family::PackedCmpEqI16x16Reg,
+            &["ymm1", "ymm2", "ymm0"],
+            &[0xc5, 0xf5, 0x75, 0xc2],
+        ),
+        (
+            Kind::PackedAddI64x4Reg,
+            Family::PackedAddI64x4Reg,
+            &["ymm1", "ymm2", "ymm0"],
+            &[0xc5, 0xf5, 0xd4, 0xc2],
+        ),
+        (
+            Kind::PackedSubI64x4Reg,
+            Family::PackedSubI64x4Reg,
+            &["ymm1", "ymm2", "ymm0"],
+            &[0xc5, 0xf5, 0xfb, 0xc2],
+        ),
+        (
+            Kind::PackedCmpEqI64x4Reg,
+            Family::PackedCmpEqI64x4Reg,
+            &["ymm1", "ymm2", "ymm0"],
+            &[0xc4, 0xe2, 0x75, 0x29, 0xc2],
+        ),
+        (
+            Kind::PackedCmpGtI64x4Reg,
+            Family::PackedCmpGtI64x4Reg,
+            &["ymm1", "ymm2", "ymm0"],
+            &[0xc4, 0xe2, 0x75, 0x37, 0xc2],
         ),
         (
             Kind::PackedSaturatingSubI8x32Reg,

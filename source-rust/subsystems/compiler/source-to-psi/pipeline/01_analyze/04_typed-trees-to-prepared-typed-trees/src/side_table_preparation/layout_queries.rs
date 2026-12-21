@@ -1,9 +1,7 @@
 // We compute closed `StorageGeometry` for `size_of` and `align_of` queries over primitives, fixed arrays, and non-generic records using the same placement rules as storage, leaving target-dependent carriers deferred.
 use super::{DeclarationIndex, unwrap_carrier_type_row};
 use layout_plans::{LayoutSummary, StorageGeometry};
-use numerics::integer_carrier::{FixedInteger, positive_decimal_width};
 use prepared_source::side_table::{PreparedConstValue, PreparedSideTable};
-use symbol_resolved_trees::side_table::ResolvedSideTable;
 use syntax_trees::expression::StaticMachineArgument;
 use syntax_trees::item::{DataMember, Item};
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
@@ -12,46 +10,25 @@ use typed_trees::side_table::{FixedArrayExtent, TypeId, TypeKind, TypedSideTable
 pub(super) fn geometry(
     syntax: &SyntaxTrees,
     dense: &DenseSyntaxIndex,
-    resolved: &ResolvedSideTable,
+    expression_slot: u32,
     typed: &TypedSideTable,
     index: &DeclarationIndex,
     prepared: &PreparedSideTable,
     argument: &StaticMachineArgument,
 ) -> Option<StorageGeometry> {
-    let symbol = if argument.type_reference.is_valid() {
-        let ty = typed.type_reference_type(dense.type_reference_slot(argument.type_reference)?)?;
-        let row = typed.type_pool.row(ty)?;
-        if row.kind != TypeKind::Data {
-            return primitive(typed, ty, layout_planning::standalone_integer_geometry);
-        }
-        row.data_first
+    let ty = if argument.type_reference.is_valid() {
+        typed.type_reference_type(dense.type_reference_slot(argument.type_reference)?)?
     } else {
-        let [name] = argument.path.as_ref() else {
-            return None;
-        };
-        if argument.application.is_some() {
-            return None;
-        }
-        // A bare path has no type-reference slot. Use the declaration
-        // selected at this occurrence, including qualified names.
-        if let Some(symbol) = resolved.static_data_argument(name.source_span()) {
-            symbol.raw()
-        } else {
-            return match name.as_str(syntax) {
-                "unit" | "Unit" => Some(unit()),
-                "bool" => Some(word(1)),
-                "f32" | "char" => Some(word(4)),
-                "f64" | "address" | "usize" | "isize" => Some(word(8)),
-                name => {
-                    let width = match name.strip_prefix("bool") {
-                        Some(digits) => positive_decimal_width(digits)?.get(),
-                        None => FixedInteger::from_decimal_spelling(name)?.width(),
-                    };
-                    layout_planning::standalone_integer_geometry(u16::try_from(width).ok()?)
-                }
-            };
-        }
+        typed.applied_call_argument(expression_slot, 0)?
     };
+    if matches!(ty, TypeId::ADDRESS | TypeId::ISIZE) {
+        return Some(word(8));
+    }
+    let row = typed.type_pool.row(ty)?;
+    if row.kind != TypeKind::Data {
+        return primitive(typed, ty, layout_planning::standalone_integer_geometry);
+    }
+    let symbol = row.data_first;
     let [(_, handle)] = index.data_items_for_symbol(symbol) else {
         return None;
     };

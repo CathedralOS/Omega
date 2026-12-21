@@ -1,0 +1,260 @@
+use activation/receiver_inputs_test.omg as fixtures;
+use activation/returned_layout.omg as result;
+use {omega}/language/core/memory/layout.omg;
+use {omega_interpreter}/memory/storage.omg;
+use {omega_interpreter}/instructions/values.omg;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+
+public trait ReturnedLayoutTests {
+    machine run(
+        buffers: @mutable |fixtures|::Buffers
+    )
+        terminates?
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool
+)
+    crashes? Trap {
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+data Fixture {
+    writer: |wire|::WireWriter;
+    bytes: [u8; 1024];
+    names: [|prefix|::IdentitySlot; 18];
+    records: [|catalog|::StructuralRow; 3];
+    contract: |callable|::MachineContractSummary;
+}
+
+machine name(
+    fixture: @mutable Fixture,
+    identity: u64,
+    text: @[u8]
+)
+    requires identity < fixture.names.length
+    crashes? Trap {
+    let start: u64 = fixture.writer.offset;
+    check(|wire|::write_bytes(@mutable fixture.writer, @mutable fixture.bytes[..], text) == |codec|::CODEC_OK);
+    fixture.names[identity] = |prefix|::IdentitySlot { start: start, end: fixture.writer.offset };
+}
+
+machine field(
+    fixture: @mutable Fixture,
+    identity: u32,
+    child: u64
+)
+    crashes? Trap {
+    mutable member: |fields|::FieldDeclaration;
+    member.header = |fields|::StructuralFieldHeader {
+        field_id: 90 + (identity as u64),
+        identity: identity,
+        declaration_identity: identity,
+        relevance: |fields|::TAG_RELEVANCE_RELEVANT,
+        ..
+    };
+    member.field_type = match {
+        child != 0 -> |fields|::FieldType::Structural { type_id: child },
+        identity == 4 -> |fields|::FieldType::Scalar {
+                value: |places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN, .. }
+            },
+        _ ->
+            |fields|::FieldType::Scalar {
+                value: |places|::ScalarTypeWire {
+                    tag: |places|::SCALAR_INTEGER,
+                    sub_tag: |places|::INT_WIRE_UNSIGNED,
+                    width_bits: 64,
+                    ..
+                }
+            }
+    };
+    check(|fields|::encode_field(@mutable fixture.writer, @mutable fixture.bytes[..], @member) == |codec|::CODEC_OK);
+}
+
+machine declarations(
+    fixture: @mutable Fixture
+)
+    crashes? Trap {
+    fixture.writer = |wire|::writer_new();
+    fixture.contract.result_tag = |callable|::MACHINE_RESULT_STRUCTURAL;
+    fixture.contract.result_structural_type_id = 11;
+    name(fixture, 1, "entries");
+    name(fixture, 2, "entry_count");
+    name(fixture, 3, "size_fixed");
+    name(fixture, 4, "size_is_dynamic");
+    name(fixture, 5, "align");
+    name(fixture, 6, "key");
+    name(fixture, 7, "representation");
+    name(fixture, 8, "FieldPlan::Bits");
+    name(fixture, 9, "container");
+    name(fixture, 10, "container_width");
+    name(fixture, 11, "destination_lsb");
+    name(fixture, 12, "source_lsb");
+    name(fixture, 13, "width");
+    name(fixture, 14, "At");
+    name(fixture, 15, "offset");
+    name(fixture, 16, "Overlay");
+    name(fixture, 17, "group");
+    fixture.records[0].header.type_id = 11;
+    fixture.records[0].header.shape.shape_tag = |types|::TAG_RECORD_PACKED;
+    fixture.records[0].header.shape.offset = fixture.writer.offset;
+    fixture.records[0].field_count = 5;
+    check(|wire|::write_u32(@mutable fixture.writer, @mutable fixture.bytes[..], 5) == 0);
+    field(fixture, 5, 0);
+    field(fixture, 2, 0);
+    field(fixture, 3, 0);
+    field(fixture, 4, 0);
+    field(fixture, 1, 12);
+    fixture.records[0].payload_end = fixture.writer.offset;
+    fixture.records[1].header.type_id = 13;
+    fixture.records[1].header.shape.shape_tag = |types|::TAG_RECORD_PACKED;
+    fixture.records[1].header.shape.offset = fixture.writer.offset;
+    fixture.records[1].field_count = 2;
+    check(|wire|::write_u32(@mutable fixture.writer, @mutable fixture.bytes[..], 2) == 0);
+    field(fixture, 7, 14);
+    field(fixture, 6, 0);
+    fixture.records[1].payload_end = fixture.writer.offset;
+    fixture.records[2].header.type_id = 14;
+    fixture.records[2].header.shape.shape_tag = |types|::TAG_SUM;
+    fixture.records[2].header.shape.offset = fixture.writer.offset;
+    fixture.records[2].cases_start = fixture.writer.offset;
+    fixture.records[2].case_count = 3;
+    check(|wire|::write_u32(@mutable fixture.writer, @mutable fixture.bytes[..], 3) == 0);
+    check(|types|::encode_case_header(@mutable fixture.writer, @mutable fixture.bytes[..], 8, 51, 8, 5) == 0);
+    field(fixture, 13, 0);
+    field(fixture, 10, 0);
+    field(fixture, 11, 0);
+    field(fixture, 12, 0);
+    field(fixture, 9, 0);
+    check(|types|::encode_case_header(@mutable fixture.writer, @mutable fixture.bytes[..], 14, 52, 14, 1) == 0);
+    field(fixture, 15, 0);
+    check(|types|::encode_case_header(@mutable fixture.writer, @mutable fixture.bytes[..], 16, 53, 16, 1) == 0);
+    field(fixture, 17, 0);
+    fixture.records[2].payload_end = fixture.writer.offset;
+}
+
+machine member(
+    parent: |storage|::PathKey,
+    identity: u64
+) -> |storage|::PathKey {
+    |storage|::path_append(parent, |storage|::SEG_KIND_FIELD, identity)
+}
+
+machine payload(
+    vm: @mutable |storage|::InterpreterState,
+    parent: |storage|::PathKey,
+    identity: u64,
+    bits: u64
+)
+    crashes? Trap {
+    let path: |storage|::PathKey = |storage|::path_append(parent, |storage|::SEG_KIND_CASE_FIELD, identity);
+    check(|storage|::cell_set(vm, 1, path, |values|::u64_val(bits)));
+}
+
+machine decode(
+    fixture: @Fixture,
+    vm: @|storage|::InterpreterState,
+    output: @mutable |layout|::LayoutPlan
+) -> bool {
+    |result|::read(@fixture.bytes[..], @fixture.names[..], @fixture.records[..], @fixture.contract, vm, output)
+}
+
+public machine test_projected_record_policy_owns_its_active_placements(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies ReturnedLayoutTests::run
+    terminates?
+    crashes? Trap {
+    mutable fixture: Fixture;
+    declarations(@mutable fixture);
+    mutable output: |layout|::LayoutPlan;
+    let home: |storage|::PathKey = member(|storage|::empty_path(), 33);
+    let array: |storage|::PathKey = member(home, 1);
+    let first: |storage|::PathKey = |storage|::path_append(array, |storage|::SEG_KIND_INDEX, 0);
+    let second: |storage|::PathKey = |storage|::path_append(array, |storage|::SEG_KIND_INDEX, 1);
+    let third: |storage|::PathKey = |storage|::path_append(array, |storage|::SEG_KIND_INDEX, 2);
+    let bits: |storage|::PathKey = member(first, 7);
+    let at: |storage|::PathKey = member(second, 7);
+    let overlay: |storage|::PathKey = member(third, 7);
+    check(|storage|::register_array_shape(@mutable buffers.vm, 12, 13, 64));
+    buffers.vm.next_root_id = 1;
+    check(|storage|::cell_set(@mutable buffers.vm, 1, member(home, 2), |values|::u64_val(3)));
+    check(|storage|::cell_set(@mutable buffers.vm, 1, member(home, 3), |values|::u64_val(16)));
+    check(|storage|::cell_set(@mutable buffers.vm, 1, member(home, 5), |values|::u64_val(8)));
+    check(|storage|::cell_set(@mutable buffers.vm, 1, member(first, 6), |values|::u64_val(18446744073709551615)));
+    check(|storage|::cell_set(@mutable buffers.vm, 1, member(second, 6), |values|::u64_val(42)));
+    check(|storage|::cell_set(@mutable buffers.vm, 1, member(third, 6), |values|::u64_val(42)));
+    check(|storage|::case_set(@mutable buffers.vm, 1, bits, 51));
+    check(|storage|::case_set(@mutable buffers.vm, 1, at, 52));
+    check(|storage|::case_set(@mutable buffers.vm, 1, overlay, 53));
+    payload(@mutable buffers.vm, bits, 9, 1);
+    payload(@mutable buffers.vm, bits, 10, 8);
+    payload(@mutable buffers.vm, bits, 11, 2);
+    payload(@mutable buffers.vm, bits, 12, 3);
+    payload(@mutable buffers.vm, bits, 13, 4);
+    payload(@mutable buffers.vm, at, 15, 8);
+    // A common field at the same identity cannot supply a case argument.
+    check(|storage|::cell_set(@mutable buffers.vm, 1, member(overlay, 17), |values|::u64_val(99)));
+    check(!decode(@fixture, @buffers.vm, @mutable output));
+    let binding: |storage|::PlaceBinding = |storage|::PlaceBinding {
+        root_id: 1,
+        path: home,
+        type_id: 11,
+        access: |tags|::ACCESS_OWNED,
+        kind: |storage|::PLACE_HOME,
+        ..
+    };
+    buffers.vm.entry_result = |storage|::EntryResult::Structural { binding: binding };
+    check(!decode(@fixture, @buffers.vm, @mutable output) && output.entry_count == 0 && output.align == 0);
+    payload(@mutable buffers.vm, overlay, 17, 77);
+    check(decode(@fixture, @buffers.vm, @mutable output));
+    check(output.entry_count == 3 && output.align == 8 && output.size_fixed == 16 && !output.size_is_dynamic);
+    check(output.entries[0].key == 18446744073709551615 && output.entries[1].key == 42 && output.entries[2].key == 42);
+    check(
+        match output.entries[0].representation {
+            |layout|::FieldPlan::Bits { container, container_width, destination_lsb, source_lsb, width } ->
+                container == 1 && container_width == 8 && destination_lsb == 2 && source_lsb == 3 && width == 4,
+            _ -> false
+        }
+    );
+    check(
+        match output.entries[1].representation {
+            |layout|::FieldPlan::At { offset } -> offset == 8,
+            _ -> false
+        }
+    );
+    check(
+        match output.entries[2].representation {
+            |layout|::FieldPlan::Overlay { group } -> group == 77,
+            _ -> false
+        }
+    );
+    fixture.contract.result_structural_type_id = 13;
+    check(!decode(@fixture, @buffers.vm, @mutable output) && output.entry_count == 0 && output.align == 0);
+    fixture.contract.result_structural_type_id = 11;
+    buffers.vm.array_shapes[0].extent = 63;
+    check(!decode(@fixture, @buffers.vm, @mutable output));
+    buffers.vm.array_shapes[0].extent = 64;
+    check(|storage|::cell_set(@mutable buffers.vm, 1, member(home, 2), |values|::u64_val(65)));
+    check(!decode(@fixture, @buffers.vm, @mutable output));
+    check(|storage|::cell_set(@mutable buffers.vm, 1, member(home, 2), |values|::u64_val(1)));
+    check(decode(@fixture, @buffers.vm, @mutable output) && output.entry_count == 1);
+    check(|storage|::cell_set(@mutable buffers.vm, 1, member(home, 4), |values|::u64_val(0)));
+    check(!decode(@fixture, @buffers.vm, @mutable output));
+    check(|storage|::cell_set(@mutable buffers.vm, 1, member(home, 4), |values|::bool_val(true)));
+    check(decode(@fixture, @buffers.vm, @mutable output) && output.size_is_dynamic);
+}

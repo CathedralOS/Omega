@@ -6,7 +6,7 @@
 use super::callback_thunks::PlannedPrivateBody;
 use crate::driver::register::compile_body::PreparedPhysicalBody;
 use diagnostics::Diagnostic;
-use image_emission::{CallbackStackBody, CallbackStackError, derive_callback_stack};
+use entry_planning::{CallbackStackEntry, CallbackStackError, derive_callback_stack};
 use machine_code::physical_stack::StackDemand;
 use provider_admission::realization_error;
 
@@ -16,11 +16,16 @@ pub(super) fn plan(
     cohort_member: Option<semantic_vocabulary::MachineId>,
 ) -> Result<StackDemand, Vec<Diagnostic>> {
     derive_callback_stack(
-        describe(body, 0),
+        &body.stage.facts().physical.stack,
         cohort_member,
-        private,
-        |body| body.identity,
-        describe_private,
+        private.iter().map(|private| CallbackStackEntry {
+            identity: private.identity,
+            program: &private.callable.body.stage.facts().physical.stack,
+            bridge: private
+                .entry
+                .bridge()
+                .map(|bridge| (bridge.frame_bytes(), bridge.call_stack_bias())),
+        }),
     )
     .map_err(|error| {
         let reason = match error {
@@ -37,38 +42,4 @@ pub(super) fn plan(
         };
         realization_error("physical program stack", reason)
     })
-}
-
-fn describe_private(private: &PlannedPrivateBody) -> CallbackStackBody<'_> {
-    // Include both the entry bridge's own frame and its call-stack alignment
-    // bias so the caller's worst-case stack budget covers the full trampoline.
-    let cost = private.entry.bridge().map_or(0, |bridge| {
-        u64::from(bridge.frame_bytes()) + u64::from(bridge.call_stack_bias())
-    });
-    describe(&private.callable.body, cost)
-}
-
-fn describe(body: &PreparedPhysicalBody, entry_cost: u64) -> CallbackStackBody<'_> {
-    let entry = body.stage.program().frame.instructions.entry;
-    let program = &body.stage.facts().physical.stack;
-    let callback_count: usize = program
-        .functions
-        .iter()
-        .flat_map(|function| &function.foreign_calls)
-        .map(|call| call.invoked_callbacks.len())
-        .sum();
-    let mut callbacks = Vec::with_capacity(callback_count);
-    if callback_count > 0 {
-        for function in &program.functions {
-            for call in &function.foreign_calls {
-                callbacks.extend_from_slice(&call.invoked_callbacks);
-            }
-        }
-    }
-    CallbackStackBody {
-        program,
-        entry,
-        callbacks,
-        entry_cost,
-    }
 }

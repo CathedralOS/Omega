@@ -1648,6 +1648,7 @@ dependencies = [
  "diagnostics",
  "frame-admission",
  "function-identity",
+ "installation-admission",
  "machine-code",
  "post-allocation-machine",
  "register-model",
@@ -2448,6 +2449,7 @@ dependencies = [
 name = "selected-instructions-to-bound-framed-machine"
 version = "0.1.0"
 dependencies = [
+ "arena",
  "calling-conventions",
  "diagnostics",
  "frame-admission",
@@ -3441,8 +3443,10 @@ dependencies = [
  "build-providers",
  "calling-conventions",
  "diagnostics",
+ "language-core",
  "native-behavior-exclusions",
  "optimization-unit",
+ "optimization-unit-semantics",
  "provider-admission",
  "provider-correspondence",
  "psi-authorization",
@@ -3457,6 +3461,7 @@ dependencies = [
  "terminal-codec",
  "terminal-psi",
  "terminal-semantics",
+ "terminal-work",
 ]
 
 [[package]]

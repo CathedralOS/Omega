@@ -11,7 +11,7 @@ use machine_code::physical_stack::{
 use semantic_vocabulary::MachineId;
 
 use crate::ObjectArtifact;
-use crate::callback_stack::{self, CallbackStackBody};
+use machine_code::callback_stack::{self, CallbackStackBody};
 use machine_code::physical_stack::StackDemandError;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -154,17 +154,17 @@ fn a_signature_returning_a_generic_with_const_operands_is_readable() {
 
 const STD: &str = "9bc43b1779c3ad076eaf4d547d76025beac9cb005957e9c0f39cff1121519d4f";
 const STD_FOREIGN_BINDING_CALLABLE: &str = r#"20:conformance-callable19:appkit_load_binding177:named-callable(path(nominal\(package-owner\(32:9bc43b1779c3ad076eaf4d547d76025beac9cb005957e9c0f39cff1121519d4f\)\,path\(appkit_load_binding\)\)),parameters(),result-dispatch())19:appkit_load_binding7:machine224:11:result-type206:14:signature-type178:generic(name(nominal\(toolchain-source-owner\(32:9ced29a4dddb319ba059ac16618d7e595ebb8d643d3a3b9f51c56245361ce613\)\,path\(ForeignBinding\)\)),integer(50),integer(18),integer(0))5:named"#;
-const STD_FIXED_VEC_SIGNATURE: &str = r#"14:signature-type196:generic(name(nominal\(toolchain-source-owner\(32:6ec9951bfbb8a2f30edae4b9e6cd09fc324f6bde87f5e557df4a72997cc3fc16\)\,path\(FixedVec\)\)),named(name(type-parameter:1)),const-name(type-parameter:2))23:7:generic5:named5:named"#;
-const STD_FIXED_VEC_REFERENCE_SIGNATURE: &str = r#"14:signature-type201:ref(generic(name(nominal\(toolchain-source-owner\(32:6ec9951bfbb8a2f30edae4b9e6cd09fc324f6bde87f5e557df4a72997cc3fc16\)\,path\(FixedVec\)\)),named(name(type-parameter:1)),const-name(type-parameter:2)))45:9:reference6:elided23:7:generic5:named5:named"#;
+const STD_READINGS_SIGNATURE: &str = r#"14:signature-type196:generic(name(nominal\(toolchain-source-owner\(32:6ec9951bfbb8a2f30edae4b9e6cd09fc324f6bde87f5e557df4a72997cc3fc16\)\,path\(Readings\)\)),named(name(type-parameter:1)),const-name(type-parameter:2))23:7:generic5:named5:named"#;
+const STD_READINGS_REFERENCE_SIGNATURE: &str = r#"14:signature-type201:ref(generic(name(nominal\(toolchain-source-owner\(32:6ec9951bfbb8a2f30edae4b9e6cd09fc324f6bde87f5e557df4a72997cc3fc16\)\,path\(Readings\)\)),named(name(type-parameter:1)),const-name(type-parameter:2)))45:9:reference6:elided23:7:generic5:named5:named"#;
 
 #[test]
 fn std_identities_with_const_operands_are_readable() {
     let std = package(STD);
     let mut accepting = Visitor::new(move |identity| identity == std, roomy());
     assert_eq!(accepting.nominal_path(STD_FOREIGN_BINDING_CALLABLE), Ok(()));
-    assert_eq!(accepting.type_identity(STD_FIXED_VEC_SIGNATURE), Ok(()));
+    assert_eq!(accepting.type_identity(STD_READINGS_SIGNATURE), Ok(()));
     assert_eq!(
-        accepting.type_identity(STD_FIXED_VEC_REFERENCE_SIGNATURE),
+        accepting.type_identity(STD_READINGS_REFERENCE_SIGNATURE),
         Ok(())
     );
     assert_eq!(accepting.unreadable_identity(), None);

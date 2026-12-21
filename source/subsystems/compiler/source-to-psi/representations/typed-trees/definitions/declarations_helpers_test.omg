@@ -44,6 +44,9 @@ public machine test_calling_vocabulary_pairing_ordering_and_refusals(
 )
     satisfies DeclHelpersTests::run
     crashes? Trap {
+    let empty_row: |cv|::CallingTraitRow = |cv|::CallingTraitRow { .. };
+    assert_yes(!|cv|::cv_has_calling_interface(empty_row, empty_row));
+
     // File 20 (out of order): valid Calling(10) + CallingPolicy(11) with Impl binder.
     bufs.traits[0u64] = |cv|::CallingTraitRow {
         symbol: 10u32,

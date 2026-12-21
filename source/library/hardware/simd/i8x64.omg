@@ -1,0 +1,390 @@
+use {omega}/language/core/hardware/x86_64.omg as x86;
+use simd/i8x32.omg;
+use simd/mask.omg;
+use simd/simd.omg;
+
+public machine low(
+    input: @|simd|::Lanes<i8, 64>
+) -> |simd|::Lanes<i8, 32> {
+    let part: @[i8; 32] = @input.values[0..32] as @[i8; 32];
+    |simd|::Lanes { values: $part }
+}
+
+public machine high(
+    input: @|simd|::Lanes<i8, 64>
+) -> |simd|::Lanes<i8, 32> {
+    let part: @[i8; 32] = @input.values[32..64] as @[i8; 32];
+    |simd|::Lanes { values: $part }
+}
+
+public machine from_halves(
+    lo: @|simd|::Lanes<i8, 32>,
+    hi: @|simd|::Lanes<i8, 32>
+) -> |simd|::Lanes<i8, 64> {
+    mutable values: [i8; 64];
+    let first: @mutable [i8; 32] = @mutable values[0..32] as @mutable [i8; 32];
+    $first = lo.values;
+    let second: @mutable [i8; 32] = @mutable values[32..64] as @mutable [i8; 32];
+    $second = hi.values;
+    |simd|::Lanes { values: values }
+}
+
+public machine load(
+    source: @[i8; 64]
+) -> |simd|::Lanes<i8, 64> {
+    |simd|::Lanes { values: $source }
+}
+
+public machine store(
+    destination: @mutable [i8; 64],
+    value: @|simd|::Lanes<i8, 64>
+) {
+    $destination = value.values;
+}
+
+public machine splat(
+    value: i8
+) -> |simd|::Lanes<i8, 64> {
+    |simd|::i8x64(value)
+}
+
+public machine wrapping_add(
+    left: @|simd|::Lanes<i8, 64>,
+    right: @|simd|::Lanes<i8, 64>
+) -> |simd|::Lanes<i8, 64>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    mutable values: [i8; 64];
+    vpaddb_i8x64(@write values, left, right);
+    |simd|::Lanes { values: values }
+}
+
+asm machine vpaddb_i8x64(
+    destination: @write [i8; 64],
+    left: @|simd|::Lanes<i8, 64>,
+    right: @|simd|::Lanes<i8, 64>
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    vpaddb_i8x64 $destination, left.values, right.values;
+    ret;
+}
+
+public machine wrapping_sub(
+    left: @|simd|::Lanes<i8, 64>,
+    right: @|simd|::Lanes<i8, 64>
+) -> |simd|::Lanes<i8, 64>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    mutable values: [i8; 64];
+    vpsubb_i8x64(@write values, left, right);
+    |simd|::Lanes { values: values }
+}
+
+asm machine vpsubb_i8x64(
+    destination: @write [i8; 64],
+    left: @|simd|::Lanes<i8, 64>,
+    right: @|simd|::Lanes<i8, 64>
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    vpsubb_i8x64 $destination, left.values, right.values;
+    ret;
+}
+
+public machine bit_and(
+    left: @|simd|::Lanes<i8, 64>,
+    right: @|simd|::Lanes<i8, 64>
+) -> |simd|::Lanes<i8, 64>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    mutable values: [i8; 64];
+    vpand_i8x64(@write values, left, right);
+    |simd|::Lanes { values: values }
+}
+
+asm machine vpand_i8x64(
+    destination: @write [i8; 64],
+    left: @|simd|::Lanes<i8, 64>,
+    right: @|simd|::Lanes<i8, 64>
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    vpand_i8x64 $destination, left.values, right.values;
+    ret;
+}
+
+public machine bit_or(
+    left: @|simd|::Lanes<i8, 64>,
+    right: @|simd|::Lanes<i8, 64>
+) -> |simd|::Lanes<i8, 64>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    mutable values: [i8; 64];
+    vpor_i8x64(@write values, left, right);
+    |simd|::Lanes { values: values }
+}
+
+asm machine vpor_i8x64(
+    destination: @write [i8; 64],
+    left: @|simd|::Lanes<i8, 64>,
+    right: @|simd|::Lanes<i8, 64>
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    vpor_i8x64 $destination, left.values, right.values;
+    ret;
+}
+
+public machine bit_xor(
+    left: @|simd|::Lanes<i8, 64>,
+    right: @|simd|::Lanes<i8, 64>
+) -> |simd|::Lanes<i8, 64>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    mutable values: [i8; 64];
+    vpxor_i8x64(@write values, left, right);
+    |simd|::Lanes { values: values }
+}
+
+asm machine vpxor_i8x64(
+    destination: @write [i8; 64],
+    left: @|simd|::Lanes<i8, 64>,
+    right: @|simd|::Lanes<i8, 64>
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    vpxor_i8x64 $destination, left.values, right.values;
+    ret;
+}
+
+machine join_mask(
+    low_result: @|mask|::Mask<u8, 32>,
+    high_result: @|mask|::Mask<u8, 32>
+) -> |mask|::Mask<u8, 64> {
+    mutable lanes: [u8; 64];
+    let first: @mutable [u8; 32] = @mutable lanes[0..32] as @mutable [u8; 32];
+    $first = low_result.lanes;
+    let second: @mutable [u8; 32] = @mutable lanes[32..64] as @mutable [u8; 32];
+    $second = high_result.lanes;
+    |mask|::Mask { lanes: lanes }
+}
+
+public machine cmp_eq(
+    left: @|simd|::Lanes<i8, 64>,
+    right: @|simd|::Lanes<i8, 64>
+) -> |mask|::Mask<u8, 64>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let left_low: |simd|::Lanes<i8, 32> = low(left);
+    let right_low: |simd|::Lanes<i8, 32> = low(right);
+    let low_result: |mask|::Mask<u8, 32> = |i8x32|::cmp_eq(@left_low, @right_low);
+    let left_high: |simd|::Lanes<i8, 32> = high(left);
+    let right_high: |simd|::Lanes<i8, 32> = high(right);
+    let high_result: |mask|::Mask<u8, 32> = |i8x32|::cmp_eq(@left_high, @right_high);
+    join_mask(@low_result, @high_result)
+}
+
+public machine saturating_add(
+    left: @|simd|::Lanes<i8, 64>,
+    right: @|simd|::Lanes<i8, 64>
+) -> |simd|::Lanes<i8, 64>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    mutable values: [i8; 64];
+    vpaddsb_i8x64(@write values, left, right);
+    |simd|::Lanes { values: values }
+}
+
+asm machine vpaddsb_i8x64(
+    destination: @write [i8; 64],
+    left: @|simd|::Lanes<i8, 64>,
+    right: @|simd|::Lanes<i8, 64>
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    vpaddsb_i8x64 $destination, left.values, right.values;
+    ret;
+}
+
+public machine saturating_sub(
+    left: @|simd|::Lanes<i8, 64>,
+    right: @|simd|::Lanes<i8, 64>
+) -> |simd|::Lanes<i8, 64>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    mutable values: [i8; 64];
+    vpsubsb_i8x64(@write values, left, right);
+    |simd|::Lanes { values: values }
+}
+
+asm machine vpsubsb_i8x64(
+    destination: @write [i8; 64],
+    left: @|simd|::Lanes<i8, 64>,
+    right: @|simd|::Lanes<i8, 64>
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    vpsubsb_i8x64 $destination, left.values, right.values;
+    ret;
+}
+
+public machine min(
+    left: @|simd|::Lanes<i8, 64>,
+    right: @|simd|::Lanes<i8, 64>
+) -> |simd|::Lanes<i8, 64>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    mutable values: [i8; 64];
+    vpminsb_i8x64(@write values, left, right);
+    |simd|::Lanes { values: values }
+}
+
+asm machine vpminsb_i8x64(
+    destination: @write [i8; 64],
+    left: @|simd|::Lanes<i8, 64>,
+    right: @|simd|::Lanes<i8, 64>
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    vpminsb_i8x64 $destination, left.values, right.values;
+    ret;
+}
+
+public machine max(
+    left: @|simd|::Lanes<i8, 64>,
+    right: @|simd|::Lanes<i8, 64>
+) -> |simd|::Lanes<i8, 64>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    mutable values: [i8; 64];
+    vpmaxsb_i8x64(@write values, left, right);
+    |simd|::Lanes { values: values }
+}
+
+asm machine vpmaxsb_i8x64(
+    destination: @write [i8; 64],
+    left: @|simd|::Lanes<i8, 64>,
+    right: @|simd|::Lanes<i8, 64>
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    vpmaxsb_i8x64 $destination, left.values, right.values;
+    ret;
+}
+
+public machine cmp_gt(
+    left: @|simd|::Lanes<i8, 64>,
+    right: @|simd|::Lanes<i8, 64>
+) -> |mask|::Mask<u8, 64>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let left_low: |simd|::Lanes<i8, 32> = low(left);
+    let right_low: |simd|::Lanes<i8, 32> = low(right);
+    let low_result: |mask|::Mask<u8, 32> = |i8x32|::cmp_gt(@left_low, @right_low);
+    let left_high: |simd|::Lanes<i8, 32> = high(left);
+    let right_high: |simd|::Lanes<i8, 32> = high(right);
+    let high_result: |mask|::Mask<u8, 32> = |i8x32|::cmp_gt(@left_high, @right_high);
+    join_mask(@low_result, @high_result)
+}
+
+public machine bit_not(
+    input: @|simd|::Lanes<i8, 64>
+) -> |simd|::Lanes<i8, 64>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let ones: |simd|::Lanes<i8, 64> = splat(-1i8);
+    bit_xor(input, @ones)
+}
+
+public machine bit_and_not(
+    left: @|simd|::Lanes<i8, 64>,
+    right: @|simd|::Lanes<i8, 64>
+) -> |simd|::Lanes<i8, 64>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let inverted: |simd|::Lanes<i8, 64> = bit_not(left);
+    bit_and(@inverted, right)
+}
+
+public machine cmp_lt(
+    left: @|simd|::Lanes<i8, 64>,
+    right: @|simd|::Lanes<i8, 64>
+) -> |mask|::Mask<u8, 64>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    cmp_gt(right, left)
+}
+
+machine invert_mask(
+    input: @|mask|::Mask<u8, 64>
+) -> |mask|::Mask<u8, 64>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let signed: @[i8; 64] = @input.lanes as @[i8; 64];
+    let bits: |simd|::Lanes<i8, 64> = load(signed);
+    let inverted: |simd|::Lanes<i8, 64> = bit_not(@bits);
+    let lanes: @[u8; 64] = @inverted.values as @[u8; 64];
+    |mask|::Mask { lanes: $lanes }
+}
+
+public machine cmp_ne(
+    left: @|simd|::Lanes<i8, 64>,
+    right: @|simd|::Lanes<i8, 64>
+) -> |mask|::Mask<u8, 64>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let opposite: |mask|::Mask<u8, 64> = cmp_eq(left, right);
+    invert_mask(@opposite)
+}
+
+public machine cmp_ge(
+    left: @|simd|::Lanes<i8, 64>,
+    right: @|simd|::Lanes<i8, 64>
+) -> |mask|::Mask<u8, 64>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let opposite: |mask|::Mask<u8, 64> = cmp_lt(left, right);
+    invert_mask(@opposite)
+}
+
+public machine cmp_le(
+    left: @|simd|::Lanes<i8, 64>,
+    right: @|simd|::Lanes<i8, 64>
+) -> |mask|::Mask<u8, 64>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let opposite: |mask|::Mask<u8, 64> = cmp_gt(left, right);
+    invert_mask(@opposite)
+}
+
+public machine to_u8x64(
+    input: @|simd|::Lanes<i8, 64>
+) -> |simd|::Lanes<u8, 64>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let bits: @[u8; 64] = @input.values as @[u8; 64];
+    |simd|::Lanes { values: $bits }
+}
+
+public machine from_u8x64(
+    input: @|simd|::Lanes<u8, 64>
+) -> |simd|::Lanes<i8, 64>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let bits: @[i8; 64] = @input.values as @[i8; 64];
+    |simd|::Lanes { values: $bits }
+}
+
+public machine select(
+    predicate: @|mask|::Mask<u8, 64>,
+    when_true: @|simd|::Lanes<i8, 64>,
+    when_false: @|simd|::Lanes<i8, 64>
+) -> |simd|::Lanes<i8, 64>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let bytes: |simd|::Lanes<u8, 64> = |simd|::Lanes { values: predicate.lanes };
+    let bits: |simd|::Lanes<i8, 64> = from_u8x64(@bytes);
+    let selected: |simd|::Lanes<i8, 64> = bit_and(@bits, when_true);
+    let remaining: |simd|::Lanes<i8, 64> = bit_and_not(@bits, when_false);
+    bit_or(@selected, @remaining)
+}
+
+public machine clamp(
+    input: @|simd|::Lanes<i8, 64>,
+    lower: @|simd|::Lanes<i8, 64>,
+    upper: @|simd|::Lanes<i8, 64>
+) -> |simd|::Lanes<i8, 64>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let bounded: |simd|::Lanes<i8, 64> = max(input, lower);
+    min(@bounded, upper)
+}
+
+public machine wrapping_neg(
+    input: @|simd|::Lanes<i8, 64>
+) -> |simd|::Lanes<i8, 64>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let zero: |simd|::Lanes<i8, 64> = splat(0i8);
+    wrapping_sub(@zero, input)
+}
+
+public machine wrapping_abs(
+    input: @|simd|::Lanes<i8, 64>
+) -> |simd|::Lanes<i8, 64>
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let lower: |simd|::Lanes<i8, 32> = low(input);
+    let upper: |simd|::Lanes<i8, 32> = high(input);
+    let first: |simd|::Lanes<i8, 32> = |i8x32|::wrapping_abs(@lower);
+    let second: |simd|::Lanes<i8, 32> = |i8x32|::wrapping_abs(@upper);
+    from_halves(@first, @second)
+}

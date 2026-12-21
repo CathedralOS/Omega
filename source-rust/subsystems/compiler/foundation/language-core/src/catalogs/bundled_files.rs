@@ -33,7 +33,6 @@ macro_rules! bundled_library_files {
             CoreExtent => "core/memory/extent.omg",
             CoreExternalBinding => "core/process/external_binding.omg",
             CoreFilesystemAuthority => "core/authority/filesystem_authority.omg",
-            CoreFixedVec => "core/collections/fixed_vec.omg",
             CoreFloatFormat => "core/float/float_format.omg",
             CoreFloatMeaning => "core/float/float_meaning.omg",
             CoreFloatOperations => "core/float/float_operations.omg",

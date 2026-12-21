@@ -155,6 +155,7 @@ public const LOWER_REFUSAL_INVALID_TRANSITION: u8 = 7u8;
 public const LOWER_REFUSAL_INVALID_POLICY: u8 = 8u8;
 public const LOWER_REFUSAL_MACHINE_SUPPLY: u8 = 9u8;
 public const LOWER_REFUSAL_SUSPENSION_POSITION: u8 = 10u8;
+public const LOWER_REFUSAL_INTEGER_LANDING: u8 = 11u8;
 
 public data LoweredMachine [copy] {
     sym_id: u32;

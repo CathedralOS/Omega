@@ -477,15 +477,7 @@ machine payload(
                 }
             }
         },
-        tag == |types|::TAG_ATOMIC_CELL -> {
-            mutable resident: |fields|::FieldType;
-            let status: u8 = |fields|::decode_field_type(reader, bytes, @mutable resident);
-            transition {
-                status != |codec|::CODEC_OK -> status,
-                valid_runtime_type(resident, tag, type_ids) -> |codec|::CODEC_OK,
-                _ -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
-            }
-        },
+        tag == |types|::TAG_ATOMIC_CELL -> read_atomic_resident(reader, bytes).status,
         tag == |types|::TAG_BYTE_SEQUENCE -> {
             let carrier: |fields|::DecodeCarrier = |fields|::decode_byte_sequence_carrier(bytes, reader.offset);
             transition {
@@ -547,39 +539,62 @@ machine valid_field_type(
             match field.field_type {
                 |fields|::FieldType::Erased { identity } -> allows_opaque && identity != 0 && (identity as u64) < identity_count,
                 |fields|::FieldType::ErasedScalar { identity, value } -> allows_opaque && identity != 0 && (identity as u64) < identity_count,
-                _ -> !erased && valid_runtime_type(field.field_type, shape_tag, type_ids)
+                |fields|::FieldType::Structural { type_id } -> !erased && remember_type(type_ids, type_id),
+                |fields|::FieldType::Atomic { value as _ } -> !erased && atomic_resident(field.field_type).tag != 0,
+                |fields|::FieldType::AtomicBoundedInteger { bounds as _ } -> !erased && atomic_resident(field.field_type).tag != 0,
+                _ -> !erased
             }
         }
     }
 }
 
-// Match StructuralFieldType::atomic_cell_type. Only a plain unsigned
-// 128-bit integer qualifies for the compare-exchange-only exception.
-machine valid_runtime_type(
-    field_type: |fields|::FieldType,
-    shape_tag: u8,
-    type_ids: @mutable [u64]
-) -> bool {
-    let allows_non_atomic: bool = shape_tag != |types|::TAG_ATOMIC_CELL;
-    match field_type {
+// A cell carries a complete structural field type, including the domain
+// endpoints of a bounded integer. Both catalog and layout readers need
+// the same resident and must advance through the whole payload.
+public machine read_atomic_resident(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> |places|::ReadScalarTypeResult {
+    mutable field: |fields|::FieldType;
+    let status: u8 = |fields|::decode_field_type(reader, bytes, @mutable field);
+    transition status != |codec|::CODEC_OK {
+        true -> |places|::ReadScalarTypeResult { status: status, .. },
+        false -> {
+            let value: |places|::ScalarTypeWire = atomic_resident(field);
+            match value.tag == 0 {
+                true -> |places|::ReadScalarTypeResult { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
+                false -> |places|::ReadScalarTypeResult { status: |codec|::CODEC_OK, value: value }
+            }
+        }
+    }
+}
+
+// Match StructuralFieldType::atomic_cell_type. Only an unqualified u128
+// admits compare-exchange-only storage. Tag zero denotes no legal carrier.
+machine atomic_resident(
+    field: |fields|::FieldType
+) -> |places|::ScalarTypeWire {
+    match field {
         |fields|::FieldType::Atomic { value } -> {
             transition {
-                value.tag == |places|::SCALAR_BOOLEAN -> true,
-                value.tag != |places|::SCALAR_INTEGER -> false,
-                value.sub_tag == 2 && value.width_bits == 128 -> true,
-                _ -> supported_integer(value)
+                value.tag == |places|::SCALAR_BOOLEAN -> value,
+                value.tag == |places|::SCALAR_INTEGER && value.sub_tag == |places|::INT_WIRE_UNSIGNED && value.width_bits == 128 -> value,
+                _ -> hardware_integer(value)
             }
         },
-        |fields|::FieldType::AtomicBoundedInteger { bounds } -> supported_integer(bounds.integer_type),
-        |fields|::FieldType::Structural { type_id } -> allows_non_atomic && remember_type(type_ids, type_id),
-        _ -> allows_non_atomic
+        |fields|::FieldType::AtomicBoundedInteger { bounds } -> hardware_integer(bounds.integer_type),
+        _ -> |places|::ScalarTypeWire { .. }
     }
 
-    machine supported_integer(
+    machine hardware_integer(
         scalar: |places|::ScalarTypeWire
-    ) -> bool {
+    ) -> |places|::ScalarTypeWire {
         let bits: u16 = scalar.width_bits;
-        (scalar.sub_tag == 1 || scalar.sub_tag == 2) && (bits == 8 || bits == 16 || bits == 32 || bits == 64)
+        let fixed: bool = scalar.sub_tag == |places|::INT_WIRE_SIGNED || scalar.sub_tag == |places|::INT_WIRE_UNSIGNED;
+        match scalar.tag == |places|::SCALAR_INTEGER && fixed && (bits == 8 || bits == 16 || bits == 32 || bits == 64) {
+            true -> scalar,
+            false -> |places|::ScalarTypeWire { .. }
+        }
     }
 }
 
@@ -988,6 +1003,19 @@ data CaseHeader [copy] {
     declaration: u32;
     case_id: u64;
     identity: u32;
+}
+
+// Read a previously checked case up to its first field. Callers walking
+// payloads still consume the declaration, case ID and name in wire order.
+public machine read_case_field_count(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> |wire|::ReadU64Result {
+    let header: CaseHeader = read_case_header(reader, bytes);
+    match header.status == |codec|::CODEC_OK {
+        true -> |wire|::read_bounded_count(reader, bytes, 1),
+        false -> |wire|::ReadU64Result { status: header.status, value: 0 }
+    }
 }
 
 machine read_case_header(

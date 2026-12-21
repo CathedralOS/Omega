@@ -1068,12 +1068,21 @@ machine OmegaScalarCompiler::parameter_order(
     machine pair(index: i32, need: i32, row: OmegaEntryBound) {
         transition row.kind {
             OmegaEntryBoundKind::StrictOrder -> identity(index, need, row, 1, 0)
+            OmegaEntryBoundKind::SliceCapacity{inline_limit} -> capacity(index, need, row, inline_limit)
             OmegaEntryBoundKind::InclusiveOrder -> identity(index, need, row, 0, 0)
             OmegaEntryBoundKind::EqualOrder -> identity(index, need, row, 0, 1)
             OmegaEntryBoundKind::ConditionalOrder{flag_slot, flag_want, bound_strict} ->
                 conditional(index, need, row, flag_slot, flag_want, bound_strict)
             OmegaEntryBoundKind::OffsetOrder{shift} -> offset_order_row(index, need, row, shift)
             OmegaEntryBoundKind::Equation{term} -> eq_successor(index, need, row, term)
+            _ -> bound(index + 1, need)
+        }
+    }
+    machine capacity(index: i32, need: i32, row: OmegaEntryBound, inline_limit: i32) {
+        transition (need == 0) && (left_offset == 8) && (offset == 8) && (row.root == left) &&
+            (row.right == right) && (self.prove_place_bound(source, state_index, before, left, 8, -1, 64,
+                inline_limit + 1, -1, guard, truth) == 1) {
+            true -> 1
             _ -> bound(index + 1, need)
         }
     }
@@ -3185,6 +3194,36 @@ machine OmegaScalarCompiler::derived_scalar_order(
             OmegaCheckedValueKind::Call -> rf_call(lroot, fld, self.value_payloads[init_expr],
                 self.parser.call_expressions[self.parser.expressions[init_expr].payload0])
             OmegaCheckedValueKind::Place -> rf_init_place(fld, init_expr)
+            OmegaCheckedValueKind::JoinedMatchValue -> rf_initializer_bound(lroot, fld, init_expr)
+            OmegaCheckedValueKind::MatchExpr -> rf_initializer_bound(lroot, fld, init_expr)
+            OmegaCheckedValueKind::CaseMatch -> rf_initializer_bound(lroot, fld, init_expr)
+            OmegaCheckedValueKind::RecordLiteral -> rf_initializer_bound(lroot, fld, init_expr)
+            _ -> rf_right_entry()
+        }
+    }
+    // Reuse the result proof at the initializer. Only an immutable scalar
+    // parameter denotes the same upper endpoint at both program points.
+    machine rf_initializer_bound(lroot: i32, fld: i32, init_expr: i32) {
+        transition (self.derived_order_depth < 4) && (fld >= 0) &&
+            (self.place_offsets[left] == self.field_offsets[fld]) &&
+            (self.place_roots[left] == lroot) &&
+            (self.immutable_integer_place(state_index, right) == 1) &&
+            (self.place_fields[right] < 0) && (self.place_offsets[right] == 0) &&
+            (self.place_indirect[right] == 0) && (self.place_roots[right] < 65536) &&
+            (omega_unsigned_width(self.place_types[right]) > 0) &&
+            (self.place_types[right] == self.field_types[fld]) {
+            true -> rf_prove_initializer(lroot - 65536, fld, init_expr)
+            _ -> rf_right_entry()
+        }
+    }
+    machine rf_prove_initializer(slot: i32, fld: i32, init_expr: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.prove_result_field_param_upper(source, state_index, self.local_befores[slot],
+            init_expr, fld, self.place_roots[right], 0, strict,
+            self.local_guard_conditions[slot] - 1, self.local_guard_truths[slot], 24);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        transition ok {
+            1 -> 1
             _ -> rf_right_entry()
         }
     }
@@ -7940,6 +7979,7 @@ machine OmegaScalarCompiler::prove_index_via_slice_peer(
         transition row.kind {
             OmegaEntryBoundKind::EqualOrder -> check_eq(cursor, row)
             OmegaEntryBoundKind::InclusiveOrder -> check_incl(cursor, row)
+            OmegaEntryBoundKind::SliceCapacity{inline_limit} -> check_capacity(cursor, row)
             OmegaEntryBoundKind::SliceExtent{term, relation, fact_width} -> check_extent(cursor, row, term, relation)
             _ -> scan(cursor + 1)
         }
@@ -8006,6 +8046,13 @@ machine OmegaScalarCompiler::prove_index_via_slice_peer(
     machine check_eq_rev(cursor: i32, row: OmegaEntryBound) {
         transition (row.right == slot) && (row.root >= 0) && (row.root < 65536) && (row.root != slot) {
             true -> try_peer(cursor, row.root)
+            _ -> scan(cursor + 1)
+        }
+    }
+    machine check_capacity(cursor: i32, row: OmegaEntryBound) {
+        transition (row.right == slot) && (row.root != slot) &&
+            (self.parameter_order(source, state_index, before, row.root, 8, slot, 8, guard, truth, 0) == 1) {
+            true -> check_incl(cursor, row)
             _ -> scan(cursor + 1)
         }
     }

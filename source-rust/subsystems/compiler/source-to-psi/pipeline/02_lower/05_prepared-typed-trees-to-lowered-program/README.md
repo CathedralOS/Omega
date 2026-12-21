@@ -1,5 +1,7 @@
 # 05 - Prepared typed trees to lowered program
 
+Casts and width queries consume typed references and applied call arguments. Domain diagnostics receive the integer width separately from its display label.
+
 ## Entry and result
 
 Start at [`lower_from_side_tables`](src/side_table_lowering/side_table_lowering.rs),

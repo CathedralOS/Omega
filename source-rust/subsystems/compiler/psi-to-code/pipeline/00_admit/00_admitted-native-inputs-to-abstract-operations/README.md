@@ -13,3 +13,5 @@ All production callers enter through [`bind`](src/bind_target_program.rs) with o
 - `CallableExecutionPreparation`: binds one reachable native callable against a prepared program execution.
 
 External types (such as `target_bound_program::PreparedNativeExecution`, `native_intrinsics`, and `host_provider_inputs`) are imported from their owning crates instead of re-exported here. Internal planning and entry-selection helpers stay private in production and are exposed only under `test_support` for integration tests.
+
+After provider admission, abstract lowering seals checked boundary implementations and structural call backing with the abstract unit. Descriptor analysis uses the same checked call conversion as target lowering.

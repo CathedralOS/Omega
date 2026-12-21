@@ -1,0 +1,26 @@
+machine checked(position: u64, limit: u64) -> u64
+    requires position <= limit {
+    position
+}
+
+machine advance(first: u64, second: u64, limit: u64, pick: bool) -> u64
+    requires first <= limit && second <= limit
+    reaches none {
+    transition first < limit || second <= limit {
+        true -> {
+            let take_first: bool = first < limit && (second >= limit || pick);
+            match take_first {
+                true -> first,
+                _ -> checked(second + 1u64, limit)
+            }
+        },
+        _ -> second
+    }
+}
+
+public machine main() -> u8 {
+    match advance(42u64, 41u64, 42u64, false) == 42u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

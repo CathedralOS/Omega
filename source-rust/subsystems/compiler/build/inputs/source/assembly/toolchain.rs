@@ -1,4 +1,4 @@
-// Seeds core's compiler-default Build, toolchain Build prelude, catalog vocabulary, and on-demand float operations from captured core source.
+// Seeds core's compiler-default Build, toolchain Build prelude, catalog vocabulary, and float operations from captured core source.
 
 use super::BuildSourceSelection;
 use super::imports::{SourceRouting, load_source_frontiers, parse_admitted};
@@ -185,36 +185,8 @@ pub(super) fn seed_core_vocabulary(
         "hardware/assembly.omg",
         "hardware/code_layout.omg",
         "collections/indexing.omg",
+        "float/float_operations.omg",
     ] {
         imports.seed(core_root.join(file), scope);
     }
-}
-
-// Fast lexical pre-filter plus parsed float-literal spans so programs that never
-// mention floats avoid loading and parsing `core/float/float_operations.omg`.
-pub(super) fn sources_mention_floats(
-    source_storage: &crate::source::source_imports::SourceStorage,
-    scope: source_provenance::DependencyScope,
-) -> bool {
-    source_storage
-        .sources
-        .selected_files()
-        .filter(|file| file.dependency_scope == scope)
-        .any(|file| {
-            let text = file.source.as_ref();
-            text.contains("f32")
-                || text.contains("f64")
-                || text.contains("Float")
-                || text.contains("F32")
-                || text.contains("F64")
-        })
-        || source_storage
-            .syntax_trees
-            .float_literal_spans()
-            .any(|span| {
-                source_storage.sources.file_at(span).is_some_and(|file| {
-                    source_storage.sources.source_is_selected(file.source_id)
-                        && file.dependency_scope == scope
-                })
-            })
 }
