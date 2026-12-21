@@ -71,6 +71,55 @@ fn open_unchecked_project(entry: &std::path::Path, dependency_activation: bool) 
 }
 
 #[test]
+fn dependency_test_groups_keep_the_build_observation_without_exporting_declarations() {
+    let temp = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "dependency-test-handoff",
+        false,
+    )
+    .unwrap();
+    let root = temp.path();
+    std::fs::write(
+        root.join("checks.omg"),
+        "public trait Checks { machine run(); }",
+    )
+    .unwrap();
+    let entry = root.join("build.omg");
+    std::fs::write(
+        &entry,
+        r#"use checks.omg as checks;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "dep_pkg" };
+    _ = builder.tests.group::<|checks|::Checks::run>();
+}
+"#,
+    )
+    .unwrap();
+    let (returned, inputs) = return_build(&entry, true);
+    let dependency = returned.settle_dependency(inputs.clone()).unwrap();
+    let pending = dependency
+        .open_pending_for_handoff_isolated(inputs)
+        .unwrap();
+    let handoff = pending.build_handoff(TargetProfile::LinuxX64).unwrap();
+    let product = pending.settle().unwrap();
+    let build = &product.evaluated().configuration;
+    assert_eq!(build.product_selection_requests.len(), 1);
+    assert_eq!(
+        handoff.selection_observation(),
+        Some(
+            build
+                .observation_summary
+                .as_ref()
+                .unwrap()
+                .identity()
+                .digest()
+        )
+    );
+    assert!(handoff.provider_selections().is_empty());
+    assert!(handoff.native_declarations().is_empty());
+    assert!(handoff.deferred_services().is_empty());
+}
+
+#[test]
 fn entry_only_build_reading_only_toolchain_constants_owes_no_recheck() {
     let temp = platform_custody::temporary_directory::TemporaryDirectory::create(
         "recheck-entry-only-toolchain-consts",

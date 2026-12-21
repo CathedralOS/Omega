@@ -283,6 +283,48 @@ impl PlannedProduct {
         }
     }
 
+    // Test groups belong to the registering package. No declaration crosses
+    // its dependency boundary. Require the same unique activation and valid
+    // authored coordinate as declaration capture, falling back to the full
+    // path for diagnostics or any other selection.
+    fn only_local_tests(&self, package: semantic_vocabulary::PackageKeyIdentity) -> bool {
+        let build = &self.evaluated.configuration;
+        if !build.native_formations.is_empty()
+            || !build.native_binding_requests.is_empty()
+            || !build.native_export_requests.is_empty()
+            || !build.behavior_exclusion_requests.is_empty()
+            || build.product_selection_requests.is_empty()
+            || !build
+                .declared_product_selections
+                .iter()
+                .all(|request| request.operation.uses_tests_facet())
+            || !build.product_selection_requests.iter().all(|event| {
+                event.request.operation.uses_tests_facet() && event.test_group.is_some()
+            })
+        {
+            return false;
+        }
+        let Some(activation) = build.selected_build_declaration() else {
+            return false;
+        };
+        let mut candidates = self
+            .source
+            .parsed
+            .files
+            .selected_files()
+            .filter(|file| file.continues_capture_of(activation.source()));
+        let (Some(file), None) = (candidates.next(), candidates.next()) else {
+            return false;
+        };
+        file.package_identity == Some(package)
+            && source_admission::RetainedDeclaration::from_retained_parts(
+                file.clone(),
+                activation.span(),
+                activation.kind(),
+            )
+            .is_ok()
+    }
+
     pub fn build_handoff(
         &self,
         profile: TargetProfile,
@@ -332,8 +374,16 @@ impl PlannedProduct {
             ),
             || self.product_stage(&[profile]),
         )?;
+        let authors = self
+            .query_authors
+            .as_deref()
+            .ok_or_else(|| refusal("dependency Build lost its selection authors".into()))?;
+        let local_tests = self.only_local_tests(inputs.root());
         let lookup = timings.is_enabled().then(std::time::Instant::now);
         let cache = source_compiler::core_artifact_backend().and_then(|backend| {
+            if local_tests {
+                return None;
+            }
             handoff_cache::Entry::new(
                 backend,
                 &self.source.parsed,
@@ -356,14 +406,21 @@ impl PlannedProduct {
             );
             return Ok(saved);
         }
-        let declarations = source_compiler::PackageHandoffDeclarations::capture(
-            &stage.source(),
-            &build.native_formations,
-            self.query_authors
-                .as_deref()
-                .ok_or_else(|| refusal("dependency Build lost its selection authors".into()))?,
-            timings,
-        )?;
+        let declarations = if local_tests {
+            source_compiler::PackageHandoffDeclarations {
+                providers: Vec::new(),
+                native: Vec::new(),
+                intents: Vec::new(),
+                deferred_services: Vec::new(),
+            }
+        } else {
+            source_compiler::PackageHandoffDeclarations::capture(
+                &stage.source(),
+                &build.native_formations,
+                authors,
+                timings,
+            )?
+        };
         let handoff = handoff
             .with_retained_provider_selections(
                 declarations.providers,
