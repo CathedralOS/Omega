@@ -476,3 +476,179 @@ fn masked_rotate_matches_logical_shift_at_every_bit_boundary() {
         }
     }
 }
+
+#[test]
+fn narrow_identities_require_a_full_register_bound() {
+    let byte: &[u8] = &[0x45, 0x0f, 0xb6, 0xd2]; // r10d <- r10b
+    let word: &[u8] = &[0x45, 0x0f, 0xb7, 0xd2];
+    let load: &[u8] = &[0x44, 0x0f, 0xb6, 0x54, 0x24, 8];
+    let wide_load: &[u8] = &[0x44, 0x0f, 0xb7, 0x12];
+    for producer in [
+        load,
+        &[0x41, 0x81, 0xe2, 255, 0, 0, 0],
+        &[0x49, 0x83, 0xe2, 63],
+    ] {
+        let output = optimize(&[producer, &[0x39, 0xc8], byte, word], u16::MAX);
+        assert_eq!(output[0], producer);
+        assert!(output[2].is_empty() && output[3].is_empty());
+    }
+    assert!(optimize(&[wide_load, word], u16::MAX)[1].is_empty());
+    for producer in [
+        wide_load,
+        &[0x41, 0x83, 0xe2, 0xff],
+        &[0x44, 0x0f, 0xbe, 0x12],
+        &[0x41, 0x81, 0xe2, 0, 1, 0, 0],
+    ] {
+        assert_eq!(optimize(&[producer, byte], u16::MAX)[1], byte);
+    }
+    for overwrite in [&[0x49, 0x89, 0xca][..], &[0x41, 0x88, 0xca], &[0x0f, 0xa2]] {
+        assert_eq!(optimize(&[load, overwrite, byte], u16::MAX)[2], byte);
+    }
+    for other in [
+        &[0x45, 0x0f, 0xb6, 0xd1][..],
+        &[0x45, 0x0f, 0xb6, 0xca],
+        &[0x45, 0x0f, 0xb6, 0x12],
+    ] {
+        assert_eq!(optimize(&[load, other], u16::MAX)[1], other);
+    }
+    let high = [0x0f, 0xb6, 0xed]; // movzx ebp,ch
+    assert_eq!(optimize(&[&[0x0f, 0xb6, 0x29], &high], u16::MAX)[1], high);
+}
+
+#[test]
+fn dword_destinations_even_of_signed_loads_clear_the_high_half() {
+    let extend: &[u8] = &[0x89, 0xc0];
+    for producer in [
+        &[0x0f, 0xbe, 1][..],
+        &[0x0f, 0xbf, 1],
+        &[0x8d, 0x41, 1],
+        &[0xc1, 0xe8, 3],
+        &[0x01, 0xc8],
+        &[0x29, 0xc8],
+    ] {
+        assert!(optimize(&[producer, extend], u16::MAX)[1].is_empty());
+    }
+    for producer in [
+        &[0x48, 0x0f, 0xbe, 1][..],
+        &[0x0f, 0xbf, 9],
+        &[0x66, 0x89, 0xc8],
+        &[0xc1, 0xe8, 32],
+    ] {
+        assert_eq!(optimize(&[producer, extend], u16::MAX)[1], extend);
+    }
+}
+
+#[test]
+fn zero_checks_require_every_flag_reader_to_agree() {
+    let add: &[u8] = &[0x45, 0x01, 0xca]; // add r10d,r9d
+    let test: &[u8] = &[0x45, 0x85, 0xd2];
+    let compare: &[u8] = &[0x41, 0x83, 0xfa, 0];
+    let run = |instructions: &[&[u8]]| {
+        let mut fragment = make_x86_single_block_fragment(instructions);
+        let rows = &mut fragment.blocks[0].instructions;
+        optimize_x86_64_region(rows, true, u16::MAX);
+        rows[1].bytes.is_empty()
+    };
+    for condition in 0..16 {
+        let safe = matches!(condition, 4 | 5 | 8..=11);
+        let set = [0x0f, 0x90 | condition, 0xc0];
+        let select = [0x48, 0x0f, 0x40 | condition, 0xc1];
+        for check in [test, compare, &[0x41, 0x81, 0xfa, 0, 0, 0, 0]] {
+            assert_eq!(run(&[add, check, &set]), safe);
+            assert_eq!(run(&[&[0x45, 0x2b, 0xd1], check, &select]), safe);
+            for logical in [0x21, 0x09, 0x31] {
+                assert!(run(&[&[0x45, logical, 0xca], check, &set]));
+            }
+        }
+    }
+    let equal = [0x0f, 0x94, 0xc0];
+    let carry = [0x0f, 0x92, 0xc1];
+    assert!(!run(&[add, test, &equal, &carry]));
+    assert!(!run(&[add, test, &[0xc1, 0xe9, 32], &carry]));
+    assert!(!run(&[add, test, &[0x83, 0xd1, 1]])); // adc
+    assert!(!run(&[add, test, &[0x9f]])); // lahf reads AF
+    assert!(run(&[add, test, &equal, &[0x39, 0xc1], &carry]));
+    assert_eq!(optimize(&[add, test, &equal], u16::MAX)[1], test);
+    for other in [
+        &[0x4d, 0x85, 0xd2][..],
+        &[0x45, 0x85, 0xca],
+        &[0x41, 0x83, 0xfa, 1],
+        &[0x85, 0xd2],
+    ] {
+        assert!(!run(&[add, other, &equal]));
+    }
+    let wide = [0x4d, 0x85, 0xd2];
+    assert!(run(&[&[0x49, 0x83, 0xea, 1], &wide, &equal]));
+    assert!(!run(&[&[0x49, 0x83, 0xc2, 1], &wide, &carry]));
+    assert!(run(&[&[0x4c, 0x03, 0x12], &wide, &equal]));
+    assert!(!run(&[&[0x4c, 0x03, 0x12], &wide, &carry]));
+}
+
+#[test]
+fn scalar_load_folding_keeps_width_direction_and_live_temporaries() {
+    let load: &[u8] = &[0x44, 0x8b, 0x54, 0x24, 8];
+    for opcode in [0x01, 0x09, 0x21, 0x29, 0x31, 0x39] {
+        let consumer = [0x44, opcode, 0xd0];
+        let output = optimize(&[load, &consumer], !(1 << 10));
+        assert!(output[0].is_empty());
+        assert_eq!(output[1], [opcode + 2, 0x44, 0x24, 8]);
+        let decoded = decode_liveness(&output[1]);
+        assert!(!decoded.is_barrier);
+        assert_eq!(decoded.reads as u16, 0x11);
+        assert_eq!(decoded.writes as u16, u16::from(opcode != 0x39));
+        assert_eq!(optimize(&[load, &consumer], u16::MAX)[0], load);
+        for barrier in [
+            &[0x89, 0x0a][..],
+            &[0x89, 0x4c, 0x24, 8],
+            &[0x41, 0x88, 0xca],
+        ] {
+            assert_eq!(optimize(&[load, barrier, &consumer], !(1 << 10))[0], load);
+        }
+    }
+}
+
+#[test]
+fn accumulator_masks_and_unit_shifts_define_dwords() {
+    let mask: &[u8] = &[0x25, 0xff, 0, 0, 0];
+    let decoded = decode_liveness(mask);
+    assert!(!decoded.is_barrier);
+    assert_eq!(decoded.reads, 1);
+    assert_eq!(decoded.writes, 1 | super::super::aarch64_decode::REG_FLAGS);
+    assert!(decode_liveness(&mask[..4]).is_barrier);
+    assert!(decode_liveness(&[0x66, 0x25, 0xff, 0]).is_barrier);
+    let byte: &[u8] = &[0x0f, 0xb6, 0xc0];
+    assert!(optimize(&[mask, byte], u16::MAX)[1].is_empty());
+    assert_eq!(optimize(&[&[0x25, 0, 1, 0, 0], byte], u16::MAX)[1], byte);
+    let test: &[u8] = &[0x85, 0xc0];
+    assert!(optimize(&[mask, test], u16::MAX)[1].is_empty());
+    let extend: &[u8] = &[0x89, 0xc0];
+    for producer in [mask, &[0xd1, 0xe8]] {
+        assert!(optimize(&[producer, extend], u16::MAX)[1].is_empty());
+    }
+    for producer in [
+        &[0x48, 0xd1, 0xe8][..],
+        &[0xd3, 0xe8],
+        &[0x48, 0x25, 255, 255, 255, 255],
+    ] {
+        assert_eq!(optimize(&[producer, extend], u16::MAX)[1], extend);
+    }
+}
+
+#[test]
+fn reverse_dword_copy_still_has_to_clear_the_original_high_half() {
+    let copy: &[u8] = &[0x44, 0x89, 0xd0]; // eax = r10d
+    let reverse: &[u8] = &[0x44, 0x8b, 0xd0]; // r10d = eax
+    let producer: &[u8] = &[0x41, 0x83, 0xc2, 1];
+    let output = optimize(&[producer, copy, reverse], u16::MAX);
+    assert_eq!(output[1], copy);
+    assert!(output[2].is_empty());
+    assert_eq!(optimize(&[copy, reverse], u16::MAX)[1], reverse);
+    assert_eq!(
+        optimize(&[&[0x49, 0x83, 0xc2, 1], copy, reverse], u16::MAX)[2],
+        reverse
+    );
+    assert_eq!(
+        optimize(&[producer, copy, &[0x01, 0xc8], reverse], u16::MAX)[3],
+        reverse
+    );
+}

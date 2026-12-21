@@ -87,14 +87,22 @@ fn is_conditional_self_move64(bytes: &[u8]) -> bool {
     modrm >> 6 == 3 && (modrm >> 3) & 7 == modrm & 7
 }
 
-/// Apply sound local x86-64 peepholes in place across a straight-line region.
-/// `live_gpr_at_end` is a conservative bitmask of GPRs (`0..15`) that may be read
-/// after the end of `region` (including across outgoing CFG edges).
-/// Returns `true` if any instruction bytes were modified or cleared.
+#[cfg(test)]
 pub(super) fn optimize_x86_64_region(
     region: &mut [FunctionFragmentInstructionSpan],
     flags_dead_at_end: bool,
     live_gpr_at_end: u16,
+) -> bool {
+    optimize_with_branch(region, flags_dead_at_end, live_gpr_at_end, None)
+}
+
+/// The optional branch is the only remaining reader at the region exit.
+/// Keep flags live for every rewrite that does not inspect its condition.
+pub(super) fn optimize_with_branch(
+    region: &mut [FunctionFragmentInstructionSpan],
+    flags_dead_at_end: bool,
+    live_gpr_at_end: u16,
+    final_branch: Option<&[u8]>,
 ) -> bool {
     let mut changed = false;
     let len = region.len();
@@ -152,8 +160,27 @@ pub(super) fn optimize_x86_64_region(
                     ref bytes,
                     ..
                 }) => region[i].bytes.as_slice() == &bytes[..usize::from(klen)],
-                Some(KnownFlagOp::Logic64ZeroTest { dst }) => {
-                    match_test_r64_self(&region[i].bytes) == Some(dst)
+                Some(KnownFlagOp::Result {
+                    register,
+                    wide,
+                    logical,
+                }) => {
+                    let (test_wide, instruction) = scalar_operands(&region[i].bytes);
+                    let self_test = matches!(instruction, [0x85, _]);
+                    dep_gprs == 1 << register
+                        && wide == test_wide
+                        && (self_test
+                            || matches!(
+                                instruction,
+                                [0x83, 0xf8..=0xff, 0] | [0x81, 0xf8..=0xff, 0, 0, 0, 0]
+                            ))
+                        && ((logical && self_test)
+                            || result_flags_suffice(
+                                &region[i + 1..],
+                                flags_dead_at_end,
+                                final_branch,
+                                logical,
+                            ))
                 }
                 None => false,
             };
@@ -179,8 +206,8 @@ pub(super) fn optimize_x86_64_region(
             continue;
         }
         // Update `known_flags` for non-cmp/test instructions.
-        if let Some(dst) = match_logic64_reg_dst(&region[i].bytes) {
-            known_flags = Some(KnownFlagOp::Logic64ZeroTest { dst });
+        if let Some(result) = scalar_result_flags(&region[i].bytes) {
+            known_flags = Some(result);
         } else if let Some(kf) = known_flags {
             let preserves_flags = region[i].bytes.as_slice() == [0xc5, 0xf8, 0x77]
                 || decode_vex_simd_gpr_reads(&region[i].bytes).is_some();
@@ -749,15 +776,18 @@ enum KnownFlagOp {
         bytes: [u8; 15],
         dep_gprs: u16,
     },
-    /// 64-bit `and`/`or`/`xor` into `dst` (SF/ZF/PF and CF=OF=0 match `test dst, dst`).
-    Logic64ZeroTest { dst: u8 },
+    Result {
+        register: u8,
+        wide: bool,
+        logical: bool,
+    },
 }
 
 impl KnownFlagOp {
     fn dep_gprs(&self) -> u16 {
         match *self {
             Self::ExactRegCmpOrTest { dep_gprs, .. } => dep_gprs,
-            Self::Logic64ZeroTest { dst } => 1u16 << (dst & 15),
+            Self::Result { register, .. } => 1u16 << register,
         }
     }
 }
@@ -912,51 +942,29 @@ fn encode_test64_reg(a: u8, b: u8, out: &mut Vec<u8>) {
     out.extend_from_slice(&[rex, 0x85, modrm]);
 }
 
-/// Match 64-bit `and`/`or`/`xor` whose destination is a GPR `0..15`.
-fn match_logic64_reg_dst(bytes: &[u8]) -> Option<u8> {
-    if bytes.len() < 3 {
+/// Use the exact decoder for operand direction, memory addressing and REX.
+fn scalar_result_flags(bytes: &[u8]) -> Option<KnownFlagOp> {
+    let (wide, instruction) = scalar_operands(bytes);
+    let logical = match instruction {
+        [0x09 | 0x0b | 0x21 | 0x23 | 0x25 | 0x31 | 0x33, ..] => true,
+        [0x01 | 0x03 | 0x29 | 0x2b, ..] => false,
+        [0x81 | 0x83, operands, ..] => match (operands >> 3) & 7 {
+            1 | 4 | 6 => true,
+            0 | 5 => false,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let decoded = decode_x86_64(bytes);
+    let written = decoded.writes as u16;
+    if decoded.is_barrier || !written.is_power_of_two() || decoded.writes & REG_FLAGS == 0 {
         return None;
     }
-    let rex = bytes[0];
-    if (rex & 0xf8) != 0x48 {
-        return None;
-    }
-    let rex_r = ((rex >> 2) & 1) << 3;
-    let rex_x = (rex >> 1) & 1;
-    let rex_b = (rex & 1) << 3;
-    if rex_x != 0 {
-        return None;
-    }
-    let op = bytes[1];
-    let modrm = bytes[2];
-    if (modrm >> 6) != 3 {
-        return None;
-    }
-    match op {
-        // `and`/`or`/`xor r64, imm8` (`0x83 /4, /1, /6`)
-        0x83 if bytes.len() == 4 && rex_r == 0 => {
-            let subop = (modrm >> 3) & 7;
-            if matches!(subop, 1 | 4 | 6) {
-                Some((modrm & 7) | rex_b)
-            } else {
-                None
-            }
-        }
-        // `and`/`or`/`xor r64, imm32` (`0x81 /4, /1, /6`)
-        0x81 if bytes.len() == 7 && rex_r == 0 => {
-            let subop = (modrm >> 3) & 7;
-            if matches!(subop, 1 | 4 | 6) {
-                Some((modrm & 7) | rex_b)
-            } else {
-                None
-            }
-        }
-        // `and`/`or`/`xor r/m64, r64` (`0x21`, `0x09`, `0x31`)
-        0x21 | 0x09 | 0x31 if bytes.len() == 3 => Some((modrm & 7) | rex_b),
-        // `and`/`or`/`xor r64, r/m64` (`0x23`, `0x0b`, `0x33`)
-        0x23 | 0x0b | 0x33 if bytes.len() == 3 => Some(((modrm >> 3) & 7) | rex_r),
-        _ => None,
-    }
+    Some(KnownFlagOp::Result {
+        register: written.trailing_zeros() as u8,
+        wide,
+        logical,
+    })
 }
 
 /// Match `test r64, r64` (`REX.W 0x85 /r` with `mod == 3 && reg == rm`).
@@ -983,22 +991,26 @@ fn match_test_r64_self(bytes: &[u8]) -> Option<u8> {
     if reg == rm { Some(reg) } else { None }
 }
 
-/// Match 32-bit self-move `mov %r32, %r32` (`[REX(W=0)] 0x89|0x8b modrm(mod=3, reg==rm)`).
-fn match_mov_r32_self(bytes: &[u8]) -> Option<u8> {
-    let (rex_r, rex_b, op, modrm) = match bytes {
-        [op @ (0x89 | 0x8b), m] => (0u8, 0u8, *op, *m),
-        [rex, op @ (0x89 | 0x8b), m] if (*rex & 0xf0) == 0x40 && (*rex & 0x0a) == 0 => {
-            (((*rex >> 2) & 1) << 3, (*rex & 1) << 3, *op, *m)
-        }
-        _ => return None,
+fn dword_copy(bytes: &[u8]) -> Option<(u8, u8)> {
+    let (prefix, instruction) = match bytes {
+        [prefix @ (0x40 | 0x41 | 0x44 | 0x45), instruction @ ..] => (*prefix, instruction),
+        _ => (0, bytes),
     };
-    let _ = op;
-    if (modrm >> 6) != 3 {
+    let [opcode @ (0x89 | 0x8b), operands @ 0xc0..=0xff] = instruction else {
         return None;
-    }
-    let reg = ((modrm >> 3) & 7) | rex_r;
-    let rm = (modrm & 7) | rex_b;
-    if reg == rm { Some(reg) } else { None }
+    };
+    let register = ((operands >> 3) & 7) | ((prefix & 4) << 1);
+    let other = (operands & 7) | ((prefix & 1) << 3);
+    Some(if *opcode == 0x89 {
+        (register, other)
+    } else {
+        (other, register)
+    })
+}
+
+fn match_mov_r32_self(bytes: &[u8]) -> Option<u8> {
+    let (source, destination) = dword_copy(bytes)?;
+    (source == destination).then_some(destination)
 }
 
 /// Returns `true` if `bytes` writes a 32-bit (zero-extended to 64-bit) result into `dst`
@@ -1037,8 +1049,8 @@ fn writes_zero_extended_u32_to(bytes: &[u8], dst: u8) -> bool {
             let reg = ((modrm >> 3) & 7) | rex_r;
             return reg == dst;
         }
-        // 32-bit `imul r32, r/m32` (`0x0f 0xaf`, no REX.W).
-        if op2 == 0xaf && rex_w == 0 {
+        // IMUL and MOVSX into r32 both clear bits 63:32.
+        if matches!(op2, 0xaf | 0xbe | 0xbf) && rex_w == 0 {
             let Some(&modrm) = bytes.get(idx) else {
                 return false;
             };
@@ -1066,8 +1078,10 @@ fn writes_zero_extended_u32_to(bytes: &[u8], dst: u8) -> bool {
     let rm = (modrm & 7) | rex_b;
 
     match op {
-        // `mov r32, r/m32`, 32-bit ALU `r32, r/m32`, `imul r32, r/m32, imm8/32`
-        0x8b | 0x03 | 0x0b | 0x23 | 0x2b | 0x33 | 0x69 | 0x6b => reg == dst,
+        0x25 => dst == 0,
+        0xd1 => mode == 3 && rm == dst,
+        // MOV, LEA, ALU and IMUL with the destination in ModRM.reg.
+        0x8b | 0x8d | 0x03 | 0x0b | 0x23 | 0x2b | 0x33 | 0x69 | 0x6b => reg == dst,
         // `mov r/m32, r32`, 32-bit ALU `r/m32, r32` (register destination only)
         0x89 | 0x01 | 0x09 | 0x21 | 0x29 | 0x31 => mode == 3 && rm == dst,
         // 32-bit immediate ALU (`0x81`/`0x83`, subop != 7 [cmp]) and shifts (`0xc1`, subop in 4|5|7)
@@ -1489,6 +1503,9 @@ fn immediate_mask(bytes: &[u8]) -> Option<(u8, u64)> {
         _ => (0, bytes),
     };
     let (operand, mask) = match *instruction {
+        [0x25, low, second, third, high] if extension == 0 => {
+            return Some((0, u64::from(u32::from_le_bytes([low, second, third, high]))));
+        }
         [0x83, operand, immediate] => (operand, i32::from(immediate as i8) as u32),
         [0x81, operand, low, second, third, high] => {
             (operand, u32::from_le_bytes([low, second, third, high]))
@@ -2191,6 +2208,50 @@ fn match_lea64(bytes: &[u8]) -> Option<(u8, MemAddr)> {
 // before copy and address folding, when some stack operands are still hidden.
 const SCALAR_WINDOW: usize = 32;
 
+fn scalar_operands(bytes: &[u8]) -> (bool, &[u8]) {
+    match bytes {
+        [prefix @ 0x40..=0x4f, instruction @ ..] => (prefix & 8 != 0, instruction),
+        _ => (false, bytes),
+    }
+}
+
+// TEST and CMP against zero agree on SF/ZF/PF and clear CF/OF.
+// CMP additionally defines AF, so require known readers for that case.
+fn result_flags_suffice(
+    following: &[FunctionFragmentInstructionSpan],
+    flags_dead_at_end: bool,
+    final_branch: Option<&[u8]>,
+    logical: bool,
+) -> bool {
+    // Only E/NE, S/NS and P/NP are independent of both carry and overflow.
+    let accepts = |opcode: u8| logical || matches!(opcode & 15, 4 | 5 | 8..=11);
+    for row in following {
+        if row.bytes.is_empty() {
+            continue;
+        }
+        let decoded = decode_x86_64(&row.bytes);
+        if decoded.is_barrier {
+            return false;
+        }
+        if decoded.reads & REG_FLAGS != 0 {
+            let (_, instruction) = scalar_operands(&row.bytes);
+            if !matches!(instruction, [0x0f, condition @ (0x40..=0x4f | 0x90..=0x9f), _] if accepts(*condition))
+            {
+                return false;
+            }
+        }
+        // The decoder excludes zero-count shifts from flag definitions.
+        if decoded.writes & REG_FLAGS != 0 {
+            return true;
+        }
+    }
+    flags_dead_at_end
+        || matches!(final_branch,
+        Some([condition @ 0x70..=0x7f, _] | [0x0f, condition @ 0x80..=0x8f, _, _, _, _])
+        if accepts(*condition))
+}
+
+/// Expose frame operands before forwarding and folding extensions.
 fn fold_scalar_operands(
     region: &mut [FunctionFragmentInstructionSpan],
     live_gpr_at_end: u16,
@@ -2298,16 +2359,45 @@ fn stack_source(before: &[FunctionFragmentInstructionSpan], offset: i64, wide: b
 /// by self-MOVSXD needs a signed load, even if the MOV cleared bits 63:32.
 /// LEA can truncate its result without changing the address size or flags.
 fn fold_self_extension(before: &mut [FunctionFragmentInstructionSpan], bytes: &[u8]) -> bool {
-    let (register, signed) = match bytes {
+    // A self MOVZX is an identity only if the entire register already fits
+    // in the source width. Match the actual low byte (never AH..BH).
+    let narrow = match bytes {
+        [0x0f, 0xb6 | 0xb7, operands] => Some(operands & 7),
+        [prefix @ 0x40..=0x47, 0x0f, 0xb6 | 0xb7, operands] => {
+            Some((operands & 7) | ((prefix & 1) << 3))
+        }
+        _ => None,
+    };
+    let (register, signed, limit) = match bytes {
+        _ if let Some(register) = narrow => {
+            let limit = if match_movzbl_same_reg(bytes, register) {
+                0xff
+            } else if match_movzwl_same_reg(bytes, register) {
+                0xffff
+            } else {
+                return false;
+            };
+            (register, false, Some(limit))
+        }
         [rex @ (0x48 | 0x4d), 0x63, operands]
             if operands >> 6 == 3 && (operands >> 3) & 7 == operands & 7 =>
         {
-            ((operands & 7) | ((rex & 1) << 3), true)
+            ((operands & 7) | ((rex & 1) << 3), true, None)
         }
-        _ => match match_mov_r32_self(bytes) {
-            Some(register) => (register, false),
-            None => return false,
-        },
+        _ => {
+            let Some((source, destination)) = dword_copy(bytes) else {
+                return false;
+            };
+            // A reverse copy restores the same low bits, but still clears
+            // the high half. Apply the same producer proof as a self-copy.
+            if source != destination
+                && before.last().and_then(|row| dword_copy(&row.bytes))
+                    != Some((destination, source))
+            {
+                return false;
+            }
+            (destination, false, None)
+        }
     };
     if register == 4 {
         return false;
@@ -2325,6 +2415,21 @@ fn fold_self_extension(before: &mut [FunctionFragmentInstructionSpan], bytes: &[
         if decoded.writes & mask == 0 {
             observed |= decoded.reads & mask != 0;
             continue;
+        }
+        if let Some(limit) = limit {
+            if let Some((destination, mask)) = immediate_mask(&row.bytes) {
+                return destination == register && mask <= limit;
+            }
+            // Require one exact instruction. A compound span may have
+            // another writer, even if its combined footprint looks right.
+            let producer = row.bytes.as_slice();
+            let prefix = usize::from(matches!(producer.first(), Some(0x40..=0x4f)));
+            return !decode_x86_64(producer).is_barrier
+                && match &producer[prefix..] {
+                    [0x0f, 0xb6, ..] => true,
+                    [0x0f, 0xb7, ..] => limit == 0xffff,
+                    _ => false,
+                };
         }
         if !signed && writes_zero_extended_u32_to(&row.bytes, register) {
             return true;
