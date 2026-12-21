@@ -2295,6 +2295,7 @@ public machine type_data_definition(
                         let field_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, data_sym, member_slot as u32, |rside|::KIND_FIELD);
                         set_sym_type(typed, field_sym, field_ty);
                         bind_atomic_domain(tables, resolved, value.type_reference, field_sym, typed);
+                        record_plain_scalar_field(tables, resolved, value.type_reference, field_sym, field_ty, typed);
                         bind_callable(resolved, value.type_reference, field_ty, field_sym, !value.is_erased, value.name.source_span.span, typed);
                         match field_sym > 0 && (field_sym as u64) <= typed.byte_field_domains.length {
                             true -> {
@@ -2376,6 +2377,7 @@ public machine type_data_definition(
                     match field_sym > variant_sym && ((field_sym - variant_sym) as u64) == offset + 1 {
                         true -> {
                             bind_atomic_domain(tables, resolved, field.type_reference, field_sym, typed);
+                            record_plain_scalar_field(tables, resolved, field.type_reference, field_sym, field_ty, typed);
                             set_sym_type(typed, field_sym, field_ty);
                             bind_callable(resolved, field.type_reference, field_ty, field_sym, !field.is_erased, field.name.source_span.span, typed)
                         },
@@ -3396,5 +3398,26 @@ machine bind_atomic_domain(
                 _ -> {}
             };
         }
+    }
+}
+
+machine record_plain_scalar_field(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    reference: |rel|::PageHandle,
+    symbol: u32,
+    carrier: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let index: u64 = reference.arena_index as u64;
+    let target: u64 = symbol as u64;
+    let plain_int: bool8 = |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && |tside|::type_data_b(@typed.pool, carrier) != 0
+        && index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length && index <= resolved.type_syms.length
+        && (tables.type_references.nodes[index - 1] in |types|::TypeReferenceNode::Named) && lookup_symbol_kind(resolved, resolved.type_syms[index - 1]) == |rside|::KIND_BUILTIN_TYPE;
+    match target > 0 && target <= typed.plain_scalar_fields.length {
+        true -> {
+            typed.plain_scalar_fields[target -1] = plain_int;
+        },
+        false -> {}
     }
 }

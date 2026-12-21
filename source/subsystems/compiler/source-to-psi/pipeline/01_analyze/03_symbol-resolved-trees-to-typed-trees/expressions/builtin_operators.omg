@@ -105,7 +105,12 @@ machine plain_integer_operand(
         transition id > 0 && id <= tables.expressions.count && id <= tables.expressions.nodes.length && id <= typed.member_fields.length {
             false -> false,
             true -> {
-                tables.expressions.nodes[id - 1] in |exprs|::ExpressionNode::Member && plain_field_declaration(tables, resolved, typed.member_fields[id - 1])
+                tables.expressions.nodes[id - 1] in |exprs|::ExpressionNode::Member && plain_field_declaration(
+                    tables,
+                    resolved,
+                    typed.member_fields[id - 1],
+                    typed
+                )
             }
         }
     }
@@ -113,7 +118,8 @@ machine plain_integer_operand(
     machine plain_field_declaration(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
-        field: u32
+        field: u32,
+        typed: @|tside|::TypedSyntaxSideTable
     ) -> bool8 {
         transition field > 0 && (field as u64) <= |rside|::MAX_SYMBOLS {
             false -> false,
@@ -129,9 +135,16 @@ machine plain_integer_operand(
                     // not the record member page. Check the original type so
                     // a domain-qualified payload cannot select a builtin.
                     resolved.symbol_kind[owner_slot] == |rside|::KIND_VARIANT ->
-                        local_record(resolved, resolved.symbol_parent[owner_slot]) && slot < tables.payload_field_count && slot < tables.payload_fields.length
-                            && plain_type(tables, resolved, tables.payload_fields[slot].type_reference),
-                    !local_record(resolved, owner) -> false,
+                        match local_record(resolved, resolved.symbol_parent[owner_slot]) {
+                            true ->
+                                slot < tables.payload_field_count && slot < tables.payload_fields.length && plain_type(
+                                    tables,
+                                    resolved,
+                                    tables.payload_fields[slot].type_reference
+                                ),
+                            false -> row < typed.plain_scalar_fields.length && typed.plain_scalar_fields[row]
+                        },
+                    !local_record(resolved, owner) -> row < typed.plain_scalar_fields.length && typed.plain_scalar_fields[row],
                     slot >= tables.data_member_count || slot >= tables.data_members.length -> false,
                     _ ->
                         match tables.data_members[slot] {

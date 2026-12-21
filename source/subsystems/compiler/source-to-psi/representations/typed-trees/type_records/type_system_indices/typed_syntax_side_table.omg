@@ -508,6 +508,9 @@ public data TypedSyntaxSideTable {
     // belongs to the declaration, independent of the active source page.
     byte_field_domains: [u32; MAX_TYPED_SYMBOLS];
     atomic_domains: [u32; MAX_TYPED_SYMBOLS];
+    // True only for fields whose declaring page names an unqualified builtin fixed-width integer.
+    // Cross-page mixed-width comparisons read this instead of assuming local syntax residency.
+    plain_scalar_fields: [bool8; MAX_TYPED_SYMBOLS];
     numeric_policy_modules: [bool8; MAX_TYPED_SYMBOLS];
     // Indexed by the exact requirement symbol, including overloaded names.
     // Only ordinary, normally returning boundary signatures can use this lane.
@@ -2587,6 +2590,7 @@ public machine init_typed_side_table(
             typed.direct_provider_targets = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
             typed.byte_field_domains = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
             typed.atomic_domains = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+            typed.plain_scalar_fields = zero_value::<[bool8; MAX_TYPED_SYMBOLS]>();
             typed.waiting = zero_value::<[WaitingContract; MAX_TYPED_SYMBOLS]>();
             typed.callable_contracts = zero_value::<[CallableContract; MAX_TYPED_SYMBOLS]>();
             typed.boundary_types.methods = zero_value::<[DeclaredBoundary; MAX_TYPED_SYMBOLS]>();
