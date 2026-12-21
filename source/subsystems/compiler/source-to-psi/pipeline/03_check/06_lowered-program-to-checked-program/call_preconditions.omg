@@ -1,3 +1,4 @@
+use proofs/bounds/parameter_order.omg as order_proof;
 use entry_guards.omg as guards;
 use proofs/bounds/branch_bounds.omg;
 use proofs/bounds/integer_bounds.omg;
@@ -11,21 +12,6 @@ use layout_queries.omg;
 use index_bounds.omg;
 use field_bounds.omg;
 use parameter_indices.omg;
-
-machine successor_base(
-    program: @|lpir|::LoweredProgram,
-    addition: |lpir|::LoweredInst
-) -> u32 {
-    let left_slot: u64 = (addition.arg_a as u64) -| 1u64;
-    let right_slot: u64 = (addition.arg_b as u64) -| 1u64;
-    match {
-        addition.arg_b != 0u32 && right_slot < program.insts.length && (program.insts[right_slot].op == |lpir|::OP_CONST_UINT || program.insts[right_slot].op == |lpir|::OP_CONST_INT) && program.insts[right_slot].imm_u64 == 1u64 ->
-            addition.arg_a,
-        addition.arg_a != 0u32 && left_slot < program.insts.length && (program.insts[left_slot].op == |lpir|::OP_CONST_UINT || program.insts[left_slot].op == |lpir|::OP_CONST_INT) && program.insts[left_slot].imm_u64 == 1u64 ->
-            addition.arg_b,
-        _ -> 0u32
-    }
-}
 
 // Check the same normalized entry range that seeds the callee. SSA uses
 // must already have passed the ordinary argument list and dominance checks.
@@ -548,17 +534,26 @@ machine check_preconditions(
                 let successor: bool8 = match !want_strict && right_local != |lpir|::LOCAL_NONE {
                     false -> false,
                     true -> {
-                        let predecessor: u32 = successor_base(program, program.insts[a_init - 1]);
-                        predecessor != 0 && inherited_comparison(
+                        let predecessor: u32 = |order_proof|::successor_base(program, program.insts[a_init - 1]);
+                        let base: u32 = |branch_bounds|::stable_local(program, predecessor);
+                        predecessor != 0 && (inherited_comparison(
                             program,
                             caller_machine_idx,
                             carrier,
                             |lpir|::ParameterRelation::Less,
-                            |branch_bounds|::stable_local(program, predecessor),
+                            base,
                             false,
                             right_local,
                             eff_right_length
-                        )
+                        ) || (carrier == |lowered_types|::TYPE_U64 && block < workspace.dominators.length && |order_proof|::below(
+                            program,
+                            caller_machine_idx,
+                            |branch_bounds|::Operand { local: base, .. },
+                            |order_proof|::Limit::Parameter { local: right_local, length: eff_right_length },
+                            @workspace.branches[..],
+                            @workspace.dominators[block].positive,
+                            @workspace.dominators[block].negative
+                        )))
                     }
                 };
                 let by_guard: bool8 = successor || !want_strict && !eff_right_length && |guards|::sum_bounded_by(
@@ -685,7 +680,7 @@ machine check_preconditions(
             sum_le_right || sub_le_right -> true,
             relation in |lpir|::ParameterRelation::LessOrEqual && !eff_left_length && !eff_right_length && exact_sum_contains(program, verdict, carrier, b_init, left_local) ->
                 true,
-            !eff_left_length && !(relation in |lpir|::ParameterRelation::Equal) && a_init > 0 && a_init <= program.insts.length && program.insts[a_init - 1].op == |lpir|::OP_ADD && program.insts[a_init - 1].type_id == carrier && (|index_bounds|::midpoint_below(program, facts, caller_machine_idx, block_idx, workspace, verdict, eff_right, eff_right_length, a_init as u32) || (relation in |lpir|::ParameterRelation::LessOrEqual && program.insts[a_init - 1].imm_u64 == 0u64 && (a_init - 1) < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[a_init - 1] && successor_base(program, program.insts[a_init - 1]) != 0u32 && |index_bounds|::midpoint_below(program, facts, caller_machine_idx, block_idx, workspace, verdict, eff_right, eff_right_length, successor_base(program, program.insts[a_init - 1])))) ->
+            !eff_left_length && !(relation in |lpir|::ParameterRelation::Equal) && a_init > 0 && a_init <= program.insts.length && program.insts[a_init - 1].op == |lpir|::OP_ADD && program.insts[a_init - 1].type_id == carrier && (|index_bounds|::midpoint_below(program, facts, caller_machine_idx, block_idx, workspace, verdict, eff_right, eff_right_length, a_init as u32) || (relation in |lpir|::ParameterRelation::LessOrEqual && program.insts[a_init - 1].imm_u64 == 0u64 && (a_init - 1) < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[a_init - 1] && |order_proof|::successor_base(program, program.insts[a_init - 1]) != 0u32 && |index_bounds|::midpoint_below(program, facts, caller_machine_idx, block_idx, workspace, verdict, eff_right, eff_right_length, |order_proof|::successor_base(program, program.insts[a_init - 1])))) ->
                 true,
             eff_left_length == eff_right_length && (a == b || (left_local != |lpir|::LOCAL_NONE && left_local == right_local)) ->
                 !(relation in |lpir|::ParameterRelation::Less),
@@ -791,7 +786,7 @@ machine check_preconditions(
                     false -> false,
                     true -> {
                         let add_inst: |lpir|::LoweredInst = program.insts[u_slot];
-                        let base_val: u32 = successor_base(program, add_inst);
+                        let base_val: u32 = |order_proof|::successor_base(program, add_inst);
                         let base_op: |branch_bounds|::Operand = |branch_bounds|::operand(program, facts, verdict, base_val);
                         match base_val != 0u32 && base_op.local != 0u32 {
                             false -> false,

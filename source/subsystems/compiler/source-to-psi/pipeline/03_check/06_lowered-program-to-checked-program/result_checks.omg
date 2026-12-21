@@ -1,3 +1,4 @@
+use proofs/bounds/parameter_order.omg as order_proof;
 use proofs/bounds/branch_bounds.omg;
 use result_lifetimes.omg;
 use proofs/bounds/integer_bounds.omg;
@@ -591,8 +592,6 @@ machine proves_ensures_comparisons(
                 false,
             goal.left == goal.right -> !(goal.relation in |lpir|::ParameterRelation::Less),
             _ -> {
-                let left_pos: u64 = (left_id - 1u64) -| p_start;
-                let right_pos: u64 = (right_id - 1u64) -| p_start;
                 let range_entails: bool8 = match program.locals[left_id - 1u64].entry_range {
                     |lpir|::EntryRange::Bounded { minimum as lmin, maximum as lmax } ->
                         match program.locals[right_id - 1u64].entry_range {
@@ -606,146 +605,7 @@ machine proves_ensures_comparisons(
                         },
                     |lpir|::EntryRange::Unrestricted -> false
                 };
-                transition {
-                    range_entails -> true,
-                    left_pos >= 64u64 || right_pos >= 64u64 -> false,
-                    _ -> {
-                        mutable reach_le: [bool8; 64];
-                        mutable reach_lt: [bool8; 64];
-                        reach_le[left_pos] = true;
-                        let eq_only: bool8 = goal.relation in |lpir|::ParameterRelation::Equal;
-                        let cmp_limit: u64 = match program.comparison_count <= |lpir|::MAX_PARAMETER_COMPARISONS {
-                            true -> program.comparison_count,
-                            false -> |lpir|::MAX_PARAMETER_COMPARISONS
-                        };
-                        relax_rounds(program, owner, goal.carrier, p_start, p_count, eq_only, cmp_limit, p_count, @mutable reach_le, @mutable reach_lt);
-                        match goal.relation {
-                            |lpir|::ParameterRelation::Less -> reach_lt[right_pos],
-                            |lpir|::ParameterRelation::LessOrEqual -> reach_le[right_pos],
-                            |lpir|::ParameterRelation::Equal -> reach_le[right_pos]
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine relax_rounds(
-        program: @|lpir|::LoweredProgram,
-        owner: u64,
-        carrier: u32,
-        p_start: u64,
-        p_count: u64,
-        eq_only: bool8,
-        cmp_limit: u64,
-        remaining: u64,
-        reach_le: @mutable [bool8; 64],
-        reach_lt: @mutable [bool8; 64]
-    )
-        requires p_count <= 64u64 && cmp_limit <= |lpir|::MAX_PARAMETER_COMPARISONS
-        terminates by remaining {
-        transition remaining == 0u64 {
-            true -> {},
-            false -> {
-                relax_edges(program, owner, carrier, p_start, p_count, eq_only, 0u64, cmp_limit, reach_le, reach_lt);
-                relax_rounds(program, owner, carrier, p_start, p_count, eq_only, cmp_limit, remaining - 1u64, reach_le, reach_lt)
-            }
-        }
-    }
-
-    machine relax_edges(
-        program: @|lpir|::LoweredProgram,
-        owner: u64,
-        carrier: u32,
-        p_start: u64,
-        p_count: u64,
-        eq_only: bool8,
-        index: u64,
-        cmp_limit: u64,
-        reach_le: @mutable [bool8; 64],
-        reach_lt: @mutable [bool8; 64]
-    )
-        requires p_count <= 64u64 && index <= cmp_limit && cmp_limit <= |lpir|::MAX_PARAMETER_COMPARISONS
-        terminates by cmp_limit - index {
-        transition index >= cmp_limit {
-            true -> {},
-            false -> {
-                let edge: |lpir|::ParameterComparison = program.comparisons[index];
-                let u_id: u64 = edge.left as u64;
-                let v_id: u64 = edge.right as u64;
-                match edge.owner == owner && edge.carrier == carrier && !edge.left_length && !edge.right_length && u_id > p_start && u_id <= p_start + p_count
-                        && v_id > p_start && v_id <= p_start + p_count {
-                    false -> {},
-                    true -> {
-                        let u: u64 = (u_id - 1u64) -| p_start;
-                        let v: u64 = (v_id - 1u64) -| p_start;
-                        match u < 64u64 && v < 64u64 {
-                            false -> {},
-                            true -> {
-                                match edge.relation {
-                                    |lpir|::ParameterRelation::Equal -> {
-                                        match reach_le[u] {
-                                            true -> {
-                                                reach_le[v] = true;
-                                            },
-                                            false -> {}
-                                        };
-                                        match reach_lt[u] {
-                                            true -> {
-                                                reach_lt[v] = true;
-                                            },
-                                            false -> {}
-                                        };
-                                        match reach_le[v] {
-                                            true -> {
-                                                reach_le[u] = true;
-                                            },
-                                            false -> {}
-                                        };
-                                        match reach_lt[v] {
-                                            true -> {
-                                                reach_lt[u] = true;
-                                            },
-                                            false -> {}
-                                        };
-                                    },
-                                    |lpir|::ParameterRelation::LessOrEqual ->
-                                        match !eq_only {
-                                            true -> {
-                                                match reach_le[u] {
-                                                    true -> {
-                                                        reach_le[v] = true;
-                                                    },
-                                                    false -> {}
-                                                };
-                                                match reach_lt[u] {
-                                                    true -> {
-                                                        reach_lt[v] = true;
-                                                    },
-                                                    false -> {}
-                                                };
-                                            },
-                                            false -> {}
-                                        },
-                                    |lpir|::ParameterRelation::Less ->
-                                        match !eq_only {
-                                            true -> {
-                                                match reach_le[u] {
-                                                    true -> {
-                                                        reach_le[v] = true;
-                                                        reach_lt[v] = true;
-                                                    },
-                                                    false -> {}
-                                                };
-                                            },
-                                            false -> {}
-                                        }
-                                };
-                            }
-                        };
-                    }
-                };
-                relax_edges(program, owner, carrier, p_start, p_count, eq_only, index + 1u64, cmp_limit, reach_le, reach_lt)
+                range_entails || |order_proof|::promised(program, goal)
             }
         }
     }
