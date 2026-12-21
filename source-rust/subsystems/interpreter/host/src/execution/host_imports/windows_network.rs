@@ -3,9 +3,9 @@
 // `terminal-runtime` stays `#![forbid(unsafe_code)]`.
 
 use runtime_abi::NativeBorrowedStorageLayout;
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 use semantic_vocabulary::IntegerValue;
-use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+use semantic_vocabulary::{BoundaryMachineId, IntegerSign, IntegerType, ScalarType};
 use target::{ForeignLocatorCandidate, NormalizedForeignLocator, TargetProfile};
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
@@ -79,6 +79,8 @@ const STORAGE_ARGUMENT_INDICES: [usize; 3] = [0, 1, 2];
 
 pub(super) struct WindowsNetworkImport {
     signature: TerminalImportSignature,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    boundary: BoundaryMachineId,
     #[cfg_attr(not(windows), allow(dead_code))]
     op: WindowsNetworkOp,
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -295,6 +297,7 @@ impl WindowsNetworkImport {
             &STORAGE_ARGUMENT_INDICES[..declaration.structural_parameters.len()];
         Ok(Some(Self {
             signature,
+            boundary: declaration.id,
             op,
             layouts,
             aggregate_arguments,
@@ -333,47 +336,68 @@ fn find_storage_slot(
     Ok(slot)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn scalar_u16(args: &[TerminalScalarValue], idx: usize) -> Result<u16, TerminalEffectRejection> {
+    let expected = IntegerType::new(IntegerSign::Unsigned, 16)
+        .map_err(|_| TerminalEffectRejection::new("u16 carrier unavailable"))?;
     let Some(TerminalScalarValue::Integer {
-        value: IntegerValue::Unsigned(v),
-        ..
+        scalar_type,
+        value: int_value @ IntegerValue::Unsigned(v),
     }) = args.get(idx)
     else {
         return Err(TerminalEffectRejection::new(
             "Windows network expected u16 operand",
         ));
     };
+    if *scalar_type != expected || !scalar_type.admits(*int_value) {
+        return Err(TerminalEffectRejection::new(
+            "Windows network u16 scalar carrier mismatch",
+        ));
+    }
     u16::try_from(*v)
         .map_err(|_| TerminalEffectRejection::new("Windows network u16 operand out of range"))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn scalar_i32(args: &[TerminalScalarValue], idx: usize) -> Result<i32, TerminalEffectRejection> {
+    let expected = IntegerType::new(IntegerSign::Signed, 32)
+        .map_err(|_| TerminalEffectRejection::new("i32 carrier unavailable"))?;
     let Some(TerminalScalarValue::Integer {
-        value: IntegerValue::Signed(v),
-        ..
+        scalar_type,
+        value: int_value @ IntegerValue::Signed(v),
     }) = args.get(idx)
     else {
         return Err(TerminalEffectRejection::new(
             "Windows network expected i32 operand",
         ));
     };
+    if *scalar_type != expected || !scalar_type.admits(*int_value) {
+        return Err(TerminalEffectRejection::new(
+            "Windows network i32 scalar carrier mismatch",
+        ));
+    }
     i32::try_from(*v)
         .map_err(|_| TerminalEffectRejection::new("Windows network i32 operand out of range"))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn scalar_u64(args: &[TerminalScalarValue], idx: usize) -> Result<u64, TerminalEffectRejection> {
+    let expected = IntegerType::new(IntegerSign::Unsigned, 64)
+        .map_err(|_| TerminalEffectRejection::new("u64 carrier unavailable"))?;
     let Some(TerminalScalarValue::Integer {
-        value: IntegerValue::Unsigned(v),
-        ..
+        scalar_type,
+        value: int_value @ IntegerValue::Unsigned(v),
     }) = args.get(idx)
     else {
         return Err(TerminalEffectRejection::new(
             "Windows network expected u64 operand",
         ));
     };
+    if *scalar_type != expected || !scalar_type.admits(*int_value) {
+        return Err(TerminalEffectRejection::new(
+            "Windows network u64 scalar carrier mismatch",
+        ));
+    }
     u64::try_from(*v)
         .map_err(|_| TerminalEffectRejection::new("Windows network u64 operand out of range"))
 }
@@ -415,12 +439,12 @@ impl TerminalEffectHandler for WindowsNetworkImport {
     fn handle_effect_with_buffers(
         &mut self,
         effect: &TerminalEffect,
-        _byte_buffers: &mut [TerminalBoundaryByteBuffer],
+        byte_buffers: &mut [TerminalBoundaryByteBuffer],
         storage_buffers: &mut [TerminalBoundaryStorageBuffer],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
         #[cfg(not(windows))]
         {
-            let _ = (effect, storage_buffers);
+            let _ = (effect, byte_buffers, storage_buffers);
             Err(TerminalEffectRejection::new(
                 "Windows network boundary import requires a Windows host",
             ))
@@ -431,6 +455,21 @@ impl TerminalEffectHandler for WindowsNetworkImport {
             let invalid =
                 super::refusal("Windows network operands differ from the installed contract");
             let call = super::call_operands(effect, invalid)?;
+            if *call.boundary != self.boundary
+                || *call.result != self.signature.result
+                || call.arguments.len() != self.signature.scalar_parameters.len()
+                || call.structural_arguments.len() != self.signature.structural_parameters.len()
+                || call.byte_sequence_arguments.len() != call.structural_arguments.len()
+                || call
+                    .structural_arguments
+                    .iter()
+                    .zip(&self.signature.structural_parameters)
+                    .any(|(actual, formal)| actual.structural_type != formal.structural_type)
+                || !byte_buffers.is_empty()
+                || storage_buffers.len() != self.aggregate_arguments.len()
+            {
+                return Err(invalid());
+            }
             let args = call.arguments;
             let map_err = |msg: &'static str| TerminalEffectRejection::new(msg);
             match self.op {
@@ -660,8 +699,13 @@ impl TerminalEffectHandler for WindowsNetworkImport {
                         scalar_i32(args, 2)?,
                     )
                     .map_err(map_err)?;
-                    let staged = if rc > 0 { rc as usize } else { 0 };
-                    data_buf.stage(&mut storage_buffers[buf_slot..=buf_slot], staged)?;
+                    if rc > 0 {
+                        let staged = usize::try_from(rc)
+                            .ok()
+                            .filter(|&count| count <= data_buf.bytes.len())
+                            .ok_or_else(invalid)?;
+                        data_buf.stage(&mut storage_buffers[buf_slot..=buf_slot], staged)?;
+                    }
                     result_i32(rc)
                 }
                 WindowsNetworkOp::SendTo => {
@@ -747,12 +791,19 @@ impl TerminalEffectHandler for WindowsNetworkImport {
                         &mut fromlen,
                     )
                     .map_err(map_err)?;
-                    let staged = if rc > 0 { rc as usize } else { 0 };
-                    data_buf.stage(&mut storage_buffers[buf_slot..=buf_slot], staged)?;
-                    addr_buf.bytes[..28].copy_from_slice(&raw_addr);
-                    addr_buf.stage(&mut storage_buffers[addr_slot..=addr_slot], 28)?;
-                    len_buf.bytes[..4].copy_from_slice(&fromlen.to_le_bytes());
-                    len_buf.stage(&mut storage_buffers[len_slot..=len_slot], 4)?;
+                    if rc >= 0 {
+                        let staged = usize::try_from(rc)
+                            .ok()
+                            .filter(|&count| count <= data_buf.bytes.len())
+                            .ok_or_else(invalid)?;
+                        if staged > 0 {
+                            data_buf.stage(&mut storage_buffers[buf_slot..=buf_slot], staged)?;
+                        }
+                        addr_buf.bytes[..28].copy_from_slice(&raw_addr);
+                        addr_buf.stage(&mut storage_buffers[addr_slot..=addr_slot], 28)?;
+                        len_buf.bytes[..4].copy_from_slice(&fromlen.to_le_bytes());
+                        len_buf.stage(&mut storage_buffers[len_slot..=len_slot], 4)?;
+                    }
                     result_i32(rc)
                 }
                 WindowsNetworkOp::Shutdown => {
@@ -840,5 +891,37 @@ mod tests {
             )),
             None
         );
+    }
+
+    #[test]
+    fn windows_network_scalar_extractors_require_exact_carrier_and_bounds() {
+        let u16_t = IntegerType::new(IntegerSign::Unsigned, 16).unwrap();
+        let i32_t = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+        let u64_t = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let args = [
+            TerminalScalarValue::Integer {
+                scalar_type: u16_t,
+                value: IntegerValue::Unsigned(0x0202),
+            },
+            TerminalScalarValue::Integer {
+                scalar_type: i32_t,
+                value: IntegerValue::Signed(2),
+            },
+            TerminalScalarValue::Integer {
+                scalar_type: u64_t,
+                value: IntegerValue::Unsigned(42),
+            },
+            TerminalScalarValue::Integer {
+                scalar_type: u16_t,
+                value: IntegerValue::Unsigned(u128::from(u16::MAX) + 1),
+            },
+        ];
+        assert_eq!(scalar_u16(&args, 0).unwrap(), 0x0202);
+        assert!(scalar_u16(&args, 2).is_err());
+        assert!(scalar_u16(&args, 3).is_err());
+        assert_eq!(scalar_i32(&args, 1).unwrap(), 2);
+        assert!(scalar_i32(&args, 0).is_err());
+        assert_eq!(scalar_u64(&args, 2).unwrap(), 42);
+        assert!(scalar_u64(&args, 0).is_err());
     }
 }

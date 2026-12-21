@@ -3,9 +3,9 @@
 // `terminal-runtime` stays `#![forbid(unsafe_code)]`.
 
 use runtime_abi::NativeBorrowedStorageLayout;
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 use semantic_vocabulary::IntegerValue;
-use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+use semantic_vocabulary::{BoundaryMachineId, IntegerSign, IntegerType, ScalarType};
 use target::{ForeignLocatorCandidate, NormalizedForeignLocator, TargetProfile};
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
@@ -70,6 +70,8 @@ const GUI_STORAGE_ARGUMENT_INDICES: [usize; 2] = [0, 1];
 
 pub(super) struct WindowsGuiImport {
     signature: TerminalImportSignature,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    boundary: BoundaryMachineId,
     #[cfg_attr(not(windows), allow(dead_code))]
     op: WindowsGuiOp,
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -311,6 +313,7 @@ impl WindowsGuiImport {
         let aggregate_arguments = &GUI_STORAGE_ARGUMENT_INDICES[..layouts.len()];
         Ok(Some(Self {
             signature,
+            boundary: declaration.id,
             op,
             layouts,
             aggregate_arguments,
@@ -351,47 +354,68 @@ fn find_storage_slot(
     Ok(slot)
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn scalar_u32(args: &[TerminalScalarValue], idx: usize) -> Result<u32, TerminalEffectRejection> {
+    let expected = IntegerType::new(IntegerSign::Unsigned, 32)
+        .map_err(|_| TerminalEffectRejection::new("u32 carrier unavailable"))?;
     let Some(TerminalScalarValue::Integer {
-        value: IntegerValue::Unsigned(v),
-        ..
+        scalar_type,
+        value: int_value @ IntegerValue::Unsigned(v),
     }) = args.get(idx)
     else {
         return Err(TerminalEffectRejection::new(
             "Windows GUI expected u32 scalar argument",
         ));
     };
+    if *scalar_type != expected || !scalar_type.admits(*int_value) {
+        return Err(TerminalEffectRejection::new(
+            "Windows GUI u32 scalar carrier mismatch",
+        ));
+    }
     u32::try_from(*v)
         .map_err(|_| TerminalEffectRejection::new("Windows GUI u32 argument out of range"))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn scalar_i32(args: &[TerminalScalarValue], idx: usize) -> Result<i32, TerminalEffectRejection> {
+    let expected = IntegerType::new(IntegerSign::Signed, 32)
+        .map_err(|_| TerminalEffectRejection::new("i32 carrier unavailable"))?;
     let Some(TerminalScalarValue::Integer {
-        value: IntegerValue::Signed(v),
-        ..
+        scalar_type,
+        value: int_value @ IntegerValue::Signed(v),
     }) = args.get(idx)
     else {
         return Err(TerminalEffectRejection::new(
             "Windows GUI expected i32 scalar argument",
         ));
     };
+    if *scalar_type != expected || !scalar_type.admits(*int_value) {
+        return Err(TerminalEffectRejection::new(
+            "Windows GUI i32 scalar carrier mismatch",
+        ));
+    }
     i32::try_from(*v)
         .map_err(|_| TerminalEffectRejection::new("Windows GUI i32 argument out of range"))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn scalar_u64(args: &[TerminalScalarValue], idx: usize) -> Result<u64, TerminalEffectRejection> {
+    let expected = IntegerType::new(IntegerSign::Unsigned, 64)
+        .map_err(|_| TerminalEffectRejection::new("u64 carrier unavailable"))?;
     let Some(TerminalScalarValue::Integer {
-        value: IntegerValue::Unsigned(v),
-        ..
+        scalar_type,
+        value: int_value @ IntegerValue::Unsigned(v),
     }) = args.get(idx)
     else {
         return Err(TerminalEffectRejection::new(
             "Windows GUI expected u64 scalar argument",
         ));
     };
+    if *scalar_type != expected || !scalar_type.admits(*int_value) {
+        return Err(TerminalEffectRejection::new(
+            "Windows GUI u64 scalar carrier mismatch",
+        ));
+    }
     u64::try_from(*v)
         .map_err(|_| TerminalEffectRejection::new("Windows GUI u64 argument out of range"))
 }
@@ -443,12 +467,12 @@ impl TerminalEffectHandler for WindowsGuiImport {
     fn handle_effect_with_buffers(
         &mut self,
         effect: &TerminalEffect,
-        _byte_buffers: &mut [TerminalBoundaryByteBuffer],
+        byte_buffers: &mut [TerminalBoundaryByteBuffer],
         storage_buffers: &mut [TerminalBoundaryStorageBuffer],
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
         #[cfg(not(windows))]
         {
-            let _ = (effect, storage_buffers);
+            let _ = (effect, byte_buffers, storage_buffers);
             Err(TerminalEffectRejection::new(
                 "Windows GUI boundary import requires a Windows host",
             ))
@@ -458,6 +482,21 @@ impl TerminalEffectHandler for WindowsGuiImport {
             use native_provider_runtime::windows_gui;
             let invalid = super::refusal("Windows GUI operands differ from the installed contract");
             let call = super::call_operands(effect, invalid)?;
+            if *call.boundary != self.boundary
+                || *call.result != self.signature.result
+                || call.arguments.len() != self.signature.scalar_parameters.len()
+                || call.structural_arguments.len() != self.signature.structural_parameters.len()
+                || call.byte_sequence_arguments.len() != call.structural_arguments.len()
+                || call
+                    .structural_arguments
+                    .iter()
+                    .zip(&self.signature.structural_parameters)
+                    .any(|(actual, formal)| actual.structural_type != formal.structural_type)
+                || !byte_buffers.is_empty()
+                || storage_buffers.len() != self.aggregate_arguments.len()
+            {
+                return Err(invalid());
+            }
             let args = call.arguments;
             let map_err = |msg: &'static str| TerminalEffectRejection::new(msg);
             match self.op {
@@ -726,5 +765,36 @@ mod tests {
             )),
             None
         );
+    }
+
+    #[test]
+    fn windows_gui_scalar_extractors_require_exact_carrier_and_bounds() {
+        let u32_t = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let i32_t = IntegerType::new(IntegerSign::Signed, 32).unwrap();
+        let u64_t = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let args = [
+            TerminalScalarValue::Integer {
+                scalar_type: u32_t,
+                value: IntegerValue::Unsigned(11),
+            },
+            TerminalScalarValue::Integer {
+                scalar_type: i32_t,
+                value: IntegerValue::Signed(-5),
+            },
+            TerminalScalarValue::Integer {
+                scalar_type: u64_t,
+                value: IntegerValue::Unsigned(99),
+            },
+            TerminalScalarValue::Integer {
+                scalar_type: i32_t,
+                value: IntegerValue::Signed(i128::from(i32::MAX) + 1),
+            },
+        ];
+        assert_eq!(scalar_u32(&args, 0).unwrap(), 11);
+        assert!(scalar_u32(&args, 2).is_err());
+        assert_eq!(scalar_i32(&args, 1).unwrap(), -5);
+        assert!(scalar_i32(&args, 3).is_err());
+        assert_eq!(scalar_u64(&args, 2).unwrap(), 99);
+        assert!(scalar_u64(&args, 0).is_err());
     }
 }
