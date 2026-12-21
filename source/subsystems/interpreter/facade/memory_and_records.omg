@@ -23,8 +23,6 @@ use {interpreter_memory_extents}/mapping.omg as mext_map;
 use {interpreter_memory_references}/views/aggregate_views.omg as mref_av;
 use {interpreter_memory_references}/placed/placed.omg as mref_placed;
 use {interpreter_memory_references}/views/reference_returns.omg as mref_ret;
-use {interpreter_memory_storage}/memory_storage.omg as mstor_ep;
-use {interpreter_memory_storage}/arena/psi_mem_arena.omg as mstor_pma;
 use {interpreter_memory_storage}/scalars/scalar_slots.omg as mstor_slots;
 use {interpreter_memory_storage}/scalars/scalar_storage.omg as mstor_scalar;
 use {interpreter_memory_storage}/structures/structural_identities.omg as mstor_id;
@@ -67,7 +65,6 @@ public const MEMORY_ERR_STRUCTURAL_ESTABLISH: u8 = 13u8;
 public const MEMORY_ERR_STRUCTURAL_STORAGE_GUARD: u8 = 14u8;
 public const MEMORY_ERR_STRUCTURAL_COPY_OBSERVE: u8 = 15u8;
 public const MEMORY_ERR_STRUCTURAL_MUTATE: u8 = 16u8;
-public const MEMORY_ERR_MEMORY_STORAGE_SUBSYSTEM: u8 = 17u8;
 
 public data MemoryExtentAndHomeRequest [copy] {
     root_base: u64;
@@ -179,47 +176,6 @@ public data StructuralStorageAndMutateOutcome [copy] {
     observed_byte_value: u64;
     array_binding_live: bool8;
     mutation_route: u64;
-}
-
-public data MemoryStorageSubsystemRequest [copy] {
-    raw_value_id: u64;
-    scalar_value: u64;
-    slot_cell_limit: u64;
-    invocation_id: u64;
-    peer_invocation_id: u64;
-    byte_binding_kind: u32;
-    byte_requested_access: u32;
-    byte_storage_limit: u64;
-    byte_write_bits: u16;
-    byte_write_value: u64;
-    subslice_start: u64;
-    subslice_end: u64;
-    rep_binding_kind: u8;
-    source_layout_size: u64;
-    target_layout_size: u64;
-    rep_byte_0: u8;
-    rep_byte_1: u8;
-    array_binding_limit: u64;
-    array_binding_cells: u64;
-    array_set_index: u64;
-    array_shared_refcount: u64;
-    leaf_ordinal: u64;
-    supplied_record_fields: u64;
-    lent_identity: u64;
-    mutated_identity: u64;
-    arena_extent_len: u64;
-    arena_split_offset: u64;
-    arena_stored_u64: u64;
-}
-
-public data MemoryStorageSubsystemOutcome [copy] {
-    status: u8;
-    failed_stage: u8;
-    leased_cells: u64;
-    first_written_byte: u8;
-    decoded_rep_bits: u64;
-    live_binding_token: u64;
-    arena_loaded_u64: u64;
 }
 
 // Admits memory extents, split/loan bounds, activation claim ledger, mapping activation,
@@ -992,86 +948,5 @@ public machine execute_structural_storage_copy_observe_mutate(
                 }
             }
         }
-    }
-}
-
-// Exercises all 14 `interpreter_memory_storage` modules via `memory_storage_entrypoints`:
-// dense scalar slots & leases, byte-sequence reborrow & LE write, element views & representation
-// decoding, scalar-array bindings/ops + record construction + structural storage, and PsiMemArena.
-public machine execute_memory_storage_subsystem_roundtrip(
-    request: @MemoryStorageSubsystemRequest,
-    arena: @mutable |mstor_pma|::PsiMemArena,
-    spill: @mutable [u8]
-) -> MemoryStorageSubsystemOutcome {
-    let slot_res: |mstor_ep|::SlotAndLeaseOutcome = |mstor_ep|::admit_dense_scalar_slot_and_lease(
-        request.raw_value_id,
-        request.scalar_value,
-        request.slot_cell_limit,
-        request.invocation_id,
-        request.peer_invocation_id
-    );
-    let bs_res: |mstor_ep|::ByteSequenceWriteOutcome = |mstor_ep|::admit_byte_sequence_reborrow_and_write(
-        request.byte_binding_kind,
-        request.byte_requested_access,
-        request.byte_storage_limit,
-        request.byte_write_bits,
-        request.byte_write_value,
-        0u64
-    );
-    let ev_res: |mstor_ep|::ElementViewAndRepOutcome = |mstor_ep|::admit_element_view_and_representation(
-        request.subslice_start,
-        request.subslice_end,
-        request.rep_binding_kind,
-        request.source_layout_size,
-        request.target_layout_size,
-        request.rep_byte_0,
-        request.rep_byte_1
-    );
-    let ars_res: |mstor_ep|::ArrayRecordAndStorageOutcome = |mstor_ep|::admit_array_record_and_structural_storage(
-        request.array_binding_limit,
-        request.array_binding_cells,
-        request.array_set_index,
-        request.array_shared_refcount,
-        request.leaf_ordinal,
-        request.supplied_record_fields,
-        request.lent_identity,
-        request.mutated_identity
-    );
-    let arena_res: |mstor_ep|::ArenaExtentRoundtripOutcome = |mstor_ep|::execute_arena_extent_and_scalar_roundtrip(
-        arena,
-        spill,
-        request.arena_extent_len,
-        request.arena_split_offset,
-        request.arena_stored_u64
-    );
-    let first_err: u8 = match {
-        slot_res.status != |mstor_ep|::MSE_OK -> slot_res.status,
-        bs_res.status != |mstor_ep|::MSE_OK -> bs_res.status,
-        ev_res.status != |mstor_ep|::MSE_OK -> ev_res.status,
-        ars_res.status != |mstor_ep|::MSE_OK -> ars_res.status,
-        arena_res.status != |mstor_ep|::MSE_OK -> arena_res.status,
-        _ -> |mstor_ep|::MSE_OK
-    };
-    match first_err != |mstor_ep|::MSE_OK {
-        true ->
-            MemoryStorageSubsystemOutcome {
-                status: MEMORY_ERR_MEMORY_STORAGE_SUBSYSTEM,
-                failed_stage: first_err,
-                leased_cells: slot_res.leased_cells,
-                first_written_byte: bs_res.first_written_byte,
-                decoded_rep_bits: ev_res.decoded_scalar_bits,
-                live_binding_token: ars_res.live_binding_token,
-                arena_loaded_u64: arena_res.loaded_u64
-            },
-        false ->
-            MemoryStorageSubsystemOutcome {
-                status: MEMORY_OK,
-                failed_stage: 0u8,
-                leased_cells: slot_res.leased_cells,
-                first_written_byte: bs_res.first_written_byte,
-                decoded_rep_bits: ev_res.decoded_scalar_bits,
-                live_binding_token: ars_res.live_binding_token,
-                arena_loaded_u64: arena_res.loaded_u64
-            }
     }
 }

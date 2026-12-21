@@ -759,41 +759,16 @@ public machine admit_mutable_byte_sequence_storage(
     }
 }
 
-// Mirrors `write.rs:307-321`: only non-address unsigned integers of width 8, 32, or 64 bits.
-public machine byte_write_width_for_scalar(
-    is_unsigned_int: bool8,
-    is_address: bool8,
-    bits: u16
-) -> u64 {
-    match is_unsigned_int && !is_address {
-        false -> 0u64,
-        true ->
-            match bits {
-                8u16 -> 1u64,
-                32u16 -> 4u64,
-                64u16 -> 8u64,
-                _ -> 0u64
-            }
-    }
-}
-
-// Mirrors `write.rs::execute_byte_sequence_write` bounds and carrier admission.
-public machine admit_byte_sequence_write(
-    result_is_unit: bool8,
-    byte_index: u64,
-    claimed_length: u64,
-    current_length: u64,
-    width: u64,
-    has_segment: bool8,
-    segment_is_borrowed_carrier: bool8
-) -> u32 {
-    let valid_width: bool8 = width == 1u64 || width == 4u64 || width == 8u64;
-    let carrier_ok: bool8 = !has_segment || segment_is_borrowed_carrier;
-    let in_bounds: bool8 = claimed_length == current_length && width <= current_length && byte_index <= current_length - width;
-    match result_is_unit && valid_width && carrier_ok && in_bounds {
-        true -> BSO_OK,
-        false -> BSO_ERR_MALFORMED
-    }
+public data ByteSequenceWrite [copy] {
+    result_is_unit: bool8;
+    has_segment: bool8;
+    segment_is_borrowed_carrier: bool8;
+    claimed_length: u64;
+    byte_index: u64;
+    is_unsigned: bool8;
+    is_address: bool8;
+    bits: u16;
+    value: u64;
 }
 
 machine write_le_lanes_step(
@@ -813,25 +788,23 @@ machine write_le_lanes_step(
     }
 }
 
-public machine execute_byte_sequence_write_le(
+// The slice is the live destination window. Check the complete write before
+// exposing any lane, including whether the unsigned operand fits its type.
+public machine execute_byte_sequence_write(
     bytes: @mutable [u8],
-    base_offset: u64,
-    window_length: u64,
-    byte_index: u64,
-    width: u64,
-    raw_value: u64
+    write: ByteSequenceWrite
 ) -> u32 {
-    let valid_width: bool8 = width == 1u64 || width == 4u64 || width == 8u64;
-    match valid_width && width <= window_length && byte_index <= window_length - width && window_length <= bytes.length && base_offset <= bytes.length - window_length
-            && byte_index <= bytes.length && base_offset <= bytes.length - byte_index {
+    let width: u64 = (write.bits as u64) / 8u64;
+    let fits: bool8 = match write.bits {
+        8u16 -> write.value <= 255u64,
+        32u16 -> write.value <= 4294967295u64,
+        64u16 -> true,
+        _ -> false
+    };
+    match write.result_is_unit && (!write.has_segment || write.segment_is_borrowed_carrier) && write.is_unsigned && !write.is_address && fits
+            && write.claimed_length == bytes.length && width <= bytes.length && write.byte_index <= bytes.length - width {
         false -> BSO_ERR_MALFORMED,
-        true -> {
-            let start_pos: u64 = base_offset + byte_index;
-            match width <= bytes.length && start_pos <= bytes.length - width {
-                true -> write_le_lanes_step(bytes, start_pos, width, raw_value),
-                false -> BSO_ERR_MALFORMED
-            }
-        }
+        true -> write_le_lanes_step(bytes, write.byte_index, width, write.value)
     }
 }
 

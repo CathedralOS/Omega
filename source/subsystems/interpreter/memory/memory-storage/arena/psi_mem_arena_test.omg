@@ -1,4 +1,3 @@
-use memory_storage.omg as mse;
 use arena/psi_mem_arena.omg as mem;
 
 public trait PsiMemArenaTests {
@@ -129,9 +128,9 @@ public machine test_growable_spill_beyond_16kib_and_cross_boundary_slice()
         15u8,
         16u8
     ];
-    assert_true(|mse|::psi_mem_write_slice(@mutable arena, @mutable spill[..], straddle.address, @payload[..]) == |mem|::MEM_OK);
+    assert_true(|mem|::psi_mem_write_slice(@mutable arena, @mutable spill[..], straddle.address, @payload[..]) == |mem|::MEM_OK);
     mutable readback: [u8; 16];
-    assert_true(|mse|::psi_mem_read_slice(@arena, @spill[..], straddle.address, @mutable readback[..]) == |mem|::MEM_OK);
+    assert_true(|mem|::psi_mem_read_slice(@arena, @spill[..], straddle.address, @mutable readback[..]) == |mem|::MEM_OK);
     assert_true(readback[0u64] == 1u8 && readback[3u64] == 4u8 && readback[4u64] == 5u8 && readback[15u64] == 16u8);
 
     // Also allocate an aligned u64 wholly inside the spill region and verify LE round-trip.

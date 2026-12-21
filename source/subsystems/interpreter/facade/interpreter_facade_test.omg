@@ -46,10 +46,6 @@ use {interpreter_memory_providers}/backing/value_image_codec.omg as mprov_vi;
 use {interpreter_memory_references}/views/aggregate_views.omg as mref_av;
 use {interpreter_memory_references}/views/origin_backings.omg as mref_ob;
 use {interpreter_memory_references}/placed/placed.omg as mref_placed;
-use {interpreter_memory_storage}/bytes/byte_sequence_binding.omg as mstor_bsb;
-use {interpreter_memory_storage}/views/element_views_representation.omg as mstor_evr;
-use {interpreter_memory_storage}/memory_storage.omg as mstor_ep;
-use {interpreter_memory_storage}/arena/psi_mem_arena.omg as mstor_pma;
 use {interpreter_memory_storage}/scalars/scalar_storage.omg as mstor_scalar;
 use {interpreter_memory_storage}/arena/resident_custody.omg as mstor_res;
 use {interpreter_record_constructors}/owned_value_staging.omg as rcons_stage;
@@ -1112,69 +1108,6 @@ public machine test_end_to_end_embedded_hosted_session_and_component_dispatch_tw
     bad_ret.live_claims_empty = false;
     let comp_bad_ret: |comp|::ComponentCallDispatchOutcome = |comp|::prepare_and_dispatch_component_call(@provisions, 30u64, true, @call_comp_req, bad_ret);
     assert_true(comp_bad_ret.error_code == |hb|::RUNTIME_ERR_COMPONENT_BINDING && comp_bad_ret.return_contract_status == |decl_inst|::COMPONENT_RETURN_UNFINISHED_CUSTODY);
-}
-
-public machine test_memory_storage_subsystem_entrypoints_wiring()
-    satisfies InterpreterFacadeTests::run
-    crashes? Trap {
-    let req: |memrec|::MemoryStorageSubsystemRequest = |memrec|::MemoryStorageSubsystemRequest {
-        raw_value_id: 2u64,
-        scalar_value: 777u64,
-        slot_cell_limit: 8u64,
-        invocation_id: 1u64,
-        peer_invocation_id: 1u64,
-        byte_binding_kind: |mstor_bsb|::BSB_BINDING_MUTABLE_ARRAY,
-        byte_requested_access: |mstor_bsb|::BSB_ACCESS_MUTABLE_BORROW,
-        byte_storage_limit: 64u64,
-        byte_write_bits: 32u16,
-        byte_write_value: 4660u64,
-        subslice_start: 1u64,
-        subslice_end: 5u64,
-        rep_binding_kind: |mstor_evr|::BINDING_IMMUTABLE,
-        source_layout_size: 4u64,
-        target_layout_size: 2u64,
-        rep_byte_0: 52u8,
-        rep_byte_1: 18u8,
-        array_binding_limit: 16u64,
-        array_binding_cells: 4u64,
-        array_set_index: 3u64,
-        array_shared_refcount: 2u64,
-        leaf_ordinal: 17u64,
-        supplied_record_fields: 2u64,
-        lent_identity: 90u64,
-        mutated_identity: 91u64,
-        arena_extent_len: 128u64,
-        arena_split_offset: 48u64,
-        arena_stored_u64: 987654321u64
-    };
-    mutable arena: |mstor_pma|::PsiMemArena;
-    mutable spill: [u8; 16] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
-    let ok: |memrec|::MemoryStorageSubsystemOutcome = |memrec|::execute_memory_storage_subsystem_roundtrip(@req, @mutable arena, @mutable spill[..]);
-    assert_true(ok.status == |memrec|::MEMORY_OK && ok.leased_cells == 2u64 && ok.first_written_byte == 52u8 && ok.decoded_rep_bits == 4660u64
-        && ok.live_binding_token == 555u64 && ok.arena_loaded_u64 == 987654321u64);
-
-    // Negative twin: lent structural storage mutation fails closed through memory_storage_entrypoints.
-    mutable bad_req: |memrec|::MemoryStorageSubsystemRequest = req;
-    bad_req.mutated_identity = bad_req.lent_identity;
-    let bad: |memrec|::MemoryStorageSubsystemOutcome = |memrec|::execute_memory_storage_subsystem_roundtrip(@bad_req, @mutable arena, @mutable spill[..]);
-    assert_true(bad.status == |memrec|::MEMORY_ERR_MEMORY_STORAGE_SUBSYSTEM && bad.failed_stage == |mstor_ep|::MSE_ERR_ARRAY_RECORD_OR_STORAGE);
 }
 
 public machine test_embedding_boundary_subsystem_entrypoints_wiring()
