@@ -366,12 +366,18 @@ public machine float_arithmetic_signature(
             ) && boundary.structural_param_count == 0u64 && boundary.result_multiplicity == MULT_UNRESTRICTED && !boundary.result_has_qualifications
                 && !boundary.result_has_projected_qualifications;
             transition !cheap_ok {
-                true -> SignatureResult { error: SIG_ERR_CLASSIFY_RESULT, realization: realization },
+                true -> SignatureResult {
+                        error: SIG_ERR_CLASSIFY_RESULT,
+                        realization: |cat|::empty_realization()
+                    },
                 _ -> {
                     let type_index: u64 = find_unique_struct(structural_types, boundary.result_structural_type, 0u64, structural_types.length);
                     transition type_index < structural_types.length && structural_types[type_index].is_conventional_float_class {
                         true -> SignatureResult { error: SIG_OK, realization: realization },
-                        _ -> SignatureResult { error: SIG_ERR_CLASSIFY_RESULT, realization: realization }
+                        _ -> SignatureResult {
+                                error: SIG_ERR_CLASSIFY_RESULT,
+                                realization: |cat|::empty_realization()
+                            }
                     }
                 }
             }
@@ -383,7 +389,10 @@ public machine float_arithmetic_signature(
                 boundary.result_scalar
             );
             transition !cheap_ok {
-                true -> SignatureResult { error: SIG_ERR_BOUNDARY_SIGNATURE, realization: realization },
+                true -> SignatureResult {
+                        error: SIG_ERR_BOUNDARY_SIGNATURE,
+                        realization: |cat|::empty_realization()
+                    },
                 _ -> {
                     let qual_ok: bool8 = match !boundary.result_has_qualifications {
                         true -> true,
@@ -395,7 +404,10 @@ public machine float_arithmetic_signature(
                     };
                     transition qual_ok {
                         true -> SignatureResult { error: SIG_OK, realization: realization },
-                        _ -> SignatureResult { error: SIG_ERR_BOUNDARY_SIGNATURE, realization: realization }
+                        _ -> SignatureResult {
+                                error: SIG_ERR_BOUNDARY_SIGNATURE,
+                                realization: |cat|::empty_realization()
+                            }
                     }
                 }
             }

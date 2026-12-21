@@ -345,6 +345,7 @@ public machine merge_direct_numeric_operation_sorted(
             };
             transition slot_index < operation_count {
                 true -> {
+                    $is_sorted = currently_sorted;
                     let existing: |cat|::NearestIeeeFloatArithmeticRealization = ops[slot_index].realization;
                     transition !|cat|::realization_op_eq(existing, realization) {
                         true -> ADMIT_ERR_PROVIDER_DISAGREES,

@@ -318,7 +318,8 @@ public machine validate_retained_provider_owners(
                                 transition row.has_realization && row.realization_empty {
                                     true -> SEL_ERR_EMPTY_REALIZATION_IDENTITY,
                                     _ -> {
-                                        transition row.has_sealed_supply && (row.sealed_requirement_id != row.requirement_id || row.sealed_package_id != plan.trait_package_id) {
+                                        let effective_sealed: bool8 = row.has_realization && row.has_sealed_supply;
+                                        transition effective_sealed && (row.sealed_requirement_id != row.requirement_id || row.sealed_package_id != plan.trait_package_id) {
                                             true -> SEL_ERR_SEALED_WRONG_PUBLIC_REQUIREMENT,
                                             _ -> {
                                                 let ext_res: u8 = match external_sorted {
@@ -328,10 +329,10 @@ public machine validate_retained_provider_owners(
                                                 transition ext_res == SEL_ERR_WRONG_DECLARING_OWNER {
                                                     true -> SEL_ERR_WRONG_DECLARING_OWNER,
                                                     _ -> {
-                                                        transition row.has_sealed_supply && row.sealed_owner_id != plan.provider_declaration_id {
+                                                        transition effective_sealed && row.sealed_owner_id != plan.provider_declaration_id {
                                                             true -> SEL_ERR_WRONG_DECLARING_OWNER,
                                                             _ -> {
-                                                                let found: bool8 = ext_res == 1u8 || row.has_sealed_supply;
+                                                                let found: bool8 = ext_res == 1u8 || effective_sealed;
                                                                 let req_is_retained: bool8 = match row.has_realization && !found && retained.length > 0u64 {
                                                                     true ->
                                                                         match retained_sorted {
