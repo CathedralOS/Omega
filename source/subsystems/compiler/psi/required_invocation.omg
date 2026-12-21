@@ -1,7 +1,27 @@
-// 1:1 unbounded flat-u32 CSR + intrusive caller-list Omega port of
+// Ordered call and successor spans, with an intrusive reverse index as in
 // `psi/semantics/src/execution/control_graph/required_invocation.rs`.
 
-use control_graph.omg as cg;
+public data Invocation [copy] {
+    case Incomplete;
+    case Unreached;
+    case Bypassed;
+    case Required;
+}
+
+public data BeforeInvocation [copy] {
+    enters: bool8;
+    returns: bool8;
+}
+
+machine classify_invocation_on_return(
+    summary: BeforeInvocation
+) -> Invocation {
+    transition {
+        !summary.enters -> Invocation::Unreached,
+        summary.returns -> Invocation::Bypassed,
+        _ -> Invocation::Required
+    }
+}
 
 public const NO_INDEX: u32 = 4294967295u32;
 
@@ -25,34 +45,32 @@ data CallCheckOutcome [copy] {
     all_return: bool8;
 }
 
-/// 1:1 port of `DirectBodiesArena::before_invocation` over flat `u32` CSR
-/// blocks, calls, and successors without any 64-block or 64-machine cap.
-public machine eval_body_before_invocation_u32(
+// Interpret calls in program order. A callee that cannot return without
+// entering the target prevents the rest of that block from executing.
+public machine eval_body_before_invocation(
     body: DirectBodySpan,
     blocks: @[DirectBlockSpan],
     calls: @[u32],
     successors: @[u32],
-    summaries: @[|cg|::BeforeInvocation],
+    summaries: @[BeforeInvocation],
     machine_count: u64,
     visited: @mutable [bool8],
     block_pending: @mutable [u32]
-) -> |cg|::BeforeInvocation
-    requires machine_count <= summaries.length
-    requires machine_count <= 1000000u64 {
+) -> BeforeInvocation
+    requires machine_count <= summaries.length {
     let b_start: u64 = body.block_start as u64;
     let b_end: u64 = body.block_end as u64;
-    transition body.has_body && b_start <= b_end && b_end <= blocks.length && b_end <= 1000000000u64 {
-        false -> |cg|::BeforeInvocation { enters: false, returns: false },
+    transition body.has_body && b_start <= b_end && b_end <= blocks.length {
+        false -> BeforeInvocation { enters: false, returns: false },
         true -> {
             let b_count: u64 = b_end - b_start;
             let entry: u64 = body.entry as u64;
-            transition b_count > 0u64 && b_count <= 1000000u64 && b_count <= visited.length && b_count <= block_pending.length && entry < b_count
-                    && entry < visited.length {
-                false -> |cg|::BeforeInvocation { enters: false, returns: false },
+            transition b_count > 0u64 && b_count <= visited.length && b_count <= block_pending.length && entry < b_count && entry < visited.length {
+                false -> BeforeInvocation { enters: false, returns: false },
                 true -> {
                     clear_bools(visited, b_count, 0u64);
                     transition entry < visited.length && 0u64 < block_pending.length {
-                        false -> |cg|::BeforeInvocation { enters: false, returns: false },
+                        false -> BeforeInvocation { enters: false, returns: false },
                         true -> {
                             visited[entry] = true;
                             block_pending[0u64] = entry as u32;
@@ -98,7 +116,7 @@ public machine eval_body_before_invocation_u32(
         calls: @[u32],
         cursor: u64,
         end_cursor: u64,
-        summaries: @[|cg|::BeforeInvocation],
+        summaries: @[BeforeInvocation],
         machine_count: u64,
         enters: bool8
     ) -> CallCheckOutcome
@@ -112,7 +130,7 @@ public machine eval_body_before_invocation_u32(
                 match callee < machine_count {
                     false -> CallCheckOutcome { enters: enters, all_return: false },
                     true -> {
-                        let summary: |cg|::BeforeInvocation = summaries[callee];
+                        let summary: BeforeInvocation = summaries[callee];
                         let next_enters: bool8 = enters || summary.enters;
                         match summary.returns {
                             false -> CallCheckOutcome { enters: next_enters, all_return: false },
@@ -160,7 +178,7 @@ public machine eval_body_before_invocation_u32(
         blocks: @[DirectBlockSpan],
         calls: @[u32],
         successors: @[u32],
-        summaries: @[|cg|::BeforeInvocation],
+        summaries: @[BeforeInvocation],
         machine_count: u64,
         visited: @mutable [bool8],
         block_pending: @mutable [u32],
@@ -168,9 +186,9 @@ public machine eval_body_before_invocation_u32(
         enters: bool8,
         returns: bool8,
         steps: u64
-    ) -> |cg|::BeforeInvocation
-        requires b_start <= 1000000000u64
-        requires b_count <= 1000000u64
+    ) -> BeforeInvocation
+        requires b_start <= 4294967295u64
+        requires b_count <= 4294967295u64
         requires b_start + b_count <=
         blocks.length
         requires machine_count <= summaries.length
@@ -178,7 +196,7 @@ public machine eval_body_before_invocation_u32(
         requires stack_len <= b_count
         terminates by steps {
         transition stack_len == 0u64 || steps == 0u64 {
-            true -> |cg|::BeforeInvocation { enters: enters, returns: returns },
+            true -> BeforeInvocation { enters: enters, returns: returns },
             false -> {
                 let next_len: u64 = stack_len - 1u64;
                 let local_idx: u64 = block_pending[next_len] as u64;
@@ -260,11 +278,9 @@ public machine eval_body_before_invocation_u32(
     }
 }
 
-/// 1:1 port of the interprocedural fixed-point solver in `required_invocation::summarize_direct_paths`
-/// using a flat intrusive `u32` reverse-caller list and caller-provided scratch slices.
-/// Pass `required_machine >= machine_count` (e.g. `NO_INDEX as u64`) when checking
-/// `normal_return_possible_through_direct_calls` without a required target.
-public machine summarize_direct_paths_u32(
+// Compute whether normal return from the root requires entering the target.
+// Reverse caller links let a changed summary wake exactly the affected bodies.
+public machine invocation_on_return(
     bodies: @[DirectBodySpan],
     blocks: @[DirectBlockSpan],
     calls: @[u32],
@@ -275,23 +291,23 @@ public machine summarize_direct_paths_u32(
     caller_head: @mutable [u32],
     caller_nodes_caller: @mutable [u32],
     caller_nodes_next: @mutable [u32],
-    summaries: @mutable [|cg|::BeforeInvocation],
+    summaries: @mutable [BeforeInvocation],
     queued: @mutable [bool8],
     machine_pending: @mutable [u32],
     visited: @mutable [bool8],
     block_pending: @mutable [u32]
-) -> |cg|::BeforeInvocation
-    requires machine_count <= 1000000u64
+) -> Invocation
+    requires machine_count <= 4294967295u64
     requires machine_count <= bodies.length
     requires machine_count <= caller_head.length
     requires calls.length <= caller_nodes_caller.length
     requires calls.length <= caller_nodes_next.length
-    requires calls.length <= 1000000u64
+    requires calls.length <= 4294967295u64
     requires machine_count <= summaries.length
     requires machine_count <= queued.length
     requires machine_count <= machine_pending.length {
-    match root_machine < machine_count {
-        false -> |cg|::BeforeInvocation { enters: false, returns: false },
+    match root_machine < machine_count && required_machine < machine_count {
+        false -> Invocation::Incomplete,
         true -> {
             init_machines(bodies, machine_count, required_machine, caller_head, summaries, queued, 0u64);
             let node_count: u64 = link_all_callers(
@@ -307,8 +323,10 @@ public machine summarize_direct_paths_u32(
                 0u64
             );
             let initial_pending: u64 = seed_pending(bodies, machine_count, required_machine, queued, machine_pending, 0u64, 0u64);
-            let work_budget: u64 = 3u64 * machine_count + 1u64;
-            worklist_loop(
+            // Seed each body once. A callee can acquire each monotone fact
+            // (enters, returns) once, waking every incoming call on each change.
+            let work_budget: u64 = machine_count + 2u64 * node_count;
+            let complete: bool8 = worklist_loop(
                 bodies,
                 blocks,
                 calls,
@@ -326,7 +344,11 @@ public machine summarize_direct_paths_u32(
                 block_pending,
                 work_budget
             );
-            summaries[root_machine]
+            // A partial fixed point can still gain a return that bypasses the target.
+            match complete {
+                true -> classify_invocation_on_return(summaries[root_machine]),
+                false -> Invocation::Incomplete
+            }
         }
     }
 
@@ -335,7 +357,7 @@ public machine summarize_direct_paths_u32(
         machine_count: u64,
         required_machine: u64,
         caller_head: @mutable [u32],
-        summaries: @mutable [|cg|::BeforeInvocation],
+        summaries: @mutable [BeforeInvocation],
         queued: @mutable [bool8],
         idx: u64
     )
@@ -353,11 +375,11 @@ public machine summarize_direct_paths_u32(
                 let is_req: bool8 = idx == required_machine;
                 let has_b: bool8 = bodies[idx].has_body;
                 summaries[idx] = match is_req {
-                    true -> |cg|::BeforeInvocation { enters: true, returns: false },
+                    true -> BeforeInvocation { enters: true, returns: false },
                     false ->
                         match has_b {
-                            false -> |cg|::BeforeInvocation { enters: false, returns: true },
-                            true -> |cg|::BeforeInvocation { enters: false, returns: false }
+                            false -> BeforeInvocation { enters: false, returns: true },
+                            true -> BeforeInvocation { enters: false, returns: false }
                         }
                 };
                 init_machines(bodies, machine_count, required_machine, caller_head, summaries, queued, idx + 1u64)
@@ -377,8 +399,8 @@ public machine summarize_direct_paths_u32(
         node_count: u64
     ) -> u64
         requires cursor <= end_cursor && end_cursor <= calls.length
-        requires calls.length <= 1000000u64
-        requires machine_count <= 1000000u64
+        requires calls.length <= 4294967295u64
+        requires machine_count <= 4294967295u64
         requires caller_idx < machine_count
         requires machine_count <= caller_head.length
         requires calls.length <= caller_nodes_caller.length
@@ -465,8 +487,8 @@ public machine summarize_direct_paths_u32(
     ) -> u64
         requires cursor <= end_cursor && end_cursor <=
         blocks.length
-        requires calls.length <= 1000000u64
-        requires machine_count <= 1000000u64
+        requires calls.length <= 4294967295u64
+        requires machine_count <= 4294967295u64
         requires caller_idx < machine_count
         requires machine_count <= caller_head.length
         requires calls.length <= caller_nodes_caller.length
@@ -512,8 +534,8 @@ public machine summarize_direct_paths_u32(
         m_idx: u64,
         node_count: u64
     ) -> u64
-        requires machine_count <= 1000000u64
-        requires calls.length <= 1000000u64
+        requires machine_count <= 4294967295u64
+        requires calls.length <= 4294967295u64
         requires machine_count <= bodies.length
         requires machine_count <= caller_head.length
         requires calls.length <= caller_nodes_caller.length
@@ -558,7 +580,7 @@ public machine summarize_direct_paths_u32(
         idx: u64,
         p_len: u64
     ) -> u64
-        requires machine_count <= 1000000u64
+        requires machine_count <= 4294967295u64
         requires machine_count <= bodies.length
         requires machine_count <= queued.length
         requires machine_count <= machine_pending.length
@@ -634,6 +656,18 @@ public machine summarize_direct_paths_u32(
         }
     }
 
+    machine body_fits(
+        body: DirectBodySpan,
+        blocks: u64,
+        visited: u64,
+        pending: u64
+    ) -> bool8 {
+        let start: u64 = body.block_start as u64;
+        let end: u64 = body.block_end as u64;
+        let count: u64 = end -| start;
+        body.has_body && end <= blocks && (body.entry as u64) < count && count <= visited && count <= pending
+    }
+
     machine worklist_loop(
         bodies: @[DirectBodySpan],
         blocks: @[DirectBlockSpan],
@@ -644,15 +678,15 @@ public machine summarize_direct_paths_u32(
         caller_nodes_caller: @[u32],
         caller_nodes_next: @[u32],
         node_count: u64,
-        summaries: @mutable [|cg|::BeforeInvocation],
+        summaries: @mutable [BeforeInvocation],
         queued: @mutable [bool8],
         machine_pending: @mutable [u32],
         p_len: u64,
         visited: @mutable [bool8],
         block_pending: @mutable [u32],
         steps: u64
-    )
-        requires machine_count <= 1000000u64
+    ) -> bool8
+        requires machine_count <= 4294967295u64
         requires machine_count <= bodies.length
         requires machine_count <= caller_head.length
         requires node_count <= caller_nodes_caller.length
@@ -662,34 +696,18 @@ public machine summarize_direct_paths_u32(
         requires machine_count <= machine_pending.length
         requires p_len <= machine_count
         terminates by steps {
-        transition p_len == 0u64 || steps == 0u64 {
-            true -> {},
-            false -> {
+        transition {
+            p_len == 0u64 -> true,
+            steps == 0u64 -> false,
+            _ -> {
                 let popped_len: u64 = p_len - 1u64;
                 let m_idx: u64 = machine_pending[popped_len] as u64;
-                transition m_idx < machine_count {
-                    false ->
-                        worklist_loop(
-                            bodies,
-                            blocks,
-                            calls,
-                            successors,
-                            machine_count,
-                            caller_head,
-                            caller_nodes_caller,
-                            caller_nodes_next,
-                            node_count,
-                            summaries,
-                            queued,
-                            machine_pending,
-                            popped_len,
-                            visited,
-                            block_pending,
-                            steps - 1u64
-                        ),
-                    true -> {
+                transition {
+                    m_idx >= machine_count -> false,
+                    !body_fits(bodies[m_idx], blocks.length, visited.length, block_pending.length) -> false,
+                    _ -> {
                         queued[m_idx] = false;
-                        let answer: |cg|::BeforeInvocation = eval_body_before_invocation_u32(
+                        let answer: BeforeInvocation = eval_body_before_invocation(
                             bodies[m_idx],
                             blocks,
                             calls,
@@ -699,7 +717,7 @@ public machine summarize_direct_paths_u32(
                             visited,
                             block_pending
                         );
-                        let prev: |cg|::BeforeInvocation = summaries[m_idx];
+                        let prev: BeforeInvocation = summaries[m_idx];
                         let changed: bool8 = prev.enters != answer.enters || prev.returns != answer.returns;
                         let next_p_len: u64 = match changed {
                             false -> popped_len,
@@ -741,51 +759,4 @@ public machine summarize_direct_paths_u32(
             }
         }
     }
-}
-
-/// 1:1 port of `required_invocation::invocation_on_return` over the flat `u32` CSR solver.
-public machine invocation_on_return_u32(
-    bodies: @[DirectBodySpan],
-    blocks: @[DirectBlockSpan],
-    calls: @[u32],
-    successors: @[u32],
-    machine_count: u64,
-    root_machine: u64,
-    required_machine: u64,
-    caller_head: @mutable [u32],
-    caller_nodes_caller: @mutable [u32],
-    caller_nodes_next: @mutable [u32],
-    summaries: @mutable [|cg|::BeforeInvocation],
-    queued: @mutable [bool8],
-    machine_pending: @mutable [u32],
-    visited: @mutable [bool8],
-    block_pending: @mutable [u32]
-) -> u32
-    requires machine_count <= 1000000u64
-    requires machine_count <= bodies.length
-    requires machine_count <= caller_head.length
-    requires calls.length <= caller_nodes_caller.length
-    requires calls.length <= caller_nodes_next.length
-    requires calls.length <= 1000000u64
-    requires machine_count <= summaries.length
-    requires machine_count <= queued.length
-    requires machine_count <= machine_pending.length {
-    let summary: |cg|::BeforeInvocation = summarize_direct_paths_u32(
-        bodies,
-        blocks,
-        calls,
-        successors,
-        machine_count,
-        root_machine,
-        required_machine,
-        caller_head,
-        caller_nodes_caller,
-        caller_nodes_next,
-        summaries,
-        queued,
-        machine_pending,
-        visited,
-        block_pending
-    );
-    |cg|::classify_invocation_on_return(summary)
 }

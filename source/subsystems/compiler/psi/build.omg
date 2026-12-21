@@ -1,6 +1,7 @@
-// Interpreter-facing rules for scalar storage and borrowed windows.
+// Portable Psi rules shared by publication and execution.
 use {omega}/build/dependency.omg;
 use runtime_semantics_test.omg as runtime;
+use required_invocation_test.omg as invocation;
 
 machine build(
     builder: @mutable BuildPlan
@@ -9,5 +10,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "semantics/access/referent" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "semantics/descriptors/membership-presentations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "semantics/scalars/byte-operations" }));
+    _ = builder.tests.group::<|invocation|::RequiredInvocationTests::run>();
     _ = builder.tests.group::<|runtime|::RuntimeSemanticsTests::run>();
 }

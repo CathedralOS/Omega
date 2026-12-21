@@ -8,6 +8,7 @@ hands a program to the [interpreter](../../interpreter/README.md) or
 | If you have… | Start here |
 | --- | --- |
 | A machine or operation | [Machine records](machines/core), [operations](machines/operations) or [calls](machines/calls) |
+| A required call before normal return | [Invocation analysis](required_invocation.omg) over ordered direct calls and successors |
 | An entry point | [Execution roots](execution/reach/roots.omg), [reachability](execution/reach/static_reach_and_activation.omg) and [execution inputs](execution-inputs) |
 | A value or reference | [Types](types), [layouts](layouts) and [access](access) |
 | A question about legality | [Semantic checks](semantics/README.md) and the [verifiers](semantics/verifiers) |
