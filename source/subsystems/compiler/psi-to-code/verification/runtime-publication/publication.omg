@@ -111,8 +111,8 @@ public machine validate_same_stack(
     component: RuntimeComponentView,
     call: ComponentCallProvision
 ) -> bool8 {
-    digest32_eq(call.same_stack_plan, component.plan_commitment) && call.same_stack_bytes == component.stack_bytes && call.same_stack_alignment == (component.stack_alignment as u64)
-        && call.same_stack_frames_hash == component.hosted_frames_hash
+    is_power_of_two_u32(component.stack_alignment) && digest32_eq(call.same_stack_plan, component.plan_commitment) && call.same_stack_bytes == component.stack_bytes
+        && call.same_stack_alignment == (component.stack_alignment as u64) && call.same_stack_frames_hash == component.hosted_frames_hash
 }
 
 // Mirrors `SpilledRuntimeComponent::reload` identity authentication.
