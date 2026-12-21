@@ -985,7 +985,7 @@ public machine lower_with_entry(
     |stage05|::begin_prepared_program(resolved, typed, prepared, program);
     transition {
         !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) || !|pside|::is_ok(prepared) -> ModuleResult::PreparationFailed,
-        additional.length != bindings.length || pages.length <= additional.length || facts.length <= additional.length -> ModuleResult::Capacity,
+        additional.length != bindings.length || pages.length <= additional.length || facts.length == 0 -> ModuleResult::Capacity,
         _ -> {
             let saved: |resolve|::ResolvedPage = |typing|::current_binding(resolved);
             mutable prior: |typing|::TypedPage;
@@ -1055,11 +1055,11 @@ machine run_pass(
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
     program: @mutable |lpir|::LoweredProgram
 ) -> ModuleResult
-    requires additional.length == bindings.length && additional.length < pages.length && additional.length < facts.length {
+    requires additional.length == bindings.length && additional.length < pages.length && facts.length > 0 {
     let first: ModuleResult = visit(pass, source, parsed, entry, @pages[0], @facts[0], resolved, typed, prepared, program);
     transition first in ModuleResult::Complete {
         false -> first,
-        true -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, program, 0)
+        true -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, program, 0, 0)
     }
 
     machine walk(
@@ -1073,9 +1073,10 @@ machine run_pass(
         typed: @mutable |tside|::TypedSyntaxSideTable,
         prepared: @mutable |pside|::PreparedSyntaxSideTable,
         program: @mutable |lpir|::LoweredProgram,
-        index: u64
+        index: u64,
+        offset: u64
     ) -> ModuleResult
-        requires index <= additional.length && additional.length == bindings.length && additional.length < pages.length && additional.length < facts.length
+        requires index <= additional.length && additional.length == bindings.length && additional.length < pages.length && facts.length > 0
         terminates by additional.length - index {
         transition index == additional.length {
             true -> ModuleResult::Complete,
@@ -1089,21 +1090,28 @@ machine run_pass(
                         ModuleResult::InvalidPage { source_id: id },
                     _ -> {
                         let next: u64 = index + 1;
-                        let result: ModuleResult = visit(
-                            pass,
-                            @bytes[start..end],
-                            @additional[index].parsed,
-                            @bindings[index],
-                            @pages[next],
-                            @facts[next],
-                            resolved,
-                            typed,
-                            prepared,
-                            program
-                        );
-                        transition result in ModuleResult::Complete {
-                            false -> result,
-                            true -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, program, next)
+                        let count: u64 = additional[index].parsed.roots.tables.expressions.count;
+                        mutable page: |prepare|::PreparedPage;
+                        let result: ModuleResult = match |prepare|::unpack(@facts[1..], index, offset, count, @mutable page) {
+                            false -> ModuleResult::InvalidPage { source_id: id },
+                            true ->
+                                visit(
+                                    pass,
+                                    @bytes[start..end],
+                                    @additional[index].parsed,
+                                    @bindings[index],
+                                    @pages[next],
+                                    @page,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    program
+                                )
+                        };
+                        transition {
+                            offset > 18446744073709551615u64 - count -> ModuleResult::Capacity,
+                            !(result in ModuleResult::Complete) -> result,
+                            _ -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, program, next, offset + count)
                         }
                     }
                 }

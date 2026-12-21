@@ -1379,11 +1379,11 @@ public machine test_lower_calls_across_pages()
     |checking|::check_lowered_program(@program, @pair.typed, @mutable checked);
     check(!|checking|::is_admitted(@checked) && checked.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
 
-    pair.facts[1].generation = pair.facts[0].generation;
+    pair.facts[1].ranges[0].generation = pair.facts[0].generation;
     check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::InvalidPage);
     check(program.machine_count == 0 && program.inst_count == 0 && !|ir|::is_ok(@program));
     check(pair.symbols.expr_syms[0] == |side|::SYMBOL_NONE && pair.typed.expr_types[0] == |types|::TYPE_NONE && pair.prepared.expr_const[0].kind == |prep|::CONST_NONE);
-    pair.facts[1].generation = 6;
+    pair.facts[1].ranges[0].generation = 6;
     pair.bindings[1].root_syms[1] = 0;
     check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Refused);
     check(program.machine_count == 0 && program.refusal.kind == |ir|::LOWER_REFUSAL_INVALID_HANDLE);

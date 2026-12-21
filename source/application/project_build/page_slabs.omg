@@ -214,7 +214,7 @@ machine allocate_with_prepared(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate_prepared(page_count) {
+    transition allocate_prepared(|preparation|::block_count(page_count)) {
         PreparedAllocation::Failed -> {
             release_parsed(move additional);
             release_resolved(move additional_bindings);
