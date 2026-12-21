@@ -15,10 +15,22 @@ public const CMP_LE: u8 = 3u8;
 public const CMP_GT: u8 = 4u8;
 public const CMP_GE: u8 = 5u8;
 
+// Keep the signed minimum and the entire unsigned scalar range without narrowing.
+public data DecodedInteger [copy] {
+    negative: bool8;
+    magnitude: u128;
+}
+
+public machine unsigned(
+    value: u128
+) -> DecodedInteger {
+    DecodedInteger { negative: false, magnitude: value }
+}
+
 public data DecodedFieldRow [copy] {
     field_id: u32;
     scalar_type_tag: u16;
-    value: i64;
+    value: DecodedInteger;
 }
 
 public data DecodedOperand [copy] {
@@ -26,7 +38,7 @@ public data DecodedOperand [copy] {
     is_current_root_one: bool8;
     field_id: u32;
     scalar_type_tag: u16;
-    literal_value: i64;
+    literal_value: DecodedInteger;
 }
 
 public data DecodedRequirementRow [copy] {
@@ -37,7 +49,7 @@ public data DecodedRequirementRow [copy] {
 
 data ResolvedVal [copy] {
     ok: bool8;
-    value: i64;
+    value: DecodedInteger;
 }
 
 machine is_strictly_ascending_fields(
@@ -151,43 +163,23 @@ machine sort_unique_fields_heapsort(
     }
 }
 
-machine bsearch_field_step(
+machine lookup(
     rows: @[DecodedFieldRow],
-    lo: u64,
-    span: u64,
-    field_id: u32
+    field: u32,
+    start: u64,
+    end: u64
 ) -> u64
-    terminates by span {
-    transition span == 0u64 {
-        true -> rows.length,
-        false -> {
-            let half: u64 = span / 2u64;
-            transition half < span && half <= 18446744073709551615u64 - lo {
-                false -> rows.length,
-                true -> {
-                    let mid: u64 = lo + half;
-                    let rem: u64 = span - half;
-                    transition mid < rows.length {
-                        false -> rows.length,
-                        true -> {
-                            let row: DecodedFieldRow = rows[mid];
-                            transition row.field_id == field_id {
-                                true -> mid,
-                                false -> {
-                                    transition row.field_id < field_id {
-                                        true -> {
-                                            transition rem >= 1u64 {
-                                                true -> bsearch_field_step(rows, mid + 1u64, rem - 1u64, field_id),
-                                                false -> rows.length
-                                            }
-                                        },
-                                        false -> bsearch_field_step(rows, lo, half, field_id)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    requires start <= end && end <= rows.length
+    terminates by end - start {
+    transition {
+        start == end -> rows.length,
+        _ -> {
+            let mid: u64 = start + (end - start) / 2;
+            match {
+                mid < start || mid >= end -> rows.length,
+                rows[mid].field_id < field -> lookup(rows, field, mid + 1, end),
+                rows[mid].field_id > field -> lookup(rows, field, start, mid),
+                _ -> mid
             }
         }
     }
@@ -195,198 +187,78 @@ machine bsearch_field_step(
 
 machine resolve_operand(
     rows: @[DecodedFieldRow],
-    rows_len: u64,
     op: DecodedOperand
-) -> ResolvedVal
-    requires rows_len <= rows.length {
-    transition op.kind == OPERAND_LITERAL {
-        true -> ResolvedVal { ok: true, value: op.literal_value },
-        false -> {
-            transition op.kind == OPERAND_DIRECT_FIELD && op.is_current_root_one {
-                false -> ResolvedVal { ok: false, value: 0i64 },
-                true -> {
-                    let pos: u64 = bsearch_field_step(rows, 0u64, rows_len, op.field_id);
-                    transition pos < rows.length {
-                        false -> ResolvedVal { ok: false, value: 0i64 },
-                        true -> {
-                            let r: DecodedFieldRow = rows[pos];
-                            transition r.scalar_type_tag == op.scalar_type_tag {
-                                true -> ResolvedVal { ok: true, value: r.value },
-                                false -> ResolvedVal { ok: false, value: 0i64 }
-                            }
-                        }
-                    }
-                }
+) -> ResolvedVal {
+    let missing: ResolvedVal = ResolvedVal { ok: false, value: unsigned(0) };
+    transition {
+        op.kind == OPERAND_LITERAL -> ResolvedVal { ok: true, value: op.literal_value },
+        op.kind != OPERAND_DIRECT_FIELD || !op.is_current_root_one -> missing,
+        _ -> {
+            let pos: u64 = lookup(rows, op.field_id, 0, rows.length);
+            match pos < rows.length && rows[pos].scalar_type_tag == op.scalar_type_tag {
+                true -> ResolvedVal { ok: true, value: rows[pos].value },
+                false -> missing
             }
         }
     }
 }
 
-machine eval_cmp(
-    cmp_op: u8,
-    lhs: i64,
-    rhs: i64
+machine evaluate(
+    rows: @[DecodedFieldRow],
+    requirement: DecodedRequirementRow
 ) -> u8 {
-    transition cmp_op == CMP_EQ {
-        true -> {
-            match lhs == rhs {
+    let left: ResolvedVal = resolve_operand(rows, requirement.lhs);
+    let right: ResolvedVal = resolve_operand(rows, requirement.rhs);
+    let op: u8 = requirement.cmp_op;
+    transition {
+        !left.ok || !right.ok || op > CMP_GE -> DECODED_UNSUPPORTED,
+        _ -> {
+            let lhs: DecodedInteger = left.value;
+            let rhs: DecodedInteger = right.value;
+            let neg_l: bool8 = lhs.negative && lhs.magnitude != 0;
+            let neg_r: bool8 = rhs.negative && rhs.magnitude != 0;
+            let equal: bool8 = neg_l == neg_r && lhs.magnitude == rhs.magnitude;
+            let less: bool8 = match {
+                neg_l != neg_r -> neg_l,
+                neg_l -> lhs.magnitude > rhs.magnitude,
+                _ -> lhs.magnitude < rhs.magnitude
+            };
+            let holds: bool8 = (op == CMP_EQ && equal) || (op == CMP_NE && !equal) || (op == CMP_LT && less) || (op == CMP_LE && (less || equal))
+                || (op == CMP_GT && !less && !equal) || (op == CMP_GE && !less);
+            match holds {
                 true -> DECODED_OK,
                 false -> DECODED_VIOLATED
             }
-        },
-        false -> {
-            transition cmp_op == CMP_NE {
-                true -> {
-                    match lhs != rhs {
-                        true -> DECODED_OK,
-                        false -> DECODED_VIOLATED
-                    }
-                },
-                false -> {
-                    transition cmp_op == CMP_LT {
-                        true -> {
-                            match lhs < rhs {
-                                true -> DECODED_OK,
-                                false -> DECODED_VIOLATED
-                            }
-                        },
-                        false -> {
-                            transition cmp_op == CMP_LE {
-                                true -> {
-                                    match lhs <= rhs {
-                                        true -> DECODED_OK,
-                                        false -> DECODED_VIOLATED
-                                    }
-                                },
-                                false -> {
-                                    transition cmp_op == CMP_GT {
-                                        true -> {
-                                            match lhs > rhs {
-                                                true -> DECODED_OK,
-                                                false -> DECODED_VIOLATED
-                                            }
-                                        },
-                                        false -> {
-                                            transition cmp_op == CMP_GE {
-                                                true -> {
-                                                    match lhs >= rhs {
-                                                        true -> DECODED_OK,
-                                                        false -> DECODED_VIOLATED
-                                                    }
-                                                },
-                                                false -> DECODED_UNSUPPORTED
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }
 
-machine eval_requirements_step(
-    reqs: @[DecodedRequirementRow],
-    idx: u64,
-    reqs_len: u64,
-    rows: @[DecodedFieldRow],
-    rows_len: u64
-) -> u8
-    requires idx <= reqs_len
-    requires reqs_len <= reqs.length
-    requires rows_len <= rows.length
-    terminates by reqs_len - idx {
-    transition idx == reqs_len {
-        true -> DECODED_OK,
-        false -> {
-            let req: DecodedRequirementRow = reqs[idx];
-            let lv: ResolvedVal = resolve_operand(rows, rows_len, req.lhs);
-            transition !lv.ok {
-                true -> DECODED_UNSUPPORTED,
-                false -> {
-                    let rv: ResolvedVal = resolve_operand(rows, rows_len, req.rhs);
-                    transition !rv.ok {
-                        true -> DECODED_UNSUPPORTED,
-                        false -> {
-                            let status: u8 = eval_cmp(req.cmp_op, lv.value, rv.value);
-                            transition status != DECODED_OK {
-                                true -> status,
-                                false -> eval_requirements_step(reqs, idx + 1u64, reqs_len, rows, rows_len)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine row_has_duplicate_after(
-    rows: @[DecodedFieldRow],
-    target_id: u32,
-    j: u64,
-    rows_len: u64
-) -> bool8
-    requires j <= rows_len
-    requires rows_len <= rows.length
-    terminates by rows_len - j {
-    transition j == rows_len {
-        true -> false,
-        false -> {
-            transition rows[j].field_id == target_id {
-                true -> true,
-                false -> row_has_duplicate_after(rows, target_id, j + 1u64, rows_len)
-            }
-        }
-    }
-}
-
-machine has_duplicate_field_id(
-    rows: @[DecodedFieldRow],
-    i: u64,
-    rows_len: u64
-) -> bool8
-    requires i <= rows_len
-    requires rows_len <= rows.length
-    terminates by rows_len - i {
-    transition i == rows_len {
-        true -> false,
-        false -> {
-            transition row_has_duplicate_after(rows, rows[i].field_id, i + 1u64, rows_len) {
-                true -> true,
-                false -> has_duplicate_field_id(rows, i + 1u64, rows_len)
-            }
-        }
-    }
-}
-
-// Mirrors `check_decoded_record_requirements`.
+// As in Psi's decoded_record.rs, field rows are working storage. If a
+// requirement is present, order them by field identity before substitution.
 public machine check_decoded_record_requirements(
-    reqs: @[DecodedRequirementRow],
-    reqs_len: u64,
-    rows: @mutable [DecodedFieldRow],
-    rows_len: u64
-) -> u8
-    requires reqs_len <= reqs.length
-    requires rows_len <= rows.length {
-    transition reqs_len == 0u64 {
-        true -> DECODED_OK,
-        false -> {
-            transition rows_len <= 1u64 {
-                true -> eval_requirements_step(reqs, 0u64, reqs_len, rows, rows_len),
-                false -> {
-                    transition has_duplicate_field_id(rows, 0u64, rows_len) {
-                        true -> DECODED_UNSUPPORTED,
-                        false -> {
-                            transition sort_unique_fields_heapsort(rows, rows_len) {
-                                false -> DECODED_UNSUPPORTED,
-                                true -> eval_requirements_step(reqs, 0u64, reqs_len, rows, rows_len)
-                            }
-                        }
-                    }
+    requirements: @[DecodedRequirementRow],
+    rows: @mutable [DecodedFieldRow]
+) -> u8 {
+    transition {
+        requirements.length == 0 -> DECODED_OK,
+        !sort_unique_fields_heapsort(rows, rows.length) -> DECODED_UNSUPPORTED,
+        _ -> check_all(requirements, @rows[..], 0)
+    }
+
+    machine check_all(
+        requirements: @[DecodedRequirementRow],
+        fields: @[DecodedFieldRow],
+        index: u64
+    ) -> u8
+        requires index <= requirements.length
+        terminates by requirements.length - index {
+        transition {
+            index == requirements.length -> DECODED_OK,
+            _ -> {
+                let status: u8 = evaluate(fields, requirements[index]);
+                match status == DECODED_OK {
+                    true -> check_all(requirements, fields, index + 1),
+                    false -> status
                 }
             }
         }
