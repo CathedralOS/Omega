@@ -1194,6 +1194,8 @@ public machine test_element_view_descriptor_home_and_backing_rules()
 
     let shared_sub: |evc|::SubsliceViewOutcome = |evc|::view_subslice(struct_view, 1u64, 3u64, |bsb|::BSB_ACCESS_SHARED_BORROW);
     assert_true(shared_sub.status == |evc|::EVC_OK && shared_sub.view.window_start == 3u64 && shared_sub.view.window_end == 5u64 && !shared_sub.view.has_descriptor_home);
+    assert_true(!|evc|::matches_descriptor_home(shared_sub.view, struct_home));
+    assert_true(!|evc|::matches_bound_descriptor_home(shared_sub.view, struct_home, struct_home));
     let upgraded: |evc|::RelocateViewOutcome = |evc|::view_exclusive_reborrow(shared_sub.view);
     assert_true(upgraded.status == |evc|::EVC_OK && upgraded.view.access == |bsb|::BSB_ACCESS_MUTABLE_BORROW);
     assert_true(|evc|::view_exclusive_reborrow(imm_view).status == |evc|::EVC_ERR_UNSUPPORTED_VARIANT);
@@ -1312,7 +1314,14 @@ public machine test_element_view_execution_ops()
     assert_true(len_ok.status == |evc|::EVC_OK && len_ok.length == 4u64);
 
     // 3. ElementViewFixedArray & ElementViewSubslice.
+    let result_home: |evc|::DescriptorHomeSummary = |evc|::DescriptorHomeSummary {
+        opaque_identity: 43u64,
+        structural_type: 11u64,
+        segment_empty: true,
+        segment_hash: 0u64
+    };
     let fa_ok: |evc|::SubsliceViewOutcome = |evc|::admit_element_view_fixed_array(|evc|::ElementViewFixedArraySpec {
+        result_home: result_home,
         has_structural_result: true,
         access: |bsb|::BSB_ACCESS_MUTABLE_BORROW,
         result_multiplicity: |bsb|::BSB_MULT_AFFINE,
@@ -1332,8 +1341,11 @@ public machine test_element_view_execution_ops()
         view: mut_view
     });
     assert_true(fa_ok.status == |evc|::EVC_OK && fa_ok.view.window_start == 1u64 && fa_ok.view.window_end == 5u64);
+    assert_true(|evc|::matches_bound_descriptor_home(fa_ok.view, result_home, result_home));
+    assert_true(!|evc|::matches_bound_descriptor_home(fa_ok.view, home, home));
 
     let sub_ok: |evc|::SubsliceViewOutcome = |evc|::admit_element_view_subslice(|evc|::ElementViewSubsliceSpec {
+        result_home: result_home,
         has_structural_result: true,
         result_slot_equals_source_slot: false,
         producer_matches_slot_and_type: true,
@@ -1357,6 +1369,8 @@ public machine test_element_view_execution_ops()
         view: mut_view
     });
     assert_true(sub_ok.status == |evc|::EVC_OK && sub_ok.view.window_start == 2u64 && sub_ok.view.window_end == 4u64 && sub_ok.view.access == |bsb|::BSB_ACCESS_SHARED_BORROW);
+    assert_true(|evc|::matches_bound_descriptor_home(sub_ok.view, result_home, result_home));
+    assert_true(!|evc|::matches_bound_descriptor_home(sub_ok.view, home, home));
 }
 
 public machine test_structural_storage_subtrees_atoms_and_allocations()

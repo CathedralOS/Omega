@@ -472,7 +472,7 @@ impl TerminalExecution<'_> {
             if descriptor.access() != StructuralAccess::SharedBorrow {
                 return Err(malformed());
             }
-            let descriptor = descriptor.detached_descriptor();
+            let descriptor = descriptor.clone().with_descriptor_home(copied.clone());
             (
                 None,
                 Some(RuntimeRows::from_rows(

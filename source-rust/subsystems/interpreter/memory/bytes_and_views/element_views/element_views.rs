@@ -597,10 +597,9 @@ impl ElementView {
     }
 
     pub(crate) fn matches_descriptor_home(&self, value: &TerminalStructuralValue) -> bool {
-        self.descriptor_home.as_ref().map_or_else(
-            || value.path.is_empty(),
-            |home| Self::same_descriptor_home(home, value),
-        )
+        self.descriptor_home
+            .as_ref()
+            .is_some_and(|home| Self::same_descriptor_home(home, value))
     }
 
     fn same_descriptor_home(
@@ -617,8 +616,7 @@ impl ElementView {
         binding: &TerminalStructuralValue,
         selected: &TerminalStructuralValue,
     ) -> bool {
-        let same_home = |home: &TerminalStructuralValue| Self::same_descriptor_home(home, selected);
-        same_home(binding) && self.descriptor_home.as_ref().is_none_or(same_home)
+        Self::same_descriptor_home(binding, selected) && self.matches_descriptor_home(selected)
     }
 
     pub(crate) fn len(&self) -> usize {

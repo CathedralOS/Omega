@@ -1298,10 +1298,6 @@ impl ConstructorStorage {
                 .structural_element_view_fields
                 .contains_key(&child_place)
             {
-                // The root table already authenticated this exact
-                // descriptor. Retain that home before the shared move,
-                // including legacy root bindings with no inline home.
-                let view = view.clone().with_descriptor_home(child.clone());
                 self.views.insert(
                     destination.clone(),
                     view.relocated_descriptor(&child_place, destination)?,

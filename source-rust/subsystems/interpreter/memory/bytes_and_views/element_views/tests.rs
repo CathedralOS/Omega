@@ -105,3 +105,54 @@ fn descriptor_home_keeps_occurrence_path_and_carrier_distinct() {
     recast.structural_type = StructuralTypeId::new(4).unwrap();
     assert!(!view.matches_descriptor_home(&recast));
 }
+
+#[test]
+fn a_root_binding_never_supplies_a_missing_or_stale_view_home() {
+    use crate::engine::calls::frames::tests::empty_program;
+    use crate::engine::execution::TerminalExecution;
+
+    let mut execution =
+        TerminalExecution::start_with_program(empty_program(), &[], Default::default(), None, None)
+            .unwrap();
+    let place = PlaceId::new(1).unwrap();
+    let argument = terminal_psi::StructuralArgument {
+        place,
+        path: vec![],
+        access: StructuralAccess::SharedBorrow,
+    };
+    let array = TerminalStructuralValue::minted(17, StructuralTypeId::new(1).unwrap(), vec![]);
+    let original = TerminalStructuralValue::minted(18, StructuralTypeId::new(2).unwrap(), vec![]);
+    let mut copy = original.clone();
+    copy.opaque_identity += 1;
+    let view = ElementView::structural(array, 4, argument.access, None, place)
+        .with_descriptor_home(original.clone());
+    let window = view.subslice(1, 3, argument.access).unwrap();
+    execution
+        .structural_values
+        .insert(place, copy.clone())
+        .unwrap();
+    for invalid in [view, window.clone()] {
+        execution
+            .element_view_values
+            .insert(place, invalid)
+            .unwrap();
+        assert!(execution.element_view_argument(&argument, &copy).is_err());
+        assert!(execution.element_view_at_resolved_home(&copy).is_err());
+    }
+    execution
+        .element_view_values
+        .insert(place, window.with_descriptor_home(copy.clone()))
+        .unwrap();
+    assert_eq!(
+        execution
+            .element_view_argument(&argument, &copy)
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(
+        execution
+            .element_view_argument(&argument, &original)
+            .is_err()
+    );
+}
