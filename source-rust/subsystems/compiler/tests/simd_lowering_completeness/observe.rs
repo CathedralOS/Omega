@@ -274,6 +274,8 @@ impl Evidence {
                 | "to_u8x16"
                 | "from_u8x32"
                 | "to_u8x32"
+                | "from_u8x64"
+                | "to_u8x64"
         ) || (arm && probe.width > 128 && halves(&probe.name));
         // An incidental full-width store cannot rescue a split load,
         // nor can loading a wide input rescue narrow arithmetic.
