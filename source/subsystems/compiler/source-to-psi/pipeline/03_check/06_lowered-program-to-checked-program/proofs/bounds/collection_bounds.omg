@@ -59,9 +59,9 @@ public machine window(
         true -> program.insts[stop_unwrapped - 1u64].arg_b,
         false -> 0u32
     };
-    let sum_upper_local: u32 = match stop_is_sum {
-        true -> difference_bound_upper_local(program, machine_idx, |bounds|::stable_local(program, stop_sum_a), |bounds|::stable_local(program, stop_sum_b)),
-        false -> 0u32
+    let sum_upper: |ir|::GuardSubject = match stop_is_sum {
+        true -> difference_bound_upper(program, facts, machine_idx, stop_sum_a, stop_sum_b),
+        false -> |ir|::GuardSubject { .. }
     };
     let branch_diff_direct: |bounds|::DifferenceBound = match stop_is_sum && length.local != 0u32 {
         true ->
@@ -108,7 +108,7 @@ public machine window(
         true
     ))) || (branch_diff_any.upper_range.known && extent.known && branch_diff_any.upper_range.maximum <= extent.minimum)));
     let stop_le_length: bool8 = instruction.imm_u64 == 0 || ordered(order(program, machine_idx, stop, stop_length, length, true, branches, positive, negative))
-        || (sum_upper_local != 0u32 && ordered(parameter_order(program, machine_idx, sum_upper_local, false, length.local, true))) || branch_diff_ok
+        || (sum_upper.local != 0u32 && ((sum_upper.is_length && sum_upper.local == length.local) || ordered(parameter_order(program, machine_idx, sum_upper.local, sum_upper.is_length, length.local, true)))) || branch_diff_ok
         || peer_length_bound(program, machine_idx, stop, length, branches, positive, negative);
     let sum_delta: u32 = match stop_is_sum && start.local != 0u32 && start.delta == 0i128 {
         true ->
@@ -303,46 +303,69 @@ machine parameter_order(
     }
 }
 
-machine difference_bound_upper_local(
+machine difference_bound_subject(
     program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    value: u32
+) -> |ir|::GuardSubject {
+    let unwrapped: u32 = |bounds|::unique_immutable_init(program, value);
+    let slot: u64 = (unwrapped as u64) -| 1u64;
+    match unwrapped != 0u32 && slot < program.insts.length && slot < (program.inst_count as u64) && program.insts[slot].op == |ir|::OP_COLLECTION_LENGTH {
+        true -> {
+            let col: u32 = |bounds|::stable_collection_local(program, facts, program.insts[slot].arg_a);
+            match col != 0u32 {
+                true -> |ir|::GuardSubject { local: col, field: 0u32, is_length: true },
+                false -> |ir|::GuardSubject { .. }
+            }
+        },
+        false -> |ir|::GuardSubject { local: |bounds|::stable_local(program, value), field: 0u32, is_length: false }
+    }
+}
+
+machine difference_bound_upper(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
     machine_idx: u32,
-    a_local: u32,
-    b_local: u32
-) -> u32 {
-    transition machine_idx == 0u32 || a_local == 0u32 || b_local == 0u32 || program.guard_count == 0u64 || program.guard_count > program.guards.length {
-        true -> 0u32,
-        false -> scan(program, machine_idx, a_local, b_local, program.guard_count)
+    a_val: u32,
+    b_val: u32
+) -> |ir|::GuardSubject {
+    let a_subj: |ir|::GuardSubject = difference_bound_subject(program, facts, a_val);
+    let b_subj: |ir|::GuardSubject = difference_bound_subject(program, facts, b_val);
+    transition machine_idx == 0u32 || a_subj.local == 0u32 || b_subj.local == 0u32 || program.guard_count == 0u64 || program.guard_count > program.guards.length {
+        true -> |ir|::GuardSubject { .. },
+        false -> scan(program, machine_idx, a_subj, b_subj, program.guard_count)
     }
 
     machine scan(
         program: @|ir|::LoweredProgram,
         machine_idx: u32,
-        a_local: u32,
-        b_local: u32,
+        a_subj: |ir|::GuardSubject,
+        b_subj: |ir|::GuardSubject,
         remaining: u64
-    ) -> u32
+    ) -> |ir|::GuardSubject
         requires remaining <= program.guards.length
         terminates by remaining {
         transition remaining == 0u64 {
-            true -> 0u32,
+            true -> |ir|::GuardSubject { .. },
             false -> {
                 let guard: |ir|::EntryGuard = program.guards[remaining - 1u64];
-                let upper_local: u32 = match guard.machine_id == machine_idx && guard.carrier == |types|::TYPE_U64 {
-                    false -> 0u32,
+                let found: |ir|::GuardSubject = match guard.machine_id == machine_idx && guard.carrier == |types|::TYPE_U64 {
+                    false -> |ir|::GuardSubject { .. },
                     true ->
                         match guard.predicate {
                             |ir|::ScalarGuard::DifferenceBound { value, lower, upper } ->
-                                match value.field == 0 && lower.field == 0 && upper.field == 0 && ((value.local == b_local && lower.local == a_local)
-                                        || (value.local == a_local && lower.local == b_local)) {
-                                    true -> upper.local,
-                                    false -> 0u32
+                                match value.field == 0 && lower.field == 0 && upper.field == 0 && ((value.local == b_subj.local
+                                        && value.is_length == b_subj.is_length && lower.local == a_subj.local && lower.is_length == a_subj.is_length) || (value.local == a_subj.local
+                                        && value.is_length == a_subj.is_length && lower.local == b_subj.local && lower.is_length == b_subj.is_length)) {
+                                    true -> upper,
+                                    false -> |ir|::GuardSubject { .. }
                                 },
-                            _ -> 0u32
+                            _ -> |ir|::GuardSubject { .. }
                         }
                 };
-                transition upper_local != 0u32 {
-                    true -> upper_local,
-                    false -> scan(program, machine_idx, a_local, b_local, remaining - 1u64)
+                transition found.local != 0u32 {
+                    true -> found,
+                    false -> scan(program, machine_idx, a_subj, b_subj, remaining - 1u64)
                 }
             }
         }

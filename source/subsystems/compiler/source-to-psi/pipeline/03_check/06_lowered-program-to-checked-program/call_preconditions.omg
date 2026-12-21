@@ -563,6 +563,7 @@ machine check_preconditions(
                 };
                 let by_guard: bool8 = successor || !want_strict && !eff_right_length && |guards|::sum_bounded_by(
                     program,
+                    facts,
                     verdict,
                     caller_machine_idx,
                     carrier,

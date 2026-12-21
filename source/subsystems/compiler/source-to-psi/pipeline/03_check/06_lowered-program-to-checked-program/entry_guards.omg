@@ -475,15 +475,21 @@ public machine admits(
                 let v_arg: u32 = actual(program, call, value);
                 let l_arg: u32 = actual(program, call, lower);
                 let u_arg: u32 = actual(program, call, upper);
-                value.field == 0 && lower.field == 0 && upper.field == 0 && v_arg != 0 && l_arg != 0 && u_arg != 0 && instruction(program, v_arg).type_id == guard.carrier
-                    && instruction(program, l_arg).type_id == guard.carrier && instruction(program, u_arg).type_id == guard.carrier && difference_bound_proved(
+                let v_ok: bool8 = difference_arg_ok(program, facts, guard.carrier, value, v_arg);
+                let l_ok: bool8 = difference_arg_ok(program, facts, guard.carrier, lower, l_arg);
+                let u_ok: bool8 = difference_arg_ok(program, facts, guard.carrier, upper, u_arg);
+                v_ok && l_ok && u_ok && difference_bound_proved(
                     program,
+                    facts,
                     verdict,
                     caller_machine_idx,
                     guard.carrier,
                     v_arg,
+                    value.is_length,
                     l_arg,
+                    lower.is_length,
                     u_arg,
+                    upper.is_length,
                     branches,
                     positive,
                     negative
@@ -1031,6 +1037,40 @@ public machine payload_equal(
     }
 }
 
+machine difference_arg_ok(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    carrier: u32,
+    subject: |ir|::GuardSubject,
+    arg: u32
+) -> bool8 {
+    let ty: u32 = instruction(program, arg).type_id;
+    let kind: u8 = |types|::type_kind(@facts.pool, |types|::reference_carrier(@facts.pool, ty));
+    subject.field == 0 && arg != 0 && match subject.is_length {
+        true -> carrier == |types|::TYPE_U64 && (kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY),
+        false -> ty == carrier
+    }
+}
+
+public machine operand_subject(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    value: u32
+) -> |ir|::GuardSubject {
+    let unwrapped: u32 = |bounds|::unique_immutable_init(program, value);
+    let row: |ir|::LoweredInst = instruction(program, unwrapped);
+    match unwrapped != 0u32 && row.op == |ir|::OP_COLLECTION_LENGTH {
+        true -> {
+            let col: u32 = |bounds|::stable_collection_local(program, facts, row.arg_a);
+            match col != 0u32 {
+                true -> |ir|::GuardSubject { local: col, field: 0u32, is_length: true },
+                false -> |ir|::GuardSubject { .. }
+            }
+        },
+        false -> |ir|::GuardSubject { local: |bounds|::stable_local(program, value), field: 0u32, is_length: false }
+    }
+}
+
 machine same_scalar_operand(
     program: @|ir|::LoweredProgram,
     verdict: @|checks|::CheckedProgramVerdict,
@@ -1050,33 +1090,65 @@ machine same_scalar_operand(
     left != 0u32 && right != 0u32 && (left == right || (left_local != 0u32 && left_local == right_local) || same_const)
 }
 
+machine same_difference_operand(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    candidate: u32,
+    target: u32,
+    target_is_length: bool8
+) -> bool8 {
+    match target_is_length {
+        false -> same_scalar_operand(program, verdict, candidate, target),
+        true -> {
+            let target_col: u32 = |bounds|::stable_collection_local(program, facts, target);
+            let cand_init: u32 = |bounds|::unique_immutable_init(program, candidate);
+            let cand_row: |ir|::LoweredInst = instruction(program, cand_init);
+            target_col != 0u32 && cand_init != 0u32 && cand_row.op == |ir|::OP_COLLECTION_LENGTH && |bounds|::stable_collection_local(
+                program,
+                facts,
+                cand_row.arg_a
+            ) == target_col
+        }
+    }
+}
+
 machine is_sub_of(
     program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     value: u32,
     carrier: u32,
     upper: u32,
-    lower: u32
+    upper_is_length: bool8,
+    lower: u32,
+    lower_is_length: bool8
 ) -> bool8 {
     let unwrapped: u32 = |bounds|::unique_immutable_init(program, value);
     let slot: u64 = (unwrapped as u64) -| 1u64;
     let row: |ir|::LoweredInst = instruction(program, unwrapped);
     unwrapped != 0u32 && slot < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[slot] && row.op == |ir|::OP_SUB && (row.imm_u64 == 0u64
-        || row.imm_u64 == 3u64) && row.type_id == carrier && same_scalar_operand(program, verdict, row.arg_a, upper) && same_scalar_operand(
+        || row.imm_u64 == 3u64) && row.type_id == carrier && same_difference_operand(program, facts, verdict, row.arg_a, upper, upper_is_length) && same_difference_operand(
         program,
+        facts,
         verdict,
         row.arg_b,
-        lower
+        lower,
+        lower_is_length
     )
 }
 
 machine branch_proves_difference(
     program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     carrier: u32,
     val_id: u32,
+    val_is_length: bool8,
     lower_id: u32,
+    lower_is_length: bool8,
     upper_id: u32,
+    upper_is_length: bool8,
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet,
@@ -1090,32 +1162,70 @@ machine branch_proves_difference(
             let yes: bool8 = slot < branches.length && |bounds|::has_block(positive, slot);
             let no: bool8 = slot < branches.length && |bounds|::has_block(negative, slot);
             transition slot < branches.length && yes != no {
-                false -> branch_proves_difference(program, verdict, carrier, val_id, lower_id, upper_id, branches, positive, negative, slot),
+                false ->
+                    branch_proves_difference(
+                        program,
+                        facts,
+                        verdict,
+                        carrier,
+                        val_id,
+                        val_is_length,
+                        lower_id,
+                        lower_is_length,
+                        upper_id,
+                        upper_is_length,
+                        branches,
+                        positive,
+                        negative,
+                        slot
+                    ),
                 true -> {
                     let edge: |bounds|::Branch = branches[slot];
                     let op: u8 = edge.op;
                     let eq_edge: bool8 = (yes && op == |ir|::OP_EQ) || (!yes && op == |ir|::OP_NE);
                     let left_le_right: bool8 = eq_edge || (yes && (op == |ir|::OP_LE || op == |ir|::OP_LT)) || (!yes && (op == |ir|::OP_GT || op == |ir|::OP_GE));
                     let right_le_left: bool8 = eq_edge || (yes && (op == |ir|::OP_GE || op == |ir|::OP_GT)) || (!yes && (op == |ir|::OP_LT || op == |ir|::OP_LE));
-                    let direct: bool8 = left_le_right && same_scalar_operand(program, verdict, edge.left_value, val_id) && is_sub_of(
+                    let direct: bool8 = left_le_right && same_difference_operand(program, facts, verdict, edge.left_value, val_id, val_is_length) && is_sub_of(
                         program,
+                        facts,
                         verdict,
                         edge.right_value,
                         carrier,
                         upper_id,
-                        lower_id
+                        upper_is_length,
+                        lower_id,
+                        lower_is_length
                     );
-                    let reversed: bool8 = right_le_left && same_scalar_operand(program, verdict, edge.right_value, val_id) && is_sub_of(
+                    let reversed: bool8 = right_le_left && same_difference_operand(program, facts, verdict, edge.right_value, val_id, val_is_length) && is_sub_of(
                         program,
+                        facts,
                         verdict,
                         edge.left_value,
                         carrier,
                         upper_id,
-                        lower_id
+                        upper_is_length,
+                        lower_id,
+                        lower_is_length
                     );
                     transition direct || reversed {
                         true -> true,
-                        false -> branch_proves_difference(program, verdict, carrier, val_id, lower_id, upper_id, branches, positive, negative, slot)
+                        false ->
+                            branch_proves_difference(
+                                program,
+                                facts,
+                                verdict,
+                                carrier,
+                                val_id,
+                                val_is_length,
+                                lower_id,
+                                lower_is_length,
+                                upper_id,
+                                upper_is_length,
+                                branches,
+                                positive,
+                                negative,
+                                slot
+                            )
                     }
                 }
             }
@@ -1127,24 +1237,27 @@ machine inherited_difference_bound(
     program: @|ir|::LoweredProgram,
     machine_idx: u32,
     carrier: u32,
-    val_local: u32,
-    lower_local: u32,
-    upper_local: u32,
+    val_subj: |ir|::GuardSubject,
+    lower_subj: |ir|::GuardSubject,
+    upper_subj: |ir|::GuardSubject,
     remaining: u64
 ) -> bool8
     terminates by remaining {
-    transition remaining == 0u64 || remaining > program.guards.length || machine_idx == 0u32 || val_local == 0u32 || lower_local == 0u32 || upper_local == 0u32 {
+    transition remaining == 0u64 || remaining > program.guards.length || machine_idx == 0u32 || val_subj.local == 0u32 || lower_subj.local == 0u32
+            || upper_subj.local == 0u32 {
         true -> false,
         false -> {
             let guard: |ir|::EntryGuard = program.guards[remaining - 1u64];
             let matched: bool8 = guard.machine_id == machine_idx && guard.carrier == carrier && match guard.predicate {
                 |ir|::ScalarGuard::DifferenceBound { value, lower, upper } ->
-                    value.field == 0 && lower.field == 0 && upper.field == 0 && value.local == val_local && lower.local == lower_local && upper.local == upper_local,
+                    value.field == 0 && lower.field == 0 && upper.field == 0 && value.local == val_subj.local && value.is_length == val_subj.is_length
+                        && lower.local == lower_subj.local && lower.is_length == lower_subj.is_length && upper.local == upper_subj.local
+                        && upper.is_length == upper_subj.is_length,
                 _ -> false
             };
             transition matched {
                 true -> true,
-                false -> inherited_difference_bound(program, machine_idx, carrier, val_local, lower_local, upper_local, remaining - 1u64)
+                false -> inherited_difference_bound(program, machine_idx, carrier, val_subj, lower_subj, upper_subj, remaining - 1u64)
             }
         }
     }
@@ -1152,39 +1265,57 @@ machine inherited_difference_bound(
 
 machine difference_bound_proved(
     program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     caller_machine_idx: u32,
     carrier: u32,
     v_arg: u32,
+    v_is_length: bool8,
     l_arg: u32,
+    l_is_length: bool8,
     u_arg: u32,
+    u_is_length: bool8,
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet
 ) -> bool8 {
-    let v_local: u32 = |bounds|::stable_local(program, v_arg);
-    let l_local: u32 = |bounds|::stable_local(program, l_arg);
-    let u_local: u32 = |bounds|::stable_local(program, u_arg);
+    let v_subj: |ir|::GuardSubject = match v_is_length {
+        true -> |ir|::GuardSubject { local: |bounds|::stable_collection_local(program, facts, v_arg), field: 0u32, is_length: true },
+        false -> operand_subject(program, facts, v_arg)
+    };
+    let l_subj: |ir|::GuardSubject = match l_is_length {
+        true -> |ir|::GuardSubject { local: |bounds|::stable_collection_local(program, facts, l_arg), field: 0u32, is_length: true },
+        false -> operand_subject(program, facts, l_arg)
+    };
+    let u_subj: |ir|::GuardSubject = match u_is_length {
+        true -> |ir|::GuardSubject { local: |bounds|::stable_collection_local(program, facts, u_arg), field: 0u32, is_length: true },
+        false -> operand_subject(program, facts, u_arg)
+    };
     let limit: u64 = match positive.limit > negative.limit {
         true -> positive.limit,
         false -> negative.limit
     };
-    is_sub_of(program, verdict, v_arg, carrier, u_arg, l_arg) || branch_proves_difference(
+    (!v_is_length && is_sub_of(program, facts, verdict, v_arg, carrier, u_arg, u_is_length, l_arg, l_is_length)) || branch_proves_difference(
         program,
+        facts,
         verdict,
         carrier,
         v_arg,
+        v_is_length,
         l_arg,
+        l_is_length,
         u_arg,
+        u_is_length,
         branches,
         positive,
         negative,
         limit
-    ) || inherited_difference_bound(program, caller_machine_idx, carrier, v_local, l_local, u_local, program.guard_count)
+    ) || inherited_difference_bound(program, caller_machine_idx, carrier, v_subj, l_subj, u_subj, program.guard_count)
 }
 
 public machine sum_bounded_by(
     program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     machine_idx: u32,
     carrier: u32,
@@ -1195,68 +1326,74 @@ public machine sum_bounded_by(
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet
 ) -> bool8 {
-    let a_local: u32 = |bounds|::stable_local(program, a_val);
-    let b_local: u32 = |bounds|::stable_local(program, b_val);
-    let u_local: u32 = |bounds|::stable_local(program, upper_val);
+    let a_subj: |ir|::GuardSubject = operand_subject(program, facts, a_val);
+    let b_subj: |ir|::GuardSubject = operand_subject(program, facts, b_val);
+    let u_subj: |ir|::GuardSubject = operand_subject(program, facts, upper_val);
     let limit: u64 = match positive.limit > negative.limit {
         true -> positive.limit,
         false -> negative.limit
     };
-    inherited_difference_bound(program, machine_idx, carrier, b_local, a_local, u_local, program.guard_count) || inherited_difference_bound(
+    inherited_difference_bound(program, machine_idx, carrier, b_subj, a_subj, u_subj, program.guard_count) || inherited_difference_bound(
         program,
         machine_idx,
         carrier,
-        a_local,
-        b_local,
-        u_local,
+        a_subj,
+        b_subj,
+        u_subj,
         program.guard_count
-    ) || branch_proves_difference(program, verdict, carrier, b_val, a_val, upper_val, branches, positive, negative, limit) || branch_proves_difference(
+    ) || branch_proves_difference(
         program,
+        facts,
         verdict,
         carrier,
-        a_val,
         b_val,
+        false,
+        a_val,
+        false,
         upper_val,
+        false,
         branches,
         positive,
         negative,
         limit
-    )
+    ) || branch_proves_difference(program, facts, verdict, carrier, a_val, false, b_val, false, upper_val, false, branches, positive, negative, limit)
 }
 
 public machine difference_bound_fits_sum(
     program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
     machine_idx: u32,
     carrier: u32,
     a_val: u32,
     b_val: u32
 ) -> bool8 {
-    let a_local: u32 = |bounds|::stable_local(program, a_val);
-    let b_local: u32 = |bounds|::stable_local(program, b_val);
-    guard_fits(program, machine_idx, carrier, a_local, b_local, program.guard_count)
+    let a_subj: |ir|::GuardSubject = operand_subject(program, facts, a_val);
+    let b_subj: |ir|::GuardSubject = operand_subject(program, facts, b_val);
+    guard_fits(program, machine_idx, carrier, a_subj, b_subj, program.guard_count)
 
     machine guard_fits(
         program: @|ir|::LoweredProgram,
         machine_idx: u32,
         carrier: u32,
-        a_local: u32,
-        b_local: u32,
+        a_subj: |ir|::GuardSubject,
+        b_subj: |ir|::GuardSubject,
         remaining: u64
     ) -> bool8
         terminates by remaining {
-        transition remaining == 0u64 || remaining > program.guards.length || machine_idx == 0u32 || a_local == 0u32 || b_local == 0u32 {
+        transition remaining == 0u64 || remaining > program.guards.length || machine_idx == 0u32 || a_subj.local == 0u32 || b_subj.local == 0u32 {
             true -> false,
             false -> {
                 let guard: |ir|::EntryGuard = program.guards[remaining - 1u64];
                 let matched: bool8 = guard.machine_id == machine_idx && guard.carrier == carrier && match guard.predicate {
                     |ir|::ScalarGuard::DifferenceBound { value, lower, upper } ->
-                        value.field == 0 && lower.field == 0 && upper.field == 0 && upper.local != 0u32 && ((value.local == b_local && lower.local == a_local)
-                            || (value.local == a_local && lower.local == b_local)),
+                        value.field == 0 && lower.field == 0 && upper.field == 0 && upper.local != 0u32 && ((value.local == b_subj.local
+                            && value.is_length == b_subj.is_length && lower.local == a_subj.local && lower.is_length == a_subj.is_length) || (value.local == a_subj.local
+                            && value.is_length == a_subj.is_length && lower.local == b_subj.local && lower.is_length == b_subj.is_length)),
                     _ -> false
                 };
                 transition matched {
                     true -> true,
-                    false -> guard_fits(program, machine_idx, carrier, a_local, b_local, remaining - 1u64)
+                    false -> guard_fits(program, machine_idx, carrier, a_subj, b_subj, remaining - 1u64)
                 }
             }
         }

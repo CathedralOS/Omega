@@ -4389,7 +4389,11 @@ machine subject(
                                 _ -> {
                                     transition |data_bounds|::param_projection(tables, resolved, typed, prepared, slot, row, program, @mutable path)
                                             && path.depth == 1 && !path.has_index && path.offsets[0] < 4294967295u32 {
-                                        true -> |ir|::GuardSubject { local: path.param_local, field: path.offsets[0] + 1 },
+                                        true -> |ir|::GuardSubject {
+                                                local: path.param_local,
+                                                field: path.offsets[0] + 1,
+                                                is_length: false
+                                            },
                                         false -> |ir|::GuardSubject { .. }
                                     }
                                 }
@@ -4407,6 +4411,48 @@ machine subject(
                 _ -> |ir|::GuardSubject { .. }
             }
         }
+    }
+}
+
+machine scalar_or_length_subject(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    target: Target,
+    slot: u64
+) -> |ir|::GuardSubject {
+    let direct: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, slot);
+    transition {
+        direct.local != 0 -> direct,
+        !(target in Target::Machine) || slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length || slot >= typed.member_fields.length ->
+            |ir|::GuardSubject { .. },
+        typed.expr_types[slot] != |tside|::TYPE_U64 || typed.member_fields[slot] != 0 -> |ir|::GuardSubject { .. },
+        _ ->
+            match tables.expressions.nodes[slot] {
+                |exprs|::ExpressionNode::Member { value } -> {
+                    let receiver: u64 = match value.receiver.generation == tables.text.sources[0].generation {
+                        true -> value.receiver.arena_index as u64,
+                        false -> 0
+                    };
+                    let recv_kind: u8 = match receiver > 0 && receiver <= typed.expr_types.length {
+                        true -> |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, typed.expr_types[receiver - 1])),
+                        false -> 0u8
+                    };
+                    transition recv_kind == |tside|::TY_KIND_SLICE || recv_kind == |tside|::TY_KIND_ARRAY {
+                        false -> |ir|::GuardSubject { .. },
+                        true -> {
+                            let collection: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, receiver - 1);
+                            match collection.local != 0 && collection.field == 0 {
+                                true -> |ir|::GuardSubject { local: collection.local, field: 0, is_length: true },
+                                false -> |ir|::GuardSubject { .. }
+                            }
+                        }
+                    }
+                },
+                _ -> |ir|::GuardSubject { .. }
+            }
     }
 }
 
@@ -4579,9 +4625,9 @@ machine compound(
         },
         comparison == |ir|::OP_LE && typed.expr_types[test.left] == typed.expr_types[test.right] && |tside|::type_kind(@typed.pool, typed.expr_types[test.left]) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, typed.expr_types[test.left]) == 0 && |tside|::type_data_b(@typed.pool, typed.expr_types[test.left]) <= 64 && binary_pair(tables, typed, test.right).valid && binary_pair(tables, typed, test.right).operator in |exprs|::BinaryOperator::Subtract -> {
             let diff: Pair = binary_pair(tables, typed, test.right);
-            let value: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, test.left);
-            let upper: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, diff.left);
-            let lower: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, diff.right);
+            let value: |ir|::GuardSubject = scalar_or_length_subject(tables, resolved, typed, prepared, program, target, test.left);
+            let upper: |ir|::GuardSubject = scalar_or_length_subject(tables, resolved, typed, prepared, program, target, diff.left);
+            let lower: |ir|::GuardSubject = scalar_or_length_subject(tables, resolved, typed, prepared, program, target, diff.right);
             value.local != 0 && value.field == 0 && lower.local != 0 && lower.field == 0 && upper.local != 0 && upper.field == 0 && retain_guard(
                 program,
                 target,
