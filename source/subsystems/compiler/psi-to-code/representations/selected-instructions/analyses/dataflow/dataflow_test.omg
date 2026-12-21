@@ -4,7 +4,13 @@ use dataflow/register_writes.omg as rw;
 use dataflow/liveness_flow.omg as lf;
 use dataflow/machine_effects.omg as me;
 use simd_cost.omg as sc;
-use analyses.omg as ae;
+use {selected_analyses_admission}/legality_policies.omg as admission_lp;
+use {selected_analyses_live_ranges}/constraints_and_affinities.omg as lr_ca;
+use {selected_liveness_flow}/liveness_flow.omg as flow_sets;
+use {selected_analyses_precolored}/fixed_precolored_segment_homes.omg as pre_homes;
+use {selected_analyses_precolored}/fixed_precolored_split_requirements.omg as pre_split;
+use {selected_analyses_recovery}/allocation_recovery_catalog.omg as rec_cat;
+use {selected_analyses_recovery}/recovery_classification.omg as rec_cls;
 
 public data DataflowTestBufs {
     tr_edges: [|tr|::TiedEdge; 8];
@@ -1164,7 +1170,7 @@ public machine test_liveness_uses_the_whole_graph_and_register_domain(
     require_true(entries[256] == 16 && exits[256] == 0);
 }
 
-public machine test_wired_selected_analyses_subpackages(
+public machine test_selected_analyses_subpackages(
     bufs: @mutable DataflowTestBufs
 )
     satisfies DataflowTests::run
@@ -1173,14 +1179,17 @@ public machine test_wired_selected_analyses_subpackages(
 
     // 1. admission (`selected_analyses_admission`)
     let units: [u16; 3] = [1u16, 4u16, 70u16];
-    require_true(|ae|::admission_unit_is_present(@units[..], 3u64, 70u16));
-    require_true(!|ae|::admission_unit_is_present(@units[..], 3u64, 5u16));
+    let bits: |admission_lp|::UnitBitset128 = |admission_lp|::build_unit_bitset128(@units[..], 3u64);
+    require_true(|admission_lp|::unit_in_bitset128(bits, @units[..], 3u64, 70u16));
+    require_true(!|admission_lp|::unit_in_bitset128(bits, @units[..], 3u64, 5u16));
 
     // 2. live-ranges (`selected_analyses_live_ranges`)
     let copy_ops: [u32; 2] = [3u32, 7u32];
     let self_ops: [u32; 2] = [3u32, 3u32];
-    require_true(|ae|::live_range_copy_affinity_present(1u8, 0u32, 2u32, @copy_ops[..], 2u64));
-    require_true(!|ae|::live_range_copy_affinity_present(1u8, 0u32, 2u32, @self_ops[..], 2u64));
+    let copy: |lr_ca|::CopyAffinity = |lr_ca|::derive_copy_affinity(1u8, 0u32, 2u32, @copy_ops[..], 2u64);
+    require_true(copy.has_affinity && copy.instruction == 2u32);
+    let identity: |lr_ca|::CopyAffinity = |lr_ca|::derive_copy_affinity(1u8, 0u32, 2u32, @self_ops[..], 2u64);
+    require_true(!identity.has_affinity);
 
     // 3. liveness-flow (`selected_liveness_flow`)
     let exit_u: [u16; 2] = [1u16, 3u16];
@@ -1188,24 +1197,45 @@ public machine test_wired_selected_analyses_subpackages(
     let use_u: [u16; 1] = [5u16];
     let bad_exit: [u16; 2] = [3u16, 1u16];
     mutable out_u: [u16; 4];
-    require_true(|ae|::liveness_sorted_unit_union_diff_len(@exit_u[..], 2u64, @kill_u[..], 1u64, @use_u[..], 1u64, @mutable out_u[..]) == 2u64);
+    let merged: |flow_sets|::SortedUnitUnionResult = |flow_sets|::sorted_unit_union_diff(
+        @exit_u[..],
+        2u64,
+        @kill_u[..],
+        1u64,
+        @use_u[..],
+        1u64,
+        @mutable out_u[..]
+    );
+    require_true(merged.ok && merged.len == 2u64);
     require_true(out_u[0u64] == 3u16 && out_u[1u64] == 5u16);
-    // Unsorted exit_units fails closed with sentinel U64_MAX.
-    require_true(|ae|::liveness_sorted_unit_union_diff_len(@bad_exit[..], 2u64, @kill_u[..], 1u64, @use_u[..], 1u64, @mutable out_u[..]) == 18446744073709551615u64);
+    let unsorted: |flow_sets|::SortedUnitUnionResult = |flow_sets|::sorted_unit_union_diff(
+        @bad_exit[..],
+        2u64,
+        @kill_u[..],
+        1u64,
+        @use_u[..],
+        1u64,
+        @mutable out_u[..]
+    );
+    require_true(!unsorted.ok);
 
     // 4. precolored (`selected_analyses_precolored` -> `segment-placement` & `split-requirements`)
     let masks: [u64; 2] = [2u64, 1u64];
-    require_true(|ae|::precolored_segment_domains_conflict(@masks[..], 0u32, 1u32));
-    require_true(!|ae|::precolored_segment_domains_conflict(@masks[..], 0u32, 0u32));
-    require_true(|ae|::precolored_single_block_topology_status(1u32, 0u32, 4u32, 0u32, 4u32, 4u64, 1u64) == 0u8);
-    require_true(|ae|::precolored_single_block_topology_status(1u32, 0u32, 4u32, 0u32, 4u32, 4u64, 0u64) != 0u8);
+    require_true(|pre_homes|::segment_placement_domains_conflict(@masks[..], 0u32, 1u32));
+    require_true(!|pre_homes|::segment_placement_domains_conflict(@masks[..], 0u32, 0u32));
+    require_true(|pre_split|::validate_precolored_single_block_topology(1u32, 0u32, 4u32, 0u32, 4u32, 4u64, 1u64) == 0u8);
+    require_true(|pre_split|::validate_precolored_single_block_topology(1u32, 0u32, 4u32, 0u32, 4u32, 4u64, 0u64) != 0u8);
 
     // 5. recovery (`selected_analyses_recovery`)
-    let sel_ok: [u16; 1] = [1u16];
-    require_true(|ae|::recovery_catalog_select_status(2u8, @sel_ok[..], 1u64) == 1u8);
-    require_true(|ae|::recovery_catalog_select_status(0u8, @sel_ok[..], 1u64) == 2u8);
-    require_true(|ae|::recovery_victim_role_code(5u32, 5u32, false, 0u16, false, 0u16) == 1u8);
-    require_true(|ae|::recovery_victim_role_code(5u32, 5u32, true, 2u16, false, 0u16) == 0u8);
+    let sel_ok: [u16; 1] = [|rec_cat|::OPT_SHARED_ENTRY_FIXED_VIEW_COPY];
+    let selected: |rec_cat|::CatalogLookupResult = |rec_cat|::select_allocation_recovery_entry(|rec_cat|::PHASE_ALLOCATION_RECOVERY, @sel_ok[..], 1u64);
+    require_true(selected.status == |rec_cat|::CAT_OK_SELECTED && selected.rule == |rec_cat|::RULE_FIXED_VIEW_COPIES);
+    let wrong_phase: |rec_cat|::CatalogLookupResult = |rec_cat|::select_allocation_recovery_entry(0u8, @sel_ok[..], 1u64);
+    require_true(wrong_phase.status == |rec_cat|::CAT_ERR_WRONG_PHASE);
+    let incoming: |rec_cls|::VictimRoleResult = |rec_cls|::classify_victim_role(5u32, 5u32, false, 0u16, false, 0u16);
+    require_true(incoming.role == |rec_cls|::ROLE_INCOMING);
+    let mismatch: |rec_cls|::VictimRoleResult = |rec_cls|::classify_victim_role(5u32, 5u32, true, 2u16, false, 0u16);
+    require_true(mismatch.role == |rec_cls|::ROLE_ERR_MISMATCH);
 }
 
 public machine test_empty_analysis_inputs_and_tied_register_membership(
@@ -1511,16 +1541,16 @@ public machine test_simd_cost_profiles_and_wasm_group_width(
     let gen: |sc|::SimdProfile = |sc|::simd_profile_generic();
 
     // 1. Target deployment profile selection matches Rust `SimdProfile::for_target`.
-    let p_mac_arm: |sc|::SimdProfile = |ae|::an_simd_profile_for_target(|sc|::ARCH_AARCH64, |sc|::FMT_MACHO);
-    let p_lin_arm: |sc|::SimdProfile = |ae|::an_simd_profile_for_target(|sc|::ARCH_AARCH64, |sc|::FMT_ELF);
-    let p_win_arm: |sc|::SimdProfile = |ae|::an_simd_profile_for_target(|sc|::ARCH_AARCH64, |sc|::FMT_COFF);
-    let p_lin_x64: |sc|::SimdProfile = |ae|::an_simd_profile_for_target(|sc|::ARCH_X86_64, |sc|::FMT_ELF);
-    let p_mac_x64: |sc|::SimdProfile = |ae|::an_simd_profile_for_target(|sc|::ARCH_X86_64, |sc|::FMT_MACHO);
-    let p_win_x64: |sc|::SimdProfile = |ae|::an_simd_profile_for_target(|sc|::ARCH_X86_64, |sc|::FMT_COFF);
-    let p_wasm32: |sc|::SimdProfile = |ae|::an_simd_profile_for_target(|sc|::ARCH_WASM32, |sc|::FMT_WASM_MODULE);
-    let p_wasm64: |sc|::SimdProfile = |ae|::an_simd_profile_for_target(|sc|::ARCH_WASM64, |sc|::FMT_WASM_MODULE);
-    let p_alpha: |sc|::SimdProfile = |ae|::an_simd_profile_for_target(|sc|::ARCH_ALPHA, |sc|::FMT_ALPHA_TAPE);
-    let p_riscv: |sc|::SimdProfile = |ae|::an_simd_profile_for_target(|sc|::ARCH_RISCV64, |sc|::FMT_ELF);
+    let p_mac_arm: |sc|::SimdProfile = |sc|::simd_profile_for_target(|sc|::ARCH_AARCH64, |sc|::FMT_MACHO);
+    let p_lin_arm: |sc|::SimdProfile = |sc|::simd_profile_for_target(|sc|::ARCH_AARCH64, |sc|::FMT_ELF);
+    let p_win_arm: |sc|::SimdProfile = |sc|::simd_profile_for_target(|sc|::ARCH_AARCH64, |sc|::FMT_COFF);
+    let p_lin_x64: |sc|::SimdProfile = |sc|::simd_profile_for_target(|sc|::ARCH_X86_64, |sc|::FMT_ELF);
+    let p_mac_x64: |sc|::SimdProfile = |sc|::simd_profile_for_target(|sc|::ARCH_X86_64, |sc|::FMT_MACHO);
+    let p_win_x64: |sc|::SimdProfile = |sc|::simd_profile_for_target(|sc|::ARCH_X86_64, |sc|::FMT_COFF);
+    let p_wasm32: |sc|::SimdProfile = |sc|::simd_profile_for_target(|sc|::ARCH_WASM32, |sc|::FMT_WASM_MODULE);
+    let p_wasm64: |sc|::SimdProfile = |sc|::simd_profile_for_target(|sc|::ARCH_WASM64, |sc|::FMT_WASM_MODULE);
+    let p_alpha: |sc|::SimdProfile = |sc|::simd_profile_for_target(|sc|::ARCH_ALPHA, |sc|::FMT_ALPHA_TAPE);
+    let p_riscv: |sc|::SimdProfile = |sc|::simd_profile_for_target(|sc|::ARCH_RISCV64, |sc|::FMT_ELF);
     require_true(|sc|::simd_profile_eq(@p_mac_arm, @m4));
     require_true(|sc|::simd_profile_eq(@p_lin_arm, @v2));
     require_true(|sc|::simd_profile_eq(@p_win_arm, @v2));
@@ -1564,11 +1594,11 @@ public machine test_simd_cost_profiles_and_wasm_group_width(
     require_true(|sc|::register_budget_spill_cycles(@m4.registers, 24u16, 24u16) == 0u32);
     require_true(|sc|::register_budget_spill_cycles(@m4.registers, 25u16, 0u16) == 6u32);
     require_true(|sc|::register_budget_spill_cycles(@v2.registers, 25u16, 0u16) == 5u32);
-    require_true(|ae|::an_simd_profile_loop_issue_q4(@v2, 3u32, 0u32, 3u32) == 4u32);
-    require_true(|ae|::an_simd_profile_loop_issue_q4(@v2, 3u32, 1u32, 4u32) == 6u32);
-    require_true(|ae|::an_simd_profile_loop_issue_q4(@zen, 3u32, 0u32, 3u32) == 6u32);
-    require_true(|ae|::an_simd_profile_loop_issue_q4(@zen, 4294967295u32, 0u32, 0u32) == 2147483648u32);
-    require_true(|ae|::an_simd_profile_loop_issue_q4(@zen, 0u32, 4294967295u32, 0u32) == 4294967295u32);
+    require_true(|sc|::simd_profile_loop_issue_q4(@v2, 3u32, 0u32, 3u32) == 4u32);
+    require_true(|sc|::simd_profile_loop_issue_q4(@v2, 3u32, 1u32, 4u32) == 6u32);
+    require_true(|sc|::simd_profile_loop_issue_q4(@zen, 3u32, 0u32, 3u32) == 6u32);
+    require_true(|sc|::simd_profile_loop_issue_q4(@zen, 4294967295u32, 0u32, 0u32) == 2147483648u32);
+    require_true(|sc|::simd_profile_loop_issue_q4(@zen, 0u32, 4294967295u32, 0u32) == 4294967295u32);
 
     // 4. WasmSimd128 equal-work group width for maps and reductions.
     let map_base: |sc|::WasmSimd128 = |sc|::WasmSimd128 {
@@ -1579,9 +1609,9 @@ public machine test_simd_cost_profiles_and_wasm_group_width(
         peak_vectors: 2u16,
         reduction: false
     };
-    require_true(|ae|::an_wasm_simd128_group_width(@map_base, 1u64) == 1u32);
-    require_true(|ae|::an_wasm_simd128_group_width(@map_base, 3u64) == 2u32);
-    require_true(|ae|::an_wasm_simd128_group_width(@map_base, 4u64) == 4u32);
+    require_true(|sc|::wasm_simd128_group_width(@map_base, 1u64) == 1u32);
+    require_true(|sc|::wasm_simd128_group_width(@map_base, 3u64) == 2u32);
+    require_true(|sc|::wasm_simd128_group_width(@map_base, 4u64) == 4u32);
     let map_mid: |sc|::WasmSimd128 = |sc|::WasmSimd128 {
         loads: 2u16,
         multiplies: 1u16,
@@ -1590,7 +1620,7 @@ public machine test_simd_cost_profiles_and_wasm_group_width(
         peak_vectors: 4u16,
         reduction: false
     };
-    require_true(|ae|::an_wasm_simd128_group_width(@map_mid, 4u64) == 2u32);
+    require_true(|sc|::wasm_simd128_group_width(@map_mid, 4u64) == 2u32);
     let map_high: |sc|::WasmSimd128 = |sc|::WasmSimd128 {
         loads: 2u16,
         multiplies: 1u16,
@@ -1599,7 +1629,7 @@ public machine test_simd_cost_profiles_and_wasm_group_width(
         peak_vectors: 7u16,
         reduction: false
     };
-    require_true(|ae|::an_wasm_simd128_group_width(@map_high, 4u64) == 1u32);
+    require_true(|sc|::wasm_simd128_group_width(@map_high, 4u64) == 1u32);
 
     let red_base: |sc|::WasmSimd128 = |sc|::WasmSimd128 {
         loads: 2u16,
@@ -1609,9 +1639,9 @@ public machine test_simd_cost_profiles_and_wasm_group_width(
         peak_vectors: 2u16,
         reduction: true
     };
-    require_true(|ae|::an_wasm_simd128_group_width(@red_base, 1u64) == 1u32);
-    require_true(|ae|::an_wasm_simd128_group_width(@red_base, 3u64) == 2u32);
-    require_true(|ae|::an_wasm_simd128_group_width(@red_base, 4u64) == 4u32);
+    require_true(|sc|::wasm_simd128_group_width(@red_base, 1u64) == 1u32);
+    require_true(|sc|::wasm_simd128_group_width(@red_base, 3u64) == 2u32);
+    require_true(|sc|::wasm_simd128_group_width(@red_base, 4u64) == 4u32);
     let red_high: |sc|::WasmSimd128 = |sc|::WasmSimd128 {
         loads: 2u16,
         multiplies: 1u16,
@@ -1620,7 +1650,7 @@ public machine test_simd_cost_profiles_and_wasm_group_width(
         peak_vectors: 11u16,
         reduction: true
     };
-    require_true(|ae|::an_wasm_simd128_group_width(@red_high, 4u64) == 1u32);
+    require_true(|sc|::wasm_simd128_group_width(@red_high, 4u64) == 1u32);
 }
 
 machine verify_rw_popcount_loop(
