@@ -118,7 +118,9 @@ machine answer_with_product(
     work_slabs: @mutable |page_slabs|::PageSlabs,
     slots: @mutable [|frontend|::Stage03Workspace]
 ) -> |receiver|::Invocation
+    reaches |vm|::OsPageMemory
     terminates?
+    crashes? Abort
     crashes? Trap {
     transition slots.length > 0 {
         false -> stop(execution, |receiver|::Invocation::Capacity),
@@ -143,7 +145,9 @@ machine answer_loop(
     work_slabs: @mutable |page_slabs|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
+    reaches |vm|::OsPageMemory
     terminates?
+    crashes? Abort
     crashes? Trap {
     let next: |receiver|::Invocation = answer_one(
         paused,
@@ -209,7 +213,9 @@ machine answer_one(
     work_slabs: @mutable |page_slabs|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
+    reaches |vm|::OsPageMemory
     terminates?
+    crashes? Abort
     crashes? Trap {
     let invalid: |receiver|::Invocation = |receiver|::Invocation::InvalidPublication;
     transition paused {
@@ -245,28 +251,64 @@ machine answer_one(
                                             transition {
                                                 owner_name.len == 0 || owner_name.start > inputs.pool.length || owner_name.len > inputs.pool.length - owner_name.start ->
                                                     stop(execution, invalid),
-                                                !check_entry(library, index, member, used, @inputs.pool[owner_name.start..owner_name.start + owner_name.len], work, work_slabs, product) ->
-                                                    stop(execution, invalid),
-                                                id == 0 -> {
-                                                    |tracked|::observe(entry, publication, execution, @mutable work.trace);
-                                                    retain_pages(work, work_slabs, product);
-                                                    reply(entry, artifact, publication, roots, build, member, used, execution, work, work_slabs, product)
-                                                },
                                                 _ ->
-                                                    reply_from_additional(
-                                                        id,
-                                                        entry,
-                                                        artifact,
-                                                        publication,
-                                                        @input_slabs.additional[..],
-                                                        build,
-                                                        member,
-                                                        used,
-                                                        execution,
-                                                        work,
-                                                        work_slabs,
-                                                        product
-                                                    )
+                                                    match check_entry(
+                                                            library,
+                                                            index,
+                                                            member,
+                                                            used,
+                                                            @inputs.pool[owner_name.start..owner_name.start + owner_name.len],
+                                                            work,
+                                                            work_slabs,
+                                                            product
+                                                        ) {
+                                                        CheckedPages::Refused -> stop(execution, invalid),
+                                                        CheckedPages::Capacity -> stop(execution, |receiver|::Invocation::Capacity),
+                                                        CheckedPages::Ready ->
+                                                            reply_checked(
+                                                                id,
+                                                                entry,
+                                                                artifact,
+                                                                publication,
+                                                                roots,
+                                                                @input_slabs.additional[..],
+                                                                build,
+                                                                member,
+                                                                used,
+                                                                execution,
+                                                                work,
+                                                                work_slabs,
+                                                                product
+                                                            ),
+                                                        CheckedPages::Expanded { storage as owned } -> {
+                                                            mutable storage: |page_slabs|::PageStorage = move owned;
+                                                            mutable loan: |page_slabs|::Loan = |page_slabs|::Loan::Idle;
+                                                            |page_slabs|::borrow_pages(@mutable storage, @mutable loan);
+                                                            mutable scaled: |page_slabs|::PageSlabs = match loan {
+                                                                |page_slabs|::Loan::Active { pages } -> move pages,
+                                                                |page_slabs|::Loan::Idle -> {
+                                                                    crash Trap;
+                                                                }
+                                                            };
+                                                            let answer: |receiver|::Invocation = reply_checked(
+                                                                id,
+                                                                entry,
+                                                                artifact,
+                                                                publication,
+                                                                roots,
+                                                                @input_slabs.additional[..],
+                                                                build,
+                                                                member,
+                                                                used,
+                                                                execution,
+                                                                work,
+                                                                @scaled,
+                                                                product
+                                                            );
+                                                            |page_slabs|::release(move storage);
+                                                            answer
+                                                        }
+                                                    }
                                             }
                                         }
                                     }
@@ -279,6 +321,32 @@ machine answer_one(
             }
         },
         _ -> stop(execution, invalid)
+    }
+}
+
+machine reply_checked(
+    id: u64,
+    entry: u64,
+    artifact: @[u8],
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    roots: @|parser|::ParsedRootItems,
+    input_additional: @[|batch|::ParsedSource],
+    build: |custody|::SourceFile,
+    member: |custody|::SourceFile,
+    used: u64,
+    execution: @mutable |activation|::InterpreterWorkspace,
+    work: @mutable Workspace,
+    work_slabs: @|page_slabs|::PageSlabs,
+    product: @mutable |frontend|::Stage03Workspace
+) -> |receiver|::Invocation
+    terminates? {
+    transition {
+        id == 0 -> {
+            |tracked|::observe(entry, publication, execution, @mutable work.trace);
+            retain_pages(work, work_slabs, product);
+            reply(entry, artifact, publication, roots, build, member, used, execution, work, work_slabs, product)
+        },
+        _ -> reply_from_additional(id, entry, artifact, publication, input_additional, build, member, used, execution, work, work_slabs, product)
     }
 }
 
@@ -336,6 +404,19 @@ machine retain_pages(
 // Reuse the selected issuer/member pair. Any further local import must
 // come from the same verified directory. The installed suffix is supplied
 // separately by the compiler's Product import selection.
+public data CheckedPages {
+    case Ready;
+    case Expanded(storage: |page_slabs|::PageStorage);
+    case Refused;
+    case Capacity;
+}
+
+data Attempt [copy] {
+    case Complete;
+    case Refused;
+    case Capacity;
+}
+
 public machine check_entry(
     library: @|bundle|::Workspace,
     index: u64,
@@ -345,7 +426,79 @@ public machine check_entry(
     work: @mutable Workspace,
     work_slabs: @mutable |page_slabs|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace
-) -> bool8
+) -> CheckedPages
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    match check_once(library, index, file, used, name, work, work_slabs, product) {
+        Attempt::Complete -> CheckedPages::Ready,
+        Attempt::Refused -> CheckedPages::Refused,
+        Attempt::Capacity -> expand(library, index, file, used, name, work, product, |page_slabs|::next_product_capacity(work_slabs.additional_bindings.length))
+    }
+}
+
+// Retry only the pinned Product. The suspended Build and its issuing page
+// stay live until the caller consumes the checked pages and releases them.
+machine expand(
+    library: @|bundle|::Workspace,
+    index: u64,
+    file: |custody|::SourceFile,
+    used: u64,
+    name: @[u8],
+    work: @mutable Workspace,
+    product: @mutable |frontend|::Stage03Workspace,
+    capacity: u64
+) -> CheckedPages
+    reaches |vm|::OsPageMemory
+    terminates by 18446744073709551615u64 - capacity
+    crashes? Trap
+    crashes? Abort {
+    transition capacity == 0 {
+        true -> CheckedPages::Capacity,
+        false ->
+            match |page_slabs|::allocate(capacity) {
+                |page_slabs|::Allocation::Failed -> CheckedPages::Capacity,
+                |page_slabs|::Allocation::Ready { slabs as owned } -> {
+                    mutable storage: |page_slabs|::PageStorage = move owned;
+                    mutable loan: |page_slabs|::Loan = |page_slabs|::Loan::Idle;
+                    |page_slabs|::borrow_pages(@mutable storage, @mutable loan);
+                    mutable scaled: |page_slabs|::PageSlabs = match loan {
+                        |page_slabs|::Loan::Active { pages } -> move pages,
+                        |page_slabs|::Loan::Idle -> {
+                            crash Trap;
+                        }
+                    };
+                    let outcome: Attempt = check_once(library, index, file, used, name, work, @mutable scaled, product);
+                    match outcome {
+                        Attempt::Complete -> CheckedPages::Expanded { storage: move storage },
+                        Attempt::Refused -> {
+                            |page_slabs|::release(move storage);
+                            CheckedPages::Refused
+                        },
+                        Attempt::Capacity -> {
+                            |page_slabs|::release(move storage);
+                            let next: u64 = |page_slabs|::next_product_capacity(capacity);
+                            transition next > capacity {
+                                true -> expand(library, index, file, used, name, work, product, next),
+                                false -> CheckedPages::Capacity
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine check_once(
+    library: @|bundle|::Workspace,
+    index: u64,
+    file: |custody|::SourceFile,
+    used: u64,
+    name: @[u8],
+    work: @mutable Workspace,
+    work_slabs: @mutable |page_slabs|::PageSlabs,
+    product: @mutable |frontend|::Stage03Workspace
+) -> Attempt
     crashes? Trap {
     let limit: u64 = match library.library {
         |toolchain|::Snapshot::Verified { used as length,.. } -> length,
@@ -355,9 +508,9 @@ public machine check_entry(
     let size: u64 = file.source.len;
     let path: |custody|::TextSpan = file.path;
     transition {
-        limit == 0 || limit > library.bytes.length -> false,
-        start != 0 || used > work.inputs.pool.length || size > used -> false,
-        path.start > used || path.len > used - path.start || index >= library.batch.sources.length -> false,
+        limit == 0 || limit > library.bytes.length -> Attempt::Refused,
+        start != 0 || used > work.inputs.pool.length || size > used -> Attempt::Refused,
+        path.start > used || path.len > used - path.start || index >= library.batch.sources.length -> Attempt::Refused,
         _ -> {
             let row: |bundle|::Source = library.batch.sources[index];
             let key: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity { digest: row.package_key };
@@ -369,34 +522,43 @@ public machine check_entry(
             work.inputs.requests = |authored|::EntryImports { .. };
             work.inputs.prepared = |prelude|::PreparedSources { .. };
             transition {
-                first > library.batch.members.length || row.count > library.batch.members.length - first -> false,
-                !|local_sources|::begin(@work.inputs.pool[path.start..path.start + path.len], @mutable work.inputs.requests) -> false,
-                !(|syntax|::parse_page(@work.inputs.pool[start..start + size], 0, 1, @mutable product.parsed) in |syntax|::ParseResult::Complete) -> false,
+                first > library.batch.members.length || row.count > library.batch.members.length - first -> Attempt::Refused,
+                !|local_sources|::begin(@work.inputs.pool[path.start..path.start + path.len], @mutable work.inputs.requests) -> Attempt::Refused,
+                !(|syntax|::parse_page(@work.inputs.pool[start..start + size], 0, 1, @mutable product.parsed) in |syntax|::ParseResult::Complete) ->
+                    Attempt::Refused,
                 !|sources|::page_imports(@work.inputs.pool[start..start + size], @product.parsed, 0, 1, |sources|::Origin::Product, @work.inputs.packages, @mutable work.inputs.requests, 0) ->
-                    false,
-                !discover(@library.bytes[..limit], @library.batch.members[first..first + row.count], key, @mutable work.inputs, work_slabs, 0) -> false,
-                _ -> {
-                    // Native selection reads all declarations. A named query
-                    // selects one owner. Both keep the refusing page for report_child.
-                    work.resolution = match name.length == 0 {
-                        true -> |sources|::resolve_selected(@product.parsed.roots, @mutable work.inputs, work_slabs, @mutable product.resolved, true),
-                        false -> resolve_member(name, @mutable work.inputs, work_slabs, product)
-                    };
-                    transition work.resolution in |resolver|::ModuleResult::Complete {
-                        false -> false,
-                        true -> {
-                            work.typing_result = |sources|::type_selected(
-                                @product.parsed.roots,
-                                @mutable work.inputs,
-                                work_slabs,
-                                @mutable product.resolved,
-                                @mutable product.typed,
-                                true
-                            );
-                            work.typing_result in |typing|::ModuleResult::Complete
+                    Attempt::Refused,
+                _ ->
+                    match discover(@library.bytes[..limit], @library.batch.members[first..first + row.count], key, @mutable work.inputs, work_slabs, 0) {
+                        |batch|::BatchResult::PageCapacity -> Attempt::Capacity,
+                        |batch|::BatchResult::InvalidSource -> Attempt::Refused,
+                        |batch|::BatchResult::Refused { .. } -> Attempt::Refused,
+                        |batch|::BatchResult::Complete { .. } -> {
+                            // Native selection reads all declarations. A named query
+                            // selects one owner. Both keep the refusing page for report_child.
+                            work.resolution = match name.length == 0 {
+                                true -> |sources|::resolve_selected(@product.parsed.roots, @mutable work.inputs, work_slabs, @mutable product.resolved, true),
+                                false -> resolve_member(name, @mutable work.inputs, work_slabs, product)
+                            };
+                            transition work.resolution in |resolver|::ModuleResult::Complete {
+                                false -> Attempt::Refused,
+                                true -> {
+                                    work.typing_result = |sources|::type_selected(
+                                        @product.parsed.roots,
+                                        @mutable work.inputs,
+                                        work_slabs,
+                                        @mutable product.resolved,
+                                        @mutable product.typed,
+                                        true
+                                    );
+                                    match work.typing_result in |typing|::ModuleResult::Complete {
+                                        true -> Attempt::Complete,
+                                        false -> Attempt::Refused
+                                    }
+                                }
+                            }
                         }
                     }
-                }
             }
         }
     }
@@ -449,56 +611,59 @@ machine discover(
     inputs: @mutable |sources|::Workspace,
     slabs: @mutable |page_slabs|::PageSlabs,
     cursor: u64
-) -> bool8
+) -> |batch|::BatchResult
     requires cursor <= |authored|::IMPORT_CAPACITY
     terminates by |authored|::IMPORT_CAPACITY - cursor
     crashes? Trap {
     let count: u64 = inputs.requests.local_count;
     let index: u64 = cursor + 1;
     transition {
-        cursor > count || count > |authored|::IMPORT_CAPACITY -> false,
+        cursor > count || count > |authored|::IMPORT_CAPACITY -> |batch|::BatchResult::InvalidSource,
         cursor == count -> {
             transition {
                 !|local_sources|::assemble_package(key, @inputs.requests, @mutable inputs.files[..], index, @mutable inputs.pool[..], inputs.captured.used, @mutable inputs.prepared) ->
-                    false,
+                    |batch|::BatchResult::InvalidSource,
                 _ -> {
                     let length: u64 = inputs.prepared.file_count;
                     let total: u64 = inputs.prepared.byte_count;
-                    |sources|::parse_range(inputs, slabs, index, length, total) in |batch|::BatchResult::Complete
+                    |sources|::parse_range(inputs, slabs, index, length, total)
                 }
             }
         },
-        cursor >= inputs.requests.local_paths.length || index >= inputs.files.length -> false,
+        cursor >= inputs.requests.local_paths.length || index >= inputs.files.length -> |batch|::BatchResult::InvalidSource,
         _ -> {
             let path: |custody|::TextSpan = inputs.requests.local_paths[cursor];
             let used: u64 = inputs.requests.used;
             transition {
-                used > inputs.requests.paths.length || path.start > used || path.len > used - path.start -> false,
+                used > inputs.requests.paths.length || path.start > used || path.len > used - path.start -> |batch|::BatchResult::InvalidSource,
                 _ -> {
                     let name: @[u8] = @inputs.requests.paths[path.start..path.start + path.len];
                     transition |members|::file(bytes, files, name) {
                         |members|::FileLookup::Found { file } -> {
                             transition {
-                                file.body > file.limit || file.limit > bytes.length -> false,
+                                file.body > file.limit || file.limit > bytes.length -> |batch|::BatchResult::InvalidSource,
                                 !(|local|::store(name, @bytes[file.body..file.limit], @mutable inputs.pool[..], @mutable inputs.captured, cursor) in |local|::Stored::Present) ->
-                                    false,
+                                    |batch|::BatchResult::InvalidSource,
                                 // The Product installer assigns each page its final source ID
                                 // after checking the captured origin and scope.
-                                index > inputs.captured.files.length || cursor >= index -> false,
-                                !|prelude|::install_product_locals(@inputs.captured.files[..index], @mutable inputs.files[..], cursor) -> false,
+                                index > inputs.captured.files.length || cursor >= index -> |batch|::BatchResult::InvalidSource,
+                                !|prelude|::install_product_locals(@inputs.captured.files[..index], @mutable inputs.files[..], cursor) ->
+                                    |batch|::BatchResult::InvalidSource,
                                 _ -> {
                                     inputs.files[index].has_package_identity = true;
                                     inputs.files[index].package_identity = key;
                                     let end: u64 = inputs.captured.used;
+                                    let parsed: |batch|::BatchResult = |sources|::parse_range(inputs, slabs, index, index + 1, end);
                                     transition {
-                                        !(|sources|::parse_range(inputs, slabs, index, index + 1, end) in |batch|::BatchResult::Complete) -> false,
-                                        !|sources|::scan_pages(|sources|::Origin::Product, inputs, slabs, index, index + 1) -> false,
+                                        !(parsed in |batch|::BatchResult::Complete) -> parsed,
+                                        !|sources|::scan_pages(|sources|::Origin::Product, inputs, slabs, index, index + 1) ->
+                                            |batch|::BatchResult::InvalidSource,
                                         _ -> discover(bytes, files, key, inputs, slabs, cursor + 1)
                                     }
                                 }
                             }
                         },
-                        _ -> false
+                        _ -> |batch|::BatchResult::InvalidSource
                     }
                 }
             }

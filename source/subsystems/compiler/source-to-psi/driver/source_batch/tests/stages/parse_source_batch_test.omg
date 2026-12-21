@@ -191,3 +191,44 @@ public machine test_packed_call_evidence_keeps_file_local_identifier_spans()
         }
     }
 }
+
+public machine test_packed_import_retry_preserves_installed_suffix()
+    satisfies ParseSourceBatchTests::run
+    crashes? Trap {
+    let source: @[u8] = "data Item = u64;machine (";
+    mutable files: [|custody|::SourceFile; |packed|::FILES_PER_BLOCK + 2];
+    fill(@mutable files[..], 0);
+    mutable blocks: [|batch|::ParsedSource; 2];
+    let suffix: u64 = files.length - 1;
+    // The authored prefix fits. The first installed page needs the next block.
+    check(|batch|::parse_range(@files[..suffix], source, 1, @mutable blocks[..1]) in |batch|::BatchResult::Complete);
+    check(|batch|::parse_range(@files[..], source, suffix, @mutable blocks[..1]) in |batch|::BatchResult::PageCapacity);
+    check(|batch|::parse_range(@files[..], source, 1, @mutable blocks[..]) in |batch|::BatchResult::Complete);
+    check(|packed|::length(@blocks[..]) == suffix);
+    mutable parsed: |syntax|::ParsedText;
+    check(|packed|::read(@blocks[..], suffix - 1, @mutable parsed));
+    check(parsed.roots.tables.text.sources[0].generation as u64 == files.length);
+    // A malformed suffix must still refuse even when storage is available.
+    files[suffix] = file(suffix, 16, source.length - 16);
+    match |batch|::parse_range(@files[..], source, 1, @mutable blocks[..]) {
+        |batch|::BatchResult::Refused { source_id,.. } -> check(source_id == suffix),
+        _ -> {
+            crash Trap;
+        }
+    }
+
+    machine fill(
+        rows: @mutable [|custody|::SourceFile],
+        index: u64
+    )
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition {
+            index == rows.length -> {},
+            _ -> {
+                rows[index] = file(index, 0, 16);
+                fill(rows, index + 1)
+            }
+        }
+    }
+}
