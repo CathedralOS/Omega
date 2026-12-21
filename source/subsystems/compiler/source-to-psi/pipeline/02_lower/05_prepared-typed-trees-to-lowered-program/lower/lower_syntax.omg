@@ -1824,7 +1824,9 @@ machine can_zero_declaration(
                     }
                 },
                 |references|::TypeReferenceNode::Constrained { .. } -> kind == |tside|::TY_KIND_POLICY_INTEGER,
-                |references|::TypeReferenceNode::Generic { .. } -> kind == |tside|::TY_KIND_GENERIC_INSTANCE && |lpir|::can_zero_application(program, owner, ty),
+                |references|::TypeReferenceNode::Generic { arguments, lifetime_arguments,.. } ->
+                    |tside|::closed_boolean_application(resolved, typed, index, arguments.count, lifetime_arguments.count) || (kind == |tside|::TY_KIND_GENERIC_INSTANCE
+                        && |lpir|::can_zero_application(program, owner, ty)),
                 |references|::TypeReferenceNode::FixedArray { element_type, length } -> {
                     let extent_ok: bool = matches_extent(length, |tside|::array_length(@typed.pool, ty));
                     transition kind == |tside|::TY_KIND_ARRAY && extent_ok && reference.generation != 0 && element_type.generation == reference.generation {
