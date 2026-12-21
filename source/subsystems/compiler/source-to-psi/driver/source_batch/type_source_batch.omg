@@ -598,6 +598,8 @@ machine type_signatures(
                         _ -> 255u8
                     },
                 facts != 0 -> 255u8,
+                // The retained method carries its termination guarantee to Stage 06.
+                kind in |machine_decl|::ClauseKind::TerminatesQuestion -> 0u8,
                 kind in |machine_decl|::ClauseKind::ReachesNone || kind in |machine_decl|::ClauseKind::Reaches || kind in |machine_decl|::ClauseKind::Suspends || kind in |machine_decl|::ClauseKind::Blocks ->
                     0u8,
                 _ -> 255u8

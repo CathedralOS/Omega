@@ -4828,3 +4828,14 @@ public machine test_mutable_call_preserves_only_unrelated_field_bounds()
     require_ok(|envelope|::parse_through_check_text(invalidated, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
     require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
 }
+
+public machine test_boundary_opt_out_requires_a_diverging_caller()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage06Workspace;
+    let covered: @[u8] = "boundary trait Provider { machine get() -> u64 reaches none terminates?; } machine read() -> u64 reaches Provider terminates? { Provider::get() }";
+    require_ok(|envelope|::parse_through_check_text(covered, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let uncovered: @[u8] = "boundary trait Provider { machine get() -> u64 reaches none terminates?; } machine read() -> u64 reaches Provider { Provider::get() }";
+    require_ok(|envelope|::parse_through_check_text(uncovered, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_PRECONDITION);
+}
