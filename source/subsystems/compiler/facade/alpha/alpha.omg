@@ -4,7 +4,7 @@ use {compiler_source_to_psi}/driver/source_batch/multi_file_compile.omg as multi
 public data SourceFile = |multi_file|::MultiFileEntry;
 public data ProductEdge = |multi_file|::MultiFileProductEdge;
 public const MAX_TAPE_BYTES: u64 = |native_driver|::MAX_TAPE_BYTES;
-public const ARTIFACT_CAPACITY: u64 = 524288u64;
+public const ARTIFACT_CAPACITY: u64 = |native_driver|::MAX_ARTIFACT_BYTES;
 
 public data Workspace {
     frontend: |multi_file|::ScaledMultiFileCompileWorkspace;
