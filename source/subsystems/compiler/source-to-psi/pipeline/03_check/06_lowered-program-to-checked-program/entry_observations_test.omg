@@ -1,3 +1,5 @@
+use field_bounds.omg;
+use check_workspace.omg;
 use check_lowered.omg as checker;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -136,4 +138,52 @@ machine exercise(
             expect(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
         }
     };
+}
+
+public machine test_branch_lower_bound_preserves_unchanged_parameter_upper_bound()
+    satisfies EntryObservationTests::run
+    crashes? Trap {
+    mutable typed: |types|::TypedSyntaxSideTable;
+    |types|::init_typed_side_table(@mutable typed);
+    let record_type: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, 10, 0, 0);
+    let reference: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, record_type, |types|::REF_ACCESS_MUTABLE, 0);
+    mutable program: |ir|::LoweredProgram;
+    |ir|::init_lowered_program(@mutable program);
+    let parameter: u32 = |ir|::append_local(@mutable program, 2, reference, true, true);
+    let entry: u32 = |ir|::append_block(@mutable program);
+    let receiver: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_LOAD_LOCAL, reference, parameter, 0, 0);
+    let field: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_FIELD_READ, |types|::TYPE_I32, receiver, 0, 0);
+    let zero: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_CONST_INT, |types|::TYPE_I32, 0, 0, 0);
+    let selected: u32 = |ir|::append_block(@mutable program);
+    |ir|::begin_block_insts(@mutable program, selected);
+    let argument: u32 = |ir|::append_inst(@mutable program, selected, |ir|::OP_LOAD_LOCAL, reference, parameter, 0, 0);
+    let call: u32 = |ir|::append_inst(@mutable program, selected, |ir|::OP_CALL, |types|::TYPE_I32, 2, 0, 1);
+    program.machines[0] = |ir|::LoweredMachine {
+        entry_block: entry,
+        block_count: 2,
+        local_count: 1,
+        param_count: 1,
+        ..
+    };
+    program.machine_count = 1;
+    let required: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound { depth: 1, upper: true, strict: true, endpoint: 25, .. };
+    program.param_field_bounds[0] = required;
+    program.param_field_bounds[0].param_local = parameter;
+    program.param_field_bound_count = 1;
+    mutable workspace: |check_workspace|::MachineCheckWorkspace;
+    workspace.val_origin_local[3] = parameter;
+    workspace.dominators[1].positive.limit = 1;
+    workspace.dominators[1].positive.words[0] = 1;
+    workspace.branches[0].op = |ir|::OP_GE;
+    workspace.branches[0].left_value = field;
+    workspace.branches[0].right_value = zero;
+    workspace.branches[0].left.range = |checks|::Interval { known: true, minimum: -2147483648, maximum: 2147483647 };
+    workspace.branches[0].right.range = |checks|::Interval { known: true, minimum: 0, maximum: 0 };
+    mutable verdict: |checks|::CheckedProgramVerdict;
+    expect(|field_bounds|::param_field_bound_holds(@program, @typed, selected, 1, call, @workspace, @verdict, argument, required));
+    program.param_field_bounds[0].endpoint = 26;
+    expect(!|field_bounds|::param_field_bound_holds(@program, @typed, selected, 1, call, @workspace, @verdict, argument, required));
+    program.param_field_bounds[0].endpoint = 25;
+    workspace.history.latest = |ir|::append_inst(@mutable program, selected, |ir|::OP_FIELD_WRITE, |types|::TYPE_I32, receiver, zero, 0);
+    expect(!|field_bounds|::param_field_bound_holds(@program, @typed, selected, 1, call, @workspace, @verdict, argument, required));
 }

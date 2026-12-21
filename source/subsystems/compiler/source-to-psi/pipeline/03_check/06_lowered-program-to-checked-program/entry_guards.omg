@@ -710,40 +710,46 @@ public machine admits(
     }
 }
 
-public machine ordered_difference(
+public machine proves_arithmetic_relation(
     block: u32,
     program: @|ir|::LoweredProgram,
     history: @|projections|::History,
     owner: u32,
-    subtraction: |ir|::LoweredInst,
+    operation: |ir|::LoweredInst,
     remaining: u64
 ) -> bool {
     match owner > 0u32 && remaining == program.guard_count && |ir|::guard_index_ready(program) {
-        true -> scan_indexed(block, program, history, owner, subtraction, |ir|::first_guard_for_machine(program, owner), program.guard_count),
-        false -> scan_linear(block, program, history, owner, subtraction, remaining)
+        true -> scan_indexed(block, program, history, owner, operation, |ir|::first_guard_for_machine(program, owner), program.guard_count),
+        false -> scan_linear(block, program, history, owner, operation, remaining)
     }
 
-    machine guard_orders(
+    machine guard_proves(
         block: u32,
         program: @|ir|::LoweredProgram,
         history: @|projections|::History,
         owner: u32,
-        subtraction: |ir|::LoweredInst,
+        operation: |ir|::LoweredInst,
         guard: |ir|::EntryGuard
     ) -> bool {
-        let ordered: bool = match guard.predicate {
-            |ir|::ScalarGuard::Ordered { lower, upper } ->
-                entry_operand(program, history, block, subtraction.arg_b, lower) && entry_operand(program, history, block, subtraction.arg_a, upper),
+        let same_guard: bool = owner != 0 && guard.machine_id == owner && guard.carrier == operation.type_id;
+        match {
+            !same_guard -> false,
+            operation.op == |ir|::OP_DIV || operation.op == |ir|::OP_MOD ->
+                match guard.predicate {
+                    |ir|::ScalarGuard::NotEqual { subject, value } ->
+                        value == 0 && subject.field == 0 && entry_operand(program, history, block, operation.arg_b, subject),
+                    _ -> false
+                },
+            operation.op == |ir|::OP_SUB -> {
+                let ordered: bool = match guard.predicate {
+                    |ir|::ScalarGuard::Ordered { lower, upper } ->
+                        entry_operand(program, history, block, operation.arg_b, lower) && entry_operand(program, history, block, operation.arg_a, upper),
+                    _ -> false
+                };
+                ordered || matches_length(program, history, |ir|::LoweredInst { .. }, guard, operation.arg_b, operation.arg_a)
+            },
             _ -> false
-        };
-        guard.machine_id == owner && guard.carrier == subtraction.type_id && (ordered || matches_length(
-            program,
-            history,
-            |ir|::LoweredInst { .. },
-            guard,
-            subtraction.arg_b,
-            subtraction.arg_a
-        ))
+        }
     }
 
     machine scan_indexed(
@@ -751,7 +757,7 @@ public machine ordered_difference(
         program: @|ir|::LoweredProgram,
         history: @|projections|::History,
         owner: u32,
-        subtraction: |ir|::LoweredInst,
+        operation: |ir|::LoweredInst,
         slot_one_based: u64,
         budget: u64
     ) -> bool
@@ -760,9 +766,9 @@ public machine ordered_difference(
             true -> false,
             false -> {
                 let guard: |ir|::EntryGuard = program.guards[slot_one_based - 1u64];
-                transition guard_orders(block, program, history, owner, subtraction, guard) {
+                transition guard_proves(block, program, history, owner, operation, guard) {
                     true -> true,
-                    false -> scan_indexed(block, program, history, owner, subtraction, |ir|::next_guard_for_machine(program, slot_one_based), budget - 1u64)
+                    false -> scan_indexed(block, program, history, owner, operation, |ir|::next_guard_for_machine(program, slot_one_based), budget - 1u64)
                 }
             }
         }
@@ -773,7 +779,7 @@ public machine ordered_difference(
         program: @|ir|::LoweredProgram,
         history: @|projections|::History,
         owner: u32,
-        subtraction: |ir|::LoweredInst,
+        operation: |ir|::LoweredInst,
         remaining: u64
     ) -> bool
         terminates by remaining {
@@ -781,9 +787,9 @@ public machine ordered_difference(
             false -> false,
             true -> {
                 let guard: |ir|::EntryGuard = program.guards[remaining - 1];
-                transition guard_orders(block, program, history, owner, subtraction, guard) {
+                transition guard_proves(block, program, history, owner, operation, guard) {
                     true -> true,
-                    false -> scan_linear(block, program, history, owner, subtraction, remaining - 1)
+                    false -> scan_linear(block, program, history, owner, operation, remaining - 1)
                 }
             }
         }
