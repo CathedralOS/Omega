@@ -1,5 +1,4 @@
 use term/terms_and_whnf.omg as tw;
-use mathematical_entrypoints.omg as math_ep;
 
 public trait TermRemapTests {
     machine run()
@@ -298,7 +297,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         fill_u32(@mutable w_scope[..], 999999u32, 0u64);
         fill_u32(@mutable vals[..], 999999u32, 0u64);
 
-        let shifted: |tw|::TermOpResult = |math_ep|::math_term_shift_slice(
+        let shifted: |tw|::TermOpResult = |tw|::term_shift_slice(
             @mutable nodes[..],
             81u32,
             80u32,
@@ -323,7 +322,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         fill_u32(@mutable w_handle[..], 888888u32, 0u64);
         fill_u32(@mutable w_scope[..], 888888u32, 0u64);
         fill_u32(@mutable vals[..], 888888u32, 0u64);
-        let reloc: |tw|::TermOpResult = |math_ep|::math_term_relocate_constants_slice(
+        let reloc: |tw|::TermOpResult = |tw|::term_relocate_constants_slice(
             @mutable nodes[..],
             81u32,
             80u32,
@@ -356,7 +355,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         mutable small_handle: [u32; 100];
         mutable small_scope: [u32; 100];
         mutable small_vals: [u32; 100];
-        let tight: |tw|::TermOpResult = |math_ep|::math_term_substitute_slice(
+        let tight: |tw|::TermOpResult = |tw|::term_substitute_slice(
             @mutable nodes[..],
             163u32,
             162u32,
@@ -378,7 +377,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         fill_u32(@mutable w_handle[..], 777777u32, 0u64);
         fill_u32(@mutable w_scope[..], 777777u32, 0u64);
         fill_u32(@mutable vals[..], 777777u32, 0u64);
-        let sub: |tw|::TermOpResult = |math_ep|::math_term_substitute_slice(
+        let sub: |tw|::TermOpResult = |tw|::term_substitute_slice(
             @mutable nodes[..],
             163u32,
             162u32,
@@ -433,7 +432,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         fill_u32(@mutable f_parent[..], 666666u32, 0u64);
         fill_u64(@mutable f_slot[..], 666666u64, 0u64);
 
-        let whnf: |tw|::TermOpResult = |math_ep|::math_weak_head_normalize_slice(
+        let whnf: |tw|::TermOpResult = |tw|::weak_head_normalize_slice(
             @mutable nodes[..],
             162u32,
             @decls[..],
@@ -451,7 +450,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
 
         // Fail-closed twin: mismatched f_parent / f_slot slice lengths.
         mutable bad_slot: [u64; 127];
-        let bad_whnf: |tw|::TermOpResult = |math_ep|::math_weak_head_normalize_slice(
+        let bad_whnf: |tw|::TermOpResult = |tw|::weak_head_normalize_slice(
             @mutable nodes[..],
             162u32,
             @decls[..],
@@ -493,7 +492,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         fill_u32(@mutable d_stack[..], 999999u32, 0u64);
 
         // Assumptions: decl 0 (has_body=false) + odd decls 1, 3, ..., 269 => 1 + 135 = 136.
-        let cnt: u64 = |math_ep|::math_assumption_closure_count_slice(
+        let cnt: u64 = |tw|::assumption_closure_count_slice(
             @nodes[..],
             306u32,
             @decls[..],
@@ -508,7 +507,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
 
         // Fail-closed twin: undersized seen_decls bitset (256 < 270).
         mutable small_decls: [u64; 4];
-        let bad_cnt: u64 = |math_ep|::math_assumption_closure_count_slice(
+        let bad_cnt: u64 = |tw|::assumption_closure_count_slice(
             @nodes[..],
             306u32,
             @decls[..],

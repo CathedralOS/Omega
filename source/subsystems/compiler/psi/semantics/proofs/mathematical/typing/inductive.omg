@@ -226,20 +226,6 @@ public machine contains_any_inductive_into(
     }
 }
 
-// Legacy 64-slot stack wrapper for small arenas; larger arenas use
-// `contains_any_inductive_into` with caller-owned scratch slices.
-public machine contains_any_inductive(
-    arena: @[|tw|::TermNode],
-    arena_len: u32,
-    root: u32,
-    base: u32,
-    num_mutual: u32
-) -> bool8 {
-    mutable seen: [bool8; 64];
-    mutable pending: [u32; 64];
-    contains_any_inductive_into(arena, arena_len, root, base, num_mutual, @mutable seen[..], @mutable pending[..])
-}
-
 // Unwind an application spine `f a_0 ... a_{k-1}` into `out_args[0..k]` in
 // application order with zero heap allocation.
 public machine unwind_app(
@@ -456,42 +442,6 @@ public machine check_inductive_head_shape_into(
             _ -> true
         }
     }
-}
-
-// Legacy 32-arg / 64-node stack wrapper for small inductive heads; larger heads
-// and arenas use `check_inductive_head_shape_into` with caller-owned slices.
-public machine check_inductive_head_shape(
-    arena: @[|tw|::TermNode],
-    arena_len: u32,
-    term: u32,
-    base: u32,
-    num_mutual: u32,
-    has_expected_target: bool8,
-    expected_target: u32,
-    index_counts: @[u32],
-    num_params: u32,
-    depth_after_params: u32,
-    out_indices: @mutable [u32]
-) -> HeadCheckResult {
-    mutable args: [u32; 32];
-    mutable seen: [bool8; 64];
-    mutable pending: [u32; 64];
-    check_inductive_head_shape_into(
-        arena,
-        arena_len,
-        term,
-        base,
-        num_mutual,
-        has_expected_target,
-        expected_target,
-        index_counts,
-        num_params,
-        depth_after_params,
-        out_indices,
-        @mutable args[..],
-        @mutable seen[..],
-        @mutable pending[..]
-    )
 }
 
 // Head-first constructor matching with zero allocation on neutral misses and

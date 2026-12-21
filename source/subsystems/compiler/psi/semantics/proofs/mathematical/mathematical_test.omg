@@ -7,7 +7,18 @@ use typing/typing_and_conversion.omg as tc;
 use proof_evidence/signature_and_proof_evidence.omg as evidence;
 use typing/plain_and_indexed_data.omg as plain_idx;
 use typing/inferred_types.omg as it;
-use mathematical_entrypoints.omg as math_ep;
+use {psi_mathematical_binary_arithmetic_and_whnf}/binary_numerals.omg as bin_num;
+use {psi_mathematical_binary_arithmetic_and_whnf}/whnf_budget_and_focus.omg as whnf_bf;
+use {psi_mathematical_bitwise_and_binary_bridge}/binary_bridge_and_div_sqrt.omg as bin_bridge;
+use {psi_mathematical_division_and_remainder}/division_and_remainder.omg as div_rem;
+use {psi_mathematical_ieee_and_bitwise_arithmetic}/ieee_and_bitwise_laws.omg as ieee_bit;
+use {psi_mathematical_ieee_order_div_sqrt_and_narrow}/ieee_div_sqrt_and_bitlist_eval.omg as ieee_ord;
+use {psi_mathematical_integer_arithmetic}/integer_core_and_order.omg as int_core;
+use {psi_mathematical_quotient_and_levels}/quotient_family_laws.omg as quot_laws;
+use dag_subst_cache.omg as dsc;
+use remap_memo.omg as rm;
+use term/structural_equality.omg as seq_eq;
+use term_syntax_table.omg as tst;
 
 public trait PsiMathematicalKernelTests {
     machine run()
@@ -565,7 +576,10 @@ public machine test_inductive_head_match_and_iota_reduction()
     len = list_v2.next_len;
     let idx_counts_0: [u32; 1] = [0u32];
     mutable out_idx: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let ok_head: |ind|::HeadCheckResult = |ind|::check_inductive_head_shape(
+    mutable head_args: [u32; 2];
+    mutable visited: [bool8; 64];
+    mutable pending: [u32; 64];
+    let ok_head: |ind|::HeadCheckResult = |ind|::check_inductive_head_shape_into(
         @arena[..],
         len,
         list_v2.handle,
@@ -576,7 +590,10 @@ public machine test_inductive_head_match_and_iota_reduction()
         @idx_counts_0[..],
         1u32,
         2u32,
-        @mutable out_idx[..]
+        @mutable out_idx[..],
+        @mutable head_args[..],
+        @mutable visited[..],
+        @mutable pending[..]
     );
     require_true(ok_head.status == |ind|::IND_OK && ok_head.mutual_index == 0u32 && ok_head.index_count == 0u64);
 
@@ -595,7 +612,7 @@ public machine test_inductive_head_match_and_iota_reduction()
     );
     len = bad_indexed.next_len;
     let idx_counts_1: [u32; 1] = [1u32];
-    let bad_head: |ind|::HeadCheckResult = |ind|::check_inductive_head_shape(
+    let bad_head: |ind|::HeadCheckResult = |ind|::check_inductive_head_shape_into(
         @arena[..],
         len,
         bad_indexed.handle,
@@ -606,10 +623,13 @@ public machine test_inductive_head_match_and_iota_reduction()
         @idx_counts_1[..],
         1u32,
         2u32,
-        @mutable out_idx[..]
+        @mutable out_idx[..],
+        @mutable head_args[..],
+        @mutable visited[..],
+        @mutable pending[..]
     );
     require_true(bad_head.status == |ind|::IND_ERR_NON_STRICTLY_POSITIVE);
-    require_true(|ind|::contains_any_inductive(@arena[..], len, 63u32, 10u32, 1u32));
+    require_true(|ind|::contains_any_inductive_into(@arena[..], len, 63u32, 10u32, 1u32, @mutable visited[..], @mutable pending[..]));
 
     // Head-first constructor matching: `cons Two TwoZero (nil Two)` -> ctor 1 with fields `[TwoZero, nil Two]`.
     let nil_two: |tw|::TermOpResult = |tw|::term_push(
@@ -2603,7 +2623,7 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     mutable rw_wd: [u32; 8];
     mutable rw_wf: [u64; 8];
     mutable rw_vals: [u32; 8];
-    let rw_into_ok: |ba|::RewriteResult = |math_ep|::math_rewrite_abstracted_term_into(
+    let rw_into_ok: |ba|::RewriteResult = |ba|::rewrite_abstracted_term_into(
         @mutable arena[..],
         len,
         @global_bind[..],
@@ -2619,7 +2639,7 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
         @mutable rw_vals[..]
     );
     require_true(rw_into_ok.status == |ba|::ABS_OK);
-    let rw_into_oom: |ba|::RewriteResult = |math_ep|::math_rewrite_abstracted_term_into(
+    let rw_into_oom: |ba|::RewriteResult = |ba|::rewrite_abstracted_term_into(
         @mutable arena[..],
         len,
         @global_bind[..],
@@ -2647,8 +2667,10 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     require_true(rhf_dummy.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
 
     // 6. `contains_any_inductive`, `unwind_app`, and `reduce_recursor_first_order` fail closed on dummy, unknown tags, and OOB handles.
-    require_true(|ind|::contains_any_inductive(@arena[..], len, r_dummy.handle, 10u32, 1u32));
-    require_true(|ind|::contains_any_inductive(@arena[..], len, r_bad_tag.handle, 10u32, 1u32));
+    mutable visited: [bool8; 32];
+    mutable pending: [u32; 32];
+    require_true(|ind|::contains_any_inductive_into(@arena[..], len, r_dummy.handle, 10u32, 1u32, @mutable visited[..], @mutable pending[..]));
+    require_true(|ind|::contains_any_inductive_into(@arena[..], len, r_bad_tag.handle, 10u32, 1u32, @mutable visited[..], @mutable pending[..]));
     mutable unw_args: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     require_true(!|ind|::unwind_app(@arena[..], len, r_dummy.handle, @mutable unw_args[..]).ok);
     require_true(!|ind|::unwind_app(@arena[..], len, r_bad_tag.handle, @mutable unw_args[..]).ok);
@@ -2689,52 +2711,60 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
     require_true(red_oob_field.status == |tw|::KERNEL_ERR_INVALID_HANDLE);
 }
 
-public machine test_wired_mathematical_subpackages()
+public machine test_arithmetic_and_term_operations()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
     // 1. arithmetic/binary_arithmetic_and_whnf
-    require_true(|math_ep|::math_cmp3_flip(0u8) == 2u8);
-    require_true(|math_ep|::math_cmp3_flip(2u8) == 0u8);
-    require_true(|math_ep|::math_cmp3_flip(1u8) == 1u8);
+    require_true(|bin_num|::cmp3_flip(0u8) == 2u8);
+    require_true(|bin_num|::cmp3_flip(2u8) == 0u8);
+    require_true(|bin_num|::cmp3_flip(1u8) == 1u8);
 
     // 2. arithmetic/bitwise_and_binary_bridge
-    require_true(|math_ep|::math_pos_to_int_ok(42u64));
-    require_true(!|math_ep|::math_pos_to_int_ok(0u64));
+    require_true(|bin_bridge|::eval_pos_to_int(42u64).ok);
+    require_true(!|bin_bridge|::eval_pos_to_int(0u64).ok);
 
     // 3. arithmetic/division_and_remainder
-    require_true(|math_ep|::math_checked_i64_neg_ok(7i64));
-    require_true(!|math_ep|::math_checked_i64_neg_ok(9223372036854775807i64));
+    require_true(|div_rem|::checked_i64_neg(7i64).ok);
+    require_true(!|div_rem|::checked_i64_neg(9223372036854775807i64).ok);
 
     // 4. arithmetic/ieee_and_bitwise_arithmetic
-    require_true(|math_ep|::math_u64_bit_len(0u64) == 0u64);
-    require_true(|math_ep|::math_u64_bit_len(8u64) == 4u64);
+    require_true(|ieee_bit|::u64_bit_len(0u64) == 0u64);
+    require_true(|ieee_bit|::u64_bit_len(8u64) == 4u64);
 
     // 5. arithmetic/ieee_order_div_sqrt_and_narrow
-    require_true(|math_ep|::math_u128_is_zero_from_u64(0u64));
-    require_true(!|math_ep|::math_u128_is_zero_from_u64(5u64));
+    require_true(|ieee_ord|::u128_is_zero(|ieee_ord|::u128_from_u64(0u64)));
+    require_true(!|ieee_ord|::u128_is_zero(|ieee_ord|::u128_from_u64(5u64)));
 
     // 6. arithmetic/integer_arithmetic
-    require_true(|math_ep|::math_proof_term_child_count(13u8) == 4u64);
-    require_true(|math_ep|::math_proof_term_child_count(8u8) == 1u64);
-    require_true(|math_ep|::math_proof_term_child_count(99u8) == 0u64);
+    require_true(|int_core|::proof_term_child_count(13u8) == 4u64);
+    require_true(|int_core|::proof_term_child_count(8u8) == 1u64);
+    require_true(|int_core|::proof_term_child_count(99u8) == 0u64);
 
     // 7. term/quotient_and_levels
-    require_true(|math_ep|::math_quotient_law_valid(0u32));
-    require_true(!|math_ep|::math_quotient_law_valid(99u32));
+    require_true(|quot_laws|::quotient_law_spec(0u32).valid);
+    require_true(!|quot_laws|::quotient_law_spec(99u32).valid);
 
     // 8. typing/plain_and_indexed_data
-    require_true(|math_ep|::math_plain_field_is_recursive(|plain_idx|::PLAIN_FIELD_RECURSIVE, 0u32, 0u32));
-    require_true(!|math_ep|::math_plain_field_is_recursive(|plain_idx|::PLAIN_FIELD_PAYLOAD, 0u32, 0u32));
-    let db: |plain_idx|::PlainIndexResult = |math_ep|::math_plain_data_field_db_index(3u32, 2u32, 0u32, 1u32);
+    require_true(|plain_idx|::plain_field_is_recursive(|plain_idx|::PlainFieldSpec {
+        kind: |plain_idx|::PLAIN_FIELD_RECURSIVE,
+        member_or_param: 0u32,
+        type_handle: 0u32
+    }));
+    require_true(!|plain_idx|::plain_field_is_recursive(|plain_idx|::PlainFieldSpec {
+        kind: |plain_idx|::PLAIN_FIELD_PAYLOAD,
+        member_or_param: 0u32,
+        type_handle: 0u32
+    }));
+    let db: |plain_idx|::PlainIndexResult = |plain_idx|::plain_data_field_db_index(3u32, 2u32, 0u32, 1u32);
     require_true(db.ok && db.index == 5u32);
-    let ic: |plain_idx|::PlainIndexResult = |math_ep|::math_indexed_constructor_decl(10u32, 1u32, 2u32);
+    let ic: |plain_idx|::PlainIndexResult = |plain_idx|::indexed_constructor_decl(10u32, 1u32, 2u32);
     require_true(ic.ok && ic.index == 12u32);
 
     // 9. whnf_budget_and_focus, dag_subst_cache, term_syntax_table, inductive, strict_and_conversion
-    require_true(|math_ep|::math_whnf_has_focus(3u8, 1u32, 2u32, 0u32, 0u32));
-    require_true(!|math_ep|::math_whnf_has_focus(0u8, 0u32, 0u32, 0u32, 0u32));
-    require_true(|math_ep|::math_term_summary_skip_shift(2u32, 3u32));
-    require_true(!|math_ep|::math_term_summary_skip_shift(4u32, 3u32));
+    require_true(|whnf_bf|::weak_head_focus(|whnf_bf|::TermNode { tag: 3u8, a: 1u32, b: 2u32, c: 0u32, d: 0u32 }).has_focus);
+    require_true(!|whnf_bf|::weak_head_focus(|whnf_bf|::TermNode { tag: 0u8, a: 0u32, b: 0u32, c: 0u32, d: 0u32 }).has_focus);
+    require_true(|dsc|::term_summary_skip_shift(|dsc|::TermSummary { req_bind: 2u32,.. }, 3u32));
+    require_true(!|dsc|::term_summary_skip_shift(|dsc|::TermSummary { req_bind: 4u32,.. }, 3u32));
     let n_two: |tw|::TermNode = |tw|::TermNode {
         tag: |tw|::TERM_TWO,
         payload: 0u32,
@@ -2751,8 +2781,8 @@ public machine test_wired_mathematical_subpackages()
         c2: 0u32,
         c3: 0u32
     };
-    require_true(|math_ep|::math_tst_nodes_eq(n_two, n_two));
-    require_true(!|math_ep|::math_tst_nodes_eq(n_two, n_zero));
+    require_true(|tst|::tst_nodes_eq(n_two, n_two));
+    require_true(!|tst|::tst_nodes_eq(n_two, n_zero));
     let rec_info: |ind|::RecursorInfo = |ind|::RecursorInfo {
         inductive: 10u32,
         block_base: 10u32,
@@ -2762,16 +2792,16 @@ public machine test_wired_mathematical_subpackages()
         num_indices: 1u32,
         num_minors: 3u32
     };
-    require_true(|math_ep|::math_recursor_total_args(rec_info) == 8u64);
-    require_true(|math_ep|::math_child_binder_delta(|tw|::TERM_PI, 1u64) == 1u32);
-    require_true(|math_ep|::math_child_binder_delta(|tw|::TERM_PI, 0u64) == 0u32);
+    require_true(|ind|::recursor_total_args(rec_info) == 8u64);
+    require_true(|sc|::child_binder_delta(|tw|::TERM_PI, 1u64) == 1u32);
+    require_true(|sc|::child_binder_delta(|tw|::TERM_PI, 0u64) == 0u32);
 
     // 10. structural_equality & batch_and_abstraction & universe_levels_and_arity
     let empty_lv: [|lv|::LevelNode; 1] = [|lv|::level_node_empty()];
-    require_true(|math_ep|::math_seq_payloads_equal(@empty_lv[..], 0u32, n_two, n_two, 0u32, 0u32));
-    require_true(!|math_ep|::math_seq_payloads_equal(@empty_lv[..], 0u32, n_two, n_zero, 0u32, 0u32));
+    require_true(|seq_eq|::seq_payloads_equal(@empty_lv[..], 0u32, n_two, n_two, 0u32, 0u32));
+    require_true(!|seq_eq|::seq_payloads_equal(@empty_lv[..], 0u32, n_two, n_zero, 0u32, 0u32));
     mutable share_buf: [|tw|::TermNode; 4] = [n_two, n_zero, n_two, n_two];
-    let sh_res: |ba|::ShareInPlaceResult = |math_ep|::math_share_term_in_place(@mutable share_buf[..], 2u32, 0u32);
+    let sh_res: |ba|::ShareInPlaceResult = |ba|::share_term_in_place(@mutable share_buf[..], 2u32, 0u32);
     require_true(sh_res.status == |ba|::ABS_OK && sh_res.handle == 0u32);
 }
 
@@ -3167,13 +3197,19 @@ public machine test_indexed_data_layout_sigma_and_builders()
     require_true(c_val.status == |tw|::KERNEL_OK && node_at_local(@arena[..], c_val.handle).tag == |tw|::TERM_APPLY);
 }
 
-public machine test_wired_remap_memo_entrypoint()
+public machine test_remap_memo_distinguishes_scopes()
     satisfies PsiMathematicalKernelTests::run
     crashes? Trap {
     let term_ok: |it|::GenHandle = |it|::GenHandle { index: 3u32, generation: 1u32 };
     let mapped_ok: |it|::GenHandle = |it|::GenHandle { index: 9u32, generation: 2u32 };
-    require_true(|math_ep|::math_remap_memo_roundtrip_ok(term_ok, 1u32, 1u32, mapped_ok));
-    require_true(!|math_ep|::math_remap_memo_roundtrip_ok(term_ok, 1u32, 2u32, mapped_ok));
+    mutable memo: |rm|::RemapMemo;
+    |rm|::rm_init(@mutable memo);
+    |rm|::rm_begin(@mutable memo);
+    require_true(|rm|::rm_put(@mutable memo, term_ok, 1u32, mapped_ok, 64u64) == |rm|::RM_OK);
+    let hit: |rm|::RemapLookup = |rm|::rm_get(@memo, term_ok, 1u32);
+    require_true(hit.found && hit.result.index == mapped_ok.index && hit.result.generation == mapped_ok.generation);
+    let miss: |rm|::RemapLookup = |rm|::rm_get(@memo, term_ok, 2u32);
+    require_true(!miss.found);
 }
 
 public machine test_strict_lift_unbounded_beyond_64_terms_and_premises()
@@ -3237,7 +3273,7 @@ public machine test_strict_lift_unbounded_beyond_64_terms_and_premises()
     require_true(legacy_ci.status == |sc|::STRICT_ERR_INVALID_HANDLE);
 
     // Undersized free_vars and stack buffers fail closed.
-    let bad_fv: |sc|::ContextIndepResult = |math_ep|::math_context_independent_into(
+    let bad_fv: |sc|::ContextIndepResult = |sc|::context_independent_into(
         @arena[..],
         init_len,
         closed_root,
@@ -3248,7 +3284,7 @@ public machine test_strict_lift_unbounded_beyond_64_terms_and_premises()
     );
     require_true(bad_fv.status == |sc|::STRICT_ERR_CONTEXT_OVERFLOW);
 
-    let bad_stk: |sc|::ContextIndepResult = |math_ep|::math_context_independent_into(
+    let bad_stk: |sc|::ContextIndepResult = |sc|::context_independent_into(
         @arena[..],
         init_len,
         closed_root,
@@ -3259,7 +3295,7 @@ public machine test_strict_lift_unbounded_beyond_64_terms_and_premises()
     );
     require_true(bad_stk.status == |sc|::STRICT_ERR_STACK_OVERFLOW);
 
-    let ok_ci: |sc|::ContextIndepResult = |math_ep|::math_context_independent_into(
+    let ok_ci: |sc|::ContextIndepResult = |sc|::context_independent_into(
         @arena[..],
         init_len,
         closed_root,
@@ -3270,7 +3306,7 @@ public machine test_strict_lift_unbounded_beyond_64_terms_and_premises()
     );
     require_true(ok_ci.status == |sc|::STRICT_OK && ok_ci.independent);
 
-    let dep_ci: |sc|::ContextIndepResult = |math_ep|::math_context_independent_into(
+    let dep_ci: |sc|::ContextIndepResult = |sc|::context_independent_into(
         @arena[..],
         init_len,
         r_var0.handle,
@@ -3300,7 +3336,7 @@ public machine test_strict_lift_unbounded_beyond_64_terms_and_premises()
     require_true(legacy_lift.status == |sc|::STRICT_ERR_CONTEXT_OVERFLOW);
 
     // Unbounded lift succeeds and reuses free_vars across all 70 premises + expected (O(N + V)).
-    let ok_lift: |sc|::StrictLiftResult = |math_ep|::math_strict_proof_evidence_lift_into(
+    let ok_lift: |sc|::StrictLiftResult = |sc|::strict_proof_evidence_lift_into(
         @mutable arena[..],
         init_len,
         @ctx[..],
@@ -3324,7 +3360,7 @@ public machine test_strict_lift_unbounded_beyond_64_terms_and_premises()
 
     // 3. Dependent premise at index 69 (beyond 64!) rejected with exact failed_premise == 69.
     ctx[69u64] = r_var0.handle;
-    let dep_lift: |sc|::StrictLiftResult = |math_ep|::math_strict_proof_evidence_lift_into(
+    let dep_lift: |sc|::StrictLiftResult = |sc|::strict_proof_evidence_lift_into(
         @mutable arena[..],
         init_len,
         @ctx[..],
@@ -3463,7 +3499,7 @@ public machine test_batch_and_abstraction_unbounded_beyond_128_nodes_and_64_decl
     let legacy_sh: |ba|::ShareInPlaceResult = |ba|::share_term_in_place(@mutable src_arena[..], src_len, chain_root);
     require_true(legacy_sh.status == |ba|::ABS_ERR_DUMMY_TERM);
 
-    let short_sh: |ba|::ShareInPlaceResult = |math_ep|::math_share_term_in_place_into(
+    let short_sh: |ba|::ShareInPlaceResult = |ba|::share_term_in_place_into(
         @mutable src_arena[..],
         src_len,
         chain_root,
@@ -3477,7 +3513,7 @@ public machine test_batch_and_abstraction_unbounded_beyond_128_nodes_and_64_decl
     );
     require_true(short_sh.status == |ba|::ABS_ERR_STACK_OVERFLOW);
 
-    let ok_sh: |ba|::ShareInPlaceResult = |math_ep|::math_share_term_in_place_into(
+    let ok_sh: |ba|::ShareInPlaceResult = |ba|::share_term_in_place_into(
         @mutable src_arena[..],
         src_len,
         chain_root,
@@ -3497,7 +3533,7 @@ public machine test_batch_and_abstraction_unbounded_beyond_128_nodes_and_64_decl
     let legacy_imp: |ba|::BatchImportResult = |ba|::import_term_into_arena(@src_arena[..], src_len, chain_root, @mutable dst_arena[..], 0u32);
     require_true(legacy_imp.status == |ba|::ABS_ERR_DUMMY_TERM);
 
-    let short_imp: |ba|::BatchImportResult = |math_ep|::math_import_term_into_arena_into(
+    let short_imp: |ba|::BatchImportResult = |ba|::import_term_into_arena_into(
         @src_arena[..],
         src_len,
         chain_root,
@@ -3511,7 +3547,7 @@ public machine test_batch_and_abstraction_unbounded_beyond_128_nodes_and_64_decl
     );
     require_true(short_imp.status == |ba|::ABS_ERR_STACK_OVERFLOW);
 
-    let ok_imp: |ba|::BatchImportResult = |math_ep|::math_import_term_into_arena_into(
+    let ok_imp: |ba|::BatchImportResult = |ba|::import_term_into_arena_into(
         @src_arena[..],
         src_len,
         chain_root,
@@ -3547,7 +3583,7 @@ public machine test_batch_and_abstraction_unbounded_beyond_128_nodes_and_64_decl
     let legacy_plan: |ba|::BindingPlanResult = |ba|::plan_abstraction_bindings(@src_arena[..], src_len, @decls[..], @sel_one[..], @mutable out_bindings[..]);
     require_true(legacy_plan.status == |ba|::ABS_ERR_DEPTH_OVERFLOW);
 
-    let short_plan: |ba|::BindingPlanResult = |math_ep|::math_plan_abstraction_bindings_into(
+    let short_plan: |ba|::BindingPlanResult = |ba|::plan_abstraction_bindings_into(
         @src_arena[..],
         src_len,
         @decls[..],
@@ -3563,7 +3599,7 @@ public machine test_batch_and_abstraction_unbounded_beyond_128_nodes_and_64_decl
     );
     require_true(short_plan.status == |ba|::ABS_ERR_DEPTH_OVERFLOW);
 
-    let ok_plan: |ba|::BindingPlanResult = |math_ep|::math_plan_abstraction_bindings_into(
+    let ok_plan: |ba|::BindingPlanResult = |ba|::plan_abstraction_bindings_into(
         @src_arena[..],
         src_len,
         @decls[..],
@@ -3604,7 +3640,7 @@ public machine test_batch_and_abstraction_unbounded_beyond_128_nodes_and_64_decl
     );
     require_true(legacy_q.status == |ba|::ABS_ERR_DEPTH_OVERFLOW);
 
-    let short_q: |ba|::RewriteResult = |math_ep|::math_quantify_declaration_parameters_into(
+    let short_q: |ba|::RewriteResult = |ba|::quantify_declaration_parameters_into(
         @mutable src_arena[..],
         src_len,
         @decls[..],
@@ -3622,7 +3658,7 @@ public machine test_batch_and_abstraction_unbounded_beyond_128_nodes_and_64_decl
     );
     require_true(short_q.status == |ba|::ABS_ERR_DEPTH_OVERFLOW);
 
-    let ok_q: |ba|::RewriteResult = |math_ep|::math_quantify_declaration_parameters_into(
+    let ok_q: |ba|::RewriteResult = |ba|::quantify_declaration_parameters_into(
         @mutable src_arena[..],
         src_len,
         @decls[..],
@@ -3745,10 +3781,10 @@ public machine test_levels_unbounded_slices()
     // 1. level_parameter_arity_into beyond 64 stack frames:
     require_true(|lv|::level_parameter_arity(@nodes[..], len, fwd_root) == |lv|::U32_MAX);
     mutable arity_pend: [u32; 128] = zero_value::<[u32; 128]>();
-    let a_ok: |lv|::LevelArityResult = |math_ep|::math_level_parameter_arity_into(@nodes[..], len, fwd_root, @mutable arity_pend[..], 4096u64);
+    let a_ok: |lv|::LevelArityResult = |lv|::level_parameter_arity_into(@nodes[..], len, fwd_root, @mutable arity_pend[..], 4096u64);
     require_true(a_ok.ok && a_ok.arity == 72u32);
     mutable tiny_pend: [u32; 16] = zero_value::<[u32; 16]>();
-    let a_oom: |lv|::LevelArityResult = |math_ep|::math_level_parameter_arity_into(@nodes[..], len, fwd_root, @mutable tiny_pend[..], 4096u64);
+    let a_oom: |lv|::LevelArityResult = |lv|::level_parameter_arity_into(@nodes[..], len, fwd_root, @mutable tiny_pend[..], 4096u64);
     require_true(!a_oom.ok && a_oom.arity == |lv|::U32_MAX);
 
     // 2. level_normalize_into beyond 16 params and 64 stack frames:
@@ -3762,7 +3798,7 @@ public machine test_levels_unbounded_slices()
     mutable pend_h: [u32; 128] = zero_value::<[u32; 128]>();
     mutable pend_off: [u64; 128] = zero_value::<[u64; 128]>();
 
-    let n_ok: |lv|::NormalLevelHeader = |math_ep|::math_level_normalize_into(
+    let n_ok: |lv|::NormalLevelHeader = |lv|::level_normalize_into(
         @nodes[..],
         len,
         rev_root,
@@ -3778,7 +3814,7 @@ public machine test_levels_unbounded_slices()
     // Fail-closed on undersized param slice (16 < 72):
     mutable tiny_p: [u32; 16] = zero_value::<[u32; 16]>();
     mutable tiny_o: [u64; 16] = zero_value::<[u64; 16]>();
-    let n_oom: |lv|::NormalLevelHeader = |math_ep|::math_level_normalize_into(
+    let n_oom: |lv|::NormalLevelHeader = |lv|::level_normalize_into(
         @nodes[..],
         len,
         rev_root,
@@ -3798,7 +3834,7 @@ public machine test_levels_unbounded_slices()
     let dup_built: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable nodes[..], len, rev_root, succ_fwd.handle);
     require_true(dup_built.status == |lv|::LEVEL_OK);
     len = dup_built.next_len;
-    let n_dup: |lv|::NormalLevelHeader = |math_ep|::math_level_normalize_into(
+    let n_dup: |lv|::NormalLevelHeader = |lv|::level_normalize_into(
         @nodes[..],
         len,
         dup_built.handle,
@@ -3818,7 +3854,7 @@ public machine test_levels_unbounded_slices()
     let over_built: |lv|::LevelAllocResult = |lv|::level_maximum(@mutable nodes[..], len, dup_built.handle, p72.handle);
     require_true(over_built.status == |lv|::LEVEL_OK);
     len = over_built.next_len;
-    let n_over: |lv|::NormalLevelHeader = |math_ep|::math_level_normalize_into(
+    let n_over: |lv|::NormalLevelHeader = |lv|::level_normalize_into(
         @nodes[..],
         len,
         over_built.handle,
@@ -3831,7 +3867,7 @@ public machine test_levels_unbounded_slices()
     require_true(!n_over.ok);
 
     // 3. levels_equal_into, sorts_equal_into, and level_leq_into on 72-param levels:
-    let eq_res: |lv|::LevelCompareResult = |math_ep|::math_levels_equal_into(
+    let eq_res: |lv|::LevelCompareResult = |lv|::levels_equal_into(
         @nodes[..],
         len,
         fwd_root,
@@ -3846,7 +3882,7 @@ public machine test_levels_unbounded_slices()
     );
     require_true(eq_res.ok && eq_res.holds);
 
-    let sort_eq: |lv|::LevelCompareResult = |math_ep|::math_sorts_equal_into(
+    let sort_eq: |lv|::LevelCompareResult = |lv|::sorts_equal_into(
         @nodes[..],
         len,
         |lv|::Sort { kind: |lv|::SORT_TYPE, level: fwd_root },
@@ -3861,7 +3897,7 @@ public machine test_levels_unbounded_slices()
     );
     require_true(sort_eq.ok && sort_eq.holds);
 
-    let leq_yes: |lv|::LevelCompareResult = |math_ep|::math_level_leq_into(
+    let leq_yes: |lv|::LevelCompareResult = |lv|::level_leq_into(
         @nodes[..],
         len,
         sub_root,
@@ -3876,7 +3912,7 @@ public machine test_levels_unbounded_slices()
     );
     require_true(leq_yes.ok && leq_yes.holds);
 
-    let leq_no: |lv|::LevelCompareResult = |math_ep|::math_level_leq_into(
+    let leq_no: |lv|::LevelCompareResult = |lv|::level_leq_into(
         @nodes[..],
         len,
         rev_root,
@@ -3905,7 +3941,7 @@ public machine test_levels_unbounded_slices()
     mutable wk: [u8; 256] = zero_value::<[u8; 256]>();
     mutable wh: [u32; 256] = zero_value::<[u32; 256]>();
     mutable vals: [u32; 256] = zero_value::<[u32; 256]>();
-    let inst_ok: |lv|::LevelAllocResult = |math_ep|::math_level_instantiate_into(
+    let inst_ok: |lv|::LevelAllocResult = |lv|::level_instantiate_into(
         @mutable nodes[..],
         len,
         fwd_root,
@@ -3921,7 +3957,7 @@ public machine test_levels_unbounded_slices()
 
     // Fail-closed on undersized work_kind slice (16):
     mutable tiny_wk: [u8; 16] = zero_value::<[u8; 16]>();
-    let inst_oom: |lv|::LevelAllocResult = |math_ep|::math_level_instantiate_into(
+    let inst_oom: |lv|::LevelAllocResult = |lv|::level_instantiate_into(
         @mutable nodes[..],
         inst_ok.next_len,
         fwd_root,
@@ -4136,7 +4172,7 @@ public machine test_unbounded_typing_and_conversion_slices()
     fill_dirty_u32(@mutable seen_l[..], 9999u32, 0u64);
     fill_dirty_u32(@mutable seen_r[..], 6666u32, 0u64);
 
-    require_true(|math_ep|::math_terms_structurally_equal_slice(
+    require_true(|tc|::terms_structurally_equal_slice(
         @arena[..],
         term_len,
         @levels[..],
@@ -4148,7 +4184,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable seen_l[..],
         @mutable seen_r[..]
     ));
-    require_true(!|math_ep|::math_terms_structurally_equal_slice(
+    require_true(!|tc|::terms_structurally_equal_slice(
         @arena[..],
         term_len,
         @levels[..],
@@ -4161,7 +4197,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable seen_r[..]
     ));
     // Fail-closed twins for undersized stack and seen slices.
-    require_true(!|math_ep|::math_terms_structurally_equal_slice(
+    require_true(!|tc|::terms_structurally_equal_slice(
         @arena[..],
         term_len,
         @levels[..],
@@ -4173,7 +4209,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable seen_l[..],
         @mutable seen_r[..]
     ));
-    require_true(!|math_ep|::math_terms_structurally_equal_slice(
+    require_true(!|tc|::terms_structurally_equal_slice(
         @arena[..],
         term_len,
         @levels[..],
@@ -4208,7 +4244,7 @@ public machine test_unbounded_typing_and_conversion_slices()
     fill_dirty_u32(@mutable eq_seen_l[..], 3333u32, 0u64);
     fill_dirty_u32(@mutable eq_seen_r[..], 2222u32, 0u64);
 
-    let dc_slice: |tc|::JudgmentResult = |math_ep|::math_try_delta_congruent_slice(
+    let dc_slice: |tc|::JudgmentResult = |tc|::try_delta_congruent_slice(
         @arena[..],
         term_len,
         @levels[..],
@@ -4228,7 +4264,7 @@ public machine test_unbounded_typing_and_conversion_slices()
     );
     require_true(dc_slice.status == |tc|::TYPE_OK && dc_slice.converted);
 
-    let dc_short: |tc|::JudgmentResult = |math_ep|::math_try_delta_congruent_slice(
+    let dc_short: |tc|::JudgmentResult = |tc|::try_delta_congruent_slice(
         @arena[..],
         term_len,
         @levels[..],
@@ -4284,7 +4320,7 @@ public machine test_unbounded_typing_and_conversion_slices()
     mutable big_ctx: [u32; 96];
     mutable big_frames: [|tc|::JudgmentFrame; 96];
     fill_dirty_u32(@mutable big_ctx[..], 1234u32, 0u64);
-    let slice_pi: |tc|::JudgmentResult = |math_ep|::math_drive_judgment_slice(
+    let slice_pi: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
         @mutable pi_terms[..],
         rpi.next_len,
         @mutable pi_levels[..],
@@ -4305,7 +4341,7 @@ public machine test_unbounded_typing_and_conversion_slices()
     require_true(res_idx < (slice_pi.next_term_len as u64) && res_idx < pi_terms.length && pi_terms[res_idx].tag == |tw|::TERM_SORT);
 
     // Fail-closed twins for undersized ctx, undersized frames, and init_ctx > ctx.length.
-    let short_ctx_pi: |tc|::JudgmentResult = |math_ep|::math_drive_judgment_slice(
+    let short_ctx_pi: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
         @mutable pi_terms[..],
         rpi.next_len,
         @mutable pi_levels[..],
@@ -4322,7 +4358,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         @mutable big_frames[..]
     );
     require_true(short_ctx_pi.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
-    let short_frames_pi: |tc|::JudgmentResult = |math_ep|::math_drive_judgment_slice(
+    let short_frames_pi: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
         @mutable pi_terms[..],
         rpi.next_len,
         @mutable pi_levels[..],
@@ -4340,7 +4376,7 @@ public machine test_unbounded_typing_and_conversion_slices()
     );
     require_true(short_frames_pi.status == |tc|::TYPE_ERR_STACK_OVERFLOW);
     let two_init_ctx: [u32; 2] = [0u32, 0u32];
-    let init_overflow_pi: |tc|::JudgmentResult = |math_ep|::math_drive_judgment_slice(
+    let init_overflow_pi: |tc|::JudgmentResult = |tc|::drive_judgment_slice(
         @mutable pi_terms[..],
         rpi.next_len,
         @mutable pi_levels[..],
@@ -4526,20 +4562,17 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     len = r_dirty_dag.next_len;
     let dirty_root: u32 = r_dirty_dag.handle;
 
-    // Legacy 64-slot wrapper fails closed (`true`) once arena_len > 64.
-    require_true(|ind|::contains_any_inductive(@arena[..], len, clean_root, 10u32, 1u32));
-
-    // Unbounded `contains_any_inductive_into` accurately distinguishes clean vs dirty DAGs beyond 64 nodes.
+    // Reuse the same scratch for both clean and recursive DAGs.
     mutable seen: [bool8; 320] = zero_value::<[bool8; 320]>();
     mutable pending: [u32; 320] = zero_value::<[u32; 320]>();
-    require_true(!|math_ep|::math_contains_any_inductive_into(@arena[..], len, clean_root, 10u32, 1u32, @mutable seen[..], @mutable pending[..]));
-    require_true(|math_ep|::math_contains_any_inductive_into(@arena[..], len, dirty_root, 10u32, 1u32, @mutable seen[..], @mutable pending[..]));
+    require_true(!|ind|::contains_any_inductive_into(@arena[..], len, clean_root, 10u32, 1u32, @mutable seen[..], @mutable pending[..]));
+    require_true(|ind|::contains_any_inductive_into(@arena[..], len, dirty_root, 10u32, 1u32, @mutable seen[..], @mutable pending[..]));
 
     // Negative twins: undersized `seen` or `pending` slice fails closed (`true`).
     mutable tiny_seen: [bool8; 16] = zero_value::<[bool8; 16]>();
     mutable tiny_pending: [u32; 1] = zero_value::<[u32; 1]>();
-    require_true(|math_ep|::math_contains_any_inductive_into(@arena[..], len, clean_root, 10u32, 1u32, @mutable tiny_seen[..], @mutable pending[..]));
-    require_true(|math_ep|::math_contains_any_inductive_into(@arena[..], len, clean_root, 10u32, 1u32, @mutable seen[..], @mutable tiny_pending[..]));
+    require_true(|ind|::contains_any_inductive_into(@arena[..], len, clean_root, 10u32, 1u32, @mutable tiny_seen[..], @mutable pending[..]));
+    require_true(|ind|::contains_any_inductive_into(@arena[..], len, clean_root, 10u32, 1u32, @mutable seen[..], @mutable tiny_pending[..]));
 
     // 2. Build a 40-param + 40-index (= 80-arg > 32 and > 64!) inductive head:
     //    `I v_{depth+39} ... v_{depth+0} clean_root ... clean_root` with depth_after_params = 5.
@@ -4561,25 +4594,10 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     let unw_fail: |ind|::UnwindResult = |ind|::unwind_app(@arena[..], len, ok_head_term, @mutable unw_short[..]);
     require_true(!unw_fail.ok && unw_fail.arg_count == 0u64);
 
-    // `check_inductive_head_shape_into` succeeds for 40 params + 40 indices; legacy 32-arg wrapper refuses.
+    // Check the full spine of 40 parameters and 40 indices.
     let idx_counts: [u32; 1] = [40u32];
     mutable out_indices: [u32; 40] = zero_value::<[u32; 40]>();
-    let legacy_res: |ind|::HeadCheckResult = |ind|::check_inductive_head_shape(
-        @arena[..],
-        len,
-        ok_head_term,
-        10u32,
-        1u32,
-        true,
-        0u32,
-        @idx_counts[..],
-        40u32,
-        5u32,
-        @mutable out_indices[..]
-    );
-    require_true(legacy_res.status == |ind|::IND_ERR_WRONG_HEAD);
-
-    let ok_res: |ind|::HeadCheckResult = |math_ep|::math_check_inductive_head_shape_into(
+    let ok_res: |ind|::HeadCheckResult = |ind|::check_inductive_head_shape_into(
         @arena[..],
         len,
         ok_head_term,
@@ -4617,7 +4635,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     require_true(r_bad_head.status == |tw|::KERNEL_OK);
     len = r_bad_head.next_len;
 
-    let bad_pos_res: |ind|::HeadCheckResult = |math_ep|::math_check_inductive_head_shape_into(
+    let bad_pos_res: |ind|::HeadCheckResult = |ind|::check_inductive_head_shape_into(
         @arena[..],
         len,
         r_bad_head.handle,
@@ -4637,7 +4655,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
 
     // Negative twin 2: undersized `scratch_args` fails closed (`IND_ERR_WRONG_HEAD`),
     // and undersized `scratch_seen` fails closed (`IND_ERR_NON_STRICTLY_POSITIVE`).
-    let short_args_res: |ind|::HeadCheckResult = |math_ep|::math_check_inductive_head_shape_into(
+    let short_args_res: |ind|::HeadCheckResult = |ind|::check_inductive_head_shape_into(
         @arena[..],
         len,
         ok_head_term,
@@ -4655,7 +4673,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     );
     require_true(short_args_res.status == |ind|::IND_ERR_WRONG_HEAD);
 
-    let short_seen_res: |ind|::HeadCheckResult = |math_ep|::math_check_inductive_head_shape_into(
+    let short_seen_res: |ind|::HeadCheckResult = |ind|::check_inductive_head_shape_into(
         @arena[..],
         len,
         ok_head_term,

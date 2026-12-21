@@ -8,7 +8,6 @@ use term/levels.omg as lv;
 use term/terms_and_whnf.omg as tw;
 use proof_evidence/signature_and_proof_evidence.omg as spe;
 use dag_subst_cache.omg as dsc;
-use mathematical_entrypoints.omg as math_ep;
 
 public trait DagSubstCacheTests {
     machine run()
@@ -738,7 +737,7 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
     fill_dirty_u32(@mutable work_scope[..], 8888u32, 0u64);
     fill_dirty_u32(@mutable values[..], 9999u32, 0u64);
 
-    let shift_ok: |tw|::TermOpResult = |math_ep|::math_term_shift_cached_slice(
+    let shift_ok: |tw|::TermOpResult = |dsc|::term_shift_cached_slice(
         @mutable nodes[..],
         @summaries[..],
         len,
@@ -760,7 +759,7 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
     require_true(nodes[shifted_leaf_idx].tag == |tw|::TERM_VARIABLE && nodes[shifted_leaf_idx].payload == 5u32);
 
     // Fail-closed twins for shift: empty work_kind, undersized work_handle, empty values, zero budget.
-    let shift_empty_wk: |tw|::TermOpResult = |math_ep|::math_term_shift_cached_slice(
+    let shift_empty_wk: |tw|::TermOpResult = |dsc|::term_shift_cached_slice(
         @mutable nodes[..],
         @summaries[..],
         len,
@@ -776,7 +775,7 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         4096u64
     );
     require_true(shift_empty_wk.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
-    let shift_short_wh: |tw|::TermOpResult = |math_ep|::math_term_shift_cached_slice(
+    let shift_short_wh: |tw|::TermOpResult = |dsc|::term_shift_cached_slice(
         @mutable nodes[..],
         @summaries[..],
         len,
@@ -792,7 +791,7 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         4096u64
     );
     require_true(shift_short_wh.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
-    let shift_empty_val: |tw|::TermOpResult = |math_ep|::math_term_shift_cached_slice(
+    let shift_empty_val: |tw|::TermOpResult = |dsc|::term_shift_cached_slice(
         @mutable nodes[..],
         @summaries[..],
         len,
@@ -808,7 +807,7 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         4096u64
     );
     require_true(shift_empty_val.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
-    let shift_zero_budget: |tw|::TermOpResult = |math_ep|::math_term_shift_cached_slice(
+    let shift_zero_budget: |tw|::TermOpResult = |dsc|::term_shift_cached_slice(
         @mutable nodes[..],
         @summaries[..],
         len,
@@ -841,7 +840,7 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
     fill_dirty_u32(@mutable work_handle[..], 6666u32, 0u64);
     fill_dirty_u32(@mutable values[..], 5555u32, 0u64);
 
-    let rel_ok: |tw|::TermOpResult = |math_ep|::math_term_relocate_constants_summary_slice(
+    let rel_ok: |tw|::TermOpResult = |dsc|::term_relocate_constants_summary_slice(
         @mutable nodes[..],
         @summaries[..],
         len,
@@ -861,7 +860,7 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
     require_true(nodes[rel_leaf_idx].tag == |tw|::TERM_CONSTANT && nodes[rel_leaf_idx].payload == 13u32);
 
     // Fail-closed twins for relocate: empty work_kind, undersized work_handle, zero budget.
-    let rel_empty_wk: |tw|::TermOpResult = |math_ep|::math_term_relocate_constants_summary_slice(
+    let rel_empty_wk: |tw|::TermOpResult = |dsc|::term_relocate_constants_summary_slice(
         @mutable nodes[..],
         @summaries[..],
         len,
@@ -875,7 +874,7 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         4096u64
     );
     require_true(rel_empty_wk.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
-    let rel_short_wh: |tw|::TermOpResult = |math_ep|::math_term_relocate_constants_summary_slice(
+    let rel_short_wh: |tw|::TermOpResult = |dsc|::term_relocate_constants_summary_slice(
         @mutable nodes[..],
         @summaries[..],
         len,
@@ -889,7 +888,7 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         4096u64
     );
     require_true(rel_short_wh.status == |tw|::KERNEL_ERR_STACK_OVERFLOW);
-    let rel_zero_budget: |tw|::TermOpResult = |math_ep|::math_term_relocate_constants_summary_slice(
+    let rel_zero_budget: |tw|::TermOpResult = |dsc|::term_relocate_constants_summary_slice(
         @mutable nodes[..],
         @summaries[..],
         len,
