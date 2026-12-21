@@ -1,12 +1,20 @@
 // Resolves region leaf projections and builds `AccessorScalarBoundaryDemand` records (offset, width, observation, value) for sealed accessor boundaries.
 
-use semantic_vocabulary::BoundaryMachineId;
+use crate::exactly_one::exactly_one;
+use semantic_vocabulary::{BoundaryMachineId, StructuralTypeId};
 use terminal_psi::{
     AccessorValue, BoundaryMachineDeclaration, StructuralAccess, StructuralTypeDeclaration,
     StructuralTypeShape, TerminalAccessViewPlan, TerminalAccessorKind, TerminalIdentityTable,
 };
 
 pub use terminal_psi::AccessorScalarBoundaryDemand;
+
+fn unique_structural_type(
+    declarations: &[StructuralTypeDeclaration],
+    id: StructuralTypeId,
+) -> Option<&StructuralTypeDeclaration> {
+    exactly_one(declarations.iter(), |declaration| declaration.id == id)
+}
 
 pub fn access_region_projection(
     declarations: &[StructuralTypeDeclaration],
@@ -34,11 +42,11 @@ pub fn access_region_projection(
     let StructuralTypeShape::Record { fields, .. } = &schema.shape else {
         return Err("placed projection schema is not a record".to_owned());
     };
-    let source = fields
-        .iter()
-        .find(|row| row.identity == field.schema_field)
-        .and_then(|row| row.field_type.as_structural())
-        .ok_or_else(|| "placed region has no structural source field".to_owned())?;
+    let source = exactly_one(fields.iter(), |row| {
+        row.identity == field.schema_field && !row.relevance.is_erased()
+    })
+    .and_then(|row| row.field_type.as_structural())
+    .ok_or_else(|| "placed region has no unique structural source field".to_owned())?;
     let mut projection = crate::reference_storage_projection(&type_index, source, path)
         .ok_or_else(|| "placed region path does not select one bounded scalar leaf".to_owned())?;
     let width = u64::from(
@@ -60,6 +68,14 @@ pub fn access_region_projection(
         .byte_offset()
         .checked_add(projection.byte_offset)
         .ok_or_else(|| "placed region leaf displacement overflows".to_owned())?;
+    if let Some(extent) = plan.placement.layout().size
+        && projection
+            .byte_offset
+            .checked_add(width)
+            .is_none_or(|end| end > extent)
+    {
+        return Err("placed region leaf exceeds its placement extent".to_owned());
+    }
     Ok(projection)
 }
 
@@ -82,15 +98,15 @@ pub fn accessor_scalar_boundary_demand(
     let (Some((plan, field, operation)), None) = (matches.next(), matches.next()) else {
         return Err("placed scalar boundary has no unique sealed operation".to_owned());
     };
-    let schema = terminal_psi::find_structural_type(declarations, plan.schema)
+    let schema = unique_structural_type(declarations, plan.schema)
         .ok_or_else(|| "placed scalar schema is missing".to_owned())?;
     let StructuralTypeShape::Record { fields, .. } = &schema.shape else {
         return Err("placed scalar source schema is not a record".to_owned());
     };
-    let source_field = fields
-        .iter()
-        .find(|row| row.identity == field.schema_field)
-        .ok_or_else(|| "placed scalar field is missing".to_owned())?;
+    let source_field = exactly_one(fields.iter(), |row| {
+        row.identity == field.schema_field && !row.relevance.is_erased()
+    })
+    .ok_or_else(|| "placed scalar field is missing".to_owned())?;
     let (value_leaf, accessor_leaf) = crate::access::access_view_plans::access_field_leaf(
         declarations,
         &source_field.field_type,
@@ -103,7 +119,7 @@ pub fn accessor_scalar_boundary_demand(
         let id = value_leaf
             .as_structural()
             .ok_or_else(|| "placed field has no exact value carrier".to_owned())?;
-        let ty = terminal_psi::find_structural_type(declarations, id)
+        let ty = unique_structural_type(declarations, id)
             .ok_or_else(|| "placed field lost its structural value".to_owned())?;
         if operation == TerminalAccessorKind::Read && !ty.is_copyable() {
             return Err("placed read cannot copy a non-copyable resident".to_owned());
@@ -159,4 +175,39 @@ pub fn accessor_scalar_boundary_demand(
         placement_byte_extent: extent,
         observation,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use terminal_psi::{StructuralMultiplicity, StructuralRecordStorage, TerminalIdentityIndex};
+
+    fn record_decl(id: u64) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            id: StructuralTypeId::new(id).unwrap(),
+            identity: TerminalIdentityIndex::ABSENT,
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            shape: StructuralTypeShape::Record {
+                fields: Vec::new(),
+                storage: StructuralRecordStorage::Packed,
+            },
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            quotient_carrier: None,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn unique_structural_type_rejects_duplicate_ids() {
+        let id = StructuralTypeId::new(1).unwrap();
+        let decl = record_decl(1);
+        assert!(unique_structural_type(std::slice::from_ref(&decl), id).is_some());
+        assert!(unique_structural_type(&[decl.clone(), decl], id).is_none());
+    }
 }
