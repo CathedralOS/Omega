@@ -4582,8 +4582,8 @@ machine resolve_statement_call(
     }
 }
 
-// Keep a named carrier width tied to its value binder. Only a closed
-// literal selects a concrete carrier. Positivity remains a proof obligation.
+// Bind a named width to its value parameter. Leave closed arithmetic and
+// suffixed Boolean indices to typing for checked u64 evaluation.
 machine resolve_named_width(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -4609,6 +4609,18 @@ machine resolve_named_width(
                     false,
                 _ ->
                     match tables.type_references.nodes[index - 1] {
+                        |types|::TypeReferenceNode::ConstExpression { expression } if boolean -> {
+                            let slot: u64 = expression.arena_index as u64;
+                            transition expression.generation == argument.generation && slot > 0 && slot <= tables.expressions.count && slot <= tables.expressions.nodes.length {
+                                false -> false,
+                                true ->
+                                    match tables.expressions.nodes[slot - 1] {
+                                        |exprs|::ExpressionNode::Integer { value,.. } -> value.has_landing,
+                                        |exprs|::ExpressionNode::Binary { .. } -> true,
+                                        _ -> false
+                                    }
+                            }
+                        },
                         |types|::TypeReferenceNode::Named { name } -> {
                             let key: u32 = |declarations|::simple_static_name(source, tables, name, resolved);
                             let binder: u32 = lookup_lexical(resolved, scope, key, NS_VALUE);

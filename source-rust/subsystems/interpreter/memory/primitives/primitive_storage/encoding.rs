@@ -207,6 +207,9 @@ impl TerminalExecution<'_> {
             captured.view = stored_scalar;
         } else {
             let source_scalar = match loan.storage.endpoint {
+                PrimitiveStorageEndpoint::OwnedArrayElement { .. } if width == 1 => {
+                    loan.scalar_type
+                }
                 PrimitiveStorageEndpoint::Scalar(_) | PrimitiveStorageEndpoint::ScalarField(_) => {
                     loan.scalar_type
                 }
@@ -356,8 +359,14 @@ impl TerminalExecution<'_> {
                     *index = start;
                 }
                 PrimitiveStorageEndpoint::OwnedArrayElement { home, index } => {
-                    phase = "owned array endpoint is not a byte carrier";
-                    if loan.scalar_type != byte_type()? {
+                    // A typed one-byte cell can be viewed in place. Only a
+                    // byte array grants a region spanning adjacent cells.
+                    phase = "owned array view exceeds its typed cell";
+                    if loan.scalar_type != byte_type()?
+                        && (byte_offset != 0
+                            || width != 1
+                            || reference_storage_byte_width(loan.scalar_type) != Some(1))
+                    {
                         return Err(malformed());
                     }
                     requested_frame = Some((home.depth, home.place, home.structural_type));
@@ -475,6 +484,18 @@ impl TerminalExecution<'_> {
         logical_scalar: ScalarType,
     ) -> Result<TerminalScalarValue, TerminalInterpretError> {
         let bits = match endpoint {
+            PrimitiveStorageEndpoint::OwnedArrayElement { .. }
+                if reference_storage_byte_width(stored_scalar) == Some(1) =>
+            {
+                let value = self.read_primitive_storage(
+                    source,
+                    PrimitiveStorage::canonical(endpoint.clone()),
+                    stored_scalar,
+                    stored_scalar,
+                    false,
+                )?;
+                encode(stored_scalar, value)?
+            }
             PrimitiveStorageEndpoint::Scalar(_) | PrimitiveStorageEndpoint::ScalarField(_) => {
                 let scalar = self.endpoint_scalar(source, endpoint)?;
                 if scalar.scalar_type() == byte_type()? {
@@ -531,6 +552,17 @@ impl TerminalExecution<'_> {
         }
         let bits = encode(stored_scalar, scalar)?;
         match endpoint {
+            PrimitiveStorageEndpoint::OwnedArrayElement { .. }
+                if reference_storage_byte_width(stored_scalar) == Some(1) =>
+            {
+                writes.stage(
+                    self,
+                    destination,
+                    PrimitiveStorage::canonical(endpoint.clone()),
+                    stored_scalar,
+                    decode_replacement(stored_scalar, stored_scalar, bits)?,
+                )
+            }
             PrimitiveStorageEndpoint::Scalar(_) | PrimitiveStorageEndpoint::ScalarField(_) => {
                 let original = self.endpoint_scalar(destination, endpoint)?;
                 let replacement = if original.scalar_type() == byte_type()? {

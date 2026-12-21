@@ -710,7 +710,7 @@ machine publish_inferred_type(
 ) {
     let inferred: u32 = |queries|::get_expr_type(typed, initializer);
     transition {
-        !determined(@typed.pool, inferred, typed.pool.count) ->
+        !determined(@typed.pool, inferred, typed.pool.count) || (inferred == |tside|::TYPE_BOOL && |queries|::fresh_truth(tables, resolved, initializer, typed)) ->
             |tside|::record_refusal(
                 typed,
                 |tside|::TYPE_REFUSAL_MISSING_ANNOTATION,

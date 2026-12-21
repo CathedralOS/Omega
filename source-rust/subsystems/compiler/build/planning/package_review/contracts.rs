@@ -4234,10 +4234,19 @@ fn comparison_scalar(
         }
         reference = *base_type;
     }
+    // The checked signature retains the carrier width. The comparison
+    // observes truth for both decimal and applied Boolean spellings.
+    let pool = &syntax.typed.type_pool;
+    let carrier = syntax.type_reference_type(reference);
+    if let Some(row) = carrier.and_then(|ty| pool.row(ty))
+        && (row.is_truth_only_boolean() || row.boolean_width().is_some())
+    {
+        return Ok(OperandType::Boolean);
+    }
     let TypeReferenceNode::Named(identifier) = ast.type_references.type_reference(reference) else {
         return Err(unavailable("a scalar comparison carrier"));
     };
-    let Some(carrier) = syntax.type_reference_type(reference) else {
+    let Some(carrier) = carrier else {
         let name = identifier.as_str(ast);
         let is_unshadowed_builtin = syntax
             .resolved
@@ -4260,12 +4269,10 @@ fn comparison_scalar(
                 .ok_or_else(|| unavailable("a typed comparison carrier")),
         };
     };
-    let pool = &syntax.typed.type_pool;
     if identifier.as_str(ast) == "address" && pool.is_integer(carrier) {
         return Ok(OperandType::Address);
     }
     match pool.scalar_name(carrier).as_deref() {
-        Some("bool") => Ok(OperandType::Boolean),
         Some("f32") => Ok(OperandType::Float(numeric_literals::FloatFormat::F32)),
         Some("f64") => Ok(OperandType::Float(numeric_literals::FloatFormat::F64)),
         Some(name) => LandedIntegerType::from_name(name)

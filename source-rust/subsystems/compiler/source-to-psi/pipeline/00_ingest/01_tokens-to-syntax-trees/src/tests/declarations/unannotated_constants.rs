@@ -4,8 +4,8 @@
 //! `const LIMIT = 7u8;` means `const LIMIT: u8 = 7u8;`
 //! (`wiki/spec/language/numeric_values.md#literal-landing-and-destinations`).
 //! Every later stage reads a constant's declared type, so the fact the parser
-//! owes them is that type: the one the initializer's suffix, `as` target or
-//! Boolean literal names, placed at the initializer. An initializer that names
+//! owes them is that type: the one the initializer's suffix or
+//! `as` target names, placed at the initializer. An initializer that names
 //! no type is refused there.
 
 use syntax_trees::item::Item;
@@ -65,12 +65,11 @@ fn refusal(source: &str) -> (String, String) {
 }
 
 #[test]
-fn a_suffix_a_cast_or_a_boolean_names_the_constant_type_at_its_initializer() {
+fn a_suffix_or_a_cast_names_the_constant_type_at_its_initializer() {
     for (source, name, written) in [
         ("const LIMIT = 7u8;", "u8", "7u8"),
         ("const OFFSET = -3i32;", "i32", "-3i32"),
         ("const HALF = 0.5f32;", "f32", "0.5f32"),
-        ("const READY = true;", "bool", "true"),
         ("const WIDE = 300u16 as u64;", "u64", "u64"),
     ] {
         assert_eq!(
@@ -109,6 +108,7 @@ fn a_wholly_anonymous_initializer_is_refused_where_it_is_written() {
 fn an_initializer_whose_type_only_typing_finds_leaves_its_type_for_typing() {
     for source in [
         "const LIMIT = measure();",
+        "const READY = true;",
         "const LIMIT = OTHER;",
         "const LIMIT = 2u8 + 3;",
         "const LIMIT = 5 as +Metres;",

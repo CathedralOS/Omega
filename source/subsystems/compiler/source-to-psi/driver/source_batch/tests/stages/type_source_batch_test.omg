@@ -873,6 +873,22 @@ public machine test_builtin_comparison_preserves_operand_types()
     check(|types|::boolean_width(@work.typed.pool, work.typed.expr_types[2]) == 24);
 }
 
+public machine test_inferred_constants_need_a_determined_boolean_width()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage03Workspace;
+    let literal: @[u8] = "const flag = true; machine run() {}";
+    check(|envelope|::parse_resolve_and_type_text(literal, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    let comparison: @[u8] = "const flag = 1u8 < 2u8; machine run() {}";
+    check(|envelope|::parse_resolve_and_type_text(comparison, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    let logic: @[u8] = "const flag = !false && true; machine run() {}";
+    check(|envelope|::parse_resolve_and_type_text(logic, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    let annotated: @[u8] = "const flag: bool8 = 1u8 < 2u8; machine run() {}";
+    check(|envelope|::parse_resolve_and_type_text(annotated, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let fixed: @[u8] = "const flag = ready(); machine ready() -> bool<8> { true } machine read() -> bool8 { flag }";
+    check(|envelope|::parse_resolve_and_type_text(fixed, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+}
+
 public machine test_comparison_destinations_do_not_select_operands()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
@@ -1201,6 +1217,10 @@ public machine test_closed_boolean_types_preserve_width()
     crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     accept("machine keep(flag: bool<1>) -> bool1 { flag }", 1, @mutable workspace);
+    accept("machine keep(flag: bool<4 + 4>) -> bool8 { flag }", 8, @mutable workspace);
+    accept("machine keep(flag: bool<8u64>) -> bool8 { flag }", 8, @mutable workspace);
+    refuse("machine take(flag: bool<0 + 0>) {}", @mutable workspace);
+    refuse("machine take(flag: bool<8u8>) {}", @mutable workspace);
     accept("machine keep(bool8: bool<8>) -> bool8 { bool8 }", 8, @mutable workspace);
     accept("machine keep(flag: bool<257>) -> bool257 { flag }", 257, @mutable workspace);
     accept("machine keep(flag: bool<4294967296>) -> bool4294967296 { flag }", 4294967296u64, @mutable workspace);

@@ -63,8 +63,8 @@ pub(crate) fn parse_const_definition<'tokens, 'source>(
 /// show its numeric type through a suffix instead of an annotation, and writing
 /// both is allowed but unnecessary
 /// (`wiki/spec/language/numeric_values.md#literal-landing-and-destinations`).
-/// So the parser writes the type that the suffix, the `as` target or the
-/// Boolean literal names, and every later stage reads an ordinary declared
+/// So the parser writes the type that the suffix or the `as` target
+/// names, and every later stage reads an ordinary declared
 /// type. Later uses never choose a constant's type, so nothing outside the
 /// initializer is consulted.
 ///
@@ -100,7 +100,7 @@ fn initializer_shown_type(
 }
 
 enum ShownType {
-    Named(std::borrow::Cow<'static, str>), // Typed literal suffix or boolean; synthesized as a named `TypeReferenceNode`.
+    Named(std::borrow::Cow<'static, str>), // Typed literal suffix; synthesized as a named `TypeReferenceNode`.
     Cast(TypeReferenceHandle), // Plain `as T` cast without a domain suffix; reuses the cast's target handle.
     Anonymous, // Wholly untyped numeric expression (e.g. `2 + 3`); rejected at parse time.
     NeedsTyping, // Type depends on name resolution or operand inference; left invalid for typing.
@@ -144,7 +144,7 @@ fn shown_type(syntax_trees: &SyntaxTrees, expression: ExpressionHandle) -> Shown
             Some(format) => ShownType::Named(std::borrow::Cow::Borrowed(format.name())),
             None => ShownType::Anonymous,
         },
-        ExpressionNode::Boolean(_) => ShownType::Named(std::borrow::Cow::Borrowed("bool")),
+        ExpressionNode::Boolean(_) => ShownType::NeedsTyping,
         // A cast that adds a domain lands in a qualified type that the cast's
         // carrier alone does not spell.
         ExpressionNode::Cast(cast) if cast.semantic_domain.is_empty() => {

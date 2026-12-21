@@ -62,7 +62,7 @@ public machine initializer_shown_type(
                         false -> needs_typing()
                     }
                 },
-                |values|::ExpressionNode::Boolean { .. } -> named(@mutable tables.type_references, value.generation, region, "bool"),
+                |values|::ExpressionNode::Boolean { .. } -> needs_typing(),
                 |values|::ExpressionNode::Integer { value as literal, digits, spelling_end } -> {
                     let end: u64 = spelling_end;
                     transition {
