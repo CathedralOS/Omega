@@ -1,0 +1,2 @@
+data HugeArr { a: [u64; 300000000]; }
+machine main() -> u8 { 42 }

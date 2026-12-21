@@ -1,0 +1,7 @@
+pr805_oversized_sum_ok	exit	42
+pr805_oversized_nested_ok	exit	42
+pr805_oversized_array_ok	exit	42
+pr805_oversized_copy_bad	refuse	2	7	Bad
+pr805_oversized_linear_bad	refuse	2	7	Bad
+pr805_oversized_dup_field	refuse	1	60	a
+pr805_oversized_use_bad	refuse	1	111	150000000
