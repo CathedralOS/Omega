@@ -7,9 +7,8 @@
 //!
 //! A `SourceBytes` view keeps the original `Arc<Vec<u8>>` allocation alive so
 //! slicing a range needs no copy, while equality and hashing operate strictly
-//! on the sliced bytes. Empty views (`Default`, empty `Vec`, or empty slice)
-//! share a single `OnceLock`-backed `Arc<Vec<u8>>` so constructing an empty
-//! `SourceBytes` never allocates.
+//! on the sliced bytes. All empty views share one empty buffer, so an empty
+//! literal cannot keep the token stream's packed bytes alive.
 //!
 //! ```
 //! use source_text::{SourceBytes, SourcePosition};
@@ -153,14 +152,7 @@ impl record_storage::Record for SourceBytes {
             let storage = Arc::<Vec<u8>>::read(input)?;
             let start = usize::read(input)?;
             let end = usize::read(input)?;
-            if start > end || end > storage.len() {
-                return Err(input.error("source byte range exceeds backing storage"));
-            }
-            Ok(Self {
-                storage,
-                start,
-                end,
-            })
+            Self::checked_view(storage, start..end).map_err(|reason| input.error(reason))
         })
     }
 }
@@ -172,12 +164,24 @@ impl SourceBytes {
     }
 
     pub fn from_shared(storage: Arc<Vec<u8>>, range: std::ops::Range<usize>) -> Self {
-        assert!(range.start <= range.end && range.end <= storage.len());
-        Self {
+        Self::checked_view(storage, range).expect("invalid shared source byte range")
+    }
+
+    fn checked_view(
+        storage: Arc<Vec<u8>>,
+        range: std::ops::Range<usize>,
+    ) -> Result<Self, &'static str> {
+        if range.start > range.end || range.end > storage.len() {
+            return Err("source byte range exceeds backing storage");
+        }
+        if range.start == range.end {
+            return Ok(Self::default());
+        }
+        Ok(Self {
             storage,
             start: range.start,
             end: range.end,
-        }
+        })
     }
 }
 
@@ -374,6 +378,19 @@ mod tests {
     }
 
     #[test]
+    fn empty_views_leave_the_packed_literal_buffer_reusable() {
+        let mut storage = Arc::new(b"other literals".to_vec());
+        let empty = SourceBytes::default();
+        for offset in [0, 5, storage.len()] {
+            let view = SourceBytes::from_shared(Arc::clone(&storage), offset..offset);
+            assert!(Arc::get_mut(&mut storage).is_some());
+            assert!(Arc::ptr_eq(&view.storage, &empty.storage));
+            assert_eq!((view.start, view.end), (0, 0));
+            assert!(view.is_empty());
+        }
+    }
+
+    #[test]
     fn source_position_matches_char_indices_for_utf8_and_mid_scalar_offsets() {
         let samples = ["", "abc", "é\nx", "a\r\n€😀z\n\nend", "😀\r\ne\u{301}\n"];
         for sample in samples {
@@ -457,6 +474,13 @@ mod tests {
         assert_eq!(decoded_first.as_ref(), b"hello");
         assert_eq!(decoded_second.as_ref(), b"world");
         assert!(Arc::ptr_eq(&decoded_first.storage, &decoded_second.storage));
+
+        // Older records can locate an empty view inside a packed buffer.
+        let raw = (Arc::new(b"abcde".to_vec()), 3usize, 3usize);
+        let encoded = record_storage::encode(&raw, limits).unwrap();
+        let empty: SourceBytes = record_storage::decode(&encoded, limits).unwrap();
+        assert_eq!((empty.start, empty.end), (0, 0));
+        assert!(Arc::ptr_eq(&empty.storage, &SourceBytes::default().storage));
 
         // Corrupt records with inverted or out-of-bounds ranges must fail closed instead of
         // constructing a `SourceBytes` whose `Deref` panics.
