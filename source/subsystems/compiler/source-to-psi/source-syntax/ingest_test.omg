@@ -484,13 +484,13 @@ public machine test_capability_field_spans_and_qualified_types()
     satisfies IngestTests::run
     crashes? Trap {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "capability A { entry /* gap */ : bool; dataBytes: [u8; 4] item: |p|::I } capability B {} capability C { value: u32 } use p.omg;";
+    let source: @[u8] = "capability A { entry /* gap */ : bool8; dataBytes: [u8; 4] item: |p|::I } capability B {} capability C { value: u32 } use p.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.count == 4 && file.roots.tables.capability_member_count == 4);
     check(file.roots.imports[0].qualifiers.count == 1);
     match file.roots.items[0] {
         |parser|::Root::Capability { declaration } -> {
-            check(declaration.span.span.start == 11 && declaration.span.span.end == 72);
+            check(declaration.span.span.start == 11 && declaration.span.span.end == 73);
             check(declaration.members.start.arena_index == 1 && declaration.members.start.generation == 1 && declaration.members.count == 3);
         },
         _ -> check(false)
@@ -525,10 +525,10 @@ public machine test_capability_field_errors_rewind_the_file()
     refused(@mutable file, "capability A { ok: u8; entry old }", 23, 28);
     refused(@mutable file, "capability A { ok: u8; entry /* gap */ old }", 23, 28);
     refused(@mutable file, "capability A { ok: u8; entry", 23, 28);
-    refused(@mutable file, "capability A { ok: u8; bad bool }", 27, 31);
+    refused(@mutable file, "capability A { ok: u8; bad bool8 }", 27, 32);
     refused(@mutable file, "capability A { ok: u8; bad: ; }", 28, 29);
     refused(@mutable file, "capability A { ok: u8;", 22, 22);
-    refused(@mutable file, "public capability A { x: bool }", 31, 31);
+    refused(@mutable file, "public capability A { x: bool8 }", 32, 32);
     check(|syntax|::parse_text("capability A { ok: u8 }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.count == 1 && file.roots.tables.capability_member_count == 1 && file.roots.tables.type_references.count == 1);
 
@@ -551,9 +551,9 @@ public machine test_capability_state_member_boundaries()
     satisfies IngestTests::run
     crashes? Trap {
     mutable file: |syntax|::ParsedText;
-    states(@mutable file, "capability Current { state read() { requires true; ensures true } state write() requires true; entry: bool; }");
-    states(@mutable file, "capability Current { state read() requires true /* gap */ ensures true state write() requires true; entry: bool; }");
-    check(|syntax|::parse_text("capability C { state read() requires x in Ready entry: bool; }", @mutable file) in |syntax|::ParseResult::Complete);
+    states(@mutable file, "capability Current { state read() { requires true; ensures true } state write() requires true; entry: bool8; }");
+    states(@mutable file, "capability Current { state read() requires true /* gap */ ensures true state write() requires true; entry: bool8; }");
+    check(|syntax|::parse_text("capability C { state read() requires x in Ready entry: bool8; }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.capability_member_count == 2 && file.roots.clauses.facts[0] in |signatures|::ProofFact::Membership);
     check(|syntax|::parse_text("capability C { state read() requires x in Ready }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.capability_member_count == 1 && file.roots.clauses.fact_count == 1);
@@ -588,7 +588,7 @@ public machine test_capability_signatures_and_contract_facts()
     satisfies IngestTests::run
     crashes? Trap {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "capability C { entry: bool; state read(x: |p|::T) -> bool requires x in Ready & Valid ensures x ready state reset {} value: u8 } use p.omg;";
+    let source: @[u8] = "capability C { entry: bool8; state read(x: |p|::T) -> bool8 requires x in Ready & Valid ensures x ready state reset {} value: u8 } use p.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.imports[0].qualifiers.count == 1 && file.roots.tables.capability_member_count == 4);
     match file.roots.tables.capability_members[1] {
@@ -598,8 +598,8 @@ public machine test_capability_signatures_and_contract_facts()
         },
         _ -> check(false)
     };
-    check(file.roots.clauses.items[0].keyword.span.start == 58 && file.roots.clauses.items[0].facts.count == 2);
-    check(file.roots.clauses.fact_spans[1].span.start == 67 && file.roots.clauses.fact_spans[1].span.end == 85);
+    check(file.roots.clauses.items[0].keyword.span.start == 60 && file.roots.clauses.items[0].facts.count == 2);
+    check(file.roots.clauses.fact_spans[1].span.start == 69 && file.roots.clauses.fact_spans[1].span.end == 87);
     check(file.roots.clauses.items[1].facts.start.arena_index == 3 && file.roots.clauses.items[1].facts.count == 1);
     check(|syntax|::parse_text("capability C { state empty requires; ensures } machine f() requires true {}", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.clauses.used == 3 && file.roots.clauses.fact_count == 1);
@@ -612,10 +612,17 @@ public machine test_capability_state_contract_errors()
     mutable file: |syntax|::ParsedText;
     let boundary: @[u8] = "trailing `boundary host` and `boundary Name` clauses were removed; declare `boundary trait` or `boundary machine` and bind native targets with `Build::bind_native` in `build.omg`";
     refused(@mutable file, "capability C { state read() { requires true; state write()", 45, 50, "expected capability contract");
-    refused(@mutable file, "capability C { state read() { requires true; entry: bool;", 45, 50, "expected capability contract");
+    refused(@mutable file, "capability C { state read() { requires true; entry: bool8;", 45, 50, "expected capability contract");
     refused(@mutable file, "capability C { state read() { requires true;", 44, 44, "expected capability contract");
     refused(@mutable file, "capability C { state read() { boundary host; } }", 30, 38, boundary);
     refused(@mutable file, "capability C { state read() requires true boundary Old }", 42, 50, boundary);
+    refused(
+        @mutable file,
+        "capability C { enabled: bool; }",
+        24,
+        28,
+        "Plain `bool` is not supported. Use `bool8` for byte-sized storage or `bool1` for a single bit in a packed layout."
+    );
     refused(@mutable file, "capability C { state read(x: u8,) {} }", 32, 33, "expected identifier, found punctuation `)`");
     refused(@mutable file, "capability C { state read() requires true : false }", 42, 43, "expected `;`, `,`, or end of proof facts");
     refused(@mutable file, "capability C { state read() requires true -> false }", 42, 44, "expected `;`, `,`, or end of proof facts");

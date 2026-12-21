@@ -187,12 +187,12 @@ public machine test_applied_constructor_keeps_each_owner()
     satisfies ConstructorTests::run
     crashes? Trap {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "const V: T = Envelope::<u32>::Body::<bool>::Value { value: true };";
+    let source: @[u8] = "const V: T = Envelope::<u32>::Body::<bool8>::Value { value: true };";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 2 && file.roots.tables.expressions.field_count == 1);
     let carrier: u64 = match file.roots.tables.expressions.nodes[1] {
         |values|::ExpressionNode::StructLiteral { value } -> {
-            check(value.constructor_name.source_span.span.start == 13 && value.constructor_name.source_span.span.end == 49);
+            check(value.constructor_name.source_span.span.start == 13 && value.constructor_name.source_span.span.end == 50);
             check(value.constructor_name.kind == |ids|::IDENT_KIND_OWNED && value.constructor_name.owned_len == 21);
             check(|keywords|::lexeme_equals(@file.roots.tables.expressions.path_text.owned_bytes[0..21], "Envelope::Body::Value"));
             check(value.application_type.generation == 1 && value.application_type.arena_index != 0);
@@ -212,7 +212,7 @@ public machine test_applied_constructor_keeps_each_owner()
                 |types|::TypeReferenceNode::ConstructorCarrier { selection } -> {
                     let envelope: |values|::StaticSymbolApplication = segment(@file.roots.tables.expressions, selection, 13);
                     let body: |values|::StaticSymbolApplication = segment(@file.roots.tables.expressions, envelope.member, 30);
-                    let selected: |values|::StaticSymbolApplication = segment(@file.roots.tables.expressions, body.member, 44);
+                    let selected: |values|::StaticSymbolApplication = segment(@file.roots.tables.expressions, body.member, 45);
                     check(envelope.arguments.count == 1 && body.arguments.count == 1);
                     let outer: |values|::StaticSymbolApplication = segment(@file.roots.tables.expressions, envelope.arguments.start, 24);
                     let inner: |values|::StaticSymbolApplication = segment(@file.roots.tables.expressions, body.arguments.start, 37);

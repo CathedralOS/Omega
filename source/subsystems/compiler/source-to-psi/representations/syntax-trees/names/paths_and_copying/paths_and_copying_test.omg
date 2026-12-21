@@ -315,18 +315,18 @@ public machine test_selected_names_retain_exact_paths_and_skip_application_argum
     require_true(exact.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && exact.source_gen == 3 && arena.owned_len == 0);
     require_true(|relocation|::same_source_span(exact.source_span, source_site(17, 0, 21)));
 
-    let authored: @[u8] = "Envelope::<u32>::Body::<bool>::Value";
+    let authored: @[u8] = "Envelope::<u32>::Body::<bool8>::Value";
     let applied: [|identifiers|::Identifier; 5] = [
         source_name(0, 8),
         source_name(11, 14),
         source_name(17, 21),
-        source_name(24, 28),
-        source_name(31, 36)
+        source_name(24, 29),
+        source_name(32, 37)
     ];
     let root: |values|::StaticMachineArgument = selected_path(1, 1, 2);
     let joined: |identifiers|::Identifier = |values|::selected_name(authored, @mutable arena, root, @applied[..], @members[..]);
     require_true(joined.kind == |identifiers|::IDENT_KIND_OWNED && joined.owned_start == 0 && joined.owned_len == spelling.length);
-    require_true(|relocation|::same_source_span(joined.source_span, source_site(17, 0, 36)));
+    require_true(|relocation|::same_source_span(joined.source_span, source_site(17, 0, 37)));
     require_true(arena.owned_len == spelling.length && same_bytes(@arena.owned_bytes[0..21], spelling, 0));
 
     let short: |identifiers|::Identifier = |values|::selected_name(authored, @mutable arena, root, @applied[..4], @members[..]);

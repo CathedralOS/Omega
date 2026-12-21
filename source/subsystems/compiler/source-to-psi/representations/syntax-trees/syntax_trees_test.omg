@@ -391,15 +391,15 @@ public machine test_selected_path_across_arguments(
     satisfies SyntaxTreesTests::run
     crashes? Trap {
     |id|::ident_text_arena_init(@mutable bufs.arena);
-    let authored: @[u8] = "Envelope::<u32>::Body::<bool>::Value";
+    let authored: @[u8] = "Envelope::<u32>::Body::<bool8>::Value";
     let members: [|id|::Identifier; 3] = [
         source_member(0u64, 8u64),
         source_member(17u64, 21u64),
-        source_member(31u64, 36u64)
+        source_member(32u64, 37u64)
     ];
     let selected: |id|::Identifier = |id|::ident_from_path(authored, @mutable bufs.arena, @members[..]);
     require_true(selected.kind == |id|::IDENT_KIND_OWNED && selected.owned_len == 21u64);
-    require_true(selected.source_span.span.start == 0u64 && selected.source_span.span.end == 36u64);
+    require_true(selected.source_span.span.start == 0u64 && selected.source_span.span.end == 37u64);
     require_true(text_matches(@bufs.arena.owned_bytes[0u64..21u64], "Envelope::Body::Value", 0u64));
 
     let mixed: [|id|::Identifier; 2] = [selected, members[2]];

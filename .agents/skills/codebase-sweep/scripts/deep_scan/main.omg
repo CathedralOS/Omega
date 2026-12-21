@@ -69,13 +69,13 @@ data FindingEntry [copy] {
 }
 
 data CaptureOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     exit_code: u32;
     stdout_len: u64;
 }
 
 data DrainProgress [copy] {
-    ok: bool;
+    ok: bool8;
     length: u64;
 }
 
@@ -227,44 +227,44 @@ machine out_push_u64(
 
 machine is_alpha_upper(
     ch: u8
-) -> bool {
+) -> bool8 {
     ch >= 65u8 && ch <= 90u8
 }
 
 machine is_alpha_lower(
     ch: u8
-) -> bool {
+) -> bool8 {
     ch >= 97u8 && ch <= 122u8
 }
 
 machine is_digit(
     ch: u8
-) -> bool {
+) -> bool8 {
     ch >= 48u8 && ch <= 57u8
 }
 
 machine is_ident_start(
     ch: u8
-) -> bool {
+) -> bool8 {
     is_alpha_upper(ch) || is_alpha_lower(ch) || ch == 95u8
 }
 
 machine is_ident_continue(
     ch: u8
-) -> bool {
+) -> bool8 {
     is_ident_start(ch) || is_digit(ch)
 }
 
 machine is_space(
     ch: u8
-) -> bool {
+) -> bool8 {
     ch == 32u8 || ch == 9u8 || ch == 13u8 || ch == 10u8
 }
 
 machine slice_eq(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length == right.length {
         false -> false,
         true -> cmp(left, right, 0)
@@ -274,7 +274,7 @@ machine slice_eq(
         left: @[u8],
         right: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && index <= left.length
         terminates by left.length - index {
         transition index < left.length {
@@ -293,7 +293,7 @@ machine starts_with_at(
     haystack: @[u8],
     offset: u64,
     prefix: @[u8]
-) -> bool
+) -> bool8
     requires offset <= haystack.length {
     transition prefix.length <= haystack.length - offset {
         false -> false,
@@ -305,7 +305,7 @@ machine starts_with_at(
         offset: u64,
         prefix: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= haystack.length && prefix.length <= haystack.length - offset && index <= prefix.length
         terminates by prefix.length - index {
         transition index < prefix.length {
@@ -323,7 +323,7 @@ machine starts_with_at(
 machine ends_with(
     haystack: @[u8],
     suffix: @[u8]
-) -> bool {
+) -> bool8 {
     transition suffix.length <= haystack.length {
         false -> false,
         true -> starts_with_at(haystack, haystack.length - suffix.length, suffix)
@@ -362,7 +362,7 @@ machine find_substr(
 machine contains_substr(
     haystack: @[u8],
     needle: @[u8]
-) -> bool {
+) -> bool8 {
     find_substr(haystack, needle, 0) < haystack.length
 }
 
@@ -448,7 +448,7 @@ machine hash_pair_parts(
 machine tok_insert(
     ws: @mutable ScanWorkspace,
     hash: HashPair,
-    mark_non_none: bool
+    mark_non_none: bool8
 ) {
     probe(ws, hash, hash.lo & TOK_MASK, 0, mark_non_none);
 
@@ -457,7 +457,7 @@ machine tok_insert(
         hash: HashPair,
         slot: u64,
         steps: u64,
-        mark_non_none: bool
+        mark_non_none: bool8
     )
         requires slot < TOK_CAP && steps <= 128
         terminates by 128 - steps {
@@ -552,7 +552,7 @@ machine tok_get_count(
 machine tok_has_non_none(
     ws: @ScanWorkspace,
     token: @[u8]
-) -> bool {
+) -> bool8 {
     let slot: u64 = tok_lookup_slot(ws, hash_bytes(token));
     transition slot < TOK_CAP {
         true -> ws.tok_non_none[slot] != 0u8,
@@ -708,7 +708,7 @@ machine subsystem_name(
 
 machine is_test_path(
     path: @[u8]
-) -> bool {
+) -> bool8 {
     contains_substr(path, "/tests/") || starts_with_at(path, 0, "tests/") || ends_with(path, "_tests.rs") || ends_with(path, "_test.rs") || contains_substr(
         path,
         "/test_"
@@ -717,13 +717,13 @@ machine is_test_path(
 
 machine is_skipped_path(
     path: @[u8]
-) -> bool {
+) -> bool8 {
     is_test_path(path) || contains_substr(path, "side_table") || contains_substr(path, "/derive/") || contains_substr(path, "build.rs")
 }
 
 machine is_skip_fn_name(
     name: @[u8]
-) -> bool {
+) -> bool8 {
     slice_eq(name, "default") || slice_eq(name, "from") || slice_eq(name, "into") || slice_eq(name, "try_from") || slice_eq(name, "try_into")
         || slice_eq(name, "partial_cmp") || slice_eq(name, "hash") || slice_eq(name, "clone") || slice_eq(name, "drop") || slice_eq(name, "deref")
         || slice_eq(name, "deref_mut") || slice_eq(name, "as_ref") || slice_eq(name, "as_mut") || slice_eq(name, "borrow") || slice_eq(name, "borrow_mut")
@@ -823,7 +823,7 @@ machine record_finding_line(
     path: @[u8],
     lineno: u64,
     detail: @[u8],
-    has_lineno: bool
+    has_lineno: bool8
 )
     requires (sub as u64) < SUBSYSTEM_COUNT && (cat as u64) < CATEGORY_COUNT {
     let count_idx: u64 = (sub as u64) * CATEGORY_COUNT + (cat as u64);
@@ -896,7 +896,7 @@ machine index_file_tokens(
                         match tok_len >= 3 {
                             true -> {
                                 let h: HashPair = hash_bytes(@ws.file_buf[pos..end]);
-                                let non_none: bool = check_non_none_use(ws, text_len, pos, end);
+                                let non_none: bool8 = check_non_none_use(ws, text_len, pos, end);
                                 tok_insert(ws, h, non_none);
                             },
                             false -> {}
@@ -969,10 +969,10 @@ machine index_file_tokens(
         text_len: u64,
         start: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires text_len <= FILE_BUF_CAP && start < end && end <= text_len {
         let after: u64 = skip_spaces_local(ws, text_len, end);
-        let prev_dot: bool = match start > 0 {
+        let prev_dot: bool8 = match start > 0 {
             true -> ws.file_buf[start - 1] == 46u8,
             false -> false
         };
@@ -1009,8 +1009,8 @@ machine index_file_tokens(
                                 transition val_pos < text_len {
                                     false -> false,
                                     true -> {
-                                        let is_none: bool = starts_with_at(@ws.file_buf[0..text_len], val_pos, "None");
-                                        let is_opt: bool = starts_with_at(@ws.file_buf[0..text_len], val_pos, "Option<");
+                                        let is_none: bool8 = starts_with_at(@ws.file_buf[0..text_len], val_pos, "None");
+                                        let is_opt: bool8 = starts_with_at(@ws.file_buf[0..text_len], val_pos, "Option<");
                                         !is_none && !is_opt
                                     }
                                 }
@@ -1045,7 +1045,7 @@ machine strip_prod_comments(
         limit: u64,
         src: u64,
         dst: u64,
-        in_comment: bool
+        in_comment: bool8
     ) -> u64
         requires limit <= FILE_BUF_CAP && src <= limit && dst <= src
         ensures result <= FILE_BUF_CAP
@@ -1101,7 +1101,7 @@ machine analyze_production_file(
         lineno: u64,
         brace_depth: i64,
         trait_depth: i64,
-        in_trait_impl: bool
+        in_trait_impl: bool8
     )
         requires clean_len <= FILE_BUF_CAP && pos <= clean_len && (sub as u64) < SUBSYSTEM_COUNT
         terminates? {
@@ -1126,11 +1126,11 @@ machine analyze_production_file(
                 };
 
                 // Detect trait impl start: `impl ... for ... {`
-                let starts_trait: bool = !in_trait_impl && contains_substr(@ws.clean_buf[line_start..line_end], "impl") && contains_substr(
+                let starts_trait: bool8 = !in_trait_impl && contains_substr(@ws.clean_buf[line_start..line_end], "impl") && contains_substr(
                     @ws.clean_buf[line_start..line_end],
                     " for "
                 ) && contains_substr(@ws.clean_buf[line_start..line_end], "{");
-                let now_in_trait: bool = in_trait_impl || starts_trait;
+                let now_in_trait: bool8 = in_trait_impl || starts_trait;
                 let now_trait_depth: i64 = match starts_trait {
                     true -> brace_depth,
                     false -> trait_depth
@@ -1143,7 +1143,7 @@ machine analyze_production_file(
 
                 let delta: i64 = count_brace_delta(ws, pos, nl, 0);
                 let next_depth: i64 = brace_depth +| delta;
-                let next_in_trait: bool = match now_in_trait && next_depth <= now_trait_depth {
+                let next_in_trait: bool8 = match now_in_trait && next_depth <= now_trait_depth {
                     true -> false,
                     false -> now_in_trait
                 };
@@ -1768,7 +1768,7 @@ machine analyze_production_file(
         transition found < clean_len && found + 4 < clean_len {
             false -> {},
             true -> {
-                let boundary_ok: bool = match found == 0 {
+                let boundary_ok: bool8 = match found == 0 {
                     true -> true,
                     false -> !is_ident_continue(ws.clean_buf[found - 1])
                 };
@@ -1869,7 +1869,7 @@ machine spawn_git_ls_files(
         let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
         let out_prog: DrainProgress = blocks? drain_pipe(out_pipe, stdout_buf, out_len);
         let err_prog: DrainProgress = blocks? drain_pipe(err_pipe, stderr_buf, err_len);
-        let both_ok: bool = out_prog.ok && err_prog.ok;
+        let both_ok: bool8 = out_prog.ok && err_prog.ok;
         transition state {
             |cp|::WaitPollOutcome::Error { .. } -> CaptureOutcome { .. },
             |cp|::WaitPollOutcome::Exited { status } ->
@@ -1973,7 +1973,7 @@ machine walk_files_pass1(
                 true -> nl + 1,
                 false -> nl
             };
-            let is_rs: bool = ends_with(@ws.file_list[pos..line_end], ".rs");
+            let is_rs: bool8 = ends_with(@ws.file_list[pos..line_end], ".rs");
             match is_rs && line_end > pos {
                 true -> {
                     mutable path_buf: [u8; 512];
@@ -2023,7 +2023,7 @@ machine walk_files_pass2(
     ws: @mutable ScanWorkspace,
     list_len: u64,
     pos: u64,
-    filter_active: bool,
+    filter_active: bool8,
     filter_sub: u8
 )
     requires list_len <= FILE_LIST_CAP && pos <= list_len
@@ -2042,14 +2042,14 @@ machine walk_files_pass2(
                 true -> nl + 1,
                 false -> nl
             };
-            let is_rs: bool = ends_with(@ws.file_list[pos..line_end], ".rs");
+            let is_rs: bool8 = ends_with(@ws.file_list[pos..line_end], ".rs");
             match is_rs && line_end > pos {
                 true -> {
                     mutable path_buf: [u8; 512];
                     let plen: u64 = copy_path(@ws.file_list[pos..line_end], @mutable path_buf);
-                    let skip: bool = is_skipped_path(@path_buf[0..plen]);
+                    let skip: bool8 = is_skipped_path(@path_buf[0..plen]);
                     let sub: u8 = classify_subsystem(@path_buf[0..plen]);
-                    let want: bool = !skip && (!filter_active || sub == filter_sub);
+                    let want: bool8 = !skip && (!filter_active || sub == filter_sub);
                     match want {
                         true -> blocks? load_and_analyze(ws, @path_buf[0..plen], sub),
                         false -> {}
@@ -2148,8 +2148,8 @@ machine copy_path(
 
 machine print_report(
     ws: @mutable ScanWorkspace,
-    show_all: bool,
-    filter_active: bool
+    show_all: bool8,
+    filter_active: bool8
 )
     reaches |proc_auth|::StandardOutput {
     let limit: u64 = match show_all || filter_active {
@@ -2280,8 +2280,8 @@ machine print_report(
 // ---------------------------------------------------------------------------
 
 data CliOptions [copy] {
-    show_all: bool;
-    filter_active: bool;
+    show_all: bool8;
+    filter_active: bool8;
     filter_sub: u8;
 }
 

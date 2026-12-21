@@ -363,8 +363,8 @@ fn check_and_publish(
 
 #[test]
 fn prepared_contract_call_refusal_points_to_the_nested_call() {
-    let source = "machine above(x: u64) -> bool reaches none {
-        mutable flag: bool = false;
+    let source = "machine above(x: u64) -> bool8 reaches none {
+        mutable flag: bool8 = false;
         flag = x > 0;
         flag
     }
@@ -625,11 +625,11 @@ fn selected_decoder_preserves_the_proved_payload_field() {
     let source = "data Pair [copy] { first: u8; last: u8; }
         data Result [copy] { case Ok(value: Pair); case Invalid; }
         trait Decoder {
-            machine valid(input: Pair) -> bool reaches none;
+            machine valid(input: Pair) -> bool8 reaches none;
             machine decode(input: Pair) -> Result reaches none;
         }
         Local satisfies Decoder {
-            machine valid(input: Pair) -> bool reaches none { input.first == 1u8 }
+            machine valid(input: Pair) -> bool8 reaches none { input.first == 1u8 }
             machine decode(input: Pair) -> Result reaches none {
                 transition input.first == 1u8 {
                     true -> Result::Ok { value: Pair { first: input.first, last: input.FIELD } },

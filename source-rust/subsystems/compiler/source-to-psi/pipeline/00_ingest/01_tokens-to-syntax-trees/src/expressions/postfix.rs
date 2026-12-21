@@ -504,12 +504,18 @@ pub(crate) fn try_parse_static_machine_arguments<'tokens, 'source>(
         return Ok(None);
     }
     let checkpoint = syntax_trees.append_checkpoint();
-    if let Ok(Some((arguments, rest))) = parse_static_argument_list(syntax_trees, input)
+    let parsed = parse_static_argument_list(syntax_trees, input);
+    if let Ok(Some((_, rest))) = &parsed
         && rest.at_punctuation(PunctuationKind::LeftParen)
     {
-        return Ok(Some((arguments, rest)));
+        return parsed;
     }
     syntax_trees.rewind_appended(checkpoint);
+    if let Err(error) = parsed
+        && error.kind == crate::ParseRefusalKind::RetiredSyntax
+    {
+        return Err(error);
+    }
     Ok(None)
 }
 
@@ -664,7 +670,14 @@ fn try_parse_static_argument<'tokens, 'source>(
     }
     if input.at_punctuation(PunctuationKind::LeftBracket) {
         let argument_checkpoint = syntax_trees.append_checkpoint();
-        if let Ok((argument, rest)) = parse_static_type_argument(syntax_trees, input)
+        let parsed = parse_static_type_argument(syntax_trees, input);
+        if let Err(error) = &parsed
+            && error.kind == crate::ParseRefusalKind::RetiredSyntax
+        {
+            syntax_trees.rewind_appended(argument_checkpoint);
+            return parsed.map(Some);
+        }
+        if let Ok((argument, rest)) = parsed
             && (rest.at_punctuation(PunctuationKind::Comma)
                 || rest.at_punctuation(PunctuationKind::Greater))
         {
@@ -680,6 +693,9 @@ fn try_parse_static_argument<'tokens, 'source>(
     // static name. Leave type and value paths to their own parsers.
     match rest.first_punctuation() {
         Some(PunctuationKind::Comma | PunctuationKind::Greater) => {
+            if member_count == 1 && input.at_contextual("bool") {
+                return parse_static_type_argument(syntax_trees, input).map(Some);
+            }
             return parse_measured_selection(
                 syntax_trees,
                 input,

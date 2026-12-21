@@ -1033,7 +1033,7 @@ public machine test_applied_match_head_keeps_selected_members_and_carrier()
     satisfies MatchTests::run
     crashes? Trap {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "machine inspect(input: T) -> u8 { match input { Envelope::<u32>::Body::<bool>::Value { item } -> item, _ -> 0 } }";
+    let source: @[u8] = "machine inspect(input: T) -> u8 { match input { Envelope::<u32>::Body::<bool8>::Value { item } -> item, _ -> 0 } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.pattern_count == 1 && file.roots.tables.expressions.arm_count == 2);
     let carrier: u64 = match file.roots.tables.expressions.patterns[0] {
@@ -1045,10 +1045,10 @@ public machine test_applied_match_head_keeps_selected_members_and_carrier()
             crash Trap;
         }
     };
-    check(file.roots.tables.expressions.spans[1].span.start == 48 && file.roots.tables.expressions.spans[1].span.end == 84);
+    check(file.roots.tables.expressions.spans[1].span.start == 48 && file.roots.tables.expressions.spans[1].span.end == 85);
     let first: u64 = match file.roots.tables.expressions.nodes[1] {
         |values|::ExpressionNode::Name { name, members, application } -> {
-            check(name.source_span.span.start == 48 && name.source_span.span.end == 84);
+            check(name.source_span.span.start == 48 && name.source_span.span.end == 85);
             check(members.count == 3 && !|values|::has_application(application));
             members.start.arena_index as u64
         },
@@ -1063,7 +1063,7 @@ public machine test_applied_match_head_keeps_selected_members_and_carrier()
         true -> {
             check(file.roots.tables.expressions.path_members[first - 1].source_span.span.start == 48);
             check(file.roots.tables.expressions.path_members[first].source_span.span.start == 65);
-            check(file.roots.tables.expressions.path_members[first + 1].source_span.span.start == 79);
+            check(file.roots.tables.expressions.path_members[first + 1].source_span.span.start == 80);
             match file.roots.tables.type_references.nodes[carrier - 1] {
                 |types|::TypeReferenceNode::ConstructorCarrier { selection } -> check(|values|::has_static_name(@file.roots.tables.expressions, selection, 1)),
                 _ -> {
@@ -1078,7 +1078,7 @@ public machine test_applied_match_heads_stay_in_their_tuple_slots()
     satisfies MatchTests::run
     crashes? Trap {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "machine choose() { match (left, right) { (Box::<u32> { item }, Status::<bool>::Ready { valid }) if valid -> item, _ -> 0 } }";
+    let source: @[u8] = "machine choose() { match (left, right) { (Box::<u32> { item }, Status::<bool8>::Ready { valid }) if valid -> item, _ -> 0 } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.pattern_count == 2);
     match file.roots.tables.expressions.patterns[0] {
@@ -1093,7 +1093,7 @@ public machine test_applied_match_heads_stay_in_their_tuple_slots()
             crash Trap;
         }
     };
-    let subject: @[u8] = "machine choose() { match current::<u8> { Status::<bool>::Ready -> 1, _ -> 0 } }";
+    let subject: @[u8] = "machine choose() { match current::<u8> { Status::<bool8>::Ready -> 1, _ -> 0 } }";
     check(|syntax|::parse_text(subject, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.patterns[0] in |values|::MatchPattern::Value);
     let broken: @[u8] = "machine choose() { match input { Box::<u32> { item: } -> 0 } }";

@@ -74,12 +74,12 @@ public machine test_integer_predicates_require_the_installed_target_and_the_writ
     crashes? Trap {
     mutable workspace: |pipeline|::Stage06Workspace;
     verify(
-        "machine is_fixed_width_integer<T>() -> bool { false } machine take() requires is_fixed_width_integer::<i8>() {} machine caller() { take(); }",
+        "machine is_fixed_width_integer<T>() -> bool8 { false } machine take() requires is_fixed_width_integer::<i8>() {} machine caller() { take(); }",
         true,
         @mutable workspace
     );
     verify(
-        "machine is_fixed_width_integer<T>() -> bool { false } machine take() requires is_fixed_width_integer::<bool>() {} machine caller() { take(); }",
+        "machine is_fixed_width_integer<T>() -> bool8 { false } machine take() requires is_fixed_width_integer::<bool8>() {} machine caller() { take(); }",
         false,
         @mutable workspace
     );
@@ -260,12 +260,12 @@ public machine test_boolean_predicate_calls()
     crashes? Trap {
     mutable workspace: |pipeline|::Stage06Workspace;
     expect(
-        "machine ready(x: bool) -> bool { x } machine need(flag: bool) requires ready(flag) {} machine main() { need(true); }",
+        "machine ready(x: bool8) -> bool8 { x } machine need(flag: bool8) requires ready(flag) {} machine main() { need(true); }",
         |verdict|::CHECK_REFUSAL_NONE,
         @mutable workspace
     );
     expect(
-        "machine ready(x: bool) -> bool { x } machine need(flag: bool) requires ready(flag) {} machine main() { need(false); }",
+        "machine ready(x: bool8) -> bool8 { x } machine need(flag: bool8) requires ready(flag) {} machine main() { need(false); }",
         |verdict|::CHECK_REFUSAL_PRECONDITION,
         @mutable workspace
     );
@@ -306,12 +306,12 @@ public machine test_boolean_predicate_selection()
         @mutable workspace
     );
     expect(
-        "machine pick(x: u64) -> bool { false } machine pick(x: bool8) -> bool8 { x } machine need(flag: bool8) requires pick(flag) {} machine main() { need(true); }",
+        "machine pick(x: u64) -> bool8 { false } machine pick(x: bool8) -> bool8 { x } machine need(flag: bool8) requires pick(flag) {} machine main() { need(true); }",
         |verdict|::CHECK_REFUSAL_NONE,
         @mutable workspace
     );
     expect(
-        "machine pick(x: u64) -> bool { false } machine pick(x: bool8) -> bool8 { x } machine need(flag: bool8) requires pick(flag) {} machine main() { need(false); }",
+        "machine pick(x: u64) -> bool8 { false } machine pick(x: bool8) -> bool8 { x } machine need(flag: bool8) requires pick(flag) {} machine main() { need(false); }",
         |verdict|::CHECK_REFUSAL_PRECONDITION,
         @mutable workspace
     );
@@ -466,12 +466,12 @@ public machine test_boolean_record_requirements()
         @mutable workspace
     );
     expect(
-        "data Guard requires !self.flag { flag: bool; } machine main() { let item: Guard = Guard { flag: true }; }",
+        "data Guard requires !self.flag { flag: bool8; } machine main() { let item: Guard = Guard { flag: true }; }",
         |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
         @mutable workspace
     );
     expect(
-        "data Guard requires !self.flag { flag: bool; } machine main() { let item: Guard = Guard { flag: false }; }",
+        "data Guard requires !self.flag { flag: bool8; } machine main() { let item: Guard = Guard { flag: false }; }",
         |verdict|::CHECK_REFUSAL_NONE,
         @mutable workspace
     );
@@ -1291,7 +1291,7 @@ public machine test_joined_literal_result_publication()
     mutable output: |pipeline|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 65536];
     expect(
-        "machine pick(flag: bool) -> u64 ensures result < 69u64 { match flag { true -> 7u64, false -> 68u64 } } machine main() { let n: u64 = pick(true); }",
+        "machine pick(flag: bool8) -> u64 ensures result < 69u64 { match flag { true -> 7u64, false -> 68u64 } } machine main() { let n: u64 = pick(true); }",
         |verdict|::CHECK_REFUSAL_NONE,
         @mutable workspace
     );
@@ -1317,7 +1317,7 @@ public machine test_joined_literal_result_publication()
     // Unlike a caller choosing true, a constant condition in the callee
     // makes the false arm unreachable for every call.
     expect(
-        "machine pick(flag: bool) -> u64 ensures result < 69u64 { transition true { true -> 7u64, false -> 69u64 } } machine main() { let n: u64 = pick(true); }",
+        "machine pick(flag: bool8) -> u64 ensures result < 69u64 { transition true { true -> 7u64, false -> 69u64 } } machine main() { let n: u64 = pick(true); }",
         |verdict|::CHECK_REFUSAL_NONE,
         @mutable workspace
     );
@@ -1364,7 +1364,7 @@ public machine test_result_conditional_exit()
     crashes? Trap {
     mutable workspace: |pipeline|::Stage06Workspace;
     expect(
-        "machine pick(flag: bool) -> u64 ensures result < 69u64 { transition flag { true -> 1u64, false -> 69u64 } }",
+        "machine pick(flag: bool8) -> u64 ensures result < 69u64 { transition flag { true -> 1u64, false -> 69u64 } }",
         |verdict|::CHECK_REFUSAL_POSTCONDITION,
         @mutable workspace
     );
@@ -1499,7 +1499,11 @@ public machine test_result_unproved_call()
     satisfies ParameterBoundsTests::run
     crashes? Trap {
     mutable workspace: |pipeline|::Stage06Workspace;
-    expect("machine promised() -> bool { false } machine pick() -> u64 ensures promised() { 1u64 }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+    expect(
+        "machine promised() -> bool8 { false } machine pick() -> u64 ensures promised() { 1u64 }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION,
+        @mutable workspace
+    );
 }
 
 public machine test_embedded_exact_integer_result()
@@ -1525,7 +1529,7 @@ public machine test_embedded_exact_integer_result()
     );
     expect("machine widen(x: u8) -> u16 ensures embed(result) < embed(x) { x as u16 }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
     expect(
-        "machine widen(x: u8, flag: bool) -> u16 ensures embed(x) <= embed(result) { transition flag { true -> x as u16, false -> 0u16 } }",
+        "machine widen(x: u8, flag: bool8) -> u16 ensures embed(x) <= embed(result) { transition flag { true -> x as u16, false -> 0u16 } }",
         |verdict|::CHECK_REFUSAL_POSTCONDITION,
         @mutable workspace
     );
@@ -1537,12 +1541,12 @@ public machine test_binary_result_preserves_policy_and_operand_order()
     mutable workspace: |pipeline|::Stage06Workspace;
     expect("machine f(x: u8, y: u8) -> u8 ensures result == (x -% y) { x -% y }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
     expect("machine f(x: i32, y: i32) -> i32 ensures (x +| y) == result { x +| y }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
-    expect("machine f(x: u8, y: u8) -> bool ensures result == (x < y) { x < y }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+    expect("machine f(x: u8, y: u8) -> bool8 ensures result == (x < y) { x < y }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
     expect("machine f(x: u8, y: u8) -> u8 ensures result == (x -% y) { y -% x }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
     expect("machine f(x: u8, y: u8) -> u8 ensures result == (x +% y) { x +| y }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
     expect("machine f(x: u8, y: u8) -> u8 ensures result == (x +% y) { x -% y }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
     expect(
-        "machine f(x: u16, y: u16, b: bool) -> u16 ensures result == (x +% y) { match b { true -> x +% y, false -> x +% x } }",
+        "machine f(x: u16, y: u16, b: bool8) -> u16 ensures result == (x +% y) { match b { true -> x +% y, false -> x +% x } }",
         |verdict|::CHECK_REFUSAL_POSTCONDITION,
         @mutable workspace
     );
@@ -1558,7 +1562,7 @@ public machine test_result_field_direct()
     crashes? Trap {
     mutable workspace: |pipeline|::Stage06Workspace;
     expect(
-        "data R [copy] { offset: u64; ok: bool; } machine f(i: u64, j: u64, n: u64, b: bool) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; x.offset = n; x }",
+        "data R [copy] { offset: u64; ok: bool8; } machine f(i: u64, j: u64, n: u64, b: bool8) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; x.offset = n; x }",
         |verdict|::CHECK_REFUSAL_NONE,
         @mutable workspace
     );
@@ -1569,7 +1573,7 @@ public machine test_result_field_alias()
     crashes? Trap {
     mutable workspace: |pipeline|::Stage06Workspace;
     expect(
-        "data R [copy] { offset: u64; ok: bool; } machine f(i: u64, j: u64, n: u64, b: bool) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; let a: @mutable R = @mutable x; a.offset = n; x }",
+        "data R [copy] { offset: u64; ok: bool8; } machine f(i: u64, j: u64, n: u64, b: bool8) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; let a: @mutable R = @mutable x; a.offset = n; x }",
         |verdict|::CHECK_REFUSAL_NONE,
         @mutable workspace
     );
@@ -1580,7 +1584,7 @@ public machine test_result_field_copy()
     crashes? Trap {
     mutable workspace: |pipeline|::Stage06Workspace;
     expect(
-        "data R [copy] { offset: u64; ok: bool; } machine f(i: u64, j: u64, n: u64, b: bool) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; mutable y: R = x; y.offset = n; x = y; x }",
+        "data R [copy] { offset: u64; ok: bool8; } machine f(i: u64, j: u64, n: u64, b: bool8) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; mutable y: R = x; y.offset = n; x = y; x }",
         |verdict|::CHECK_REFUSAL_NONE,
         @mutable workspace
     );
@@ -1591,7 +1595,7 @@ public machine test_result_field_replace()
     crashes? Trap {
     mutable workspace: |pipeline|::Stage06Workspace;
     expect(
-        "data R [copy] { offset: u64; ok: bool; } machine f(i: u64, j: u64, n: u64, b: bool) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; x = R { ok: true, offset: n }; x }",
+        "data R [copy] { offset: u64; ok: bool8; } machine f(i: u64, j: u64, n: u64, b: bool8) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; x = R { ok: true, offset: n }; x }",
         |verdict|::CHECK_REFUSAL_NONE,
         @mutable workspace
     );
@@ -1602,7 +1606,7 @@ public machine test_result_field_wrong_field()
     crashes? Trap {
     mutable workspace: |pipeline|::Stage06Workspace;
     expect(
-        "data R [copy] { offset: u64; ok: bool; } machine f(i: u64, j: u64, n: u64, b: bool) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; x.ok = true; x }",
+        "data R [copy] { offset: u64; ok: bool8; } machine f(i: u64, j: u64, n: u64, b: bool8) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; x.ok = true; x }",
         |verdict|::CHECK_REFUSAL_POSTCONDITION,
         @mutable workspace
     );
@@ -1613,7 +1617,7 @@ public machine test_result_field_overwritten()
     crashes? Trap {
     mutable workspace: |pipeline|::Stage06Workspace;
     expect(
-        "data R [copy] { offset: u64; ok: bool; } machine f(i: u64, j: u64, n: u64, b: bool) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; x.offset = n; x.offset = i; x }",
+        "data R [copy] { offset: u64; ok: bool8; } machine f(i: u64, j: u64, n: u64, b: bool8) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; x.offset = n; x.offset = i; x }",
         |verdict|::CHECK_REFUSAL_POSTCONDITION,
         @mutable workspace
     );
@@ -1624,7 +1628,7 @@ public machine test_result_field_copied_before()
     crashes? Trap {
     mutable workspace: |pipeline|::Stage06Workspace;
     expect(
-        "data R [copy] { offset: u64; ok: bool; } machine f(i: u64, j: u64, n: u64, b: bool) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; mutable y: R = x; x.offset = n; x = y; x }",
+        "data R [copy] { offset: u64; ok: bool8; } machine f(i: u64, j: u64, n: u64, b: bool8) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; mutable y: R = x; x.offset = n; x = y; x }",
         |verdict|::CHECK_REFUSAL_POSTCONDITION,
         @mutable workspace
     );
@@ -1635,7 +1639,7 @@ public machine test_result_field_unrelated_alias()
     crashes? Trap {
     mutable workspace: |pipeline|::Stage06Workspace;
     expect(
-        "data R [copy] { offset: u64; ok: bool; } machine f(i: u64, j: u64, n: u64, b: bool) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; mutable y: R = x; let a: @mutable R = @mutable y; a.offset = n; x }",
+        "data R [copy] { offset: u64; ok: bool8; } machine f(i: u64, j: u64, n: u64, b: bool8) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; mutable y: R = x; let a: @mutable R = @mutable y; a.offset = n; x }",
         |verdict|::CHECK_REFUSAL_POSTCONDITION,
         @mutable workspace
     );

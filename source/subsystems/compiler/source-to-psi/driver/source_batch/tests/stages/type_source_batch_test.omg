@@ -94,8 +94,8 @@ public machine test_postcondition_owners_follow_the_expression_and_fact_pages()
     crashes? Trap {
     // Expression slot zero is a parameter read on one page and the
     // reserved result of pick on the other.
-    let bytes: @[u8] = "machine passthrough(builder: bool) -> bool { builder }machine pick() -> u64 ensures result < 69u64 { 68u64 }";
-    let files: [|custody|::SourceFile; 2] = [file(0, 0, 54), file(1, 54, 54)];
+    let bytes: @[u8] = "machine passthrough(builder: bool8) -> bool8 { builder }machine pick() -> u64 ensures result < 69u64 { 68u64 }";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 56), file(1, 56, 54)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     mutable pages: [|batch|::ParsedSource; 2];
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
@@ -123,7 +123,7 @@ public machine test_postcondition_owners_follow_the_expression_and_fact_pages()
         @mutable typed,
         @mutable output[..]
     ) in |type_batch|::ModuleResult::Complete);
-    check(output[0].expr_types[0] == |types|::TYPE_BOOL && output[1].expr_types[0] == |types|::TYPE_U64);
+    check(output[0].expr_types[0] == |types|::find_boolean(@typed.pool, 8) && output[1].expr_types[0] == |types|::TYPE_U64);
     check(symbols.result_owner[0] == owner && symbols.scalar_guarantee_owner[0] == owner);
 }
 
@@ -221,7 +221,7 @@ public machine test_implicit_records_use_their_declared_destinations()
     crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     expect(
-        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { Pair { first: a, second: b } }",
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool8, b: u64) -> Pair<bool8, u64> { Pair { first: a, second: b } }",
         true,
         @mutable workspace
     );
@@ -232,57 +232,57 @@ public machine test_implicit_records_use_their_declared_destinations()
     check(|types|::type_data_a(@workspace.typed.pool, pair) == workspace.resolved.expr_syms[end - 1]);
     check(|types|::type_data_c(@workspace.typed.pool, pair) == 2);
     expect(
-        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { Pair::<bool, u64> { first: a, second: b } }",
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool8, b: u64) -> Pair<bool8, u64> { Pair::<bool8, u64> { first: a, second: b } }",
         true,
         @mutable workspace
     );
     expect(
-        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { Pair { first: b, second: b } }",
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool8, b: u64) -> Pair<bool8, u64> { Pair { first: b, second: b } }",
         false,
         @mutable workspace
     );
     expect(
-        "data Pair<A, B> { first: A; second: B; } data Other<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { Other { first: a, second: b } }",
+        "data Pair<A, B> { first: A; second: B; } data Other<A, B> { first: A; second: B; } machine wrap(a: bool8, b: u64) -> Pair<bool8, u64> { Other { first: a, second: b } }",
         false,
         @mutable workspace
     );
     expect(
-        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { Pair::<u64, bool> { first: b, second: a } }",
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool8, b: u64) -> Pair<bool8, u64> { Pair::<u64, bool8> { first: b, second: a } }",
         false,
         @mutable workspace
     );
     expect(
-        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { let x: Pair<bool, u64> = Pair { first: a, second: b }; x }",
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool8, b: u64) -> Pair<bool8, u64> { let x: Pair<bool8, u64> = Pair { first: a, second: b }; x }",
         true,
         @mutable workspace
     );
     expect(
-        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { let x: Pair<bool, u64> = Pair { first: b, second: b }; x }",
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool8, b: u64) -> Pair<bool8, u64> { let x: Pair<bool8, u64> = Pair { first: b, second: b }; x }",
         false,
         @mutable workspace
     );
     expect(
-        "data Pair<A, B> { first: A; second: B; } data Moved<X, Y> { case Ready(item: X, other: Y); } machine convert<T>(m: Moved<bool, T>) -> Pair<bool, T> { transition m { Moved::Ready { item as a, other } -> Pair { first: a, second: other } } }",
+        "data Pair<A, B> { first: A; second: B; } data Moved<X, Y> { case Ready(item: X, other: Y); } machine convert<T>(m: Moved<bool8, T>) -> Pair<bool8, T> { transition m { Moved::Ready { item as a, other } -> Pair { first: a, second: other } } }",
         true,
         @mutable workspace
     );
     expect(
-        "data Pair<A, B> { first: A; second: B; } data Moved<X, Y> { case Ready(item: X, other: Y); } machine convert<T>(m: Moved<bool, T>) -> Pair<bool, T> { transition m { Moved::Ready { item as a, other } -> Pair::<bool, T> { first: a, second: other } } }",
+        "data Pair<A, B> { first: A; second: B; } data Moved<X, Y> { case Ready(item: X, other: Y); } machine convert<T>(m: Moved<bool8, T>) -> Pair<bool8, T> { transition m { Moved::Ready { item as a, other } -> Pair::<bool8, T> { first: a, second: other } } }",
         true,
         @mutable workspace
     );
     expect(
-        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { transition a { true -> Pair { first: a, second: b }, false -> Pair { first: b, second: b } } }",
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool8, b: u64) -> Pair<bool8, u64> { transition a { true -> Pair { first: a, second: b }, false -> Pair { first: b, second: b } } }",
         false,
         @mutable workspace
     );
     expect(
-        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { transition a { true -> { let x: bool = a; Pair { first: x, second: b } }, false -> Pair { first: a, second: b } } }",
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool8, b: u64) -> Pair<bool8, u64> { transition a { true -> { let x: bool8 = a; Pair { first: x, second: b } }, false -> Pair { first: a, second: b } } }",
         true,
         @mutable workspace
     );
     expect(
-        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool, b: u64) -> Pair<bool, u64> { match a { true -> Pair { first: a, second: b }, false -> Pair { first: a, second: b } } }",
+        "data Pair<A, B> { first: A; second: B; } machine wrap(a: bool8, b: u64) -> Pair<bool8, u64> { match a { true -> Pair { first: a, second: b }, false -> Pair { first: a, second: b } } }",
         true,
         @mutable workspace
     );
@@ -433,12 +433,12 @@ public machine test_record_domain_additions_match_machine_and_transition_results
         @mutable workspace
     );
     expect(
-        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine produce(pick: bool) -> Block in Owned & Vacant { transition pick { true -> Block { size: 1u64 } as +Owned +Vacant, false -> Block { size: 2u64 } as +Vacant +Owned } }",
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine produce(pick: bool8) -> Block in Owned & Vacant { transition pick { true -> Block { size: 1u64 } as +Owned +Vacant, false -> Block { size: 2u64 } as +Vacant +Owned } }",
         true,
         @mutable workspace
     );
     expect(
-        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine produce(pick: bool) -> Block in Owned & Vacant { transition pick { true -> Block { size: 1u64 } as +Owned +Vacant, false -> Block { size: 2u64 } as +Vacant } }",
+        "data Block { size: u64; } domain Block::Owned; domain Block::Vacant; machine produce(pick: bool8) -> Block in Owned & Vacant { transition pick { true -> Block { size: 1u64 } as +Owned +Vacant, false -> Block { size: 2u64 } as +Vacant } }",
         false,
         @mutable workspace
     );
@@ -536,14 +536,14 @@ public machine test_embedded_carriers_and_math_operands_are_distinct()
     expect("machine require_order(x: i64) requires 1 + embed(x) == embed(4u64), embed(x) * 2 - 1 <= 100 {}", true, @mutable workspace);
     expect("machine compare(x: u64) requires (1 + 2) * 3 >= embed(x) - 1 {}", true, @mutable workspace);
     expect("machine wrong(x: u64) requires embed(x) == 1 +% 2 {}", false, @mutable workspace);
-    expect("machine wrong(x: bool) requires embed(x) == 0 {}", false, @mutable workspace);
+    expect("machine wrong(x: bool8) requires embed(x) == 0 {}", false, @mutable workspace);
     expect("machine wrong(x: u64) requires embed(x, x) == 0 {}", false, @mutable workspace);
     expect("machine wrong(x: u64) requires embed(x) == 1u64 {}", false, @mutable workspace);
     expect("machine wrong(x: u64) requires embed(x) == x {}", false, @mutable workspace);
     expect("machine wrong(x: u64) requires embed(x) +% embed(x) <= 10 {}", false, @mutable workspace);
     expect("machine wrong(x: u64) requires embed(x) {}", false, @mutable workspace);
     expect("machine wrong(x: u64) requires embed(embed(x)) == 0 {}", false, @mutable workspace);
-    expect("machine wrong(x: u64) -> bool { embed(x) == 1 }", false, @mutable workspace);
+    expect("machine wrong(x: u64) -> bool8 { embed(x) == 1 }", false, @mutable workspace);
     expect("machine wrong(x: u64) requires embed(x) == 0 { let y: u64 = embed(x); }", false, @mutable workspace);
 
     machine expect(
@@ -874,11 +874,11 @@ public machine test_boolean_equality_takes_fresh_operand_width_from_its_peer()
     check(|envelope|::parse_resolve_and_type_text(generic, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
     let mismatch: @[u8] = "machine compare(a: bool8, b: bool1) -> bool24 { a == b }";
     check(|envelope|::parse_resolve_and_type_text(mismatch, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
-    let stored: @[u8] = "machine compare(a: bool8, b: bool) -> bool24 { b != a }";
+    let stored: @[u8] = "machine compare(a: bool8, b: bool8) -> bool24 { b != a }";
     check(|envelope|::parse_resolve_and_type_text(stored, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
-    let call: @[u8] = "machine read() -> bool { true } machine compare(a: bool8) -> bool24 { a == read() }";
+    let call: @[u8] = "machine read() -> bool8 { true } machine compare(a: bool8) -> bool24 { a == read() }";
     check(|envelope|::parse_resolve_and_type_text(call, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
-    let authored: @[u8] = "domain f64::Marked; machine == f64::Marked::same(left: f64 in Marked, right: f64 in Marked) -> bool { false } machine compare(left: f64 in Marked, right: f64 in Marked, flag: bool8) -> bool24 { flag == (left == right) }";
+    let authored: @[u8] = "domain f64::Marked; machine == f64::Marked::same(left: f64 in Marked, right: f64 in Marked) -> bool8 { false } machine compare(left: f64 in Marked, right: f64 in Marked, flag: bool8) -> bool24 { flag == (left == right) }";
     check(|envelope|::parse_resolve_and_type_text(authored, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
 }
 
@@ -957,7 +957,7 @@ public machine test_declared_comparison_is_not_a_fresh_truth_value()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
     mutable work: |envelope|::Stage03Workspace;
-    let stored: @[u8] = "domain f64::Marked; machine == f64::Marked::same(left: f64 in Marked, right: f64 in Marked) -> bool { false } machine compare(left: f64 in Marked, right: f64 in Marked) -> bool8 { left == right }";
+    let stored: @[u8] = "domain f64::Marked; machine == f64::Marked::same(left: f64 in Marked, right: f64 in Marked) -> bool8 { false } machine compare(left: f64 in Marked, right: f64 in Marked) -> bool8 { left == right }";
     check(|envelope|::parse_resolve_and_type_text(stored, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
 }
 
@@ -1368,9 +1368,9 @@ public machine test_match_bindings_use_the_captured_subject_type()
     mutable workspace: |envelope|::Stage03Workspace;
     let generic: @[u8] = "data Option<T> { case Some(value: T); case None; } machine f(item: Option<u64>, seed: u64) -> u64 { match item { Option::Some { value } -> value, Option::None -> seed } }";
     check(|envelope|::parse_resolve_and_type_text(generic, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
-    let tuple: @[u8] = "machine choose(packet: u64, flag: bool) -> u64 { match (packet, flag) { (selected, ready) if ready -> selected, _ -> 1u64 } }";
+    let tuple: @[u8] = "machine choose(packet: u64, flag: bool8) -> u64 { match (packet, flag) { (selected, ready) if ready -> selected, _ -> 1u64 } }";
     check(|envelope|::parse_resolve_and_type_text(tuple, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
-    let record: @[u8] = "data Packet { ready: bool; count: u32; } machine take(item: Packet) -> u32 { match item { Packet { ready, count } if ready -> count, _ -> 0u32 } }";
+    let record: @[u8] = "data Packet { ready: bool8; count: u32; } machine take(item: Packet) -> u32 { match item { Packet { ready, count } if ready -> count, _ -> 0u32 } }";
     check(|envelope|::parse_resolve_and_type_text(record, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
     let wrong_owner: @[u8] = "data A { case Item(n: u64); } data B { case Item(n: u64); } machine f(x: A) -> u64 { match x { B::Item { n } -> n, _ -> 0u64 } }";
     check(|envelope|::parse_resolve_and_type_text(wrong_owner, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
@@ -1384,20 +1384,20 @@ public machine test_patterns_check_fields_even_when_the_binding_is_unused()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
-    let position: @[u8] = "data Pair { z: bool; a: u32; } machine take(x: Pair) -> u32 { match x { (_, z) -> z, _ -> 0u32 } }";
+    let position: @[u8] = "data Pair { z: bool8; a: u32; } machine take(x: Pair) -> u32 { match x { (_, z) -> z, _ -> 0u32 } }";
     check(|envelope|::parse_resolve_and_type_text(position, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
     let valid: @[u8] = "data Box<T> { case Hit(n: T); } machine take(x: Box<u64>) -> u64 { match x { Box::<u64>::Hit { n } -> n, _ -> 0u64 } }";
     check(|envelope|::parse_resolve_and_type_text(valid, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
-    let wrong: @[u8] = "data Box<T> { case Hit(n: T); } machine take(x: Box<u64>) -> u64 { match x { Box::<bool>::Hit { n } -> n, _ -> 0u64 } }";
+    let wrong: @[u8] = "data Box<T> { case Hit(n: T); } machine take(x: Box<u64>) -> u64 { match x { Box::<bool8>::Hit { n } -> n, _ -> 0u64 } }";
     check(|envelope|::parse_resolve_and_type_text(wrong, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
-    let missing: @[u8] = "data A { case Item(n: u64); } machine f(x: A) -> bool { match x { A::Item { other as _ } -> true, _ -> false } }";
+    let missing: @[u8] = "data A { case Item(n: u64); } machine f(x: A) -> bool8 { match x { A::Item { other as _ } -> true, _ -> false } }";
     check(|envelope|::parse_resolve_and_type_text(missing, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
-    let omitted: @[u8] = "data A { case Item(n: u64); } machine f(x: A) -> bool { match x { A::Item {} -> true, _ -> false } }";
+    let omitted: @[u8] = "data A { case Item(n: u64); } machine f(x: A) -> bool8 { match x { A::Item {} -> true, _ -> false } }";
     check(|envelope|::parse_resolve_and_type_text(omitted, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
-    let rest: @[u8] = "data A { case Item(n: u64); } machine f(x: A) -> bool { match x { A::Item { .. } -> true, _ -> false } }";
+    let rest: @[u8] = "data A { case Item(n: u64); } machine f(x: A) -> bool8 { match x { A::Item { .. } -> true, _ -> false } }";
     check(|envelope|::parse_resolve_and_type_text(rest, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
 }
 
@@ -1405,11 +1405,11 @@ public machine test_a_case_pattern_checks_the_discriminant_without_constructing_
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
-    let borrowed: @[u8] = "data Mode { case Plain; case Call(n: u64); } machine f(x: @Mode) -> bool { transition x { Mode::Call -> true, _ -> false } }";
+    let borrowed: @[u8] = "data Mode { case Plain; case Call(n: u64); } machine f(x: @Mode) -> bool8 { transition x { Mode::Call -> true, _ -> false } }";
     check(|envelope|::parse_resolve_and_type_text(borrowed, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
-    let tuple: @[u8] = "data A { case Hit(n: u64); case Miss; } machine f(x: A, y: bool) -> bool { match (x, y) { (A::Hit, true) -> true, _ -> false } }";
+    let tuple: @[u8] = "data A { case Hit(n: u64); case Miss; } machine f(x: A, y: bool8) -> bool8 { match (x, y) { (A::Hit, true) -> true, _ -> false } }";
     check(|envelope|::parse_resolve_and_type_text(tuple, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
-    let wrong: @[u8] = "data A { case Hit(n: u64); } data B { case Hit(n: u64); } machine f(x: A) -> bool { match x { B::Hit -> true, _ -> false } }";
+    let wrong: @[u8] = "data A { case Hit(n: u64); } data B { case Hit(n: u64); } machine f(x: A) -> bool8 { match x { B::Hit -> true, _ -> false } }";
     check(|envelope|::parse_resolve_and_type_text(wrong, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
     let construct: @[u8] = "data A { case Hit(n: u64); } machine f() -> A { A::Hit }";
@@ -1427,7 +1427,7 @@ public machine test_each_match_value_uses_its_subject_type()
     check(|envelope|::parse_resolve_and_type_text(mismatch, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
     check(workspace.typed.refusal.span_start == 49);
-    let second: @[u8] = "machine f(x: u8, ready: bool) -> u64 { match (x, ready) { (1u8, 2u8) -> 1u64, _ -> 0u64 } }";
+    let second: @[u8] = "machine f(x: u8, ready: bool8) -> u64 { match (x, ready) { (1u8, 2u8) -> 1u64, _ -> 0u64 } }";
     check(|envelope|::parse_resolve_and_type_text(second, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
 }
@@ -1449,7 +1449,7 @@ public machine test_shared_call_parameters_preserve_the_written_reference()
     check(!|types|::types_compatible(@typed.pool, formal, argument));
 
     accept("machine observe(v: @u64) {} machine main() { mutable local: u64 = 0; observe(@mutable local); }", true);
-    accept("machine observe(flag: bool, v: @u64) {} machine relay(x: @mutable u64) { observe(true, x); }", true);
+    accept("machine observe(flag: bool8, v: @u64) {} machine relay(x: @mutable u64) { observe(true, x); }", true);
     accept("machine observe(v: @[u8]) {} machine relay(x: @mutable [u8]) { observe(x); }", true);
     accept("data Plan<'a> { a: @'a [u8]; } machine observe<'a>(v: @Plan<'a>) {} machine relay<'a>(x: @mutable Plan<'a>) { observe(x); }", true);
     accept("machine observe(v: @mutable u64) {} machine relay(x: @u64) { observe(x); }", false);
@@ -1458,7 +1458,7 @@ public machine test_shared_call_parameters_preserve_the_written_reference()
     accept("machine observe(v: @[u16]) {} machine relay(x: @mutable [u8]) { observe(x); }", false);
     accept("data Other { a: u64; } data Plan { a: u64; } machine observe(v: @Other) {} machine relay(x: @mutable Plan) { observe(x); }", false);
     accept("machine observe(v: u64) {} machine relay(x: @mutable u64) { observe(x); }", false);
-    accept("machine observe(v: @u64, flag: bool) {} machine relay(x: @mutable u64) { observe(x, 0u8); }", false);
+    accept("machine observe(v: @u64, flag: bool8) {} machine relay(x: @mutable u64) { observe(x, 0u8); }", false);
 
     machine accept(
         source: @[u8],
@@ -1718,7 +1718,7 @@ public machine test_range_indices_check_endpoints_and_element_type()
     expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @@[u8] = @bytes[1..]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
     expect_index("machine main() { let bytes: @[u8] = \"abc\"; let v: @[u8] = @bytes[-1..]; }\n", |types|::TYPE_REFUSAL_TYPE_MISMATCH, @mutable workspace);
     expect_index(
-        "machine main() { let bytes: @[u8] = \"abc\"; let start: bool = true; let v: @[u8] = @bytes[start..]; }\n",
+        "machine main() { let bytes: @[u8] = \"abc\"; let start: bool8 = true; let v: @[u8] = @bytes[start..]; }\n",
         |types|::TYPE_REFUSAL_TYPE_MISMATCH,
         @mutable workspace
     );
@@ -1760,7 +1760,7 @@ public machine test_integer_array_literals_check_each_receiving_element()
     expect("machine main() { let xs: [i8; 1] = [128]; }", 0, false);
     expect("machine main() { let xs: [u3; 1] = [8]; }", 0, false);
     expect("machine main() { let xs: [u8; 2] = [0]; }", 0, false);
-    expect("machine main() { let xs: [bool; 1] = [0]; }", 0, false);
+    expect("machine main() { let xs: [bool8; 1] = [0]; }", 0, false);
 
     machine expect(
         source: @[u8],
@@ -1824,7 +1824,7 @@ public machine test_integer_array_literals_check_each_receiving_element()
 public machine test_byte_domain_retains_the_sealed_observation_on_its_page()
     satisfies TypeSourceBatchTests::run
     crashes? Trap {
-    let bytes: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as obs; domain[u8]::Text requires |obs|::valid_utf8(@self[..]); domain[u8]::Other;core/collections/byte_observation.omgpublic machine valid_utf8<'input>(bytes: @'input [u8]) -> bool reaches none;";
+    let bytes: @[u8] = "use {omega}/language/core/collections/byte_observation.omg as obs; domain[u8]::Text requires |obs|::valid_utf8(@self[..]); domain[u8]::Other;core/collections/byte_observation.omgpublic machine valid_utf8<'input>(bytes: @'input [u8]) -> bool8 reaches none;";
     let entry: @[u8] = @bytes[..141];
     let files: [|custody|::SourceFile; 2] = [
         file(0, 0, entry.length),

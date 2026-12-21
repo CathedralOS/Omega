@@ -788,7 +788,7 @@ public machine test_applied_transition_heads_share_match_carriers()
     satisfies TransitionTests::run
     crashes? Trap {
     mutable file: |syntax|::ParsedText;
-    let single: @[u8] = "machine choose() { transition packet { Envelope::<u32>::Body::<bool>::Value { item } -> item, _ -> 0 } }";
+    let single: @[u8] = "machine choose() { transition packet { Envelope::<u32>::Body::<bool8>::Value { item } -> item, _ -> 0 } }";
     check(|syntax|::parse_text(single, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.count == 1);
     match file.roots.tables.statements.dispatches.patterns[0].pattern {
@@ -805,7 +805,7 @@ public machine test_applied_transition_heads_share_match_carriers()
             crash Trap;
         }
     };
-    let pair: @[u8] = "machine choose() { transition (left, right) { (Box::<u32> { item }, Status::<bool>::Ready { valid }) if valid -> item, _ -> 0 } }";
+    let pair: @[u8] = "machine choose() { transition (left, right) { (Box::<u32> { item }, Status::<bool8>::Ready { valid }) if valid -> item, _ -> 0 } }";
     check(|syntax|::parse_text(pair, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.count == 2);
     match file.roots.tables.statements.dispatches.patterns[0].pattern {

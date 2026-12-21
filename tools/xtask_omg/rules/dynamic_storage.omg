@@ -19,7 +19,7 @@ public data LineSplit [copy] {
     line_start: u64;
     line_end: u64;
     next_offset: u64;
-    has_line: bool;
+    has_line: bool8;
 }
 
 data ArgLoopOutcome {
@@ -407,7 +407,7 @@ public machine string_list_item_equal(
     list: @StringList,
     index: u64,
     target: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     let text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@list.text.run);
     let span: |byte_helpers|::ByteSpan = string_list_span(list, index, text_view.length);
@@ -618,7 +618,7 @@ machine fnv1a_hash(
 machine write_zero_u64_buckets(
     buckets_storage: @mutable |byte_helpers|::DynamicBytes,
     bucket_count: u64
-) -> bool
+) -> bool8
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
@@ -677,7 +677,7 @@ public machine string_map_new(
                         },
                         |byte_helpers|::BufferCreateOutcome::Ok { buffer as buckets_storage } -> {
                             mutable mut_buckets: |byte_helpers|::DynamicBytes = move buckets_storage;
-                            let zero_ok: bool = write_zero_u64_buckets(@mutable mut_buckets, initial_buckets);
+                            let zero_ok: bool8 = write_zero_u64_buckets(@mutable mut_buckets, initial_buckets);
                             match zero_ok {
                                 false -> {
                                     |byte_helpers|::buffer_release(move text_storage);
@@ -795,7 +795,7 @@ machine map_probe(
                         true -> slot,
                         false -> {
                             let entry_index: u64 = stored - 1;
-                            let matches: bool = match entry_index < entry_count {
+                            let matches: bool8 = match entry_index < entry_count {
                                 false -> false,
                                 true -> {
                                     let entry_offset: u64 = entry_index *| 32;
@@ -897,7 +897,7 @@ machine map_rehash(
         },
         |byte_helpers|::BufferAppendOutcome::Ok { buffer as grown_buckets } -> {
             mutable mut_buckets: |byte_helpers|::DynamicBytes = move grown_buckets;
-            let cleared: bool = write_zero_u64_buckets(@mutable mut_buckets, new_bucket_count);
+            let cleared: bool8 = write_zero_u64_buckets(@mutable mut_buckets, new_bucket_count);
             match cleared {
                 false -> {
                     |byte_helpers|::buffer_release(move text);
@@ -1008,7 +1008,7 @@ public machine string_map_insert_or_set(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    let needs_grow: bool = map.bucket_count == 0 || ((map.count +| 1) *| 10) >= (map.bucket_count *| 7);
+    let needs_grow: bool8 = map.bucket_count == 0 || ((map.count +| 1) *| 10) >= (map.bucket_count *| 7);
     transition needs_grow {
         true -> {
             let next_buckets: u64 = match map.bucket_count == 0 {
@@ -1661,7 +1661,7 @@ public machine read_entire_file_exact(
 public machine write_entire_file(
     path: @[u8],
     content: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     crashes? Trap
@@ -1678,7 +1678,7 @@ public machine write_entire_file(
                         |byte_helpers|::BufferCreateOutcome::Ok { buffer as extent_storage } -> {
                             let extent_bytes: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@extent_storage.run);
                             let safe_extent_length: u64 = |byte_helpers|::min_u64(extent_storage.length, extent_bytes.length);
-                            let wrote: bool = blocks? write_slice_path(@extent_bytes[0..safe_extent_length], content);
+                            let wrote: bool8 = blocks? write_slice_path(@extent_bytes[0..safe_extent_length], content);
                             |byte_helpers|::buffer_release(move extent_storage);
                             wrote
                         }
@@ -1689,7 +1689,7 @@ public machine write_entire_file(
     machine write_slice_path(
         target_path: @[u8],
         content: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -1707,7 +1707,7 @@ public machine write_entire_file(
                 match blocks? |fs_api|::Filesystem::open_with(target_path as + |fs_paths|::Path, options) {
                     |fs_api|::OpenResult::Error { kind as _ } -> false,
                     |fs_api|::OpenResult::Ok { file } -> {
-                        let ok: bool = blocks? write_all(file, content, 0);
+                        let ok: bool8 = blocks? write_all(file, content, 0);
                         let closed: |fs_api|::UnitResult = blocks? |fs_api|::Filesystem::close(file);
                         match closed {
                             |fs_api|::UnitResult::Ok -> ok,
@@ -1723,7 +1723,7 @@ public machine write_entire_file(
         file: |fs_api|::File,
         content: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentWrite {
@@ -1748,7 +1748,7 @@ public machine write_entire_file(
 
 public machine is_regular_file_checked(
     path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     crashes? Trap
     crashes? Abort
@@ -1764,7 +1764,7 @@ public machine is_regular_file_checked(
                         |byte_helpers|::BufferCreateOutcome::Ok { buffer as extent_storage } -> {
                             let ext_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@extent_storage.run);
                             let safe_ext_length: u64 = |byte_helpers|::min_u64(extent_storage.length, ext_view.length);
-                            let ok: bool = blocks? check_file(@ext_view[0..safe_ext_length]);
+                            let ok: bool8 = blocks? check_file(@ext_view[0..safe_ext_length]);
                             |byte_helpers|::buffer_release(move extent_storage);
                             ok
                         }
@@ -1774,7 +1774,7 @@ public machine is_regular_file_checked(
 
     machine check_file(
         target_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |fs_auth|::FilesystemMetadataQuery {
         transition |byte_obs|::no_nul(target_path) {
@@ -1790,7 +1790,7 @@ public machine is_regular_file_checked(
 
 public machine is_directory_checked(
     path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     crashes? Trap
     crashes? Abort
@@ -1806,7 +1806,7 @@ public machine is_directory_checked(
                         |byte_helpers|::BufferCreateOutcome::Ok { buffer as extent_storage } -> {
                             let ext_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@extent_storage.run);
                             let safe_ext_length: u64 = |byte_helpers|::min_u64(extent_storage.length, ext_view.length);
-                            let ok: bool = blocks? check_dir(@ext_view[0..safe_ext_length]);
+                            let ok: bool8 = blocks? check_dir(@ext_view[0..safe_ext_length]);
                             |byte_helpers|::buffer_release(move extent_storage);
                             ok
                         }
@@ -1816,7 +1816,7 @@ public machine is_directory_checked(
 
     machine check_dir(
         target_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         reaches |fs_auth|::FilesystemMetadataQuery {
         transition |byte_obs|::no_nul(target_path) {
@@ -1966,8 +1966,8 @@ public machine collect_all_cli_arguments(
 }
 
 public data UnlimitedCommandResult [linear] {
-    succeeded: bool;
-    spawn_failed: bool;
+    succeeded: bool8;
+    spawn_failed: bool8;
     exit_code: u32;
     stdout: |byte_helpers|::DynamicBytes;
     stderr: |byte_helpers|::DynamicBytes;
@@ -2268,7 +2268,7 @@ public machine resolve_program_in_path(
                             let env_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@loaded_env.run);
                             let safe_env_length: u64 = |byte_helpers|::min_u64(loaded_env.length, env_view.length);
                             let env_slice: @[u8] = @env_view[0..safe_env_length];
-                            let has_semicolon: bool = match |byte_helpers|::find_byte_from(env_slice, 59, 0) {
+                            let has_semicolon: bool8 = match |byte_helpers|::find_byte_from(env_slice, 59, 0) {
                                 |byte_helpers|::FindOutcome::Found { index as _ } -> true,
                                 |byte_helpers|::FindOutcome::NotFound -> false
                             };
@@ -2311,7 +2311,7 @@ public machine resolve_program_in_path(
         program: @[u8],
         env_slice: @[u8],
         sep_byte: u8,
-        try_exe: bool,
+        try_exe: bool8,
         offset: u64,
         candidate: |byte_helpers|::DynamicBytes
     ) -> PathResolveOutcome
@@ -2363,7 +2363,7 @@ public machine resolve_program_in_path(
     machine probe_one(
         dir: @[u8],
         program: @[u8],
-        append_exe: bool,
+        append_exe: bool8,
         candidate: |byte_helpers|::DynamicBytes
     ) -> PathResolveOutcome
         blocks?
@@ -2466,8 +2466,8 @@ public machine collect_files_tree(
     start_dir: @[u8],
     repo_root: @[u8],
     ext_with_dot: @[u8],
-    skip_target_dir: bool,
-    count_cargo_manifests: bool,
+    skip_target_dir: bool8,
+    count_cargo_manifests: bool8,
     files: StringList,
     errors: StringList
 ) -> CollectFilesOutcome
@@ -2492,8 +2492,8 @@ public machine collect_files_tree(
     machine walk_dirs(
         repo_root: @[u8],
         ext_with_dot: @[u8],
-        skip_target_dir: bool,
-        count_cargo_manifests: bool,
+        skip_target_dir: bool8,
+        count_cargo_manifests: bool8,
         pending_dirs: StringList,
         dir_cursor: u64,
         files: StringList,
@@ -2717,8 +2717,8 @@ public machine collect_files_tree(
     machine classify_entries(
         current_dir: @[u8],
         ext_with_dot: @[u8],
-        skip_target_dir: bool,
-        count_cargo_manifests: bool,
+        skip_target_dir: bool8,
+        count_cargo_manifests: bool8,
         sorted_names: @StringList,
         index: u64,
         dirs: StringList,
@@ -2782,7 +2782,7 @@ public machine collect_files_tree(
                                                 let joined_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@joined.run);
                                                 let safe_joined_length: u64 = |byte_helpers|::min_u64(joined.length, joined_view.length);
                                                 let full_path: @[u8] = @joined_view[0..safe_joined_length];
-                                                let is_dir: bool = match tag == 68 {
+                                                let is_dir: bool8 = match tag == 68 {
                                                     true -> true,
                                                     false ->
                                                         match tag == 83 {
@@ -2812,8 +2812,8 @@ public machine collect_files_tree(
                                                         }
                                                     },
                                                     false -> {
-                                                        let matches_ext: bool = |byte_helpers|::ends_with(name, ext_with_dot);
-                                                        let is_cargo: bool = count_cargo_manifests && |byte_helpers|::slice_equal(name, "Cargo.toml");
+                                                        let matches_ext: bool8 = |byte_helpers|::ends_with(name, ext_with_dot);
+                                                        let is_cargo: bool8 = count_cargo_manifests && |byte_helpers|::slice_equal(name, "Cargo.toml");
                                                         let next_cargo: u64 = match is_cargo {
                                                             true -> cargo_count +| 1,
                                                             false -> cargo_count

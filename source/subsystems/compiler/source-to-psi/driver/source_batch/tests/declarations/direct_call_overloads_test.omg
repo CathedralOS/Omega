@@ -56,7 +56,8 @@ machine calls(
                     selected <= |symbols|::MAX_SYMBOLS -> {
                         let declaration: u32 = workspace.resolved.symbol_decl_index[selected - 1];
                         let result_type: u32 = workspace.typed.expr_types[slot];
-                        check((result_type == |types|::TYPE_U8 && declaration == byte_index) || (result_type == |types|::TYPE_BOOL && declaration == bool_index));
+                        check((result_type == |types|::TYPE_U8 && declaration == byte_index) || (result_type == |types|::find_boolean(@workspace.typed.pool, 8)
+                            && declaration == bool_index));
                         let spec: u64 = |prepared|::machine_spec(workspace.prepared.calls[slot]) as u64;
                         match spec > 0 && spec <= |prepared|::MAX_SPECS {
                             true -> check((workspace.prepared.specs.template_sym[spec - 1] as u64) == selected),
@@ -88,7 +89,7 @@ machine refused(
 public machine test_structural_case_membership_selects_a_scalar_payload()
     satisfies DirectCallOverloadTests::run
     crashes? Trap {
-    let source: @[u8] = "data Packet { case Miss; case Hit(flag: bool, value: u64); } machine main(x: @Packet) -> u64 { transition x { Packet::Hit { value, .. } -> value, _ -> 0u64 } }";
+    let source: @[u8] = "data Packet { case Miss; case Hit(flag: bool8, value: u64); } machine main(x: @Packet) -> u64 { transition x { Packet::Hit { value, .. } -> value, _ -> 0u64 } }";
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::CanonicalPsiartWorkspace;
     mutable bytes: [u8; 16384];
@@ -108,7 +109,7 @@ public machine test_structural_case_membership_selects_a_scalar_payload()
 public machine test_structural_case_membership_captures_a_shared_byte_payload()
     satisfies DirectCallOverloadTests::run
     crashes? Trap {
-    let source: @[u8] = "data Source<'s> { case Other; case Bundled(flag: bool, name: @'s[u8]); } machine use_bytes(x: @[u8]) {} machine main(x: @Source) { match x { Source::Bundled { name, .. } -> use_bytes(name), Source::Other -> use_bytes(\"\") } }";
+    let source: @[u8] = "data Source<'s> { case Other; case Bundled(flag: bool8, name: @'s[u8]); } machine use_bytes(x: @[u8]) {} machine main(x: @Source) { match x { Source::Bundled { name, .. } -> use_bytes(name), Source::Other -> use_bytes(\"\") } }";
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::CanonicalPsiartWorkspace;
     mutable bytes: [u8; 16384];
@@ -129,7 +130,7 @@ public machine test_structural_case_membership_captures_a_shared_byte_payload()
 public machine test_structural_case_membership_captures_the_last_remaining_payload()
     satisfies DirectCallOverloadTests::run
     crashes? Trap {
-    let source: @[u8] = "data Source<'s> { case Other; case Bundled(flag: bool, name: @'s[u8]); } machine use_bytes(x: @[u8]) {} machine main(x: @Source) { match x { Source::Other -> use_bytes(\"default\"), Source::Bundled { name, .. } -> use_bytes(name) } }";
+    let source: @[u8] = "data Source<'s> { case Other; case Bundled(flag: bool8, name: @'s[u8]); } machine use_bytes(x: @[u8]) {} machine main(x: @Source) { match x { Source::Other -> use_bytes(\"default\"), Source::Bundled { name, .. } -> use_bytes(name) } }";
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::CanonicalPsiartWorkspace;
     mutable bytes: [u8; 16384];
@@ -150,7 +151,7 @@ public machine test_structural_case_membership_captures_the_last_remaining_paylo
 public machine test_structural_case_membership_preserves_the_subject_path()
     satisfies DirectCallOverloadTests::run
     crashes? Trap {
-    let source: @[u8] = "data Status { case Pending; case Ready; } data Item { id: u64; status: Status; } machine main(item: @Item) -> bool { item.status in Status::Ready }";
+    let source: @[u8] = "data Status { case Pending; case Ready; } data Item { id: u64; status: Status; } machine main(item: @Item) -> bool8 { item.status in Status::Ready }";
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::CanonicalPsiartWorkspace;
     mutable bytes: [u8; 16384];
@@ -171,7 +172,7 @@ public machine test_structural_case_membership_preserves_the_subject_path()
 public machine test_borrowed_direct_call_captures_shared_byte_fields_and_literals()
     satisfies DirectCallOverloadTests::run
     crashes? Trap {
-    let source: @[u8] = "data Options<'s> { enabled: bool; alias: @'s[u8]; } machine use_bytes(x: @[u8]) {} machine main(options: @Options) { use_bytes(options.alias); use_bytes(\"test\"); }";
+    let source: @[u8] = "data Options<'s> { enabled: bool8; alias: @'s[u8]; } machine use_bytes(x: @[u8]) {} machine main(options: @Options) { use_bytes(options.alias); use_bytes(\"test\"); }";
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::CanonicalPsiartWorkspace;
     mutable bytes: [u8; 16384];
@@ -421,11 +422,11 @@ public machine test_borrowed_direct_call_roundtrips_the_caller_place()
 public machine test_direct_overload_selection()
     satisfies DirectCallOverloadTests::run
     crashes? Trap {
-    calls("machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool) -> bool { x }\nmachine main() { let picked: u8 = choose(1u8); }\n", 1, 0, 1);
-    calls("machine choose(x: bool) -> bool { x }\nmachine choose(x: u8) -> u8 { x }\nmachine main() { let picked: u8 = choose(1u8); }\n", 1, 1, 0);
-    calls("machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool) -> bool { x }\nmachine main() { let picked: bool = choose(true); }\n", 1, 0, 1);
+    calls("machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool8) -> bool8 { x }\nmachine main() { let picked: u8 = choose(1u8); }\n", 1, 0, 1);
+    calls("machine choose(x: bool8) -> bool8 { x }\nmachine choose(x: u8) -> u8 { x }\nmachine main() { let picked: u8 = choose(1u8); }\n", 1, 1, 0);
+    calls("machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool8) -> bool8 { x }\nmachine main() { let picked: bool8 = choose(true); }\n", 1, 0, 1);
     calls(
-        "machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool) -> bool { x }\nmachine main() { let picked: u8 = choose(1u8); let other: bool = choose(true); }\n",
+        "machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool8) -> bool8 { x }\nmachine main() { let picked: u8 = choose(1u8); let other: bool8 = choose(true); }\n",
         2,
         0,
         1
@@ -454,7 +455,7 @@ public machine test_direct_overload_scope()
     satisfies DirectCallOverloadTests::run
     crashes? Trap {
     calls(
-        "machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool) -> bool { x }\nmachine caller(choose: bool) -> bool { choose } machine main() { let a: bool = caller(true); let b: u8 = choose(1u8); }\n",
+        "machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool8) -> bool8 { x }\nmachine caller(choose: bool8) -> bool8 { choose } machine main() { let a: bool8 = caller(true); let b: u8 = choose(1u8); }\n",
         1,
         0,
         1
@@ -466,7 +467,7 @@ public machine test_direct_overload_refusals()
     satisfies DirectCallOverloadTests::run
     crashes? Trap {
     refused(
-        "machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool) -> bool { x }\nmachine main() { let picked: u8 = choose(1u16); }\n",
+        "machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool8) -> bool8 { x }\nmachine main() { let picked: u8 = choose(1u16); }\n",
         |types|::TYPE_REFUSAL_UNRESOLVED_SYMBOL
     );
     refused(
@@ -474,11 +475,11 @@ public machine test_direct_overload_refusals()
         |types|::TYPE_REFUSAL_UNRESOLVED_SYMBOL
     );
     refused(
-        "machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool) -> bool { x }\nmachine main() { let picked: u8 = choose(1u8,2u8); }\n",
+        "machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool8) -> bool8 { x }\nmachine main() { let picked: u8 = choose(1u8,2u8); }\n",
         |types|::TYPE_REFUSAL_UNRESOLVED_SYMBOL
     );
     refused(
-        "machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool) -> bool { x }\nmachine main() { let choose: bool = true; let picked: u8 = choose(1u8); }\n",
+        "machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool8) -> bool8 { x }\nmachine main() { let choose: bool8 = true; let picked: u8 = choose(1u8); }\n",
         |types|::TYPE_REFUSAL_NOT_CALLABLE
     );
 }
@@ -793,16 +794,16 @@ public machine test_boundary_argument_lends_shared_access_only()
 public machine test_boundary_arguments_use_the_applied_signature()
     satisfies DirectCallOverloadTests::run
     crashes? Trap {
-    let source: @[u8] = "boundary trait Reader<T> { machine read(x: T) -> T reaches none; } machine number(x: u64) -> u64 { Reader::<u64>::read(x) } machine flag(x: bool) -> bool { Reader::<bool>::read(x) }";
+    let source: @[u8] = "boundary trait Reader<T> { machine read(x: T) -> T reaches none; } machine number(x: u64) -> u64 { Reader::<u64>::read(x) } machine flag(x: bool8) -> bool8 { Reader::<bool8>::read(x) }";
     mutable workspace: |envelope|::Stage06Workspace;
     check(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     check(workspace.typed.boundary_count == 2 && workspace.lowered.machine_count == 2);
     let count: u64 = workspace.lowered.inst_count as u64;
     check(count > 0 && count <= workspace.lowered.insts.length);
     let call: |lowered|::LoweredInst = workspace.lowered.insts[count - 1];
-    check(call.op == |lowered|::OP_BOUNDARY_CALL && call.arg_a == 2 && call.type_id == |types|::TYPE_BOOL);
+    check(call.op == |lowered|::OP_BOUNDARY_CALL && call.arg_a == 2 && call.type_id == |types|::find_boolean(@workspace.typed.pool, 8));
     refused(
-        "boundary trait Reader<T> { machine read(x: T) -> T reaches none; } machine flag(x: u64) -> bool { Reader::<bool>::read(x) }",
+        "boundary trait Reader<T> { machine read(x: T) -> T reaches none; } machine flag(x: u64) -> bool8 { Reader::<bool8>::read(x) }",
         |types|::TYPE_REFUSAL_TYPE_MISMATCH
     );
 }
@@ -973,7 +974,7 @@ public machine test_waiting_through_direct_calls()
     let indirect: @[u8] = "machine read() -> u64 suspends { suspends? relay() } machine relay() -> u64 suspends? { suspends? leaf() } machine leaf() -> u64 suspends? { 2u64 }";
     check(|envelope|::parse_through_check_text(indirect, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
     check(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_MUST_SUSPEND && workspace.verdict.refusal.machine_index == 1);
-    let branch: @[u8] = "machine plain() -> u64 { 2u64 } machine read(flag: bool) -> u64 blocks { match flag { true -> plain(), false -> 9u64 } }";
+    let branch: @[u8] = "machine plain() -> u64 { 2u64 } machine read(flag: bool8) -> u64 blocks { match flag { true -> plain(), false -> 9u64 } }";
     check(|envelope|::parse_through_check_text(branch, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
     check(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_MUST_BLOCK);
     let cycle: @[u8] = "machine again() blocks terminates? { blocks? more(); } machine more() blocks terminates? { blocks? again(); }";
@@ -1015,10 +1016,10 @@ public machine test_suspension_positions()
         @mutable workspace
     );
     reject(
-        "machine flag(value: bool) -> bool { value } machine read(value: bool) -> bool { match suspends? flag(value) { true -> true, false -> false } }",
+        "machine flag(value: bool8) -> bool8 { value } machine read(value: bool8) -> bool8 { match suspends? flag(value) { true -> true, false -> false } }",
         @mutable workspace
     );
-    let subject: @[u8] = "machine flag(value: bool) -> bool { value } machine read(value: bool) -> bool { transition suspends? flag(value) { true -> suspends? flag(value), false -> false } }";
+    let subject: @[u8] = "machine flag(value: bool8) -> bool8 { value } machine read(value: bool8) -> bool8 { transition suspends? flag(value) { true -> suspends? flag(value), false -> false } }";
     check(|envelope|::parse_through_check_text(subject, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let nested: @[u8] = "machine pure(value: u32) -> u32 { value } machine read(value: u32) -> u32 { pure(blocks? pure(value)) }";
     check(|envelope|::parse_through_check_text(nested, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -1074,13 +1075,13 @@ public machine test_qualified_direct_overload_selection()
     satisfies DirectCallOverloadTests::run
     crashes? Trap {
     calls(
-        "machine N::choose(x:u8) -> u8 { x } machine N::choose(x:bool) -> bool { x } machine main() { let a:bool = N::choose(true); let b:u8 = N::choose(2u8); }",
+        "machine N::choose(x:u8) -> u8 { x } machine N::choose(x:bool8) -> bool8 { x } machine main() { let a:bool8 = N::choose(true); let b:u8 = N::choose(2u8); }",
         2,
         0,
         1
     );
     refused(
-        "machine N::choose(x:u8) -> u8 { x } machine N::choose(x:bool) -> bool { x } machine main() { let a:bool = N::choose(2u16); }",
+        "machine N::choose(x:u8) -> u8 { x } machine N::choose(x:bool8) -> bool8 { x } machine main() { let a:bool8 = N::choose(2u16); }",
         |types|::TYPE_REFUSAL_UNRESOLVED_SYMBOL
     );
 }

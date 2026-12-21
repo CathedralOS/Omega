@@ -39,7 +39,7 @@ public data PacketBuildOutcome {
 }
 
 data SubcommandOutcome {
-    case Done(succeeded: bool, combined_output: |byte_helpers|::DynamicBytes);
+    case Done(succeeded: bool8, combined_output: |byte_helpers|::DynamicBytes);
 }
 
 data UnsafeCheckOutcome [linear] {
@@ -49,7 +49,7 @@ data UnsafeCheckOutcome [linear] {
 }
 
 data DiffLineOutcome [linear] {
-    has_current_file: bool;
+    has_current_file: bool8;
     current_file: |byte_helpers|::DynamicBytes;
     current_line: u64;
     cache_map: |dyn|::StringMap;
@@ -249,9 +249,9 @@ public machine parse_numstat(
 
 public machine is_sensitive_verification_path(
     rel_path: @[u8]
-) -> bool
+) -> bool8
     reaches none {
-    let has_tests_segment: bool = match |byte_helpers|::find_subslice_from(rel_path, "/tests/", 0) {
+    let has_tests_segment: bool8 = match |byte_helpers|::find_subslice_from(rel_path, "/tests/", 0) {
         |byte_helpers|::FindOutcome::Found { index as _ } -> true,
         |byte_helpers|::FindOutcome::NotFound -> false
     };
@@ -328,7 +328,7 @@ public machine area_for_path(
                 };
                 |byte_helpers|::buffer_release(move dir_probe);
                 let probe_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@probe.run);
-                let is_manifest: bool = blocks? |dyn|::is_regular_file_checked(@probe_view[0..|byte_helpers|::min_u64(probe.length, probe_view.length)]);
+                let is_manifest: bool8 = blocks? |dyn|::is_regular_file_checked(@probe_view[0..|byte_helpers|::min_u64(probe.length, probe_view.length)]);
                 |byte_helpers|::buffer_release(move probe);
                 match is_manifest {
                     true -> normalize_to_forward_slashes(current_dir, 0, move area_output),
@@ -382,14 +382,14 @@ public machine area_for_path(
 
 machine is_rust_word_byte(
     byte_value: u8
-) -> bool
+) -> bool8
     reaches none {
     (byte_value >= 97 && byte_value <= 122) || (byte_value >= 65 && byte_value <= 90) || (byte_value >= 48 && byte_value <= 57) || byte_value == 95
 }
 
 public machine has_unsafe_keyword(
     code: @[u8]
-) -> bool
+) -> bool8
     terminates?
     reaches none {
     scan_offset(code, 0)
@@ -397,22 +397,22 @@ public machine has_unsafe_keyword(
     machine scan_offset(
         code: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         reaches none {
         transition code.length >= 6 && offset <= code.length - 6 {
             false -> false,
             true -> {
-                let is_match: bool = code[offset] == 117 && code[offset + 1] == 110 && code[offset + 2] == 115 && code[offset + 3] == 97 && code[offset + 4] == 102
+                let is_match: bool8 = code[offset] == 117 && code[offset + 1] == 110 && code[offset + 2] == 115 && code[offset + 3] == 97 && code[offset + 4] == 102
                     && code[offset + 5] == 101;
                 match is_match {
                     false -> scan_offset(code, offset + 1),
                     true -> {
-                        let leading_ok: bool = match offset == 0 {
+                        let leading_ok: bool8 = match offset == 0 {
                             true -> true,
                             false -> !is_rust_word_byte(code[offset - 1])
                         };
-                        let trailing_ok: bool = match (offset + 6) == code.length {
+                        let trailing_ok: bool8 = match (offset + 6) == code.length {
                             true -> true,
                             false -> !is_rust_word_byte(code[offset + 6])
                         };
@@ -428,7 +428,7 @@ public machine has_unsafe_keyword(
 }
 
 public machine scan_added_unsafe(
-    has_root: bool,
+    has_root: bool8,
     repo_root: @[u8],
     unified_diff: @[u8],
     hits: |dyn|::StringList
@@ -455,11 +455,11 @@ public machine scan_added_unsafe(
     blocks? scan_lines(has_root, repo_root, unified_diff, 0, false, move file_storage, 0, move cache_map, move cache_ranges, move hits)
 
     machine scan_lines(
-        has_root: bool,
+        has_root: bool8,
         repo_root: @[u8],
         unified_diff: @[u8],
         offset: u64,
-        has_current_file: bool,
+        has_current_file: bool8,
         current_file: |byte_helpers|::DynamicBytes,
         current_line: u64,
         cache_map: |dyn|::StringMap,
@@ -527,10 +527,10 @@ public machine scan_added_unsafe(
     }
 
     machine process_diff_line(
-        has_root: bool,
+        has_root: bool8,
         repo_root: @[u8],
         line: @[u8],
-        has_current_file: bool,
+        has_current_file: bool8,
         current_file: |byte_helpers|::DynamicBytes,
         current_line: u64,
         cache_map: |dyn|::StringMap,
@@ -605,14 +605,14 @@ public machine scan_added_unsafe(
                                         let checked_line_no: u64 = current_line;
                                         let cur_file_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@current_file.run);
                                         let rel_path: @[u8] = @cur_file_view[0..|byte_helpers|::min_u64(current_file.length, cur_file_view.length)];
-                                        let relevant: bool = has_current_file && |byte_helpers|::ends_with(rel_path, ".rs") && |hygiene|::is_product_rel_path(rel_path);
-                                        let need_check: bool = match relevant {
+                                        let relevant: bool8 = has_current_file && |byte_helpers|::ends_with(rel_path, ".rs") && |hygiene|::is_product_rel_path(rel_path);
+                                        let need_check: bool8 = match relevant {
                                             false -> false,
                                             true -> {
                                                 let scratch: |byte_helpers|::DynamicBytes = make_bytes_from_slice("");
                                                 let masked: |byte_helpers|::DynamicBytes = |hygiene|::mask_rust_comments_and_literals(added_code, move scratch);
                                                 let masked_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@masked.run);
-                                                let has_unsafe: bool = has_unsafe_keyword(@masked_view[0..|byte_helpers|::min_u64(masked.length, masked_view.length)]);
+                                                let has_unsafe: bool8 = has_unsafe_keyword(@masked_view[0..|byte_helpers|::min_u64(masked.length, masked_view.length)]);
                                                 |byte_helpers|::buffer_release(move masked);
                                                 has_unsafe
                                             }
@@ -655,7 +655,7 @@ public machine scan_added_unsafe(
     }
 
     machine check_and_record_hit(
-        has_root: bool,
+        has_root: bool8,
         repo_root: @[u8],
         rel_path: @[u8],
         checked_line_no: u64,
@@ -678,7 +678,7 @@ public machine scan_added_unsafe(
             true ->
                 match |dyn|::string_map_lookup(@cache_map, rel_path) {
                     |dyn|::MapLookupOutcome::Found { entry_index as _, value as start_position } -> {
-                        let inside_test: bool = line_in_cached_ranges(@cache_ranges, start_position, checked_line_no);
+                        let inside_test: bool8 = line_in_cached_ranges(@cache_ranges, start_position, checked_line_no);
                         let next_hits: |dyn|::StringList = match inside_test {
                             true -> move hits,
                             false -> append_unsafe_hit(rel_path, checked_line_no, move hits)
@@ -717,7 +717,7 @@ public machine scan_added_unsafe(
                             move initial_ranges
                         );
                         |byte_helpers|::buffer_release(move file_text);
-                        let inside_test: bool = |hygiene|::line_in_test_ranges(@local_ranges, checked_line_no);
+                        let inside_test: bool8 = |hygiene|::line_in_test_ranges(@local_ranges, checked_line_no);
                         let next_ranges0: |dyn|::U64List = push_u64_safe(move cache_ranges, local_ranges.count);
                         let next_ranges1: |dyn|::U64List = append_u64_slice(move next_ranges0, @local_ranges, 0);
                         |dyn|::u64_list_release(move local_ranges);
@@ -771,7 +771,7 @@ public machine scan_added_unsafe(
         cache_ranges: @|dyn|::U64List,
         start_position: u64,
         line_number: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         reaches none {
         let range_entries: u64 = |dyn|::u64_list_get(cache_ranges, start_position);
@@ -783,7 +783,7 @@ public machine scan_added_unsafe(
             entry_position: u64,
             end_position: u64,
             line_number: u64
-        ) -> bool
+        ) -> bool8
             terminates?
             reaches none {
             transition end_position >= 2 && entry_position <= end_position - 2 {
@@ -859,7 +859,7 @@ machine run_self_subcommand(
             }
         },
         |byte_helpers|::ArgReadOutcome::Ok { buffer as exe_path } -> {
-            let needs_xtask: bool = sub_arguments.length > 0 && |byte_helpers|::slice_equal(sub_arguments[0], "check-boundary");
+            let needs_xtask: bool8 = sub_arguments.length > 0 && |byte_helpers|::slice_equal(sub_arguments[0], "check-boundary");
             let selected_binary: |byte_helpers|::DynamicBytes = blocks? select_subcommand_binary(repo_root, move exe_path, needs_xtask);
             let empty_env: [@[u8]; 0] = [];
             let stdout_capture: |byte_helpers|::DynamicBytes = make_bytes_from_slice("");
@@ -905,7 +905,7 @@ machine run_self_subcommand(
                             append_bytes_safe(move with_nl, stderr_trimmed)
                         }
                     };
-                    let ok_status: bool = result.succeeded && result.exit_code == 0;
+                    let ok_status: bool8 = result.succeeded && result.exit_code == 0;
                     |dyn|::release_unlimited_command_result(move result);
                     SubcommandOutcome::Done { succeeded: ok_status, combined_output: move combined }
                 }
@@ -916,7 +916,7 @@ machine run_self_subcommand(
     machine select_subcommand_binary(
         repo_root: @[u8],
         exe_path: |byte_helpers|::DynamicBytes,
-        needs_xtask: bool
+        needs_xtask: bool8
     ) -> |byte_helpers|::DynamicBytes
         blocks?
         crashes? Trap
@@ -928,7 +928,7 @@ machine run_self_subcommand(
             true ->
                 match |dyn|::read_env_unlimited("OMEGA_XTASK_BIN", make_bytes_from_slice("")) {
                     |dyn|::FileReadOutcome::Ok { buffer as env_bin } -> {
-                        let has_env_bin: bool = env_bin.length > 0;
+                        let has_env_bin: bool8 = env_bin.length > 0;
                         match has_env_bin {
                             true -> {
                                 |byte_helpers|::buffer_release(move exe_path);
@@ -949,7 +949,7 @@ machine run_self_subcommand(
 
         machine is_xtask_executable(
             path: @[u8]
-        ) -> bool
+        ) -> bool8
             reaches none {
             let name_span: |byte_helpers|::ByteSpan = |byte_helpers|::path_file_name_span(path);
             let name_slice: @[u8] = @path[name_span.start..name_span.end_offset];
@@ -989,7 +989,7 @@ machine run_self_subcommand(
             reaches |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
             let exe_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@exe_path.run);
             let exe_slice: @[u8] = @exe_view[0..|byte_helpers|::min_u64(exe_path.length, exe_view.length)];
-            let already_xtask: bool = is_xtask_executable(exe_slice);
+            let already_xtask: bool8 = is_xtask_executable(exe_slice);
             let parent_end: u64 = match |byte_helpers|::last_separator_index(exe_slice) {
                 |byte_helpers|::FindOutcome::Found { index } -> |byte_helpers|::min_u64(index, exe_slice.length),
                 |byte_helpers|::FindOutcome::NotFound -> 0
@@ -1054,12 +1054,12 @@ machine run_self_subcommand(
 
 public machine build_packet(
     repo_root: @[u8],
-    has_base: bool,
+    has_base: bool8,
     base_arg: @[u8],
     target_arg: @[u8],
     max_diff_lines: u64,
-    no_diff: bool,
-    skip_gates: bool,
+    no_diff: bool8,
+    skip_gates: bool8,
     packet_out: |byte_helpers|::DynamicBytes
 ) -> PacketBuildOutcome
     blocks?
@@ -1078,8 +1078,8 @@ public machine build_packet(
         base_rev_bytes: |byte_helpers|::DynamicBytes,
         target_arg: @[u8],
         max_diff_lines: u64,
-        no_diff: bool,
-        skip_gates: bool,
+        no_diff: bool8,
+        skip_gates: bool8,
         packet_out: |byte_helpers|::DynamicBytes
     ) -> PacketBuildOutcome
         blocks?
@@ -1122,8 +1122,8 @@ public machine build_packet(
         head_rev_bytes: |byte_helpers|::DynamicBytes,
         target_arg: @[u8],
         max_diff_lines: u64,
-        no_diff: bool,
-        skip_gates: bool,
+        no_diff: bool8,
+        skip_gates: bool8,
         packet_out: |byte_helpers|::DynamicBytes
     ) -> PacketBuildOutcome
         blocks?
@@ -1180,7 +1180,7 @@ public machine build_packet(
                 ];
                 let target_ahead_outcome: |dyn|::UnlimitedCommandResult = blocks? run_git_capture(repo_root, @target_ahead_args[..]);
                 |byte_helpers|::buffer_release(move range_target);
-                mutable has_target_ahead: bool = false;
+                mutable has_target_ahead: bool8 = false;
                 mutable target_ahead_count: u64 = 0;
                 match target_ahead_outcome.succeeded && target_ahead_outcome.exit_code == 0 {
                     false -> {},
@@ -1257,12 +1257,12 @@ public machine build_packet(
         head_rev_bytes: |byte_helpers|::DynamicBytes,
         ahead_count: u64,
         target_arg: @[u8],
-        has_target_ahead: bool,
+        has_target_ahead: bool8,
         target_ahead_count: u64,
         summary: NumStatSummary,
         max_diff_lines: u64,
-        no_diff: bool,
-        skip_gates: bool,
+        no_diff: bool8,
+        skip_gates: bool8,
         packet_out: |byte_helpers|::DynamicBytes
     ) -> PacketBuildOutcome
         blocks?
@@ -1369,7 +1369,7 @@ public machine build_packet(
         short_base: @[u8],
         ahead_count: u64,
         target_arg: @[u8],
-        has_target_ahead: bool,
+        has_target_ahead: bool8,
         target_ahead_count: u64,
         overlaps: @|dyn|::StringList
     ) -> |byte_helpers|::DynamicBytes
@@ -1420,8 +1420,8 @@ public machine build_packet(
         base_rev: @[u8],
         summary: @NumStatSummary,
         max_diff_lines: u64,
-        no_diff: bool,
-        skip_gates: bool,
+        no_diff: bool8,
+        skip_gates: bool8,
         packet_out: |byte_helpers|::DynamicBytes
     ) -> PacketBuildOutcome
         blocks?
@@ -1941,7 +1941,7 @@ public machine run_cli_from_list(
     machine has_help_flag(
         arguments: @|dyn|::StringList,
         position: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         reaches none {
         transition position < arguments.count {
@@ -1977,15 +1977,15 @@ public machine run_cli_from_list(
     machine parse_and_execute(
         arguments: @|dyn|::StringList,
         position: u64,
-        has_base: bool,
+        has_base: bool8,
         base_index: u64,
-        has_target: bool,
+        has_target: bool8,
         target_index: u64,
-        has_out: bool,
+        has_out: bool8,
         out_index: u64,
         max_diff_lines: u64,
-        no_diff: bool,
-        skip_gates: bool
+        no_diff: bool8,
+        skip_gates: bool8
     ) -> i32
         blocks?
         crashes? Trap
@@ -2135,15 +2135,15 @@ public machine run_cli_from_list(
 
     machine execute_packet(
         arguments: @|dyn|::StringList,
-        has_base: bool,
+        has_base: bool8,
         base_index: u64,
-        has_target: bool,
+        has_target: bool8,
         target_index: u64,
-        has_out: bool,
+        has_out: bool8,
         out_index: u64,
         max_diff_lines: u64,
-        no_diff: bool,
-        skip_gates: bool
+        no_diff: bool8,
+        skip_gates: bool8
     ) -> i32
         blocks?
         crashes? Trap
@@ -2206,7 +2206,7 @@ public machine run_cli_from_list(
 
     machine finish_packet_outcome(
         arguments: @|dyn|::StringList,
-        has_out: bool,
+        has_out: bool8,
         out_index: u64,
         outcome: PacketBuildOutcome
     ) -> i32
@@ -2238,7 +2238,7 @@ public machine run_cli_from_list(
                         let out_arg: @[u8] = @f_text_view[out_span.start..out_span.end_offset];
                         let pkt_w_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@packet.run);
                         let pkt_w_slice: @[u8] = @pkt_w_view[0..|byte_helpers|::min_u64(packet.length, pkt_w_view.length)];
-                        let parent_ok: bool = match blocks? |byte_helpers|::ensure_parent_directory(out_arg) {
+                        let parent_ok: bool8 = match blocks? |byte_helpers|::ensure_parent_directory(out_arg) {
                             |byte_helpers|::WriteOutcome::Ok -> true,
                             |byte_helpers|::WriteOutcome::InvalidPath -> false,
                             |byte_helpers|::WriteOutcome::Failed -> false

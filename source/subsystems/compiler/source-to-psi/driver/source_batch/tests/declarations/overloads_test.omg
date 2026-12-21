@@ -52,19 +52,19 @@ machine declarations(
 public machine test_file_local_overload_declarations()
     satisfies OverloadTests::run
     crashes? Trap {
-    declarations("choose", "machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool) -> bool { x }\nmachine main() {}\n", false, 0);
+    declarations("choose", "machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool8) -> bool8 { x }\nmachine main() {}\n", false, 0);
     declarations(
         "choose",
-        "machine choose<'text>(x: @'text u8) -> u8 { 1u8 }\nmachine choose<'text>(x: @'text bool) -> u8 { 2u8 }\nmachine main() {}\n",
+        "machine choose<'text>(x: @'text u8) -> u8 { 1u8 }\nmachine choose<'text>(x: @'text bool8) -> u8 { 2u8 }\nmachine main() {}\n",
         false,
         0
     );
     declarations("choose", "machine choose(x: u8) -> u8 { x }\nmachine choose(x: u8) -> u8 { x }\nmachine main() {}\n", true, 42);
-    declarations("choose", "machine choose(x: u8) -> u8 { x }\nmachine choose(y: u8) -> bool { true }\nmachine main() {}\n", true, 42);
+    declarations("choose", "machine choose(x: u8) -> u8 { x }\nmachine choose(y: u8) -> bool8 { true }\nmachine main() {}\n", true, 42);
     declarations("choose", "data Byte = u8;\nmachine choose(x: Byte) -> u8 { x }\nmachine choose(y: u8) -> u8 { y }\nmachine main() {}\n", true, 60);
     declarations(
         "choose",
-        "machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool) -> bool { x }\nmachine choose(y: u8) -> u8 { y }\nmachine main() {}\n",
+        "machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool8) -> bool8 { x }\nmachine choose(y: u8) -> u8 { y }\nmachine main() {}\n",
         true,
         80
     );
@@ -117,7 +117,7 @@ public machine test_ambiguous_machine_name_and_conflicting_constant()
     crashes? Trap {
     mutable parsed: |syntax|::ParsedText;
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
-    let bare: @[u8] = "machine choose(x:u8) -> u8 { x } machine choose(x:bool) -> bool { x } machine main() { let f:u8 = choose; }";
+    let bare: @[u8] = "machine choose(x:u8) -> u8 { x } machine choose(x:bool8) -> bool8 { x } machine main() { let f:u8 = choose; }";
     check(|syntax|::parse_text(bare, @mutable parsed) in |syntax|::ParseResult::Complete);
     |envelope|::resolve_parsed_file(bare, @parsed.roots, @mutable resolved);
     check(resolved.refusal.kind == |symbols|::REFUSAL_AMBIGUOUS_NAME);
@@ -143,7 +143,7 @@ public machine test_qualified_overloads_keep_the_full_machine_path()
     check(group_size(@resolved, name, 0, 0) == 8);
     check(group_size(@resolved, other, 0, 0) == 0);
 
-    let duplicate: @[u8] = "machine N::convert(x:u8) -> u8 { x } machine N::convert(y:u8) -> bool { true }";
+    let duplicate: @[u8] = "machine N::convert(x:u8) -> u8 { x } machine N::convert(y:u8) -> bool8 { true }";
     check(|syntax|::parse_text(duplicate, @mutable parsed) in |syntax|::ParseResult::Complete);
     |envelope|::resolve_parsed_file(duplicate, @parsed.roots, @mutable resolved);
     check(|symbols|::is_ok(@resolved));

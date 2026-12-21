@@ -572,8 +572,8 @@ public machine test_negated_identity_forms_a_domain_fact()
         }
     };
     identity_case(
-        "use {omega}/language/core/proof/foundation.omg as proof; data Pair { pos: u64; neg: bool; } domain Pair::NonZero requires !|proof|::Identity::<u64>(self.pos, self.neg);language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
-        168,
+        "use {omega}/language/core/proof/foundation.omg as proof; data Pair { pos: u64; neg: bool8; } domain Pair::NonZero requires !|proof|::Identity::<u64>(self.pos, self.neg);language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        169,
         |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH,
         |typed_side|::TY_KIND_INT
     );
@@ -595,14 +595,14 @@ public machine test_identity_keeps_the_written_carrier_and_proof_sort()
         |typed_side|::TY_KIND_INT
     );
     identity_case(
-        "use {omega}/language/core/proof/foundation.omg as proof; machine check(x: u64) requires |proof|::Identity::<bool>(x, x) { }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
-        123,
+        "use {omega}/language/core/proof/foundation.omg as proof; machine check(x: u64) requires |proof|::Identity::<bool8>(x, x) { }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        124,
         |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH,
         |typed_side|::TY_KIND_INT
     );
     identity_case(
-        "use {omega}/language/core/proof/foundation.omg as proof; machine check(x: u64, y: bool) requires |proof|::Identity::<u64>(x, y) { }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
-        131,
+        "use {omega}/language/core/proof/foundation.omg as proof; machine check(x: u64, y: bool8) requires |proof|::Identity::<u64>(x, y) { }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        132,
         |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH,
         |typed_side|::TY_KIND_INT
     );
@@ -636,8 +636,8 @@ public machine test_identity_checks_its_application_only_in_proof_position()
         |typed_side|::TY_KIND_INT
     );
     identity_case(
-        "use {omega}/language/core/proof/foundation.omg as proof; machine check(x: u64) -> bool { |proof|::Identity::<u64>(x, x) }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
-        121,
+        "use {omega}/language/core/proof/foundation.omg as proof; machine check(x: u64) -> bool8 { |proof|::Identity::<u64>(x, x) }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        122,
         |typed_side|::TYPE_REFUSAL_UNRESOLVED_SYMBOL,
         |typed_side|::TY_KIND_INT
     );
@@ -962,7 +962,7 @@ public machine test_identity_checks_later_machine_signatures()
     mutable output: [|type_batch|::TypedPage; 2];
     let valid: @[u8] = "use {omega}/language/core/proof/foundation.omg as proof; data Pair { left: u64; right: u64; } let same(pair: Pair): |proof|::Type<0> = |proof|::Identity::<u64>(choose(pair.left, pair.right), pair.right); machine choose(first: u64, second: u64) -> u64 { first }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n";
     check(type_foundation(valid, 260, @mutable symbols, @mutable typed, @mutable output[..]) in |type_batch|::ModuleResult::Complete);
-    let invalid: @[u8] = "use {omega}/language/core/proof/foundation.omg as proof; data Pair { left: u64; right: u64; } let same(pair: Pair): |proof|::Type<0> = |proof|::Identity::<u64>(choose(pair.left, pair.right), pair.right); machine choose(first: u64, second: bool) -> u64 { first }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n";
+    let invalid: @[u8] = "use {omega}/language/core/proof/foundation.omg as proof; data Pair { left: u64; right: u64; } let same(pair: Pair): |proof|::Type<0> = |proof|::Identity::<u64>(choose(pair.left, pair.right), pair.right); machine choose(first: u64, second: bool8) -> u64 { first }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n";
     match type_foundation(invalid, 261, @mutable symbols, @mutable typed, @mutable output[..]) {
         |type_batch|::ModuleResult::Refused { source_id, refusal } ->
             check(source_id == 0 && refusal.kind == |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS),

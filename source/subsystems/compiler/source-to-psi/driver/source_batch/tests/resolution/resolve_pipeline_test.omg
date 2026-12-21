@@ -94,17 +94,17 @@ public machine test_membership_selects_the_variant_through_forward_aliases()
     crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
     let root: u32 = |envelope|::STAGE02_ROOT_SYMBOL;
-    let source: @[u8] = "data A { case One(value: u8); case Two; } machine f(x: A) -> bool { x in A::One }";
+    let source: @[u8] = "data A { case One(value: u8); case Two; } machine f(x: A) -> bool8 { x in A::One }";
     require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
     let carrier: u32 = |envelope|::resolved_lookup_symbol(@workspace, root, "A", |envelope|::STAGE02_NS_TYPE);
     let one: u32 = |envelope|::resolved_lookup_symbol(@workspace, carrier, "One", |envelope|::STAGE02_NS_VALUE);
     require_ok(one != 0 && workspace.resolved.expr_syms[1] == one);
-    let forward: @[u8] = "machine f(x: Alias) -> bool { x in Alias::One } data Alias = Next; data Next = A<u8>; data A<T> { case One(value: T); }";
+    let forward: @[u8] = "machine f(x: Alias) -> bool8 { x in Alias::One } data Alias = Next; data Next = A<u8>; data A<T> { case One(value: T); }";
     require_ok(|envelope|::parse_and_resolve_text(forward, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
     let target: u32 = |envelope|::resolved_lookup_symbol(@workspace, root, "A", |envelope|::STAGE02_NS_TYPE);
     let selected: u32 = |envelope|::resolved_lookup_symbol(@workspace, target, "One", |envelope|::STAGE02_NS_VALUE);
     require_ok(selected != 0 && workspace.resolved.expr_syms[1] == selected);
-    let external: @[u8] = "data A { case One; } machine f(x: A) -> bool { x in |m|::A::One }";
+    let external: @[u8] = "data A { case One; } machine f(x: A) -> bool8 { x in |m|::A::One }";
     require_ok(|envelope|::parse_and_resolve_text(external, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
     require_ok(workspace.resolved.expr_syms[1] == |envelope|::STAGE02_SYMBOL_NONE);
 }
@@ -114,22 +114,22 @@ public machine test_membership_selects_only_a_unique_visible_domain()
     crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
     let root: u32 = |envelope|::STAGE02_ROOT_SYMBOL;
-    let source: @[u8] = "data A {} data B {} domain A::Point; domain B::Point; machine f(x: A) -> bool { x in A :: Point }";
+    let source: @[u8] = "data A {} data B {} domain A::Point; domain B::Point; machine f(x: A) -> bool8 { x in A :: Point }";
     require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
     let point: u32 = |envelope|::resolved_lookup_symbol(@workspace, root, "A::Point", |envelope|::STAGE02_NS_DOMAIN);
     require_ok(point != 0 && workspace.resolved.expr_syms[1] == point);
-    let overloaded: @[u8] = "data A {} data B {} domain A::Point; domain B::Point; machine f(x: A) -> bool { x in Point }";
+    let overloaded: @[u8] = "data A {} data B {} domain A::Point; domain B::Point; machine f(x: A) -> bool8 { x in Point }";
     require_ok(|envelope|::parse_and_resolve_text(overloaded, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
     require_ok(workspace.resolved.expr_syms[1] == |envelope|::STAGE02_SYMBOL_NONE);
-    let bare: @[u8] = "data A {} domain A::Point; machine f(x: A) -> bool { x in Point }";
+    let bare: @[u8] = "data A {} domain A::Point; machine f(x: A) -> bool8 { x in Point }";
     require_ok(|envelope|::parse_and_resolve_text(bare, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
     let unique: u32 = |envelope|::resolved_lookup_symbol(@workspace, root, "A::Point", |envelope|::STAGE02_NS_DOMAIN);
     require_ok(unique != 0 && workspace.resolved.expr_syms[1] == unique);
-    let generic: @[u8] = "domain<T, P> T::Selected<P>; machine f(x: u32) -> bool { x in u32::Selected::<u8> }";
+    let generic: @[u8] = "domain<T, P> T::Selected<P>; machine f(x: u32) -> bool8 { x in u32::Selected::<u8> }";
     require_ok(|envelope|::parse_and_resolve_text(generic, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
     let selected: u32 = |envelope|::resolved_lookup_symbol(@workspace, root, "Selected", |envelope|::STAGE02_NS_DOMAIN);
     require_ok(selected != 0 && workspace.resolved.expr_syms[1] == selected);
-    let field: @[u8] = "data A { value: u8; } machine f(x: A) -> bool { x in A::value }";
+    let field: @[u8] = "data A { value: u8; } machine f(x: A) -> bool8 { x in A::value }";
     require_ok(|envelope|::parse_and_resolve_text(field, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
     require_ok(workspace.resolved.expr_syms[1] == |envelope|::STAGE02_SYMBOL_NONE);
 }
@@ -160,17 +160,17 @@ public machine test_membership_checks_the_operand_indices_and_ambiguity()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
-    let subject: @[u8] = "domain<T, P> T::Selected<P>; machine f() -> bool { missing in Selected::<u8> }";
+    let subject: @[u8] = "domain<T, P> T::Selected<P>; machine f() -> bool8 { missing in Selected::<u8> }";
     match |envelope|::parse_and_resolve_text(subject, @mutable workspace) {
         |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_UNDECLARED_IDENTIFIER),
         _ -> require_ok(false)
     };
-    let index: @[u8] = "domain<T, P> T::Selected<P>; machine f(x: u32) -> bool { x in Selected::<Unknown> }";
+    let index: @[u8] = "domain<T, P> T::Selected<P>; machine f(x: u32) -> bool8 { x in Selected::<Unknown> }";
     match |envelope|::parse_and_resolve_text(index, @mutable workspace) {
         |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_UNDECLARED_TYPE),
         _ -> require_ok(false)
     };
-    let source: @[u8] = "data A { case One; } domain<T> T::One; machine f(x: A) -> bool { x in A :: One::<u8> }";
+    let source: @[u8] = "data A { case One; } domain<T> T::One; machine f(x: A) -> bool8 { x in A :: One::<u8> }";
     match |envelope|::parse_and_resolve_text(source, @mutable workspace) {
         |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> {
             require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_AMBIGUOUS_MEMBERSHIP);
@@ -188,7 +188,7 @@ public machine test_case_membership_requires_the_selected_owner_and_no_indices()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
-    let same_leaf: @[u8] = "data A { case One; } data B { case One; } machine f(x: B) -> bool { x in A::One }";
+    let same_leaf: @[u8] = "data A { case One; } data B { case One; } machine f(x: B) -> bool8 { x in A::One }";
     match |envelope|::parse_resolve_and_type_text(same_leaf, @mutable workspace) {
         |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> {
             require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH);
@@ -196,35 +196,35 @@ public machine test_case_membership_requires_the_selected_owner_and_no_indices()
         },
         _ -> require_ok(false)
     };
-    let scalar: @[u8] = "data A { case One; } machine f(x: u8) -> bool { x in A::One }";
+    let scalar: @[u8] = "data A { case One; } machine f(x: u8) -> bool8 { x in A::One }";
     match |envelope|::parse_resolve_and_type_text(scalar, @mutable workspace) {
         |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
         _ -> require_ok(false)
     };
-    let indexed: @[u8] = "data A { case One; } machine f(x: A) -> bool { x in A::One::<u8> }";
+    let indexed: @[u8] = "data A { case One; } machine f(x: A) -> bool8 { x in A::One::<u8> }";
     match |envelope|::parse_resolve_and_type_text(indexed, @mutable workspace) {
         |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_ARITY_MISMATCH),
         _ -> require_ok(false)
     };
-    let applied: @[u8] = "data A<T> { case One(value: T); case Two; } machine f(x: A<u8>) -> bool { x in A::One }";
+    let applied: @[u8] = "data A<T> { case One(value: T); case Two; } machine f(x: A<u8>) -> bool8 { x in A::One }";
     require_ok(|envelope|::parse_resolve_and_type_text(applied, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
-    require_ok(workspace.typed.expr_types[1] == |envelope|::STAGE03_TYPE_BOOL);
+    require_ok(workspace.typed.expr_types[1] == |types|::find_boolean(@workspace.typed.pool, 8));
 }
 
 public machine test_case_membership_checks_the_tag_without_constructing_payload()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let source: @[u8] = "data A { case One(value: u8); case Two; } data Alias = A; machine f(x: @Alias) -> bool { x in Alias::One }";
+    let source: @[u8] = "data A { case One(value: u8); case Two; } data Alias = A; machine f(x: @Alias) -> bool8 { x in Alias::One }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 3);
     require_ok(workspace.lowered.insts[0].op == |lpir|::OP_PARAM && workspace.lowered.insts[1].op == |lpir|::OP_LOAD_LOCAL);
     let test: |lpir|::LoweredInst = workspace.lowered.insts[2];
-    require_ok(test.op == |lpir|::OP_CASE_TEST && test.type_id == |envelope|::STAGE03_TYPE_BOOL);
+    require_ok(test.op == |lpir|::OP_CASE_TEST && test.type_id == |types|::find_boolean(@workspace.typed.pool, 8));
     require_ok(test.arg_a == 2 && test.arg_b == 0 && test.imm_u64 == (workspace.resolved.expr_syms[1] as u64));
     require_ok(workspace.lowered.arg_count == 0);
 
-    let plain: @[u8] = "data A { case One; } data B { case One; } machine f(x: A) -> bool { x in A::One } machine g(y: B) -> bool { y in B::One }";
+    let plain: @[u8] = "data A { case One; } data B { case One; } machine f(x: A) -> bool8 { x in A::One } machine g(y: B) -> bool8 { y in B::One }";
     require_ok(|envelope|::parse_through_check_text(plain, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let first: |lpir|::LoweredInst = workspace.lowered.insts[2];
     let second: |lpir|::LoweredInst = workspace.lowered.insts[5];
@@ -246,7 +246,7 @@ public machine test_membership_refuses_an_unknown_target_during_typing()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
-    let unknown: @[u8] = "data A { case One; } machine f(x: A) -> bool { x in A::Missing }";
+    let unknown: @[u8] = "data A { case One; } machine f(x: A) -> bool8 { x in A::Missing }";
     match |envelope|::parse_resolve_and_type_text(unknown, @mutable workspace) {
         |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> {
             require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_DOMAIN_CARRIER);
@@ -254,9 +254,9 @@ public machine test_membership_refuses_an_unknown_target_during_typing()
         },
         _ -> require_ok(false)
     };
-    let wrong_owner: @[u8] = "data A {} domain A::Point; machine f(x: A) -> bool { x in Other::Point }";
+    let wrong_owner: @[u8] = "data A {} domain A::Point; machine f(x: A) -> bool8 { x in Other::Point }";
     require_ok(|envelope|::parse_resolve_and_type_text(wrong_owner, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
-    let bare: @[u8] = "data A { case One; } machine f(x: A) -> bool { x in One }";
+    let bare: @[u8] = "data A { case One; } machine f(x: A) -> bool8 { x in One }";
     require_ok(|envelope|::parse_resolve_and_type_text(bare, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
 }
 
@@ -264,21 +264,21 @@ public machine test_membership_uses_the_operand_to_choose_a_domain()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage04Workspace;
-    let forward: @[u8] = "machine f(x: u16) -> bool { x in Small } domain u16::Small; domain u8::Small;";
+    let forward: @[u8] = "machine f(x: u16) -> bool8 { x in Small } domain u16::Small; domain u8::Small;";
     require_ok(|envelope|::parse_through_prepare_text(forward, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
     require_ok(workspace.resolved.expr_syms[1] == 0 && workspace.prepared.metrics.domain_checks_count == 1);
     let selected: u32 = workspace.typed.membership_domains[1];
     require_ok(selected > 0 && (selected as u64) <= workspace.typed.sym_types.length);
     require_ok(workspace.typed.sym_types[(selected - 1) as u64] == workspace.typed.expr_types[0]);
-    let absent: @[u8] = "domain u8::Small; domain u16::Small; machine f(x: u32) -> bool { x in Small }";
+    let absent: @[u8] = "domain u8::Small; domain u16::Small; machine f(x: u32) -> bool8 { x in Small }";
     require_ok(|envelope|::parse_through_prepare_text(absent, @mutable workspace) in |envelope|::ParseThroughPrepareResult::TypeRefused);
     require_ok(workspace.typed.membership_domains[1] == 0);
-    let borrowed: @[u8] = "data A {} data B {} domain A::Point; domain B::Point; machine f(x: @A) -> bool { x in Point }";
+    let borrowed: @[u8] = "data A {} data B {} domain A::Point; domain B::Point; machine f(x: @A) -> bool8 { x in Point }";
     require_ok(|envelope|::parse_through_prepare_text(borrowed, @mutable workspace) in |envelope|::ParseThroughPrepareResult::TypeRefused);
-    let explicit: @[u8] = "data A {} data B {} domain A::Point; domain B::Point; machine f(x: @A) -> bool { x in A::Point }";
+    let explicit: @[u8] = "data A {} data B {} domain A::Point; domain B::Point; machine f(x: @A) -> bool8 { x in A::Point }";
     require_ok(|envelope|::parse_through_prepare_text(explicit, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
     require_ok(workspace.typed.membership_domains[1] != 0 && workspace.typed.membership_domains[1] == workspace.resolved.expr_syms[1]);
-    let ambiguous: @[u8] = "data A {} data Alias = A; domain A::Point; domain Alias::Point; machine f(x: A) -> bool { x in Point }";
+    let ambiguous: @[u8] = "data A {} data Alias = A; domain A::Point; domain Alias::Point; machine f(x: A) -> bool8 { x in Point }";
     match |envelope|::parse_through_prepare_text(ambiguous, @mutable workspace) {
         |envelope|::ParseThroughPrepareResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_DOMAIN_AMBIGUOUS),
         _ -> require_ok(false)
@@ -289,7 +289,7 @@ public machine test_membership_respects_fixed_carriers_and_written_indices()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage04Workspace;
-    let mismatch: @[u8] = "domain u8::Small; machine f(x: u16) -> bool { x in Small }";
+    let mismatch: @[u8] = "domain u8::Small; machine f(x: u16) -> bool8 { x in Small }";
     match |envelope|::parse_through_prepare_text(mismatch, @mutable workspace) {
         |envelope|::ParseThroughPrepareResult::TypeRefused { refusal } -> {
             require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_DOMAIN_CARRIER);
@@ -297,17 +297,17 @@ public machine test_membership_respects_fixed_carriers_and_written_indices()
         },
         _ -> require_ok(false)
     };
-    let literal: @[u8] = "domain u8::Small; machine f() -> bool { 5 in Small }";
+    let literal: @[u8] = "domain u8::Small; machine f() -> bool8 { 5 in Small }";
     require_ok(|envelope|::parse_through_prepare_text(literal, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
-    let applied: @[u8] = "domain<T, P> T::Selected<P>; machine f(x: u32) -> bool { x in Selected::<u8> }";
+    let applied: @[u8] = "domain<T, P> T::Selected<P>; machine f(x: u32) -> bool8 { x in Selected::<u8> }";
     require_ok(|envelope|::parse_through_prepare_text(applied, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
     require_ok(workspace.typed.membership_domains[1] == workspace.resolved.expr_syms[1] && workspace.prepared.metrics.domain_checks_count == 1);
-    let missing: @[u8] = "domain<T, P> T::Selected<P>; machine f(x: u32) -> bool { x in Selected }";
+    let missing: @[u8] = "domain<T, P> T::Selected<P>; machine f(x: u32) -> bool8 { x in Selected }";
     match |envelope|::parse_through_prepare_text(missing, @mutable workspace) {
         |envelope|::ParseThroughPrepareResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_ARITY_MISMATCH),
         _ -> require_ok(false)
     };
-    let excess: @[u8] = "domain u8::Small; machine f(x: u8) -> bool { x in Small::<u16> }";
+    let excess: @[u8] = "domain u8::Small; machine f(x: u8) -> bool8 { x in Small::<u16> }";
     require_ok(|envelope|::parse_through_prepare_text(excess, @mutable workspace) in |envelope|::ParseThroughPrepareResult::TypeRefused);
 }
 
@@ -315,7 +315,7 @@ public machine test_domain_const_parameter_types_are_visible_in_the_predicate()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
-    let source: @[u8] = "domain<const Bound: u64> u64::AtMost<Bound> requires self <= Bound; machine above() -> bool { 8u64 in u64::AtMost::<7> } machine exact() -> bool { 8u64 in AtMost::<8> }";
+    let source: @[u8] = "domain<const Bound: u64> u64::AtMost<Bound> requires self <= Bound; machine above() -> bool8 { 8u64 in u64::AtMost::<7> } machine exact() -> bool8 { 8u64 in AtMost::<8> }";
     require_ok(|envelope|::parse_resolve_and_type_text(source, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
     require_ok(workspace.typed.expr_types[0] == |envelope|::STAGE03_TYPE_U64);
     require_ok(workspace.typed.expr_types[1] == |envelope|::STAGE03_TYPE_U64);
@@ -328,9 +328,9 @@ public machine test_domain_const_indices_check_the_declared_value_type()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
-    let type_name: @[u8] = "domain<const Bound: u64> u64::AtMost<Bound>; machine f(x: u64) -> bool { x in AtMost::<bool> }";
-    let narrow: @[u8] = "domain<const Bound: u64> u64::AtMost<Bound>; machine f(x: u64) -> bool { x in AtMost::<8u8> }";
-    let wrong_fact: @[u8] = "domain<const Bound: u64> u64::AtMost<Bound>; domain u64::Small requires self in AtMost::<bool>;";
+    let type_name: @[u8] = "domain<const Bound: u64> u64::AtMost<Bound>; machine f(x: u64) -> bool8 { x in AtMost::<bool8> }";
+    let narrow: @[u8] = "domain<const Bound: u64> u64::AtMost<Bound>; machine f(x: u64) -> bool8 { x in AtMost::<8u8> }";
+    let wrong_fact: @[u8] = "domain<const Bound: u64> u64::AtMost<Bound>; domain u64::Small requires self in AtMost::<bool8>;";
     refuse(type_name, @mutable workspace);
     refuse(narrow, @mutable workspace);
     refuse(wrong_fact, @mutable workspace);
@@ -360,9 +360,9 @@ public machine test_domain_const_indices_use_the_generic_machines_parameter_type
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
-    let valid: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; machine f<const K: u64>(x: u64) -> bool { x in AtMost::<K> }";
+    let valid: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; machine f<const K: u64>(x: u64) -> bool8 { x in AtMost::<K> }";
     require_ok(|envelope|::parse_resolve_and_type_text(valid, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
-    let wrong: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; machine f<const K: u8>(x: u64) -> bool { x in AtMost::<K> }";
+    let wrong: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; machine f<const K: u8>(x: u64) -> bool8 { x in AtMost::<K> }";
     match |envelope|::parse_resolve_and_type_text(wrong, @mutable workspace) {
         |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> {
             require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH);
@@ -384,7 +384,7 @@ public machine test_domain_predicates_bind_the_subject_and_forward_names()
     require_ok(workspace.typed.expr_types[2] == |envelope|::STAGE03_TYPE_BOOL && workspace.typed.expr_types[5] == |envelope|::STAGE03_TYPE_BOOL);
     let field: @[u8] = "data Player { health: u64; } domain Player::Alive requires self.health > 0;";
     require_ok(|envelope|::parse_resolve_and_type_text(field, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
-    let nested: @[u8] = "domain bool::Maybe requires (self in Live) || false; domain bool::Live requires self;";
+    let nested: @[u8] = "domain bool8::Maybe requires (self in Live) || false; domain bool8::Live requires self;";
     require_ok(|envelope|::parse_resolve_and_type_text(nested, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
 }
 
@@ -392,7 +392,7 @@ public machine test_domain_membership_evaluates_the_subject_once_even_without_cl
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let bounds: @[u8] = "domain u64::Small requires self > zero, self < 9u64; const zero: u64 = 0u64; machine tick() -> u64 { 4u64 } machine f() -> bool { tick() in Small }";
+    let bounds: @[u8] = "domain u64::Small requires self > zero, self < 9u64; const zero: u64 = 0u64; machine tick() -> u64 { 4u64 } machine f() -> bool8 { tick() in Small }";
     require_ok(|envelope|::parse_through_check_text(bounds, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 7);
     // tick returns value 1. Both comparisons in f consume the same call result, value 2.
@@ -405,7 +405,7 @@ public machine test_domain_membership_evaluates_the_subject_once_even_without_cl
     require_ok(both.op == |lpir|::OP_LOG_AND && both.arg_a == 4 && both.arg_b == 6);
     require_ok(workspace.lowered.blocks[1].term_val_a == 7);
 
-    let empty: @[u8] = "domain u64::Any; machine tick() -> u64 { 4u64 } machine f() -> bool { tick() in Any }";
+    let empty: @[u8] = "domain u64::Any; machine tick() -> u64 { 4u64 } machine f() -> bool8 { tick() in Any }";
     require_ok(|envelope|::parse_through_check_text(empty, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 3);
     require_ok(workspace.lowered.insts[1].op == |lpir|::OP_CALL);
@@ -417,7 +417,7 @@ public machine test_indexed_domain_rebinds_each_closed_argument()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let source: @[u8] = "domain<const Bound: u64> u64::AtMost<Bound> requires self <= Bound; machine f() -> bool { (8u64 in u64::AtMost::<7>) || (8u64 in AtMost::<8>) }";
+    let source: @[u8] = "domain<const Bound: u64> u64::AtMost<Bound> requires self <= Bound; machine f() -> bool8 { (8u64 in u64::AtMost::<7>) || (8u64 in AtMost::<8>) }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 9);
     require_ok(workspace.lowered.insts[1].op == |lpir|::OP_CONST_UINT && workspace.lowered.insts[1].imm_u64 == 7);
@@ -435,7 +435,7 @@ public machine test_indexed_domain_facts_keep_the_outer_parameter()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let nested: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; domain<const N: u64> u64::Except<N> requires self in AtMost::<9>, self != N; machine f() -> bool { 4u64 in Except::<6> }";
+    let nested: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; domain<const N: u64> u64::Except<N> requires self in AtMost::<9>, self != N; machine f() -> bool8 { 4u64 in Except::<6> }";
     require_ok(|envelope|::parse_through_check_text(nested, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 6);
     require_ok(workspace.lowered.insts[1].imm_u64 == 6 && workspace.lowered.insts[2].imm_u64 == 9);
@@ -450,7 +450,7 @@ public machine test_indexed_domain_prepares_each_fact_over_one_subject()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let shared: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; domain u64::Both requires self in AtMost::<9> & AtMost::<7>; machine f() -> bool { 4u64 in Both }";
+    let shared: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; domain u64::Both requires self in AtMost::<9> & AtMost::<7>; machine f() -> bool8 { 4u64 in Both }";
     require_ok(|envelope|::parse_through_check_text(shared, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 6);
     require_ok(workspace.lowered.insts[1].imm_u64 == 9 && workspace.lowered.insts[3].imm_u64 == 7);
@@ -462,7 +462,7 @@ public machine test_indexed_domain_folds_and_binds_multiple_constants()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let bounds: @[u8] = "domain<const L: u64, const H: u64> u64::Between<L, H> requires self >= L, self <= H; machine f() -> bool { 5u64 in Between::<1, 3u64 + 4u64> }";
+    let bounds: @[u8] = "domain<const L: u64, const H: u64> u64::Between<L, H> requires self >= L, self <= H; machine f() -> bool8 { 5u64 in Between::<1, 3u64 + 4u64> }";
     require_ok(|envelope|::parse_through_check_text(bounds, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 6);
     require_ok(workspace.lowered.insts[1].imm_u64 == 1 && workspace.lowered.insts[2].imm_u64 == 7);
@@ -475,12 +475,12 @@ public machine test_indexed_domain_rejects_overflow_and_undefined_constants()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let outside: @[u8] = "domain<const N: u8> u64::Bound<N> requires N != 0u8; machine f() -> bool { 2u64 in Bound::<256> }";
+    let outside: @[u8] = "domain<const N: u8> u64::Bound<N> requires N != 0u8; machine f() -> bool8 { 2u64 in Bound::<256> }";
     match |envelope|::parse_through_check_text(outside, @mutable workspace) {
         |envelope|::ParseThroughCheckResult::PrepareRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE04_REFUSAL_CONST_OVERFLOW),
         _ -> require_ok(false)
     };
-    let invalid: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; machine f() -> bool { 4u64 in AtMost::<1u64 / 0u64> }";
+    let invalid: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; machine f() -> bool8 { 4u64 in AtMost::<1u64 / 0u64> }";
     match |envelope|::parse_through_check_text(invalid, @mutable workspace) {
         |envelope|::ParseThroughCheckResult::PrepareRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE04_REFUSAL_DIV_BY_ZERO),
         _ -> require_ok(false)
@@ -513,8 +513,8 @@ public machine test_domain_index_checks_only_the_folded_result()
     require_ok(|envelope|::parse_through_prepare_text(fits, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
     overflow(above, @mutable workspace);
     overflow(below, @mutable workspace);
-    let high: @[u8] = "domain<const N: i8> u64::D<N>; machine main() { let ok: bool = 4u64 in D::<128>; }";
-    let low: @[u8] = "domain<const N: i8> u64::D<N>; machine main() { let ok: bool = 4u64 in D::<-129>; }";
+    let high: @[u8] = "domain<const N: i8> u64::D<N>; machine main() { let ok: bool8 = 4u64 in D::<128>; }";
+    let low: @[u8] = "domain<const N: i8> u64::D<N>; machine main() { let ok: bool8 = 4u64 in D::<-129>; }";
     overflow(high, @mutable workspace);
     overflow(low, @mutable workspace);
 
@@ -535,7 +535,7 @@ public machine test_indexed_domain_keeps_an_uninstantiated_parameter_symbolic()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let symbolic: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; machine f<const K: u64>(x: u64) -> bool { x in AtMost::<K> } machine g() -> u64 { 42u64 }";
+    let symbolic: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; machine f<const K: u64>(x: u64) -> bool8 { x in AtMost::<K> } machine g() -> u64 { 42u64 }";
     require_ok(|envelope|::parse_through_check_text(symbolic, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.prepared.metrics.domain_checks_count == 1);
     require_ok(workspace.lowered.machine_count == 1 && workspace.lowered.inst_count == 1);
@@ -546,8 +546,8 @@ public machine test_indexed_domain_requires_parameters_in_declaration_order()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let duplicate: @[u8] = "domain<const A: u64, const B: u64> u64::D<A,A> requires self <= A; machine f() -> bool { 4u64 in D::<2,8> }";
-    let reversed: @[u8] = "domain<const A: u64, const B: u64> u64::D<B,A> requires self <= A; machine f() -> bool { 4u64 in D::<2,8> }";
+    let duplicate: @[u8] = "domain<const A: u64, const B: u64> u64::D<A,A> requires self <= A; machine f() -> bool8 { 4u64 in D::<2,8> }";
+    let reversed: @[u8] = "domain<const A: u64, const B: u64> u64::D<B,A> requires self <= A; machine f() -> bool8 { 4u64 in D::<2,8> }";
     require_ok(|envelope|::parse_through_check_text(duplicate, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
     require_ok(|envelope|::parse_through_check_text(reversed, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
 }
@@ -557,7 +557,7 @@ public machine test_indexed_domain_checks_arithmetic_before_substitution()
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let unused: @[u8] = "domain<const N: u8> u8::Bound<N> requires self / N == 1u8; machine f() {}";
-    let applied: @[u8] = "domain<const N: u8> u8::Bound<N> requires self / N == 1u8; machine f() -> bool { 3u8 in Bound::<3> }";
+    let applied: @[u8] = "domain<const N: u8> u8::Bound<N> requires self / N == 1u8; machine f() -> bool8 { 3u8 in Bound::<3> }";
     require_ok(|envelope|::parse_through_check_text(unused, @mutable workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
     require_ok(|envelope|::parse_through_check_text(applied, @mutable workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
 }
@@ -566,7 +566,7 @@ public machine test_domain_predicate_rebinds_self_for_each_membership()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let source: @[u8] = "domain bool::Live requires self; machine f(x: bool, y: bool) -> bool { (x in Live) && (y in Live) }";
+    let source: @[u8] = "domain bool8::Live requires self; machine f(x: bool8, y: bool8) -> bool8 { (x in Live) && (y in Live) }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 7);
     let left: |lpir|::LoweredInst = workspace.lowered.insts[2];
@@ -581,7 +581,7 @@ public machine test_domain_predicate_replays_the_selected_case_fact()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let source: @[u8] = "data Player { case Alive; case Dead; } domain Player::Ready requires self in Player::Alive; machine f(x: Player) -> bool { x in Ready }";
+    let source: @[u8] = "data Player { case Alive; case Dead; } domain Player::Ready requires self in Player::Alive; machine f(x: Player) -> bool8 { x in Ready }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 3);
     require_ok(workspace.lowered.insts[1].op == |lpir|::OP_LOAD_LOCAL);
@@ -594,7 +594,7 @@ public machine test_domain_predicates_compose_and_restore_the_outer_subject()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let nested: @[u8] = "domain u64::Small requires self < 8u64; domain u64::Positive requires self > 1u64; domain u64::Both requires self in Small & Positive, self != 6u64; machine f(x: u64) -> bool { x in Both }";
+    let nested: @[u8] = "domain u64::Small requires self < 8u64; domain u64::Positive requires self > 1u64; domain u64::Both requires self in Small & Positive, self != 6u64; machine f(x: u64) -> bool8 { x in Both }";
     require_ok(|envelope|::parse_through_check_text(nested, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 10);
     require_ok(workspace.lowered.insts[3].op == |lpir|::OP_LT && workspace.lowered.insts[3].arg_a == 2);
@@ -608,11 +608,11 @@ public machine test_domain_membership_reads_the_carrier_and_checks_literal_width
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let borrowed: @[u8] = "domain bool::Live requires self; machine f(x: @bool) -> bool { x in Live }";
+    let borrowed: @[u8] = "domain bool8::Live requires self; machine f(x: @bool8) -> bool8 { x in Live }";
     require_ok(|envelope|::parse_through_check_text(borrowed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 3);
     require_ok(workspace.lowered.insts[2].op == |lpir|::OP_DEREF && workspace.lowered.insts[2].arg_a == 2);
-    let large: @[u8] = "domain u8::Small requires self < 9; machine f() -> bool { 256 in Small }";
+    let large: @[u8] = "domain u8::Small requires self < 9; machine f() -> bool8 { 256 in Small }";
     require_ok(|envelope|::parse_through_check_text(large, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
 }
 
@@ -620,7 +620,7 @@ public machine test_short_circuit_value_in_a_call_argument()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let source: @[u8] = "machine tick(x: bool) -> bool { x } machine choose(a: bool, b: bool, c: bool) -> bool { tick(a || b && tick(c)) }";
+    let source: @[u8] = "machine tick(x: bool8) -> bool8 { x } machine choose(a: bool8, b: bool8, c: bool8) -> bool8 { tick(a || b && tick(c)) }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let ir: @|lpir|::LoweredProgram = @workspace.lowered;
     require_ok(ir.block_count == 7 && ir.inst_count == 13);
@@ -641,11 +641,11 @@ public machine test_crash_arms_have_no_normal_result()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let guarded: @[u8] = "machine must(x: bool) -> bool crashes? Trap { transition x { true -> true, false -> { crash Trap; } } }";
+    let guarded: @[u8] = "machine must(x: bool8) -> bool8 crashes? Trap { transition x { true -> true, false -> { crash Trap; } } }";
     require_ok(|envelope|::parse_through_check_text(guarded, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-    let wrong: @[u8] = "machine must(x: bool) -> bool crashes? Trap { transition x { true -> 7u64, false -> { crash Trap; } } }";
+    let wrong: @[u8] = "machine must(x: bool8) -> bool8 crashes? Trap { transition x { true -> 7u64, false -> { crash Trap; } } }";
     require_ok(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::TypeRefused);
-    let missing: @[u8] = "machine must(x: bool) -> bool { transition x { true -> true, false -> { crash Trap; } } }";
+    let missing: @[u8] = "machine must(x: bool8) -> bool8 { transition x { true -> true, false -> { crash Trap; } } }";
     require_ok(|envelope|::parse_through_check_text(missing, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
 }
 
@@ -655,8 +655,8 @@ public machine test_application_publishes_short_circuit_values()
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
-    let conjunction: @[u8] = "machine must(x: bool) -> bool crashes? Trap { transition x { true -> true, false -> { crash Trap; } } } machine main() crashes? Trap { let open: bool = false; let result: bool = open && must(open); transition result { false -> {}, true -> { crash Trap; } } }";
-    let disjunction: @[u8] = "machine must(x: bool) -> bool crashes? Trap { transition x { true -> true, false -> { crash Trap; } } } machine main() crashes? Trap { let open: bool = true; let result: bool = open || must(!open); transition result { true -> {}, false -> { crash Trap; } } }";
+    let conjunction: @[u8] = "machine must(x: bool8) -> bool8 crashes? Trap { transition x { true -> true, false -> { crash Trap; } } } machine main() crashes? Trap { let open: bool8 = false; let result: bool8 = open && must(open); transition result { false -> {}, true -> { crash Trap; } } }";
+    let disjunction: @[u8] = "machine must(x: bool8) -> bool8 crashes? Trap { transition x { true -> true, false -> { crash Trap; } } } machine main() crashes? Trap { let open: bool8 = true; let result: bool8 = open || must(!open); transition result { true -> {}, false -> { crash Trap; } } }";
     check(conjunction, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check(disjunction, @mutable workspace, @mutable publication, @mutable bytes[..]);
 
@@ -678,7 +678,7 @@ public machine test_domain_call_binds_once_and_runs_for_each_subject()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let source: @[u8] = "domain bool::Live requires echo(self); machine echo(x: bool) -> bool { x } machine f(a: bool, b: bool) -> bool { (a in Live) && (b in Live) }";
+    let source: @[u8] = "domain bool8::Live requires echo(self); machine echo(x: bool8) -> bool8 { x } machine f(a: bool8, b: bool8) -> bool8 { (a in Live) && (b in Live) }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.prepared.metrics.call_sites_bound_count == 1);
     require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 11);
@@ -697,7 +697,7 @@ public machine test_domain_facts_share_the_prepared_call_and_its_result()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let source: @[u8] = "domain u64::Small requires self < 8u64; domain u64::Positive requires self > 1u64; machine tick(x: u64) -> u64 { x } domain u64::Both requires tick(self) in Small & Positive, self != 6u64; machine f(x: u64) -> bool { x in Both }";
+    let source: @[u8] = "domain u64::Small requires self < 8u64; domain u64::Positive requires self > 1u64; machine tick(x: u64) -> u64 { x } domain u64::Both requires tick(self) in Small & Positive, self != 6u64; machine f(x: u64) -> bool8 { x in Both }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.prepared.metrics.call_sites_bound_count == 1);
     require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 13);
@@ -915,7 +915,7 @@ public machine test_callable_alias_resolves_in_its_own_scope()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
-    let source: @[u8] = "data Visit<T> = machine<K>(ctx: @mutable T, key: @K) -> K; data More = machine(v: Visit<u64>) -> bool;";
+    let source: @[u8] = "data Visit<T> = machine<K>(ctx: @mutable T, key: @K) -> K; data More = machine(v: Visit<u64>) -> bool8;";
     require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
     let alias: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Visit", |envelope|::STAGE02_NS_TYPE);
     require_ok(alias != 0u32);
@@ -936,7 +936,7 @@ public machine test_callable_aliases_have_structural_machine_types()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
-    let source: @[u8] = "data Box<T> { value: T; } data Read = machine(x: Box<u64>, enabled: bool) -> u64; data Other = machine(x: Box<u64>, enabled: u64) -> u64; machine read(item: Box<u64>, flag: bool) -> u64 { 1u64 }";
+    let source: @[u8] = "data Box<T> { value: T; } data Read = machine(x: Box<u64>, enabled: bool8) -> u64; data Other = machine(x: Box<u64>, enabled: u64) -> u64; machine read(item: Box<u64>, flag: bool8) -> u64 { 1u64 }";
     require_ok(|envelope|::parse_resolve_and_type_text(source, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
     let alias: u32 = |envelope|::typed_lookup_symbol_type(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Read", |envelope|::STAGE02_NS_TYPE);
     let other: u32 = |envelope|::typed_lookup_symbol_type(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "Other", |envelope|::STAGE02_NS_TYPE);
@@ -1057,12 +1057,12 @@ public machine test_disjoint_bindings_and_initializers_can_reuse_names()
     crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
     require_ok(|envelope|::parse_and_resolve_text(
-        "machine f(flag: bool) -> u32 { match flag { true -> { let x: u32 = 1; x }, _ -> { let x: u32 = 2; x } } }",
+        "machine f(flag: bool8) -> u32 { match flag { true -> { let x: u32 = 1; x }, _ -> { let x: u32 = 2; x } } }",
         @mutable workspace
     ) in |envelope|::ParseAndResolveResult::Complete);
     require_ok(|envelope|::parse_and_resolve_text("machine f(input: u32) -> u32 { transition input { a if true -> a, a -> a } }", @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
     require_ok(|envelope|::parse_and_resolve_text(
-        "machine f(flag: bool) -> u32 { let x: u32 = match flag { _ -> { let x: u32 = 1; x } }; x }",
+        "machine f(flag: bool8) -> u32 { let x: u32 = match flag { _ -> { let x: u32 = 1; x } }; x }",
         @mutable workspace
     ) in |envelope|::ParseAndResolveResult::Complete);
     require_ok(|envelope|::parse_and_resolve_text(
@@ -1137,7 +1137,7 @@ public machine test_transition_compares_each_pattern_with_its_own_subject()
     let wrong: @[u8] = "machine choose(x: u64) -> u64 { transition x { false -> 1u64, _ -> 0u64 } }";
     require_ok(|envelope|::parse_through_prepare_text(wrong, @mutable workspace) in |envelope|::ParseThroughPrepareResult::TypeRefused);
     // Transition equality compares exact values across integer widths.
-    let tuple: @[u8] = "machine choose(x: bool, y: u8) -> u64 { transition (x, y) { (true, 4u64) -> 1u64, _ -> 0u64 } }";
+    let tuple: @[u8] = "machine choose(x: bool8, y: u8) -> u64 { transition (x, y) { (true, 4u64) -> 1u64, _ -> 0u64 } }";
     require_ok(|envelope|::parse_through_prepare_text(tuple, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
     require_ok(workspace.typed.expr_types[3] == |envelope|::STAGE03_TYPE_U64);
     let bad: @[u8] = "machine choose(x: u64) -> u64 { transition x { 10u64 / 0u64 -> 1u64, _ -> 0u64 } }";
@@ -1149,13 +1149,13 @@ public machine test_transition_types_and_prepares_field_tests_and_guards()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage04Workspace;
-    let borrowed: @[u8] = "data Packet<T> { case Hit(flag: bool, item: T); case Empty; } machine take(x: @Packet<u64>) -> u64 { transition x { Packet::Hit { flag: true, item } -> item, _ -> 0u64 } }";
+    let borrowed: @[u8] = "data Packet<T> { case Hit(flag: bool8, item: T); case Empty; } machine take(x: @Packet<u64>) -> u64 { transition x { Packet::Hit { flag: true, item } -> item, _ -> 0u64 } }";
     require_ok(|envelope|::parse_through_prepare_text(borrowed, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
-    let wrong: @[u8] = "data Packet<T> { case Hit(flag: bool, item: T); case Empty; } machine take(x: @Packet<u64>) -> u64 { transition x { Packet::Hit { flag: 2u64, item } -> item, _ -> 0u64 } }";
+    let wrong: @[u8] = "data Packet<T> { case Hit(flag: bool8, item: T); case Empty; } machine take(x: @Packet<u64>) -> u64 { transition x { Packet::Hit { flag: 2u64, item } -> item, _ -> 0u64 } }";
     require_ok(|envelope|::parse_through_prepare_text(wrong, @mutable workspace) in |envelope|::ParseThroughPrepareResult::TypeRefused);
     let guard: @[u8] = "data Pair { value: u64; } machine choose(x: Pair) -> u64 { transition x { Pair { value } if value -> value, _ -> 0u64 } }";
     require_ok(|envelope|::parse_through_prepare_text(guard, @mutable workspace) in |envelope|::ParseThroughPrepareResult::TypeRefused);
-    let tested: @[u8] = "machine mark() -> bool { true } data Packet { case Hit(flag: bool, item: u64); case Empty; } machine take(x: Packet) -> u64 { transition x { Packet::Hit { flag: mark(), item } if mark() -> item, _ -> 0u64 } }";
+    let tested: @[u8] = "machine mark() -> bool8 { true } data Packet { case Hit(flag: bool8, item: u64); case Empty; } machine take(x: Packet) -> u64 { transition x { Packet::Hit { flag: mark(), item } if mark() -> item, _ -> 0u64 } }";
     require_ok(|envelope|::parse_through_prepare_text(tested, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
     require_ok(workspace.prepared.metrics.call_sites_bound_count == 2);
 }
@@ -1164,13 +1164,13 @@ public machine test_prepare_dispatch_visits_guards_and_targets_once()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage04Workspace;
-    let guards: @[u8] = "machine allowed(x: u64) -> bool { x == 1u64 } machine sample(x: u64) -> u64 { x } machine choose(x: u64) -> u64 { transition { allowed(x) -> sample(x) +% 1u64, _ -> sample(2u64) +% x } }";
+    let guards: @[u8] = "machine allowed(x: u64) -> bool8 { x == 1u64 } machine sample(x: u64) -> u64 { x } machine choose(x: u64) -> u64 { transition { allowed(x) -> sample(x) +% 1u64, _ -> sample(2u64) +% x } }";
     require_ok(|envelope|::parse_through_prepare_text(guards, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
     require_ok(workspace.prepared.metrics.call_sites_bound_count == 3);
-    let subject: @[u8] = "machine allowed(x: u64) -> bool { x == 1u64 } machine sample(x: u64) -> u64 { x } machine choose(x: u64) -> u64 { transition allowed(x) { true -> sample(x) +% 1u64, false -> sample(2u64) +% x } }";
+    let subject: @[u8] = "machine allowed(x: u64) -> bool8 { x == 1u64 } machine sample(x: u64) -> u64 { x } machine choose(x: u64) -> u64 { transition allowed(x) { true -> sample(x) +% 1u64, false -> sample(2u64) +% x } }";
     require_ok(|envelope|::parse_through_prepare_text(subject, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
     require_ok(workspace.prepared.metrics.call_sites_bound_count == 3);
-    let guarded: @[u8] = "machine allowed(x: u64) -> bool { x == 1u64 } machine sample(x: u64) -> u64 { x } machine choose(x: u64) -> u64 { transition allowed(x) { true if allowed(2u64) -> sample(x) +% 1u64, _ -> sample(2u64) +% x } }";
+    let guarded: @[u8] = "machine allowed(x: u64) -> bool8 { x == 1u64 } machine sample(x: u64) -> u64 { x } machine choose(x: u64) -> u64 { transition allowed(x) { true if allowed(2u64) -> sample(x) +% 1u64, _ -> sample(2u64) +% x } }";
     require_ok(|envelope|::parse_through_prepare_text(guarded, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
     require_ok(workspace.prepared.metrics.call_sites_bound_count == 4);
 }
@@ -1179,10 +1179,10 @@ public machine test_prepare_dispatch_checks_arithmetic_inside_every_arm()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage04Workspace;
-    let target: @[u8] = "machine choose(flag: bool) -> u64 { transition flag { true -> 1u64, false -> 10u64 / 0u64 } }";
+    let target: @[u8] = "machine choose(flag: bool8) -> u64 { transition flag { true -> 1u64, false -> 10u64 / 0u64 } }";
     require_ok(|envelope|::parse_through_prepare_text(target, @mutable workspace) in |envelope|::ParseThroughPrepareResult::PrepareRefused);
     require_ok(workspace.prepared.refusal.kind == |envelope|::STAGE04_REFUSAL_DIV_BY_ZERO);
-    let guard: @[u8] = "machine choose(flag: bool) -> u64 { transition { 10u64 / 0u64 == 5u64 -> 1u64, _ -> 0u64 } }";
+    let guard: @[u8] = "machine choose(flag: bool8) -> u64 { transition { 10u64 / 0u64 == 5u64 -> 1u64, _ -> 0u64 } }";
     require_ok(|envelope|::parse_through_prepare_text(guard, @mutable workspace) in |envelope|::ParseThroughPrepareResult::PrepareRefused);
     require_ok(workspace.prepared.refusal.kind == |envelope|::STAGE04_REFUSAL_DIV_BY_ZERO);
 }
@@ -1277,7 +1277,7 @@ public machine test_generic_fields_keep_the_selected_declaration_through_lowerin
 public machine test_each_case_numbers_its_own_typed_fields()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
-    let source: @[u8] = "data Which { case Left(n: u64, flag: bool); case Right(flag: bool, n: u64); } machine f(x: Which) -> u64 { match x { Which::Left { n, .. } -> n, Which::Right { n, .. } -> n } }";
+    let source: @[u8] = "data Which { case Left(n: u64, flag: bool8); case Right(flag: bool8, n: u64); } machine f(x: Which) -> u64 { match x { Which::Left { n, .. } -> n, Which::Right { n, .. } -> n } }";
     mutable workspace: |envelope|::Stage04Workspace;
     require_ok(|envelope|::parse_through_prepare_text(source, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
     let count: u64 = workspace.parsed.roots.tables.expressions.count;
@@ -1545,7 +1545,7 @@ public machine test_defaulted_application_locals()
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let accepted: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     require_ok(accepted.ok && accepted.written > 0 && accepted.entry_machine_id == 1);
-    require_ok(|envelope|::parse_through_check_text("machine main() { let flag: bool; mutable n: i32; let x: u64; }", @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::parse_through_check_text("machine main() { let flag: bool8; mutable n: i32; let x: u64; }", @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let scalars: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     require_ok(scalars.ok && scalars.written > 0 && scalars.entry_machine_id == 1);
     workspace.lowered.locals[1].defaulted = false;
@@ -1566,7 +1566,7 @@ public machine test_defaulted_case_application()
     require_ok(workspace.lowered.locals[0].defaulted && workspace.lowered.insts[0].op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL);
     let first: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     require_ok(first.ok && first.written > 0);
-    let payload: @[u8] = "data Choice [copy] { case Full(value: u64, flag: bool); case Empty; } machine main() { mutable row: Choice; }";
+    let payload: @[u8] = "data Choice [copy] { case Full(value: u64, flag: bool8); case Empty; } machine main() { mutable row: Choice; }";
     require_ok(|envelope|::parse_through_check_text(payload, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.lowered.locals[0].defaulted && workspace.lowered.insts[0].op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL);
     let second: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
@@ -1674,7 +1674,7 @@ public machine test_alignment_observes_the_selected_location()
     require_ok(|envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]).ok);
     require_ok(publication.publication.input.struct_arg_count == 2 && publication.publication.input.struct_args[0].seg_count == 0);
     require_ok(publication.publication.input.struct_args[0].place_id == publication.publication.input.struct_args[1].place_id);
-    let flag: @[u8] = "machine main() crashes? Trap { let flag: bool = true; transition align_of(flag) == 1u64 { true -> {}, false -> { crash Trap; } } }";
+    let flag: @[u8] = "machine main() crashes? Trap { let flag: bool8 = true; transition align_of(flag) == 1u64 { true -> {}, false -> { crash Trap; } } }";
     require_ok(|envelope|::parse_through_check_text(flag, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(|envelope|::publish_checked_application("main", 1, @workspace, @mutable publication, @mutable bytes[..]).ok);
     let field: @[u8] = "data Row [copy] { pad: u8; word: u32; } machine main() crashes? Trap { let row: Row = Row { pad: 0u8, word: 17u32 }; transition align_of(row.word) >= 4u64 { true -> {}, false -> { crash Trap; } } }";
@@ -1785,7 +1785,7 @@ public machine test_fixed_byte_operands_share_only_visible_constants()
     require_ok(publication.publication.input.struct_ids[3] == 2 && publication.publication.input.struct_ids[4] == 3 && publication.publication.input.struct_ids[5] == 1);
     // A later block must define its own constants even when another
     // branch just emitted the same literal. Reuse the workspace as well.
-    let branches: @[u8] = "machine main() { let flag: bool = true; transition flag { true -> { let a: [u8; 2] = \"AA\"; }, false -> { let b: [u8; 2] = \"AA\"; } } }";
+    let branches: @[u8] = "machine main() { let flag: bool8 = true; transition flag { true -> { let a: [u8; 2] = \"AA\"; }, false -> { let b: [u8; 2] = \"AA\"; } } }";
     require_ok(|envelope|::parse_through_check_text(branches, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(|envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]).ok);
     require_ok(publication.publication.input.struct_id_count == 4);
@@ -1964,7 +1964,7 @@ public machine test_direct_record_and_case_construction()
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let accepted: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     require_ok(accepted.ok && accepted.written > 0);
-    let changed: @[u8] = "data Row [copy] { a: u64; b: bool; } machine main() crashes? Trap { mutable x: Row = Row { b: true, a: 7 }; x.a = 42; transition x.a == 42 { true -> {}, false -> { crash Trap; } } }";
+    let changed: @[u8] = "data Row [copy] { a: u64; b: bool8; } machine main() crashes? Trap { mutable x: Row = Row { b: true, a: 7 }; x.a = 42; transition x.a == 42 { true -> {}, false -> { crash Trap; } } }";
     require_ok(|envelope|::parse_through_check_text(changed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let written: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     require_ok(written.ok && written.written > 0 && !workspace.lowered.locals[0].defaulted);
@@ -2072,7 +2072,7 @@ public machine test_direct_application_reads_bound_fields()
     let unproved: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     require_ok(!unproved.ok && unproved.written == 0);
 
-    let record: @[u8] = "data Row [copy] { flag: bool; } machine main() crashes? Trap { let row: Row = Row { flag: true }; transition row { Row { flag } -> { transition flag { true -> {}, false -> { crash Trap; } } } } }";
+    let record: @[u8] = "data Row [copy] { flag: bool8; } machine main() crashes? Trap { let row: Row = Row { flag: true }; transition row { Row { flag } -> { transition flag { true -> {}, false -> { crash Trap; } } } } }";
     require_ok(|envelope|::parse_through_check_text(record, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let bound: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     require_ok(bound.ok && bound.written > 0);
@@ -2197,7 +2197,7 @@ public machine test_direct_application_joins_a_record_result()
     mutable work: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
-    let source: @[u8] = "data Row [copy] { value: u64; } machine read(flag: bool) -> u64 { let row: Row = match flag { true -> Row { value: 7 }, _ -> Row { value: 13 } }; row.value } machine main() crashes? Trap { transition read(true) == 7 && read(false) == 13 { true -> {}, false -> { crash Trap; } } }";
+    let source: @[u8] = "data Row [copy] { value: u64; } machine read(flag: bool8) -> u64 { let row: Row = match flag { true -> Row { value: 7 }, _ -> Row { value: 13 } }; row.value } machine main() crashes? Trap { transition read(true) == 7 && read(false) == 13 { true -> {}, false -> { crash Trap; } } }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
     let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @work, @mutable publication, @mutable bytes[..]);
     require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
@@ -2213,7 +2213,7 @@ public machine test_direct_application_joins_a_sum_result()
     mutable work: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
-    let source: @[u8] = "data Choice [copy] { case Empty; case Count(n: u64); } machine read(flag: bool) -> u64 { let item: Choice = match flag { true -> Choice::Count { n: 7 }, _ -> Choice::Empty }; transition item { Choice::Count { n } -> n, _ -> 0 } } machine main() crashes? Trap { transition read(true) == 7 && read(false) == 0 { true -> {}, false -> { crash Trap; } } }";
+    let source: @[u8] = "data Choice [copy] { case Empty; case Count(n: u64); } machine read(flag: bool8) -> u64 { let item: Choice = match flag { true -> Choice::Count { n: 7 }, _ -> Choice::Empty }; transition item { Choice::Count { n } -> n, _ -> 0 } } machine main() crashes? Trap { transition read(true) == 7 && read(false) == 0 { true -> {}, false -> { crash Trap; } } }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
     let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @work, @mutable publication, @mutable bytes[..]);
     require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
@@ -2377,9 +2377,9 @@ public machine test_variant_constructors_use_the_selected_case_payload()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
-    let valid: @[u8] = "data Item { case Empty; case Count(n: u64); case Flag(n: bool); } machine empty() -> Item { Item::Empty {} } machine number() -> Item { Item :: Count { n: 7 } } machine flag() -> Item { Item::Flag { n: true } }";
+    let valid: @[u8] = "data Item { case Empty; case Count(n: u64); case Flag(n: bool8); } machine empty() -> Item { Item::Empty {} } machine number() -> Item { Item :: Count { n: 7 } } machine flag() -> Item { Item::Flag { n: true } }";
     require_ok(|envelope|::parse_resolve_and_type_text(valid, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
-    let wrong_type: @[u8] = "data Item { case Count(n: u64); case Flag(n: bool); } machine bad() -> Item { Item::Flag { n: 7u64 } }";
+    let wrong_type: @[u8] = "data Item { case Count(n: u64); case Flag(n: bool8); } machine bad() -> Item { Item::Flag { n: 7u64 } }";
     match |envelope|::parse_resolve_and_type_text(wrong_type, @mutable workspace) {
         |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
         _ -> require_ok(false)
@@ -2411,13 +2411,13 @@ public machine test_applied_constructor_resolves_owner_and_case()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
-    let missing: @[u8] = "data Item<T> { case Flag(n: bool); } machine f() -> Item<u32> { Item::<u32>::Missing { n: true } }";
+    let missing: @[u8] = "data Item<T> { case Flag(n: bool8); } machine f() -> Item<u32> { Item::<u32>::Missing { n: true } }";
     require_ok(|envelope|::parse_resolve_and_type_text(missing, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::ResolveRefused);
-    let unknown: @[u8] = "data Item<T> { case Flag(n: bool); } machine f() -> Item<u32> { Item::<Missing>::Flag { n: true } }";
+    let unknown: @[u8] = "data Item<T> { case Flag(n: bool8); } machine f() -> Item<u32> { Item::<Missing>::Flag { n: true } }";
     require_ok(|envelope|::parse_resolve_and_type_text(unknown, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::ResolveRefused);
-    let arity: @[u8] = "data Item<T> { case Flag(n: bool); } machine f() -> Item<u32> { Item::<u32, bool>::Flag { n: true } }";
+    let arity: @[u8] = "data Item<T> { case Flag(n: bool8); } machine f() -> Item<u32> { Item::<u32, bool8>::Flag { n: true } }";
     require_ok(|envelope|::parse_resolve_and_type_text(arity, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::ResolveRefused);
-    let valid: @[u8] = "data Item<T> { case Flag(n: bool); } machine f() -> Item<u32> { Item::<u32>::Flag { n: true } }";
+    let valid: @[u8] = "data Item<T> { case Flag(n: bool8); } machine f() -> Item<u32> { Item::<u32>::Flag { n: true } }";
     require_ok(|envelope|::parse_resolve_and_type_text(valid, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
 }
 
@@ -2432,12 +2432,12 @@ public machine test_applied_case_payload_uses_the_owner_arguments()
         |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
         _ -> require_ok(false)
     };
-    let wrong_type: @[u8] = "data Item<T> { case Flag(n: bool); } machine f() -> Item<u32> { Item::<u64>::Flag { n: true } }";
+    let wrong_type: @[u8] = "data Item<T> { case Flag(n: bool8); } machine f() -> Item<u32> { Item::<u64>::Flag { n: true } }";
     match |envelope|::parse_resolve_and_type_text(wrong_type, @mutable workspace) {
         |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
         _ -> require_ok(false)
     };
-    let nested: @[u8] = "data Item<T> { case Flag(n: bool); } machine f() -> Item<Item<u32>> { Item::<Item<u32>>::Flag { n: true } }";
+    let nested: @[u8] = "data Item<T> { case Flag(n: bool8); } machine f() -> Item<Item<u32>> { Item::<Item<u32>>::Flag { n: true } }";
     require_ok(|envelope|::parse_resolve_and_type_text(nested, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
 }
 
@@ -2459,11 +2459,11 @@ public machine test_applied_record_arguments_reach_fields_and_members()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
-    let record: @[u8] = "data Pair<A, B> { first: A; second: B; } machine f() -> Pair<bool, u32> { Pair::<bool, u32> { first: true, second: 3u32 } }";
+    let record: @[u8] = "data Pair<A, B> { first: A; second: B; } machine f() -> Pair<bool8, u32> { Pair::<bool8, u32> { first: true, second: 3u32 } }";
     require_ok(|envelope|::parse_resolve_and_type_text(record, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
     let member: @[u8] = "data Box<T> { value: T; } machine f() -> u32 { let b: Box<u32> = Box::<u32> { value: 3u32 }; b.value }";
     require_ok(|envelope|::parse_resolve_and_type_text(member, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
-    let mismatch: @[u8] = "data Box<T> { value: T; } machine f() -> u32 { let b: Box<bool> = Box::<bool> { value: true }; b.value }";
+    let mismatch: @[u8] = "data Box<T> { value: T; } machine f() -> u32 { let b: Box<bool8> = Box::<bool8> { value: true }; b.value }";
     match |envelope|::parse_resolve_and_type_text(mismatch, @mutable workspace) {
         |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
         _ -> require_ok(false)
@@ -2474,15 +2474,15 @@ public machine test_applied_fields_substitute_inside_type_arguments_and_arrays()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
-    let nested_field: @[u8] = "data Box<T> { value: T; } data Wrap<X> { inner: Box<X>; } machine f() -> Wrap<bool> { Wrap::<bool> { inner: Box::<bool> { value: true } } }";
+    let nested_field: @[u8] = "data Box<T> { value: T; } data Wrap<X> { inner: Box<X>; } machine f() -> Wrap<bool8> { Wrap::<bool8> { inner: Box::<bool8> { value: true } } }";
     require_ok(|envelope|::parse_resolve_and_type_text(nested_field, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
-    let bad_nested_field: @[u8] = "data Box<T> { value: T; } data Wrap<X> { inner: Box<X>; } machine f() -> Wrap<bool> { Wrap::<bool> { inner: Box::<u32> { value: 1u32 } } }";
+    let bad_nested_field: @[u8] = "data Box<T> { value: T; } data Wrap<X> { inner: Box<X>; } machine f() -> Wrap<bool8> { Wrap::<bool8> { inner: Box::<u32> { value: 1u32 } } }";
     require_ok(|envelope|::parse_resolve_and_type_text(bad_nested_field, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     let nested_member: @[u8] = "data Box<T> { value: T; } data Wrap<X> { inner: Box<X>; } machine f(x: Wrap<u32>) -> u32 { x.inner.value }";
     require_ok(|envelope|::parse_resolve_and_type_text(nested_member, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
     let array_member: @[u8] = "data Wrap<X> { inner: [X; 2]; } machine f(x: Wrap<u32>) -> [u32; 2] { x.inner }";
     require_ok(|envelope|::parse_resolve_and_type_text(array_member, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
-    let bad_array_member: @[u8] = "data Wrap<X> { inner: [X; 2]; } machine f(x: Wrap<bool>) -> [u32; 2] { x.inner }";
+    let bad_array_member: @[u8] = "data Wrap<X> { inner: [X; 2]; } machine f(x: Wrap<bool8>) -> [u32; 2] { x.inner }";
     require_ok(|envelope|::parse_resolve_and_type_text(bad_array_member, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
 }
 
@@ -2504,7 +2504,7 @@ public machine test_fixed_array_extent_identity()
     accept("machine f<const N: u32>(x: [u8; N]) -> [u8; N] { x }", @mutable workspace);
     reject("machine f<const N: u32>(x: [u8; N]) -> [u8; 0] { x }", @mutable workspace);
     reject("machine f<const N: u32, const M: u32>(x: [u8; N]) -> [u8; M] { x }", @mutable workspace);
-    reject("machine f<const N: bool>(x: [u8; N]) -> [u8; N] { x }", @mutable workspace);
+    reject("machine f<const N: bool8>(x: [u8; N]) -> [u8; N] { x }", @mutable workspace);
     reject("machine f<N>(x: [u8; N]) -> [u8; N] { x }", @mutable workspace);
     reject("machine f(n: u32, x: [u8; n]) -> [u8; n] { x }", @mutable workspace);
     accept("data Buffer<const N: u32> { inner: [u8; N]; }", @mutable workspace);
@@ -2531,7 +2531,7 @@ public machine test_check_case_tag_and_payload_order()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let source: @[u8] = "data Item { case Empty; case Pair(n: u64, flag: bool); } machine f() -> Item { Item::Pair { flag: true, n: 9u64 } } machine empty() -> Item { Item::Empty }";
+    let source: @[u8] = "data Item { case Empty; case Pair(n: u64, flag: bool8); } machine f() -> Item { Item::Pair { flag: true, n: 9u64 } } machine empty() -> Item { Item::Empty }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 4);
     require_ok(workspace.lowered.insts[0].op == |lpir|::OP_CONST_BOOL && workspace.lowered.insts[1].op == |lpir|::OP_CONST_UINT);
@@ -2585,7 +2585,7 @@ public machine test_checked_result_lifetime_reaches_its_consumer()
     mutable bytes: [u8; 16384];
     let bound: @[u8] = "machine pick<'a, 'b>(x: @'a u32, y: @'b u32) -> @'b u32 { y } machine main() { mutable x: u32 = 1u32; mutable y: u32 = 2u32; let p: @u32 = pick(@x, @y); let n: u32 = $p; }";
     let direct: @[u8] = "machine keep<'a>(x: @'a mutable u32) -> @'a mutable u32 { x } machine main() { mutable x: u32 = 1u32; let n: u32 = $keep(@mutable x); }";
-    let call: @[u8] = "machine keep<'a>(x: @'a bool) -> @'a bool { x } machine read(p: @bool) -> bool { $p } machine main() { mutable x: bool = true; let n: bool = read(keep(@x)); }";
+    let call: @[u8] = "machine keep<'a>(x: @'a bool8) -> @'a bool8 { x } machine read(p: @bool8) -> bool8 { $p } machine main() { mutable x: bool8 = true; let n: bool8 = read(keep(@x)); }";
     check(bound, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check(direct, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check(call, @mutable workspace, @mutable publication, @mutable bytes[..]);
@@ -2616,7 +2616,7 @@ public machine test_forwarded_lifetime_follows_actual_arguments()
     require_ok(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
     let both: @[u8] = "machine pick<'a>(x: @'a u32, y: @'a u32) -> @'a u32 { x } machine pass<'a, 'b>(x: @'a u32, y: @'b u32) -> @'a u32 { pick(x, y) }";
     require_ok(|envelope|::parse_through_check_text(both, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
-    let nested: @[u8] = "machine keep<'a>(x: @'a bool) -> @'a bool { x } machine pass<'a>(x: @'a bool) -> @'a bool { keep(keep(x)) }";
+    let nested: @[u8] = "machine keep<'a>(x: @'a bool8) -> @'a bool8 { x } machine pass<'a>(x: @'a bool8) -> @'a bool8 { keep(keep(x)) }";
     require_ok(|envelope|::parse_through_check_text(nested, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
 }
 
@@ -2684,7 +2684,7 @@ public machine test_record_and_case_defaults_follow_the_declaration()
     require_ok(|envelope|::parse_through_check_text(swapped, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.lowered.insts[0].imm_u64 == 7 && workspace.lowered.insts[1].imm_u64 == 3);
     require_ok(workspace.lowered.args[0] == 2 && workspace.lowered.args[1] == 1);
-    let choice: @[u8] = "data Choice { case Empty; case Some(flag: bool, count: i32); } machine f() -> Choice { Choice::Some { .. } }";
+    let choice: @[u8] = "data Choice { case Empty; case Some(flag: bool8, count: i32); } machine f() -> Choice { Choice::Some { .. } }";
     require_ok(|envelope|::parse_through_check_text(choice, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.lowered.insts[0].op == |lpir|::OP_CONST_BOOL && workspace.lowered.insts[0].imm_u64 == 0);
     require_ok(workspace.lowered.insts[1].op == |lpir|::OP_CONST_INT && workspace.lowered.insts[1].imm_u64 == 0);
@@ -2715,30 +2715,30 @@ public machine test_application_checks_arithmetic_even_after_a_tail_value()
     check("machine calc(x: u64) -> u64 { x +| 2 } machine main() {}", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check("machine main() { let n: u64 = 0u64 -| 1u64; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check("machine main() { let n: u64 = 18446744073709551615u64 *| 2u64; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
-    check("machine main() { let x: u8 = 255u8 +% 1u8; let ok: bool = x == 0u8; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
-    check("machine main() { let x: u16 = 0u16 -| 1u16; let ok: bool = x <= 1u16; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
-    check("machine main() { let x: u32 = 2u32 * 3u32; let ok: bool = x > 4u32; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
-    check("machine main() { let ok: bool = true != false; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
-    check("machine main() { let x: u8 = 1u8; let ok: bool = x == 1; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine main() { let x: u8 = 255u8 +% 1u8; let ok: bool8 = x == 0u8; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine main() { let x: u16 = 0u16 -| 1u16; let ok: bool8 = x <= 1u16; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine main() { let x: u32 = 2u32 * 3u32; let ok: bool8 = x > 4u32; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine main() { let ok: bool8 = true != false; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine main() { let x: u8 = 1u8; let ok: bool8 = x == 1; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check(
-        "machine main() { let x: u8 = 255u8; let y: u64 = 256u64; let ok: bool = x < y; }",
+        "machine main() { let x: u8 = 255u8; let y: u64 = 256u64; let ok: bool8 = x < y; }",
         true,
         @mutable workspace,
         @mutable publication,
         @mutable bytes[..]
     );
     check(
-        "machine main() { let x: u32 = 65536u32; let y: u16 = 0u16; let ok: bool = x != y; }",
+        "machine main() { let x: u32 = 65536u32; let y: u16 = 0u16; let ok: bool8 = x != y; }",
         true,
         @mutable workspace,
         @mutable publication,
         @mutable bytes[..]
     );
-    let too_large: @[u8] = "machine main() { let x: u8 = 1u8; let ok: bool = 256 == x; }";
+    let too_large: @[u8] = "machine main() { let x: u8 = 1u8; let ok: bool8 = 256 == x; }";
     require_ok(|envelope|::parse_through_check_text(too_large, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
     check("machine main() { let x: u16 = 170; let y: u16 = (x & 60) ^ 3; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check("machine main() { let x: u8 = 170; let y: u8 = ~x | 1; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
-    check("machine main() { let ok: bool = !false; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check("machine main() { let ok: bool8 = !false; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check("machine main() { let x: u64 = 18446744073709551615u64 <<% 1u64; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check("machine main() { let x: u64 = 8u64 >>% 65; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check("machine main() { let x: u64 = 1u64; let y: u64 = x <<% 64u8; }", true, @mutable workspace, @mutable publication, @mutable bytes[..]);
@@ -2813,11 +2813,11 @@ public machine test_integer_suffix_uses_the_written_width_and_sign()
     crashes? Trap {
     mutable workspace: |envelope|::Stage04Workspace;
     let boundaries: @[u8] = "machine low() -> i8 { -128i8 } machine high() -> u64 { 18446744073709551615u64 }";
-    let narrow: @[u8] = "machine f() -> bool { 7u3 == 7u8 } machine g() -> bool { -4i3 == -4i8 }";
+    let narrow: @[u8] = "machine f() -> bool8 { 7u3 == 7u8 } machine g() -> bool8 { -4i3 == -4i8 }";
     require_ok(|envelope|::parse_through_prepare_text(boundaries, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
     require_ok(|envelope|::parse_through_prepare_text(narrow, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
-    let above: @[u8] = "machine f() -> bool { 8u3 == 7u8 }";
-    let below: @[u8] = "machine f() -> bool { -5i3 == -4i8 }";
+    let above: @[u8] = "machine f() -> bool8 { 8u3 == 7u8 }";
+    let below: @[u8] = "machine f() -> bool8 { -5i3 == -4i8 }";
     refuse(above, @mutable workspace);
     refuse(below, @mutable workspace);
 
@@ -2856,7 +2856,7 @@ public machine test_application_publishes_evaluated_scalar_constants()
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
-    let source: @[u8] = "const OFFSET: u64 = BASE + 2u64; public const BASE: u64 = 40u64; const READY: bool = OFFSET == 42u64; const LOW: i8 = ~127i8; machine main() crashes? Trap { transition READY && read() == 42u64 && LOW == ~127i8 { true -> {}, false -> { crash Trap; } } machine read() -> u64 { OFFSET } }";
+    let source: @[u8] = "const OFFSET: u64 = BASE + 2u64; public const BASE: u64 = 40u64; const READY: bool8 = OFFSET == 42u64; const LOW: i8 = ~127i8; machine main() crashes? Trap { transition READY && read() == 42u64 && LOW == ~127i8 { true -> {}, false -> { crash Trap; } } machine read() -> u64 { OFFSET } }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
@@ -2944,7 +2944,7 @@ public machine test_nested_application_checks_every_helper_contract()
         && publication.publication.input.machines[2].declared_must_crash);
     // An uncalled helper still needs a representable contract. A guarded
     // permission cannot be flattened into an unconditional crash route.
-    let guarded: @[u8] = "machine main() { machine helper() { machine fail(flag: bool) crashes? Trap flag {} } }";
+    let guarded: @[u8] = "machine main() { machine helper() { machine fail(flag: bool8) crashes? Trap flag {} } }";
     require_ok(|envelope|::parse_through_check_text(guarded, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let unsupported: |envelope|::ApplicationPublication = |envelope|::publish_checked_application(
         "main",
@@ -3042,7 +3042,7 @@ public machine test_checks_explicit_crashes_and_callers_by_cause()
     require_ok(|envelope|::parse_through_check_text(forwarded, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let unreachable: @[u8] = "machine f() { transition true { true -> {}, false -> { crash Abort; } } }";
     require_ok(|envelope|::parse_through_check_text(unreachable, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-    let possible: @[u8] = "machine f(x: bool) { transition x { true -> {}, false -> { crash Abort; } } }";
+    let possible: @[u8] = "machine f(x: bool8) { transition x { true -> {}, false -> { crash Abort; } } }";
     require_ok(|envelope|::parse_through_check_text(possible, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
     let guaranteed: @[u8] = "machine f() crashes Trap {}";
     require_ok(|envelope|::parse_through_check_text(guaranteed, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
@@ -3080,11 +3080,11 @@ public machine test_application_publishes_checked_block_results()
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
-    let unit: @[u8] = "machine main() { let flag: bool = true; transition flag { true -> { let a: [u8; 2] = \"AA\"; }, false -> { let b: [u8; 2] = \"AA\"; } } }";
-    let result: @[u8] = "machine choose(flag: bool) -> u64 { transition flag { true -> { let a: u64 = 42; a }, false -> { let b: u64 = 13; b } } } machine main() crashes? Trap { transition choose(true) == 42 && choose(false) == 13 { true -> {}, false -> { crash Trap; } } }";
+    let unit: @[u8] = "machine main() { let flag: bool8 = true; transition flag { true -> { let a: [u8; 2] = \"AA\"; }, false -> { let b: [u8; 2] = \"AA\"; } } }";
+    let result: @[u8] = "machine choose(flag: bool8) -> u64 { transition flag { true -> { let a: u64 = 42; a }, false -> { let b: u64 = 13; b } } } machine main() crashes? Trap { transition choose(true) == 42 && choose(false) == 13 { true -> {}, false -> { crash Trap; } } }";
     check(unit, 1, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check(result, 2, @mutable workspace, @mutable publication, @mutable bytes[..]);
-    let overflow: @[u8] = "machine choose(flag: bool, x: u64) -> u64 { transition flag { true -> { let a: u64 = x + 1; a }, false -> x } } machine main() { let result: u64 = choose(true, 1); }";
+    let overflow: @[u8] = "machine choose(flag: bool8, x: u64) -> u64 { transition flag { true -> { let a: u64 = x + 1; a }, false -> x } } machine main() { let result: u64 = choose(true, 1); }";
     require_ok(|envelope|::parse_through_check_text(overflow, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
     require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
     require_ok(!|envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]).ok);
@@ -3111,8 +3111,8 @@ public machine test_application_publishes_scalar_match_joins()
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
     let integer: @[u8] = "machine main() crashes? Trap { let x: u64 = 40u64; let result: u64 = match x { 40u64 -> 42u64, _ -> 0u64 }; transition result == 42u64 { true -> {}, false -> { crash Trap; } } }";
-    let boolean: @[u8] = "machine main() crashes? Trap { let flag: bool = match true { true -> false, _ -> true }; transition flag { false -> {}, true -> { crash Trap; } } }";
-    let captured: @[u8] = "machine choose(x: u64, flag: bool) -> u64 { match (x, flag) { (item, true) if item > 0u64 -> item, _ -> 0u64 } } machine main() crashes? Trap { let result: u64 = choose(42u64, true); transition result == 42u64 { true -> {}, false -> { crash Trap; } } }";
+    let boolean: @[u8] = "machine main() crashes? Trap { let flag: bool8 = match true { true -> false, _ -> true }; transition flag { false -> {}, true -> { crash Trap; } } }";
+    let captured: @[u8] = "machine choose(x: u64, flag: bool8) -> u64 { match (x, flag) { (item, true) if item > 0u64 -> item, _ -> 0u64 } } machine main() crashes? Trap { let result: u64 = choose(42u64, true); transition result == 42u64 { true -> {}, false -> { crash Trap; } } }";
     check(integer, 1, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check(boolean, 1, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check(captured, 2, @mutable workspace, @mutable publication, @mutable bytes[..]);
@@ -3138,17 +3138,17 @@ public machine test_match_arms_land_at_the_integer_destination()
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
-    let source: @[u8] = "machine main() crashes? Trap { let flag: bool = true; let v: u8 = match flag { true -> 255, false -> 0 }; transition v == 255u8 { true -> {}, false -> { crash Trap; } } }";
+    let source: @[u8] = "machine main() crashes? Trap { let flag: bool8 = true; let v: u8 = match flag { true -> 255, false -> 0 }; transition v == 255u8 { true -> {}, false -> { crash Trap; } } }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
     require_ok(|envelope|::verify_canonical_psiart_v4_bytes(@bytes[..result.written]) == 1);
 
-    let wide: @[u8] = "machine main() { let flag: bool = true; let v: u8 = match flag { true -> 255, false -> 256 }; }";
+    let wide: @[u8] = "machine main() { let flag: bool8 = true; let v: u8 = match flag { true -> 255, false -> 256 }; }";
     require_ok(|envelope|::parse_through_check_text(wide, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
-    let mixed: @[u8] = "machine main() { let flag: bool = true; let v: u8 = match flag { true -> 255u8, false -> 256 }; }";
+    let mixed: @[u8] = "machine main() { let flag: bool8 = true; let v: u8 = match flag { true -> 255u8, false -> 256 }; }";
     require_ok(|envelope|::parse_through_check_text(mixed, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
-    let suffix: @[u8] = "machine main() { let flag: bool = true; let v: u8 = match flag { true -> 255u64, false -> 0 }; }";
+    let suffix: @[u8] = "machine main() { let flag: bool8 = true; let v: u8 = match flag { true -> 255u64, false -> 0 }; }";
     require_ok(|envelope|::parse_through_check_text(suffix, @mutable workspace) in |envelope|::ParseThroughCheckResult::TypeRefused);
 }
 
@@ -3202,8 +3202,8 @@ public machine test_application_passes_a_signed_domain_index_to_the_predicate_ca
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
-    let low: @[u8] = "machine pick(x: u64, marker: i8) -> u64 { x } domain<const N: i8> u64::D<N> requires pick(self, N) == 4u64; machine main() { let ok: bool = 4u64 in D::<-128>; }";
-    let high: @[u8] = "machine pick(x: u64, marker: i8) -> u64 { x } domain<const N: i8> u64::D<N> requires pick(self, N) == 4u64; machine main() { let ok: bool = 4u64 in D::<127>; }";
+    let low: @[u8] = "machine pick(x: u64, marker: i8) -> u64 { x } domain<const N: i8> u64::D<N> requires pick(self, N) == 4u64; machine main() { let ok: bool8 = 4u64 in D::<-128>; }";
+    let high: @[u8] = "machine pick(x: u64, marker: i8) -> u64 { x } domain<const N: i8> u64::D<N> requires pick(self, N) == 4u64; machine main() { let ok: bool8 = 4u64 in D::<127>; }";
     check(low, ~127u64, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check(high, 127u64, @mutable workspace, @mutable publication, @mutable bytes[..]);
 
@@ -3231,19 +3231,19 @@ public machine test_application_publishes_scalar_domain_tests()
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
-    let boolean: @[u8] = "domain bool::Off requires !self; machine main() { let x: bool = false; let ok: bool = x in Off; }";
-    let empty: @[u8] = "domain u8::Any; machine main() { let x: u8 = 5u8; let ok: bool = x in Any; }";
-    let literal: @[u8] = "domain u64::Small requires self < 9u64; machine main() { let ok: bool = 4 in Small; }";
+    let boolean: @[u8] = "domain bool8::Off requires !self; machine main() { let x: bool8 = false; let ok: bool8 = x in Off; }";
+    let empty: @[u8] = "domain u8::Any; machine main() { let x: u8 = 5u8; let ok: bool8 = x in Any; }";
+    let literal: @[u8] = "domain u64::Small requires self < 9u64; machine main() { let ok: bool8 = 4 in Small; }";
     check(boolean, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check(empty, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check(literal, @mutable workspace, @mutable publication, @mutable bytes[..]);
-    let nested: @[u8] = "domain<const N: u64> u64::D<N> requires self <= N; domain u64::Bounded requires self in D::<7>; machine main() { let ok: bool = 4u64 in Bounded; }";
-    let narrow: @[u8] = "domain<const N: u8> u64::D<N>; machine main() { let ok: bool = 4u64 in D::<255>; }";
-    let flag: @[u8] = "domain<const N: bool> bool::Same<N> requires self == N; machine main() { let ok: bool = true in Same::<true>; }";
+    let nested: @[u8] = "domain<const N: u64> u64::D<N> requires self <= N; domain u64::Bounded requires self in D::<7>; machine main() { let ok: bool8 = 4u64 in Bounded; }";
+    let narrow: @[u8] = "domain<const N: u8> u64::D<N>; machine main() { let ok: bool8 = 4u64 in D::<255>; }";
+    let flag: @[u8] = "domain<const N: bool8> bool8::Same<N> requires self == N; machine main() { let ok: bool8 = true in Same::<true>; }";
     check(nested, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check(narrow, @mutable workspace, @mutable publication, @mutable bytes[..]);
     check(flag, @mutable workspace, @mutable publication, @mutable bytes[..]);
-    let signed: @[u8] = "domain<const N: i8> u64::D<N>; machine main() { let ok: bool = 4u64 in D::<3>; }";
+    let signed: @[u8] = "domain<const N: i8> u64::D<N>; machine main() { let ok: bool8 = 4u64 in D::<3>; }";
     check(signed, @mutable workspace, @mutable publication, @mutable bytes[..]);
 
     machine check(
@@ -3323,7 +3323,7 @@ public machine test_signed_widening_preserves_arithmetic_images()
     prove("machine calc(x: i8) -> i16 { (x as i16) + 32640i16 }", 32512, 32767, @mutable workspace);
     prove("machine calc(x: i8, u: u8) -> i16 { (x as i16) + (u as i16) }", -128, 382, @mutable workspace);
     prove(
-        "machine calc(x: i8, y: i8, flag: bool) -> i16 { let n: i16 = match flag { true -> x as i16, false -> y as i16 }; n - 1i16 }",
+        "machine calc(x: i8, y: i8, flag: bool8) -> i16 { let n: i16 = match flag { true -> x as i16, false -> y as i16 }; n - 1i16 }",
         -129,
         126,
         @mutable workspace
@@ -3461,27 +3461,27 @@ public machine test_application_publishes_lossless_integer_casts()
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
     check(
-        "machine number(flag: bool) -> i8 { flag as i8 } machine main() { let n: i8 = number(true); }",
+        "machine number(flag: bool8) -> i8 { flag as i8 } machine main() { let n: i8 = number(true); }",
         true,
         @mutable workspace,
         @mutable publication,
         @mutable bytes[..]
     );
     check(
-        "machine number(a: bool, b: bool) -> u1 { (a && b) as u1 } machine main() { let n: u1 = number(true, false); }",
+        "machine number(a: bool8, b: bool8) -> u1 { (a && b) as u1 } machine main() { let n: u1 = number(true, false); }",
         true,
         @mutable workspace,
         @mutable publication,
         @mutable bytes[..]
     );
     check(
-        "machine number(flag: bool) -> u24 { match flag { true -> 1u24, false -> 0u24 } } machine main() { let n: u24 = number(true); }",
+        "machine number(flag: bool8) -> u24 { match flag { true -> 1u24, false -> 0u24 } } machine main() { let n: u24 = number(true); }",
         true,
         @mutable workspace,
         @mutable publication,
         @mutable bytes[..]
     );
-    let narrow: @[u8] = "machine number(flag: bool) -> i1 { flag as i1 } machine main() { let n: i1 = number(true); }";
+    let narrow: @[u8] = "machine number(flag: bool8) -> i1 { flag as i1 } machine main() { let n: i1 = number(true); }";
     require_ok(|envelope|::parse_through_check_text(narrow, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
     check(
         "machine plus(x: u8) -> u16 { (x as u16) + 1u16 } machine main() { let n: u16 = plus(255u8); }",
@@ -3565,7 +3565,7 @@ public machine test_application_publishes_mixed_integer_comparisons()
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
-    let mixed: @[u8] = "machine compare(x: i8, y: u64) -> bool { x < y } machine main() {}";
+    let mixed: @[u8] = "machine compare(x: i8, y: u64) -> bool8 { x < y } machine main() {}";
     require_ok(|envelope|::parse_through_check_text(mixed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
@@ -3606,7 +3606,7 @@ public machine test_local_scalar_domain_identity()
     accept("domain u64::Small; machine main() { let x: u64 in Small = 4u64 as +Small; let y: u64 in u64::Small = x; }", @mutable workspace);
     accept("domain u64::Small; machine main() { let x: u64 in u64::Small = 4u64 as +u64::Small; let y: u64 = x as -Small; }", @mutable workspace);
     accept("domain u64::Small; machine take(x: u64 in Small) { let y: u64 in Small = x; }", @mutable workspace);
-    accept("domain u64::Small; machine main() { let ok: bool = 4u64 in Small; }", @mutable workspace);
+    accept("domain u64::Small; machine main() { let ok: bool8 = 4u64 in Small; }", @mutable workspace);
     reject("domain u64::Small; machine main() { let x: u64 in Small = 4u64; }", @mutable workspace);
     reject("domain u64::Small; domain u64::Other; machine main() { let x: u64 in Small = 4u64 as +Other; }", @mutable workspace);
     reject("domain u64::Small; machine main() { let x: u64 in Small = 4u64 as +Small; let y: u64 = x; }", @mutable workspace);
@@ -3636,14 +3636,14 @@ public machine test_application_refuses_unproved_qualifications_and_unsupported_
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
     let qualified: @[u8] = "domain u64::Small requires self < 9u64; machine main() { let x: u64 in u64::Small = 12u64; }";
-    let conjunction: @[u8] = "domain u64::Range requires self > 0u64, self < 9u64; machine main() { let ok: bool = 4u64 in Range; }";
+    let conjunction: @[u8] = "domain u64::Range requires self > 0u64, self < 9u64; machine main() { let ok: bool8 = 4u64 in Range; }";
     let generic: @[u8] = "domain<T> T::Any; machine main() {}";
     require_ok(|envelope|::parse_through_check_text(qualified, @mutable workspace) in |envelope|::ParseThroughCheckResult::TypeRefused);
     refuse(conjunction, @mutable workspace, @mutable publication, @mutable bytes[..]);
     refuse(generic, @mutable workspace, @mutable publication, @mutable bytes[..]);
     let reversed: @[u8] = "domain<const A: u64, const B: u64> u64::D<B,A> requires self <= A; machine main() {}";
     let symbolic: @[u8] = "domain<const N: u64> u64::D<N> requires self <= N; domain<const K: u64> u64::Unused<K> requires self in D::<K>; machine main() {}";
-    let signed_carrier: @[u8] = "domain i8::D; machine main() { let ok: bool = 4i8 in D; }";
+    let signed_carrier: @[u8] = "domain i8::D; machine main() { let ok: bool8 = 4i8 in D; }";
     refuse(reversed, @mutable workspace, @mutable publication, @mutable bytes[..]);
     refuse(symbolic, @mutable workspace, @mutable publication, @mutable bytes[..]);
     refuse(signed_carrier, @mutable workspace, @mutable publication, @mutable bytes[..]);
@@ -3665,18 +3665,18 @@ public machine test_match_argument_bounds_include_every_arrival()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let bounded_case: @[u8] = "machine choose(flag: bool) -> u8 { let value: u8 = match flag { true -> 11u8, _ -> 22u8 }; value + 1u8 }";
+    let bounded_case: @[u8] = "machine choose(flag: bool8) -> u8 { let value: u8 = match flag { true -> 11u8, _ -> 22u8 }; value + 1u8 }";
     require_ok(|envelope|::parse_through_check_text(bounded_case, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     check_sum(@workspace, true, 23);
-    let overflow_case: @[u8] = "machine choose(flag: bool) -> u8 { let value: u8 = match flag { true -> 11u8, _ -> 255u8 }; value + 1u8 }";
+    let overflow_case: @[u8] = "machine choose(flag: bool8) -> u8 { let value: u8 = match flag { true -> 11u8, _ -> 255u8 }; value + 1u8 }";
     require_ok(|envelope|::parse_through_check_text(overflow_case, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
-    let overflow_first_case: @[u8] = "machine choose(flag: bool) -> u8 { let value: u8 = match flag { true -> 255u8, _ -> 22u8 }; value + 1u8 }";
+    let overflow_first_case: @[u8] = "machine choose(flag: bool8) -> u8 { let value: u8 = match flag { true -> 255u8, _ -> 22u8 }; value + 1u8 }";
     require_ok(|envelope|::parse_through_check_text(overflow_first_case, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
-    let open_case: @[u8] = "machine choose(flag: bool, x: u8) -> u8 { let value: u8 = match flag { true -> 11u8, _ -> x }; value + 1u8 }";
+    let open_case: @[u8] = "machine choose(flag: bool8, x: u8) -> u8 { let value: u8 = match flag { true -> 11u8, _ -> x }; value + 1u8 }";
     require_ok(|envelope|::parse_through_check_text(open_case, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
     require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
     check_sum(@workspace, false, 23);
-    let nested_case: @[u8] = "machine choose(flag: bool, other: bool) -> u8 { let value: u8 = match flag { true -> 11u8, _ -> match other { true -> 22u8, _ -> 33u8 } }; value + 1u8 }";
+    let nested_case: @[u8] = "machine choose(flag: bool8, other: bool8) -> u8 { let value: u8 = match flag { true -> 11u8, _ -> match other { true -> 22u8, _ -> 33u8 } }; value + 1u8 }";
     require_ok(|envelope|::parse_through_check_text(nested_case, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     check_sum(@workspace, true, 34);
 
@@ -3700,15 +3700,15 @@ public machine test_boolean_decisions_retain_the_selected_path()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let and_guard: @[u8] = "machine down(x: u64, ok: bool) -> u64 { transition x > 0u64 && ok { true -> x - 1u64, false -> 0u64 } }";
+    let and_guard: @[u8] = "machine down(x: u64, ok: bool8) -> u64 { transition x > 0u64 && ok { true -> x - 1u64, false -> 0u64 } }";
     check(and_guard, 4, 1, @mutable workspace);
-    let or_guard: @[u8] = "machine down(x: u64, ok: bool) -> u64 { transition x == 0u64 || ok { false -> x - 1u64, true -> 0u64 } }";
+    let or_guard: @[u8] = "machine down(x: u64, ok: bool8) -> u64 { transition x == 0u64 || ok { false -> x - 1u64, true -> 0u64 } }";
     check(or_guard, 4, 1, @mutable workspace);
-    let match_and: @[u8] = "machine down(x: u64, ok: bool) -> u64 { match x > 0u64 && ok { true -> x - 1u64, _ -> 0u64 } }";
+    let match_and: @[u8] = "machine down(x: u64, ok: bool8) -> u64 { match x > 0u64 && ok { true -> x - 1u64, _ -> 0u64 } }";
     check(match_and, 5, 1, @mutable workspace);
-    let match_or: @[u8] = "machine down(x: u64, ok: bool) -> u64 { match x == 0u64 || ok { false -> x - 1u64, _ -> 0u64 } }";
+    let match_or: @[u8] = "machine down(x: u64, ok: bool8) -> u64 { match x == 0u64 || ok { false -> x - 1u64, _ -> 0u64 } }";
     check(match_or, 5, 1, @mutable workspace);
-    let nested: @[u8] = "machine trim(x: u8, ok: bool) -> u8 { transition x > 0u8 && x < 255u8 && ok { true -> (x + 1u8) - 2u8, _ -> 0u8 } }";
+    let nested: @[u8] = "machine trim(x: u8, ok: bool8) -> u8 { transition x > 0u8 && x < 255u8 && ok { true -> (x + 1u8) - 2u8, _ -> 0u8 } }";
     check(nested, 5, 2, @mutable workspace);
 
     machine check(
@@ -3728,13 +3728,13 @@ public machine test_boolean_decisions_preserve_captures_and_opposite_edges()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let wrong: @[u8] = "machine down(x: u64, ok: bool) -> u64 { transition x > 0u64 && ok { true -> 0u64, false -> x - 1u64 } }";
+    let wrong: @[u8] = "machine down(x: u64, ok: bool8) -> u64 { transition x > 0u64 && ok { true -> 0u64, false -> x - 1u64 } }";
     require_ok(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
-    let bad_or: @[u8] = "machine down(x: u64, ok: bool) -> u64 { transition x > 0u64 || ok { true -> x - 1u64, false -> 0u64 } }";
+    let bad_or: @[u8] = "machine down(x: u64, ok: bool8) -> u64 { transition x > 0u64 || ok { true -> x - 1u64, false -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(bad_or, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
-    let binding: @[u8] = "machine test(x: bool, ok: bool) -> bool { match x && ok { true -> true, other -> other } }";
+    let binding: @[u8] = "machine test(x: bool8, ok: bool8) -> bool8 { match x && ok { true -> true, other -> other } }";
     require_ok(|envelope|::parse_through_check_text(binding, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-    let guarded: @[u8] = "machine test(x: bool, ok: bool) -> bool { match x && ok { true if ok -> false, _ -> true } }";
+    let guarded: @[u8] = "machine test(x: bool8, ok: bool8) -> bool8 { match x && ok { true if ok -> false, _ -> true } }";
     require_ok(|envelope|::parse_through_check_text(guarded, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
 }
 
@@ -3841,18 +3841,18 @@ public machine test_guarded_subtraction_uses_dominating_comparisons()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    prove("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { transition x >= y { true -> x - y, false -> 0u64 } }", 1, @mutable workspace);
-    prove("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { transition y < x { true -> x - y, false -> 0u64 } }", 1, @mutable workspace);
-    prove("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { transition x < y { true -> 0u64, false -> x - y } }", 1, @mutable workspace);
-    prove("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { transition !(x < y) { true -> x - y, false -> 0u64 } }", 1, @mutable workspace);
-    prove("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { transition x >= y && flag { true -> x - y, false -> 0u64 } }", 1, @mutable workspace);
-    prove("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { match x == y { true -> x - y, false -> 0u64 } }", 1, @mutable workspace);
+    prove("machine diff(x: u64, y: u64, z: u64, flag: bool8) -> u64 { transition x >= y { true -> x - y, false -> 0u64 } }", 1, @mutable workspace);
+    prove("machine diff(x: u64, y: u64, z: u64, flag: bool8) -> u64 { transition y < x { true -> x - y, false -> 0u64 } }", 1, @mutable workspace);
+    prove("machine diff(x: u64, y: u64, z: u64, flag: bool8) -> u64 { transition x < y { true -> 0u64, false -> x - y } }", 1, @mutable workspace);
+    prove("machine diff(x: u64, y: u64, z: u64, flag: bool8) -> u64 { transition !(x < y) { true -> x - y, false -> 0u64 } }", 1, @mutable workspace);
+    prove("machine diff(x: u64, y: u64, z: u64, flag: bool8) -> u64 { transition x >= y && flag { true -> x - y, false -> 0u64 } }", 1, @mutable workspace);
+    prove("machine diff(x: u64, y: u64, z: u64, flag: bool8) -> u64 { match x == y { true -> x - y, false -> 0u64 } }", 1, @mutable workspace);
     prove(
-        "machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { transition x >= y { true -> match flag { true -> x - y, false -> 0u64 }, false -> 0u64 } }",
+        "machine diff(x: u64, y: u64, z: u64, flag: bool8) -> u64 { transition x >= y { true -> match flag { true -> x - y, false -> 0u64 }, false -> 0u64 } }",
         1,
         @mutable workspace
     );
-    prove("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { transition x > y { true -> (x - y) - 1u64, false -> 0u64 } }", 2, @mutable workspace);
+    prove("machine diff(x: u64, y: u64, z: u64, flag: bool8) -> u64 { transition x > y { true -> (x - y) - 1u64, false -> 0u64 } }", 2, @mutable workspace);
     prove("machine gap(x: u64, y: u64) -> u64 ensures result > 0u64 { transition x > y { true -> x - y, false -> 1u64 } }", 1, @mutable workspace);
 
     machine prove(
@@ -3870,11 +3870,11 @@ public machine test_guarded_subtraction_requires_the_order_on_every_path()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    refuse("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { transition x < y { true -> x - y, false -> 0u64 } }", @mutable workspace);
-    refuse("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { let p: u64 = match x >= y { true -> 1u64, _ -> 0u64 }; x - y }", @mutable workspace);
-    refuse("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { transition x >= y || flag { true -> x - y, false -> 0u64 } }", @mutable workspace);
-    refuse("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { transition x >= y { true -> (x - y) - 1u64, false -> 0u64 } }", @mutable workspace);
-    refuse("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { transition x >= z { true -> x - y, false -> 0u64 } }", @mutable workspace);
+    refuse("machine diff(x: u64, y: u64, z: u64, flag: bool8) -> u64 { transition x < y { true -> x - y, false -> 0u64 } }", @mutable workspace);
+    refuse("machine diff(x: u64, y: u64, z: u64, flag: bool8) -> u64 { let p: u64 = match x >= y { true -> 1u64, _ -> 0u64 }; x - y }", @mutable workspace);
+    refuse("machine diff(x: u64, y: u64, z: u64, flag: bool8) -> u64 { transition x >= y || flag { true -> x - y, false -> 0u64 } }", @mutable workspace);
+    refuse("machine diff(x: u64, y: u64, z: u64, flag: bool8) -> u64 { transition x >= y { true -> (x - y) - 1u64, false -> 0u64 } }", @mutable workspace);
+    refuse("machine diff(x: u64, y: u64, z: u64, flag: bool8) -> u64 { transition x >= z { true -> x - y, false -> 0u64 } }", @mutable workspace);
     refuse("machine gap(x: u64, y: u64) -> u64 ensures result > 0u64 { transition x >= y { true -> x - y, false -> 1u64 } }", @mutable workspace);
     require_ok(workspace.verdict.discharged_obligations == 1);
 
@@ -3891,13 +3891,13 @@ public machine test_boolean_guards_follow_the_comparison_edge()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    prove("machine down(x: u64, flag: bool) -> u64 { transition !(x == 0u64) { true -> x - 1u64, false -> 0u64 } }", @mutable workspace);
-    prove("machine down(x: u64, flag: bool) -> u64 { transition !(!(x != 0u64)) { true -> x - 1u64, false -> 0u64 } }", @mutable workspace);
-    prove("machine down(x: u64, flag: bool) -> u64 { transition (x != 0u64) == true { true -> x - 1u64, false -> 0u64 } }", @mutable workspace);
-    prove("machine down(x: u64, flag: bool) -> u64 { transition false == (x == 0u64) { true -> x - 1u64, false -> 0u64 } }", @mutable workspace);
-    prove("machine down(x: u64, flag: bool) -> u64 { transition true != (x == 0u64) { true -> x - 1u64, false -> 0u64 } }", @mutable workspace);
-    prove("machine down(x: u64, flag: bool) -> u64 { transition (x != 0u64) != false { true -> x - 1u64, false -> 0u64 } }", @mutable workspace);
-    prove("machine down(x: u64, flag: bool) -> u64 { transition !((x == 0u64) == true) { true -> x - 1u64, false -> 0u64 } }", @mutable workspace);
+    prove("machine down(x: u64, flag: bool8) -> u64 { transition !(x == 0u64) { true -> x - 1u64, false -> 0u64 } }", @mutable workspace);
+    prove("machine down(x: u64, flag: bool8) -> u64 { transition !(!(x != 0u64)) { true -> x - 1u64, false -> 0u64 } }", @mutable workspace);
+    prove("machine down(x: u64, flag: bool8) -> u64 { transition (x != 0u64) == true { true -> x - 1u64, false -> 0u64 } }", @mutable workspace);
+    prove("machine down(x: u64, flag: bool8) -> u64 { transition false == (x == 0u64) { true -> x - 1u64, false -> 0u64 } }", @mutable workspace);
+    prove("machine down(x: u64, flag: bool8) -> u64 { transition true != (x == 0u64) { true -> x - 1u64, false -> 0u64 } }", @mutable workspace);
+    prove("machine down(x: u64, flag: bool8) -> u64 { transition (x != 0u64) != false { true -> x - 1u64, false -> 0u64 } }", @mutable workspace);
+    prove("machine down(x: u64, flag: bool8) -> u64 { transition !((x == 0u64) == true) { true -> x - 1u64, false -> 0u64 } }", @mutable workspace);
 
     machine prove(
         source: @[u8],
@@ -3913,9 +3913,9 @@ public machine test_boolean_guards_do_not_invert_unrelated_facts()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let wrong: @[u8] = "machine down(x: u64, flag: bool) -> u64 { transition !(x > 0u64) { true -> x - 1u64, false -> 0u64 } }";
-    let equal: @[u8] = "machine down(x: u64, flag: bool) -> u64 { transition (x == 0u64) == true { true -> x - 1u64, false -> 0u64 } }";
-    let unknown: @[u8] = "machine down(x: u64, flag: bool) -> u64 { transition (x == 0u64) == flag { true -> x - 1u64, false -> 0u64 } }";
+    let wrong: @[u8] = "machine down(x: u64, flag: bool8) -> u64 { transition !(x > 0u64) { true -> x - 1u64, false -> 0u64 } }";
+    let equal: @[u8] = "machine down(x: u64, flag: bool8) -> u64 { transition (x == 0u64) == true { true -> x - 1u64, false -> 0u64 } }";
+    let unknown: @[u8] = "machine down(x: u64, flag: bool8) -> u64 { transition (x == 0u64) == flag { true -> x - 1u64, false -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
     require_ok(|envelope|::parse_through_check_text(equal, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
     require_ok(|envelope|::parse_through_check_text(unknown, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
@@ -3986,7 +3986,7 @@ public machine test_transition_scalar_rows_share_the_call_result()
     require_ok(workspace.lowered.insts[6].op == |lpir|::OP_EQ && workspace.lowered.insts[6].arg_a == 5);
     require_ok(workspace.lowered.insts[9].op == |lpir|::OP_EQ && workspace.lowered.insts[9].arg_a == 5);
     require_ok(workspace.lowered.blocks[2].terminator_kind == |lpir|::TERM_RETURN && workspace.lowered.blocks[3].term_val_a == 10);
-    let mixed: @[u8] = "machine choose(x: bool, y: u8) -> u64 { transition (x, y) { (true, 4u64) -> 1u64, _ -> 0u64 } }";
+    let mixed: @[u8] = "machine choose(x: bool8, y: u8) -> u64 { transition (x, y) { (true, 4u64) -> 1u64, _ -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(mixed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.lowered.insts[5].op == |lpir|::OP_EQ && workspace.lowered.insts[5].arg_a == 4);
     let partial: @[u8] = "machine choose(x: u64) -> u64 { transition x { 42 -> 1u64 } }";
@@ -3998,7 +3998,7 @@ public machine test_transition_projects_payload_after_the_tag_and_tests_before_t
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let source: @[u8] = "data Packet<T> { case Hit(flag: bool, item: T); case Empty; } machine take(x: @Packet<u64>) -> u64 { transition x { Packet::Hit { flag: true, item } if item > 0u64 -> item, _ -> 0u64 } }";
+    let source: @[u8] = "data Packet<T> { case Hit(flag: bool8, item: T); case Empty; } machine take(x: @Packet<u64>) -> u64 { transition x { Packet::Hit { flag: true, item } if item > 0u64 -> item, _ -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let ir: @|lpir|::LoweredProgram = @workspace.lowered;
     require_ok(ir.block_count == 5 && ir.insts[2].op == |lpir|::OP_CASE_TEST);
@@ -4014,17 +4014,17 @@ public machine test_transition_capture_binding_and_coverage()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let complete: @[u8] = "data State { case Full(item: u64); case Empty; } machine choose(x: State, ok: bool) -> u64 { transition (x, ok) { (State::Full { item }, true) -> item, (_, false) -> 0u64, (State::Empty, true) -> 1u64 } }";
+    let complete: @[u8] = "data State { case Full(item: u64); case Empty; } machine choose(x: State, ok: bool8) -> u64 { transition (x, ok) { (State::Full { item }, true) -> item, (_, false) -> 0u64, (State::Empty, true) -> 1u64 } }";
     require_ok(|envelope|::parse_through_check_text(complete, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.lowered.insts[4].op == |lpir|::OP_CASE_TEST && workspace.lowered.insts[4].arg_a == 3);
     require_ok(workspace.lowered.insts[5].op == |lpir|::OP_FIELD_READ && workspace.lowered.insts[5].arg_a == 3);
-    let bound: @[u8] = "machine choose(x: u64, y: bool) -> u64 { transition (x, y) { (item, true) if item > 0u64 -> item, _ -> 0u64 } }";
+    let bound: @[u8] = "machine choose(x: u64, y: bool8) -> u64 { transition (x, y) { (item, true) if item > 0u64 -> item, _ -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(bound, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.lowered.blocks[1].term_val_a == 3);
     let record: @[u8] = "data Pair { value: u64; } machine choose(x: Pair) -> u64 { transition x { Pair { value } if value == 1u64 -> value, _ -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(record, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.lowered.block_count == 3 && workspace.lowered.insts[4].op == |lpir|::OP_EQ);
-    let partial: @[u8] = "data Packet<T> { case Hit(flag: bool, item: T); case Empty; } machine take(x: @Packet<u64>) -> u64 { transition x { Packet::Hit { flag: true, item } -> item, Packet::Empty -> 0u64 } }";
+    let partial: @[u8] = "data Packet<T> { case Hit(flag: bool8, item: T); case Empty; } machine take(x: @Packet<u64>) -> u64 { transition x { Packet::Hit { flag: true, item } -> item, Packet::Empty -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(partial, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
     require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
 }
@@ -4033,14 +4033,14 @@ public machine test_complementary_guards_keep_subject_identity()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let flags: @[u8] = "machine choose(x: bool) -> u64 { transition { x == true -> 1u64, false == x -> 2u64 } }";
+    let flags: @[u8] = "machine choose(x: bool8) -> u64 { transition { x == true -> 1u64, false == x -> 2u64 } }";
     require_ok(|envelope|::parse_through_check_text(flags, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.lowered.block_count == 3 && workspace.lowered.blocks[0].term_target_false == 3);
     let pair: @[u8] = "machine choose(x: u64, y: u64) -> u64 { transition { x != y -> 1u64, x == y -> 2u64 } }";
     require_ok(|envelope|::parse_through_check_text(pair, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let literal: @[u8] = "machine choose(x: u64) -> u64 { transition { x == 5u64 -> 1u64, x != 5u64 -> 2u64 } }";
     require_ok(|envelope|::parse_through_check_text(literal, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-    let indexed: @[u8] = "data Row { flag: bool; } machine choose(items: @[Row; 2], index: u64) requires index < 2 { transition { items[index].flag == true -> {}, items[index].flag == false -> {} } }";
+    let indexed: @[u8] = "data Row { flag: bool8; } machine choose(items: @[Row; 2], index: u64) requires index < 2 { transition { items[index].flag == true -> {}, items[index].flag == false -> {} } }";
     require_ok(|envelope|::parse_through_check_text(indexed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
 }
 
@@ -4048,13 +4048,13 @@ public machine test_different_guard_reads_do_not_cover_each_other()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let other: @[u8] = "machine choose(x: bool, y: bool) { transition { x == true -> {}, y == false -> {} } }";
+    let other: @[u8] = "machine choose(x: bool8, y: bool8) { transition { x == true -> {}, y == false -> {} } }";
     require_ok(|envelope|::parse_through_check_text(other, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
     let literal: @[u8] = "machine choose(x: u64) { transition { x == 5u64 -> {}, x != 4u64 -> {} } }";
     require_ok(|envelope|::parse_through_check_text(literal, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
-    let indexed: @[u8] = "data Row { flag: bool; } machine choose(items: @[Row; 2]) { transition { items[0u64].flag == true -> {}, items[1u64].flag == false -> {} } }";
+    let indexed: @[u8] = "data Row { flag: bool8; } machine choose(items: @[Row; 2]) { transition { items[0u64].flag == true -> {}, items[1u64].flag == false -> {} } }";
     require_ok(|envelope|::parse_through_check_text(indexed, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
-    let calls: @[u8] = "machine read(x: bool) -> bool { x } machine choose(x: bool) { transition { read(x) == true -> {}, read(x) == false -> {} } }";
+    let calls: @[u8] = "machine read(x: bool8) -> bool8 { x } machine choose(x: bool8) { transition { read(x) == true -> {}, read(x) == false -> {} } }";
     require_ok(|envelope|::parse_through_check_text(calls, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
 }
 
@@ -4062,16 +4062,16 @@ public machine test_ordered_transition_guards_and_fallback()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let guards: @[u8] = "machine choose(a: bool, b: bool, c: bool) -> u64 { transition { a && b -> 1u64, c -> 2u64, _ -> 3u64 } }";
+    let guards: @[u8] = "machine choose(a: bool8, b: bool8, c: bool8) -> u64 { transition { a && b -> 1u64, c -> 2u64, _ -> 3u64 } }";
     require_ok(|envelope|::parse_through_check_text(guards, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.lowered.block_count == 6 && workspace.lowered.blocks[0].term_target_true == 4);
     require_ok(workspace.lowered.blocks[0].term_target_false == 3 && workspace.lowered.blocks[3].term_target_false == 3);
     require_ok(workspace.lowered.blocks[3].term_target_true == 2 && workspace.lowered.blocks[1].terminator_kind == |lpir|::TERM_RETURN);
     require_ok(workspace.lowered.blocks[2].term_target_true == 5 && workspace.lowered.blocks[2].term_target_false == 6);
-    let fallback: @[u8] = "machine choose(x: bool) -> u64 { transition x { false -> 1u64, _ -> 2u64 } }";
+    let fallback: @[u8] = "machine choose(x: bool8) -> u64 { transition x { false -> 1u64, _ -> 2u64 } }";
     require_ok(|envelope|::parse_through_check_text(fallback, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.lowered.block_count == 3 && workspace.lowered.blocks[0].term_target_false == 3);
-    let partial: @[u8] = "machine choose(x: bool, y: bool) -> u64 { transition { x -> 1u64, y -> 2u64 } }";
+    let partial: @[u8] = "machine choose(x: bool8, y: bool8) -> u64 { transition { x -> 1u64, y -> 2u64 } }";
     require_ok(|envelope|::parse_through_check_text(partial, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
     require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
 }
@@ -4092,7 +4092,7 @@ public machine test_terminal_call_results_leave_the_selected_arm()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let source: @[u8] = "machine step(x: u64) -> u64 { x } machine choose(ok: bool, x: u64) -> u64 { transition ok { true -> step(x), false -> step(2u64) } }";
+    let source: @[u8] = "machine step(x: u64) -> u64 { x } machine choose(ok: bool8, x: u64) -> u64 { transition ok { true -> step(x), false -> step(2u64) } }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let ir: @|lpir|::LoweredProgram = @workspace.lowered;
     require_ok(workspace.prepared.metrics.call_sites_bound_count == 2);
@@ -4107,14 +4107,14 @@ public machine test_terminal_calls_check_arguments_and_result_destinations()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let result: @[u8] = "machine step(x: u64) -> bool { x == 1u64 } machine choose(ok: bool, x: u64) -> u64 { transition ok { true -> step(x), false -> 2u64 } }";
+    let result: @[u8] = "machine step(x: u64) -> bool8 { x == 1u64 } machine choose(ok: bool8, x: u64) -> u64 { transition ok { true -> step(x), false -> 2u64 } }";
     match |envelope|::parse_through_check_text(result, @mutable workspace) {
         |envelope|::ParseThroughCheckResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
         _ -> require_ok(false)
     };
-    let argument: @[u8] = "machine step(x: u64) -> u64 { x } machine choose(ok: bool) -> u64 { transition { ok -> step(ok), _ -> 2u64 } }";
+    let argument: @[u8] = "machine step(x: u64) -> u64 { x } machine choose(ok: bool8) -> u64 { transition { ok -> step(ok), _ -> 2u64 } }";
     require_ok(|envelope|::parse_through_check_text(argument, @mutable workspace) in |envelope|::ParseThroughCheckResult::TypeRefused);
-    let nested: @[u8] = "machine step(x: u64) -> u64 { x } machine choose(ok: bool, x: u64) -> u64 { transition { ok -> step(step(x)), _ -> 0u64 } }";
+    let nested: @[u8] = "machine step(x: u64) -> u64 { x } machine choose(ok: bool8, x: u64) -> u64 { transition { ok -> step(step(x)), _ -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(nested, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.prepared.metrics.call_sites_bound_count == 2);
     require_ok(workspace.lowered.insts[6].op == |lpir|::OP_CALL && workspace.lowered.insts[7].op == |lpir|::OP_CALL);
@@ -4210,7 +4210,7 @@ public machine test_terminal_call_completion()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let unit: @[u8] = "machine finish() {} machine choose(x: bool) { transition x { true -> finish(), false -> finish() } }";
+    let unit: @[u8] = "machine finish() {} machine choose(x: bool8) { transition x { true -> finish(), false -> finish() } }";
     require_ok(|envelope|::parse_through_check_text(unit, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.prepared.metrics.call_sites_bound_count == 2);
     let direct: @[u8] = "machine step(x: u64) -> u64 { x } machine choose(x: u64) -> u64 { transition { _ -> step(x) } }";
@@ -4225,16 +4225,16 @@ public machine test_transition_prepares_and_branches_on_calls()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let guards: @[u8] = "machine allowed(x: u64) -> bool { x == 1u64 } machine sample(x: u64) -> u64 { x } machine choose(x: u64) -> u64 { transition { allowed(x) -> sample(x) +% 1u64, _ -> sample(2u64) +% x } }";
+    let guards: @[u8] = "machine allowed(x: u64) -> bool8 { x == 1u64 } machine sample(x: u64) -> u64 { x } machine choose(x: u64) -> u64 { transition { allowed(x) -> sample(x) +% 1u64, _ -> sample(2u64) +% x } }";
     require_ok(|envelope|::parse_through_check_text(guards, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.prepared.metrics.call_sites_bound_count == 3);
-    let simple: @[u8] = "machine allowed(x: u64) -> bool { x == 1u64 } machine sample(x: u64) -> u64 { x } machine choose(x: u64) -> u64 { transition allowed(x) { true -> sample(x) +% 1u64, false -> sample(2u64) +% x } }";
+    let simple: @[u8] = "machine allowed(x: u64) -> bool8 { x == 1u64 } machine sample(x: u64) -> u64 { x } machine choose(x: u64) -> u64 { transition allowed(x) { true -> sample(x) +% 1u64, false -> sample(2u64) +% x } }";
     require_ok(|envelope|::parse_through_check_text(simple, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.prepared.metrics.call_sites_bound_count == 3);
-    let guarded: @[u8] = "machine allowed(x: u64) -> bool { x == 1u64 } machine sample(x: u64) -> u64 { x } machine choose(x: u64) -> u64 { transition allowed(x) { true if allowed(2u64) -> sample(x) +% 1u64, _ -> sample(2u64) +% x } }";
+    let guarded: @[u8] = "machine allowed(x: u64) -> bool8 { x == 1u64 } machine sample(x: u64) -> u64 { x } machine choose(x: u64) -> u64 { transition allowed(x) { true if allowed(2u64) -> sample(x) +% 1u64, _ -> sample(2u64) +% x } }";
     require_ok(|envelope|::parse_through_check_text(guarded, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.prepared.metrics.call_sites_bound_count == 4);
-    let missing: @[u8] = "machine choose(x: bool, ready: bool) -> u64 { transition x { true if ready -> 1u64, false -> 0u64 } }";
+    let missing: @[u8] = "machine choose(x: bool8, ready: bool8) -> u64 { transition x { true if ready -> 1u64, false -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(missing, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
     require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
 }
@@ -4243,11 +4243,11 @@ public machine test_transition_checks_boolean_tuple_coverage()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let complete: @[u8] = "machine choose(x: bool, y: bool) -> u64 { transition (x, y) { (true, true) -> 1u64, (false, _) -> 2u64, (true, false) -> 3u64 } }";
+    let complete: @[u8] = "machine choose(x: bool8, y: bool8) -> u64 { transition (x, y) { (true, true) -> 1u64, (false, _) -> 2u64, (true, false) -> 3u64 } }";
     require_ok(|envelope|::parse_through_check_text(complete, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.lowered.block_count == 6 && workspace.lowered.blocks[0].term_val_a == 3);
     require_ok(workspace.lowered.blocks[3].term_val_a == 4 && workspace.lowered.blocks[2].term_val_a == 3);
-    let diagonal: @[u8] = "machine choose(x: bool, y: bool) -> u64 { transition (x, y) { (true, true) -> 1u64, (false, false) -> 2u64 } }";
+    let diagonal: @[u8] = "machine choose(x: bool8, y: bool8) -> u64 { transition (x, y) { (true, true) -> 1u64, (false, false) -> 2u64 } }";
     require_ok(|envelope|::parse_through_check_text(diagonal, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
     require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
 }
@@ -4287,7 +4287,7 @@ public machine test_ordered_match_enters_guards_only_on_a_hit()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage05Workspace;
-    let guarded: @[u8] = "machine choose(a: bool, b: bool) -> u64 { match a { true if b -> 1u64, true -> 2u64, false -> 3u64 } }";
+    let guarded: @[u8] = "machine choose(a: bool8, b: bool8) -> u64 { match a { true if b -> 1u64, true -> 2u64, false -> 3u64 } }";
     require_ok(|envelope|::parse_through_lower_text(guarded, @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
     // A failed first pattern skips b. A failed guard reaches that same next row.
     require_ok(workspace.lowered.block_count == 7);
@@ -4295,11 +4295,11 @@ public machine test_ordered_match_enters_guards_only_on_a_hit()
     require_ok(workspace.lowered.blocks[4].terminator_kind == |lpir|::TERM_BRANCH);
     require_ok(workspace.lowered.blocks[4].term_target_true == 2 && workspace.lowered.blocks[4].term_target_false == 3);
     require_ok(workspace.lowered.blocks[2].term_target_true == 6 && workspace.lowered.blocks[2].term_target_false == 7);
-    let guards: @[u8] = "machine choose(a: bool, b: bool) -> u64 { match { a -> 1u64, b -> 2u64, _ -> 3u64 } }";
+    let guards: @[u8] = "machine choose(a: bool8, b: bool8) -> u64 { match { a -> 1u64, b -> 2u64, _ -> 3u64 } }";
     require_ok(|envelope|::parse_through_lower_text(guards, @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
     require_ok(workspace.lowered.block_count == 6 && workspace.lowered.blocks[0].term_target_false == 3);
     require_ok(workspace.lowered.blocks[2].terminator_kind == |lpir|::TERM_BRANCH && workspace.lowered.blocks[2].term_target_false == 6);
-    let incomplete: @[u8] = "machine choose(a: bool, b: bool) -> u64 { match a { true if b -> 1u64, false -> 2u64 } }";
+    let incomplete: @[u8] = "machine choose(a: bool8, b: bool8) -> u64 { match a { true if b -> 1u64, false -> 2u64 } }";
     require_ok(|envelope|::parse_through_lower_text(incomplete, @mutable workspace) in |envelope|::ParseThroughLowerResult::LowerRefused);
     require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
     let scalar: @[u8] = "machine choose(a: u8) -> u64 { match a { 1u8 -> 1u64, 2u8 -> 2u64 } }";
@@ -4311,7 +4311,7 @@ public machine test_case_projections_read_the_tested_subject()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let borrowed: @[u8] = "data Packet<T> { case Hit(flag: bool, item: T); case Empty; } machine take(x: @Packet<u64>) -> u64 { match x { Packet::Hit { item, .. } -> item, Packet::Empty -> 0u64 } }";
+    let borrowed: @[u8] = "data Packet<T> { case Hit(flag: bool8, item: T); case Empty; } machine take(x: @Packet<u64>) -> u64 { match x { Packet::Hit { item, .. } -> item, Packet::Empty -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(borrowed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.verdict.admitted && workspace.lowered.inst_count == 6);
     let test: |lpir|::LoweredInst = workspace.lowered.insts[2];
@@ -4322,7 +4322,7 @@ public machine test_case_projections_read_the_tested_subject()
     let positional: @[u8] = "data Pair<T> { left: T; right: T; } machine take(x: Pair<u64>) -> u64 { match x { (_, item) -> item } }";
     require_ok(|envelope|::parse_through_check_text(positional, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.lowered.insts[2].op == |lpir|::OP_FIELD_READ && workspace.lowered.insts[2].arg_b == 1);
-    let guarded: @[u8] = "data Packet { case Hit(flag: bool, item: u64); case Empty; } machine take(x: Packet) -> u64 { match x { Packet::Hit { flag, item } if flag -> item, _ -> 0u64 } }";
+    let guarded: @[u8] = "data Packet { case Hit(flag: bool8, item: u64); case Empty; } machine take(x: Packet) -> u64 { match x { Packet::Hit { flag, item } if flag -> item, _ -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(guarded, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.lowered.blocks[0].term_target_true == 5 && workspace.lowered.blocks[4].term_target_false == 3);
     require_ok(workspace.lowered.insts[3].op == |lpir|::OP_FIELD_READ && workspace.lowered.insts[3].arg_b == 0);
@@ -4340,7 +4340,7 @@ public machine test_case_fallback_requires_all_other_tags_to_be_excluded()
     let incomplete: @[u8] = "data State { case One; case Two; case Three; } machine f(x: State) -> u8 { match x { State::One -> 1u8, State::Two -> 2u8 } }";
     require_ok(|envelope|::parse_through_check_text(incomplete, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
     require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
-    let conditional: @[u8] = "data State { case One; case Two; } machine f(x: State, ready: bool) -> u8 { match x { State::One if ready -> 1u8, State::Two -> 2u8 } }";
+    let conditional: @[u8] = "data State { case One; case Two; } machine f(x: State, ready: bool8) -> u8 { match x { State::One if ready -> 1u8, State::Two -> 2u8 } }";
     require_ok(|envelope|::parse_through_check_text(conditional, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
     require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
 }
@@ -4349,7 +4349,7 @@ public machine test_match_field_conditions_follow_the_case_test()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let source: @[u8] = "data Packet { case Hit(flag: bool, ready: bool, item: u64); case Empty; } machine take(x: Packet, ok: bool) -> u64 { match x { Packet::Hit { flag: true, ready: false, item } if ok -> item, _ -> 0u64 } }";
+    let source: @[u8] = "data Packet { case Hit(flag: bool8, ready: bool8, item: u64); case Empty; } machine take(x: Packet, ok: bool8) -> u64 { match x { Packet::Hit { flag: true, ready: false, item } if ok -> item, _ -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let ir: @|lpir|::LoweredProgram = @workspace.lowered;
     require_ok(workspace.verdict.admitted && ir.block_count == 7);
@@ -4378,7 +4378,7 @@ public machine test_match_field_operands_use_the_enclosing_scope()
     require_ok(|envelope|::parse_through_check_text(sibling, @mutable workspace) in |envelope|::ParseThroughCheckResult::ResolveRefused);
     let wrong: @[u8] = "data Pair { a: u64; b: u64; } machine choose(x: Pair) -> u64 { match x { Pair { a: false, b } -> b, _ -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::TypeRefused);
-    let incomplete: @[u8] = "data Packet { case Hit(flag: bool, item: u64); case Empty; } machine take(x: Packet) -> u64 { match x { Packet::Hit { flag: true, item } -> item, Packet::Empty -> 0u64 } }";
+    let incomplete: @[u8] = "data Packet { case Hit(flag: bool8, item: u64); case Empty; } machine take(x: Packet) -> u64 { match x { Packet::Hit { flag: true, item } -> item, Packet::Empty -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(incomplete, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
     require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
 }
@@ -4387,7 +4387,7 @@ public machine test_match_guard_short_circuits_nested_boolean_conditions()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let source: @[u8] = "machine choose(x: bool, a: bool, b: bool, c: bool) -> u64 { match x { true if a || b && c -> 1u64, _ -> 0u64 } }";
+    let source: @[u8] = "machine choose(x: bool8, a: bool8, b: bool8, c: bool8) -> u64 { match x { true if a || b && c -> 1u64, _ -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let ir: @|lpir|::LoweredProgram = @workspace.lowered;
     require_ok(ir.block_count == 7 && ir.blocks[0].term_target_true == 5);
@@ -4414,19 +4414,19 @@ public machine test_tuple_coverage_uses_the_whole_row()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let source: @[u8] = "machine choose(x: bool, y: bool) -> u64 { match (x, y) { (true, true) -> 1u64, (false, _) -> 2u64, (true, false) -> 3u64 } }";
+    let source: @[u8] = "machine choose(x: bool8, y: bool8) -> u64 { match (x, y) { (true, true) -> 1u64, (false, _) -> 2u64, (true, false) -> 3u64 } }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.lowered.block_count == 7 && workspace.lowered.blocks[0].term_val_a == 3);
     require_ok(workspace.lowered.blocks[0].term_target_true == 5 && workspace.lowered.blocks[0].term_target_false == 3);
     require_ok(workspace.lowered.blocks[4].term_val_a == 4 && workspace.lowered.blocks[4].term_target_false == 3);
     require_ok(workspace.lowered.blocks[2].term_val_a == 3 && workspace.lowered.blocks[2].term_target_false == 6);
-    let known: @[u8] = "machine choose(x: bool, y: bool) -> u64 { match (x, y) { (true, true) if y -> 1u64, (false, _) -> 2u64, (true, false) -> 3u64 } }";
+    let known: @[u8] = "machine choose(x: bool8, y: bool8) -> u64 { match (x, y) { (true, true) if y -> 1u64, (false, _) -> 2u64, (true, false) -> 3u64 } }";
     require_ok(|envelope|::parse_through_check_text(known, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-    let missing: @[u8] = "machine choose(x: bool, y: bool) -> u64 { match (x, y) { (true, true) -> 1u64, (false, _) -> 2u64 } }";
+    let missing: @[u8] = "machine choose(x: bool8, y: bool8) -> u64 { match (x, y) { (true, true) -> 1u64, (false, _) -> 2u64 } }";
     require_ok(|envelope|::parse_through_check_text(missing, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
     require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
     // Both columns mention both values, but the off-diagonal cells have no arm.
-    let diagonal: @[u8] = "machine choose(x: bool, y: bool) -> u64 { match (x, y) { (true, true) -> 1u64, (false, false) -> 2u64 } }";
+    let diagonal: @[u8] = "machine choose(x: bool8, y: bool8) -> u64 { match (x, y) { (true, true) -> 1u64, (false, false) -> 2u64 } }";
     require_ok(|envelope|::parse_through_check_text(diagonal, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
     require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
 }
@@ -4435,15 +4435,15 @@ public machine test_tuple_payloads_and_guards_use_their_own_capture()
     satisfies ResolvePipelineTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
-    let mixed: @[u8] = "data State { case Full(item: u64); case Empty; } machine choose(x: State, ok: bool) -> u64 { match (x, ok) { (State::Full { item }, true) -> item, (_, false) -> 0u64, (State::Empty, true) -> 1u64 } }";
+    let mixed: @[u8] = "data State { case Full(item: u64); case Empty; } machine choose(x: State, ok: bool8) -> u64 { match (x, ok) { (State::Full { item }, true) -> item, (_, false) -> 0u64, (State::Empty, true) -> 1u64 } }";
     require_ok(|envelope|::parse_through_check_text(mixed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.lowered.insts[4].op == |lpir|::OP_CASE_TEST && workspace.lowered.insts[4].arg_a == 3);
     require_ok(workspace.lowered.blocks[4].term_val_a == 4);
     require_ok(workspace.lowered.insts[5].op == |lpir|::OP_FIELD_READ && workspace.lowered.insts[5].arg_a == 3);
-    let guarded: @[u8] = "machine choose(x: u64, y: bool) -> u64 { match (x, y) { (item, true) if item > 0u64 -> item, _ -> 0u64 } }";
+    let guarded: @[u8] = "machine choose(x: u64, y: bool8) -> u64 { match (x, y) { (item, true) if item > 0u64 -> item, _ -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(guarded, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.lowered.blocks[0].term_val_a == 4 && workspace.lowered.blocks[1].term_val_a == 3);
-    let partial: @[u8] = "data State { case Full(item: u64); case Empty; } machine choose(x: State, ok: bool) -> u64 { match (x, ok) { (State::Full { item: 2u64 }, true) -> 2u64, (_, false) -> 0u64, (State::Empty, true) -> 1u64 } }";
+    let partial: @[u8] = "data State { case Full(item: u64); case Empty; } machine choose(x: State, ok: bool8) -> u64 { match (x, ok) { (State::Full { item: 2u64 }, true) -> 2u64, (_, false) -> 0u64, (State::Empty, true) -> 1u64 } }";
     require_ok(|envelope|::parse_through_check_text(partial, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
     require_ok(workspace.lowered.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
 }
@@ -4609,7 +4609,7 @@ public machine test_application_publishes_sum_membership_with_both_cleanups()
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
-    let source: @[u8] = "data Item { case Empty; case Count(n: u64); } machine main() crashes? Trap { let item: Item = Item::Count { n: 42 }; let hit: bool = item in Item::Empty; transition hit { true -> {}, false -> { crash Trap; } } }";
+    let source: @[u8] = "data Item { case Empty; case Count(n: u64); } machine main() crashes? Trap { let item: Item = Item::Count { n: 42 }; let hit: bool8 = item in Item::Empty; transition hit { true -> {}, false -> { crash Trap; } } }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
@@ -4624,7 +4624,7 @@ public machine test_application_publishes_sum_membership_with_both_cleanups()
     require_ok(publication.publication.input.block_exts[0].cleanup_count == 1 && publication.publication.input.block_exts[0].cleanup_count_false == 1);
     require_ok(publication.publication.input.block_exts[0].first_cleanup == publication.publication.input.block_exts[0].first_cleanup_false);
     require_ok(publication.publication.input.cleanup_action_count == 1 && publication.publication.input.cleanup_actions[0].place_id == subject);
-    let wrong: @[u8] = "data A { case One; } data B { case One; } machine main() { let x: A = A::One; let hit: bool = x in B::One; }";
+    let wrong: @[u8] = "data A { case One; } data B { case One; } machine main() { let x: A = A::One; let hit: bool8 = x in B::One; }";
     require_ok(!(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
     let stale: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     require_ok(!stale.ok && stale.written == 0);

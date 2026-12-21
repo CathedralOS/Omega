@@ -26,20 +26,20 @@ data GatherOutcome [linear] {
 
 public machine is_ident_byte(
     byte: u8
-) -> bool
+) -> bool8
     reaches none {
     (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) || byte == 95
 }
 
 machine is_identifier(
     text: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition text.length > 0 {
         false -> false,
         true -> {
             let first: u8 = text[0];
-            let valid_first: bool = (first >= 65 && first <= 90) || (first >= 97 && first <= 122) || first == 95;
+            let valid_first: bool8 = (first >= 65 && first <= 90) || (first >= 97 && first <= 122) || first == 95;
             match valid_first {
                 false -> false,
                 true -> all_ident(text, 1, text.length - 1)
@@ -51,7 +51,7 @@ machine is_identifier(
         text: @[u8],
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= text.length && index == text.length - remaining
         reaches none
         terminates by remaining {
@@ -224,7 +224,7 @@ machine lex_omega_for_subset(
         text: @[u8],
         scan_position: u64,
         needed: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         terminates by needed {
         transition needed > 0 {
@@ -312,7 +312,7 @@ machine lex_omega_for_subset(
             false -> 0
         };
         let quote_idx_view: u64 = byte_index +| 1 +| hashes_view;
-        let is_raw_string: bool = byte == 114 && quote_idx_view < text.length && text[quote_idx_view] == 34;
+        let is_raw_string: bool8 = byte == 114 && quote_idx_view < text.length && text[quote_idx_view] == 34;
         transition is_raw_string {
             true -> {
                 let ending_offset_view: BlockCommentOutcome = skip_raw_string(text, quote_idx_view +| 1, line, hashes_view);
@@ -348,8 +348,8 @@ machine lex_omega_for_subset(
         let esc1: u64 = byte_index +| 1;
         let esc2: u64 = byte_index +| 2;
         let esc3: u64 = byte_index +| 3;
-        let is_esc_char: bool = byte == 39 && esc1 < text.length && esc2 < text.length && esc3 < text.length && text[esc1] == 92 && text[esc3] == 39;
-        let is_plain_char: bool = byte == 39 && esc1 < text.length && esc2 < text.length && text[esc1] != 10 && text[esc1] != 39 && text[esc2] == 39;
+        let is_esc_char: bool8 = byte == 39 && esc1 < text.length && esc2 < text.length && esc3 < text.length && text[esc1] == 92 && text[esc3] == 39;
+        let is_plain_char: bool8 = byte == 39 && esc1 < text.length && esc2 < text.length && text[esc1] != 10 && text[esc1] != 39 && text[esc2] == 39;
         transition is_esc_char {
             true -> {
                 let next_list: SubsetTokenList = push_token(move list, "''", line, depth);
@@ -465,7 +465,7 @@ machine token_depth(
 machine is_statement_or_item_start(
     prev: @[u8],
     token_index: u64
-) -> bool
+) -> bool8
     reaches none {
     transition token_index == 0 {
         true -> true,
@@ -578,9 +578,9 @@ public machine check_source_text(
                     },
                     false -> @tok[0..0]
                 };
-                let has_next1: bool = (token_index +| 1) < tokens.tokens.count && token_index < (token_index +| 1);
-                let has_next2: bool = (token_index +| 2) < tokens.tokens.count && token_index < (token_index +| 2);
-                let has_next3: bool = (token_index +| 3) < tokens.tokens.count && token_index < (token_index +| 3);
+                let has_next1: bool8 = (token_index +| 1) < tokens.tokens.count && token_index < (token_index +| 1);
+                let has_next2: bool8 = (token_index +| 2) < tokens.tokens.count && token_index < (token_index +| 2);
+                let has_next3: bool8 = (token_index +| 3) < tokens.tokens.count && token_index < (token_index +| 3);
                 let next1: @[u8] = match has_next1 {
                     true -> {
                         let n1_span: |byte_helpers|::ByteSpan = token_span(tokens, token_index +| 1, tok_text_view.length);
@@ -602,7 +602,7 @@ public machine check_source_text(
                     },
                     false -> @tok[0..0]
                 };
-                let item_start: bool = is_statement_or_item_start(prev_tok, token_index);
+                let item_start: bool8 = is_statement_or_item_start(prev_tok, token_index);
                 match depth == 0 && item_start {
                     true ->
                         check_top_level(
@@ -634,9 +634,9 @@ public machine check_source_text(
         tok: @[u8],
         prev_tok: @[u8],
         line: u64,
-        has_next1: bool,
-        has_next2: bool,
-        has_next3: bool,
+        has_next1: bool8,
+        has_next2: bool8,
+        has_next3: bool8,
         next1: @[u8],
         next2: @[u8],
         next3: @[u8],
@@ -740,9 +740,9 @@ public machine check_source_text(
         tok: @[u8],
         prev_tok: @[u8],
         line: u64,
-        has_next1: bool,
-        has_next2: bool,
-        has_next3: bool,
+        has_next1: bool8,
+        has_next2: bool8,
+        has_next3: bool8,
         next1: @[u8],
         next2: @[u8],
         next3: @[u8],
@@ -752,7 +752,7 @@ public machine check_source_text(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        let is_proof_decl: bool = (|byte_helpers|::slice_equal(tok, "lemma") || |byte_helpers|::slice_equal(tok, "axiom") || |byte_helpers|::slice_equal(
+        let is_proof_decl: bool8 = (|byte_helpers|::slice_equal(tok, "lemma") || |byte_helpers|::slice_equal(tok, "axiom") || |byte_helpers|::slice_equal(
             tok,
             "theorem"
         ) || |byte_helpers|::slice_equal(tok, "proof")) && has_next1 && is_identifier(next1);
@@ -890,11 +890,11 @@ public machine check_source_text(
         tok: @[u8],
         prev_tok: @[u8],
         line: u64,
-        has_next1: bool,
-        has_next2: bool,
+        has_next1: bool8,
+        has_next2: bool8,
         next1: @[u8],
         next2: @[u8],
-        item_start: bool,
+        item_start: bool8,
         violations: |dyn|::StringList
     ) -> |dyn|::StringList
         crashes? Trap
@@ -944,7 +944,7 @@ public machine check_source_text(
                                 scan_tokens(rel_path, tokens, token_index +| 3, move next_v)
                             },
                             false -> {
-                                let is_unsafe_reach: bool = match |byte_helpers|::slice_equal(tok, "Unsafe") && token_index > 0 {
+                                let is_unsafe_reach: bool8 = match |byte_helpers|::slice_equal(tok, "Unsafe") && token_index > 0 {
                                     false -> false,
                                     true -> |byte_helpers|::slice_equal(prev_tok, "reaches") || |byte_helpers|::slice_equal(prev_tok, "::")
                                 };

@@ -9,6 +9,3 @@ Use the [sample loop](AGENTS.md#the-sample-loop) for a repair. Find Rust owners 
 ## Priority (human-set only)
 
 ## Compiler and proof closure
-
-- **SIZED-BOOL-CUTOVER.** Migrate the active Omega compiler, bundled libraries, samples and their READMEs, tools, bootstrap consumers and test inputs to widths chosen by their layout or ABI. Remove bare `bool` from both compilers and tooling.
-  Acceptance: Hosted compiler rebuilds, representative programs run on both engines, and only diagnostic fixtures use the bare type spelling, rejected with the replacement guidance.

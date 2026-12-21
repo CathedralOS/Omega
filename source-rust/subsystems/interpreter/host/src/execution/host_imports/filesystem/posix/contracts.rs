@@ -124,7 +124,7 @@ impl Contract {
         match self.operation {
             Operation::File(FileOperation::Open(OpenCall::Open)) => Some(0),
             Operation::File(FileOperation::OpenAt) => Some(1),
-            _ => None,
+            Operation::Errno | Operation::Realpath { .. } | Operation::File(_) => None,
         }
     }
 

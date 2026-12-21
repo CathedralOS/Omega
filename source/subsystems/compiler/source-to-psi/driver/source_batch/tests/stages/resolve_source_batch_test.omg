@@ -237,11 +237,11 @@ public machine test_mathematical_symbols_use_their_own_binders()
     check(rigid != 0 && symbol_type(@typed, same) == rigid && typed.expr_types[0] == rigid);
     check(symbol_type(@typed, other) == |typed_side|::TYPE_U64 && typed.expr_types[1] == |typed_side|::TYPE_U64);
     check(symbol_type(@typed, a) == rigid && symbol_type(@typed, b) == |typed_side|::TYPE_U64);
-    typed_case("let answer(): bool = true;", 0);
+    typed_case("let answer(): bool8 = true;", 0);
     typed_case("let keep<T [copy]>(x: T): T = x;", 0);
     typed_case("let keep<T [linear]>(x: T): T = x;", 0);
     typed_case("let swap<A, B>(a: A, b: B): B = a;", |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH);
-    typed_case("let wrong(x: u64): bool = x;", |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH);
+    typed_case("let wrong(x: u64): bool8 = x;", |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH);
     typed_case("let wrong(): u64 = true;", |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH);
     typed_case("let wrong(x: u64): u64 = x + 1;", |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
     typed_case("let wrong(x: f64): f64 = x;", |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
@@ -294,10 +294,10 @@ public machine test_field_names_belong_to_their_record_or_case_payload()
     satisfies ResolveSourceBatchTests::run
     crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
-    let accepted: @[u8] = "data Point { coord: u64; other: bool; } data Event { case Move(coord: u64, other: bool); case Resize(coord: u8); } domain Point::coord;";
+    let accepted: @[u8] = "data Point { coord: u64; other: bool8; } data Event { case Move(coord: u64, other: bool8); case Resize(coord: u8); } domain Point::coord;";
     check(|envelope|::parse_and_resolve_text(accepted, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
-    duplicate("data Point { coord: u64; other: bool; coord: u8; } machine read(point: Point) -> u64 { point.coord }", 38, @mutable workspace);
-    duplicate("data Event { case Move(coord: u64, other: bool, coord: u8); }", 48, @mutable workspace);
+    duplicate("data Point { coord: u64; other: bool8; coord: u8; } machine read(point: Point) -> u64 { point.coord }", 39, @mutable workspace);
+    duplicate("data Event { case Move(coord: u64, other: bool8, coord: u8); }", 49, @mutable workspace);
 
     machine duplicate(
         source: @[u8],
@@ -565,7 +565,7 @@ public machine test_ranking_view_stops_at_the_nearest_machine_scope()
     let child: u32 = |side|::find_child_by_name_and_kind(@symbols, walk, |side|::lookup_name_id(@symbols.names, "child"), |side|::KIND_STATE);
     selected_declaration(@symbols, walk, rank);
     selected_declaration(@symbols, child, rank);
-    let overloaded: u32 = resolve_views("machine walk(n: u64) terminates by n -> Rank {} machine Rank(x: u64) {} machine Rank(y: bool) {}", @mutable symbols);
+    let overloaded: u32 = resolve_views("machine walk(n: u64) terminates by n -> Rank {} machine Rank(x: u64) {} machine Rank(y: bool8) {}", @mutable symbols);
     check(ranking_of(@symbols, overloaded) in |side|::RankingViewSelection::Unresolved);
 }
 
@@ -902,10 +902,10 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
     let entry_src: @[u8] = "use helper.omg as h; use {omega}/language/core/numeric/numeric_policy.omg; use {system}/console/console.omg; machine main() -> u64 { let x: u64 in |numeric_policy|::Wrapping = 5u64 as + |numeric_policy|::Wrapping; |h|::step(x as - |numeric_policy|::Wrapping) +| |console|::tag() }";
     let helper_src: @[u8] = "public machine step(v: u64) -> u64 { v +| 1u64 }";
     let policy_src: @[u8] = "use numeric/integer.omg; public domain<T> T::Wrapping requires |integer|::is_fixed_width_integer::<T>();";
-    let integer_src: @[u8] = "public machine is_fixed_width_integer<T>() -> bool { true }";
+    let integer_src: @[u8] = "public machine is_fixed_width_integer<T>() -> bool8 { true }";
     let console_src: @[u8] = "public machine tag() -> u64 { 2u64 }";
 
-    let bytes: @[u8] = "helper.omgcore/numeric/numeric_policy.omgcore/numeric/integer.omgsystem/console/mod.omgother/console.omga/helper.omgb/helper.omguse helper.omg as h; use {omega}/language/core/numeric/numeric_policy.omg; use {system}/console/console.omg; machine main() -> u64 { let x: u64 in |numeric_policy|::Wrapping = 5u64 as + |numeric_policy|::Wrapping; |h|::step(x as - |numeric_policy|::Wrapping) +| |console|::tag() }public machine step(v: u64) -> u64 { v +| 1u64 }use numeric/integer.omg; public domain<T> T::Wrapping requires |integer|::is_fixed_width_integer::<T>();public machine is_fixed_width_integer<T>() -> bool { true }public machine tag() -> u64 { 2u64 }";
+    let bytes: @[u8] = "helper.omgcore/numeric/numeric_policy.omgcore/numeric/integer.omgsystem/console/mod.omgother/console.omga/helper.omgb/helper.omguse helper.omg as h; use {omega}/language/core/numeric/numeric_policy.omg; use {system}/console/console.omg; machine main() -> u64 { let x: u64 in |numeric_policy|::Wrapping = 5u64 as + |numeric_policy|::Wrapping; |h|::step(x as - |numeric_policy|::Wrapping) +| |console|::tag() }public machine step(v: u64) -> u64 { v +| 1u64 }use numeric/integer.omg; public domain<T> T::Wrapping requires |integer|::is_fixed_width_integer::<T>();public machine is_fixed_width_integer<T>() -> bool8 { true }public machine tag() -> u64 { 2u64 }";
 
     let o_policy: u64 = p_helper.length;
     let o_integer: u64 = o_policy + p_policy.length;

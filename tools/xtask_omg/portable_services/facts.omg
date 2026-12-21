@@ -9,20 +9,20 @@ use {omega}/language/core/memory/run.omg as run_mod;
 use {system}/virtual_memory/virtual_memory.omg as vm_api;
 
 public data WordToken [copy] {
-    found: bool;
+    found: bool8;
     start: u64;
     end: u64;
     next_offset: u64;
 }
 
 public data SelectionLookupOutcome [linear] {
-    found: bool;
+    found: bool8;
     row_index: u64;
     scratch: |byte_helpers|::DynamicBytes;
 }
 
 data SplitTwoOutcome<'a> {
-    valid: bool;
+    valid: bool8;
     first: @'a [u8];
     second: @'a [u8];
 }
@@ -144,14 +144,14 @@ machine insert_map_safe(
 
 public machine is_word(
     byte_value: u8
-) -> bool
+) -> bool8
     reaches none {
     (byte_value >= 97 && byte_value <= 122) || (byte_value >= 65 && byte_value <= 90) || (byte_value >= 48 && byte_value <= 57) || byte_value == 95
 }
 
 public machine is_ascii_alpha(
     byte_value: u8
-) -> bool
+) -> bool8
     reaches none {
     (byte_value >= 97 && byte_value <= 122) || (byte_value >= 65 && byte_value <= 90)
 }
@@ -213,7 +213,7 @@ public machine next_word(
         transition offset < text.length {
             false -> WordToken { found: false, start: 0, end: 0, next_offset: text.length },
             true -> {
-                let starts_word: bool = is_word(text[offset]) && (offset == 0 || !is_word(text[offset - 1]));
+                let starts_word: bool8 = is_word(text[offset]) && (offset == 0 || !is_word(text[offset - 1]));
                 match starts_word {
                     false -> scan_loop(text, offset + 1),
                     true -> {
@@ -254,7 +254,7 @@ public machine next_word(
 
 public machine is_lower_ident(
     word: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition word.length == 0 {
         true -> false,
@@ -270,7 +270,7 @@ public machine is_lower_ident(
     machine check_rest(
         word: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= word.length
         terminates by word.length - offset
         reaches none {
@@ -278,7 +278,7 @@ public machine is_lower_ident(
             false -> true,
             true -> {
                 let byte_value: u8 = word[offset];
-                let allowed: bool = (byte_value >= 97 && byte_value <= 122) || (byte_value >= 48 && byte_value <= 57) || byte_value == 95;
+                let allowed: bool8 = (byte_value >= 97 && byte_value <= 122) || (byte_value >= 48 && byte_value <= 57) || byte_value == 95;
                 match allowed {
                     true -> check_rest(word, offset + 1),
                     false -> false
@@ -362,7 +362,7 @@ public machine call_arguments_start(
 
 public machine opens_call(
     text: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition call_arguments_start(text) {
         |byte_helpers|::FindOutcome::Found { index as _ } -> true,
@@ -512,7 +512,7 @@ public machine file_aliases(
                         let line_view: @[u8] = @source[split.line_start..split.line_end];
                         let trim_s: |byte_helpers|::ByteSpan = |byte_helpers|::trim_ascii_span(line_view);
                         let trimmed: @[u8] = @line_view[trim_s.start..trim_s.end_offset];
-                        let is_use: bool = trimmed.length >= 5 && |byte_helpers|::starts_with(trimmed, "use ") && |byte_helpers|::ends_with(trimmed, ";");
+                        let is_use: bool8 = trimmed.length >= 5 && |byte_helpers|::starts_with(trimmed, "use ") && |byte_helpers|::ends_with(trimmed, ";");
                         let next_table: FileAliasTable = match is_use {
                             false -> move table,
                             true -> {
@@ -683,7 +683,7 @@ machine selection_insert_entry(
     target: @[u8],
     file: @[u8],
     provider: @[u8],
-    reject_duplicate: bool,
+    reject_duplicate: bool8,
     source_file_for_error: @[u8]
 ) -> SelectionTableOutcome
     crashes? Trap
@@ -693,7 +693,7 @@ machine selection_insert_entry(
     let key_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@key_storage.run);
     let safe_key_length: u64 = |byte_helpers|::min_u64(key_storage.length, key_view.length);
     let key_slice: @[u8] = @key_view[0..safe_key_length];
-    let existing: bool = match |dyn|::string_map_lookup(@table.pair_map, key_slice) {
+    let existing: bool8 = match |dyn|::string_map_lookup(@table.pair_map, key_slice) {
         |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
         |dyn|::MapLookupOutcome::NotFound -> false
     };
@@ -725,7 +725,7 @@ machine selection_insert_entry(
             let new_providers: |dyn|::StringList = push_string_safe(move old_providers, provider);
             let new_pair_map: |dyn|::StringMap = insert_map_safe(move old_pair_map, key_slice, row_index);
             |byte_helpers|::buffer_release(move key_storage);
-            let has_service: bool = match |dyn|::string_map_lookup(@old_distinct_map, service) {
+            let has_service: bool8 = match |dyn|::string_map_lookup(@old_distinct_map, service) {
                 |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
                 |dyn|::MapLookupOutcome::NotFound -> false
             };
@@ -897,7 +897,7 @@ public machine provider_selections(
 
 public machine is_package_relative_import(
     file: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition file.length == 0 || |byte_helpers|::is_path_separator(file[0]) {
         true -> false,
@@ -907,7 +907,7 @@ public machine is_package_relative_import(
     machine check_segments(
         file: @[u8],
         segment_start: u64
-    ) -> bool
+    ) -> bool8
         requires segment_start <= file.length
         terminates by file.length - segment_start
         reaches none {
@@ -916,7 +916,7 @@ public machine is_package_relative_import(
             true -> {
                 let next_slash: u64 = next_sep(file, segment_start);
                 let segment: @[u8] = @file[segment_start..next_slash];
-                let bad_segment: bool = segment.length == 0 || |byte_helpers|::slice_equal(segment, ".") || |byte_helpers|::slice_equal(segment, "..")
+                let bad_segment: bool8 = segment.length == 0 || |byte_helpers|::slice_equal(segment, ".") || |byte_helpers|::slice_equal(segment, "..")
                     || has_drive_colon(segment);
                 match bad_segment {
                     true -> false,
@@ -955,7 +955,7 @@ public machine is_package_relative_import(
 
     machine has_drive_colon(
         segment: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         segment.length >= 2 && segment[1] == 58 && is_ascii_alpha(segment[0])
     }
@@ -1107,7 +1107,7 @@ public machine system_selections(
                 let call_pattern: |byte_helpers|::DynamicBytes = append_bytes_safe(move call_pattern0, "|::configure(");
                 let pat_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@call_pattern.run);
                 let safe_pat_length: u64 = |byte_helpers|::min_u64(call_pattern.length, pat_view.length);
-                let is_configured: bool = match |byte_helpers|::find_subslice_from(build_text, @pat_view[0..safe_pat_length], 0) {
+                let is_configured: bool8 = match |byte_helpers|::find_subslice_from(build_text, @pat_view[0..safe_pat_length], 0) {
                     |byte_helpers|::FindOutcome::Found { index as _ } -> true,
                     |byte_helpers|::FindOutcome::NotFound -> false
                 };
@@ -1202,7 +1202,7 @@ public machine comparison_operand<'a>(
     let digit_length: u64 = count_digits(text, 0);
     transition digit_length > 0 {
         true -> {
-            let boundary_ok: bool = match digit_length < text.length {
+            let boundary_ok: bool8 = match digit_length < text.length {
                 false -> true,
                 true -> !is_word(text[digit_length])
             };
@@ -1220,7 +1220,7 @@ public machine comparison_operand<'a>(
                         false -> @text[0..0],
                         true -> {
                             let end_position: u64 = name_length + 7;
-                            let boundary_ok: bool = match end_position < text.length {
+                            let boundary_ok: bool8 = match end_position < text.length {
                                 false -> true,
                                 true -> !is_word(text[end_position])
                             };
@@ -1316,7 +1316,7 @@ public machine limits(
 
     machine is_trivial_bound(
         text: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         |byte_helpers|::slice_equal(text, "0") || |byte_helpers|::slice_equal(text, "1")
     }
@@ -1366,7 +1366,7 @@ public machine limits(
 
     machine record_limit(
         operator_text: @[u8],
-        negated: bool,
+        negated: bool8,
         operand: @[u8],
         out_facts: |dyn|::StringMap
     ) -> |dyn|::StringMap
@@ -1418,8 +1418,8 @@ public machine top_level_arguments(
             },
             true -> {
                 let byte_value: u8 = text[offset];
-                let is_open: bool = byte_value == 40 || byte_value == 91 || byte_value == 123;
-                let is_close: bool = byte_value == 41 || byte_value == 93 || byte_value == 125;
+                let is_open: bool8 = byte_value == 40 || byte_value == 91 || byte_value == 123;
+                let is_close: bool8 = byte_value == 41 || byte_value == 93 || byte_value == 125;
                 match is_open {
                     true -> scan_args(text, offset + 1, depth +| 1, arg_start, move out_args),
                     false ->
@@ -1518,7 +1518,7 @@ public machine facts(
     machine is_all_digits(
         text: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         reaches none {
         transition offset < text.length {
@@ -1534,7 +1534,7 @@ public machine facts(
     machine contains_bytes(
         haystack: @[u8],
         needle: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         transition |byte_helpers|::find_subslice_from(haystack, needle, 0) {
             |byte_helpers|::FindOutcome::Found { index as _ } -> true,
@@ -1562,7 +1562,7 @@ public machine facts(
                         let line_view: @[u8] = @clause[split.line_start..split.line_end];
                         let leading: u64 = skip_whitespace(line_view, 0);
                         let line: @[u8] = @line_view[leading..line_view.length];
-                        let continues: bool = line_index == 0 || |byte_helpers|::starts_with(line, "&&") || |byte_helpers|::starts_with(line, "||");
+                        let continues: bool8 = line_index == 0 || |byte_helpers|::starts_with(line, "&&") || |byte_helpers|::starts_with(line, "||");
                         match continues {
                             false -> move out_facts,
                             true ->
@@ -1634,7 +1634,7 @@ public machine facts(
             true -> {
                 let word: @[u8] = @body[token.start..token.end];
                 let after: @[u8] = @body[token.end..body.length];
-                let is_clause_kw: bool = |byte_helpers|::slice_equal(word, "transition") || |byte_helpers|::slice_equal(word, "requires") || |byte_helpers|::slice_equal(
+                let is_clause_kw: bool8 = |byte_helpers|::slice_equal(word, "transition") || |byte_helpers|::slice_equal(word, "requires") || |byte_helpers|::slice_equal(
                     word,
                     "ensures"
                 );
@@ -1645,14 +1645,14 @@ public machine facts(
                         scan_clause_lines(@after[clause_start..after.length], 0, 0, move out_facts)
                     }
                 };
-                let call_target: bool = is_lower_ident(word) && !|byte_helpers|::slice_equal(word, "transition") && !|byte_helpers|::slice_equal(word, "match");
+                let call_target: bool8 = is_lower_ident(word) && !|byte_helpers|::slice_equal(word, "transition") && !|byte_helpers|::slice_equal(word, "match");
                 match call_target {
                     false -> scan_words(body, token.next_offset, move args_scratch, move next_facts0),
                     true ->
                         match call_arguments_start(after) {
                             |byte_helpers|::FindOutcome::NotFound -> scan_words(body, token.next_offset, move args_scratch, move next_facts0),
                             |byte_helpers|::FindOutcome::Found { index as open_position } -> {
-                                let is_clamp: bool = contains_bytes(word, "min_u64") || contains_bytes(word, "saturating") || contains_bytes(word, "wrapping");
+                                let is_clamp: bool8 = contains_bytes(word, "min_u64") || contains_bytes(word, "saturating") || contains_bytes(word, "wrapping");
                                 let next_facts1: |dyn|::StringMap = match is_clamp {
                                     false -> move next_facts0,
                                     true -> {

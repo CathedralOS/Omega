@@ -27,7 +27,7 @@ machine check(
 public machine test_requirement_signatures_keep_their_declaring_scope()
     satisfies TraitRequirementTests::run
     crashes? Trap {
-    let source: @[u8] = "boundary trait Reader { machine read(x: u32) -> bool reaches none; machine read(x: u64) -> u32 reaches none; } trait Other { machine read(x: bool) -> u64; } boundary trait Checked { machine read(x: u64) -> u64 reaches none requires x > 0; }";
+    let source: @[u8] = "boundary trait Reader { machine read(x: u32) -> bool8 reaches none; machine read(x: u64) -> u32 reaches none; } trait Other { machine read(x: bool8) -> u64; } boundary trait Checked { machine read(x: u64) -> u64 reaches none requires x > 0; }";
     mutable page: |syntax|::ParsedText;
     mutable resolved: |side|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
@@ -36,9 +36,9 @@ public machine test_requirement_signatures_keep_their_declaring_scope()
     check(|side|::is_ok(@resolved));
     |typing|::type_resolved_file(source, @page.roots, @resolved, @mutable typed);
     check(|types|::is_ok(@typed));
-    requirement(@resolved, @typed, "Reader", 0, |types|::TYPE_U32, |types|::TYPE_BOOL, true);
+    requirement(@resolved, @typed, "Reader", 0, |types|::TYPE_U32, |types|::find_boolean(@typed.pool, 8), true);
     requirement(@resolved, @typed, "Reader", 1, |types|::TYPE_U64, |types|::TYPE_U32, true);
-    requirement(@resolved, @typed, "Other", 2, |types|::TYPE_BOOL, |types|::TYPE_U64, false);
+    requirement(@resolved, @typed, "Other", 2, |types|::find_boolean(@typed.pool, 8), |types|::TYPE_U64, false);
     requirement(@resolved, @typed, "Checked", 3, |types|::TYPE_U64, |types|::TYPE_U64, true);
     check(|side|::lookup_lexical(@resolved, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@resolved.names, "x"), |side|::NS_VALUE) == 0);
     invalid("trait Broken { machine read(x: Missing); }", |side|::REFUSAL_UNDECLARED_TYPE);
@@ -83,12 +83,12 @@ public machine test_static_requirement_calls_use_the_declared_trait()
     satisfies TraitRequirementTests::run
     crashes? Trap {
     typed_call(
-        "public boundary trait Reader { machine read(x: u64) -> u64 reaches none; } public boundary trait Other { machine read(x: bool) -> bool reaches none; } machine read(x: bool) -> bool { x } machine check(x: u64) -> u64 reaches Reader invokes Reader { Reader::read(x) }",
+        "public boundary trait Reader { machine read(x: u64) -> u64 reaches none; } public boundary trait Other { machine read(x: bool8) -> bool8 reaches none; } machine read(x: bool8) -> bool8 { x } machine check(x: u64) -> u64 reaches Reader invokes Reader { Reader::read(x) }",
         |types|::TYPE_REFUSAL_NONE,
         0
     );
     typed_call(
-        "public boundary trait Reader { machine read(x: bool) -> bool reaches none; machine read(x: u64) -> u64 reaches none; } machine check(x: u64) -> u64 reaches Reader invokes Reader { Reader::read(x) }",
+        "public boundary trait Reader { machine read(x: bool8) -> bool8 reaches none; machine read(x: u64) -> u64 reaches none; } machine check(x: u64) -> u64 reaches Reader invokes Reader { Reader::read(x) }",
         |types|::TYPE_REFUSAL_NONE,
         1
     );
@@ -107,7 +107,7 @@ public machine test_static_requirement_calls_use_the_declared_trait()
         0
     );
     typed_call(
-        "public boundary trait Reader { machine read(x: u64) -> u64 reaches none; } machine check(x: u64) -> bool reaches Reader invokes Reader { Reader::read(x) }",
+        "public boundary trait Reader { machine read(x: u64) -> u64 reaches none; } machine check(x: u64) -> bool8 reaches Reader invokes Reader { Reader::read(x) }",
         |types|::TYPE_REFUSAL_TYPE_MISMATCH,
         0
     );

@@ -2204,7 +2204,7 @@ machine main() {{}}",
                     check(
                         format!(
                             "data R [copy] {{ offset: u64; ok: bool8; }}
-machine check_bound(i: u64, j: u64, n: u64, b: bool) -> R
+machine check_bound(i: u64, j: u64, n: u64, b: bool8) -> R
     requires i {relation} n, j {relation} n
     ensures result.offset {post} n
 {{

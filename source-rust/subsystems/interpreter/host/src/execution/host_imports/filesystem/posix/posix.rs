@@ -241,7 +241,12 @@ impl ConfinedPosixLibcImport {
                     let layout = match formal {
                         ByteView(_) => continue,
                         IntegerReference(..) => None,
-                        _ => {
+                        Formal::Signed(_)
+                        | Formal::Unsigned(_)
+                        | Formal::UnsignedArray(..)
+                        | Formal::UnsignedWindow { .. }
+                        | Formal::IntegerRecord { .. }
+                        | Formal::SignedRecordArray { .. } => {
                             let param = &signature.structural_parameters[index];
                             Some(layouts.iter().find(|layout| layout.structural_type == param.structural_type).ok_or_else(|| {
                                 TerminalRuntimeError::missing(
@@ -361,7 +366,7 @@ impl TerminalEffectHandler for ConfinedPosixLibcImport {
                     scalar_type,
                     value: IntegerValue::Signed(i128::from(errno_cell.get())),
                 };
-                return Ok(TerminalEffectResult::Reference(TerminalReferenceResult {
+                Ok(TerminalEffectResult::Reference(TerminalReferenceResult {
                     referent: TerminalReferencePayload::Resident {
                         aggregate: TerminalAggregateValue::from_scalars(
                             referent,
@@ -377,7 +382,7 @@ impl TerminalEffectHandler for ConfinedPosixLibcImport {
                         }],
                     },
                     references: Vec::new(),
-                }));
+                }))
             }
             Operation::Realpath { darwin } => {
                 let input = self.path(buffers, 0)?;
@@ -422,7 +427,7 @@ impl TerminalEffectHandler for ConfinedPosixLibcImport {
                     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
                     return Err(invalid());
                 };
-                return match resolved {
+                match resolved {
                     Ok(resolved) => {
                         if resolved.len() + 1 > out_storage.bytes.len() {
                             let code = if darwin { 63 } else { 36 }; // ENAMETOOLONG
@@ -438,7 +443,7 @@ impl TerminalEffectHandler for ConfinedPosixLibcImport {
                         errno_cell.set(errno);
                         result_scalar(&self.signature, 0, true)
                     }
-                };
+                }
             }
 
             Operation::File(operation) => {

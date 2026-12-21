@@ -12,7 +12,7 @@ const SUBJECT_LIMIT: u64 = 85;
 
 public machine is_gate_lane(
     lane: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |byte_helpers|::slice_equal(lane, "psi") || |byte_helpers|::slice_equal(lane, "omega") || |byte_helpers|::slice_equal(lane, "backend") || |byte_helpers|::slice_equal(
         lane,
@@ -22,7 +22,7 @@ public machine is_gate_lane(
 
 machine is_release_gate(
     gate: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |byte_helpers|::slice_equal(gate, "RC-REPOSITORY") || |byte_helpers|::slice_equal(gate, "RC-SOURCE-SEMANTICS") || |byte_helpers|::slice_equal(
         gate,
@@ -35,7 +35,7 @@ machine is_release_gate(
 
 machine is_agent_name(
     name: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |byte_helpers|::slice_equal(name, "Claude Code") || |byte_helpers|::slice_equal(name, "Codex") || |byte_helpers|::slice_equal(name, "ChatGPT")
         || |byte_helpers|::slice_equal(name, "Cursor") || |byte_helpers|::slice_equal(name, "Devin") || |byte_helpers|::slice_equal(name, "Antigravity")
@@ -44,14 +44,14 @@ machine is_agent_name(
 
 machine is_lane_byte(
     byte: u8
-) -> bool
+) -> bool8
     reaches none {
     (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) || byte == 45
 }
 
 machine all_lane_bytes(
     slice: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     step(slice, 0, slice.length)
 
@@ -59,7 +59,7 @@ machine all_lane_bytes(
         slice: @[u8],
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires remaining <= slice.length && index == slice.length - remaining
         reaches none
         terminates by remaining {
@@ -92,7 +92,7 @@ public machine utf8_char_count(
         transition remaining > 0 {
             false -> count,
             true -> {
-                let is_lead: bool = (bytes[index] & 192) != 128;
+                let is_lead: bool8 = (bytes[index] & 192) != 128;
                 let next_count: u64 = match is_lead {
                     true -> count +| 1,
                     false -> count
@@ -233,7 +233,7 @@ public machine subject_violations(
     crashes? Abort
     terminates?
     reaches |vm_api|::OsPageMemory {
-    let valid_lane: bool = match |byte_helpers|::find_subslice_from(subject, ": ", 0) {
+    let valid_lane: bool8 = match |byte_helpers|::find_subslice_from(subject, ": ", 0) {
         |byte_helpers|::FindOutcome::NotFound -> false,
         |byte_helpers|::FindOutcome::Found { index as colon } -> {
             let lane: @[u8] = @subject[0..colon];
@@ -391,7 +391,7 @@ public machine provenance_violations(
     machine has_valid_agent(
         body: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         reaches none {
         transition offset < body.length {
@@ -402,7 +402,7 @@ public machine provenance_violations(
                     false -> false,
                     true -> {
                         let line: @[u8] = @body[split.line_start..split.line_end];
-                        let ok: bool = match |byte_helpers|::starts_with(line, "Agent: ") {
+                        let ok: bool8 = match |byte_helpers|::starts_with(line, "Agent: ") {
                             false -> false,
                             true -> {
                                 let rest: @[u8] = @line[7..line.length];
@@ -486,7 +486,7 @@ public machine gate_violations(
                         |byte_helpers|::FindOutcome::NotFound -> |byte_helpers|::trim_ascii_whitespace(content),
                         |byte_helpers|::FindOutcome::Found { index as pipe } -> |byte_helpers|::trim_ascii_whitespace(@content[0..pipe])
                     };
-                    let after_ok: bool = match pipe_opt {
+                    let after_ok: bool8 = match pipe_opt {
                         |byte_helpers|::FindOutcome::NotFound -> false,
                         |byte_helpers|::FindOutcome::Found { index as pipe } -> {
                             let rest: @[u8] = match pipe < content.length {
@@ -609,7 +609,7 @@ public machine proof_violations(
         content: @[u8],
         scan_position: u64,
         field_count: u64
-    ) -> bool
+    ) -> bool8
         requires scan_position <= content.length
         terminates?
         reaches none {
@@ -682,7 +682,7 @@ public machine spec_violations(
                     };
                     match |byte_helpers|::slice_equal(first_field, "none") {
                         true -> {
-                            let reason_ok: bool = match pipe_opt {
+                            let reason_ok: bool8 = match pipe_opt {
                                 |byte_helpers|::FindOutcome::NotFound -> false,
                                 |byte_helpers|::FindOutcome::Found { index as pipe } -> {
                                     let rest: @[u8] = match pipe < content.length {
@@ -768,7 +768,7 @@ public machine spec_violations(
                     |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> {
                         let joined_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@joined.run);
                         let safe_joined_length: u64 = |byte_helpers|::min_u64(joined.length, joined_view.length);
-                        let exists: bool = blocks? |dyn|::is_regular_file_checked(@joined_view[0..safe_joined_length]);
+                        let exists: bool8 = blocks? |dyn|::is_regular_file_checked(@joined_view[0..safe_joined_length]);
                         |byte_helpers|::buffer_release(move joined);
                         match exists {
                             true -> move violations,

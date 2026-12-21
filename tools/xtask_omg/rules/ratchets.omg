@@ -81,14 +81,14 @@ public machine compiler_guide_path(
 }
 
 data ReadMatchOutcome [copy] {
-    matched: bool;
+    matched: bool8;
     next_offset: u64;
 }
 
 data WordSpan [copy] {
     start: u64;
     end: u64;
-    valid: bool;
+    valid: bool8;
 }
 
 data ScanOutcome [linear] {
@@ -233,7 +233,7 @@ machine ratchet_advice(
 
 machine ratchet_is_ceiling(
     index: u64
-) -> bool
+) -> bool8
     reaches none {
     index == 6
 }
@@ -271,21 +271,21 @@ machine place_transport_root(
 machine path_under_dir(
     rel: @[u8],
     dir: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |byte_helpers|::slice_equal(rel, dir) || (|byte_helpers|::starts_with(rel, dir) && rel.length > dir.length && rel[dir.length] == 47)
 }
 
 machine path_under_any_place_root(
     rel: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     step(rel, 0)
 
     machine step(
         rel: @[u8],
         entry_slot_index: u64
-    ) -> bool
+    ) -> bool8
         requires entry_slot_index <= 9
         reaches none
         terminates by 9 - entry_slot_index {
@@ -302,7 +302,7 @@ machine path_under_any_place_root(
 
 machine path_under_any_checking_root(
     rel: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     path_under_dir(rel, checking_state_root(0)) || path_under_dir(rel, checking_state_root(1)) || path_under_dir(rel, checking_state_root(2))
 }
@@ -439,7 +439,7 @@ public machine count_source_reads(
     ) -> u64
         reaches none
         terminates? {
-        let prefix_ok: bool = scan_offset == 0 || (scan_offset <= text.length && !|subset|::is_ident_byte(text[scan_offset - 1]));
+        let prefix_ok: bool8 = scan_offset == 0 || (scan_offset <= text.length && !|subset|::is_ident_byte(text[scan_offset - 1]));
         transition scan_offset <= text.length && prefix_ok && |byte_helpers|::starts_with(@text[scan_offset..text.length], macro_name) {
             false -> 0,
             true -> {
@@ -487,7 +487,7 @@ public machine count_source_reads(
 
     machine has_source_string_literal(
         source: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none
         terminates? {
         lit_loop(source, 0)
@@ -495,7 +495,7 @@ public machine count_source_reads(
         machine lit_loop(
             source: @[u8],
             scan_position: u64
-        ) -> bool
+        ) -> bool8
             reaches none
             terminates? {
             transition scan_position < source.length {
@@ -543,9 +543,9 @@ public machine count_source_reads(
     ) -> ReadMatchOutcome
         reaches none
         terminates? {
-        let prefix_ok: bool = scan_offset == 0 || (scan_offset <= text.length && !|subset|::is_ident_byte(text[scan_offset - 1]));
+        let prefix_ok: bool8 = scan_offset == 0 || (scan_offset <= text.length && !|subset|::is_ident_byte(text[scan_offset - 1]));
         let after_position: u64 = scan_offset +| func_name.length;
-        let suffix_ok: bool = after_position >= text.length || !|subset|::is_ident_byte(text[after_position]);
+        let suffix_ok: bool8 = after_position >= text.length || !|subset|::is_ident_byte(text[after_position]);
         transition scan_offset <= text.length && prefix_ok && suffix_ok && |byte_helpers|::starts_with(@text[scan_offset..text.length], func_name) {
             false -> ReadMatchOutcome { matched: false, next_offset: scan_offset },
             true -> {
@@ -638,7 +638,7 @@ public machine count_source_reads(
 machine slice_eq_ascii_lower(
     source_bytes: @[u8],
     lower_lit: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition source_bytes.length == lower_lit.length {
         false -> false,
@@ -650,7 +650,7 @@ machine slice_eq_ascii_lower(
         lower_lit: @[u8],
         entry_slot_index: u64,
         rem_count: u64
-    ) -> bool
+    ) -> bool8
         requires rem_count <= source_bytes.length && source_bytes.length == lower_lit.length && entry_slot_index == source_bytes.length - rem_count
         reaches none
         terminates by rem_count {
@@ -708,7 +708,7 @@ public machine count_status_phrases(
 
     machine is_status_heading(
         line: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none
         terminates? {
         let end_index: u64 = trim_end_spaces(line, line.length);
@@ -729,7 +729,7 @@ public machine count_status_phrases(
     machine check_prefixed_status(
         rest: @[u8],
         prefix: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none
         terminates? {
         transition rest.length > prefix.length && slice_eq_ascii_lower(@rest[0..prefix.length], prefix) {
@@ -862,7 +862,7 @@ public machine count_status_phrases(
         text: @[u8],
         start: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         terminates? {
         transition start <= end && end <= text.length {
@@ -874,7 +874,7 @@ public machine count_status_phrases(
             text: @[u8],
             scan_position: u64,
             end: u64
-        ) -> bool
+        ) -> bool8
             requires scan_position <= end && end <= text.length
             reaches none
             terminates by end - scan_position {
@@ -891,7 +891,7 @@ public machine count_status_phrases(
 
     machine all_ascii_digits_slice(
         slice: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none {
         step(slice, 0, slice.length)
 
@@ -899,7 +899,7 @@ public machine count_status_phrases(
             slice: @[u8],
             entry_slot_index: u64,
             rem_count: u64
-        ) -> bool
+        ) -> bool8
             requires rem_count <= slice.length && entry_slot_index == slice.length - rem_count
             reaches none
             terminates by rem_count {
@@ -932,7 +932,7 @@ public machine count_status_phrases(
                         let w1_s: @[u8] = @text[word_one.start..word_one.end];
                         let w2_s: @[u8] = @text[word_two.start..word_two.end];
                         // `re-verified`
-                        let is_re_verified: bool = slice_eq_ascii_lower(w1_s, "re") && slice_eq_ascii_lower(w2_s, "verified") && word_two.start == word_one.end +| 1
+                        let is_re_verified: bool8 = slice_eq_ascii_lower(w1_s, "re") && slice_eq_ascii_lower(w2_s, "verified") && word_two.start == word_one.end +| 1
                             && word_one.end < text.length && text[word_one.end] == 45;
                         match is_re_verified {
                             true -> scan_phrases(text, word_two.end, acc +| 1),
@@ -965,14 +965,14 @@ public machine count_status_phrases(
         requires !word_three.valid || (word_three.start <= word_three.end && word_three.end <= text.length)
         terminates?
         reaches none {
-        let has_w3: bool = word_three.valid && all_whitespace_between(text, w2_end, word_three.start);
+        let has_w3: bool8 = word_three.valid && all_whitespace_between(text, w2_end, word_three.start);
         let w3_s: @[u8] = match has_w3 {
             true -> @text[word_three.start..word_three.end],
             false -> @text[0..0]
         };
-        let is_not_yet: bool = (slice_eq_ascii_lower(word_one, "not") && slice_eq_ascii_lower(word_two, "yet")) || (slice_eq_ascii_lower(word_one, "no")
+        let is_not_yet: bool8 = (slice_eq_ascii_lower(word_one, "not") && slice_eq_ascii_lower(word_two, "yet")) || (slice_eq_ascii_lower(word_one, "no")
             && slice_eq_ascii_lower(word_two, "longer"));
-        let is_now_verb: bool = slice_eq_ascii_lower(word_one, "now") && (slice_eq_ascii_lower(word_two, "passes") || slice_eq_ascii_lower(word_two, "clears")
+        let is_now_verb: bool8 = slice_eq_ascii_lower(word_one, "now") && (slice_eq_ascii_lower(word_two, "passes") || slice_eq_ascii_lower(word_two, "clears")
             || slice_eq_ascii_lower(word_two, "lives") || slice_eq_ascii_lower(word_two, "owns") || slice_eq_ascii_lower(word_two, "has") || slice_eq_ascii_lower(
             word_two,
             "retains"
@@ -980,33 +980,33 @@ public machine count_status_phrases(
             || slice_eq_ascii_lower(word_two, "runs") || slice_eq_ascii_lower(word_two, "takes") || slice_eq_ascii_lower(word_two, "belongs")
             || slice_eq_ascii_lower(word_two, "projects") || slice_eq_ascii_lower(word_two, "joins") || slice_eq_ascii_lower(word_two, "closes")
             || slice_eq_ascii_lower(word_two, "carries"));
-        let is_exits_n: bool = has_w3 && (slice_eq_ascii_lower(word_one, "exits") || slice_eq_ascii_lower(word_one, "exit") || slice_eq_ascii_lower(
+        let is_exits_n: bool8 = has_w3 && (slice_eq_ascii_lower(word_one, "exits") || slice_eq_ascii_lower(word_one, "exit") || slice_eq_ascii_lower(
             word_one,
             "returns"
         ) || slice_eq_ascii_lower(word_one, "return")) && all_ascii_digits_slice(word_two) && (slice_eq_ascii_lower(w3_s, "on") || slice_eq_ascii_lower(
             w3_s,
             "in"
         ));
-        let is_today: bool = (slice_eq_ascii_lower(word_one, "enforced") || slice_eq_ascii_lower(word_one, "claimed")) && slice_eq_ascii_lower(
+        let is_today: bool8 = (slice_eq_ascii_lower(word_one, "enforced") || slice_eq_ascii_lower(word_one, "claimed")) && slice_eq_ascii_lower(
             word_two,
             "today"
         );
-        let is_still_open: bool = has_w3 && (slice_eq_ascii_lower(word_one, "is") || slice_eq_ascii_lower(word_one, "are")) && slice_eq_ascii_lower(
+        let is_still_open: bool8 = has_w3 && (slice_eq_ascii_lower(word_one, "is") || slice_eq_ascii_lower(word_one, "are")) && slice_eq_ascii_lower(
             word_two,
             "still"
         ) && slice_eq_ascii_lower(w3_s, "open");
-        let is_remain: bool = (slice_eq_ascii_lower(word_one, "remain") || slice_eq_ascii_lower(word_one, "remains")) && (slice_eq_ascii_lower(word_two, "open")
+        let is_remain: bool8 = (slice_eq_ascii_lower(word_one, "remain") || slice_eq_ascii_lower(word_one, "remains")) && (slice_eq_ascii_lower(word_two, "open")
             || slice_eq_ascii_lower(word_two, "unfinished") || slice_eq_ascii_lower(word_two, "unimplemented"));
-        let is_migration: bool = (slice_eq_ascii_lower(word_one, "remain") && slice_eq_ascii_lower(word_two, "migration")) || (slice_eq_ascii_lower(
+        let is_migration: bool8 = (slice_eq_ascii_lower(word_one, "remain") && slice_eq_ascii_lower(word_two, "migration")) || (slice_eq_ascii_lower(
             word_one,
             "migration"
         ) && slice_eq_ascii_lower(word_two, "work"));
-        let is_not_claim: bool = has_w3 && slice_eq_ascii_lower(word_one, "not") && slice_eq_ascii_lower(word_two, "a") && slice_eq_ascii_lower(w3_s, "claim");
-        let is_does_not_claim: bool = has_w3 && slice_eq_ascii_lower(word_one, "does") && slice_eq_ascii_lower(word_two, "not") && slice_eq_ascii_lower(
+        let is_not_claim: bool8 = has_w3 && slice_eq_ascii_lower(word_one, "not") && slice_eq_ascii_lower(word_two, "a") && slice_eq_ascii_lower(w3_s, "claim");
+        let is_does_not_claim: bool8 = has_w3 && slice_eq_ascii_lower(word_one, "does") && slice_eq_ascii_lower(word_two, "not") && slice_eq_ascii_lower(
             w3_s,
             "claim"
         );
-        let is_implemented: bool = (slice_eq_ascii_lower(word_one, "is") || slice_eq_ascii_lower(word_one, "are")) && slice_eq_ascii_lower(
+        let is_implemented: bool8 = (slice_eq_ascii_lower(word_one, "is") || slice_eq_ascii_lower(word_one, "are")) && slice_eq_ascii_lower(
             word_two,
             "implemented"
         );
@@ -1169,7 +1169,7 @@ public machine product_text(
 
 machine is_backend_dense_id(
     key: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |byte_helpers|::slice_equal(key, "VirtualRegisterId") || |byte_helpers|::slice_equal(key, "SelectedBlockId") || |byte_helpers|::slice_equal(
         key,
@@ -1227,7 +1227,7 @@ public machine count_dense_id_maps_clean(
         transition offset < clean.length {
             false -> count,
             true -> {
-                let word_boundary: bool = offset == 0 || !|subset|::is_ident_byte(clean[offset - 1]);
+                let word_boundary: bool8 = offset == 0 || !|subset|::is_ident_byte(clean[offset - 1]);
                 let map_length: u64 = match word_boundary {
                     true -> match_map_type_length(clean, offset),
                     false -> 0
@@ -1268,7 +1268,7 @@ public machine count_dense_id_maps_clean(
                     false -> 0,
                     true -> {
                         let key: @[u8] = @clean[key_start..key_end];
-                        let is_dense: bool = |byte_helpers|::ends_with(key, "Handle") || is_backend_dense_id(key) || match |dyn|::string_map_lookup(
+                        let is_dense: bool8 = |byte_helpers|::ends_with(key, "Handle") || is_backend_dense_id(key) || match |dyn|::string_map_lookup(
                                 semantic_ids,
                                 key
                             ) {
@@ -1374,7 +1374,7 @@ public machine count_dense_id_maps(
 machine has_subslice(
     haystack: @[u8],
     needle: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition |byte_helpers|::find_subslice_from(haystack, needle, 0) {
         |byte_helpers|::FindOutcome::Found { index as _ } -> true,
@@ -1384,7 +1384,7 @@ machine has_subslice(
 
 machine is_cache_name(
     ident: @[u8]
-) -> bool
+) -> bool8
     reaches none
     terminates? {
     transition ident.length >= 2 && ((ident[0] >= 97 && ident[0] <= 122) || ident[0] == 95) {
@@ -1406,7 +1406,7 @@ machine is_cache_name(
         slice: @[u8],
         entry_slot_index: u64,
         rem_count: u64
-    ) -> bool
+    ) -> bool8
         requires rem_count <= slice.length && entry_slot_index == slice.length - rem_count
         reaches none
         terminates by rem_count {
@@ -1429,7 +1429,7 @@ machine find_memo_not_memory(
     unused_tag: u8,
     forbidden_after: u8,
     scan_position: u64
-) -> bool
+) -> bool8
     reaches none
     terminates? {
     let _u: u8 = unused_tag;
@@ -1447,7 +1447,7 @@ machine find_memo_not_memory(
 
 machine is_cache_type(
     ident: @[u8]
-) -> bool
+) -> bool8
     reaches none
     terminates? {
     transition ident.length > 0 && all_ident_bytes(ident, 0, ident.length) {
@@ -1463,7 +1463,7 @@ machine is_cache_type(
         slice: @[u8],
         entry_slot_index: u64,
         rem_count: u64
-    ) -> bool
+    ) -> bool8
         requires rem_count <= slice.length && entry_slot_index == slice.length - rem_count
         reaches none
         terminates by rem_count {
@@ -1483,7 +1483,7 @@ public machine count_cache_state_clean(
 ) -> u64
     reaches none
     terminates? {
-    let maybe_present: bool = has_subslice(clean, "cache") || has_subslice(clean, "Cache") || has_subslice(clean, "memo") || has_subslice(clean, "Memo")
+    let maybe_present: bool8 = has_subslice(clean, "cache") || has_subslice(clean, "Cache") || has_subslice(clean, "memo") || has_subslice(clean, "Memo")
         || has_subslice(clean, "OwnedIndex") || has_subslice(clean, "KeyedRows");
     transition maybe_present {
         false -> 0,
@@ -1500,7 +1500,7 @@ public machine count_cache_state_clean(
         transition scan_byte_index < clean.length {
             false -> count,
             true -> {
-                let word_start: bool = scan_byte_index == 0 || !|subset|::is_ident_byte(clean[scan_byte_index - 1]);
+                let word_start: bool8 = scan_byte_index == 0 || !|subset|::is_ident_byte(clean[scan_byte_index - 1]);
                 // Branch 1: `\blet\s+(?:mut\s+)?{CACHE_NAME}\b`
                 let b1_end: u64 = match word_start && |byte_helpers|::starts_with(@clean[scan_byte_index..clean.length], "let") && (scan_byte_index + 3) < clean.length
                         && |byte_helpers|::is_ascii_whitespace(clean[scan_byte_index + 3]) {
@@ -1536,7 +1536,7 @@ public machine count_cache_state_clean(
     machine scan_branch2_and_4(
         clean: @[u8],
         scan_byte_index: u64,
-        word_start: bool,
+        word_start: bool8,
         count: u64
     ) -> u64
         requires scan_byte_index < clean.length
@@ -1548,7 +1548,7 @@ public machine count_cache_state_clean(
                 let id_end: u64 = skip_ident(clean, scan_byte_index);
                 let ident: @[u8] = @clean[scan_byte_index..id_end];
                 let colon_position: u64 = skip_ws(clean, id_end);
-                let is_field_cache: bool = is_cache_name(ident) && colon_position < clean.length && clean[colon_position] == 58 && ((colon_position + 1) >= clean.length
+                let is_field_cache: bool8 = is_cache_name(ident) && colon_position < clean.length && clean[colon_position] == 58 && ((colon_position + 1) >= clean.length
                     || clean[colon_position + 1] != 58);
                 match is_field_cache {
                     true -> scan(clean, colon_position + 1, count +| 1),
@@ -1570,7 +1570,7 @@ public machine count_cache_state_clean(
         requires scan_byte_index < clean.length
         reaches none
         terminates? {
-        let is_single_colon: bool = clean[scan_byte_index] == 58 && (scan_byte_index == 0 || clean[scan_byte_index - 1] != 58) && ((scan_byte_index + 1) >= clean.length
+        let is_single_colon: bool8 = clean[scan_byte_index] == 58 && (scan_byte_index == 0 || clean[scan_byte_index - 1] != 58) && ((scan_byte_index + 1) >= clean.length
             || clean[scan_byte_index + 1] != 58);
         transition is_single_colon {
             false -> scan(clean, scan_byte_index + 1, count),
@@ -1656,7 +1656,7 @@ public machine count_cache_state(
     crashes? Abort
     terminates?
     reaches |vm_api|::OsPageMemory {
-    let maybe_present: bool = has_subslice(text, "cache") || has_subslice(text, "Cache") || has_subslice(text, "memo") || has_subslice(text, "Memo")
+    let maybe_present: bool8 = has_subslice(text, "cache") || has_subslice(text, "Cache") || has_subslice(text, "memo") || has_subslice(text, "Memo")
         || has_subslice(text, "OwnedIndex") || has_subslice(text, "KeyedRows");
     transition maybe_present {
         false -> 0,
@@ -1790,7 +1790,7 @@ public machine count_place_transport_clean(
 ) -> u64
     reaches none
     terminates? {
-    let maybe_present: bool = has_subslice(clean, "overlap") || has_subslice(clean, "rebase") || has_subslice(clean, "Place") || has_subslice(clean, "Path")
+    let maybe_present: bool8 = has_subslice(clean, "overlap") || has_subslice(clean, "rebase") || has_subslice(clean, "Place") || has_subslice(clean, "Path")
         || has_subslice(clean, "Projection");
     transition maybe_present {
         false -> 0,
@@ -1813,7 +1813,7 @@ public machine count_place_transport_clean(
                     true -> {
                         let line: @[u8] = @clean[split.line_start..split.line_end];
                         let item: DeclaredItemOutcome = declared_item(line);
-                        let matched: bool = match item.kind {
+                        let matched: bool8 = match item.kind {
                             1 -> has_subslice(item.name, "overlap") || has_subslice(item.name, "rebase"),
                             2 -> has_subslice(item.name, "Place") || has_subslice(item.name, "Path") || has_subslice(item.name, "Projection"),
                             _ -> false
@@ -1837,7 +1837,7 @@ public machine count_place_transport(
     crashes? Abort
     terminates?
     reaches |vm_api|::OsPageMemory {
-    let maybe_present: bool = has_subslice(text, "overlap") || has_subslice(text, "rebase") || has_subslice(text, "Place") || has_subslice(text, "Path")
+    let maybe_present: bool8 = has_subslice(text, "overlap") || has_subslice(text, "rebase") || has_subslice(text, "Place") || has_subslice(text, "Path")
         || has_subslice(text, "Projection");
     transition maybe_present {
         false -> 0,
@@ -1937,11 +1937,11 @@ public machine count_clause_term_readers_clean(
         let cur_sig_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@signature_buffer.run);
         let safe_cur_sig_length: u64 = |byte_helpers|::min_u64(signature_buffer.length, cur_sig_view.length);
         let current_cursor: @[u8] = @cur_sig_view[0..safe_cur_sig_length];
-        let has_brace: bool = match |byte_helpers|::find_byte_from(current_cursor, 123, 0) {
+        let has_brace: bool8 = match |byte_helpers|::find_byte_from(current_cursor, 123, 0) {
             |byte_helpers|::FindOutcome::Found { index as _ } -> true,
             |byte_helpers|::FindOutcome::NotFound -> false
         };
-        let ends_semi: bool = |byte_helpers|::ends_with(current_cursor, ";");
+        let ends_semi: bool8 = |byte_helpers|::ends_with(current_cursor, ";");
         transition !has_brace && !ends_semi && offset < clean.length {
             false -> JoinOutcome { signature_buffer: move signature_buffer, next_offset: offset },
             true -> {
@@ -1969,7 +1969,7 @@ public machine count_clause_term_readers_clean(
 
     machine signature_returns_term(
         signature: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches none
         terminates? {
         let arrow_position: u64 = rfind_arrow(signature, signature.length);
@@ -2000,7 +2000,7 @@ public machine count_clause_term_readers_clean(
     machine has_term_word(
         result_part: @[u8],
         scan_position: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         terminates? {
         transition scan_position < result_part.length {
@@ -2011,7 +2011,7 @@ public machine count_clause_term_readers_clean(
                     false -> {
                         let end: u64 = skip_ident(result_part, scan_position);
                         let word: @[u8] = @result_part[scan_position..end];
-                        let is_term: bool = |byte_helpers|::slice_equal(word, "ScalarTerm") || |byte_helpers|::slice_equal(word, "IntegerMathTerm")
+                        let is_term: bool8 = |byte_helpers|::slice_equal(word, "ScalarTerm") || |byte_helpers|::slice_equal(word, "IntegerMathTerm")
                             || |byte_helpers|::slice_equal(word, "ProofTerm") || |byte_helpers|::slice_equal(word, "ClauseTerm");
                         match is_term {
                             true -> true,
@@ -2329,7 +2329,7 @@ public machine semantic_id_names(
 machine starts_with_keyword_slice(
     text: @[u8],
     keyword: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition |byte_helpers|::starts_with(text, keyword) {
         false -> false,
@@ -2384,11 +2384,11 @@ public machine count_fail_open_patterns_rust_clean(
     crashes? Abort
     terminates?
     reaches |vm_api|::OsPageMemory {
-    let has_arrow: bool = match |byte_helpers|::find_subslice_from(clean, "=>", 0) {
+    let has_arrow: bool8 = match |byte_helpers|::find_subslice_from(clean, "=>", 0) {
         |byte_helpers|::FindOutcome::Found { index as _ } -> true,
         |byte_helpers|::FindOutcome::NotFound -> false
     };
-    let has_unwrap: bool = match |byte_helpers|::find_subslice_from(clean, "unwrap_or", 0) {
+    let has_unwrap: bool8 = match |byte_helpers|::find_subslice_from(clean, "unwrap_or", 0) {
         |byte_helpers|::FindOutcome::Found { index as _ } -> true,
         |byte_helpers|::FindOutcome::NotFound -> false
     };
@@ -2412,7 +2412,7 @@ public machine count_fail_open_patterns_rust_clean(
 
     machine prev_token_is_fail_open_arm(
         before_arrow: @[u8]
-    ) -> bool
+    ) -> bool8
         terminates?
         reaches none {
         let trimmed_end: u64 = trim_end_ws_limit(before_arrow, before_arrow.length);
@@ -2429,7 +2429,7 @@ public machine count_fail_open_patterns_rust_clean(
 
     machine rhs_is_fail_open_rust(
         after_arrow: @[u8]
-    ) -> bool
+    ) -> bool8
         terminates?
         reaches none {
         let first_non_ws: u64 = trim_start_ws_index(after_arrow, 0);
@@ -2456,7 +2456,7 @@ public machine count_fail_open_patterns_rust_clean(
             |byte_helpers|::FindOutcome::NotFound -> accumulated,
             |byte_helpers|::FindOutcome::Found { index as arrow_offset } -> {
                 let after_start: u64 = |byte_helpers|::min_u64(arrow_offset +| 2, masked_slice.length);
-                let is_fail_open: bool = prev_token_is_fail_open_arm(@masked_slice[0..arrow_offset]) && rhs_is_fail_open_rust(@masked_slice[after_start..masked_slice.length]);
+                let is_fail_open: bool8 = prev_token_is_fail_open_arm(@masked_slice[0..arrow_offset]) && rhs_is_fail_open_rust(@masked_slice[after_start..masked_slice.length]);
                 let next_accumulated: u64 = match is_fail_open {
                     true -> accumulated +| 1,
                     false -> accumulated
@@ -2477,10 +2477,10 @@ public machine count_fail_open_patterns_rust_clean(
             |byte_helpers|::FindOutcome::NotFound -> accumulated,
             |byte_helpers|::FindOutcome::Found { index as name_offset } -> {
                 let before_dot_end: u64 = trim_end_ws_limit(masked_slice, name_offset);
-                let preceded_by_dot: bool = before_dot_end > 0 && masked_slice[before_dot_end - 1] == 46;
+                let preceded_by_dot: bool8 = before_dot_end > 0 && masked_slice[before_dot_end - 1] == 46;
                 let after_name: u64 = |byte_helpers|::min_u64(name_offset +| 9, masked_slice.length);
-                let not_ident_after: bool = after_name >= masked_slice.length || !|subset|::is_ident_byte(masked_slice[after_name]);
-                let matched_call: bool = match preceded_by_dot && not_ident_after {
+                let not_ident_after: bool8 = after_name >= masked_slice.length || !|subset|::is_ident_byte(masked_slice[after_name]);
+                let matched_call: bool8 = match preceded_by_dot && not_ident_after {
                     false -> false,
                     true -> {
                         let open_paren_offset: u64 = trim_start_ws_index(masked_slice, after_name);
@@ -2589,10 +2589,10 @@ machine count_omega_wildcard_result(
             |byte_helpers|::FindOutcome::NotFound -> accumulated,
             |byte_helpers|::FindOutcome::Found { index as arrow_offset } -> {
                 let before_end: u64 = trim_end_ws_limit(clean_slice, arrow_offset);
-                let is_wildcard: bool = before_end > 0 && clean_slice[before_end - 1] == 95 && (before_end == 1 || !|subset|::is_ident_byte(clean_slice[before_end - 2]));
+                let is_wildcard: bool8 = before_end > 0 && clean_slice[before_end - 1] == 95 && (before_end == 1 || !|subset|::is_ident_byte(clean_slice[before_end - 2]));
                 let after_arrow_offset: u64 = |byte_helpers|::min_u64(arrow_offset +| 2, clean_slice.length);
                 let after_start: u64 = trim_start_ws_index(clean_slice, after_arrow_offset);
-                let matched: bool = is_wildcard && starts_with_keyword_slice(@clean_slice[after_start..clean_slice.length], keyword);
+                let matched: bool8 = is_wildcard && starts_with_keyword_slice(@clean_slice[after_start..clean_slice.length], keyword);
                 let next_accumulated: u64 = match matched {
                     true -> accumulated +| 1,
                     false -> accumulated
@@ -2637,11 +2637,11 @@ public machine count_fail_open_is_none_or_rust_clean(
             |byte_helpers|::FindOutcome::NotFound -> accumulated,
             |byte_helpers|::FindOutcome::Found { index as name_offset } -> {
                 let before_dot_end: u64 = trim_end_ws_limit(masked_slice, name_offset);
-                let preceded_by_dot: bool = before_dot_end > 0 && masked_slice[before_dot_end - 1] == 46;
+                let preceded_by_dot: bool8 = before_dot_end > 0 && masked_slice[before_dot_end - 1] == 46;
                 let after_name: u64 = |byte_helpers|::min_u64(name_offset +| 10, masked_slice.length);
-                let not_ident_after: bool = after_name >= masked_slice.length || !|subset|::is_ident_byte(masked_slice[after_name]);
+                let not_ident_after: bool8 = after_name >= masked_slice.length || !|subset|::is_ident_byte(masked_slice[after_name]);
                 let open_paren_offset: u64 = trim_start_ws_index(masked_slice, after_name);
-                let followed_by_paren: bool = open_paren_offset < masked_slice.length && masked_slice[open_paren_offset] == 40;
+                let followed_by_paren: bool8 = open_paren_offset < masked_slice.length && masked_slice[open_paren_offset] == 40;
                 let next_accumulated: u64 = match preceded_by_dot && not_ident_after && followed_by_paren {
                     true -> accumulated +| 1,
                     false -> accumulated
@@ -2699,7 +2699,7 @@ public machine count_fail_open_silent_drops_omega(
 
     machine is_token_byte(
         byte: u8
-    ) -> bool
+    ) -> bool8
         reaches none {
         |subset|::is_ident_byte(byte) || byte == 58 || byte == 124
     }
@@ -2746,7 +2746,7 @@ public machine count_fail_open_silent_drops_omega(
 
     machine rhs_is_silent_drop_or_ok(
         after_arrow: @[u8]
-    ) -> bool
+    ) -> bool8
         terminates?
         reaches none {
         let trimmed_start: u64 = trim_start_ws_index(after_arrow, 0);
@@ -2778,9 +2778,9 @@ public machine count_fail_open_silent_drops_omega(
             |byte_helpers|::FindOutcome::NotFound -> accumulated,
             |byte_helpers|::FindOutcome::Found { index as arrow_offset } -> {
                 let before_end: u64 = trim_end_ws_limit(clean_slice, arrow_offset);
-                let is_wildcard: bool = before_end > 0 && clean_slice[before_end - 1] == 95 && (before_end == 1 || !|subset|::is_ident_byte(clean_slice[before_end - 2]));
+                let is_wildcard: bool8 = before_end > 0 && clean_slice[before_end - 1] == 95 && (before_end == 1 || !|subset|::is_ident_byte(clean_slice[before_end - 2]));
                 let after_arrow_offset: u64 = |byte_helpers|::min_u64(arrow_offset +| 2, clean_slice.length);
-                let matched: bool = is_wildcard && rhs_is_silent_drop_or_ok(@clean_slice[after_arrow_offset..clean_slice.length]);
+                let matched: bool8 = is_wildcard && rhs_is_silent_drop_or_ok(@clean_slice[after_arrow_offset..clean_slice.length]);
                 let next_accumulated: u64 = match matched {
                     true -> accumulated +| 1,
                     false -> accumulated
@@ -2806,8 +2806,8 @@ machine mask_omega_buffer(
     machine strip_omega_into_slice(
         source: @[u8],
         offset: u64,
-        in_comment: bool,
-        in_string: bool,
+        in_comment: bool8,
+        in_string: bool8,
         destination: @mutable [u8]
     ) -> u64
         requires offset <= source.length && source.length <= destination.length
@@ -2839,7 +2839,7 @@ machine mask_omega_buffer(
                                                 strip_omega_into_slice(source, offset + 2, false, true, destination)
                                             },
                                             false -> {
-                                                let next_in_string: bool = current_byte != 34;
+                                                let next_in_string: bool8 = current_byte != 34;
                                                 destination[offset] = 32;
                                                 strip_omega_into_slice(source, offset + 1, false, next_in_string, destination)
                                             }
@@ -3251,7 +3251,7 @@ machine collect_contract_files(
 machine verify_dir_readable(
     repo_root: @[u8],
     rel_dir: @[u8]
-) -> bool
+) -> bool8
     blocks?
     crashes? Trap
     crashes? Abort
@@ -3267,7 +3267,7 @@ machine verify_dir_readable(
                 |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> {
                     let joined_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@joined.run);
                     let safe_joined_length: u64 = |byte_helpers|::min_u64(joined.length, joined_view.length);
-                    let ok: bool = blocks? can_open_dir(@joined_view[0..safe_joined_length]);
+                    let ok: bool8 = blocks? can_open_dir(@joined_view[0..safe_joined_length]);
                     |byte_helpers|::buffer_release(move joined);
                     ok
                 }
@@ -3276,7 +3276,7 @@ machine verify_dir_readable(
 
     machine can_open_dir(
         dir_path: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         crashes? Trap
         crashes? Abort
@@ -3318,7 +3318,7 @@ machine collect_one_ext_dir(
                 |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> {
                     let joined_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@joined.run);
                     let safe_joined_length: u64 = |byte_helpers|::min_u64(joined.length, joined_view.length);
-                    let skip_target: bool = !|byte_helpers|::slice_equal(extension, ".omg");
+                    let skip_target: bool8 = !|byte_helpers|::slice_equal(extension, ".omg");
                     let call_outcome: |dyn|::CollectFilesOutcome = blocks? |dyn|::collect_files_tree(
                         @joined_view[0..safe_joined_length],
                         repo_root,
@@ -4362,7 +4362,7 @@ public machine compute_all_ratchet_counts(
                                                 map_add(move clause_term_readers, clause_reader_root(), cr)
                                             }
                                         };
-                                        let under_fail_open: bool = path_under_dir(rel, fail_open_rust_root(0)) || path_under_dir(rel, fail_open_rust_root(1));
+                                        let under_fail_open: bool8 = path_under_dir(rel, fail_open_rust_root(0)) || path_under_dir(rel, fail_open_rust_root(1));
                                         let next_fail_open: |dyn|::StringMap = match under_fail_open {
                                             false -> move fail_open_patterns,
                                             true -> {
@@ -4373,7 +4373,7 @@ public machine compute_all_ratchet_counts(
                                                 }
                                             }
                                         };
-                                        let under_is_none_or: bool = path_under_dir(rel, fail_open_is_none_or_root(0)) || path_under_dir(
+                                        let under_is_none_or: bool8 = path_under_dir(rel, fail_open_is_none_or_root(0)) || path_under_dir(
                                             rel,
                                             fail_open_is_none_or_root(1)
                                         ) || path_under_dir(rel, fail_open_is_none_or_root(2)) || path_under_dir(rel, fail_open_is_none_or_root(3));
@@ -4529,7 +4529,7 @@ public machine compute_ratchet_counts(
         repo_root: @[u8],
         dir_rel: @[u8],
         ext_with_dot: @[u8],
-        extended_mode: bool,
+        extended_mode: bool8,
         defaults_map: |dyn|::StringMap,
         read_storage: |byte_helpers|::DynamicBytes
     ) -> ContractScanOutcome
@@ -4606,7 +4606,7 @@ public machine compute_ratchet_counts(
         repo_root: @[u8],
         files: @|dyn|::StringList,
         entry_slot_index: u64,
-        extended_mode: bool,
+        extended_mode: bool8,
         defaults_map: |dyn|::StringMap,
         read_storage: |byte_helpers|::DynamicBytes
     ) -> ContractScanOutcome
@@ -4675,7 +4675,7 @@ public machine compute_ratchet_counts(
 
     machine count_fail_open_single(
         repo_root: @[u8],
-        silent_drops_mode: bool
+        silent_drops_mode: bool8
     ) -> SingleRatchetOutcome
         blocks?
         crashes? Trap
@@ -4777,7 +4777,7 @@ public machine compute_ratchet_counts(
 
     machine collect_fail_open_rust_dirs(
         repo_root: @[u8],
-        silent_drops_mode: bool,
+        silent_drops_mode: bool8,
         root_index: u64,
         root_count: u64,
         files: |dyn|::StringList,
@@ -4807,7 +4807,7 @@ public machine compute_ratchet_counts(
 
     machine score_fail_open_loop(
         repo_root: @[u8],
-        silent_drops_mode: bool,
+        silent_drops_mode: bool8,
         files: @|dyn|::StringList,
         scan_position: u64,
         counts: |dyn|::StringMap,
@@ -5137,7 +5137,7 @@ public machine compute_ratchet_counts(
                 let path: @[u8] = @sf_text_view[path_span.start..path_span.end_offset];
                 let rel_span: |byte_helpers|::ByteSpan = |dyn|::strip_repo_prefix_span(repo_root, path);
                 let rel: @[u8] = @path[rel_span.start..rel_span.end_offset];
-                let skip_test: bool = (index == 2 || index == 3 || index == 4 || index == 5) && !|hygiene|::is_product_rel_path(rel);
+                let skip_test: bool8 = (index == 2 || index == 3 || index == 4 || index == 5) && !|hygiene|::is_product_rel_path(rel);
                 match skip_test {
                     true -> blocks? score_loop(repo_root, index, semantic_ids, files, scan_position + 1, move counts, move read_storage),
                     false ->

@@ -4203,7 +4203,13 @@ fn comparison_binding(
 
 fn primitive_operand_type(name: &str) -> Option<OperandType> {
     match name {
-        "bool" => Some(OperandType::Boolean),
+        _ if name
+            .strip_prefix("bool")
+            .and_then(numerics::integer_carrier::positive_decimal_width)
+            .is_some() =>
+        {
+            Some(OperandType::Boolean)
+        }
         "address" => Some(OperandType::Address),
         "f32" => Some(OperandType::Float(numeric_literals::FloatFormat::F32)),
         "f64" => Some(OperandType::Float(numeric_literals::FloatFormat::F64)),
@@ -4259,15 +4265,8 @@ fn comparison_scalar(
         if !is_unshadowed_builtin {
             return Err(unavailable("a typed comparison carrier"));
         }
-        return match name {
-            "address" => Ok(OperandType::Address),
-            "bool" => Ok(OperandType::Boolean),
-            "f32" => Ok(OperandType::Float(numeric_literals::FloatFormat::F32)),
-            "f64" => Ok(OperandType::Float(numeric_literals::FloatFormat::F64)),
-            _ => LandedIntegerType::from_name(name)
-                .map(OperandType::Integer)
-                .ok_or_else(|| unavailable("a typed comparison carrier")),
-        };
+        return primitive_operand_type(name)
+            .ok_or_else(|| unavailable("a typed comparison carrier"));
     };
     if identifier.as_str(ast) == "address" && pool.is_integer(carrier) {
         return Ok(OperandType::Address);

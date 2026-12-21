@@ -781,6 +781,13 @@ machine enter_named(
         |names|::NameResult::Parsed { name, rest } -> {
             let next: u8 = |input|::cursor_code(stream, rest);
             transition {
+                next != LESS && |keywords|::lexeme_equals(|text|::spelling(source, |input|::current_word_span(stream, cursor)), "bool") ->
+                    Step::Stop {
+                        result: TypeResult::Refused {
+                            error: TypeError::Invalid { issue: |expressions|::TypeIssue::PlainBoolean },
+                            site: cursor
+                        }
+                    },
                 !application && next == |input|::PUNCT_LEFT_BRACKET ->
                     Step::Stop {
                         result: TypeResult::Refused {
@@ -2081,7 +2088,15 @@ machine run(
             // argument. Return its refusal through the enclosing expression
             // so the probe applies its usual fallback and rollback.
             let depth: u64 = stack.depth;
-            transition (result in TypeResult::Refused) && depth > 0 && depth <= stack.frames.length && remaining > 0 {
+            let retired: bool8 = match result {
+                TypeResult::Refused { error as reason,.. } ->
+                    match reason {
+                        TypeError::Invalid { issue } -> issue in |expressions|::TypeIssue::PlainBoolean,
+                        _ -> false
+                    },
+                _ -> false
+            };
+            transition !retired && (result in TypeResult::Refused) && depth > 0 && depth <= stack.frames.length && remaining > 0 {
                 false -> step,
                 true -> {
                     let pending: TypeFrame = stack.frames[depth - 1];

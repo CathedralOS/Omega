@@ -88,13 +88,13 @@ data LoadedFamilies [linear] {
 }
 
 data LoadedFamiliesOutcome [linear] {
-    ok: bool;
+    ok: bool8;
     error_message: |byte_helpers|::DynamicBytes;
     families: LoadedFamilies;
 }
 
 data AccumulateFactsOutcome [linear] {
-    ok: bool;
+    ok: bool8;
     error_message: |byte_helpers|::DynamicBytes;
     pair_masks: |dyn|::StringMap;
     member_len_map: |dyn|::StringMap;
@@ -341,7 +341,7 @@ public machine row_list_push(
         target: |byte_helpers|::DynamicBytes,
         mask: u64,
         target_index: u64,
-        wrote_any: bool
+        wrote_any: bool8
     ) -> |byte_helpers|::DynamicBytes
         requires target_index <= HOSTED_TARGET_COUNT
         crashes? Trap
@@ -351,7 +351,7 @@ public machine row_list_push(
         transition target_index < HOSTED_TARGET_COUNT {
             false -> move target,
             true -> {
-                let bit_set: bool = ((mask >> target_index) & 1) == 1;
+                let bit_set: bool8 = ((mask >> target_index) & 1) == 1;
                 match bit_set {
                     false -> append_targets_joined(move target, mask, target_index + 1, wrote_any),
                     true -> {
@@ -414,8 +414,8 @@ machine row_list_sort(
         reaches none {
         let next_left: u64 = next_set_bit(left_mask, left_bit);
         let next_right: u64 = next_set_bit(right_mask, right_bit);
-        let left_has: bool = next_left < HOSTED_TARGET_COUNT;
-        let right_has: bool = next_right < HOSTED_TARGET_COUNT;
+        let left_has: bool8 = next_left < HOSTED_TARGET_COUNT;
+        let right_has: bool8 = next_right < HOSTED_TARGET_COUNT;
         transition left_has {
             false ->
                 match !right_has {
@@ -767,7 +767,7 @@ public machine parse_baseline(
                     false -> BaselineScanState { baseline: move baseline, errors: move errors },
                     true -> {
                         let line: @[u8] = |byte_helpers|::trim_ascii_whitespace(@text[split.line_start..split.line_end]);
-                        let skip: bool = line.length == 0 || line[0] == 35;
+                        let skip: bool8 = line.length == 0 || line[0] == 35;
                         match skip {
                             true -> scan_lines(text, split.next_offset, line_number +| 1, headings, move baseline, move errors),
                             false -> {
@@ -841,7 +841,7 @@ public machine parse_baseline(
                 let note_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@fields, 4, f_text_view.length);
                 let note: @[u8] = @f_text_view[note_span.start..note_span.end_offset];
 
-                mutable valid_reason: bool = true;
+                mutable valid_reason: bool8 = true;
                 mutable reason_code: u64 = REASON_NOISE;
                 match |byte_helpers|::slice_equal(field3, "noise") {
                     true -> {
@@ -874,7 +874,7 @@ public machine parse_baseline(
                             false -> move errors,
                             true -> push_line_error(move errors, line_number, "the row needs a one-line note saying why", "", "")
                         };
-                        let has_heading: bool = match |dyn|::string_map_lookup(headings, note) {
+                        let has_heading: bool8 = match |dyn|::string_map_lookup(headings, note) {
                             |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
                             |dyn|::MapLookupOutcome::NotFound -> false
                         };
@@ -946,12 +946,12 @@ public machine parse_baseline(
             true -> {
                 let service: @[u8] = @field0[0..dot_at];
                 let names: @[u8] = @field0[names_start..field0.length];
-                let has_braces: bool = names.length >= 2 && names[0] == 123 && names[names.length - 1] == 125;
+                let has_braces: bool8 = names.length >= 2 && names[0] == 123 && names[names.length - 1] == 125;
                 let members_text: @[u8] = match has_braces {
                     true -> @names[1..(names.length - 1)],
                     false -> names
                 };
-                let names_has_comma: bool = match |byte_helpers|::find_byte_from(names, 44, 0) {
+                let names_has_comma: bool8 = match |byte_helpers|::find_byte_from(names, 44, 0) {
                     |byte_helpers|::FindOutcome::Found { index as _ } -> true,
                     |byte_helpers|::FindOutcome::NotFound -> false
                 };
@@ -977,8 +977,8 @@ public machine parse_baseline(
         service: @[u8],
         field0_view: @[u8],
         members_text: @[u8],
-        has_braces: bool,
-        names_has_comma: bool,
+        has_braces: bool8,
+        names_has_comma: bool8,
         fact: @[u8],
         targets: @[u8],
         reason_code: u64,
@@ -997,7 +997,7 @@ public machine parse_baseline(
             |byte_helpers|::FindOutcome::NotFound -> members_text.length
         };
         let member: @[u8] = @members_text[offset..comma_position];
-        let valid_ident: bool = service.length > 0 && |byte_helpers|::slice_equal(|facts_mod|::ident(service), service) && member.length > 0 && |byte_helpers|::slice_equal(
+        let valid_ident: bool8 = service.length > 0 && |byte_helpers|::slice_equal(|facts_mod|::ident(service), service) && member.length > 0 && |byte_helpers|::slice_equal(
             |facts_mod|::ident(member),
             member
         ) && !(names_has_comma && !has_braces);
@@ -1017,7 +1017,7 @@ public machine parse_baseline(
                 let kb_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@key_bytes.run);
                 let key_slice: @[u8] = @kb_view[0..|byte_helpers|::min_u64(key_bytes.length, kb_view.length)];
 
-                let already_present: bool = match |dyn|::string_map_lookup(@baseline.rows_map, key_slice) {
+                let already_present: bool8 = match |dyn|::string_map_lookup(@baseline.rows_map, key_slice) {
                     |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
                     |dyn|::MapLookupOutcome::NotFound -> false
                 };
@@ -1073,7 +1073,7 @@ public machine release_comparison(
 
 public machine comparison_is_clean(
     comparison: @Comparison
-) -> bool
+) -> bool8
     reaches none {
     comparison.new_rows.count == 0 && comparison.stale_keys.count == 0
 }
@@ -1155,7 +1155,7 @@ public machine compare_rows_with_baseline(
                     let cs_text_view: @[u8] = |run_mod|::Run::as_slice::<u8 in |byte_helpers|::BufferStorage, u8>(@current_set.text.run);
                     let key_span: |byte_helpers|::ByteSpan = |dyn|::string_map_span(current_set, entry_index, cs_text_view.length);
                     let key: @[u8] = @cs_text_view[key_span.start..key_span.end_offset];
-                    let in_baseline: bool = match |dyn|::string_map_lookup(@baseline.rows_map, key) {
+                    let in_baseline: bool8 = match |dyn|::string_map_lookup(@baseline.rows_map, key) {
                         |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
                         |dyn|::MapLookupOutcome::NotFound -> false
                     };
@@ -1212,7 +1212,7 @@ public machine compare_rows_with_baseline(
                     let key: @[u8] = @br_text_view[key_span.start..key_span.end_offset];
                     let slot: u64 = |dyn|::string_map_value(@baseline.rows_map, entry_index);
                     let line_number: u64 = |dyn|::u64_list_get(@baseline.line_numbers, slot);
-                    let still_exists: bool = match |dyn|::string_map_lookup(current_set, key) {
+                    let still_exists: bool8 = match |dyn|::string_map_lookup(current_set, key) {
                         |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
                         |dyn|::MapLookupOutcome::NotFound -> false
                     };
@@ -1313,7 +1313,7 @@ public machine render_comparison(
         out: |byte_helpers|::DynamicBytes,
         counts: @[u64],
         reason_code: u64,
-        wrote_any: bool
+        wrote_any: bool8
     ) -> |byte_helpers|::DynamicBytes
         requires counts.length >= 3
         crashes? Trap
@@ -1683,7 +1683,7 @@ public machine collect_rows(
         selections: @|facts_mod|::ProviderSelectionTable,
         service: @[u8],
         target_index: u64
-    ) -> bool
+    ) -> bool8
         crashes? Trap
         crashes? Abort
         terminates?
@@ -1971,8 +1971,8 @@ public machine run_cli_from_list(
     machine parse_args(
         arguments: @|dyn|::StringList,
         position: u64,
-        observe: bool,
-        list_mode: bool
+        observe: bool8,
+        list_mode: bool8
     ) -> i32
         blocks?
         crashes? Trap
@@ -2119,8 +2119,8 @@ public machine run_cli_from_list(
     }
 
     machine execute(
-        observe: bool,
-        list_mode: bool
+        observe: bool8,
+        list_mode: bool8
     ) -> i32
         blocks?
         crashes? Trap
@@ -2230,7 +2230,7 @@ public machine run_cli_from_list(
                                                         |stdout_api|::Console::write(@ren_view[0..|byte_helpers|::min_u64(rendered.length, ren_view.length)]);
                                                         |byte_helpers|::buffer_release(move rendered);
                                                         blocks? print_elapsed_seconds(start_ticks, end_ticks);
-                                                        let clean: bool = comparison_is_clean(@comparison);
+                                                        let clean: bool8 = comparison_is_clean(@comparison);
                                                         release_comparison(move comparison);
                                                         release_baseline(move baseline);
                                                         release_row_list(move rows);

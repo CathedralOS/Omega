@@ -225,7 +225,7 @@ public machine test_default_domain_fields_and_subject_are_local_to_the_declarati
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_NON_BOOL_CONDITION);
     check(typed.refusal.found_type == |types|::TYPE_U64);
 
-    let missing: @[u8] = "data Limit requires ready { ready: bool; } data Other requires ready { value: u64; }";
+    let missing: @[u8] = "data Limit requires ready { ready: bool8; } data Other requires ready { value: u64; }";
     check(|syntax|::parse_text(missing, @mutable parsed) in |syntax|::ParseResult::Complete);
     |resolve_batch|::resolve_parsed_file(missing, @parsed.roots, @mutable resolved);
     check(resolved.refusal.kind == |side|::REFUSAL_UNDECLARED_IDENTIFIER);
@@ -234,7 +234,7 @@ public machine test_default_domain_fields_and_subject_are_local_to_the_declarati
 public machine test_default_domain_subject_retains_generic_arguments()
     satisfies PrepareSourceBatchTests::run
     crashes? Trap {
-    let source: @[u8] = "data Item<T> requires self.ready { value: T; ready: bool; }";
+    let source: @[u8] = "data Item<T> requires self.ready { value: T; ready: bool8; }";
     mutable parsed: |syntax|::ParsedText;
     mutable resolved: |side|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
@@ -306,8 +306,8 @@ public machine test_measure_fields_follow_their_source_page()
     satisfies PrepareSourceBatchTests::run
     crashes? Trap {
     // Only the second file defines the first subject's field.
-    let bytes: @[u8] = "measure Counter::Rank(c: Counter) -> u64 { c.value }data Counter { value: u64; } measure Other(x: bool) -> bool { x }";
-    let files: [|custody|::SourceFile; 2] = [file(0, 0, 52), file(1, 52, 65)];
+    let bytes: @[u8] = "measure Counter::Rank(c: Counter) -> u64 { c.value }data Counter { value: u64; } measure Other(x: bool8) -> bool8 { x }";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 52), file(1, 52, 67)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     mutable pages: [|batch|::ParsedSource; 2];
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
@@ -334,7 +334,7 @@ public machine test_measure_fields_follow_their_source_page()
         |side|::KIND_FIELD
     );
     check(field != 0 && output[0].member_fields[1] == field);
-    check(output[0].expr_types[1] == |types|::TYPE_U64 && output[1].expr_types[0] == |types|::TYPE_BOOL);
+    check(output[0].expr_types[1] == |types|::TYPE_U64 && output[1].expr_types[0] == |types|::find_boolean(@typed.pool, 8));
     check(output[1].member_fields[1] == 0 && typed.member_fields[1] == 0);
     |type_batch|::load_page(@output[0], @mutable typed);
     check(typed.member_fields[1] == field);
@@ -393,7 +393,7 @@ public machine test_measure_body_diagnostics_precede_preparation()
     check_type("machine walk(xs: @[u8]) terminates by xs.Length {}", |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
     check_type("data Counter { value: u64; } machine walk(c: Counter) terminates by c.missing {}", |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
     check_type("data Counter { value: u64; } measure Bad(c: Counter) -> u64 { c.missing }", |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
-    check_type("const Wrong: bool = 1u64;", |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+    check_type("const Wrong: bool8 = 1u64;", |types|::TYPE_REFUSAL_TYPE_MISMATCH);
     check_type("measure Counter::Rank(x: u64) -> u64 { x + 1u64 }", |types|::TYPE_REFUSAL_NONE);
 
     machine check_type(
@@ -506,8 +506,8 @@ public machine test_ranking_defaults_follow_the_typed_subject()
 public machine test_ranking_expressions_follow_their_machine_and_page()
     satisfies PrepareSourceBatchTests::run
     crashes? Trap {
-    let bytes: @[u8] = "machine walk<T>(c: Counter) terminates by c.value -> Rank {}data Counter { value: u64; } machine Rank() { machine child(flag: bool) terminates by flag {} }";
-    let files: [|custody|::SourceFile; 2] = [file(0, 0, 60), file(1, 60, 95)];
+    let bytes: @[u8] = "machine walk<T>(c: Counter) terminates by c.value -> Rank {}data Counter { value: u64; } machine Rank() { machine child(flag: bool8) terminates by flag {} }";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 60), file(1, 60, 96)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     mutable pages: [|batch|::ParsedSource; 2];
     mutable bindings: [|resolve_batch|::ResolvedPage; 2];
@@ -534,7 +534,7 @@ public machine test_ranking_expressions_follow_their_machine_and_page()
         |side|::KIND_FIELD
     );
     check(field != 0 && output[0].member_fields[1] == field);
-    check(output[0].expr_types[1] == |types|::TYPE_U64 && output[1].expr_types[0] == |types|::TYPE_BOOL);
+    check(output[0].expr_types[1] == |types|::TYPE_U64 && output[1].expr_types[0] == |types|::find_boolean(@typed.pool, 8));
     let walk: u64 = bindings[0].root_syms[0] as u64;
     let rank: u32 = bindings[1].root_syms[1];
     let child: u64 = |side|::find_child_by_name_and_kind(@symbols, rank, |side|::lookup_name_id(@symbols.names, "child"), |side|::KIND_STATE) as u64;
@@ -602,7 +602,7 @@ public machine test_ranking_arguments_and_bounds_reach_template_validation()
 public machine test_specialization_uses_checked_termination_and_closed_names()
     satisfies PrepareSourceBatchTests::run
     crashes? Trap {
-    let source: @[u8] = "machine identity<T>(value: T) -> T { value } machine run() -> bool { identity::<bool>(true) } machine other() -> u64 { identity::<u64>(4u64) } machine again() -> bool { identity::<bool>(false) }";
+    let source: @[u8] = "machine identity<T>(value: T) -> T { value } machine run() -> bool8 { identity::<bool8>(true) } machine other() -> u64 { identity::<u64>(4u64) } machine again() -> bool8 { identity::<bool8>(false) }";
     mutable file: |syntax|::ParsedText;
     mutable symbols: |side|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
@@ -684,7 +684,7 @@ machine verify_value_call(
 public machine test_boundary_call_does_not_invent_a_machine_specialization()
     satisfies PrepareSourceBatchTests::run
     crashes? Trap {
-    let source: @[u8] = "public boundary trait Reader { machine read(x: bool) -> bool reaches none; machine read(x: u64) -> u64 reaches none; } machine fetch(x: u64) -> u64 reaches Reader invokes Reader { Reader::read(x) }";
+    let source: @[u8] = "public boundary trait Reader { machine read(x: bool8) -> bool8 reaches none; machine read(x: u64) -> u64 reaches none; } machine fetch(x: u64) -> u64 reaches Reader invokes Reader { Reader::read(x) }";
     mutable page: |syntax|::ParsedText;
     mutable symbols: |side|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
@@ -714,7 +714,7 @@ public machine test_boundary_call_does_not_invent_a_machine_specialization()
 public machine test_applied_boundary_retains_the_trait_even_for_equal_signatures()
     satisfies PrepareSourceBatchTests::run
     crashes? Trap {
-    let source: @[u8] = "boundary trait Source<Role> { machine read(x: u64) -> u64 reaches none; } machine read_a(x: u64) -> u64 { Source::<bool>::read(x) } machine read_b(x: u64) -> u64 { Source::<u64>::read(x) } machine again(x: u64) -> u64 { Source::<bool>::read(x) }";
+    let source: @[u8] = "boundary trait Source<Role> { machine read(x: u64) -> u64 reaches none; } machine read_a(x: u64) -> u64 { Source::<bool8>::read(x) } machine read_b(x: u64) -> u64 { Source::<u64>::read(x) } machine again(x: u64) -> u64 { Source::<bool8>::read(x) }";
     mutable page: |syntax|::ParsedText;
     mutable symbols: |side|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
@@ -743,7 +743,7 @@ public machine test_applied_boundary_retains_the_trait_even_for_equal_signatures
 public machine test_predicate_calls_keep_their_declaration_binders()
     satisfies PrepareSourceBatchTests::run
     crashes? Trap {
-    let source: @[u8] = "machine accepts<T>() -> bool { true } domain<U> U::Allowed requires accepts::<U>(); machine relay<V>(v: V) -> V requires accepts::<V>() { v } machine run() -> bool { relay::<bool>(true) }";
+    let source: @[u8] = "machine accepts<T>() -> bool8 { true } domain<U> U::Allowed requires accepts::<U>(); machine relay<V>(v: V) -> V requires accepts::<V>() { v } machine run() -> bool8 { relay::<bool8>(true) }";
     mutable file: |syntax|::ParsedText;
     mutable symbols: |side|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
@@ -768,7 +768,7 @@ public machine test_predicate_calls_keep_their_declaration_binders()
 public machine test_forwarded_type_arguments_close_per_copy()
     satisfies PrepareSourceBatchTests::run
     crashes? Trap {
-    let source: @[u8] = "machine identity<T>(v: T) -> T { v } machine relay<U>(v: U) -> U { identity::<U>(v) } machine run() -> bool { relay::<bool>(true) } machine other() -> u64 { relay::<u64>(4u64) }";
+    let source: @[u8] = "machine identity<T>(v: T) -> T { v } machine relay<U>(v: U) -> U { identity::<U>(v) } machine run() -> bool8 { relay::<bool8>(true) } machine other() -> u64 { relay::<u64>(4u64) }";
     mutable file: |syntax|::ParsedText;
     mutable symbols: |side|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
@@ -796,7 +796,7 @@ public machine test_forwarded_type_arguments_close_per_copy()
     check(prepared.specs.type_args[0] != prepared.specs.type_args[1]);
     check(prepared.specs.type_args[2] == prepared.specs.type_args[0] && prepared.specs.type_args[3] == prepared.specs.type_args[1]);
 
-    let reordered: @[u8] = "machine first<T, U>(v: T, w: U) -> T { v } machine relay<X, Y>(v: X, w: Y) -> Y { first::<Y, X>(w, v) } machine run() -> bool { relay::<u64, bool>(4u64, true) }";
+    let reordered: @[u8] = "machine first<T, U>(v: T, w: U) -> T { v } machine relay<X, Y>(v: X, w: Y) -> Y { first::<Y, X>(w, v) } machine run() -> bool8 { relay::<u64, bool8>(4u64, true) }";
     check(|syntax|::parse_text(reordered, @mutable file) in |syntax|::ParseResult::Complete);
     |resolve_batch|::resolve_parsed_file(reordered, @file.roots, @mutable symbols);
     check(|side|::is_ok(@symbols));

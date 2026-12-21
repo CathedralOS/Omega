@@ -7017,13 +7017,13 @@ fn match_defers_fresh_truth_arms_until_a_concrete_boolean_arm_arrives() {
 
     for invalid in [
         "domain f64::Marked;
-         machine == Marked::same(a: f64 in Marked, b: f64 in Marked) -> bool { true }
+         machine == Marked::same(a: f64 in Marked, b: f64 in Marked) -> bool16 { true }
          machine f(cond: bool8, left: f64 in Marked, right: f64 in Marked, flag: bool8) -> bool8 {
              cond && match cond { true -> left == right, false -> flag }
          }",
-        "machine legacy() -> bool { true }
+        "machine wide() -> bool16 { true }
          machine f(cond: bool8, flag: bool8) -> bool8 {
-             cond && match cond { true -> legacy(), false -> flag }
+             cond && match cond { true -> wide(), false -> flag }
          }",
         "machine f(cond: bool8, a: u64, b: u64) -> bool8 {
              cond && match cond { true -> a == b, false -> 1u8 }

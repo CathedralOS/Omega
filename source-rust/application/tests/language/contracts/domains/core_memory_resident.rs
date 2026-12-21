@@ -357,7 +357,7 @@ machine mutate_pinned_node<base: address>(
     reaches none {
     mutable pin_view: |resident|::PinnedMut<'_, PinnedNode> in |resident|::PinnedMut::Valid =
         |resident|::borrow_pinned_mut::<|resident|::Pinned, PinnedNode, base>(runtime_base, res);
-    let addr_ok: bool = |resident|::pinned_address(@pin_view) == runtime_base;
+    let addr_ok: bool8 = |resident|::pinned_address(@pin_view) == runtime_base;
     set_node_value(@mutable pin_view, 250u64);
     set_node_tag(@mutable pin_view, 42u64);
     let observed: @PinnedNode = |resident|::pinned_as_ref(@pin_view);

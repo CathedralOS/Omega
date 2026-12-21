@@ -344,7 +344,7 @@ public machine test_callable_alias_retains_structural_signature()
     satisfies DataTests::run
     crashes? Trap {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "public data Visit<T> = machine<K>(ctx: @mutable T, key: @K) -> bool crashes? Trap; trait Next { machine call(); }";
+    let source: @[u8] = "public data Visit<T> = machine<K>(ctx: @mutable T, key: @K) -> bool8 crashes? Trap; trait Next { machine call(); }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.count == 2 && file.roots.signatures.used == 2u32);
     match file.roots.items[0] {

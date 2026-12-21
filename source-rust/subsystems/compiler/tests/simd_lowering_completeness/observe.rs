@@ -96,13 +96,8 @@ impl Evidence {
                         .map(|(_, store, _, bytes)| (store, bytes))
                 })
                 .or_else(|| {
-                    kind.indexed_load_bytes()
-                        .map(|bytes| (false, usize::from(bytes)))
-                })
-                .or(match kind {
-                    Kind::LoadIndexed { byte_size, .. } => Some((false, usize::from(byte_size))),
-                    Kind::StoreIndexed { byte_size, .. } => Some((true, usize::from(byte_size))),
-                    _ => None,
+                    kind.indexed_memory()
+                        .map(|access| (access.is_store(), usize::from(access.byte_size)))
                 });
             // A narrow SIMD input, broadcast or scalar reduction result can
             // legitimately have fewer than 16 bytes.

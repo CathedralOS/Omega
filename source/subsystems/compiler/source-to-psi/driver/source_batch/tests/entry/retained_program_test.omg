@@ -206,7 +206,7 @@ public machine publishes_builtin_numeric_policy_and_refuses_abort_conformance()
     );
     check(ok_pub.ok);
 
-    let negative: @[u8] = "machine halt() -> u32 crashes Abort { crash Abort; } boundary trait Gate { machine verify(ready: bool) -> u32 reaches none; } BadGate satisfies Gate { machine verify(ready: bool) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine main() {}";
+    let negative: @[u8] = "machine halt() -> u32 crashes Abort { crash Abort; } boundary trait Gate { machine verify(ready: bool8) -> u32 reaches none; } BadGate satisfies Gate { machine verify(ready: bool8) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine main() {}";
     check(|frontend|::parse_through_check_text(negative, @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete);
     let bad_pub: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
         "main",
@@ -324,12 +324,12 @@ public machine abort_requires_the_matching_trait_ceiling()
     mutable storage: Storage;
     publish_application(
         @mutable storage,
-        "machine halt() -> u32 crashes Abort { crash Abort; } trait Gate { machine verify(ready: bool) -> u32 crashes? Abort; } Check satisfies Gate { machine verify(ready: bool) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine run_check<const Provider: Gate>(ready: bool) -> u32 crashes? Abort { Provider::verify(ready) } machine main() crashes? Abort { let answer: u32 = run_check::<Check>(true); }",
+        "machine halt() -> u32 crashes Abort { crash Abort; } trait Gate { machine verify(ready: bool8) -> u32 crashes? Abort; } Check satisfies Gate { machine verify(ready: bool8) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine run_check<const Provider: Gate>(ready: bool8) -> u32 crashes? Abort { Provider::verify(ready) } machine main() crashes? Abort { let answer: u32 = run_check::<Check>(true); }",
         true
     );
     refuse_application(
         @mutable storage,
-        "machine halt() -> u32 crashes Abort { crash Abort; } trait Gate { machine verify(ready: bool) -> u32; } Check satisfies Gate { machine verify(ready: bool) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine run_check<const Provider: Gate>(ready: bool) -> u32 crashes? Abort { Provider::verify(ready) } machine main() crashes? Abort { let answer: u32 = run_check::<Check>(true); }",
+        "machine halt() -> u32 crashes Abort { crash Abort; } trait Gate { machine verify(ready: bool8) -> u32; } Check satisfies Gate { machine verify(ready: bool8) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine run_check<const Provider: Gate>(ready: bool8) -> u32 crashes? Abort { Provider::verify(ready) } machine main() crashes? Abort { let answer: u32 = run_check::<Check>(true); }",
         true
     );
 }
@@ -356,17 +356,17 @@ public machine runtime_callback_checks_both_abort_ceilings()
     mutable storage: Storage;
     publish_application(
         @mutable storage,
-        "machine halt() -> u32 crashes Abort { crash Abort; } data Step = machine(ready: bool) -> u32 reaches none crashes? Abort; machine step(ready: bool) -> u32 crashes? Abort { transition ready { true -> 42, false -> halt() } } machine invoke(callback: Step, ready: bool) -> u32 crashes? Abort { callback(ready) } machine main() crashes? Abort { let local: Step = step; let result: u32 = invoke(local, true); }",
+        "machine halt() -> u32 crashes Abort { crash Abort; } data Step = machine(ready: bool8) -> u32 reaches none crashes? Abort; machine step(ready: bool8) -> u32 crashes? Abort { transition ready { true -> 42, false -> halt() } } machine invoke(callback: Step, ready: bool8) -> u32 crashes? Abort { callback(ready) } machine main() crashes? Abort { let local: Step = step; let result: u32 = invoke(local, true); }",
         false
     );
     refuse_application(
         @mutable storage,
-        "machine halt() -> u32 crashes Abort { crash Abort; } data Step = machine(ready: bool) -> u32 reaches none; machine step(ready: bool) -> u32 crashes? Abort { transition ready { true -> 42, false -> halt() } } machine invoke(callback: Step, ready: bool) -> u32 crashes? Abort { callback(ready) } machine main() crashes? Abort { let local: Step = step; let result: u32 = invoke(local, true); }",
+        "machine halt() -> u32 crashes Abort { crash Abort; } data Step = machine(ready: bool8) -> u32 reaches none; machine step(ready: bool8) -> u32 crashes? Abort { transition ready { true -> 42, false -> halt() } } machine invoke(callback: Step, ready: bool8) -> u32 crashes? Abort { callback(ready) } machine main() crashes? Abort { let local: Step = step; let result: u32 = invoke(local, true); }",
         true
     );
     refuse_application(
         @mutable storage,
-        "machine halt() -> u32 crashes Abort { crash Abort; } data Step = machine(ready: bool) -> u32 reaches none; machine step(ready: bool) -> u32 crashes? Abort { transition ready { true -> 42, false -> halt() } } machine invoke(callback: Step, ready: bool) -> u32 crashes? Abort { callback(ready) } machine main() crashes? Abort { let result: u32 = invoke(step, true); }",
+        "machine halt() -> u32 crashes Abort { crash Abort; } data Step = machine(ready: bool8) -> u32 reaches none; machine step(ready: bool8) -> u32 crashes? Abort { transition ready { true -> 42, false -> halt() } } machine invoke(callback: Step, ready: bool8) -> u32 crashes? Abort { callback(ready) } machine main() crashes? Abort { let result: u32 = invoke(step, true); }",
         true
     );
 }
@@ -419,12 +419,12 @@ public machine boundary_abort_requires_its_own_ceiling()
     mutable storage: Storage;
     publish_application(
         @mutable storage,
-        "machine halt() -> u32 crashes Abort { crash Abort; } boundary trait Gate { machine verify(ready: bool) -> u32 reaches none crashes? Abort; } Check satisfies Gate { machine verify(ready: bool) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine main() {}",
+        "machine halt() -> u32 crashes Abort { crash Abort; } boundary trait Gate { machine verify(ready: bool8) -> u32 reaches none crashes? Abort; } Check satisfies Gate { machine verify(ready: bool8) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine main() {}",
         false
     );
     refuse_application(
         @mutable storage,
-        "machine halt() -> u32 crashes Abort { crash Abort; } boundary trait Gate { machine verify(ready: bool) -> u32 reaches none; } Check satisfies Gate { machine verify(ready: bool) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine main() {}",
+        "machine halt() -> u32 crashes Abort { crash Abort; } boundary trait Gate { machine verify(ready: bool8) -> u32 reaches none; } Check satisfies Gate { machine verify(ready: bool8) -> u32 crashes? Abort { transition ready { true -> pass(), false -> halt() } machine pass() -> u32 { 42 } } } machine main() {}",
         true
     );
 }
@@ -435,12 +435,12 @@ public machine mutable_result_preserves_only_disjoint_bounds()
     mutable storage: Storage;
     publish_application(
         @mutable storage,
-        "machine pick<'scope>(left: @'scope mutable u64, right: @'scope mutable u64, first: bool) -> @'scope mutable u64 { transition first { true -> left, false -> right } } machine set(slot: @mutable u64) { $slot = 9; } machine main() { mutable left: u64 = 0; mutable right: u64 = 1; let items: [u8; 2] = [4, 7]; set(pick(@mutable left, @mutable right, true)); let item: u8 = items[right]; }",
+        "machine pick<'scope>(left: @'scope mutable u64, right: @'scope mutable u64, first: bool8) -> @'scope mutable u64 { transition first { true -> left, false -> right } } machine set(slot: @mutable u64) { $slot = 9; } machine main() { mutable left: u64 = 0; mutable right: u64 = 1; let items: [u8; 2] = [4, 7]; set(pick(@mutable left, @mutable right, true)); let item: u8 = items[right]; }",
         false
     );
     refuse_application(
         @mutable storage,
-        "machine pick<'scope>(left: @'scope mutable u64, right: @'scope mutable u64, first: bool) -> @'scope mutable u64 { transition first { true -> left, false -> right } } machine set(slot: @mutable u64) { $slot = 9; } machine main() { mutable left: u64 = 0; mutable right: u64 = 1; let items: [u8; 2] = [4, 7]; set(pick(@mutable left, @mutable right, false)); let item: u8 = items[right]; }",
+        "machine pick<'scope>(left: @'scope mutable u64, right: @'scope mutable u64, first: bool8) -> @'scope mutable u64 { transition first { true -> left, false -> right } } machine set(slot: @mutable u64) { $slot = 9; } machine main() { mutable left: u64 = 0; mutable right: u64 = 1; let items: [u8; 2] = [4, 7]; set(pick(@mutable left, @mutable right, false)); let item: u8 = items[right]; }",
         true
     );
     refuse_application(
@@ -489,12 +489,12 @@ public machine replacing_a_case_field_requires_an_owned_payload()
     mutable storage: Storage;
     publish_application(
         @mutable storage,
-        "data Pair [copy] { left: u64; right: u64; } data Choice { case Some(value: Pair); case Empty; } data Box { choice: Choice; } machine take(box: @mutable Box) -> bool { transition box.choice { Choice::Some { value } -> clear(box, value), Choice::Empty -> false } machine clear(box: @mutable Box, captured: Pair) -> bool { box.choice = Choice::Empty; captured.left == 17 } } machine main() { mutable box: Box = Box { choice: Choice::Some { value: Pair { left: 17, right: 25 } } }; let result: bool = take(@mutable box); }",
+        "data Pair [copy] { left: u64; right: u64; } data Choice { case Some(value: Pair); case Empty; } data Box { choice: Choice; } machine take(box: @mutable Box) -> bool8 { transition box.choice { Choice::Some { value } -> clear(box, value), Choice::Empty -> false } machine clear(box: @mutable Box, captured: Pair) -> bool8 { box.choice = Choice::Empty; captured.left == 17 } } machine main() { mutable box: Box = Box { choice: Choice::Some { value: Pair { left: 17, right: 25 } } }; let result: bool8 = take(@mutable box); }",
         false
     );
     refuse_application(
         @mutable storage,
-        "data Pair { left: u64; right: u64; } data Choice { case Some(value: Pair); case Empty; } data Box { choice: Choice; } machine take(box: @mutable Box) -> bool { transition box.choice { Choice::Some { value } -> clear(box, value), Choice::Empty -> false } machine clear(box: @mutable Box, captured: Pair) -> bool { box.choice = Choice::Empty; captured.left == 17 } } machine main() { mutable box: Box = Box { choice: Choice::Some { value: Pair { left: 17, right: 25 } } }; let result: bool = take(@mutable box); }",
+        "data Pair { left: u64; right: u64; } data Choice { case Some(value: Pair); case Empty; } data Box { choice: Choice; } machine take(box: @mutable Box) -> bool8 { transition box.choice { Choice::Some { value } -> clear(box, value), Choice::Empty -> false } machine clear(box: @mutable Box, captured: Pair) -> bool8 { box.choice = Choice::Empty; captured.left == 17 } } machine main() { mutable box: Box = Box { choice: Choice::Some { value: Pair { left: 17, right: 25 } } }; let result: bool8 = take(@mutable box); }",
         false
     );
 }

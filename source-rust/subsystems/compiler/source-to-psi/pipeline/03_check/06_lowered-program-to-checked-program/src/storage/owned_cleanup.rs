@@ -1561,7 +1561,7 @@ mod tests {
                 machine finish() {}
             }
             machine require_ten(value: u8) -> u8 requires value == 10u8 { value }
-            machine entry(flag: bool) -> u8 {
+            machine entry(flag: bool8) -> u8 {
                 mutable bytes: [u8; 2] = [10u8, 20u8];
                 let _: u8 = match flag {
                     true -> {
@@ -1629,7 +1629,7 @@ mod tests {
                 }
             }
             machine require_ten(value: u64) -> u64 requires value == 10u64 { value }
-            machine entry(flag: bool) -> u64 {
+            machine entry(flag: bool8) -> u64 {
                 mutable counter: Counter = Counter { value: 10u64 };
                 let _: u64 = match flag {
                     true -> {

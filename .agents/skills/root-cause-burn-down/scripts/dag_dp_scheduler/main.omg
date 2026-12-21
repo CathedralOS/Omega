@@ -492,7 +492,7 @@ machine run_bottom_up_dp(
 machine node_is_ready(
     state: @SchedulerState,
     target: u64
-) -> bool
+) -> bool8
     requires target < state.nodes.count {
     match state.nodes.done[target] != 0 || state.nodes.active[target] != 0 || state.nodes.picked[target] != 0 {
         true -> false,
@@ -503,7 +503,7 @@ machine node_is_ready(
         state: @SchedulerState,
         target: u64,
         edge_index: u64
-    ) -> bool
+    ) -> bool8
         requires edge_index <= state.edges.count
         terminates by state.edges.count - edge_index {
         match edge_index < state.edges.count {
@@ -620,7 +620,7 @@ machine dispatch_frontier(
         match node_index < state.nodes.count {
             true -> {
                 let pin: u64 = state.nodes.pin_group[node_index] as u64;
-                let pin_ok: bool = match pin < MAX_PINS {
+                let pin_ok: bool8 = match pin < MAX_PINS {
                     true -> state.active_pins[pin] < state.pin_caps[pin] && state.lanes.breaker_open[pin] == 0,
                     false -> true
                 };
@@ -678,10 +678,10 @@ machine dispatch_frontier(
             true -> {
                 let mask: u64 = state.nodes.allowed_host_mask[node_index] as u64;
                 let host_bit: u64 = 1u64 << (host_index as u8);
-                let allowed: bool = mask == 0 || (mask & host_bit) != 0;
-                let cores_ok: bool = (state.hosts.used_cores_x10[host_index] as u64) + (state.nodes.req_cores_x10[node_index] as u64) <= (state.hosts.cores_x10[host_index] as u64);
-                let ram_ok: bool = (state.hosts.used_ram_gb[host_index] as u64) + (state.nodes.req_ram_gb[node_index] as u64) <= (state.hosts.ram_gb[host_index] as u64);
-                let disk_ok: bool = (state.hosts.used_disk_gb[host_index] as u64) + (state.nodes.req_disk_gb[node_index] as u64) <= (state.hosts.disk_gb[host_index] as u64);
+                let allowed: bool8 = mask == 0 || (mask & host_bit) != 0;
+                let cores_ok: bool8 = (state.hosts.used_cores_x10[host_index] as u64) + (state.nodes.req_cores_x10[node_index] as u64) <= (state.hosts.cores_x10[host_index] as u64);
+                let ram_ok: bool8 = (state.hosts.used_ram_gb[host_index] as u64) + (state.nodes.req_ram_gb[node_index] as u64) <= (state.hosts.ram_gb[host_index] as u64);
+                let disk_ok: bool8 = (state.hosts.used_disk_gb[host_index] as u64) + (state.nodes.req_disk_gb[node_index] as u64) <= (state.hosts.disk_gb[host_index] as u64);
                 match allowed && cores_ok && ram_ok && disk_ok {
                     true -> {
                         let teff_x100: u64 = compute_teff_for_host(state, node_index, host_index);
@@ -857,18 +857,18 @@ data JsonStr [copy] {
     start: u64;
     len: u64;
     next_pos: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 data JsonNum [copy] {
     value_x100: u64;
     next_pos: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 machine j_is_ws(
     ch: u8
-) -> bool {
+) -> bool8 {
     ch == 32u8 || ch == 9u8 || ch == 10u8 || ch == 13u8
 }
 
@@ -893,7 +893,7 @@ machine j_skip_ws(
 machine j_eq(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length == right.length {
         false -> false,
         true -> cmp(left, right, 0)
@@ -903,7 +903,7 @@ machine j_eq(
         left: @[u8],
         right: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && index <= left.length
         terminates by left.length - index {
         transition index < left.length {
@@ -934,7 +934,7 @@ machine j_parse_string(
         buf: @[u8],
         content_start: u64,
         cur: u64,
-        escaped: bool
+        escaped: bool8
     ) -> JsonStr
         requires content_start <= buf.length && cur >= content_start && cur <= buf.length
         ensures result.next_pos <= buf.length
@@ -985,7 +985,7 @@ machine j_parse_number_x100(
         buf: @[u8],
         cur: u64,
         accum: u64,
-        saw: bool
+        saw: bool8
     ) -> JsonNum
         requires cur <= buf.length
         ensures result.next_pos <= buf.length
@@ -1012,7 +1012,7 @@ machine j_parse_number_x100(
         cur: u64,
         accum: u64,
         scale: u64,
-        saw: bool
+        saw: bool8
     ) -> JsonNum
         requires cur <= buf.length
         ensures result.next_pos <= buf.length
@@ -1151,7 +1151,7 @@ machine pool_slice_eq(
     off: u64,
     len: u64,
     target: @[u8]
-) -> bool {
+) -> bool8 {
     transition off <= 2048 && len <= 2048 - off {
         true -> j_eq(@pool.bytes[off..off + len], target),
         false -> false
@@ -1306,7 +1306,7 @@ machine seed_default_hosts_only(
 machine load_spec_from_json(
     state: @mutable SchedulerState,
     buf: @[u8]
-) -> bool
+) -> bool8
     terminates? {
     mutable pool: NamePool;
     state.max_total_workers = 4;
@@ -2291,7 +2291,7 @@ machine entry_start()
     mutable state: SchedulerState;
     mutable json_buf: [u8; 32768];
     let stdin_len: u64 = blocks? read_stdin_all(@mutable json_buf);
-    let loaded: bool = match stdin_len > 0 {
+    let loaded: bool8 = match stdin_len > 0 {
         true -> load_spec_from_json(@mutable state, @json_buf[0..stdin_len]),
         false -> false
     };
