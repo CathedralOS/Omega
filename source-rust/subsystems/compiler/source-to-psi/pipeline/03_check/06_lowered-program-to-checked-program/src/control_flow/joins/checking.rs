@@ -836,8 +836,8 @@ pub(super) fn direct_arrival_fallback(
     // Project forgets every other atom and every arrival is checked again.
     if next == Proposition::Truth && *required == Proposition::Truth {
         use semantic_vocabulary::ScalarTerm::{Boolean, Integer, IntegerEqual};
-        let choices = super::scope::project(current, &mut |atom| match atom {
-            Proposition::Equal(_, Boolean(false) | Integer { .. }) => Some(atom.clone()),
+        let choices = super::scope::project(current.clone(), &mut |atom| match &atom {
+            Proposition::Equal(_, Boolean(false) | Integer { .. }) => Some(atom),
             Proposition::Equal(guard, IntegerEqual { left, right, .. })
                 if matches!(right.as_ref(), Integer { .. }) =>
             {

@@ -174,109 +174,17 @@ fn infer<'a>(
                 dirty_blocks.clear();
             }
         }
-        let mut knowledge = if need_knowledge {
-            cached_knowledge.as_mut()
-        } else {
-            None
-        };
-        let nested_edge_threshold = if allow_nested_parallel { 2 } else { 16 };
-        let mut precomputed_bounds = if let Some(knowledge) = knowledge.as_deref_mut()
-            && worker_budget::current_workers() > 1
-            && activity.has_constant_search_budget()
-            && incoming.len() >= nested_edge_threshold
-        {
-            let int_params: Vec<(usize, ValueId, semantic_vocabulary::IntegerType)> = join
-                .parameters
-                .iter()
-                .enumerate()
-                .filter_map(|(pos, parameter)| match parameter.scalar_type {
-                    ScalarType::Integer(integer) => Some((pos, parameter.id, integer)),
-                    ScalarType::BooleanBits(_)
-                    | ScalarType::IeeeFloat(_)
-                    | ScalarType::Callable(_) => None,
-                })
-                .collect();
-            if !int_params.is_empty() {
-                use worker_budget::prelude::*;
-                let mut edge_jobs = Vec::with_capacity(incoming.len());
-                for (edge_idx, &(edge, source)) in incoming.iter().enumerate() {
-                    let (_, arguments) = arrival(&lowered.blocks[source].terminator, edge)
-                        .expect("the prepared arrival belongs to this body");
-                    let int_args: Vec<ValueId> = int_params
-                        .iter()
-                        .map(|&(pos, _, _)| arguments[pos])
-                        .collect();
-                    let known = knowledge
-                        .narrowed_for_values(
-                            graph,
-                            tables,
-                            id,
-                            Construct::Edge(edge),
-                            ProgramPoint::Edge(edge),
-                            &int_args,
-                        )
-                        .ok();
-                    if let Some(known) = known {
-                        edge_jobs.push((edge_idx, known, int_args));
-                    }
-                }
-                let mut done: Vec<_> = edge_jobs
-                    .into_par_iter()
-                    .with_max_len(1)
-                    .map(|(edge_idx, known, int_args)| {
-                        let mut local_activity = activity.continuation();
-                        let mut prover = crate::prove::Prover::new(
-                            context,
-                            &known.assumptions,
-                            &known.axioms,
-                            &tables.values,
-                            &mut local_activity,
-                        );
-                        let mut seen = ArgumentBoundsLookup::with_capacity(int_args.len());
-                        let mut edge_bounds = Vec::new();
-                        for (&(_, param_id, integer), &arg_id) in int_params.iter().zip(&int_args) {
-                            let (lower, upper) = if let Some(reused) = seen.get(arg_id) {
-                                reused
-                            } else {
-                                let computed = prover.literal_bounds(arg_id);
-                                seen.insert(arg_id, computed);
-                                computed
-                            };
-                            let subject = ScalarTerm::value(param_id, ScalarType::Integer(integer));
-                            let literal = |value| ScalarTerm::Integer {
-                                scalar_type: integer,
-                                value,
-                            };
-                            if let Some(lower) = lower {
-                                edge_bounds.push(Proposition::LessOrEqual(
-                                    literal(lower),
-                                    subject.clone(),
-                                ));
-                            }
-                            if let Some(upper) = upper {
-                                edge_bounds.push(Proposition::LessOrEqual(subject, literal(upper)));
-                            }
-                        }
-                        (edge_idx, edge_bounds, local_activity)
-                    })
-                    .collect();
-                for (_, _, local_activity) in &mut done {
-                    activity.record_continuation_work(local_activity);
-                }
-                let mut all_bounds = PrecomputedEdgeBounds::new(incoming.len());
-                for (edge_idx, edge_bounds, local_activity) in done {
-                    activity.finish_continuation(local_activity);
-                    all_bounds.insert(edge_idx, edge_bounds);
-                }
-                Some(all_bounds)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
         let mut disjuncts = Vec::new();
-        for (edge_idx, &(edge, source)) in incoming.iter().enumerate() {
+        let workers = worker_budget::current_workers();
+        let parallel = !skip
+            && workers > 1
+            && incoming.len() >= 2
+            && (allow_nested_parallel || incoming.len() >= 16 || tables.knowledge.len() >= 512)
+            && (!need_knowledge || activity.has_constant_search_budget());
+        // Snapshot reads use mutable descriptor analysis. Gather them and decode
+        // dominating rows in edge order, then share that frozen prefix until
+        // every edge in the batch has finished reading it.
+        let mut prepare_edge = |edge: EdgeId, source: usize| {
             let (_, arguments) = arrival(&lowered.blocks[source].terminator, edge)
                 .expect("the prepared arrival belongs to this body");
             let at_edge = ProgramPoint::Edge(edge);
@@ -333,37 +241,136 @@ fn infer<'a>(
                     }
                 }
             }
-            if skip {
-                continue;
-            }
-            let bounds = if let Some(all_bounds) = &mut precomputed_bounds {
-                all_bounds.take(edge_idx)
-            } else if let Some(knowledge) = knowledge.as_deref_mut() {
-                argument_bounds(
-                    id, tables, graph, knowledge, context, join, edge, at_edge, arguments, activity,
-                )
-            } else {
-                Vec::new()
-            };
-            disjuncts.push(describe(
-                lowered,
-                id,
-                tables,
-                graph,
-                dom_index
+            Ok((arguments, snapshot_bindings))
+        };
+        let mut knowledge = if need_knowledge {
+            cached_knowledge.take()
+        } else {
+            None
+        };
+        let pool = if parallel {
+            knowledge.take().map(crate::KnowledgeIndexPool::from_index)
+        } else {
+            None
+        };
+        // Keep row lists bounded by the worker budget even for a wide dispatch.
+        let batch_size = if parallel { workers } else { 1 };
+        for batch in incoming.chunks(batch_size) {
+            let mut jobs = Vec::new();
+            let mut preparation_error = None;
+            for &(edge, source) in batch {
+                let (arguments, snapshot_bindings) = match prepare_edge(edge, source) {
+                    Ok(inputs) => inputs,
+                    Err(error) => {
+                        preparation_error = Some(error);
+                        break;
+                    }
+                };
+                if skip {
+                    continue;
+                }
+                let at_edge = ProgramPoint::Edge(edge);
+                let index = dom_index
                     .as_mut()
-                    .expect("dominance index built for non-skipped incoming edges"),
-                &mut dominating_rows,
-                context,
-                join,
-                at_edge,
-                dominating_facts,
-                binding_scope,
-                arguments,
-                snapshot_bindings,
-                &entry_read_values,
-                bounds,
-            )?);
+                    .expect("non-skipped incoming edges have a dominance index");
+                if let Err(error) =
+                    index.prepare_rows(graph, tables, id, at_edge, join.id, &mut dominating_rows)
+                {
+                    preparation_error = Some(error);
+                    break;
+                }
+                if parallel {
+                    jobs.push((
+                        edge,
+                        arguments,
+                        snapshot_bindings,
+                        std::mem::take(&mut dominating_rows),
+                    ));
+                } else {
+                    let bounds = knowledge.as_mut().map_or_else(Vec::new, |knowledge| {
+                        argument_bounds(
+                            id, tables, graph, knowledge, context, join, edge, at_edge, arguments,
+                            activity,
+                        )
+                    });
+                    disjuncts.push(describe(
+                        lowered,
+                        id,
+                        tables,
+                        graph,
+                        index,
+                        &dominating_rows,
+                        context,
+                        join,
+                        dominating_facts,
+                        binding_scope,
+                        arguments,
+                        snapshot_bindings,
+                        &entry_read_values,
+                        bounds,
+                    )?);
+                }
+            }
+            if !jobs.is_empty() {
+                use worker_budget::prelude::*;
+                let index = dom_index
+                    .as_ref()
+                    .expect("decoded the incoming edges above");
+                let mut results: Vec<_> = jobs
+                    .into_par_iter()
+                    .with_max_len(1)
+                    .map(|(edge, arguments, snapshot_bindings, rows)| {
+                        let mut local_activity = activity.continuation();
+                        let bounds = pool.as_ref().map_or_else(Vec::new, |pool| {
+                            argument_bounds(
+                                id,
+                                tables,
+                                graph,
+                                &mut pool.checkout(),
+                                context,
+                                join,
+                                edge,
+                                ProgramPoint::Edge(edge),
+                                arguments,
+                                &mut local_activity,
+                            )
+                        });
+                        let predicate = describe(
+                            lowered,
+                            id,
+                            tables,
+                            graph,
+                            index,
+                            &rows,
+                            context,
+                            join,
+                            dominating_facts,
+                            binding_scope,
+                            arguments,
+                            snapshot_bindings,
+                            &entry_read_values,
+                            bounds,
+                        );
+                        (predicate, local_activity)
+                    })
+                    .collect();
+                for (_, local_activity) in &mut results {
+                    activity.record_continuation_work(local_activity);
+                }
+                for (predicate, local_activity) in results {
+                    activity.finish_continuation(local_activity);
+                    disjuncts.push(predicate?);
+                }
+            }
+            // An earlier edge's description has priority over a later
+            // snapshot or row error, just as in the serial walk.
+            if let Some(error) = preparation_error {
+                return Err(error);
+            }
+        }
+        if need_knowledge {
+            cached_knowledge =
+                knowledge.or_else(|| pool.map(crate::KnowledgeIndexPool::into_index));
         }
         let predicate = if skip || disjuncts.is_empty() {
             let recurrence = candidate
@@ -2383,9 +2390,9 @@ fn argument_bounds(
     else {
         return bounds;
     };
-    let mut prover = crate::prove::Prover::new(
+    let mut prover = crate::prove::Prover::from_slice(
         context,
-        &known.assumptions,
+        crate::prove::PropositionSlice::Borrowed(&known.assumptions),
         &known.axioms,
         &tables.values,
         activity,
@@ -2651,44 +2658,6 @@ fn finalize_unreached_view_roots(
         if root.is_some() && !has_arrival.contains(slot) {
             *root = Some(ViewRoot::None);
         }
-    }
-}
-
-/// Compact `u32`-indexed store of non-empty precomputed edge bounds, avoiding
-/// one empty `Vec` header per incoming edge.
-struct PrecomputedEdgeBounds {
-    edge_slots: Vec<u32>, // Indexed by incoming edge_idx; index into non_empty or EMPTY sentinel.
-    non_empty: Vec<Vec<Proposition>>, // Dense storage for edges that produced at least one bound.
-}
-
-impl PrecomputedEdgeBounds {
-    const EMPTY: u32 = u32::MAX;
-
-    fn new(edge_count: usize) -> Self {
-        Self {
-            edge_slots: vec![Self::EMPTY; edge_count],
-            non_empty: Vec::new(),
-        }
-    }
-
-    fn insert(&mut self, edge_idx: usize, bounds: Vec<Proposition>) {
-        if bounds.is_empty() || edge_idx >= self.edge_slots.len() {
-            return;
-        }
-        let slot = self.non_empty.len() as u32;
-        self.non_empty.push(bounds);
-        self.edge_slots[edge_idx] = slot;
-    }
-
-    fn take(&mut self, edge_idx: usize) -> Vec<Proposition> {
-        let Some(&slot) = self.edge_slots.get(edge_idx) else {
-            return Vec::new();
-        };
-        if slot == Self::EMPTY {
-            return Vec::new();
-        }
-        self.edge_slots[edge_idx] = Self::EMPTY;
-        std::mem::take(&mut self.non_empty[slot as usize])
     }
 }
 
@@ -2975,21 +2944,6 @@ terminates?
             lookup.get(semantic_vocabulary::ValueId::new(999).unwrap()),
             None
         );
-    }
-
-    #[test]
-    fn precomputed_edge_bounds_stores_only_non_empty_edges_and_takes_once() {
-        let mut store = super::PrecomputedEdgeBounds::new(4);
-        store.insert(0, Vec::new());
-        store.insert(2, vec![semantic_vocabulary::Proposition::Truth]);
-        store.insert(9, vec![semantic_vocabulary::Proposition::Truth]);
-
-        assert!(store.take(0).is_empty());
-        assert!(store.take(1).is_empty());
-        assert_eq!(store.take(2), vec![semantic_vocabulary::Proposition::Truth]);
-        assert!(store.take(2).is_empty());
-        assert!(store.take(3).is_empty());
-        assert!(store.take(9).is_empty());
     }
 
     #[test]

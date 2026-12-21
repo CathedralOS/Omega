@@ -986,6 +986,14 @@ fn sequential_match_refutes_contradictory_disjunction_arms_without_assumption_sh
 
 #[test]
 fn disjoint_contradiction_discharges_join_arrival_with_negative_twin() {
+    for workers in [1, 4] {
+        worker_budget::ExecutionBudget::with_workers(workers)
+            .unwrap()
+            .run(check_disjoint_arrivals);
+    }
+}
+
+fn check_disjoint_arrivals() {
     // Positive: on the `flag` arm, `k > 5` contradicts `requires k <= 5` on a
     // variable disjoint from `x`, so the arrival to `done` with `x = 10` is
     // unreachable and still proves `result <= 3` after the join.
