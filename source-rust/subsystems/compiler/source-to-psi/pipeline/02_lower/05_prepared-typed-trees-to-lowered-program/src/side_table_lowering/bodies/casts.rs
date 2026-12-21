@@ -1612,35 +1612,36 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 _ => (None, operand),
             };
-            if let Some(intrinsic) = meaning
-                && let Ok(declaration) =
-                    terminal_semantics::numeric_primitives::float_declaration(intrinsic)
-                && let Some(boundary) =
-                    self.context
-                        .numeric_conversion(declaration, from_scalar, to_scalar)
-            {
-                let callee = CallTarget::Boundary {
-                    boundary,
-                    installed_interrupt: None,
-                };
-                return Ok(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::Call {
-                        callee,
-                        arguments: vec![established_operand],
-                        proof_arguments: Vec::new(),
-                        required_contract: None,
-                        static_reach_binding: None,
-                        static_reach_arguments: Vec::new(),
-                        forwarded_binders: Vec::new(),
-                        designated: None,
-                    },
-                    result: target_type,
+            let Some(declaration) = meaning.and_then(|intrinsic| {
+                terminal_semantics::numeric_primitives::float_declaration(intrinsic).ok()
+            }) else {
+                return Err(crate::reject(
+                    self.machine_id,
                     source,
-                });
-            }
+                    "unsupported carrier for an exact floating-point cast",
+                ));
+            };
+            // An exact cast needs the conversion even without a named Core call.
+            // Keep the representation proof on the operand of the intrinsic.
+            let boundary = self.context.intern_float_operator_boundary(
+                declaration,
+                vec![ValueType::plain(from_scalar)],
+                ValueType::plain(to_scalar),
+            );
             (
-                ExpressionKind::Cast(Box::new(established_operand)),
+                ExpressionKind::Call {
+                    callee: CallTarget::Boundary {
+                        boundary,
+                        installed_interrupt: None,
+                    },
+                    arguments: vec![established_operand],
+                    proof_arguments: Vec::new(),
+                    required_contract: None,
+                    static_reach_binding: None,
+                    static_reach_arguments: Vec::new(),
+                    forwarded_binders: Vec::new(),
+                    designated: None,
+                },
                 target_type,
             )
         } else {

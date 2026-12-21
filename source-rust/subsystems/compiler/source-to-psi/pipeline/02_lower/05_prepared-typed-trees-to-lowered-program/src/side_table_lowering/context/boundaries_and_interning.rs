@@ -431,29 +431,6 @@ impl<'a> SideTableContext<'a> {
         let selected = siblings.next()?;
         siblings.next().is_none().then_some(selected)
     }
-    pub(in super::super) fn numeric_conversion(
-        &self,
-        operation: language_core::float_operations::FloatDeclaration,
-        source: ScalarType,
-        target: ScalarType,
-    ) -> Option<BoundaryMachineId> {
-        let mut candidates = self
-            .numeric_boundaries
-            .iter()
-            .filter_map(|&(boundary, declared)| {
-                if declared != operation {
-                    return None;
-                }
-                let row = self.boundaries.row(boundary)?;
-                (row.kind == BoundaryRequirementKind::Machine
-                    && row.signature.parameters.len() == 1
-                    && row.signature.parameters[0].scalar() == Some(source)
-                    && row.signature.result.and_then(ValueType::scalar) == Some(target))
-                .then_some(boundary)
-            });
-        let selected = candidates.next()?;
-        candidates.next().is_none().then_some(selected)
-    }
 
     pub(crate) fn intern_float_unary_boundary(
         &mut self,
@@ -479,7 +456,7 @@ impl<'a> SideTableContext<'a> {
         self.intern_float_operator_boundary(operation, vec![float_ty, float_ty], result_ty)
     }
 
-    fn intern_float_operator_boundary(
+    pub(in super::super) fn intern_float_operator_boundary(
         &mut self,
         operation: language_core::float_operations::FloatDeclaration,
         parameters: Vec<ValueType>,
@@ -488,10 +465,10 @@ impl<'a> SideTableContext<'a> {
         let name = operation.name;
         if let Some(&(existing, _)) = self.numeric_boundaries.iter().find(|(id, candidate)| {
             *candidate == operation
-                && self
-                    .boundaries
-                    .row(*id)
-                    .is_some_and(|row| row.signature.parameters == parameters)
+                && self.boundaries.row(*id).is_some_and(|row| {
+                    row.signature.parameters == parameters
+                        && row.signature.result == Some(result_ty)
+                })
         }) {
             return existing;
         }
