@@ -4904,6 +4904,8 @@ public machine test_alpha_byte_views_retain_the_published_literal_pool(
         name_start: view,
         name_len: 5,
         multiplicity: |selectors|::MULTIPLICITY_UNRESTRICTED,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
         shape_tag: 4,
         target_access: |selectors|::ACCESS_SHARED_BORROW,
         has_target_access: true,
