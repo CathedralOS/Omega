@@ -40,6 +40,10 @@ use {interpreter_calls_and_components}/component_dispatch.omg as comp_disp;
 use {interpreter_calls_and_components}/component_arguments.omg as comp_args;
 use {interpreter_memory_extents}/extent.omg as mext;
 use {interpreter_memory_primitives}/storage/storage_access.omg as mprim_acc;
+use {interpreter_memory_primitives}/storage/guest_memory.omg as mprim_gm;
+use {interpreter_memory_providers}/lifecycle/entry_supply.omg as mprov_supply;
+use {interpreter_memory_providers}/backing/value_image_codec.omg as mprov_vi;
+use {interpreter_memory_references}/views/aggregate_views.omg as mref_av;
 use {interpreter_memory_references}/views/origin_backings.omg as mref_ob;
 use {interpreter_memory_references}/placed/placed.omg as mref_placed;
 use {interpreter_memory_storage}/bytes/byte_sequence_binding.omg as mstor_bsb;
@@ -1226,28 +1230,16 @@ public machine test_embedding_boundary_subsystem_entrypoints_wiring()
 public machine test_memory_primitives_providers_and_references_wiring()
     satisfies InterpreterFacadeTests::run
     crashes? Trap {
-    let ok: |memrec|::MemoryPrimitivesProvidersRefsOutcome = |memrec|::verify_memory_primitives_providers_and_references(
-        13u64,
-        8u64,
-        |mprim_acc|::ORD_ACQUIRE,
-        4660u64,
-        |mref_ob|::ACCESS_MUTABLE_BORROW,
-        |mref_ob|::ACCESS_SHARED_BORROW,
-        16u64
-    );
-    assert_true(ok.status == |memrec|::MEMORY_OK && ok.aligned_offset == 16u64 && ok.encoded_lsb == 52u8 && ok.ranges_intersect && ok.access_covered);
-
-    // Negative twin: release ordering is invalid for atomic load -> fails closed.
-    let bad: |memrec|::MemoryPrimitivesProvidersRefsOutcome = |memrec|::verify_memory_primitives_providers_and_references(
-        13u64,
-        8u64,
-        |mprim_acc|::ORD_RELEASE,
-        4660u64,
-        |mref_ob|::ACCESS_MUTABLE_BORROW,
-        |mref_ob|::ACCESS_SHARED_BORROW,
-        16u64
-    );
-    assert_true(bad.status == |memrec|::MEMORY_ERR_PRIMITIVES_PROVIDERS_OR_REFS);
+    let aligned: u64 = |mprim_gm|::align_up_u64(13u64, 8u64);
+    assert_true(aligned == 16u64 && |mprim_acc|::ordering_valid_for_load(|mprim_acc|::ORD_ACQUIRE));
+    assert_true(!|mprim_acc|::ordering_valid_for_load(|mprim_acc|::ORD_RELEASE));
+    let view: |mref_av|::AggregateViewRegion = |mref_av|::AggregateViewRegion { structural_type: 1u64, byte_offset: 0u64, byte_length: 8u64 };
+    assert_true(|mref_ob|::access_covers(|mref_ob|::ACCESS_MUTABLE_BORROW, |mref_ob|::ACCESS_SHARED_BORROW));
+    assert_true(|mref_av|::region_fits(view, 8u64, aligned));
+    assert_true(|mprov_supply|::ranges_overlap(0u64, view.byte_length, 4u64, 12u64));
+    mutable image: [u8; 2] = [0u8, 0u8];
+    assert_true(|mprov_vi|::encode_scalar_bytes(4660u128, 2u64, true, @mutable image[..]));
+    assert_true(image[0u64] == 52u8 && image[1u64] == 18u8);
 }
 
 public machine test_wired_host_subsystems_readiness()
