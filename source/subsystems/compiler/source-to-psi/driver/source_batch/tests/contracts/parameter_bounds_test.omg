@@ -938,6 +938,96 @@ public machine test_remaining_length_follows_the_same_exact_step()
     );
 }
 
+public machine test_literal_distance_needs_an_entry_bound_and_a_strict_step()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap {
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let cycle: u8 = |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE;
+    let overflow: u8 = |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
+    expect(
+        "machine step(i: u64) requires i <= 256 terminates by 256u64 - i { transition i < 256 { true -> step(i + 1), false -> {} } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "machine step(i: u64) requires i <= 255 terminates by 256u64 - i { transition i < 255 { true -> step(i + 1), false -> {} } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "machine step(i: u64) requires i <= 256 terminates by 256u64 - i { transition i < 256 { true -> step(1 + i), false -> {} } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "machine step(i: u64) requires i <= 256 terminates by 2 * (256 - i) { transition i < 256 { true -> step(i + 1), false -> {} } }",
+        ok,
+        @mutable workspace
+    );
+    expect("machine step(i: u8) requires i <= 16 terminates by 16u8 - i { transition i < 16 { true -> step(i + 1), false -> {} } }", ok, @mutable workspace);
+    expect(
+        "machine test() { step(0) machine step(i: u64) requires i <= 256 terminates by 256u64 - i { transition i < 256 { true -> step(i + 1), false -> {} } } }",
+        ok,
+        @mutable workspace
+    );
+    expect("machine step(i: u64) terminates by 256u64 - i { transition i < 256 { true -> step(i + 1), false -> {} } }", overflow, @mutable workspace);
+    expect(
+        "machine step(i: u64) requires i <= 257 terminates by 256u64 - i { transition i < 256 { true -> step(i + 1), false -> {} } }",
+        overflow,
+        @mutable workspace
+    );
+    expect(
+        "machine step(i: u64, x:u64) requires x <= 256 terminates by 256u64 - i { transition i < 256 { true -> step(i + 1, x), false -> {} } }",
+        overflow,
+        @mutable workspace
+    );
+    expect(
+        "machine step(i: u64) requires i <= 256 terminates by 255 - i { transition i < 256 { true -> step(i + 1), false -> {} } }",
+        overflow,
+        @mutable workspace
+    );
+    expect("machine step(i: u64) requires i <= 256 terminates by 256u64 - i { transition i < 256 { true -> step(i), false -> {} } }", cycle, @mutable workspace);
+    expect(
+        "machine step(i: u64) requires i <= 256 terminates by 256u64 - i { transition i > 0 { true -> step(i - 1), false -> {} } }",
+        cycle,
+        @mutable workspace
+    );
+    expect("machine step(i: u64) requires i <= 256 terminates by 256 -| i { transition i < 256 { true -> step(i + 1), false -> {} } }", ok, @mutable workspace);
+    expect(
+        "machine step(i: u64) requires i <= 256 terminates by 256u64 - i { transition i < 256 { true -> step(i +% 1), false -> {} } }",
+        ok,
+        @mutable workspace
+    );
+    expect("machine step(i: u64) terminates by 256 -| i { transition i < 256 { true -> step(i + 1), false -> {} } }", ok, @mutable workspace);
+    expect("machine step(i: u64) terminates by 256 -| i { transition i <= 256 { true -> step(i + 1), false -> {} } }", cycle, @mutable workspace);
+    expect(
+        "machine step(i: u64) requires i <= 256 terminates by 256u64 - i { transition i < 256 { true -> step(i +% 0), false -> {} } }",
+        cycle,
+        @mutable workspace
+    );
+    expect(
+        "machine step(i: u64) requires i <= 256 terminates by 256u64 - i { transition i < 255 { true -> step(i +% 2), false -> {} } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "machine step(i: u64) requires i <= 18446744073709551615 terminates by 18446744073709551615u64 - i { transition i <= 18446744073709551615 { true -> step(i +% 1), false -> {} } }",
+        cycle,
+        @mutable workspace
+    );
+    expect(
+        "machine step(i: u64) requires i <= 18446744073709551615 terminates by 2 * (18446744073709551615u64 - i) { transition i < 18446744073709551615 { true -> step(i + 1), false -> {} } }",
+        overflow,
+        @mutable workspace
+    );
+    expect(
+        "machine step(i: u64) requires i >= 18446744073709551613u64 && i <= 18446744073709551615 terminates by 2 * (18446744073709551615u64 - i) { transition i < 18446744073709551615 { true -> step(i + 1), false -> {} } }",
+        ok,
+        @mutable workspace
+    );
+}
+
 public machine test_positive_rank_division_requires_a_strictly_smaller_quotient()
     satisfies ParameterBoundsTests::run
     crashes? Trap {

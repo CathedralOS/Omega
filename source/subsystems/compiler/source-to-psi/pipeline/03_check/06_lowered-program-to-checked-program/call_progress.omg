@@ -11,6 +11,8 @@ use {lowered_program_names}/lowered_types.omg as types;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {stage06_effects}/ceilings.omg;
 use call_preconditions.omg;
+use scalar_facts.omg;
+use proofs/bounds/branch_bounds.omg;
 use proofs/bounds/record_limits.omg;
 
 public const MAX_CALL_EDGES: u64 = |checked|::MAX_CALL_EDGES;
@@ -117,6 +119,31 @@ machine projected_distance(
     }
 }
 
+// An exact literal distance must be defined on entry, even if the
+// recursive call itself is guarded. The smallest admissible cursor
+// gives the largest measure, including any scale and offset.
+machine literal_distance_fits(
+    facts: @|types|::LoweredTypes,
+    local: |ir|::LoweredLocal,
+    progress: |ir|::MachineProgress
+) -> bool8 {
+    let carrier: |checked|::Interval = |branch_bounds|::carrier(|scalar_facts|::int_type_bit_width(facts, local.type_id), false);
+    let limit: i128 = progress.fixed_limit as i128;
+    let scale: i128 = progress.rank_scale as i128;
+    let offset: i128 = progress.rank_offset as i128;
+    transition {
+        !carrier.known || limit > carrier.maximum || scale == 0 || offset > carrier.maximum -> false,
+        progress.bounded_distance -> true,
+        _ -> {
+            let range: |checked|::Interval = match local.entry_range {
+                |ir|::EntryRange::Bounded { minimum, maximum } -> |checked|::Interval { known: true, minimum: minimum, maximum: maximum },
+                _ -> carrier
+            };
+            range.minimum >= 0 && range.minimum <= range.maximum && range.maximum <= limit && limit - range.minimum <= (carrier.maximum - offset) / scale
+        }
+    }
+}
+
 machine rank(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -136,18 +163,20 @@ machine rank(
             let ty: u32 = local.type_id;
             let is_unsigned_scalar: bool8 = ty == |types|::TYPE_U8 || ty == |types|::TYPE_U16 || ty == |types|::TYPE_U32 || ty == |types|::TYPE_U64;
             let upper_id: u64 = prog.rank_upper_local as u64;
-            transition prog.bounded_distance || upper_id != 0u64 {
+            transition prog.bounded_distance || prog.fixed_limit != 0 || upper_id != 0u64 {
                 true -> {
                     transition {
                         !local.is_param || local.is_mutable || !is_unsigned_scalar || prog.rank_scale == 0u64 -> Rank { .. },
                         prog.bounded_distance && (prog.rank_scale != 1 || prog.rank_offset != 0) -> Rank { .. },
-                        prog.bounded_distance && upper_id == 0 && !prog.rank_upper_is_length && prog.fixed_limit > 0 ->
+                        prog.fixed_limit > 0 && (upper_id != 0 || prog.rank_upper_is_length || !literal_distance_fits(facts, local, prog)) -> Rank { .. },
+                        prog.fixed_limit > 0 ->
                             Rank {
                                 local: id as u32,
                                 parameter: (id - 1) - start,
                                 carrier: ty,
-                                scale: 1,
-                                bounded_distance: true,
+                                scale: prog.rank_scale,
+                                offset: prog.rank_offset,
+                                bounded_distance: prog.bounded_distance,
                                 fixed_limit: prog.fixed_limit,
                                 ..
                             },
@@ -420,6 +449,30 @@ machine is_midpoint_of_rank(
     }
 }
 
+// A wrapping increment can witness an ordinary increase only when
+// the checked operand intervals exclude wraparound on this call.
+machine increasing_add(
+    verdict: @|checked|::CheckedProgramVerdict,
+    value: |ir|::LoweredInst,
+    slot: u64
+) -> bool8 {
+    let left: u64 = value.arg_a as u64;
+    let right: u64 = value.arg_b as u64;
+    transition {
+        value.op != |ir|::OP_ADD -> false,
+        value.imm_u64 == 0 -> slot < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[slot],
+        value.imm_u64 != 1 || value.type_id != |types|::TYPE_U64 -> false,
+        slot < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[slot] -> true,
+        left == 0 || right == 0 || left > verdict.ranges.length || right > verdict.ranges.length -> false,
+        _ -> {
+            let a: |checked|::Interval = verdict.ranges[left - 1];
+            let b: |checked|::Interval = verdict.ranges[right - 1];
+            a.known && b.known && a.minimum >= 0 && b.minimum >= 0 && a.minimum <= a.maximum && b.minimum <= b.maximum && b.maximum <= 18446744073709551615i128
+                && a.maximum <= 18446744073709551615i128 - b.maximum
+        }
+    }
+}
+
 machine compare_affine_difference(
     graph: @mutable CallGraph,
     program: @|ir|::LoweredProgram,
@@ -430,7 +483,7 @@ machine compare_affine_difference(
 ) -> Comparison {
     let cursor_arg: u64 = (call.arg_b as u64) +| target.parameter;
     let upper_arg: u64 = (call.arg_b as u64) +| target.upper_parameter;
-    let fixed: bool8 = source.bounded_distance && source.upper_local == 0;
+    let fixed: bool8 = source.fixed_limit != 0;
     transition {
         source.upper_field_symbol != target.upper_field_symbol || (source.upper_field_symbol != 0 && source.upper_carrier != target.upper_carrier) ->
             Comparison::Unknown,
@@ -473,7 +526,7 @@ machine compare_affine_difference(
                                 source.offset == target.offset -> Comparison::NonIncreasing,
                                 _ -> Comparison::Unknown
                             },
-                        value.op == |ir|::OP_ADD && value.imm_u64 == 0 && value.type_id == source.carrier && cursor_slot < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[cursor_slot] -> {
+                        value.type_id == source.carrier && increasing_add(verdict, value, cursor_slot) -> {
                             let left: u64 = value.arg_a as u64;
                             let right: u64 = value.arg_b as u64;
                             let left_prod: u64 = immutable_producer(graph, program, left);
@@ -551,7 +604,7 @@ machine compare(
 ) -> Comparison {
     let argument: u64 = (call.arg_b as u64) +| target.parameter;
     transition {
-        source.bounded_distance || target.bounded_distance || source.upper_local != 0 || target.upper_local != 0 ->
+        source.fixed_limit != 0 || target.fixed_limit != 0 || source.bounded_distance || target.bounded_distance || source.upper_local != 0 || target.upper_local != 0 ->
             compare_affine_difference(graph, program, verdict, source, target, call),
         source.local == 0 || target.local == 0 || source.length != target.length || (!source.length && source.carrier != target.carrier) || target.parameter >= call.imm_u64 || argument >= program.args.length || argument >= program.arg_count as u64 ->
             Comparison::Unknown,
@@ -1481,10 +1534,10 @@ public machine check(
         terminates by count - index {
         transition {
             index == count -> {},
-            // An exact field difference must be defined before it can
-            // decrease. Distinguish missing cursor <= field from a cycle
+            // An exact difference must be defined before it can
+            // decrease. Distinguish a missing entry bound from a cycle
             // that simply preserves a valid measure.
-            cyclic_fail[index] && program.progress[index].rank_upper_field_symbol != 0 && rank(program, facts, index).local == 0 ->
+            cyclic_fail[index] && (program.progress[index].rank_upper_field_symbol != 0 || (program.progress[index].fixed_limit != 0 && !program.progress[index].bounded_distance)) && rank(program, facts, index).local == 0 ->
                 |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW, (index + 1u64) as u32, 0u32, 0u32, 0u32),
             cyclic_fail[index] -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_UNRANKED_CYCLE, (index + 1u64) as u32, 0u32, 0u32, 0u32),
             _ -> report_first_failure(program, facts, index + 1u64, count, cyclic_fail, verdict)
@@ -1663,10 +1716,10 @@ machine refine_inherited_scc_ranks(
                                         let callee_slot: u64 = callee_one - 1u64;
                                         let src_rank: Rank = ranks[caller_slot];
                                         let dst_rank: Rank = ranks[callee_slot];
-                                        // Forwarding the cursor alone drops a projected endpoint.
-                                        match src_rank.local != 0u32 && !src_rank.length && src_rank.upper_field_symbol == 0 && dst_rank.local == 0u32
-                                                && program.progress[callee_slot].rank_upper_field_symbol == 0 && graph.component[caller_slot] != 0u64
-                                                && graph.component[caller_slot] == graph.component[callee_slot] {
+                                        // Forwarding the cursor alone drops the endpoint.
+                                        match src_rank.local != 0u32 && !src_rank.length && src_rank.upper_field_symbol == 0 && src_rank.fixed_limit == 0
+                                                && dst_rank.local == 0u32 && program.progress[callee_slot].rank_upper_field_symbol == 0 && program.progress[callee_slot].fixed_limit == 0
+                                                && graph.component[caller_slot] != 0u64 && graph.component[caller_slot] == graph.component[callee_slot] {
                                             false -> changed,
                                             true -> {
                                                 let call_inst: |ir|::LoweredInst = program.insts[last_slot];
