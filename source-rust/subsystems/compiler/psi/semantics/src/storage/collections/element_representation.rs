@@ -74,9 +74,24 @@ pub(crate) fn element_representation_layout<'a>(
             return None;
         }
         let row = types.unique(element)?;
+        if row.owns_linear_claim
+            || !row.requires.is_empty()
+            || (row.scalar_restriction.is_some()
+                && !matches!(row.shape, StructuralTypeShape::PrimitiveScalar(_)))
+        {
+            return None;
+        }
         active.push(element);
         let mut layout = match &row.shape {
-            StructuralTypeShape::PrimitiveScalar(scalar) => scalar_layout(*scalar, None)?,
+            StructuralTypeShape::PrimitiveScalar(scalar) => match &row.scalar_restriction {
+                None => scalar_layout(*scalar, None)?,
+                Some(StructuralFieldType::BoundedInteger(bounds))
+                    if ScalarType::Integer(bounds.integer_type()) == *scalar =>
+                {
+                    scalar_layout(*scalar, Some(**bounds))?
+                }
+                Some(_) => return None,
+            },
             StructuralTypeShape::FixedArray {
                 element,
                 length: terminal_psi::ArrayExtent::Literal(length),
@@ -108,7 +123,13 @@ pub(crate) fn element_representation_layout<'a>(
                     leaves,
                 }
             }
-            StructuralTypeShape::Record { fields, .. } => {
+            StructuralTypeShape::Record { fields, storage }
+                if !matches!(
+                    storage,
+                    terminal_psi::StructuralRecordStorage::AccessView(_)
+                        | terminal_psi::StructuralRecordStorage::Accessor(_)
+                ) =>
+            {
                 let mut leaves = Vec::new();
                 for field in fields {
                     if field.relevance.is_erased() {
@@ -409,6 +430,123 @@ mod tests {
                     "expected atomic representation relation ({source} -> {target}, {access:?}) to be rejected"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn element_representation_enforces_scalar_restrictions_requires_claims_and_access_storage() {
+        use semantic_vocabulary::{
+            AuthoredRecordStorage, Proposition, ScalarRefinement, ScalarTerm,
+        };
+
+        let u32_type = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+        let u32_scalar = ScalarType::Integer(u32_type);
+        let bounds = BoundedIntegerType::new(
+            u32_type,
+            IntegerValue::Unsigned(1u64.into()),
+            IntegerValue::Unsigned(10u64.into()),
+        )
+        .unwrap();
+        let refined = ScalarRefinement::new(
+            u32_scalar,
+            Proposition::LessOrEqual(
+                ScalarTerm::integer(u32_type, IntegerValue::Unsigned(1)).unwrap(),
+                ScalarTerm::value(ScalarRefinement::SUBJECT, u32_scalar),
+            ),
+        )
+        .unwrap();
+        let primitive = |id, scalar_restriction| StructuralTypeDeclaration {
+            id: StructuralTypeId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            declaration_identity: Default::default(),
+            requires: Vec::new(),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction,
+            shape: StructuralTypeShape::PrimitiveScalar(u32_scalar),
+        };
+        let authored = AuthoredRecordStorage {
+            byte_size: 4,
+            byte_alignment: 4,
+        };
+
+        let plain_prim = primitive(1, None);
+        let bounded_prim = primitive(
+            2,
+            Some(StructuralFieldType::BoundedInteger(Box::new(bounds))),
+        );
+        let refined_prim = primitive(
+            3,
+            Some(StructuralFieldType::RefinedScalar(Box::new(refined))),
+        );
+        let mut requires_record = single_field_record(4, StructuralFieldType::Scalar(u32_scalar));
+        requires_record.requires.push(Proposition::Truth);
+        let mut linear_record = single_field_record(5, StructuralFieldType::Scalar(u32_scalar));
+        linear_record.owns_linear_claim = true;
+        let mut access_view_record =
+            single_field_record(6, StructuralFieldType::Scalar(u32_scalar));
+        if let StructuralTypeShape::Record { storage, .. } = &mut access_view_record.shape {
+            *storage = StructuralRecordStorage::AccessView(authored);
+        }
+        let mut accessor_record = single_field_record(7, StructuralFieldType::Scalar(u32_scalar));
+        if let StructuralTypeShape::Record { storage, .. } = &mut accessor_record.shape {
+            *storage = StructuralRecordStorage::Accessor(authored);
+        }
+
+        let types = [
+            plain_prim,
+            bounded_prim,
+            refined_prim,
+            requires_record,
+            linear_record,
+            access_view_record,
+            accessor_record,
+        ];
+        let id = |raw| StructuralTypeId::new(raw).unwrap();
+
+        // Bounded primitive scalar weakens under SharedBorrow, but cannot strengthen or widen mutably.
+        assert!(
+            element_representation_relation(
+                types.iter(),
+                id(2),
+                id(1),
+                StructuralAccess::SharedBorrow
+            )
+            .is_some()
+        );
+        assert!(
+            element_representation_relation(
+                types.iter(),
+                id(1),
+                id(2),
+                StructuralAccess::SharedBorrow
+            )
+            .is_none()
+        );
+        assert!(
+            element_representation_relation(
+                types.iter(),
+                id(2),
+                id(1),
+                StructuralAccess::MutableBorrow
+            )
+            .is_none()
+        );
+        // Raw-byte representation_element_layout must also reject bounded primitive scalars.
+        assert!(crate::representation_element_layout(types.iter(), id(1)).is_some());
+        assert!(crate::representation_element_layout(types.iter(), id(2)).is_none());
+
+        // Refined primitive scalar, requires/linear records, and access-view/accessor records fail closed.
+        for rejected in [3, 4, 5, 6, 7] {
+            assert!(
+                element_representation_layout(types.iter(), id(rejected)).is_none(),
+                "expected type {rejected} to be rejected by element_representation_layout"
+            );
         }
     }
 }
