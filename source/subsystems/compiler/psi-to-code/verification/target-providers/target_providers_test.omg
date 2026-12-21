@@ -3752,4 +3752,142 @@ public machine test_zero_identity_rejection_in_selection_and_catalog(
         @mutable bufs.preimages[..]
     );
     require_true(cat_zb.status == |tp|::TP_ERR_CATALOG_ADMISSION);
+
+    // 7. Duplicate machine_id in ProofCallableAssociation fails closed.
+    let dup_callables: [|sel|::ProofCallableAssociation; 2] = [
+        |sel|::ProofCallableAssociation { machine_id: 500u64, declaration_id: 1u32 },
+        |sel|::ProofCallableAssociation { machine_id: 500u64, declaration_id: 2u32 }
+    ];
+    inv_row_count = 0u64;
+    inv_cand_count = 0u64;
+    let st_dup_call: u8 = |sel|::selected_checked_invocation_rows(
+        @plans[..],
+        @rows_ok[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @cands_ok[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @dup_callables[..],
+        @headers_ok[..],
+        @mutable bufs.tp_scratch.comp_scratch.sel_scratch,
+        @mutable bufs.inv_rows[..],
+        @mutable inv_row_count,
+        @mutable bufs.inv_cands[..],
+        @mutable inv_cand_count
+    );
+    require_true(st_dup_call == |sel|::SEL_ERR_NO_DECLARATION);
+
+    // 8. resolve_service_entry_identity rejects zero service_id and duplicate service_id rows.
+    let svc_ok: [|comp|::ServiceDeclSpec; 1] = [|comp|::ServiceDeclSpec { service_id: 71u64, identity_id: ID_SERVICE_A_RUN }];
+    let svc_zero: [|comp|::ServiceDeclSpec; 1] = [|comp|::ServiceDeclSpec { service_id: 0u64, identity_id: ID_SERVICE_A_RUN }];
+    let svc_dup: [|comp|::ServiceDeclSpec; 2] = [
+        |comp|::ServiceDeclSpec { service_id: 71u64, identity_id: ID_SERVICE_A_RUN },
+        |comp|::ServiceDeclSpec { service_id: 71u64, identity_id: ID_PROVIDER_A_RUN }
+    ];
+    require_true(|comp|::resolve_service_entry_identity(@svc_ok[..], 0u64, 1u64, @schemas[..], 0u64, 0u64, @receivers[..], 71u64).status == |comp|::COMP_OK);
+    require_true(|comp|::resolve_service_entry_identity(@svc_zero[..], 0u64, 1u64, @schemas[..], 0u64, 0u64, @receivers[..], 0u64).status == |comp|::COMP_ERR_UNKNOWN_SERVICE);
+    require_true(|comp|::resolve_service_entry_identity(@svc_dup[..], 0u64, 2u64, @schemas[..], 0u64, 0u64, @receivers[..], 71u64).status == |comp|::COMP_ERR_UNKNOWN_SERVICE);
+
+    // 9. derive_provider_realization_inventory_slices rejects zero boundary_id and duplicate boundary_id rows.
+    let bnd_node: [|comp|::MachineCallNode; 1] = [|comp|::MachineCallNode { machine_id: 500u64, callees_start: 0u64, callees_len: 0u64, boundaries_start: 0u64, boundaries_len: 1u64, sync_entries_start: 0u64, sync_entries_len: 0u64, callback_entries_start: 0u64, callback_entries_len: 0u64 }];
+    let bnd_call_ok: [u64; 1] = [81u64];
+    let bnd_call_zero: [u64; 1] = [0u64];
+    let bnd_decl_ok: [|comp|::BoundaryDeclSpec; 1] = [|comp|::BoundaryDeclSpec { boundary_id: 81u64, identity_id: ID_SERVICE_A_RUN, sync_entries_start: 0u64, sync_entries_len: 0u64 }];
+    let bnd_decl_zero: [|comp|::BoundaryDeclSpec; 1] = [|comp|::BoundaryDeclSpec { boundary_id: 0u64, identity_id: ID_SERVICE_A_RUN, sync_entries_start: 0u64, sync_entries_len: 0u64 }];
+    let bnd_decl_dup: [|comp|::BoundaryDeclSpec; 2] = [
+        |comp|::BoundaryDeclSpec {
+            boundary_id: 81u64,
+            identity_id: ID_SERVICE_A_RUN,
+            sync_entries_start: 0u64,
+            sync_entries_len: 0u64
+        },
+        |comp|::BoundaryDeclSpec {
+            boundary_id: 81u64,
+            identity_id: ID_PROVIDER_A_RUN,
+            sync_entries_start: 0u64,
+            sync_entries_len: 0u64
+        }
+    ];
+    mutable inv_visited: [u8; 4];
+    mutable inv_stack: [u64; 4];
+    mutable inv_slots: [u64; 4];
+    mutable inv_slot_count: u64 = 0u64;
+    mutable inv_entries: [|si|::SynchronousEntryIdentity; 4];
+    mutable inv_entry_count: u64 = 0u64;
+    require_true(|comp|::derive_provider_realization_inventory_slices(
+        500u64,
+        @bnd_node[..],
+        0u64,
+        1u64,
+        @empty_u64[..],
+        @bnd_call_ok[..],
+        @empty_u64[..],
+        @bnd_decl_ok[..],
+        0u64,
+        1u64,
+        @empty_s[..],
+        0u64,
+        0u64,
+        @schemas[..],
+        0u64,
+        0u64,
+        @receivers[..],
+        @mutable inv_visited[..],
+        @mutable inv_stack[..],
+        @mutable inv_slots[..],
+        @mutable inv_slot_count,
+        @mutable inv_entries[..],
+        @mutable inv_entry_count
+    ) == |comp|::COMP_OK);
+    require_true(|comp|::derive_provider_realization_inventory_slices(
+        500u64,
+        @bnd_node[..],
+        0u64,
+        1u64,
+        @empty_u64[..],
+        @bnd_call_zero[..],
+        @empty_u64[..],
+        @bnd_decl_zero[..],
+        0u64,
+        1u64,
+        @empty_s[..],
+        0u64,
+        0u64,
+        @schemas[..],
+        0u64,
+        0u64,
+        @receivers[..],
+        @mutable inv_visited[..],
+        @mutable inv_stack[..],
+        @mutable inv_slots[..],
+        @mutable inv_slot_count,
+        @mutable inv_entries[..],
+        @mutable inv_entry_count
+    ) == |comp|::COMP_ERR_UNKNOWN_BOUNDARY);
+    require_true(|comp|::derive_provider_realization_inventory_slices(
+        500u64,
+        @bnd_node[..],
+        0u64,
+        1u64,
+        @empty_u64[..],
+        @bnd_call_ok[..],
+        @empty_u64[..],
+        @bnd_decl_dup[..],
+        0u64,
+        2u64,
+        @empty_s[..],
+        0u64,
+        0u64,
+        @schemas[..],
+        0u64,
+        0u64,
+        @receivers[..],
+        @mutable inv_visited[..],
+        @mutable inv_stack[..],
+        @mutable inv_slots[..],
+        @mutable inv_slot_count,
+        @mutable inv_entries[..],
+        @mutable inv_entry_count
+    ) == |comp|::COMP_ERR_UNKNOWN_BOUNDARY);
 }

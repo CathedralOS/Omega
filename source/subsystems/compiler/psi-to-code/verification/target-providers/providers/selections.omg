@@ -613,18 +613,35 @@ public machine selected_provider_candidate_rows(
 machine find_callable_declaration_loop(
     callables: @[ProofCallableAssociation],
     machine_id: u64,
-    i: u64
+    i: u64,
+    found_count: u64,
+    found_index: u64
 ) -> u64
     requires i <= callables.length
     terminates by callables.length - i {
-    transition i < callables.length {
-        true -> {
-            transition callables[i].machine_id == machine_id {
-                true -> i,
-                _ -> find_callable_declaration_loop(callables, machine_id, i + 1u64)
+    transition machine_id == 0u64 {
+        true -> callables.length,
+        _ -> {
+            transition i < callables.length {
+                true -> {
+                    transition callables[i].machine_id == machine_id {
+                        true -> {
+                            transition found_count == 0u64 {
+                                true -> find_callable_declaration_loop(callables, machine_id, i + 1u64, 1u64, i),
+                                _ -> callables.length
+                            }
+                        },
+                        _ -> find_callable_declaration_loop(callables, machine_id, i + 1u64, found_count, found_index)
+                    }
+                },
+                _ -> {
+                    transition found_count == 1u64 {
+                        true -> found_index,
+                        _ -> callables.length
+                    }
+                }
             }
-        },
-        _ -> callables.length
+        }
     }
 }
 
@@ -681,7 +698,7 @@ machine authenticate_candidates_loop(
                     transition cand.candidate_machine_id == 0u64 {
                         true -> SEL_ERR_NO_DECLARATION,
                         _ -> {
-                            let assoc_idx: u64 = find_callable_declaration_loop(callables, cand.candidate_machine_id, 0u64);
+                            let assoc_idx: u64 = find_callable_declaration_loop(callables, cand.candidate_machine_id, 0u64, 0u64, 0u64);
                             transition assoc_idx >= callables.length {
                                 true -> SEL_ERR_NO_DECLARATION,
                                 _ -> {
