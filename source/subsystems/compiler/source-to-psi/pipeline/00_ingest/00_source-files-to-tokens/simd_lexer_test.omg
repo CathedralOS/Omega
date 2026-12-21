@@ -260,6 +260,19 @@ machine simd_lexer_keywords(
     satisfies SimdLexerTests::run
     crashes? Trap {
     require_true(test_keywords_and_near_matches(ts, kinds, starts, lens));
+
+    // Check both span layouts when only the last byte distinguishes a
+    // keyword from an identifier, including across the chunk boundary.
+    let expected: [|lex|::Token; 7] = [
+        |lex|::Token { kind: |lex|::TOK_SATISFIES, start: 0u64, len: 9u64 },
+        |lex|::Token { kind: |lex|::TOK_IDENT, start: 10u64, len: 9u64 },
+        |lex|::Token { kind: |lex|::TOK_TRANSITION, start: 20u64, len: 10u64 },
+        |lex|::Token { kind: |lex|::TOK_IDENT, start: 31u64, len: 10u64 },
+        |lex|::Token { kind: |lex|::TOK_TERMINATES, start: 42u64, len: 10u64 },
+        |lex|::Token { kind: |lex|::TOK_IDENT, start: 53u64, len: 10u64 },
+        |lex|::Token { kind: |lex|::TOK_AS, start: 64u64, len: 2u64 }
+    ];
+    require_true(check_token_lanes("satisfies satisfie_ transition transitio_ terminates terminate_ as", @expected[..], 0u64, kinds, starts, lens));
 }
 
 machine simd_lexer_ops_and_literals(
@@ -438,26 +451,26 @@ machine simd_lexer_wave6(
         |lex|::Token { kind: |lex|::TOK_DOT, start: 0u64, len: 1u64 },
         |lex|::Token { kind: |lex|::TOK_IDENT, start: 1u64, len: 1u64 }
     ];
-    require_true(check_wave6_lanes(".9", @leading_float[..], 0u64, kinds, starts, lens));
-    require_true(check_wave6_lanes(".e", @dot_ident[..], 0u64, kinds, starts, lens));
-    require_true(check_wave6_lanes("0b102", @expected_0[..], 0u64, kinds, starts, lens) && check_wave6_lanes(
+    require_true(check_token_lanes(".9", @leading_float[..], 0u64, kinds, starts, lens));
+    require_true(check_token_lanes(".e", @dot_ident[..], 0u64, kinds, starts, lens));
+    require_true(check_token_lanes("0b102", @expected_0[..], 0u64, kinds, starts, lens) && check_token_lanes(
         "0O_9e+2",
         @expected_1[..],
         0u64,
         kinds,
         starts,
         lens
-    ) && check_wave6_lanes("0o78.5", @expected_2[..], 0u64, kinds, starts, lens) && check_wave6_lanes("0b1020b12", @expected_3[..], 0u64, kinds, starts, lens)
-        && check_wave6_lanes("identifier0b102", @expected_4[..], 0u64, kinds, starts, lens) && check_wave6_lanes(
+    ) && check_token_lanes("0o78.5", @expected_2[..], 0u64, kinds, starts, lens) && check_token_lanes("0b1020b12", @expected_3[..], 0u64, kinds, starts, lens)
+        && check_token_lanes("identifier0b102", @expected_4[..], 0u64, kinds, starts, lens) && check_token_lanes(
         "===",
         @expected_5[..],
         0u64,
         kinds,
         starts,
         lens
-    ) && check_wave6_lanes("<<||", @expected_6[..], 0u64, kinds, starts, lens) && check_wave6_lanes("...=", @expected_7[..], 0u64, kinds, starts, lens)
-        && check_wave6_lanes(">>", @expected_8[..], 0u64, kinds, starts, lens) && check_wave6_lanes(">>>=", @expected_9[..], 0u64, kinds, starts, lens)
-        && check_wave6_lanes("+=-=*=/=%=", @expected_10[..], 0u64, kinds, starts, lens) && check_wave6_lanes(
+    ) && check_token_lanes("<<||", @expected_6[..], 0u64, kinds, starts, lens) && check_token_lanes("...=", @expected_7[..], 0u64, kinds, starts, lens)
+        && check_token_lanes(">>", @expected_8[..], 0u64, kinds, starts, lens) && check_token_lanes(">>>=", @expected_9[..], 0u64, kinds, starts, lens)
+        && check_token_lanes("+=-=*=/=%=", @expected_10[..], 0u64, kinds, starts, lens) && check_token_lanes(
         "0b1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_1_2",
         @expected_11[..],
         0u64,
@@ -467,7 +480,7 @@ machine simd_lexer_wave6(
     ));
 }
 
-machine check_wave6_lanes(
+machine check_token_lanes(
     spelling: @[u8],
     expected: @[|lex|::Token],
     lane_index: u64,
@@ -508,7 +521,7 @@ machine check_wave6_lanes(
         && packed.count == expected.length && check_tokens(src, @mutable cursor, expected, offset, 0u64, kinds, starts, lens, @packed_kinds, @packed_spans);
     transition {
         !good -> false,
-        lane_index < 12u64 -> check_wave6_lanes(spelling, expected, lane_index + 1u64, kinds, starts, lens),
+        lane_index < 12u64 -> check_token_lanes(spelling, expected, lane_index + 1u64, kinds, starts, lens),
         _ -> true
     }
 
