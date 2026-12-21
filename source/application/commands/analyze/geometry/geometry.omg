@@ -1,0 +1,533 @@
+// Read native storage geometry from checked Psi declarations for source
+// analysis. resolve_type_shapes fills a caller-owned table in catalog
+// order. lookup_field_type_shape resolves field carriers against it.
+use scalar_geometry.omg as geometry;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/wire.omg;
+use {source_analysis}/layout/ordering.omg;
+
+machine find_type_index_loop(
+    rows: @[|structural|::StructuralRow],
+    type_index: u64,
+    count: u64,
+    type_id: u64
+) -> u64
+    requires count <= rows.length, type_index <= count
+    terminates by count - type_index {
+    match type_index < count {
+        false -> count,
+        true ->
+            match rows[type_index].header.type_id == type_id {
+                true -> type_index,
+                false -> find_type_index_loop(rows, type_index + 1u64, count, type_id)
+            }
+    }
+}
+
+public machine lookup_field_type_shape(
+    field_type: |sfield|::FieldType,
+    rows: @[|structural|::StructuralRow],
+    type_count: u64,
+    shapes: @[|geometry|::Shape]
+) -> |geometry|::Shape
+    requires type_count <= rows.length, type_count <= shapes.length {
+    match field_type {
+        |sfield|::FieldType::Scalar { value } -> |geometry|::field(value),
+        |sfield|::FieldType::Atomic { value } -> |geometry|::field(value),
+        |sfield|::FieldType::IeeeFloat { format } -> |geometry|::ieee_float(format),
+        |sfield|::FieldType::ByteSequence { carrier } -> |geometry|::byte_sequence(carrier),
+        |sfield|::FieldType::PredicateByteSequence { value } -> |geometry|::byte_sequence(value.carrier),
+        |sfield|::FieldType::BoundedInteger { bounds } -> |geometry|::field(bounds.integer_type),
+        |sfield|::FieldType::AtomicBoundedInteger { bounds } -> |geometry|::field(bounds.integer_type),
+        |sfield|::FieldType::Structural { type_id } -> {
+            let type_index: u64 = find_type_index_loop(rows, 0u64, type_count, type_id);
+            match type_index < type_count {
+                true -> shapes[type_index],
+                false -> |geometry|::Shape { .. }
+            }
+        },
+        _ -> |geometry|::Shape { .. }
+    }
+}
+
+// Records and sum payloads place the same checked fields. Keep the end
+// before tail padding so mixed sums can append their discriminator there.
+data FieldLayout [copy] {
+    ok: bool;
+    next_offset: u64;
+    size: u32;
+    alignment: u32;
+    live_fields: u64;
+    first_is_nonzero_ref: bool;
+}
+
+public machine erased_field(
+    field: @|sfield|::FieldDeclaration
+) -> bool {
+    field.header.relevance == |sfield|::TAG_RELEVANCE_ERASED || match field.field_type {
+        |sfield|::FieldType::Erased { identity as _ } -> true,
+        |sfield|::FieldType::ErasedScalar { identity as _, value as _ } -> true,
+        _ -> false
+    }
+}
+
+machine measure_fields(
+    semantic: @[u8],
+    rows: @[|structural|::StructuralRow],
+    type_count: u64,
+    shapes: @[|geometry|::Shape],
+    offset: u64,
+    count: u64
+) -> FieldLayout
+    requires type_count <= rows.length, type_count <= shapes.length {
+    let empty: FieldLayout = FieldLayout { ok: true, next_offset: offset, alignment: 1, .. };
+    measure_remaining(semantic, rows, type_count, shapes, count, empty)
+
+    machine measure_remaining(
+        semantic: @[u8],
+        rows: @[|structural|::StructuralRow],
+        type_count: u64,
+        shapes: @[|geometry|::Shape],
+        remaining: u64,
+        current: FieldLayout
+    ) -> FieldLayout
+        requires type_count <= rows.length, type_count <= shapes.length
+        terminates by remaining {
+        mutable field: |sfield|::FieldDeclaration;
+        transition {
+            remaining == 0 -> current,
+            |sfield|::decode_field(semantic, current.next_offset, @mutable field) != |codec|::CODEC_OK -> FieldLayout { .. },
+            _ -> {
+                mutable next: FieldLayout = current;
+                next.next_offset = field.end;
+                match erased_field(@field) {
+                    true -> measure_remaining(semantic, rows, type_count, shapes, remaining - 1, next),
+                    false -> {
+                        let shape: |geometry|::Shape = lookup_field_type_shape(field.field_type, rows, type_count, shapes);
+                        let end: |ordering|::CheckedU32 = |ordering|::append_placement(
+                            current.size,
+                            |ordering|::Placement { size: shape.size, alignment: shape.alignment, .. }
+                        );
+                        transition !shape.ok || !end.ok {
+                            true -> FieldLayout { .. },
+                            false -> {
+                                next.size = end.value;
+                                next.alignment = match shape.alignment > current.alignment {
+                                    true -> shape.alignment,
+                                    false -> current.alignment
+                                };
+                                // The sum representation only distinguishes empty, single reference and other payloads.
+                                match current.live_fields == 0 {
+                                    true -> {
+                                        next.live_fields = 1;
+                                        next.first_is_nonzero_ref = match field.field_type {
+                                            |sfield|::FieldType::Structural { type_id } -> {
+                                                let type_index: u64 = find_type_index_loop(rows, 0, type_count, type_id);
+                                                type_index < type_count && rows[type_index].header.shape.shape_tag == |stype|::TAG_REFERENCE
+                                            },
+                                            _ -> false
+                                        };
+                                    },
+                                    false -> {
+                                        next.live_fields = 2;
+                                    }
+                                };
+                                measure_remaining(semantic, rows, type_count, shapes, remaining - 1, next)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine padded_shape(
+    fields: FieldLayout
+) -> |geometry|::Shape {
+    let aligned: |ordering|::CheckedU32 = |ordering|::checked_align_up_u32(fields.size, fields.alignment);
+    match fields.ok && aligned.ok {
+        true -> |geometry|::Shape { ok: true, size: aligned.value, alignment: fields.alignment },
+        false -> |geometry|::Shape { .. }
+    }
+}
+
+machine resolve_sum_cases_loop(
+    semantic: @[u8],
+    rows: @[|structural|::StructuralRow],
+    type_count: u64,
+    shapes: @[|geometry|::Shape],
+    offset: u64,
+    case_index: u64,
+    case_count: u64,
+    common_size: u32,
+    common_align: u32,
+    common_live: u64,
+    max_payload_size: u32,
+    max_payload_align: u32,
+    first_empty: bool,
+    second_single_reference: bool,
+    second_size: u32,
+    second_alignment: u32
+) -> |geometry|::Shape
+    requires type_count <= rows.length, type_count <= shapes.length, case_index <= case_count
+    terminates by case_count - case_index {
+    transition case_index == case_count {
+        true -> {
+            transition common_live == 0u64 && case_count == 2u64 && first_empty && second_single_reference {
+                true -> |geometry|::Shape { ok: true, size: second_size, alignment: second_alignment },
+                false -> {
+                    let tag_size: u32 = match case_count <= 256u64 {
+                        true -> 1u32,
+                        false ->
+                            match case_count <= 65536u64 {
+                                true -> 2u32,
+                                false -> 4u32
+                            }
+                    };
+                    let header_alignment: u32 = match common_align > tag_size {
+                        true -> common_align,
+                        false -> tag_size
+                    };
+                    let overall_align: u32 = match max_payload_align > header_alignment {
+                        true -> max_payload_align,
+                        false -> header_alignment
+                    };
+                    let after_common: |ordering|::CheckedU32 = |ordering|::checked_align_up_u32(common_size, tag_size);
+                    let after_tag: |ordering|::CheckedU32 = match after_common.ok {
+                        true -> |ordering|::checked_add_u32(after_common.value, tag_size),
+                        false -> after_common
+                    };
+                    let payload_start: |ordering|::CheckedU32 = match after_tag.ok {
+                        true -> |ordering|::checked_align_up_u32(after_tag.value, max_payload_align),
+                        false -> after_tag
+                    };
+                    let payload_end: |ordering|::CheckedU32 = match payload_start.ok {
+                        true -> |ordering|::checked_add_u32(payload_start.value, max_payload_size),
+                        false -> payload_start
+                    };
+                    let final_size: |ordering|::CheckedU32 = match payload_end.ok {
+                        true -> |ordering|::checked_align_up_u32(payload_end.value, overall_align),
+                        false -> payload_end
+                    };
+                    match final_size.ok {
+                        true -> |geometry|::Shape { ok: true, size: final_size.value, alignment: overall_align },
+                        false -> |geometry|::Shape { .. }
+                    }
+                }
+            }
+        },
+        false -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
+            let field_count: |wire|::ReadU64Result = |structural|::read_case_field_count(@mutable reader, semantic);
+            transition field_count.status != |codec|::CODEC_OK {
+                true -> |geometry|::Shape { .. },
+                false -> {
+                    let payload: FieldLayout = measure_fields(semantic, rows, type_count, shapes, reader.offset, field_count.value);
+                    let padded: |geometry|::Shape = padded_shape(payload);
+                    transition !padded.ok {
+                        true -> |geometry|::Shape { .. },
+                        false -> {
+                            let largest_size: u32 = match padded.size > max_payload_size {
+                                true -> padded.size,
+                                false -> max_payload_size
+                            };
+                            let largest_alignment: u32 = match padded.alignment > max_payload_align {
+                                true -> padded.alignment,
+                                false -> max_payload_align
+                            };
+                            let first_case_empty: bool = match case_index == 0u64 {
+                                true -> payload.live_fields == 0u64,
+                                false -> first_empty
+                            };
+                            let second_case_reference: bool = match case_index == 1u64 {
+                                true -> payload.live_fields == 1u64 && payload.first_is_nonzero_ref,
+                                false -> second_single_reference
+                            };
+                            let second_case_size: u32 = match case_index == 1u64 {
+                                true -> padded.size,
+                                false -> second_size
+                            };
+                            let second_case_alignment: u32 = match case_index == 1u64 {
+                                true -> padded.alignment,
+                                false -> second_alignment
+                            };
+                            resolve_sum_cases_loop(
+                                semantic,
+                                rows,
+                                type_count,
+                                shapes,
+                                payload.next_offset,
+                                case_index + 1u64,
+                                case_count,
+                                common_size,
+                                common_align,
+                                common_live,
+                                largest_size,
+                                largest_alignment,
+                                first_case_empty,
+                                second_case_reference,
+                                second_case_size,
+                                second_case_alignment
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compute_type_shape_tag(
+    row: |structural|::StructuralRow,
+    semantic: @[u8],
+    rows: @[|structural|::StructuralRow],
+    type_count: u64,
+    shapes: @[|geometry|::Shape]
+) -> |geometry|::Shape
+    requires type_count <= rows.length, type_count <= shapes.length {
+    let tag: u8 = row.header.shape.shape_tag;
+    transition {
+        tag == |stype|::TAG_PRIMITIVE_SCALAR || tag == |stype|::TAG_PRIMITIVE_RESTRICTED -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+            let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, semantic);
+            match scalar.status == |codec|::CODEC_OK {
+                true -> |geometry|::standalone(scalar.value),
+                false -> |geometry|::Shape { .. }
+            }
+        },
+        tag == |stype|::TAG_REFERENCE -> {
+            let referent_index: u64 = find_type_index_loop(rows, 0u64, type_count, row.target_type);
+            match referent_index < type_count {
+                false -> |geometry|::Shape { .. },
+                true -> {
+                    let referent_tag: u8 = rows[referent_index].header.shape.shape_tag;
+                    let reference_size: u32 = match referent_tag == |stype|::TAG_PRIMITIVE_SCALAR || referent_tag == |stype|::TAG_PRIMITIVE_RESTRICTED {
+                        true -> 16u32,
+                        false -> 8u32
+                    };
+                    |geometry|::Shape { ok: true, size: reference_size, alignment: 8u32 }
+                }
+            }
+        },
+        tag == |stype|::TAG_ELEMENT_VIEW ->
+            match row.target_access != 0u8 {
+                true -> |geometry|::Shape { ok: true, size: 16u32, alignment: 8u32 },
+                false -> |geometry|::Shape { .. }
+            },
+        tag == |stype|::TAG_BYTE_SEQUENCE -> {
+            let carrier: |sfield|::DecodeCarrier = |sfield|::decode_byte_sequence_carrier(semantic, row.header.shape.offset);
+            match carrier.code == |sfield|::OK {
+                true -> |geometry|::byte_sequence(carrier.value),
+                false -> |geometry|::Shape { .. }
+            }
+        },
+        tag == |stype|::TAG_ATOMIC_CELL -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+            let cell_tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, semantic);
+            match cell_tag.status != |codec|::CODEC_OK {
+                true -> |geometry|::Shape { .. },
+                false ->
+                    match cell_tag.value == 3u8 {
+                        true -> |geometry|::Shape { ok: true, size: 16u32, alignment: 16u32 },
+                        false -> {
+                            let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, semantic);
+                            match scalar.status == |codec|::CODEC_OK {
+                                true -> |geometry|::standalone(scalar.value),
+                                false -> |geometry|::Shape { .. }
+                            }
+                        }
+                    }
+            }
+        },
+        tag == |stype|::TAG_RECORD_AUTHORED || tag == |stype|::TAG_RECORD_ACCESS_VIEW || tag == |stype|::TAG_RECORD_ACCESSOR ->
+            match row.byte_size <= 4294967295u64 && row.byte_alignment > 0u64 && row.byte_alignment <= 65535u64 {
+                true -> |geometry|::Shape {
+                        ok: true,
+                        size: row.byte_size as u32,
+                        alignment: row.byte_alignment as u32
+                    },
+                false -> |geometry|::Shape { .. }
+            },
+        tag == |stype|::TAG_RECORD_PACKED -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+            let field_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, semantic, 1u64);
+            match field_count.status == |codec|::CODEC_OK {
+                true -> padded_shape(measure_fields(semantic, rows, type_count, shapes, reader.offset, field_count.value)),
+                false -> |geometry|::Shape { .. }
+            }
+        },
+        tag == |stype|::TAG_FIXED_ARRAY -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+            let element: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
+            let extent_tag: |wire|::ReadU8Result = match element.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u8(@mutable reader, semantic),
+                false -> |wire|::ReadU8Result { status: element.status, value: 0u8 }
+            };
+            match extent_tag.status == |codec|::CODEC_OK && extent_tag.value == |stype|::EXTENT_LITERAL {
+                false -> |geometry|::Shape { .. },
+                true -> {
+                    let length: |wire|::ReadU64Result = |wire|::read_u64(@mutable reader, semantic);
+                    let element_index: u64 = find_type_index_loop(rows, 0u64, type_count, element.value);
+                    match length.status == |codec|::CODEC_OK && element_index < type_count && shapes[element_index].ok {
+                        false -> |geometry|::Shape { .. },
+                        true -> {
+                            let element_size: u32 = shapes[element_index].size;
+                            let element_alignment: u32 = shapes[element_index].alignment;
+                            let stride: |ordering|::CheckedU32 = |ordering|::checked_align_up_u32(element_size, element_alignment);
+                            match stride.ok && length.value <= 4294967295u64 {
+                                true -> {
+                                    let byte_count: u64 = (stride.value as u64) * length.value;
+                                    match byte_count <= 4294967295u64 {
+                                        true -> {
+                                            let array_size: u32 = byte_count as u32;
+                                            let array_alignment: u32 = match length.value == 0u64 {
+                                                true -> 1u32,
+                                                false -> element_alignment
+                                            };
+                                            |geometry|::Shape { ok: true, size: array_size, alignment: array_alignment }
+                                        },
+                                        false -> |geometry|::Shape { .. }
+                                    }
+                                },
+                                false -> |geometry|::Shape { .. }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        tag == |stype|::TAG_SUM || tag == |stype|::TAG_SUM_WITH_REQUIRES -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+            let case_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, semantic, 1u64);
+            match case_count.status == |codec|::CODEC_OK && case_count.value > 0u64 {
+                true ->
+                    resolve_sum_cases_loop(
+                        semantic,
+                        rows,
+                        type_count,
+                        shapes,
+                        reader.offset,
+                        0u64,
+                        case_count.value,
+                        0u32,
+                        1u32,
+                        0u64,
+                        0u32,
+                        1u32,
+                        false,
+                        false,
+                        0u32,
+                        1u32
+                    ),
+                false -> |geometry|::Shape { .. }
+            }
+        },
+        tag == |stype|::TAG_MIXED -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+            let field_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, semantic, 1u64);
+            match field_count.status != |codec|::CODEC_OK {
+                true -> |geometry|::Shape { .. },
+                false -> {
+                    let common: FieldLayout = measure_fields(semantic, rows, type_count, shapes, reader.offset, field_count.value);
+                    match !common.ok {
+                        true -> |geometry|::Shape { .. },
+                        false -> {
+                            mutable case_reader: |wire|::WireReader = |wire|::WireReader { offset: common.next_offset };
+                            let case_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable case_reader, semantic, 1u64);
+                            match case_count.status == |codec|::CODEC_OK && case_count.value > 0u64 {
+                                true ->
+                                    resolve_sum_cases_loop(
+                                        semantic,
+                                        rows,
+                                        type_count,
+                                        shapes,
+                                        case_reader.offset,
+                                        0u64,
+                                        case_count.value,
+                                        common.size,
+                                        common.alignment,
+                                        common.live_fields,
+                                        0u32,
+                                        1u32,
+                                        false,
+                                        false,
+                                        0u32,
+                                        1u32
+                                    ),
+                                false -> |geometry|::Shape { .. }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> |geometry|::Shape { .. }
+    }
+}
+
+// Resolve each type once its children have known geometry. A pass with
+// no new shapes leaves recursive or unsupported declarations unresolved.
+public machine resolve_type_shapes(
+    semantic: @[u8],
+    rows: @[|structural|::StructuralRow],
+    shapes: @mutable [|geometry|::Shape]
+)
+    requires rows.length == shapes.length {
+    clear_shapes(shapes, 0);
+    resolve_passes(semantic, rows, shapes, rows.length)
+
+    machine clear_shapes(
+        shapes: @mutable [|geometry|::Shape],
+        type_index: u64
+    )
+        requires type_index <= shapes.length
+        terminates by shapes.length - type_index {
+        transition type_index < shapes.length {
+            true -> {
+                shapes[type_index] = |geometry|::Shape { .. };
+                clear_shapes(shapes, type_index + 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine resolve_passes(
+        semantic: @[u8],
+        rows: @[|structural|::StructuralRow],
+        shapes: @mutable [|geometry|::Shape],
+        remaining: u64
+    )
+        requires rows.length == shapes.length
+        terminates by remaining {
+        transition {
+            remaining == 0 -> {},
+            resolve_pass(semantic, rows, shapes, 0, false) -> resolve_passes(semantic, rows, shapes, remaining - 1),
+            _ -> {}
+        }
+    }
+
+    machine resolve_pass(
+        semantic: @[u8],
+        rows: @[|structural|::StructuralRow],
+        shapes: @mutable [|geometry|::Shape],
+        type_index: u64,
+        progress: bool
+    ) -> bool
+        requires rows.length == shapes.length, type_index <= rows.length
+        terminates by rows.length - type_index {
+        transition {
+            type_index == rows.length -> progress,
+            shapes[type_index].ok -> resolve_pass(semantic, rows, shapes, type_index + 1, progress),
+            _ -> {
+                let shape: |geometry|::Shape = compute_type_shape_tag(rows[type_index], semantic, rows, rows.length, @shapes[..]);
+                shapes[type_index] = shape;
+                resolve_pass(semantic, rows, shapes, type_index + 1, progress || shape.ok)
+            }
+        }
+    }
+}

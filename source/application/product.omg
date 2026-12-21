@@ -141,6 +141,7 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi/identities/applications/display_and_package_apps" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/source/analysis" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "commands/analyze/geometry" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/source/complexity" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/source/rewrite" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "commands/rewrite/analysis" }));

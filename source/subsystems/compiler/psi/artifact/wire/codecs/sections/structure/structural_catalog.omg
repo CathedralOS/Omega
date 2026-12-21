@@ -990,6 +990,19 @@ data CaseHeader [copy] {
     identity: u32;
 }
 
+// Read a previously checked case up to its first field. Callers walking
+// payloads still consume the declaration, case ID and name in wire order.
+public machine read_case_field_count(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) -> |wire|::ReadU64Result {
+    let header: CaseHeader = read_case_header(reader, bytes);
+    match header.status == |codec|::CODEC_OK {
+        true -> |wire|::read_bounded_count(reader, bytes, 1),
+        false -> |wire|::ReadU64Result { status: header.status, value: 0 }
+    }
+}
+
 machine read_case_header(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
