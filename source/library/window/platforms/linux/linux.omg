@@ -29,6 +29,16 @@ public LinuxWindowHost satisfies |api|::WindowHost {
         }
     }
 
+    machine wait(
+        window: @|api|::Window
+    ) -> bool8
+        blocks? {
+        transition window.backend == 1 {
+            true -> blocks? |wayland|::wait_for_input(window),
+            false -> blocks? x_wait(window)
+        }
+    }
+
     machine present(
         window: @mutable |api|::Window,
         pixels: @[u32]
@@ -71,6 +81,13 @@ public X11WindowHost satisfies |api|::WindowHost {
     ) -> bool
         terminates? {
         x_poll(window, event)
+    }
+
+    machine wait(
+        window: @|api|::Window
+    ) -> bool8
+        blocks? {
+        blocks? x_wait(window)
     }
 
     machine present(
@@ -198,6 +215,26 @@ machine x_close(
             window.backend = 0;
         },
         _ -> {}
+    }
+}
+
+machine x_wait(
+    window: @|api|::Window
+) -> bool8
+    blocks? {
+    transition {
+        window.backend != 2 -> false,
+        window.input.pending != 0 -> true,
+        _ -> {
+            transition window.cache {
+                |imports|::Cache::Ready { symbols } -> {
+                    mutable next: |x11|::Event;
+                    _ = blocks? |imports|::Calls::peek_event(window.display, @mutable next, @symbols);
+                    |x11|::event_type(@next) != 0
+                },
+                _ -> false
+            }
+        }
     }
 }
 

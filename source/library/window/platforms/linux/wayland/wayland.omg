@@ -113,6 +113,13 @@ public WaylandWindowHost satisfies |api|::WindowHost {
         poll_event(window, event)
     }
 
+    machine wait(
+        window: @|api|::Window
+    ) -> bool8
+        blocks? {
+        blocks? wait_for_input(window)
+    }
+
     machine present(
         window: @mutable |api|::Window,
         pixels: @[u32]
@@ -690,6 +697,22 @@ public machine wayland_present(
         !window.busy[0] -> submit(window, pixels, 0),
         !window.busy[1] -> submit(window, pixels, 1),
         _ -> false
+    }
+}
+
+// Let poll_event handle framing, hangup and disconnects. A wait never
+// consumes a byte or takes ownership of a descriptor sent by the compositor.
+public machine wait_for_input(
+    window: @|api|::Window
+) -> bool8
+    blocks? {
+    transition {
+        window.backend != 1 || window.descriptor < 0 -> false,
+        window.input.pending != 0 -> true,
+        _ -> {
+            mutable entry: PollEntry = PollEntry { descriptor: window.descriptor, events: 1, ready: 0 };
+            Transport::poll(@mutable entry, 1, -1) > 0
+        }
     }
 }
 

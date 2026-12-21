@@ -30,8 +30,8 @@ public machine main()
             let first: bool = |api|::WindowHost::present(@mutable window, @pixels[..]);
             let second: bool = |api|::WindowHost::present(@mutable window, @pixels[..]);
             let busy: bool = |api|::WindowHost::present(@mutable window, @pixels[..]);
-            let ready: bool = blocks? receive_layout(@mutable window, 100);
-            let correct: bool = ready && input_test(@mutable window) && first && second && (window.backend != 1 || !busy);
+            let ready: bool = blocks? |api|::WindowHost::wait(@window) && blocks? receive_layout(@mutable window, 100);
+            let correct: bool = ready && blocks? input_test(@mutable window) && first && second && (window.backend != 1 || !busy);
             |api|::WindowHost::close(@mutable window);
             transition correct && window.backend == 0 {
                 true -> {},
@@ -50,6 +50,7 @@ public machine main()
 machine input_test(
     window: @mutable |api|::Window
 ) -> bool
+    blocks?
     terminates? {
     mutable words: [u32; 1024];
     mutable event: |api|::Event;
@@ -66,8 +67,8 @@ machine input_test(
     // Reuse the event to verify the pending text carries the key time.
     event.input.timestamp_ms = 13;
     event.input.repeated = true;
-    let text: bool = |api|::WindowHost::poll(window, @mutable event) && event.kind == |input|::TEXT && event.input.scalar != 0 && !event.input.repeated
-        && event.input.timestamp_ms == 0xFFFF_FFFE;
+    let text: bool = blocks? |api|::WindowHost::wait(window) && |api|::WindowHost::poll(window, @mutable event) && event.kind == |input|::TEXT
+        && event.input.scalar != 0 && !event.input.repeated && event.input.timestamp_ms == 0xFFFF_FFFE;
     words[1] = 0x180000;
     words[3] = 7;
     words[4] = 3200;

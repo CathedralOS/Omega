@@ -11,9 +11,11 @@ use {omega}/language/core/memory/unsafe.omg;
 public machine main()
     reaches |native_exec|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
     crashes? Trap
+    blocks?
     terminates? {
     check_keyboard();
     mutable window: |api|::Window;
+    let woke: bool8 = blocks? |api|::WindowHost::wait(@window);
     transition |api|::WindowHost::open(@mutable window, 128, 96) {
         true -> {
             let idle: bool = !|api|::DragCapture::begin(@mutable window) && !|api|::DragCapture::release(@mutable window);
@@ -26,7 +28,7 @@ public machine main()
             _ = |api|::WindowHost::poll(@mutable window, @mutable event);
             let reported: bool = (window.display_size.width > 0 && window.display_size.height > 0) || (window.backend == 1 && window.display_size.width == 0
                 && window.display_size.height == 0);
-            let correct: bool = idle && reported && event.kind != |api|::DISCONNECTED && first && second && (window.backend != 1 || !busy);
+            let correct: bool = !woke && idle && reported && event.kind != |api|::DISCONNECTED && first && second && (window.backend != 1 || !busy);
             |api|::WindowHost::close(@mutable window);
             transition correct && window.backend == 0 && window.display_size.width == 0 && window.display_size.height == 0 {
                 true -> {},

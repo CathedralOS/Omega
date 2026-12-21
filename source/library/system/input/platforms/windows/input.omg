@@ -44,6 +44,16 @@ public boundary trait UserInput {
     ) -> u32
         reaches |presentation|::WindowEventObservation;
 
+    machine wait_for_messages(
+        count: u32,
+        handles: u64,
+        milliseconds: u32,
+        wake_mask: u32,
+        flags: u32
+    ) -> u32
+        reaches |presentation|::WindowEventObservation
+        blocks?;
+
     machine peek_message(
         message: @mutable |gui|::WindowsMessage,
         window: u64,

@@ -71,12 +71,15 @@ machine emit(
 public machine main()
     reaches |native_exec|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::DirectoryEnumeration + |fs|::FilesystemNamespaceMutation + |streams|::StandardInput + |streams|::StandardOutput + |streams|::ProcessArguments + |process|::ProcessExit
     crashes? Trap
+    blocks?
     terminates? {
     mutable window: |api|::Window;
     transition |api|::WindowHost::open(@mutable window, 128, 96) {
         true -> {
             send_test(@window);
-            let correct: bool = drain(@mutable window, 0, 256);
+            // Waiting twice must leave the first queued message intact.
+            let ready: bool = blocks? |api|::WindowHost::wait(@window) && blocks? |api|::WindowHost::wait(@window);
+            let correct: bool = ready && drain(@mutable window, 0, 256);
             |api|::WindowHost::close(@mutable window);
             transition correct && window.backend == 0 {
                 true -> {},

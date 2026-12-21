@@ -86,6 +86,11 @@ machine configure<'selection>(
         field: |reflect|::field(|imports|::Entry::target)
     };
     Build::bind_native::<|imports|::X64Imports::next_event>(builder, linux_x86_64, x64_next_event);
+    let x64_peek_event: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::X64Imports::peek_event::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::X64Imports::peek_event>(builder, linux_x86_64, x64_peek_event);
     let x64_default_screen: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
         table: |reflect|::parameter(|imports|::X64Imports::default_screen::table),
         field: |reflect|::field(|imports|::Entry::target)
@@ -202,6 +207,11 @@ machine configure<'selection>(
         field: |reflect|::field(|imports|::Entry::target)
     };
     Build::bind_native::<|imports|::Arm64Imports::next_event>(builder, linux_arm64, arm64_next_event);
+    let arm64_peek_event: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
+        table: |reflect|::parameter(|imports|::Arm64Imports::peek_event::table),
+        field: |reflect|::field(|imports|::Entry::target)
+    };
+    Build::bind_native::<|imports|::Arm64Imports::peek_event>(builder, linux_arm64, arm64_peek_event);
     let arm64_default_screen: |native|::FunctionFieldBinding<'selection> = |native|::FunctionFieldBinding {
         table: |reflect|::parameter(|imports|::Arm64Imports::default_screen::table),
         field: |reflect|::field(|imports|::Entry::target)
