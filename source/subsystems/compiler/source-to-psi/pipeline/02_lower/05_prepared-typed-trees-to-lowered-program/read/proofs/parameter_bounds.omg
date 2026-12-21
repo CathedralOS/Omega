@@ -1158,12 +1158,20 @@ machine collect(
             let value: bool8 = prepared.expr_const[id - 1].bool_val;
             transition target {
                 Target::Machine { machine_index, postcondition } -> {
-                    transition !value && postcondition && machine_index < program.impossible_return.length {
-                        true -> {
+                    transition {
+                        !postcondition -> value,
+                        !value && machine_index < program.impossible_return.length -> {
                             program.impossible_return[machine_index] = true;
                             true
                         },
-                        false -> value
+                        // A sole true guarantee has no result constraint to
+                        // publish. Conjunctions and earlier clauses have
+                        // already moved the machine out of Pending.
+                        value && machine_index < program.guarantees.length && program.guarantees[machine_index] in |ir|::ScalarGuarantee::Pending -> {
+                            program.guarantees[machine_index] = |ir|::ScalarGuarantee::Absent;
+                            true
+                        },
+                        _ -> value
                     }
                 },
                 Target::Domain { .. } -> value,
