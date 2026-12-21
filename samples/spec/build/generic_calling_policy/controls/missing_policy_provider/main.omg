@@ -118,7 +118,7 @@ machine scalar_plan(
         plan.state.initial_regime = regime;
         plan.state.permitted_transitive_use.general_registers = true;
         plan.state.permitted_transitive_use.flags = true;
-        plan.state.permitted_transitive_use.vector_registers = allow_vectors == true;
+        plan.state.permitted_transitive_use.vector_registers = allow_vectors;
         plan.state.stack = |calling|::EntryStack::ProviderSelected;
         plan.state.preemption = |calling|::Preemption::NotApplicable;
         |calling|::BoundaryPlanResult::Accepted { plan: plan }
