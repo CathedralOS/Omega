@@ -890,8 +890,15 @@ public machine test_runtime_index_needs_a_bound_for_every_possible_element()
     |fixtures|::require_true(last.valid && last.hi == 60);
     op.runtime_index.field = 1;
     op.runtime_index.extent = 2;
+    op.runtime_index.carrier = |body|::unsigned_type(64);
     let either: |ranges|::ScalarInterval = |body|::result_interval(@bound[..], @caller, @table, @args[..0], @params[..0], @prior[..0], op);
-    |fixtures|::require_true(!either.valid || either.hi > 60);
+    // A bound on only one element leaves the full result type possible.
+    let full: |ranges|::ScalarInterval = |ranges|::full_range(word);
+    |fixtures|::require_true(either.valid && |body|::same_type(either.ty, word) && either.lo == full.lo && either.hi == full.hi);
+    // A local with no reaching initializer has no parameter evidence at all.
+    op.left = 2;
+    let local: |ranges|::ScalarInterval = |body|::result_interval(@bound[..], @caller, @table, @args[..0], @params[..0], @prior[..0], op);
+    |fixtures|::require_true(local.valid && |body|::same_type(local.ty, word) && local.lo == full.lo && local.hi == full.hi);
 }
 
 public machine test_indexed_requirements_follow_only_the_original_span_and_index()

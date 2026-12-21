@@ -146,7 +146,7 @@ public machine result_interval(
                         index.carrier.width
                     );
                     let selected: |ranges|::ScalarInterval = term_range(term, op.result.scalar_type, table, body, arguments, params, prior);
-                    transition {
+                    match {
                         !span.valid -> selected,
                         !selected.valid -> span,
                         _ -> |ranges|::intersection(span, selected)
