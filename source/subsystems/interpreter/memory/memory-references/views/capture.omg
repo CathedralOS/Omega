@@ -174,7 +174,7 @@ machine valid_step(
     }
 }
 
-machine valid_path(
+public machine valid_path(
     steps: @[PathSegmentEntry],
     index: u64
 ) -> bool8
@@ -199,7 +199,7 @@ machine compare_segments(
     }
 }
 
-machine compare_paths(
+public machine compare_paths(
     left: @[PathSegmentEntry],
     right: @[PathSegmentEntry],
     index: u64
@@ -399,7 +399,7 @@ public machine path_matches(
     candidate.start <= candidate.end && candidate.end <= segments.length && compare_paths(path, @segments[candidate.start..candidate.end], 0) == CMP_EQUAL
 }
 
-machine covers_prefix(
+public machine covers_prefix(
     path: @[PathSegmentEntry],
     segments: @[PathSegmentEntry],
     candidate: PathSpan

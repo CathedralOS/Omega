@@ -1,11 +1,10 @@
 // Unit tests for interpreter/memory-references: aggregate view path translation,
 // fragment bit-coverage, captured byte origin indexing, region return windows,
-// and identity-prefix referent counting / return validation.
+// and the storage behind active returned reference leaves.
 
 use {omega}/language/core/types/option.omg;
 use views/aggregate_views.omg as av;
 use views/capture.omg as cap;
-use memory_references.omg as mrefe;
 use views/origin_backings.omg as ob;
 use placed/placed.omg as pl;
 use placed/placed_scalar.omg as psc;
@@ -123,126 +122,188 @@ public machine test_origin_backings_byte_index_and_region_window()
     assert_true(!win_oob.matched);
 }
 
-public machine test_reference_returns_prefix_range_and_budget()
+public machine test_reference_returns_match_exact_rows()
     satisfies InterpreterMemoryReferencesTests::run
     crashes? Trap {
-    let k0: |rr|::ReferentKey = |rr|::ReferentKey {
-        opaque_identity: 1u64,
-        path_len: 1u64,
-        seg0: 1u64,
-        seg1: 0u64
-    };
-    let k1: |rr|::ReferentKey = |rr|::ReferentKey {
-        opaque_identity: 5u64,
-        path_len: 1u64,
-        seg0: 2u64,
-        seg1: 0u64
-    };
-    let k2: |rr|::ReferentKey = |rr|::ReferentKey {
-        opaque_identity: 5u64,
-        path_len: 2u64,
-        seg0: 2u64,
-        seg1: 7u64
-    };
-    let k3: |rr|::ReferentKey = |rr|::ReferentKey {
-        opaque_identity: 5u64,
-        path_len: 2u64,
-        seg0: 2u64,
-        seg1: 9u64
-    };
-    let k4: |rr|::ReferentKey = |rr|::ReferentKey {
-        opaque_identity: 5u64,
-        path_len: 1u64,
-        seg0: 3u64,
-        seg1: 0u64
-    };
-    let k5: |rr|::ReferentKey = |rr|::ReferentKey {
-        opaque_identity: 9u64,
-        path_len: 0u64,
-        seg0: 0u64,
-        seg1: 0u64
-    };
-    let ek: |rr|::ReferentKey = |rr|::empty_referent_key();
-    let table: [|rr|::ReferentKey; 8] = [k0, k1, k2, k3, k4, k5, ek, ek];
+    let root: |cap|::PathSpan = |cap|::PathSpan { start: 0, end: 0 };
+    let carrier: |rr|::ReferentKey = |rr|::ReferentKey { opaque_identity: 40, path: root };
+    mutable steps: [|cap|::PathSegmentEntry; 16];
+    mutable leaves: [|rr|::ReturnLeaf; 16];
+    mutable residents: [|rr|::ResidentReference; 16];
+    mutable rows: [|rr|::BackingRowSpan; 16];
+    mutable items: [|rr|::ReferenceBackingEntry; 16];
+    mutable lens: [u64; 16];
+    mutable cases: [|rr|::CaseSelection; 1];
+    populate_returns(@mutable steps[..], @mutable leaves[..], @mutable residents[..], @mutable rows[..], @mutable items[..], @mutable lens[..], 0);
+    assert_true(|rr|::entry_backing_cell_budget(@lens[..], 5) == 53);
+    lens[15] = 18446744073709551615;
+    assert_true(|rr|::entry_backing_cell_budget(@lens[..], 5) == 18446744073709551615);
+    assert_true(|rr|::validate_reference_return(@steps[..], carrier, false, @leaves[..], @cases[..0], @residents[..], @rows[..], @items[..]) == |rr|::RET_OK);
+    assert_true(|rr|::validate_reference_return(@steps[..], carrier, false, @leaves[..15], @cases[..0], @residents[..], @rows[..15], @items[..15]) == |rr|::RET_MISSING_OR_EXTRA_LEAVES);
+    assert_true(|rr|::validate_reference_return(@steps[..], carrier, false, @leaves[..], @cases[..0], @residents[..15], @rows[..], @items[..]) == |rr|::RET_MISSING_OR_EXTRA_LEAVES);
+    assert_true(|rr|::validate_reference_return(@steps[..], carrier, false, @leaves[..], @cases[..0], @residents[..], @rows[..15], @items[..]) == |rr|::RET_ROSTER_MISMATCH);
+    assert_true(|rr|::validate_reference_return(@steps[..], carrier, false, @leaves[..], @cases[..0], @residents[..], @rows[..], @items[..15]) == |rr|::RET_ROSTER_MISMATCH);
+    // Equal cardinality, identity, type and access. Only the backing path differs.
+    let last: |rr|::ReferenceBackingEntry = items[15];
+    items[15] = items[14];
+    assert_true(|rr|::validate_reference_return(@steps[..], carrier, false, @leaves[..], @cases[..0], @residents[..], @rows[..], @items[..]) == |rr|::RET_WRONG_BACKING);
+    items[15] = last;
+    rows[15].start = 14;
+    assert_true(|rr|::validate_reference_return(@steps[..], carrier, false, @leaves[..], @cases[..0], @residents[..], @rows[..], @items[..]) == |rr|::RET_ROSTER_MISMATCH);
+    rows[15].start = 15;
+    residents[15] = residents[14];
+    assert_true(|rr|::validate_reference_return(@steps[..], carrier, false, @leaves[..], @cases[..0], @residents[..], @rows[..], @items[..]) == |rr|::RET_MALFORMED);
 
-    let prefix_5_2: |rr|::ReferentKey = |rr|::ReferentKey {
-        opaque_identity: 5u64,
-        path_len: 1u64,
-        seg0: 2u64,
-        seg1: 0u64
-    };
-    let prefix_5_all: |rr|::ReferentKey = |rr|::ReferentKey {
-        opaque_identity: 5u64,
-        path_len: 0u64,
-        seg0: 0u64,
-        seg1: 0u64
-    };
-    let prefix_7: |rr|::ReferentKey = |rr|::ReferentKey {
-        opaque_identity: 7u64,
-        path_len: 0u64,
-        seg0: 0u64,
-        seg1: 0u64
-    };
-
-    let prefix_1: |rr|::ReferentKey = |rr|::ReferentKey {
-        opaque_identity: 1u64,
-        path_len: 0u64,
-        seg0: 0u64,
-        seg1: 0u64
-    };
-    let prefix_0: |rr|::ReferentKey = |rr|::ReferentKey {
-        opaque_identity: 0u64,
-        path_len: 0u64,
-        seg0: 0u64,
-        seg1: 0u64
-    };
-    let prefix_99: |rr|::ReferentKey = |rr|::ReferentKey {
-        opaque_identity: 99u64,
-        path_len: 0u64,
-        seg0: 0u64,
-        seg1: 0u64
-    };
-
-    assert_true(|rr|::count_resident_referents(table, 6u64, prefix_1) == 1u64);
-    assert_true(|rr|::count_resident_referents(table, 6u64, prefix_0) == 0u64);
-    assert_true(|rr|::count_resident_referents(table, 6u64, prefix_99) == 0u64);
-    assert_true(|rr|::count_resident_referents(table, 6u64, prefix_5_2) == 3u64);
-    assert_true(|rr|::count_resident_referents(table, 6u64, prefix_5_all) == 4u64);
-    assert_true(|rr|::count_resident_referents(table, 6u64, prefix_7) == 0u64);
-
-    let r_ok: |rr|::ReturnValidationResult = |rr|::validate_return_counts(table, 6u64, prefix_5_2, 3u64, false, 3u64, 3u64);
-    let r_undecl: |rr|::ReturnValidationResult = |rr|::validate_return_counts(table, 6u64, prefix_5_2, 0u64, false, 0u64, 0u64);
-    let r_extra: |rr|::ReturnValidationResult = |rr|::validate_return_counts(table, 6u64, prefix_5_2, 2u64, false, 2u64, 2u64);
-    assert_true(r_ok.ok && r_ok.resident_count == 3u64);
-    assert_true(!r_undecl.ok && r_undecl.error_code == |rr|::RET_UNDECLARED_SOURCE);
-    assert_true(!r_extra.ok && r_extra.error_code == |rr|::RET_MISSING_OR_EXTRA_LEAVES);
-
-    let lens: [u64; 8] = [2u64, 3u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    assert_true(|rr|::entry_backing_cell_budget(lens, 2u64, 4u64) == 11u64);
+    machine populate_returns(
+        steps: @mutable [|cap|::PathSegmentEntry],
+        leaves: @mutable [|rr|::ReturnLeaf],
+        residents: @mutable [|rr|::ResidentReference],
+        rows: @mutable [|rr|::BackingRowSpan],
+        items: @mutable [|rr|::ReferenceBackingEntry],
+        lens: @mutable [u64],
+        i: u64
+    )
+        requires steps.length == 16 && leaves.length == 16 && residents.length == 16
+        requires rows.length == 16 && items.length == 16 && lens.length == 16 && i <= 16
+        terminates by 16 - i {
+        transition i == 16 {
+            true -> {},
+            false -> {
+                steps[i] = |cap|::PathSegmentEntry { kind: |cap|::PATH_SEGMENT_FIELD, value: i + 1, detail: 0 };
+                let path: |cap|::PathSpan = |cap|::PathSpan { start: 0, end: i + 1 };
+                let key: |rr|::ReferentKey = |rr|::ReferentKey {
+                    opaque_identity: 40,
+                    path: |cap|::PathSpan { start: i, end: i + 1 }
+                };
+                leaves[i] = |rr|::ReturnLeaf {
+                    path: key.path,
+                    referent_type: 31,
+                    access: |ob|::ACCESS_SHARED_BORROW
+                };
+                items[i] = |rr|::ReferenceBackingEntry {
+                    opaque_identity: 71,
+                    path: path,
+                    structural_type: 31,
+                    access: |ob|::ACCESS_MUTABLE_BORROW
+                };
+                residents[i] = |rr|::ResidentReference { descriptor: key, backing: items[i] };
+                rows[i] = |rr|::BackingRowSpan { start: i, len: 1 };
+                lens[i] = 2;
+                populate_returns(steps, leaves, residents, rows, items, lens, i + 1)
+            }
+        }
+    }
 }
 
-public machine test_wired_all_memory_references_entrypoints()
+public machine test_reference_return_case_membership_and_origin_access()
+    satisfies InterpreterMemoryReferencesTests::run
+    crashes? Trap {
+    let root: |cap|::PathSpan = |cap|::PathSpan { start: 0, end: 0 };
+    let steps: [|cap|::PathSegmentEntry; 6] = [
+        |cap|::PathSegmentEntry { kind: |cap|::PATH_SEGMENT_FIELD, value: 11, detail: 0 },
+        |cap|::PathSegmentEntry { kind: |cap|::PATH_SEGMENT_CASE, value: 7, detail: 0 },
+        |cap|::PathSegmentEntry { kind: |cap|::PATH_SEGMENT_FIELD, value: 3, detail: 0 },
+        |cap|::PathSegmentEntry { kind: |cap|::PATH_SEGMENT_CASE, value: 8, detail: 0 },
+        |cap|::PathSegmentEntry { kind: |cap|::PATH_SEGMENT_FIELD, value: 3, detail: 0 },
+        |cap|::PathSegmentEntry { kind: |cap|::PATH_SEGMENT_FIXED_INDEX, value: 3, detail: 0 }
+    ];
+    let carrier: |rr|::ReferentKey = |rr|::ReferentKey {
+        opaque_identity: 10,
+        path: |cap|::PathSpan { start: 0, end: 1 }
+    };
+    let key: |rr|::ReferentKey = |rr|::ReferentKey {
+        opaque_identity: 10,
+        path: |cap|::PathSpan { start: 0, end: 3 }
+    };
+    let outside: |rr|::ReferentKey = |rr|::ReferentKey {
+        opaque_identity: 10,
+        path: |cap|::PathSpan { start: 5, end: 6 }
+    };
+    let held: |rr|::ReferenceBackingEntry = |rr|::ReferenceBackingEntry {
+        opaque_identity: 44,
+        path: |cap|::PathSpan { start: 2, end: 3 },
+        structural_type: 42,
+        access: |ob|::ACCESS_MUTABLE_BORROW
+    };
+    let residents: [|rr|::ResidentReference; 2] = [
+        |rr|::ResidentReference { descriptor: key, backing: held },
+        |rr|::ResidentReference { descriptor: outside, backing: held }
+    ];
+    let cases: [|rr|::CaseSelection; 1] = [|rr|::CaseSelection { home: root, selected: 7 }];
+    let chosen: |rr|::ReturnLeaf = |rr|::ReturnLeaf {
+        path: |cap|::PathSpan { start: 1, end: 3 },
+        referent_type: 42,
+        access: |ob|::ACCESS_SHARED_BORROW
+    };
+    let other: |rr|::ReturnLeaf = |rr|::ReturnLeaf {
+        path: |cap|::PathSpan { start: 3, end: 5 },
+        referent_type: 42,
+        access: |ob|::ACCESS_SHARED_BORROW
+    };
+    mutable leaves: [|rr|::ReturnLeaf; 2] = [other, chosen];
+    let rows: [|rr|::BackingRowSpan; 2] = [
+        |rr|::BackingRowSpan { start: 0, len: 0 },
+        |rr|::BackingRowSpan { start: 0, len: 2 }
+    ];
+    mutable items: [|rr|::ReferenceBackingEntry; 2] = [held, held];
+    items[0].path = |cap|::PathSpan { start: 5, end: 6 };
+    // A fixed index is distinct from the same numbered field. The second candidate matches.
+    items[1].path = |cap|::PathSpan { start: 4, end: 5 };
+    assert_true(|rr|::validate_reference_return(@steps[..], carrier, false, @leaves[..], @cases[..], @residents[..], @rows[..], @items[..]) == |rr|::RET_OK);
+    assert_true(|rr|::validate_reference_return(@steps[..], carrier, false, @leaves[..], @cases[..0], @residents[..], @rows[..], @items[..]) == |rr|::RET_MALFORMED);
+    assert_true(|rr|::validate_reference_return(@steps[..], carrier, false, @leaves[..0], @cases[..], @residents[..], @rows[..0], @items[..0]) == |rr|::RET_UNDECLARED_SOURCE);
+    assert_true(|rr|::validate_reference_return(@steps[..], carrier, true, @leaves[..0], @cases[..], @residents[1..], @rows[..0], @items[..0]) == |rr|::RET_UNDECLARED_SOURCE);
+    assert_true(|rr|::validate_reference_return(@steps[..], carrier, false, @leaves[..0], @cases[..], @residents[1..], @rows[..0], @items[..0]) == |rr|::RET_OK);
+    items[1].opaque_identity = 45;
+    assert_true(|rr|::validate_reference_return(@steps[..], carrier, false, @leaves[..], @cases[..], @residents[..], @rows[..], @items[..]) == |rr|::RET_WRONG_BACKING);
+    items[1] = held;
+    items[0].access = |ob|::ACCESS_WRITE_ONLY_BORROW;
+    assert_true(|rr|::validate_reference_return(@steps[..], carrier, false, @leaves[..], @cases[..], @residents[..], @rows[..], @items[..]) == |rr|::RET_MALFORMED);
+    items[0] = held;
+    leaves[1].referent_type = 43;
+    assert_true(|rr|::validate_reference_return(@steps[..], carrier, false, @leaves[..], @cases[..], @residents[..], @rows[..], @items[..]) == |rr|::RET_WRONG_BACKING);
+    leaves[1] = other;
+    assert_true(|rr|::validate_reference_return(@steps[..], carrier, false, @leaves[..], @cases[..], @residents[..], @rows[..], @items[..]) == |rr|::RET_MALFORMED);
+    leaves[1].path.end = 7;
+    assert_true(|rr|::validate_reference_return(@steps[..], carrier, false, @leaves[..], @cases[..], @residents[..], @rows[..], @items[..]) == |rr|::RET_MALFORMED);
+
+    // A top-level descriptor and the selected sum payload share the carrier home.
+    let direct: [|rr|::ResidentReference; 2] = [
+        |rr|::ResidentReference { descriptor: carrier, backing: held },
+        residents[0]
+    ];
+    let singles: [|rr|::BackingRowSpan; 2] = [
+        |rr|::BackingRowSpan { start: 0, len: 1 },
+        |rr|::BackingRowSpan { start: 1, len: 1 }
+    ];
+    leaves[0] = chosen;
+    leaves[0].path = root;
+    leaves[1] = chosen;
+    leaves[1].path.end = 2;
+    assert_true(|rr|::validate_reference_return(@steps[..], carrier, true, @leaves[..1], @cases[..], @direct[..1], @singles[..1], @items[..1]) == |rr|::RET_OK);
+    assert_true(|rr|::validate_reference_return(@steps[..], carrier, false, @leaves[1..], @cases[..], @direct[..1], @singles[..1], @items[..1]) == |rr|::RET_OK);
+    assert_true(|rr|::validate_reference_return(@steps[..], carrier, true, @leaves[1..], @cases[..], @direct[..1], @singles[..1], @items[..1]) == |rr|::RET_MALFORMED);
+    assert_true(|rr|::validate_reference_return(@steps[..], carrier, false, @leaves[..], @cases[..], @direct[..], @singles[..], @items[..]) == |rr|::RET_MALFORMED);
+}
+
+public machine test_memory_reference_access_and_transfer_checks()
     satisfies InterpreterMemoryReferencesTests::run
     crashes? Trap {
     let view: |av|::AggregateViewRegion = |av|::AggregateViewRegion { structural_type: 1u64, byte_offset: 0u64, byte_length: 8u64 };
-    assert_true(|mrefe|::mref_region_fits(view, 8u64, 16u64));
-    assert_true(!|mrefe|::mref_region_fits(view, 8u64, 4u64));
-    assert_true(|mrefe|::mref_access_covers(|ob|::ACCESS_MUTABLE_BORROW, |ob|::ACCESS_SHARED_BORROW));
-    assert_true(!|mrefe|::mref_access_covers(|ob|::ACCESS_SHARED_BORROW, |ob|::ACCESS_MUTABLE_BORROW));
+    assert_true(|av|::region_fits(view, 8u64, 16u64));
+    assert_true(!|av|::region_fits(view, 8u64, 4u64));
+    assert_true(|ob|::access_covers(|ob|::ACCESS_MUTABLE_BORROW, |ob|::ACCESS_SHARED_BORROW));
+    assert_true(!|ob|::access_covers(|ob|::ACCESS_SHARED_BORROW, |ob|::ACCESS_MUTABLE_BORROW));
 
     let empty_ref: |pl|::AccessReference = |pl|::empty_access_reference();
     let empty_slot: |pl|::AccessViewPlanSlot = |pl|::empty_plan_slot();
-    assert_true(|mrefe|::mref_authorize_ram_transfer(empty_ref, empty_slot, |pl|::ACCESSOR_READ, 0u64, 64u16) != |pl|::PLACED_ERR_OK);
+    assert_true(|pl|::authorize_ram_transfer(empty_ref, empty_slot, |pl|::ACCESSOR_READ, 0u64, 64u16) != |pl|::PLACED_ERR_OK);
 
     let bad_plan: |psc|::PlacedScalarExecutionPlan = |psc|::PlacedScalarExecutionPlan { ok: false, error_code: 1u8, .. };
-    assert_true(!|mrefe|::mref_apply_placed_scalar_on_cell(bad_plan, 0u128, true, 0u128).ok);
+    assert_true(!|psc|::apply_placed_scalar_on_cell(bad_plan, 0u128, true, 0u128).ok);
 
     let p0: |pt|::TransferPath = |pt|::empty_transfer_path();
-    assert_true(|mrefe|::mref_transfer_paths_conflict(p0, p0));
-
-    let rk: |rr|::ReferentKey = |rr|::empty_referent_key();
-    let keys: [|rr|::ReferentKey; 8] = [rk, rk, rk, rk, rk, rk, rk, rk];
-    assert_true(|mrefe|::mref_count_resident_referents(keys, 0u64, rk) == 0u64);
+    assert_true(|pt|::structural_paths_may_overlap(p0, p0));
 }
 
 machine populate_16_bit_fragments(
@@ -271,80 +332,21 @@ machine populate_16_bit_fragments(
     }
 }
 
-machine populate_16_referent_keys(
-    keys: @mutable [|rr|::ReferentKey],
-    source_lens: @mutable [u64],
-    key_index: u64,
-    key_count: u64
-)
-    requires key_index <= key_count
-    requires key_count == 16u64
-    requires keys.length >= 16u64
-    requires source_lens.length >= 16u64
-    terminates by key_count - key_index {
-    transition key_index < key_count {
-        false -> {},
-        true -> {
-            let group_id: u64 = 10u64 + (key_index / 4u64) * 10u64;
-            let seg_in_group: u64 = key_index % 4u64;
-            keys[key_index] = |rr|::ReferentKey {
-                opaque_identity: group_id,
-                path_len: 2u64,
-                seg0: seg_in_group / 2u64,
-                seg1: seg_in_group % 2u64
-            };
-            source_lens[key_index] = 2u64;
-            populate_16_referent_keys(keys, source_lens, key_index + 1u64, key_count)
-        }
-    }
-}
-
 public machine test_memory_references_unbounded_slices()
     satisfies InterpreterMemoryReferencesTests::run
     crashes? Trap {
     // 1. Aggregate view fragment coverage across 12 contiguous 8-bit fragments (> legacy MAX_FRAGS = 8).
     mutable frags_12: [|av|::ScalarFragment; 12];
     populate_16_bit_fragments(@mutable frags_12[..], 0u64, 12u64);
-    assert_true(|mrefe|::mref_verify_fragment_coverage_slice(@frags_12[..], 12u64, 4u64, 12u64));
+    assert_true(|av|::verify_fragment_coverage_slice(@frags_12[..], 12u64, 4u64, 12u64));
     let view: |av|::AggregateViewRegion = |av|::AggregateViewRegion { structural_type: 1u64, byte_offset: 4u64, byte_length: 12u64 };
-    let tip_ok: |av|::TranslatedViewTip = |mrefe|::mref_translate_aggregate_view_path_slice(
-        view,
-        12u64,
-        32u64,
-        0u64,
-        12u64,
-        true,
-        99u64,
-        false,
-        @frags_12[..],
-        12u64
-    );
+    let tip_ok: |av|::TranslatedViewTip = |av|::translate_aggregate_view_path_slice(view, 12u64, 32u64, 0u64, 12u64, true, 99u64, false, @frags_12[..], 12u64);
     assert_true(tip_ok.kind == |av|::TIP_SCALAR_REGION && tip_ok.byte_offset == 4u64 && tip_ok.byte_length == 12u64);
     // Negative twin: gap in fragment 11 breaks coverage and fails closed.
     frags_12[11u64].bit_offset = 128u64;
-    assert_true(!|mrefe|::mref_verify_fragment_coverage_slice(@frags_12[..], 12u64, 4u64, 12u64));
+    assert_true(!|av|::verify_fragment_coverage_slice(@frags_12[..], 12u64, 4u64, 12u64));
 
-    // 2. Reference returns over 16 sorted referent keys (> legacy MAX_REFERENTS = 8).
-    mutable keys_16: [|rr|::ReferentKey; 16];
-    mutable source_lens_16: [u64; 16];
-    populate_16_referent_keys(@mutable keys_16[..], @mutable source_lens_16[..], 0u64, 16u64);
-    let prefix_40_1: |rr|::ReferentKey = |rr|::ReferentKey {
-        opaque_identity: 40u64,
-        path_len: 1u64,
-        seg0: 1u64,
-        seg1: 0u64
-    };
-    assert_true(|mrefe|::mref_count_resident_referents_slice(@keys_16[..], 16u64, prefix_40_1) == 2u64);
-    let ret_ok: |rr|::ReturnValidationResult = |mrefe|::mref_validate_return_counts_slice(@keys_16[..], 16u64, prefix_40_1, 3u64, true, 3u64, 2u64);
-    assert_true(ret_ok.ok && ret_ok.resident_count == 2u64 && ret_ok.error_code == |rr|::RET_OK);
-    // Negative twin: mismatched active_matched_count fails closed.
-    let ret_bad: |rr|::ReturnValidationResult = |mrefe|::mref_validate_return_counts_slice(@keys_16[..], 16u64, prefix_40_1, 3u64, true, 3u64, 1u64);
-    assert_true(!ret_bad.ok && ret_bad.error_code == |rr|::RET_MISSING_OR_EXTRA_LEAVES);
-
-    // Entry backing cell budget over 16 origins: 16 * (1 + 2) + 5 = 53.
-    assert_true(|mrefe|::mref_entry_backing_cell_budget_slice(@source_lens_16[..], 16u64, 5u64) == 53u64);
-
-    // 3. Placed transfer custody over 6 completions (> legacy 4) and 16 live claims (> legacy 8).
+    // 2. Placed transfer custody over 6 completions (> legacy 4) and 16 live claims (> legacy 8).
     mutable completions_6: [|pt|::LoanCompletionRecord; 6];
     mutable live_claims_16: [|pt|::TransferClaimRecord; 16];
     mutable retained_claims: [|pt|::TransferClaimRecord; 16];
@@ -359,7 +361,7 @@ public machine test_memory_references_unbounded_slices()
         segment_2: 0u64,
         segment_3: 0u64
     };
-    let reissued_plan: |pt|::PlacedTransferCustodyPlanSummary = |mrefe|::mref_plan_placed_transfer_custody_slice(
+    let reissued_plan: |pt|::PlacedTransferCustodyPlanSummary = |pt|::plan_placed_transfer_custody_slice(
         |pl|::ACCESSOR_SWAP,
         false,
         true,
@@ -379,7 +381,7 @@ public machine test_memory_references_unbounded_slices()
     assert_true(retained_claims[0u64].claim_id == 106u64 && retained_claims[9u64].claim_id == 115u64);
 
     // Negative twin: undersized output slice (9 slots for 10 retained claims) fails closed.
-    let short_reissued: |pt|::PlacedTransferCustodyPlanSummary = |mrefe|::mref_plan_placed_transfer_custody_slice(
+    let short_reissued: |pt|::PlacedTransferCustodyPlanSummary = |pt|::plan_placed_transfer_custody_slice(
         |pl|::ACCESSOR_SWAP,
         false,
         true,
@@ -397,7 +399,7 @@ public machine test_memory_references_unbounded_slices()
     assert_true(!short_reissued.ok && short_reissued.error_code == |pl|::PLACED_ERR_MALFORMED);
 
     // Non-reissued path (non-local owner) retains all 16 live claims intact.
-    let keep_all_plan: |pt|::PlacedTransferCustodyPlanSummary = |mrefe|::mref_plan_placed_transfer_custody_slice(
+    let keep_all_plan: |pt|::PlacedTransferCustodyPlanSummary = |pt|::plan_placed_transfer_custody_slice(
         |pl|::ACCESSOR_TAKE,
         false,
         true,
@@ -711,13 +713,13 @@ public machine test_capture_placed_and_projection_unbounded_slices_24()
     ref_priv.recipe_id = 614u64;
     ref_priv.allocation_identity = 7014u64;
     let active: |pl|::AccessBacking = |pl|::AccessBacking::PrivateEntry { execution_finished: false };
-    assert_true(|mrefe|::mref_validate_access_backing(ref_priv, active, @priv_entries[..]) == |pl|::PLACED_ERR_OK);
-    assert_true(|mrefe|::mref_validate_private_entry_ram_recipe_slice(true, true, true, 10u64, 10u64, true, true, 9999u64, @priv_entries[..], 16u64, true) == |pl|::PLACED_ERR_OK);
+    assert_true(|pl|::validate_access_backing(ref_priv, active, @priv_entries[..]) == |pl|::PLACED_ERR_OK);
+    assert_true(|pl|::validate_private_entry_ram_recipe_slice(true, true, true, 10u64, 10u64, true, true, 9999u64, @priv_entries[..], 16u64, true) == |pl|::PLACED_ERR_OK);
     // Negative twin: duplicate allocation identity at slot 15 fails closed
-    assert_true(|mrefe|::mref_validate_private_entry_ram_recipe_slice(true, true, true, 10u64, 10u64, true, true, 7015u64, @priv_entries[..], 16u64, true) == |pl|::PLACED_ERR_MALFORMED);
+    assert_true(|pl|::validate_private_entry_ram_recipe_slice(true, true, true, 10u64, 10u64, true, true, 7015u64, @priv_entries[..], 16u64, true) == |pl|::PLACED_ERR_MALFORMED);
 
     mutable obs_buf: [u8; 64];
-    let obs_ok: |observation|::PrivateEntryObservationResult = |mrefe|::mref_observe_private_entry_ram_bytes_into(
+    let obs_ok: |observation|::PrivateEntryObservationResult = |observation|::observe_private_entry_ram_bytes_into(
         true,
         true,
         64u64,
@@ -726,7 +728,7 @@ public machine test_capture_placed_and_projection_unbounded_slices_24()
     );
     assert_true(obs_ok.ok && obs_ok.byte_length == 64u64 && obs_buf[60u64] == 15u8 && obs_buf[63u64] == 4u8);
     // Negative twin: buffer shorter than 64 fails closed
-    let obs_short: |observation|::PrivateEntryObservationResult = |mrefe|::mref_observe_private_entry_ram_bytes_into(
+    let obs_short: |observation|::PrivateEntryObservationResult = |observation|::observe_private_entry_ram_bytes_into(
         true,
         true,
         64u64,
@@ -740,7 +742,7 @@ public machine test_capture_placed_and_projection_unbounded_slices_24()
     ref_disp.storage_kind = |pl|::ACCESS_STORAGE_RAM;
     ref_disp.access = |ob|::ACCESS_SHARED_BORROW;
     let proj_prefix: [|cap|::PathSegmentEntry; 1] = [|cap|::PathSegmentEntry { kind: |cap|::PATH_SEGMENT_FIELD, value: 1020u64, detail: 0u64 }];
-    let proj_res: |pl|::ProjectPresentationResult = |mrefe|::mref_project_access_presentation_slice(
+    let proj_res: |pl|::ProjectPresentationResult = |pl|::project_access_presentation_slice(
         ref_disp,
         true,
         @slots[..],
@@ -752,9 +754,9 @@ public machine test_capture_placed_and_projection_unbounded_slices_24()
         true
     );
     assert_true(proj_res.ok && proj_res.updated.has_selected_field && proj_res.updated.selected_field == 20u32);
-    assert_true(|mrefe|::mref_find_ram_field_by_slot_slice(@ram_fields[..], 24u64, 0u64, 22u32) == 22u64);
-    assert_true(|mrefe|::mref_find_ram_field_by_slot_slice(@ram_fields[..], 24u64, 0u64, 99u32) == 24u64);
-    let disp_res: |pl|::AccessBoundaryDispatchResult = |mrefe|::mref_dispatch_access_boundary_slice(
+    assert_true(|pl|::find_ram_field_by_slot_slice(@ram_fields[..], 24u64, 0u64, 22u32) == 22u64);
+    assert_true(|pl|::find_ram_field_by_slot_slice(@ram_fields[..], 24u64, 0u64, 99u32) == 24u64);
+    let disp_res: |pl|::AccessBoundaryDispatchResult = |pl|::dispatch_access_boundary_slice(
         @slots[..],
         24u64,
         5020u64,
@@ -825,7 +827,7 @@ public machine test_capture_placed_and_projection_unbounded_slices_24()
         incoming_scalar_type: 0u64,
         incoming_satisfies_field: false
     };
-    let scalar_plan_ok: |psc|::PlacedScalarExecutionPlan = |mrefe|::mref_plan_placed_scalar_execution_slice(
+    let scalar_plan_ok: |psc|::PlacedScalarExecutionPlan = |psc|::plan_placed_scalar_execution_slice(
         read_boundary,
         scalar_ref,
         slot22,
@@ -840,7 +842,7 @@ public machine test_capture_placed_and_projection_unbounded_slices_24()
         && scalar_plan_ok.transfer_byte_width == 4u64 && scalar_plan_ok.source_field == 2022u64);
 
     // Negative twin: slot 20 has codec_is_structural == true -> MALFORMED
-    let scalar_plan_struct: |psc|::PlacedScalarExecutionPlan = |mrefe|::mref_plan_placed_scalar_execution_slice(
+    let scalar_plan_struct: |psc|::PlacedScalarExecutionPlan = |psc|::plan_placed_scalar_execution_slice(
         read_boundary,
         scalar_ref,
         slots[20u64],
@@ -854,7 +856,7 @@ public machine test_capture_placed_and_projection_unbounded_slices_24()
     assert_true(!scalar_plan_struct.ok && scalar_plan_struct.error_code == |pl|::PLACED_ERR_MALFORMED);
 
     // The first eight rows omit slot 22.
-    let scalar_plan_short: |psc|::PlacedScalarExecutionPlan = |mrefe|::mref_plan_placed_scalar_execution_slice(
+    let scalar_plan_short: |psc|::PlacedScalarExecutionPlan = |psc|::plan_placed_scalar_execution_slice(
         read_boundary,
         scalar_ref,
         slots[22u64],
@@ -871,16 +873,16 @@ public machine test_capture_placed_and_projection_unbounded_slices_24()
 public machine test_reference_backing_rows_csr_builder_lookup_and_retention_sweep()
     satisfies InterpreterMemoryReferencesTests::run
     crashes? Trap {
-    // Mirrors Rust `#21110` (`ReferenceBackingRows` CSR across > legacy MAX_REFERENTS = 8 rows).
+    // The row table and backing entries have independent capacities.
     mutable spans: [|rr|::BackingRowSpan; 16] = zero_value::<[|rr|::BackingRowSpan; 16]>();
     mutable items: [|rr|::ReferenceBackingEntry; 32] = zero_value::<[|rr|::ReferenceBackingEntry; 32]>();
-    mutable state: |rr|::BackingRowsState = |mrefe|::mref_backing_rows_empty();
+    mutable state: |rr|::BackingRowsState = |rr|::backing_rows_empty();
     assert_true(state.row_count == 0u64 && state.item_count == 0u64);
-    assert_true(!|mrefe|::mref_backing_rows_get_row(state, @spans[..], 0u64).ok);
+    assert_true(!|rr|::backing_rows_get_row(state, @spans[..], 0u64).ok);
 
     // Row 0: empty row (0 items).
-    let r0_start: u64 = |mrefe|::mref_backing_rows_begin_row(state);
-    let r0_done: |rr|::BackingRowMutationResult = |mrefe|::mref_backing_rows_finish_row(state, @mutable spans[..], r0_start);
+    let r0_start: u64 = |rr|::backing_rows_begin_row(state);
+    let r0_done: |rr|::BackingRowMutationResult = |rr|::backing_rows_finish_row(state, @mutable spans[..], r0_start);
     assert_true(r0_done.ok && r0_done.state.row_count == 1u64 && r0_done.state.item_count == 0u64);
     state = r0_done.state;
 
@@ -889,35 +891,29 @@ public machine test_reference_backing_rows_csr_builder_lookup_and_retention_swee
     assert_true(state.row_count == 12u64 && state.item_count == 22u64);
 
     // Check row 0 (empty) and row 11 (last row: start 20, len 2).
-    let lk0: |rr|::BackingRowLookupResult = |mrefe|::mref_backing_rows_get_row(state, @spans[..], 0u64);
+    let lk0: |rr|::BackingRowLookupResult = |rr|::backing_rows_get_row(state, @spans[..], 0u64);
     assert_true(lk0.ok && lk0.span.start == 0u64 && lk0.span.len == 0u64);
-    let lk11: |rr|::BackingRowLookupResult = |mrefe|::mref_backing_rows_get_row(state, @spans[..], 11u64);
+    let lk11: |rr|::BackingRowLookupResult = |rr|::backing_rows_get_row(state, @spans[..], 11u64);
     assert_true(lk11.ok && lk11.span.start == 20u64 && lk11.span.len == 2u64);
-    assert_true(!|mrefe|::mref_backing_rows_get_row(state, @spans[..], 12u64).ok);
+    assert_true(!|rr|::backing_rows_get_row(state, @spans[..], 12u64).ok);
 
-    // Exact ordinal lookup: row 11 contains identity 510 (SharedBorrow) and shared anchor 999 (MutableBorrow).
-    assert_true(|mrefe|::mref_backing_rows_row_contains_backing(state, @spans[..], @items[..], 11u64, 510u64, 710u64, |ob|::ACCESS_SHARED_BORROW));
-    assert_true(|mrefe|::mref_backing_rows_row_contains_backing(state, @spans[..], @items[..], 11u64, 999u64, 800u64, |ob|::ACCESS_MUTABLE_BORROW));
-    assert_true(!|mrefe|::mref_backing_rows_row_contains_backing(state, @spans[..], @items[..], 11u64, 510u64, 710u64, |ob|::ACCESS_MUTABLE_BORROW));
-    assert_true(!|mrefe|::mref_backing_rows_row_contains_backing(state, @spans[..], @items[..], 10u64, 510u64, 710u64, |ob|::ACCESS_SHARED_BORROW));
+    assert_true(items[20].opaque_identity == 510 && items[21].opaque_identity == 999);
 
     // Flat single-pass retention sweep across `all_items()` finds anchor 999 in all 11 rows.
-    assert_true(|mrefe|::mref_backing_rows_count_identity_occurrences(state, @items[..], 999u64) == 11u64);
-    assert_true(|mrefe|::mref_backing_rows_count_identity_occurrences(state, @items[..], 505u64) == 1u64);
-    assert_true(|mrefe|::mref_backing_rows_count_identity_occurrences(state, @items[..], 12345u64) == 0u64);
+    assert_true(|rr|::backing_rows_count_identity_occurrences(state, @items[..], 999u64) == 11u64);
+    assert_true(|rr|::backing_rows_count_identity_occurrences(state, @items[..], 505u64) == 1u64);
+    assert_true(|rr|::backing_rows_count_identity_occurrences(state, @items[..], 12345u64) == 0u64);
 
     // Negative twins: bad row_start > item_count and full capacity slabs fail closed.
-    let bad_finish: |rr|::BackingRowMutationResult = |mrefe|::mref_backing_rows_finish_row(state, @mutable spans[..], 23u64);
+    let bad_finish: |rr|::BackingRowMutationResult = |rr|::backing_rows_finish_row(state, @mutable spans[..], 23u64);
     assert_true(!bad_finish.ok);
     mutable tiny_items: [|rr|::ReferenceBackingEntry; 22] = zero_value::<[|rr|::ReferenceBackingEntry; 22]>();
-    let full_push: |rr|::BackingRowMutationResult = |mrefe|::mref_backing_rows_push_item(
+    let full_push: |rr|::BackingRowMutationResult = |rr|::backing_rows_push_item(
         state,
         @mutable tiny_items[..],
         |rr|::ReferenceBackingEntry {
             opaque_identity: 1u64,
-            path_len: 0u64,
-            seg0: 0u64,
-            seg1: 0u64,
+            path: |cap|::PathSpan { start: 0, end: 0 },
             structural_type: 1u64,
             access: |ob|::ACCESS_SHARED_BORROW
         }
@@ -936,34 +932,30 @@ public machine test_reference_backing_rows_csr_builder_lookup_and_retention_swee
         transition idx < 11u64 {
             false -> cur,
             true -> {
-                let row_start: u64 = |mrefe|::mref_backing_rows_begin_row(cur);
-                let p1: |rr|::BackingRowMutationResult = |mrefe|::mref_backing_rows_push_item(
+                let row_start: u64 = |rr|::backing_rows_begin_row(cur);
+                let p1: |rr|::BackingRowMutationResult = |rr|::backing_rows_push_item(
                     cur,
                     it,
                     |rr|::ReferenceBackingEntry {
                         opaque_identity: 500u64 + idx,
-                        path_len: 1u64,
-                        seg0: idx,
-                        seg1: 0u64,
+                        path: |cap|::PathSpan { start: 0, end: 0 },
                         structural_type: 700u64 + idx,
                         access: |ob|::ACCESS_SHARED_BORROW
                     }
                 );
                 assert_true(p1.ok);
-                let p2: |rr|::BackingRowMutationResult = |mrefe|::mref_backing_rows_push_item(
+                let p2: |rr|::BackingRowMutationResult = |rr|::backing_rows_push_item(
                     p1.state,
                     it,
                     |rr|::ReferenceBackingEntry {
                         opaque_identity: 999u64,
-                        path_len: 0u64,
-                        seg0: 0u64,
-                        seg1: 0u64,
+                        path: |cap|::PathSpan { start: 0, end: 0 },
                         structural_type: 800u64,
                         access: |ob|::ACCESS_MUTABLE_BORROW
                     }
                 );
                 assert_true(p2.ok);
-                let fin: |rr|::BackingRowMutationResult = |mrefe|::mref_backing_rows_finish_row(p2.state, sp, row_start);
+                let fin: |rr|::BackingRowMutationResult = |rr|::backing_rows_finish_row(p2.state, sp, row_start);
                 assert_true(fin.ok);
                 populate_eleven_rows(fin.state, sp, it, idx + 1u64)
             }

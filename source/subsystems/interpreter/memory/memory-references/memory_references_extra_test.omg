@@ -10,7 +10,6 @@ use placed/placed_scalar.omg;
 use placed/placed_transfer.omg;
 use placed/private_entry_observation.omg as observation;
 use views/projection.omg;
-use views/reference_returns.omg;
 
 public trait InterpreterMemoryReferencesExtraTests {
     machine run()
@@ -1870,15 +1869,6 @@ public machine test_placed_scalar_projection_atomicity_and_depth_bounds()
         segment_3: 4u64
     };
     assert_condition(|placed_transfer|::validate_placed_transfer_incoming_operand(50u64, 50u64, true, true, false, 1u64, 2u64, overlong_path, p_root) == |placed|::PLACED_ERR_MALFORMED);
-
-    // Over-depth paths fail closed in key_starts_with_prefix.
-    let over_ref_key: |reference_returns|::ReferentKey = |reference_returns|::ReferentKey {
-        opaque_identity: 7u64,
-        path_len: 3u64,
-        seg0: 1u64,
-        seg1: 2u64
-    };
-    assert_condition(!|reference_returns|::key_starts_with_prefix(over_ref_key, over_ref_key));
 }
 
 machine authorize_region_read(

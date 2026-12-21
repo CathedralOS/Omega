@@ -1,379 +1,99 @@
-// 1:1 Omega port of
-// source-rust/subsystems/interpreter/memory/references/returns.rs and entry_returns.rs.
-// Mirrors identity-scoped lower-bound range scans over sorted reference_referents,
-// active-vs-resident return parity validation, and entry-backing cell reservation.
+// Match returned descriptors to the alternatives captured for each declared leaf.
+// Paths on leaves and case selections are relative to the returned carrier.
+// Descriptors and resolved storage values use absolute paths in the same segment store.
+use views/capture.omg as cap;
+use views/origin_backings.omg as ob;
 
-public const MAX_REFERENTS: u64 = 8u64;
-public const U64_MAX_RR: u64 = 18446744073709551615u64;
+const U64_MAX_RR: u64 = 18446744073709551615;
 
 public data ReferentKey [copy] {
     opaque_identity: u64;
-    path_len: u64;
-    seg0: u64;
-    seg1: u64;
+    path: |cap|::PathSpan;
 }
 
-public data ReturnValidationResult [copy] {
+public data ReferenceBackingEntry [copy] {
+    opaque_identity: u64;
+    path: |cap|::PathSpan;
+    structural_type: u64;
+    access: u8;
+}
+
+public data ResidentReference [copy] {
+    descriptor: ReferentKey;
+    backing: ReferenceBackingEntry;
+}
+
+public data ReturnLeaf [copy] {
+    path: |cap|::PathSpan;
+    referent_type: u64;
+    access: u8;
+}
+
+public data CaseSelection [copy] {
+    home: |cap|::PathSpan;
+    selected: u64;
+}
+
+public const RET_OK: u8 = 0;
+public const RET_UNDECLARED_SOURCE: u8 = 1;
+public const RET_ROSTER_MISMATCH: u8 = 2;
+public const RET_MISSING_OR_EXTRA_LEAVES: u8 = 3;
+public const RET_MALFORMED: u8 = 4;
+public const RET_WRONG_BACKING: u8 = 5;
+
+machine valid_span(
+    steps: @[|cap|::PathSegmentEntry],
+    path: |cap|::PathSpan
+) -> bool8 {
+    path.start <= path.end && path.end <= steps.length && |cap|::valid_path(@steps[path.start..path.end], 0)
+}
+
+// The resident map is strictly ordered by identity and then structural path.
+// Validate that invariant before searching it, including both ends of the prefix.
+data ResidentRange [copy] {
     ok: bool8;
-    resident_count: u64;
-    error_code: u8;
+    start: u64;
+    end: u64;
 }
 
-public const RET_OK: u8 = 0u8;
-public const RET_UNDECLARED_SOURCE: u8 = 1u8;
-public const RET_ROSTER_MISMATCH: u8 = 2u8;
-public const RET_MISSING_OR_EXTRA_LEAVES: u8 = 3u8;
-
-public machine empty_referent_key(
-) -> ReferentKey {
-    ReferentKey {
-        opaque_identity: 0u64,
-        path_len: 0u64,
-        seg0: 0u64,
-        seg1: 0u64
-    }
-}
-
-public machine key_starts_with_prefix(
-    key: ReferentKey,
-    prefix: ReferentKey
-) -> bool8 {
-    transition (key.path_len > 2u64 || prefix.path_len > 2u64 || key.opaque_identity != prefix.opaque_identity || key.path_len < prefix.path_len) {
-        true -> false,
-        false -> {
-            transition (prefix.path_len == 0u64) {
-                true -> true,
-                false -> {
-                    transition (prefix.path_len == 1u64) {
-                        true -> {
-                            key.seg0 == prefix.seg0
-                        },
-                        false -> {
-                            key.seg0 == prefix.seg0 && key.seg1 == prefix.seg1
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine key_lt(
-    a: ReferentKey,
-    b: ReferentKey
-) -> bool8 {
-    transition (a.opaque_identity != b.opaque_identity) {
-        true -> {
-            a.opaque_identity < b.opaque_identity
-        },
-        false -> {
-            transition (a.path_len == 0u64 && b.path_len == 0u64) {
-                true -> false,
-                false -> {
-                    transition (a.path_len == 0u64) {
+machine resident_range(
+    steps: @[|cap|::PathSegmentEntry],
+    residents: @[ResidentReference],
+    carrier: ReferentKey,
+    index: u64,
+    start: u64,
+    end: u64
+) -> ResidentRange
+    requires index <= residents.length
+    terminates by residents.length - index {
+    let bad: ResidentRange = ResidentRange { ok: false, start: 0, end: 0 };
+    transition {
+        index == residents.length -> ResidentRange { ok: true, start: start, end: end },
+        _ -> {
+            let key: ReferentKey = residents[index].descriptor;
+            let path: |cap|::PathSpan = key.path;
+            match {
+                path.start > path.end || path.end > steps.length -> bad,
+                _ -> {
+                    let value: @[|cap|::PathSegmentEntry] = @steps[path.start..path.end];
+                    let ordered: bool8 = match index == 0 {
                         true -> true,
                         false -> {
-                            transition (b.path_len == 0u64) {
-                                true -> false,
-                                false -> {
-                                    transition (a.seg0 != b.seg0) {
-                                        true -> {
-                                            a.seg0 < b.seg0
-                                        },
-                                        false -> {
-                                            transition (a.path_len == 1u64 && b.path_len == 1u64) {
-                                                true -> false,
-                                                false -> {
-                                                    transition (a.path_len == 1u64) {
-                                                        true -> true,
-                                                        false -> {
-                                                            transition (b.path_len == 1u64) {
-                                                                true -> false,
-                                                                false -> {
-                                                                    a.seg1 < b.seg1
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            let prev: ReferentKey = residents[index - 1].descriptor;
+                            prev.opaque_identity < key.opaque_identity || (prev.opaque_identity == key.opaque_identity && prev.path.start <= prev.path.end
+                                && prev.path.end <= steps.length && |cap|::compare_paths(@steps[prev.path.start..prev.path.end], value, 0) == |cap|::CMP_LESS)
                         }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Binary search lower bound matching BTreeMap::range(prefix..).
-machine lower_bound_referent_loop(
-    keys: [ReferentKey; 8],
-    count: u64,
-    lo: u64,
-    span: u64,
-    target: ReferentKey
-) -> u64
-    requires count <= MAX_REFERENTS
-    requires lo <= count
-    requires span <= count - lo
-    terminates by span {
-    match span == 0u64 {
-        true -> lo,
-        false -> {
-            let span_minus_one: u64 = span - 1u64;
-            let half: u64 = span / 2u64;
-            match half <= span_minus_one && half < count - lo {
-                false -> lo,
-                true -> {
-                    let mid: u64 = lo + half;
-                    match key_lt(keys[mid], target) {
-                        true -> lower_bound_referent_loop(keys, count, mid + 1u64, span_minus_one - half, target),
-                        false -> lower_bound_referent_loop(keys, count, lo, half, target)
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Prefix-bounded count matching `range(prefix..).take_while(starts_with(prefix)).count()`.
-machine count_prefix_from_loop(
-    keys: [ReferentKey; 8],
-    count: u64,
-    idx: u64,
-    prefix: ReferentKey,
-    acc: u64
-) -> u64
-    requires count <= MAX_REFERENTS && idx <= count && acc <= idx
-    terminates by count - idx {
-    transition (idx == count) {
-        true -> acc,
-        false -> {
-            transition (!key_starts_with_prefix(keys[idx], prefix)) {
-                true -> acc,
-                false -> count_prefix_from_loop(keys, count, idx + 1u64, prefix, acc + 1u64)
-            }
-        }
-    }
-}
-
-public machine count_resident_referents(
-    sorted_keys: [ReferentKey; 8],
-    key_count: u64,
-    carrier_prefix: ReferentKey
-) -> u64
-    requires key_count <= MAX_REFERENTS {
-    transition (key_count == 0u64) {
-        true -> 0u64,
-        false -> {
-            let first: ReferentKey = sorted_keys[0u64];
-            let last: ReferentKey = sorted_keys[key_count - 1u64];
-            transition (carrier_prefix.opaque_identity < first.opaque_identity || carrier_prefix.opaque_identity > last.opaque_identity) {
-                true -> 0u64,
-                false -> {
-                    transition (key_starts_with_prefix(first, carrier_prefix)) {
-                        true -> count_prefix_from_loop(sorted_keys, key_count, 0u64, carrier_prefix, 0u64),
-                        false -> {
-                            let last_index: u64 = key_count - 1u64;
-                            let start: u64 = match !key_lt(first, carrier_prefix) {
-                                true -> 0u64,
-                                false ->
-                                    match key_lt(last, carrier_prefix) {
-                                        true -> key_count,
-                                        false ->
-                                            match last_index <= 1u64 {
-                                                true -> 1u64,
-                                                false -> lower_bound_referent_loop(sorted_keys, key_count, 1u64, last_index - 1u64, carrier_prefix)
-                                            }
-                                    }
-                            };
-                            transition (start > key_count) {
-                                true -> 0u64,
-                                false -> count_prefix_from_loop(sorted_keys, key_count, start, carrier_prefix, 0u64)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `validate_reference_return` structural/roster/leaf-count invariants.
-public machine validate_return_counts(
-    sorted_keys: [ReferentKey; 8],
-    key_count: u64,
-    carrier_prefix: ReferentKey,
-    declared_sources_len: u64,
-    result_is_reference_shape: bool8,
-    expected_backings_len: u64,
-    active_matched_count: u64
-) -> ReturnValidationResult
-    requires key_count <= MAX_REFERENTS {
-    let resident: u64 = count_resident_referents(sorted_keys, key_count, carrier_prefix);
-    transition (declared_sources_len == 0u64) {
-        true -> {
-            transition (resident != 0u64 || result_is_reference_shape) {
-                true -> ReturnValidationResult {
-                        ok: false,
-                        resident_count: resident,
-                        error_code: RET_UNDECLARED_SOURCE
-                    },
-                false -> ReturnValidationResult { ok: true, resident_count: 0u64, error_code: RET_OK }
-            }
-        },
-        false -> {
-            transition (expected_backings_len != declared_sources_len) {
-                true -> ReturnValidationResult {
-                        ok: false,
-                        resident_count: resident,
-                        error_code: RET_ROSTER_MISMATCH
-                    },
-                false -> {
-                    transition (active_matched_count != resident) {
-                        true -> ReturnValidationResult {
-                                ok: false,
-                                resident_count: resident,
-                                error_code: RET_MISSING_OR_EXTRA_LEAVES
-                            },
-                        false -> ReturnValidationResult { ok: true, resident_count: resident, error_code: RET_OK }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Mirrors `capture_entry_reference_backings` storage cell budget accounting.
-machine sum_source_cells_loop(
-    source_lens: [u64; 8],
-    count: u64,
-    idx: u64,
-    acc: u64
-) -> u64
-    requires count <= MAX_REFERENTS && idx <= count
-    terminates by count - idx {
-    transition (idx == count) {
-        true -> acc,
-        false -> {
-            let slen: u64 = source_lens[idx];
-            transition (acc > U64_MAX_RR - 1u64) {
-                true -> U64_MAX_RR,
-                false -> {
-                    let plus_one: u64 = acc + 1u64;
-                    transition (plus_one > U64_MAX_RR - slen) {
-                        true -> U64_MAX_RR,
-                        false -> sum_source_cells_loop(source_lens, count, idx + 1u64, plus_one + slen)
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine entry_backing_cell_budget(
-    source_lens: [u64; 8],
-    origin_count: u64,
-    structural_param_count: u64
-) -> u64
-    requires origin_count <= MAX_REFERENTS {
-    let base: u64 = sum_source_cells_loop(source_lens, origin_count, 0u64, 0u64);
-    transition (base == U64_MAX_RR || base > U64_MAX_RR - structural_param_count) {
-        true -> U64_MAX_RR,
-        false -> {
-            base + structural_param_count
-        }
-    }
-}
-
-// =========================================================================
-// Unbounded slice-backed referent counting, return validation, & cell budget
-// (removes MAX_REFERENTS = 8)
-// =========================================================================
-
-machine lower_bound_referent_slice_loop(
-    keys: @[ReferentKey],
-    low_index: u64,
-    high_index: u64,
-    target: ReferentKey
-) -> u64
-    requires high_index <= keys.length
-    requires low_index <= high_index
-    ensures result <= high_index
-    terminates by high_index - low_index {
-    transition (low_index == high_index) {
-        true -> low_index,
-        false -> {
-            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
-            transition (key_lt(keys[middle_index], target)) {
-                true -> {
-                    let next_low: u64 = middle_index + 1u64;
-                    transition (high_index - next_low < high_index - low_index) {
-                        true -> lower_bound_referent_slice_loop(keys, next_low, high_index, target),
-                        false -> high_index
-                    }
-                },
-                false -> {
-                    transition (middle_index - low_index < high_index - low_index) {
-                        true -> lower_bound_referent_slice_loop(keys, low_index, middle_index, target),
-                        false -> middle_index
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine count_prefix_slice_loop(
-    keys: @[ReferentKey],
-    key_count: u64,
-    key_index: u64,
-    prefix: ReferentKey,
-    matched_count: u64
-) -> u64
-    requires key_count <= keys.length
-    requires key_index <= key_count
-    terminates by key_count - key_index {
-    transition (key_index == key_count) {
-        true -> matched_count,
-        false -> {
-            transition (!key_starts_with_prefix(keys[key_index], prefix)) {
-                true -> matched_count,
-                false -> {
-                    let next_matched: u64 = match matched_count < U64_MAX_RR {
-                        true -> matched_count + 1u64,
-                        false -> matched_count
                     };
-                    count_prefix_slice_loop(keys, key_count, key_index + 1u64, prefix, next_matched)
-                }
-            }
-        }
-    }
-}
-
-public machine count_resident_referents_slice(
-    sorted_keys: @[ReferentKey],
-    key_count: u64,
-    carrier_prefix: ReferentKey
-) -> u64 {
-    transition (key_count == 0u64 || key_count > sorted_keys.length) {
-        true -> 0u64,
-        false -> {
-            let first: ReferentKey = sorted_keys[0u64];
-            let last: ReferentKey = sorted_keys[key_count - 1u64];
-            transition (carrier_prefix.opaque_identity < first.opaque_identity || carrier_prefix.opaque_identity > last.opaque_identity) {
-                true -> 0u64,
-                false -> {
-                    transition (key_starts_with_prefix(first, carrier_prefix)) {
-                        true -> count_prefix_slice_loop(sorted_keys, key_count, 0u64, carrier_prefix, 0u64),
-                        false -> {
-                            let start_index: u64 = lower_bound_referent_slice_loop(sorted_keys, 0u64, key_count, carrier_prefix);
-                            count_prefix_slice_loop(sorted_keys, key_count, start_index, carrier_prefix, 0u64)
-                        }
+                    match {
+                        !ordered || !|cap|::valid_path(value, 0) -> bad,
+                        key.opaque_identity == carrier.opaque_identity && |cap|::covers_prefix(value, steps, carrier.path) -> {
+                            let first: u64 = match start == end {
+                                true -> index,
+                                false -> start
+                            };
+                            resident_range(steps, residents, carrier, index + 1, first, index + 1)
+                        },
+                        _ -> resident_range(steps, residents, carrier, index + 1, start, end)
                     }
                 }
             }
@@ -381,49 +101,96 @@ public machine count_resident_referents_slice(
     }
 }
 
-public machine validate_return_counts_slice(
-    sorted_keys: @[ReferentKey],
-    key_count: u64,
-    carrier_prefix: ReferentKey,
-    declared_sources_len: u64,
-    result_is_reference_shape: bool8,
-    expected_backings_len: u64,
-    active_matched_count: u64
-) -> ReturnValidationResult {
-    transition (key_count > sorted_keys.length) {
-        true -> ReturnValidationResult {
-                ok: false,
-                resident_count: 0u64,
-                error_code: RET_ROSTER_MISMATCH
-            },
-        false -> {
-            let resident: u64 = count_resident_referents_slice(sorted_keys, key_count, carrier_prefix);
-            transition (declared_sources_len == 0u64) {
+// A trailing case names the same storage as its enclosing sum.
+machine storage_length(
+    path: @[|cap|::PathSegmentEntry]
+) -> u64
+    ensures result <= path.length {
+    transition {
+        path.length > 0 && path[path.length - 1].kind == |cap|::PATH_SEGMENT_CASE -> path.length - 1,
+        _ -> path.length
+    }
+}
+
+const ACTIVE: u8 = 0;
+const INACTIVE: u8 = 1;
+const INVALID: u8 = 2;
+
+machine select_case(
+    steps: @[|cap|::PathSegmentEntry],
+    cases: @[CaseSelection],
+    home: @[|cap|::PathSegmentEntry],
+    expected: u64,
+    index: u64,
+    found: u8
+) -> u8
+    requires index <= cases.length
+    terminates by cases.length - index {
+    transition {
+        index == cases.length -> found,
+        !valid_span(steps, cases[index].home) -> INVALID,
+        !|cap|::path_matches(home, steps, cases[index].home) -> select_case(steps, cases, home, expected, index + 1, found),
+        found != INVALID -> INVALID,
+        _ -> {
+            let selected: u8 = match cases[index].selected == expected {
+                true -> ACTIVE,
+                false -> INACTIVE
+            };
+            select_case(steps, cases, home, expected, index + 1, selected)
+        }
+    }
+}
+
+machine membership(
+    steps: @[|cap|::PathSegmentEntry],
+    cases: @[CaseSelection],
+    path: @[|cap|::PathSegmentEntry],
+    index: u64
+) -> u8
+    requires index <= path.length
+    terminates by path.length - index {
+    transition {
+        index == path.length -> ACTIVE,
+        path[index].kind != |cap|::PATH_SEGMENT_CASE -> membership(steps, cases, path, index + 1),
+        _ -> {
+            let prefix: @[|cap|::PathSegmentEntry] = @path[..index];
+            let selected: u8 = select_case(steps, cases, @prefix[..storage_length(prefix)], path[index].value, 0, INVALID);
+            match selected == ACTIVE {
+                true -> membership(steps, cases, path, index + 1),
+                false -> selected
+            }
+        }
+    }
+}
+
+machine find_descriptor(
+    steps: @[|cap|::PathSegmentEntry],
+    residents: @[ResidentReference],
+    prefix: u64,
+    suffix: @[|cap|::PathSegmentEntry],
+    low: u64,
+    high: u64
+) -> u64
+    requires low <= high && high <= residents.length
+    terminates by high - low {
+    transition {
+        low == high -> residents.length,
+        _ -> {
+            let mid: u64 = low + (high - low) / 2;
+            match mid >= low && mid < high {
+                false -> residents.length,
                 true -> {
-                    transition (resident != 0u64 || result_is_reference_shape) {
-                        true -> ReturnValidationResult {
-                                ok: false,
-                                resident_count: resident,
-                                error_code: RET_UNDECLARED_SOURCE
-                            },
-                        false -> ReturnValidationResult { ok: true, resident_count: 0u64, error_code: RET_OK }
-                    }
-                },
-                false -> {
-                    transition (expected_backings_len != declared_sources_len) {
-                        true -> ReturnValidationResult {
-                                ok: false,
-                                resident_count: resident,
-                                error_code: RET_ROSTER_MISMATCH
-                            },
-                        false -> {
-                            transition (active_matched_count != resident) {
-                                true -> ReturnValidationResult {
-                                        ok: false,
-                                        resident_count: resident,
-                                        error_code: RET_MISSING_OR_EXTRA_LEAVES
-                                    },
-                                false -> ReturnValidationResult { ok: true, resident_count: resident, error_code: RET_OK }
+                    let span: |cap|::PathSpan = residents[mid].descriptor.path;
+                    match {
+                        span.start > span.end || span.end > steps.length -> residents.length,
+                        prefix > span.end - span.start -> residents.length,
+                        _ -> {
+                            let order: u8 = |cap|::compare_paths(@steps[span.start + prefix..span.end], suffix, 0);
+                            match {
+                                order == |cap|::CMP_LESS -> find_descriptor(steps, residents, prefix, suffix, mid + 1, high),
+                                order == |cap|::CMP_GREATER -> find_descriptor(steps, residents, prefix, suffix, low, mid),
+                                order == |cap|::CMP_EQUAL -> mid,
+                                _ -> residents.length
                             }
                         }
                     }
@@ -433,16 +200,177 @@ public machine validate_return_counts_slice(
     }
 }
 
-machine sum_source_cells_slice_loop(
+machine matches_row(
+    steps: @[|cap|::PathSegmentEntry],
+    items: @[ReferenceBackingEntry],
+    leaf: ReturnLeaf,
+    actual: ReferenceBackingEntry,
+    index: u64,
+    matched: bool8
+) -> u8
+    requires index <= items.length
+    terminates by items.length - index {
+    transition {
+        index == items.length ->
+            match matched {
+                true -> RET_OK,
+                false -> RET_WRONG_BACKING
+            },
+        actual.path.start > actual.path.end || actual.path.end > steps.length -> RET_MALFORMED,
+        _ -> {
+            let expected: ReferenceBackingEntry = items[index];
+            match {
+                !valid_span(steps, expected.path) || !|ob|::access_covers(expected.access, leaf.access) -> RET_MALFORMED,
+                _ -> {
+                    let same: bool8 = expected.opaque_identity == actual.opaque_identity && expected.structural_type == actual.structural_type
+                        && |cap|::path_matches(@steps[actual.path.start..actual.path.end], steps, expected.path);
+                    matches_row(steps, items, leaf, actual, index + 1, matched || same)
+                }
+            }
+        }
+    }
+}
+
+// Distinct case alternatives may name the same home, but a leaf cannot
+// describe both a sum payload and its enclosing home as separate references.
+machine same_leaf(
+    steps: @[|cap|::PathSegmentEntry],
+    path: @[|cap|::PathSegmentEntry],
+    previous: |cap|::PathSpan
+) -> bool8 {
+    transition {
+        previous.start > previous.end || previous.end > steps.length -> true,
+        _ -> {
+            let other: @[|cap|::PathSegmentEntry] = @steps[previous.start..previous.end];
+            match path.length == other.length {
+                true -> |cap|::compare_paths(path, other, 0) == |cap|::CMP_EQUAL,
+                false -> |cap|::compare_paths(@path[..storage_length(path)], @other[..storage_length(other)], 0) == |cap|::CMP_EQUAL
+            }
+        }
+    }
+}
+
+machine duplicate_path(
+    steps: @[|cap|::PathSegmentEntry],
+    previous: @[ReturnLeaf],
+    path: @[|cap|::PathSegmentEntry],
+    index: u64
+) -> bool8
+    requires index <= previous.length
+    terminates by previous.length - index {
+    transition {
+        index == previous.length -> false,
+        same_leaf(steps, path, previous[index].path) -> true,
+        _ -> duplicate_path(steps, previous, path, index + 1)
+    }
+}
+
+// Only the live prefix of each table is passed. Rows contain projected alternatives
+// in signature order, including a row for each inactive case.
+public machine validate_reference_return(
+    steps: @[|cap|::PathSegmentEntry],
+    carrier: ReferentKey,
+    reference_result: bool8,
+    leaves: @[ReturnLeaf],
+    cases: @[CaseSelection],
+    residents: @[ResidentReference],
+    rows: @[BackingRowSpan],
+    items: @[ReferenceBackingEntry]
+) -> u8 {
+    let scope: ResidentRange = resident_range(steps, residents, carrier, 0, 0, 0);
+    transition {
+        !scope.ok || scope.start > scope.end || scope.end > residents.length -> RET_MALFORMED,
+        carrier.path.start > carrier.path.end || !valid_span(steps, carrier.path) -> RET_MALFORMED,
+        leaves.length == 0 && (reference_result || scope.start != scope.end) -> RET_UNDECLARED_SOURCE,
+        leaves.length != rows.length -> RET_ROSTER_MISMATCH,
+        reference_result && leaves.length != 1 -> RET_MALFORMED,
+        reference_result && leaves.length == 1 && leaves[0].path.start != leaves[0].path.end -> RET_MALFORMED,
+        _ -> validate_leaves(steps, carrier.path.end - carrier.path.start, leaves, cases, @residents[scope.start..scope.end], rows, items, 0, 0, 0)
+    }
+}
+
+machine validate_active_leaf(
+    steps: @[|cap|::PathSegmentEntry],
+    prefix: u64,
+    residents: @[ResidentReference],
+    leaf: ReturnLeaf,
+    path: @[|cap|::PathSegmentEntry],
+    row: @[ReferenceBackingEntry]
+) -> u8 {
+    let index: u64 = find_descriptor(steps, residents, prefix, @path[..storage_length(path)], 0, residents.length);
+    transition {
+        row.length == 0 -> RET_MALFORMED,
+        index >= residents.length -> RET_MISSING_OR_EXTRA_LEAVES,
+        _ -> {
+            let actual: ReferenceBackingEntry = residents[index].backing;
+            match {
+                !valid_span(steps, actual.path) -> RET_MALFORMED,
+                actual.structural_type != leaf.referent_type || !|ob|::access_covers(actual.access, leaf.access) -> RET_WRONG_BACKING,
+                _ -> matches_row(steps, row, leaf, actual, 0, false)
+            }
+        }
+    }
+}
+
+machine validate_leaves(
+    steps: @[|cap|::PathSegmentEntry],
+    prefix: u64,
+    leaves: @[ReturnLeaf],
+    cases: @[CaseSelection],
+    residents: @[ResidentReference],
+    rows: @[BackingRowSpan],
+    items: @[ReferenceBackingEntry],
+    ordinal: u64,
+    cursor: u64,
+    active: u64
+) -> u8
+    requires leaves.length == rows.length && ordinal <= leaves.length && active <= residents.length
+    terminates by leaves.length - ordinal {
+    transition {
+        ordinal == leaves.length ->
+            match {
+                cursor != items.length -> RET_ROSTER_MISMATCH,
+                active == residents.length -> RET_OK,
+                _ -> RET_MISSING_OR_EXTRA_LEAVES
+            },
+        _ -> {
+            let leaf: ReturnLeaf = leaves[ordinal];
+            let span: |cap|::PathSpan = leaf.path;
+            let row: BackingRowSpan = rows[ordinal];
+            match {
+                span.start > span.end || span.end > steps.length -> RET_MALFORMED,
+                row.start != cursor || cursor > items.length -> RET_ROSTER_MISMATCH,
+                row.len > items.length - cursor -> RET_ROSTER_MISMATCH,
+                _ -> {
+                    let path: @[|cap|::PathSegmentEntry] = @steps[span.start..span.end];
+                    let selected: u8 = membership(steps, cases, path, 0);
+                    let next: u64 = cursor + row.len;
+                    match {
+                        !|cap|::valid_path(path, 0) || duplicate_path(steps, @leaves[..ordinal], path, 0) || selected == INVALID -> RET_MALFORMED,
+                        selected == INACTIVE -> validate_leaves(steps, prefix, leaves, cases, residents, rows, items, ordinal + 1, next, active),
+                        active >= residents.length -> RET_MISSING_OR_EXTRA_LEAVES,
+                        _ -> {
+                            let status: u8 = validate_active_leaf(steps, prefix, residents, leaf, path, @items[cursor..next]);
+                            match status == RET_OK {
+                                false -> status,
+                                true -> validate_leaves(steps, prefix, leaves, cases, residents, rows, items, ordinal + 1, next, active + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sum_source_cells(
     source_lens: @[u64],
-    origin_count: u64,
     origin_index: u64,
     accumulated: u64
 ) -> u64
-    requires origin_count <= source_lens.length
-    requires origin_index <= origin_count
-    terminates by origin_count - origin_index {
-    transition (origin_index == origin_count) {
+    requires origin_index <= source_lens.length
+    terminates by source_lens.length - origin_index {
+    transition (origin_index == source_lens.length) {
         true -> accumulated,
         false -> {
             let source_len: u64 = source_lens[origin_index];
@@ -453,7 +381,7 @@ machine sum_source_cells_slice_loop(
                     let headroom: u64 = U64_MAX_RR - plus_one;
                     transition (source_len <= headroom) {
                         false -> U64_MAX_RR,
-                        true -> sum_source_cells_slice_loop(source_lens, origin_count, origin_index + 1u64, plus_one + source_len)
+                        true -> sum_source_cells(source_lens, origin_index + 1u64, plus_one + source_len)
                     }
                 }
             }
@@ -461,34 +389,11 @@ machine sum_source_cells_slice_loop(
     }
 }
 
-public machine entry_backing_cell_budget_slice(
+public machine entry_backing_cell_budget(
     source_lens: @[u64],
-    origin_count: u64,
     structural_param_count: u64
 ) -> u64 {
-    transition (origin_count > source_lens.length) {
-        true -> U64_MAX_RR,
-        false -> {
-            let base: u64 = sum_source_cells_slice_loop(source_lens, origin_count, 0u64, 0u64);
-            transition (base == U64_MAX_RR || base > U64_MAX_RR - structural_param_count) {
-                true -> U64_MAX_RR,
-                false -> base + structural_param_count
-            }
-        }
-    }
-}
-
-// =========================================================================
-// ReferenceBackingRows flat CSR table (`memory/references.rs`, #21110)
-// =========================================================================
-
-public data ReferenceBackingEntry [copy] {
-    opaque_identity: u64;
-    path_len: u64;
-    seg0: u64;
-    seg1: u64;
-    structural_type: u64;
-    access: u8;
+    sum_source_cells(source_lens, 0, structural_param_count)
 }
 
 public data BackingRowSpan [copy] {
@@ -577,53 +482,6 @@ public machine backing_rows_get_row(
             transition s_start <= state.item_count && s_len <= state.item_count - s_start {
                 false -> BackingRowLookupResult { ok: false, span: BackingRowSpan { start: 0u64, len: 0u64 } },
                 true -> BackingRowLookupResult { ok: true, span: s }
-            }
-        }
-    }
-}
-
-// Mirrors `validate_reference_return` ordinal row query over `ReferenceBackingRows::row(ordinal)`.
-public machine backing_rows_row_contains_backing(
-    state: BackingRowsState,
-    spans: @[BackingRowSpan],
-    items: @[ReferenceBackingEntry],
-    row_index: u64,
-    opaque_identity: u64,
-    structural_type: u64,
-    required_access: u8
-) -> bool8 {
-    let lookup: BackingRowLookupResult = backing_rows_get_row(state, spans, row_index);
-    transition lookup.ok && state.item_count <= items.length {
-        false -> false,
-        true -> {
-            let start: u64 = lookup.span.start;
-            let len: u64 = lookup.span.len;
-            transition start <= items.length && len <= items.length - start {
-                false -> false,
-                true -> scan_row(items, start, start + len, opaque_identity, structural_type, required_access)
-            }
-        }
-    }
-
-    machine scan_row(
-        entries: @[ReferenceBackingEntry],
-        idx: u64,
-        end: u64,
-        identity: u64,
-        ty: u64,
-        acc: u8
-    ) -> bool8
-        requires end <= entries.length
-        requires idx <= end
-        terminates by end - idx {
-        transition idx < end {
-            false -> false,
-            true -> {
-                let e: ReferenceBackingEntry = entries[idx];
-                transition e.opaque_identity == identity && e.structural_type == ty && e.access == acc {
-                    true -> true,
-                    false -> scan_row(entries, idx + 1u64, end, identity, ty, acc)
-                }
             }
         }
     }
