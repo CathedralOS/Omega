@@ -47,6 +47,7 @@ mod admission;
 pub mod auto_vectorize;
 mod dataflow;
 pub mod feature_availability;
+pub mod function_machine_context;
 mod inputs;
 pub mod loop_optimization;
 mod precolored;
@@ -64,6 +65,7 @@ pub use feature_availability::{
     AvailableFeatures, FeatureAvailability, analyze_feature_availability,
     analyze_feature_availability_with_entry, compute_x86_entry_avx_proven,
 };
+pub use function_machine_context::FunctionMachineContext;
 pub use inputs::work_accounting;
 pub use precolored::{fixed_precolored_intervals, fixed_precolored_split_requirements};
 pub use recovery::{recovery_classification, rewriting, spill_choice};

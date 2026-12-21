@@ -937,7 +937,7 @@ fn entry_block_unconditionally_executes_vec256(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use register_model::{RegisterClassId, RegisterConstraintKey, RegisterOperandAccess};
     use selected_instructions::{
@@ -1089,11 +1089,33 @@ mod tests {
         let prerequisite = CpuFeature::X86_64(implied);
         let sse2 = CpuFeature::X86_64(X86TargetFeature::Sse2);
 
+        let function = guarded_function(probe);
+        let availability = analyze_feature_availability(&function, baseline_x86_policies());
+
+        assert!(availability.is_available_at_block(block_id(0), sse2));
+        assert!(!availability.is_available_at_block(block_id(0), tested));
+
+        // Taken branch establishes the tested feature and its prerequisite.
+        assert!(availability.is_available_at_block(block_id(1), tested));
+        assert!(availability.is_available_at_block(block_id(1), prerequisite));
+
+        // Fallback branch remains at baseline.
+        assert!(!availability.is_available_at_block(block_id(2), tested));
+        assert!(availability.is_available_at_block(block_id(2), sse2));
+
+        // The unguarded predecessor removes both additional features.
+        assert!(!availability.is_available_at_block(block_id(3), tested));
+        assert!(!availability.is_available_at_block(block_id(3), prerequisite));
+        assert!(availability.is_available_at_block(block_id(3), sse2));
+    }
+
+    pub(crate) fn guarded_function(probe: X86TargetFeature) -> SelectedFunction {
+        let tested = CpuFeature::X86_64(probe);
         // bb0: r0 = CpuFeatureProbe(probe); CompareI64Zero(r0); branch -> bb1 (tested), bb2 (fallback)
         // bb1: jump bb3
         // bb2: jump bb3
         // bb3: return (unguarded join -> falls back to baseline)
-        let function = build_function(
+        build_function(
             1,
             vec![
                 SelectedBlock {
@@ -1142,25 +1164,7 @@ mod tests {
                     terminator: return_terminator(5),
                 },
             ],
-        );
-
-        let availability = analyze_feature_availability(&function, baseline_x86_policies());
-
-        assert!(availability.is_available_at_block(block_id(0), sse2));
-        assert!(!availability.is_available_at_block(block_id(0), tested));
-
-        // Taken branch establishes the tested feature and its prerequisite.
-        assert!(availability.is_available_at_block(block_id(1), tested));
-        assert!(availability.is_available_at_block(block_id(1), prerequisite));
-
-        // Fallback branch remains at baseline.
-        assert!(!availability.is_available_at_block(block_id(2), tested));
-        assert!(availability.is_available_at_block(block_id(2), sse2));
-
-        // The unguarded predecessor removes both additional features.
-        assert!(!availability.is_available_at_block(block_id(3), tested));
-        assert!(!availability.is_available_at_block(block_id(3), prerequisite));
-        assert!(availability.is_available_at_block(block_id(3), sse2));
+        )
     }
 
     #[test]
