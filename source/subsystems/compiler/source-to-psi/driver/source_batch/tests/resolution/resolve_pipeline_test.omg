@@ -4782,3 +4782,14 @@ public machine test_ranked_forward_result()
     let invalid: @[u8] = "machine bounded(input: i32) -> i32 requires input >= 0 ensures result >= 0 { transition { _ -> step(input, 2) } machine step(value: i32, remaining: u64) -> i32 requires value >= 0 terminates by remaining ensures result >= 0 { transition remaining == 0 { true -> (-1i32), _ -> step(value, remaining - 1) } } } machine main() { let answer: i32 = bounded(4); }";
     require_ok(|envelope|::parse_through_check_text(invalid, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
 }
+
+public machine test_lifetime_record_defaults_require_a_zeroable_active_case()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage06Workspace;
+    let empty: @[u8] = "data Slot<'input> { case Missing; case Present(values: @'input [u8]); } data List<'input> { slots: [Slot<'input>; 2]; } machine main() { let items: List; let copy: List = items; }";
+    require_ok(|envelope|::parse_through_check_text(empty, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let borrowed: @[u8] = "data Slot<'input> { case Present(values: @'input [u8]); case Missing; } data List<'input> { slots: [Slot<'input>; 2]; } machine main() { let items: List; let copy: List = items; }";
+    require_ok(|envelope|::parse_through_check_text(borrowed, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
+}
