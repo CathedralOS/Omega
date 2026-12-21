@@ -32,6 +32,24 @@ fn resolve_source(source: &str) -> Vec<ResolveRefusalKind> {
 }
 
 #[test]
+fn nested_operator_chains_resolve_both_sides_of_the_call() {
+    let source = "
+        machine take(value: u64) -> u64 { value }
+        machine sum(left: u64, right: u64) -> u64 { take(left + 1) + right }
+    ";
+    assert_eq!(resolve_source(source), []);
+    for invalid in [
+        source.replace("left +", "missing +"),
+        source.replace("+ right", "+ missing"),
+    ] {
+        assert_eq!(
+            resolve_source(&invalid),
+            [ResolveRefusalKind::UndeclaredIdentifier]
+        );
+    }
+}
+
+#[test]
 fn trait_parents_inherit_members_and_refuse_unknown_member() {
     let positive = r#"
 data NoState {}

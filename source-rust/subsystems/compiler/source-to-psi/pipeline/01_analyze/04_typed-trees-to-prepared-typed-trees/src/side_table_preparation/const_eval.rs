@@ -290,19 +290,49 @@ pub(super) fn prepare_called_extents(
     }
 }
 
-#[inline]
-pub(super) fn is_marked_non_const(bits: &[u64], slot: u32) -> bool {
-    let word = (slot as usize) >> 6;
-    bits.get(word)
-        .is_some_and(|mask| (*mask & (1u64 << (slot & 63))) != 0)
+// During domain and body traversal most slots are first visits. Avoid a
+// random hash probe per visit. Store the row position because
+// record_expression_const can replace a row's value in place.
+pub(super) struct FoldIndex {
+    rows: Vec<u32>, // One-based positions in prepared.expression_consts.
+    indexed: usize,
+    non_constant: Vec<u64>,
 }
 
-#[inline]
-pub(super) fn mark_non_const(bits: &mut [u64], slot: u32) {
-    let word = (slot as usize) >> 6;
-    if let Some(mask) = bits.get_mut(word) {
-        *mask |= 1u64 << (slot & 63);
+impl FoldIndex {
+    pub(super) fn new(count: usize) -> Self {
+        Self {
+            rows: vec![0; count],
+            indexed: 0,
+            non_constant: vec![0; count.div_ceil(64)],
+        }
     }
+
+    fn constant(&mut self, prepared: &PreparedSideTable, slot: u32) -> Option<ConstValueId> {
+        // Also observe writes from untracked initializers and specialized environments.
+        let entries = &prepared.expression_consts;
+        for entry in &entries[self.indexed..] {
+            self.indexed += 1;
+            self.rows[entry.expression_slot as usize] = self.indexed as u32;
+        }
+        let position = self.rows[slot as usize].checked_sub(1)?;
+        Some(entries[position as usize].value_id)
+    }
+}
+
+#[test]
+fn fold_lookup_observes_new_slots_and_replaced_values() {
+    let mut prepared = PreparedSideTable::new();
+    let mut folds = FoldIndex::new(66);
+    let first = prepared.push_const_value(PreparedConstValue::Uint(9));
+    let second = prepared.push_const_value(PreparedConstValue::Uint(11));
+    prepared.record_expression_const(65, first);
+    assert_eq!(folds.constant(&prepared, 65), Some(first));
+    assert_eq!(folds.constant(&prepared, 0), None);
+    prepared.record_expression_const(0, first);
+    prepared.record_expression_const(65, second);
+    assert_eq!(folds.constant(&prepared, 0), Some(first));
+    assert_eq!(folds.constant(&prepared, 65), Some(second));
 }
 
 #[inline]
@@ -361,23 +391,28 @@ pub(super) fn evaluate_const_expression_in_env_tracked(
     prepared: &mut PreparedSideTable,
     expression: ExpressionHandle,
     context: ConstEvalContext<'_>,
-    mut non_const_exprs: Option<&mut [u64]>,
+    mut folds: Option<&mut FoldIndex>,
 ) -> Option<ConstValueId> {
     if !expression.is_valid() {
         return None;
     }
     let expression_slot = inputs.dense_index.expression_slot(expression)?;
     let track_non_const = context.spec_const_env.is_empty() && !context.require_const;
-    if track_non_const
-        && let Some(bits) = non_const_exprs.as_deref()
-        && is_marked_non_const(bits, expression_slot)
-    {
-        return None;
-    }
-    if context.spec_const_env.is_empty()
-        && let Some(existing) = prepared.expression_const_id(expression_slot)
-    {
-        return Some(existing);
+    if context.spec_const_env.is_empty() {
+        let existing = if let Some(index) = folds.as_deref_mut() {
+            if track_non_const
+                && index.non_constant[expression_slot as usize / 64] & (1 << (expression_slot % 64))
+                    != 0
+            {
+                return None;
+            }
+            index.constant(prepared, expression_slot)
+        } else {
+            prepared.expression_const_id(expression_slot)
+        };
+        if existing.is_some() {
+            return existing;
+        }
     }
 
     let result = evaluate_const_expression_inner(
@@ -386,13 +421,13 @@ pub(super) fn evaluate_const_expression_in_env_tracked(
         expression,
         expression_slot,
         context,
-        non_const_exprs.as_deref_mut(),
+        folds.as_deref_mut(),
     );
     if result.is_none()
         && track_non_const
-        && let Some(bits) = non_const_exprs
+        && let Some(index) = folds
     {
-        mark_non_const(bits, expression_slot);
+        index.non_constant[expression_slot as usize / 64] |= 1 << (expression_slot % 64);
     }
     result
 }
@@ -403,7 +438,7 @@ pub(super) fn evaluate_const_expression_inner(
     expression: ExpressionHandle,
     expression_slot: u32,
     context: ConstEvalContext<'_>,
-    mut non_const_exprs: Option<&mut [u64]>,
+    mut folds: Option<&mut FoldIndex>,
 ) -> Option<ConstValueId> {
     let IndexedPreparationInputs {
         syntax,
@@ -515,11 +550,7 @@ pub(super) fn evaluate_const_expression_inner(
         ExpressionNode::Block(block) => {
             if block.statements.is_empty() && block.tail.is_valid() {
                 let tail_id = evaluate_const_expression_in_env_tracked(
-                    inputs,
-                    prepared,
-                    block.tail,
-                    context,
-                    non_const_exprs,
+                    inputs, prepared, block.tail, context, folds,
                 )?;
                 if spec_const_env.is_empty() {
                     prepared.record_expression_const(expression_slot, tail_id);
@@ -547,7 +578,7 @@ pub(super) fn evaluate_const_expression_inner(
                     prepared,
                     element_expr,
                     context,
-                    non_const_exprs.as_deref_mut(),
+                    folds.as_deref_mut(),
                 )?;
                 evaluated_elements.push(prepared.const_value(element_id)?);
             }
@@ -568,7 +599,7 @@ pub(super) fn evaluate_const_expression_inner(
                     prepared,
                     field.value,
                     context,
-                    non_const_exprs.as_deref_mut(),
+                    folds.as_deref_mut(),
                 )?;
                 evaluated_fields.push((
                     field.name.as_str(syntax).to_owned(),
@@ -598,7 +629,7 @@ pub(super) fn evaluate_const_expression_inner(
                 prepared,
                 indexed.index,
                 context,
-                non_const_exprs.as_deref_mut(),
+                folds.as_deref_mut(),
             )?;
             let index_val = match prepared.const_value(index_id)? {
                 PreparedConstValue::Uint(value) => usize::try_from(value).ok(),
@@ -703,7 +734,7 @@ pub(super) fn evaluate_const_expression_inner(
                     prepared,
                     element_expr,
                     context,
-                    non_const_exprs,
+                    folds,
                 )?;
                 if spec_const_env.is_empty() {
                     prepared.record_expression_const(expression_slot, element_id);
@@ -820,7 +851,7 @@ pub(super) fn evaluate_const_expression_inner(
                         prepared,
                         field.value,
                         context,
-                        non_const_exprs,
+                        folds,
                     )?;
                     if spec_const_env.is_empty() {
                         prepared.record_expression_const(expression_slot, field_id);
@@ -862,7 +893,10 @@ pub(super) fn evaluate_const_expression_inner(
             return None;
         }
         ExpressionNode::Name { .. } => {
-            let symbol = resolved.expression_symbol(dense_index, expression)?;
+            let symbol = SymbolId::new(resolved_expression_symbol_by_slot(
+                resolved,
+                expression_slot,
+            )?)?;
             if let Some(&(_, value)) = spec_const_env
                 .iter()
                 .find(|(parameter, _)| *parameter == symbol)
@@ -896,7 +930,7 @@ pub(super) fn evaluate_const_expression_inner(
                 prepared,
                 unary.operand,
                 context,
-                non_const_exprs,
+                folds,
             )?;
             let operand_value = prepared.const_value(operand_id)?;
             match (unary.operator, operand_value) {
@@ -970,14 +1004,14 @@ pub(super) fn evaluate_const_expression_inner(
                     prepared,
                     binary.left,
                     context,
-                    non_const_exprs.as_deref_mut(),
+                    folds.as_deref_mut(),
                 )?;
                 let right_id = evaluate_const_expression_in_env_tracked(
                     inputs,
                     prepared,
                     binary.right,
                     context,
-                    non_const_exprs,
+                    folds,
                 )?;
                 let left_value = prepared.const_value(left_id)?;
                 let right_value = prepared.const_value(right_id)?;
@@ -1024,11 +1058,7 @@ pub(super) fn evaluate_const_expression_inner(
         }
         ExpressionNode::Cast(cast) => {
             let inner_id = evaluate_const_expression_in_env_tracked(
-                inputs,
-                prepared,
-                cast.value,
-                context,
-                non_const_exprs,
+                inputs, prepared, cast.value, context, folds,
             )?;
             let inner_value = prepared.const_value(inner_id)?;
             if is_deferred_layout_query_const(prepared, inner_value) {
@@ -1058,7 +1088,7 @@ pub(super) fn evaluate_const_expression_inner(
         }
         ExpressionNode::Call(call) => {
             if let Some(CallRouteKind::DataLayout(query)) = resolved
-                .call_route_for_expression(dense_index, expression)
+                .call_route_for_slot(expression_slot)
                 .map(|route| route.kind)
                 && call.arguments.is_empty()
             {

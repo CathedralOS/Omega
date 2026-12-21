@@ -46,6 +46,7 @@ pub(super) struct ResolveSink<'a> {
     dense_index: &'a DenseSyntaxIndex,
     pub(super) side_table: &'a mut ResolvedSideTable,
     member_types: Option<Vec<SymbolId>>, // Worklist populated by `bind_type_symbol` only during `resolve_member_types` queries.
+    pending_expressions: Vec<(ExpressionHandle, u16)>, // Shared stack for nested operator chains.
     recursion_depth: u16, // Current Rust call-stack depth across expression/type/statement/machine recursion.
     pub(super) current_item: Option<ItemHandle>, // Enclosing declaration item for resolution diagnostics.
 }
@@ -408,6 +409,7 @@ fn resolve(
             dense_index: &program.dense_index,
             side_table: &mut program.side_table,
             member_types: member.map(|_| Vec::new()),
+            pending_expressions: Vec::new(),
             recursion_depth: 0,
             current_item: None,
         };

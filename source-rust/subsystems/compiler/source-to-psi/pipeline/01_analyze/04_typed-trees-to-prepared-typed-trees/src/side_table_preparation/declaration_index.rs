@@ -122,6 +122,8 @@ pub(super) struct DeclarationIndex {
     // Sorted by (resolved symbol, source order). A symbol can have multiple
     // roots, and some lookups select the first root of a particular kind.
     roots_by_symbol: Vec<(u32, u32)>,
+    // Source-local aliases in root order, including declarations without a symbol.
+    aliases_by_source: Vec<(usize, u32)>,
     pub(super) consts: Vec<ConstDeclRecord>,
     pub(super) machines: Vec<MachineTemplateRecord>,
     pub(super) default_headers: Vec<Machine>,
@@ -188,6 +190,7 @@ impl DeclarationIndex {
             index.index_item(inputs, item_handle, Some(ordinal), 0, &[]);
         }
         index.roots_by_symbol.sort_unstable();
+        index.aliases_by_source.sort_unstable();
         for (type_ref_handle, node) in syntax.type_references.iter_type_references() {
             match node {
                 TypeReferenceNode::Named(ident) => {
@@ -509,13 +512,47 @@ impl DeclarationIndex {
                     });
                 }
             }
+            Item::TypeAlias(alias) => {
+                if let Some(ordinal) = root_ordinal
+                    && alias.type_parameters.is_empty()
+                {
+                    self.aliases_by_source
+                        .push((alias.name.source_span().source_id.0, ordinal));
+                }
+            }
             Item::Capability(_)
             | Item::Domain(_)
             | Item::Measure(_)
             | Item::Package(_)
-            | Item::Use(_)
-            | Item::TypeAlias(_) => {}
+            | Item::Use(_) => {}
         }
+    }
+
+    pub(super) fn local_alias_targets<'a>(
+        &'a self,
+        syntax: &'a SyntaxTrees,
+        name: &'a syntax_trees::identifier::Identifier,
+    ) -> impl Iterator<Item = TypeReferenceHandle> + 'a {
+        let source = name.source_span().source_id.0;
+        let start = self
+            .aliases_by_source
+            .partition_point(|&(key, _)| key < source);
+        self.aliases_by_source[start..]
+            .iter()
+            .take_while(move |&&(key, _)| key == source)
+            .filter_map(move |&(_, ordinal)| {
+                let Item::TypeAlias(alias) = syntax.root_item(syntax.roots.items[ordinal as usize])
+                else {
+                    unreachable!("only type aliases enter the source index");
+                };
+                (alias.name.as_str(syntax) == name.as_str(syntax)).then_some(
+                    if alias.expansion.is_valid() {
+                        alias.expansion
+                    } else {
+                        alias.authored_expansion
+                    },
+                )
+            })
     }
 
     pub(super) fn roots_for_symbol<'a>(
@@ -575,6 +612,11 @@ impl DeclarationIndex {
 
     #[inline]
     pub(super) fn const_by_symbol(&self, symbol_id: u32) -> Option<ConstDeclRecord> {
+        // Body-local symbols follow the declarations, so most names can
+        // bypass a binary search without indexing the whole symbol space.
+        if symbol_id > self.consts.last()?.symbol_id {
+            return None;
+        }
         let position = self
             .consts
             .binary_search_by_key(&symbol_id, |record| record.symbol_id)

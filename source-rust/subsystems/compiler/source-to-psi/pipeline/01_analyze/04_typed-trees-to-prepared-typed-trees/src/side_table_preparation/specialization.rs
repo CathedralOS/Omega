@@ -9,7 +9,7 @@ pub(super) fn close_specializations(
     index: &mut DeclarationIndex,
     prepared: &mut PreparedSideTable,
     worklist: &mut SpecializationWorklist,
-    non_const_exprs: &mut [u64],
+    folds: &mut FoldIndex,
 ) {
     let PreparationInputs {
         syntax,
@@ -22,6 +22,15 @@ pub(super) fn close_specializations(
     let mut call_type_args: Vec<u32> = Vec::new();
     let mut effective_caller_type_params: Vec<TypeParameter> = Vec::new();
     let mut effective_args: Vec<u32> = Vec::new();
+    let mut call_arg_refs = Vec::new();
+    // Each visit needs only the kind. Scatter the sparse entries once in
+    // insertion order, preserving the last coercion at a repeated slot.
+    let mut coercions = vec![None; dense_index.table_counts().expression_count];
+    for entry in &typed.coercions {
+        if let Some(slot) = coercions.get_mut(entry.expression_slot as usize) {
+            *slot = Some(entry.kind);
+        }
+    }
     let mut machine_expressions: Vec<(ExpressionHandle, u32)> = Vec::new();
 
     while let Some(next) = worklist.pop() {
@@ -201,9 +210,8 @@ pub(super) fn close_specializations(
                 .unwrap_or(NONE_SENTINEL);
 
             // 3. Specialized coercion.
-            let specialized_coercion = typed
-                .coercion_for_expression(global_slot)
-                .map_or(NONE_SENTINEL, |coercion| coercion.kind as u32);
+            let specialized_coercion =
+                coercions[global_slot as usize].map_or(NONE_SENTINEL, |kind| kind as u32);
 
             // 4. Specialized constant value.
             let indexed_inputs = inputs.with_index(index);
@@ -228,7 +236,7 @@ pub(super) fn close_specializations(
                         prepared,
                         expression,
                         default_const_context,
-                        Some(non_const_exprs),
+                        Some(folds),
                     )
                 })
             } else {
@@ -237,7 +245,7 @@ pub(super) fn close_specializations(
                     prepared,
                     expression,
                     default_const_context,
-                    Some(non_const_exprs),
+                    Some(folds),
                 )
             };
             prepared.set_specialized_expression(
@@ -251,7 +259,7 @@ pub(super) fn close_specializations(
 
             // 5. Call site target closure and generic specialization discovery.
             if let ExpressionNode::Call(call) = syntax.expressions.expression(expression) {
-                if let Some(route) = resolved.call_route_for_expression(dense_index, expression)
+                if let Some(route) = resolved.call_route_for_slot(global_slot)
                     && route.is_selection()
                 {
                     prepared.record_closed_call(
@@ -490,7 +498,9 @@ pub(super) fn close_specializations(
                     specialization_scope,
                     &mut call_type_args,
                 );
-                if let Some(callee_template) = index.machine_by_symbol(callee_symbol_id)
+                let direct_template = index.machine_by_symbol(callee_symbol_id);
+                if !explicit_static_args.is_empty()
+                    && let Some(callee_template) = direct_template
                     && let Some(callee_decl) = index.machine_syntax(syntax, callee_template)
                 {
                     let callee_tparams = syntax.items.type_parameters(callee_decl.type_parameters);
@@ -622,7 +632,7 @@ pub(super) fn close_specializations(
                 }
 
                 if let Some(default) = inherited {
-                    let template = index.machine_by_symbol(callee_symbol_id);
+                    let template = direct_template;
                     let application = typed.type_pool.row(default.trait_application);
                     if let (Some(template), Some(application)) = (template, application)
                         && matches!(template.body_source, MachineBodySource::TraitDefault { .. })
@@ -711,9 +721,8 @@ pub(super) fn close_specializations(
                     .and_then(|slot| typed.expression_type(slot))
                     .map(|raw_type| substitute_type_id(raw_type, typed, &active_spec_args))
                     .unwrap_or(NONE_SENTINEL);
-                let mut direct_or_conformance_template = witness
-                    .or_else(|| index.machine_by_symbol(callee_symbol_id))
-                    .or_else(|| {
+                let mut direct_or_conformance_template =
+                    witness.or(direct_template).or_else(|| {
                         let method_name = call.target.as_str(syntax);
                         index.find_conformance_method(
                             syntax,
@@ -1433,7 +1442,7 @@ pub(super) fn close_specializations(
                         } else {
                             &call_type_args
                         };
-                        let mut call_arg_refs: Vec<u64> = Vec::new();
+                        call_arg_refs.clear();
                         if !explicit_static_args.is_empty() {
                             let caller_arg_refs =
                                 prepared.specialization_type_arg_refs(caller_spec);
@@ -1460,29 +1469,11 @@ pub(super) fn close_specializations(
                                     && let [single] = arg.path.as_ref()
                                     && arg.application.is_none()
                                     && let Some(alias_target) =
-                                        syntax.root_items().find_map(|item| {
-                                            let syntax_trees::item::Item::TypeAlias(alias) = item
-                                            else {
-                                                return None;
-                                            };
-                                            if !alias.type_parameters.is_empty()
-                                                || alias.name.source_span().source_id
-                                                    != single.source_span().source_id
-                                                || alias.name.as_str(syntax)
-                                                    != single.as_str(syntax)
-                                            {
-                                                return None;
-                                            }
-                                            let target = if alias.expansion.is_valid() {
-                                                alias.expansion
-                                            } else {
-                                                alias.authored_expansion
-                                            };
-                                            (target.is_valid()
+                                        index.local_alias_targets(syntax, single).find(|&target| {
+                                            target.is_valid()
                                                 && prep_type_reference_has_constrained_descendant(
                                                     syntax, target,
-                                                ))
-                                            .then_some(target)
+                                                )
                                         })
                                 {
                                     pack_type_reference_handle(alias_target)
