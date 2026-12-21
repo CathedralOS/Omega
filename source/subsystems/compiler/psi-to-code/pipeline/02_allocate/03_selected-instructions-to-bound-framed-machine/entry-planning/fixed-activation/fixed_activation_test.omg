@@ -41,6 +41,7 @@ machine assert_true(
 public machine test_pack_fixed_activation_and_fits_geometry()
     satisfies FixedActivationTests::run
     crashes? Trap {
+    assert_true(!|fa|::checked_add_u64(18446744073709551615u64, 1u64).ok);
     // Borrowed ref argument (8B/8A), 24B/8A result, 128B stack at 32B alignment.
     let arg: |fa|::ValueHomeSpec = |fa|::ValueHomeSpec {
         present: true,

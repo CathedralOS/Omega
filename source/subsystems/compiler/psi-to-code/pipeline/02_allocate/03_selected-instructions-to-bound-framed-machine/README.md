@@ -11,7 +11,7 @@ in the [bound program](../../../representations/bound-framed-machine/bound_frame
 | Which values need registers at the same time? | [Allocation pipeline](allocate_pipeline/allocate_pipeline.omg) computes live ranges and calls `plan_registers`. |
 | Which physical registers can hold them? | [Home assignment and pressure](allocation/README.md) |
 | What goes on the stack and how does the function return? | [Frame layout](frame_planning/frame-layout/callee_save_storage.omg) and [frame protocol](frame_planning/frame-protocol/frame_protocol.omg) |
-| What changes at the program entry? | [Entry planning](entry-planning/entry_planning_envelope.omg) |
+| What changes at the program entry? | [Entry planning](entry-planning/README.md) |
 
 For an example that starts with selected instructions, read the
 [pipeline tests](allocate_pipeline/allocate_pipeline_test.omg). For a single
