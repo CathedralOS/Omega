@@ -51,6 +51,36 @@ pub enum SourceProviderDemand {
 }
 
 impl SourceProviderDemand {
+    /// Supply the independently selected packages for this target in canonical sorted order.
+    /// Explicit Build selections participate in this closure even when the entry calls none of
+    /// their methods.
+    pub fn independent_packages(
+        &self,
+    ) -> Result<Vec<semantic_vocabulary::PackageKeyIdentity>, String> {
+        let SourceProviderDemand::Target { closed, .. } = self else {
+            return Ok(Vec::new());
+        };
+        let mut packages: Vec<semantic_vocabulary::PackageKeyIdentity> = closed
+            .selection()
+            .providers()
+            .iter()
+            .filter(|provider| {
+                provider.choice.composition_mode
+                    == semantic_vocabulary::source_selections::CompositionMode::Independent
+            })
+            .map(|provider| {
+                // Independent composition compiles the supplier separately, so
+                // an unowned (non-package) provider cannot be linked as one.
+                provider.choice.provider_package.ok_or_else(|| {
+                    "separately compiled supplier needs a package-owned provider".to_owned()
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        packages.sort_unstable();
+        packages.dedup();
+        Ok(packages)
+    }
+
     /// Assemble the reachable bindings and optional package-wide review for this target.
     pub fn for_target(
         closed: ClosedLogicalProviderReach,
@@ -97,34 +127,10 @@ pub fn issue_target_provider_demand(
 }
 
 impl PublishedTargetProviders {
-    /// Supply the independently selected packages for this target in canonical sorted order.
-    /// Explicit Build selections participate in this closure even when the entry calls none of
-    /// their methods.
     pub fn independent_packages(
         &self,
     ) -> Result<Vec<semantic_vocabulary::PackageKeyIdentity>, String> {
-        let SourceProviderDemand::Target { closed, .. } = &self.demand else {
-            return Ok(Vec::new());
-        };
-        let mut packages: Vec<semantic_vocabulary::PackageKeyIdentity> = closed
-            .selection()
-            .providers()
-            .iter()
-            .filter(|provider| {
-                provider.choice.composition_mode
-                    == semantic_vocabulary::source_selections::CompositionMode::Independent
-            })
-            .map(|provider| {
-                // Independent composition compiles the supplier separately, so
-                // an unowned (non-package) provider cannot be linked as one.
-                provider.choice.provider_package.ok_or_else(|| {
-                    "separately compiled supplier needs a package-owned provider".to_owned()
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        packages.sort_unstable();
-        packages.dedup();
-        Ok(packages)
+        self.demand.independent_packages()
     }
 
     pub fn receive(

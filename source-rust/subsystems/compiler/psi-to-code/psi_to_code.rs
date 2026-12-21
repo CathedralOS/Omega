@@ -1,6 +1,6 @@
 // We compile an authorized Terminal Psi program for one receiving target,
 // driving it from target-provider preparation (`prepare_saved_program`,
-// `prepare_source_program_with_timings`, and cohort/contained variants) to
+// `prepare_source_cohort_program_with_timings`, and contained programs) to
 // either an emitted native/Wasm image (`NativeProgram::emit*`) or an admitted
 // runtime program (`NativeProgram::admit_runtime`). `NativeProgram` carries the
 // retained terminal artifact, verified suppliers, terminal-authority policies,
@@ -35,10 +35,9 @@ pub mod wasm;
 
 pub use driver::inputs::components::ComponentSourcePublication;
 pub use driver::inputs::published_application::{
-    SavedProgramTarget, SourceNativeTarget, prepare_contained_saved_program, prepare_saved_program,
-    prepare_saved_program_with_timings, prepare_side_table_source_cohort_program_with_timings,
-    prepare_source_cohort_program_with_timings, prepare_source_program_with_timings,
-    review_side_table_providers, review_source_providers,
+    SavedProgramTarget, SourceNativeTarget, SourceProviderInput, prepare_contained_saved_program,
+    prepare_saved_program, prepare_saved_program_with_timings,
+    prepare_source_cohort_program_with_timings, review_source_providers,
 };
 pub use host_provider_inputs::{InstalledPackageProviders, TargetProviderInstallation};
 pub use native_artifact::AdmittedRuntimeProgram;

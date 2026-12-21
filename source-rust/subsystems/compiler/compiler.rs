@@ -23,10 +23,9 @@
 // Direct source and Build deployments share one checked product and the same
 // native preparation, supplier publication and runtime consent checks.
 //
-// Separate package review enters through `review_package_source` (or its
-// side-table twin) followed by `review_package_providers` /
-// `review_checked_package`, verifying transitive `IndependentComponentDescription`
-// schemas for consent before handing only direct suppliers to `native_compiler`.
+// Package review checks the source once, then reviews providers for each deployment.
+// Consent covers the full independent supplier closure. Only direct suppliers
+// participate in the root package's provider selection.
 
 // Scope Boundary
 //
@@ -37,7 +36,7 @@
 // execution start at `project-build` (`build/project_build.rs`), and CLI dispatch
 // lives in `application/src/main.rs`.
 
-// Why `Program` separates `Psi` from `ContainedPsi` and `review_package` splits
+// Why `Program` separates `Psi` from `ContainedPsi` and package review splits
 // source review from provider review:
 //
 // `Program::Psi` carries a host-authorized `AuthorizedTerminalArtifact` that may
@@ -128,7 +127,7 @@ fn verify_runtime_consent(
     )
 }
 
-fn side_table_psi_has_no_external_providers(artifact: &PublishedPsi) -> bool {
+fn psi_has_no_external_providers(artifact: &PublishedPsi) -> bool {
     artifact
         .semantic_module()
         .interfaces
@@ -136,30 +135,14 @@ fn side_table_psi_has_no_external_providers(artifact: &PublishedPsi) -> bool {
         .is_empty()
 }
 
-/// Source-checked package declarations and target publication, before semantic
-/// bindings and independent component descriptions enter native provider review.
+/// The checked Product and declaration inventory retained across provider reviews.
 pub struct CheckedPackageSource {
-    declarations: source_compiler::CheckedPackageDeclarations, // Checked declarations from source review before target provider binding.
-    publication: source_compiler::PublishedTargetProgram, // Target-scoped Psi publication bound to the same subject package.
-}
-
-impl CheckedPackageSource {
-    pub fn declarations(&self) -> &source_compiler::CheckedPackageDeclarations {
-        &self.declarations
-    }
-}
-
-/// Source-free package review output produced directly by the zero-`TypedTrees`
-/// additive side-table pipeline (`compile_product_for_review`), carrying the
-/// [`source_compiler::publication::AcceptedTerminalSummary`] consumed by
-/// `project_build::package_review::review_package_from_accepted_summary`.
-pub struct SideTableCheckedPackageSource {
     subject: semantic_vocabulary::PackageKeyIdentity, // Root package key verified to match `PackageCompilationInputs::root()`.
     compiled: source_compiler::compile_product::ReviewedProduct, // Checked Psi, accepted summary, and target deployments from side tables.
     pub declarations: source_compiler::compile_product::PackageDeclarations, // Extracted boundary/service declarations for policy review.
 }
 
-impl SideTableCheckedPackageSource {
+impl CheckedPackageSource {
     pub fn subject(&self) -> semantic_vocabulary::PackageKeyIdentity {
         self.subject
     }
@@ -185,19 +168,16 @@ impl SideTableCheckedPackageSource {
     }
 
     pub fn has_external_providers(&self) -> bool {
-        !side_table_psi_has_no_external_providers(&self.compiled.psi)
+        !psi_has_no_external_providers(&self.compiled.psi)
     }
 }
 
-/// Review a package's source end-to-end through the zero-`TypedTrees`
-/// additive side-table pipeline (`compile_product_for_review`),
-/// returning a [`SideTableCheckedPackageSource`] whose [`AcceptedTerminalSummary`]
-/// plugs directly into `review_package_from_accepted_summary`.
-pub fn review_package_source_via_side_tables(
+/// Check a package before target bindings and supplier descriptions are available.
+pub fn review_package_source(
     source: &StageSource<'_>,
     inputs: &package_compilation::PackageCompilationInputs,
     timings: &mut source_compiler::CompileTimings,
-) -> Result<SideTableCheckedPackageSource, Vec<Diagnostic>> {
+) -> Result<CheckedPackageSource, Vec<Diagnostic>> {
     if source.product.subject != Some(inputs.root()) {
         return Err(vec![
             Diagnostic::error("package review and its deployment have different source subjects")
@@ -206,7 +186,7 @@ pub fn review_package_source_via_side_tables(
     }
     let (compiled, declarations) =
         source_compiler::compile_product::compile_product_for_review(source, timings)?;
-    Ok(SideTableCheckedPackageSource {
+    Ok(CheckedPackageSource {
         declarations,
         subject: inputs.root(),
         compiled,
@@ -214,9 +194,9 @@ pub fn review_package_source_via_side_tables(
 }
 
 /// Review provider selection and portable component assumptions directly from a
-/// [`SideTableCheckedPackageSource`] using its Build-selected deployment when available.
-pub fn review_package_providers_via_side_tables(
-    checked: &SideTableCheckedPackageSource,
+/// [`CheckedPackageSource`] using its Build-selected deployment when available.
+pub fn review_package_providers(
+    checked: &CheckedPackageSource,
     target: SourceNativeTarget<'_>,
     inputs: &package_compilation::PackageCompilationInputs,
 ) -> Result<ReviewedPackageProviders, Vec<Diagnostic>> {
@@ -226,11 +206,75 @@ pub fn review_package_providers_via_side_tables(
                 .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
         ]);
     }
-    if let Some(publication) = checked.compiled.deployment(target.profile.target_name())? {
-        return review_publication_providers(publication, target, inputs);
-    }
-    let module = checked.psi().semantic_module();
     let target_name = target.profile.target_name();
+    let (artifact, supply, direct) = match checked.compiled.deployment(target_name)? {
+        Some(publication) => {
+            if publication.subject() != Some(inputs.root()) {
+                return Err(vec![
+                    Diagnostic::error(
+                        "package review and its deployment have different source subjects",
+                    )
+                    .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
+                ]);
+            }
+            let direct =
+                publication.independent_packages().map_err(|reason| {
+                    vec![Diagnostic::error(reason).with_refusal_kind(
+                        diagnostics::DriverRefusalKind::CompilerOrchestrationFailed,
+                    )]
+                })?;
+            let (artifact, providers, _) = publication.into_parts();
+            (
+                artifact,
+                native_compiler::SourceProviderInput::Deployment(Box::new(providers)),
+                direct,
+            )
+        }
+        None => {
+            let direct = standalone_suppliers(checked.psi(), target_name)?;
+            let bindings = checked.compiled.target_native_bindings(target_name)?;
+            (
+                std::sync::Arc::clone(checked.psi()),
+                native_compiler::SourceProviderInput::Program(bindings),
+                direct,
+            )
+        }
+    };
+
+    // :SupplierClosureFilter
+    // Runtime consent must cover every transitive independent supplier in the
+    // selected closure, so we walk and verify the full graph first, extract
+    // `component_assumptions`, and then retain only immediate `direct` suppliers
+    // as candidates for this Product's provider slots.
+    let (imported, component_assumptions) = expand_verified_supplier_closure(&direct, inputs)?;
+    let subject = artifact.view().identity();
+    let authorized = authorize_current_compilation(artifact)?;
+    let (providers, description) = native_compiler::review_source_providers(
+        authorized,
+        supply,
+        target,
+        imported,
+        inputs.root(),
+    )?;
+    Ok(ReviewedPackageProviders {
+        component_assumptions,
+        providers,
+        component: description.map(|bytes| {
+            package_compilation::IndependentComponentDescription::new(
+                inputs.root(),
+                subject,
+                direct,
+                bytes,
+            )
+        }),
+    })
+}
+
+fn standalone_suppliers(
+    artifact: &PublishedPsi,
+    target_name: &str,
+) -> Result<Vec<semantic_vocabulary::PackageKeyIdentity>, Vec<Diagnostic>> {
+    let module = artifact.semantic_module();
     let mut direct: Vec<semantic_vocabulary::PackageKeyIdentity> = module
         .interfaces
         .provider_selections
@@ -254,64 +298,7 @@ pub fn review_package_providers_via_side_tables(
     direct.sort_unstable();
     direct.dedup();
 
-    // :SupplierClosureFilter
-    // Runtime consent must cover every transitive independent supplier in the
-    // selected closure, so we walk and verify the full graph first, extract
-    // `component_assumptions`, and then retain only immediate `direct` suppliers
-    // as candidates for this Product's provider slots.
-    let (imported, component_assumptions) = expand_verified_supplier_closure(&direct, inputs)?;
-    let subject = checked.psi().view().identity();
-    let authorized = authorize_current_compilation(std::sync::Arc::clone(checked.psi()))?;
-    let native_bindings = checked
-        .compiled()
-        .target_native_bindings(target.profile.target_name())?;
-    let (providers, description) = native_compiler::review_side_table_providers(
-        authorized,
-        target,
-        native_bindings,
-        imported,
-        inputs.root(),
-    )?;
-    Ok(ReviewedPackageProviders {
-        component_assumptions,
-        providers,
-        component: description.map(|bytes| {
-            package_compilation::IndependentComponentDescription::new(
-                inputs.root(),
-                subject,
-                direct,
-                bytes,
-            )
-        }),
-    })
-}
-
-/// End-to-end zero-`TypedTrees` package review output combining
-/// [`SideTableCheckedPackageSource`] with native provider selection and
-/// portable component assumptions.
-pub struct SideTableReviewedPackage {
-    pub checked: SideTableCheckedPackageSource,
-    pub providers: SelectedProviderResult,
-    pub component: Option<package_compilation::IndependentComponentDescription>,
-    pub component_assumptions: Vec<review_evidence::record::PackagePolicyComponentAssumption>,
-}
-
-/// Review a package's source declarations, target providers, and
-/// component assumptions end-to-end without constructing legacy `TypedTrees`.
-pub fn review_package_via_side_tables(
-    source: &StageSource<'_>,
-    target: SourceNativeTarget<'_>,
-    inputs: &package_compilation::PackageCompilationInputs,
-    timings: &mut source_compiler::CompileTimings,
-) -> Result<SideTableReviewedPackage, Vec<Diagnostic>> {
-    let checked = review_package_source_via_side_tables(source, inputs, timings)?;
-    let reviewed = review_package_providers_via_side_tables(&checked, target, inputs)?;
-    Ok(SideTableReviewedPackage {
-        checked,
-        providers: reviewed.providers,
-        component: reviewed.component,
-        component_assumptions: reviewed.component_assumptions,
-    })
+    Ok(direct)
 }
 
 /// Provider selection and component assumptions derived for one checked source
@@ -320,112 +307,6 @@ pub struct ReviewedPackageProviders {
     pub providers: SelectedProviderResult,
     pub component: Option<package_compilation::IndependentComponentDescription>,
     pub component_assumptions: Vec<review_evidence::record::PackagePolicyComponentAssumption>,
-}
-
-/// Declaration and deployment findings from the same checked Product.
-pub struct ReviewedPackage {
-    pub declarations: source_compiler::CheckedPackageDeclarations,
-    pub providers: SelectedProviderResult,
-    pub component: Option<package_compilation::IndependentComponentDescription>,
-    pub component_assumptions: Vec<review_evidence::record::PackagePolicyComponentAssumption>,
-}
-
-pub fn review_package_source(
-    source: StageSource<'_>,
-    target: target::TargetProfile,
-    inputs: &package_compilation::PackageCompilationInputs,
-) -> Result<CheckedPackageSource, Vec<Diagnostic>> {
-    let (declarations, publication) = source_to_psi::review_package(source, target.target_name())?;
-    if publication.subject() != Some(inputs.root()) {
-        return Err(vec![
-            Diagnostic::error("package review and its deployment have different source subjects")
-                .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
-        ]);
-    }
-    Ok(CheckedPackageSource {
-        declarations,
-        publication,
-    })
-}
-
-pub fn review_package_providers(
-    checked: &CheckedPackageSource,
-    target: SourceNativeTarget<'_>,
-    inputs: &package_compilation::PackageCompilationInputs,
-) -> Result<ReviewedPackageProviders, Vec<Diagnostic>> {
-    review_publication_providers(checked.publication.clone(), target, inputs)
-}
-
-pub fn review_checked_package(
-    checked: CheckedPackageSource,
-    target: SourceNativeTarget<'_>,
-    inputs: &package_compilation::PackageCompilationInputs,
-) -> Result<ReviewedPackage, Vec<Diagnostic>> {
-    let CheckedPackageSource {
-        declarations,
-        publication,
-    } = checked;
-    let reviewed = review_publication_providers(publication, target, inputs)?;
-    Ok(ReviewedPackage {
-        declarations,
-        providers: reviewed.providers,
-        component: reviewed.component,
-        component_assumptions: reviewed.component_assumptions,
-    })
-}
-
-pub fn review_package(
-    source: StageSource<'_>,
-    target: SourceNativeTarget<'_>,
-    inputs: &package_compilation::PackageCompilationInputs,
-) -> Result<ReviewedPackage, Vec<Diagnostic>> {
-    let checked = review_package_source(source, target.profile, inputs)?;
-    review_checked_package(checked, target, inputs)
-}
-
-fn review_publication_providers(
-    publication: source_compiler::PublishedTargetProgram,
-    target: SourceNativeTarget<'_>,
-    inputs: &package_compilation::PackageCompilationInputs,
-) -> Result<ReviewedPackageProviders, Vec<Diagnostic>> {
-    if publication.subject() != Some(inputs.root()) {
-        return Err(vec![
-            Diagnostic::error("package review and its deployment have different source subjects")
-                .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
-        ]);
-    }
-    let direct = publication.independent_packages().map_err(|reason| {
-        vec![
-            Diagnostic::error(reason)
-                .with_refusal_kind(diagnostics::DriverRefusalKind::CompilerOrchestrationFailed),
-        ]
-    })?;
-    // :SupplierClosureFilter
-    // Consent covers the entire selected closure. Only the immediate suppliers
-    // are candidates for this Product's provider slots.
-    let (imported, component_assumptions) = expand_verified_supplier_closure(&direct, inputs)?;
-    let (artifact, providers, _) = publication.into_parts();
-    let subject = artifact.view().identity();
-    let authorized = authorize_current_compilation(artifact)?;
-    let (providers, description) = native_compiler::review_source_providers(
-        authorized,
-        providers,
-        target,
-        imported,
-        inputs.root(),
-    )?;
-    Ok(ReviewedPackageProviders {
-        component_assumptions,
-        providers,
-        component: description.map(|bytes| {
-            package_compilation::IndependentComponentDescription::new(
-                inputs.root(),
-                subject,
-                direct,
-                bytes,
-            )
-        }),
-    })
 }
 
 fn push_pending_suppliers_descending<T>(
@@ -939,7 +820,7 @@ impl Program<'_> {
         let authorized = authorize_current_compilation(std::sync::Arc::clone(&compiled.psi))?;
         let native_bindings = compiled.target_native_bindings(target.profile.target_name())?;
         let semantic_bindings = std::sync::Arc::clone(&target.semantic_bindings);
-        native_compiler::prepare_side_table_source_cohort_program_with_timings(
+        native_compiler::prepare_source_cohort_program_with_timings(
             authorized,
             &compiled.behavior_exclusions,
             native_bindings,
@@ -996,6 +877,28 @@ mod tests {
                 },
             },
         ]
+    }
+
+    fn package_target<'a>(
+        profile: target::TargetProfile,
+        optimizations: &'a optimization_core::OptimizationSelections,
+        inputs: &package_compilation::PackageCompilationInputs,
+    ) -> SourceNativeTarget<'a> {
+        SourceNativeTarget {
+            profile,
+            settings: NativeApplicationSettings {
+                application: target::NativeApplicationMetadata::default(),
+                optimizations,
+                x86_features: target::X86FeatureSet::default(),
+                x86_scalar_fma_provider: None,
+            },
+            isolated_execution_grant: None,
+            package_permissions: Some(inputs.declaration_scope(
+                package_compilation::build_declarations::DependencyPurpose::Product,
+            )),
+            semantic_bindings: Arc::from([]),
+            installation_assumptions: Vec::new(),
+        }
     }
 
     fn standalone_stage(source_text: &str) -> StageSource<'static> {
@@ -1288,7 +1191,7 @@ machine main() -> u64 { |scale|::double_value(|math_helpers|::increment(20u64)) 
     }
 
     #[test]
-    fn build_opened_stage_source_and_review_package_via_side_tables_end_to_end() {
+    fn build_opened_stage_source_and_package_review_end_to_end() {
         use source_compiler::compile_product::ProductPolicyInputs;
         use source_compiler::representations::declaration_selection::{
             BuildOperation, ExecutedProductSelection, ProductDeclarationOperand,
@@ -1466,9 +1369,7 @@ public machine start() { }
         )
         .expect("build PackageCompilationInputs");
         let mut timings = CompileTimings::default();
-        let Err(invalid_entry) =
-            review_package_source_via_side_tables(&stage, &pkg_inputs, &mut timings)
-        else {
+        let Err(invalid_entry) = review_package_source(&stage, &pkg_inputs, &mut timings) else {
             panic!("a hosted entry returning u64 must be rejected");
         };
         assert_eq!(
@@ -1480,7 +1381,7 @@ public machine start() { }
             ..root_bindings[0].clone()
         }];
         stage.product.root_binding_requests = &valid_bindings;
-        let checked = review_package_source_via_side_tables(&stage, &pkg_inputs, &mut timings)
+        let checked = review_package_source(&stage, &pkg_inputs, &mut timings)
             .expect("Build-opened StageSource should compile via side-table package review");
         assert_eq!(checked.subject(), package);
         assert_eq!(
@@ -1497,6 +1398,18 @@ public machine start() { }
         assert!(checked.accepted_summary().source_map().is_some());
         assert!(!checked.psi().to_bytes().is_empty());
 
+        // A selected Build target cannot silently become a standalone review.
+        let optimizations = optimization_core::OptimizationSelections::default();
+        let unselected =
+            package_target(target::TargetProfile::UefiX64, &optimizations, &pkg_inputs);
+        let Err(errors) = review_package_providers(&checked, unselected, &pkg_inputs) else {
+            panic!("review accepted an unselected deployment");
+        };
+        assert_eq!(
+            errors[0].refusal_kind,
+            Some(diagnostics::DriverRefusalKind::UnselectedDeploymentTarget.into())
+        );
+
         // Mismatched subject fails closed.
         let wrong_inputs = package_compilation::PackageCompilationInputs::new(
             other_package,
@@ -1509,9 +1422,7 @@ public machine start() { }
             Vec::new(),
         )
         .expect("build mismatched PackageCompilationInputs");
-        let Err(mismatch_err) =
-            review_package_source_via_side_tables(&stage, &wrong_inputs, &mut timings)
-        else {
+        let Err(mismatch_err) = review_package_source(&stage, &wrong_inputs, &mut timings) else {
             panic!("mismatched subject must fail closed");
         };
         assert_eq!(
@@ -1603,7 +1514,7 @@ machine main() -> u64 { add_one(41u64) }
         let Artifact::Psi(psi_artifact) = psi_output.artifact else {
             panic!("expected Artifact::Psi");
         };
-        assert!(side_table_psi_has_no_external_providers(&psi_artifact));
+        assert!(psi_has_no_external_providers(&psi_artifact));
         assert_eq!(psi_artifact.to_bytes(), expected.psi.to_bytes());
 
         let mut check_stage = standalone_stage(source_text);
@@ -1703,7 +1614,7 @@ machine main() -> u64 {
             compile_product_via_side_tables(&standalone_stage(source_text), None, &mut st_timings)
                 .expect("boundary-trait program compiles via side tables");
 
-        assert!(side_table_psi_has_no_external_providers(&compiled.psi));
+        assert!(psi_has_no_external_providers(&compiled.psi));
         assert!(compiled.behavior_exclusions.is_empty());
 
         let fixture_package =
@@ -1767,10 +1678,10 @@ machine main() -> u64 { exported_add(41u64) }
                 .iter()
                 .all(|(_, atom)| atom.is_none())
         );
-        assert!(side_table_psi_has_no_external_providers(&compiled.psi));
+        assert!(psi_has_no_external_providers(&compiled.psi));
 
         // Multi-package subject with dependency reach edges and no external providers
-        // routes cleanly through side tables and review_package_source_via_side_tables.
+        // routes cleanly through side tables and review_package_source.
         let root_pkg = PackageKeyIdentity::from_digest([0x76; 32]).expect("root package key");
         let dep_pkg = PackageKeyIdentity::from_digest([0x77; 32]).expect("dep package key");
         let mut multi_pkg_stage = standalone_stage(source_text);
@@ -1800,12 +1711,8 @@ machine main() -> u64 { exported_add(41u64) }
         )
         .expect("build multi-package inputs");
         let mut review_timings = CompileTimings::default();
-        let reviewed = review_package_source_via_side_tables(
-            &multi_pkg_stage,
-            &pkg_inputs,
-            &mut review_timings,
-        )
-        .expect("multi-package review_package_source_via_side_tables succeeds");
+        let reviewed = review_package_source(&multi_pkg_stage, &pkg_inputs, &mut review_timings)
+            .expect("multi-package review_package_source succeeds");
         assert_eq!(reviewed.subject(), root_pkg);
         assert!(!reviewed.has_external_providers());
         assert!(
@@ -1838,80 +1745,26 @@ machine main() -> u64 { exported_add(41u64) }
         .expect("build mismatched inputs");
         let mut wrong_stage = standalone_stage(source_text);
         wrong_stage.product.subject = Some(root_pkg);
-        assert!(
-            review_package_source_via_side_tables(&wrong_stage, &wrong_inputs, &mut review_timings)
-                .is_err()
-        );
+        assert!(review_package_source(&wrong_stage, &wrong_inputs, &mut review_timings).is_err());
 
-        // Provider review directly over SideTableCheckedPackageSource without TypedTrees.
+        // Provider review directly over CheckedPackageSource without TypedTrees.
         let optimizations = optimization_core::OptimizationSelections::default();
-        let review_target = SourceNativeTarget {
-            profile: target::TargetProfile::LinuxX64,
-            settings: NativeApplicationSettings {
-                application: target::NativeApplicationMetadata::default(),
-                optimizations: &optimizations,
-                x86_features: target::X86FeatureSet::default(),
-                x86_scalar_fma_provider: None,
-            },
-            isolated_execution_grant: None,
-            package_permissions: Some(pkg_inputs.declaration_scope(
-                package_compilation::build_declarations::DependencyPurpose::Product,
-            )),
-            semantic_bindings: Arc::from([]),
-            installation_assumptions: Vec::new(),
-        };
-        let reviewed_providers =
-            review_package_providers_via_side_tables(&reviewed, review_target, &pkg_inputs)
-                .expect("review_package_providers_via_side_tables succeeds without TypedTrees");
+        let review_target =
+            || package_target(target::TargetProfile::LinuxX64, &optimizations, &pkg_inputs);
+        let reviewed_providers = review_package_providers(&reviewed, review_target(), &pkg_inputs)
+            .expect("review_package_providers succeeds without TypedTrees");
         assert!(reviewed_providers.component_assumptions.is_empty());
         assert!(reviewed_providers.component.is_none());
 
-        // End-to-end review_package_via_side_tables combining source + provider review.
-        let mut combined_stage = standalone_stage(source_text);
-        combined_stage.product.subject = Some(root_pkg);
-        let combined_target = SourceNativeTarget {
-            profile: target::TargetProfile::LinuxX64,
-            settings: NativeApplicationSettings {
-                application: target::NativeApplicationMetadata::default(),
-                optimizations: &optimizations,
-                x86_features: target::X86FeatureSet::default(),
-                x86_scalar_fma_provider: None,
-            },
-            isolated_execution_grant: None,
-            package_permissions: Some(pkg_inputs.declaration_scope(
-                package_compilation::build_declarations::DependencyPurpose::Product,
-            )),
-            semantic_bindings: Arc::from([]),
-            installation_assumptions: Vec::new(),
-        };
-        let combined = review_package_via_side_tables(
-            &combined_stage,
-            combined_target,
-            &pkg_inputs,
-            &mut review_timings,
-        )
-        .expect("review_package_via_side_tables succeeds end-to-end without TypedTrees");
-        assert_eq!(combined.checked.subject(), root_pkg);
-        assert!(combined.component_assumptions.is_empty());
+        // Reuse the checked Product for another review without opening the source again.
+        let repeated = review_package_providers(&reviewed, review_target(), &pkg_inputs)
+            .expect("provider review reuses the checked source");
+        assert_eq!(reviewed.subject(), root_pkg);
+        assert!(repeated.component.is_none());
+        assert!(repeated.component_assumptions.is_empty());
 
-        // Negative twin: mismatched inputs root fails closed in review_package_providers_via_side_tables.
-        let wrong_target = SourceNativeTarget {
-            profile: target::TargetProfile::LinuxX64,
-            settings: NativeApplicationSettings {
-                application: target::NativeApplicationMetadata::default(),
-                optimizations: &optimizations,
-                x86_features: target::X86FeatureSet::default(),
-                x86_scalar_fma_provider: None,
-            },
-            isolated_execution_grant: None,
-            package_permissions: None,
-            semantic_bindings: Arc::from([]),
-            installation_assumptions: Vec::new(),
-        };
-        assert!(
-            review_package_providers_via_side_tables(&reviewed, wrong_target, &wrong_inputs)
-                .is_err()
-        );
+        // Negative twin: mismatched inputs root fails closed in review_package_providers.
+        assert!(review_package_providers(&reviewed, review_target(), &wrong_inputs).is_err());
     }
 
     #[test]

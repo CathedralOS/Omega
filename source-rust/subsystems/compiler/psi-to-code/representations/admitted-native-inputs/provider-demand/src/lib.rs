@@ -18,7 +18,6 @@
 use diagnostics::Diagnostic;
 use host_provider_inputs::ProviderExecutionOrigins;
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
-use source_provider_publication::SourceProviderDemand;
 use std::sync::Arc;
 use terminal_semantics::{
     callable_values::CallableBoundaryImplementation, logical_providers::ClosedLogicalProviders,
@@ -26,6 +25,7 @@ use terminal_semantics::{
 
 pub use source_provider_publication::{
     PublishedTargetProviders, SourcePackageReviewRequirements as PackageReviewRequirements,
+    SourceProviderDemand,
 };
 
 pub enum ProviderDemandInputs {

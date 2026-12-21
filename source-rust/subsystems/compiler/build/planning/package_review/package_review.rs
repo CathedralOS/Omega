@@ -93,7 +93,7 @@ impl crate::PlannedProduct {
 /// discovery and bound passes of one candidate review so the bound pass re-runs
 /// only the stages whose inputs actually changed when semantic bindings arrive.
 pub struct RetainedPackageSourceReview {
-    checked: compiler::SideTableCheckedPackageSource,
+    checked: compiler::CheckedPackageSource,
     providers: compiler::ReviewedPackageProviders,
     target: TargetProfile, // Must match the second pass's profile or we fail closed.
     inputs: package_compilation::PackageCompilationInputs, // Used to detect whether source or provider inputs changed.
@@ -154,7 +154,7 @@ impl crate::ProductStage<'_> {
                 let providers = if previous.inputs.same_provider_review_inputs(inputs) {
                     previous.providers
                 } else {
-                    compiler::review_package_providers_via_side_tables(
+                    compiler::review_package_providers(
                         &previous.checked,
                         self.native_target(profile, Vec::new())?,
                         inputs,
@@ -163,12 +163,12 @@ impl crate::ProductStage<'_> {
                 (previous.checked, providers)
             }
             None => {
-                let checked = compiler::review_package_source_via_side_tables(
+                let checked = compiler::review_package_source(
                     &self.source(),
                     inputs,
                     &mut source_compiler::CompileTimings::default(),
                 )?;
-                let providers = compiler::review_package_providers_via_side_tables(
+                let providers = compiler::review_package_providers(
                     &checked,
                     self.native_target(profile, Vec::new())?,
                     inputs,
