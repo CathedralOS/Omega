@@ -1447,6 +1447,8 @@ public machine test_bitwise_or_xor_ror_and_mneg()
     // 0. SEL_OP_AND_RR, SEL_OP_AND_RI, and SEL_OP_AND_MASK.
     op.opcode = |machine_forms|::OP_AND_RR;
     let len_and: u64 = emit_one(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_and, i64_min, i64_min, i64_min);
+    check_ok(@code[..], len_and, u64_max, 1u64, 1u64);
     check_ok(@code[..], len_and, alt_a, alt_5, 0u64);
     check_ok(@code[..], len_and, pat, u64_max, pat);
     check_ok(@code[..], len_and, i64_min + 42u64, i64_min, i64_min);
@@ -1466,6 +1468,8 @@ public machine test_bitwise_or_xor_ror_and_mneg()
     // 1. SEL_OP_OR_RR and SEL_OP_OR_RI.
     op.opcode = |machine_forms|::OP_OR_RR;
     let len_or: u64 = emit_one(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_or, i64_min, i64_min, i64_min);
+    check_ok(@code[..], len_or, u64_max, 1u64, u64_max);
     check_ok(@code[..], len_or, 0u64, 0u64, 0u64);
     check_ok(@code[..], len_or, alt_a, alt_5, u64_max);
     check_ok(@code[..], len_or, i64_min, 1u64, i64_min + 1u64);
@@ -1479,6 +1483,8 @@ public machine test_bitwise_or_xor_ror_and_mneg()
     // 2. SEL_OP_XOR_RR and SEL_OP_XOR_RI.
     op.opcode = |machine_forms|::OP_XOR_RR;
     let len_xor: u64 = emit_one(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_xor, i64_min, i64_min, 0u64);
+    check_ok(@code[..], len_xor, u64_max, 1u64, u64_max - 1u64);
     check_ok(@code[..], len_xor, pat, pat, 0u64);
     check_ok(@code[..], len_xor, alt_a, alt_5, u64_max);
     check_ok(@code[..], len_xor, pat, u64_max, u64_max - pat);

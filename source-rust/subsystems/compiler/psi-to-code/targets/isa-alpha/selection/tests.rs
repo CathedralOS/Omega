@@ -453,17 +453,26 @@ fn bitwise_operations_match_two_complement_semantics_across_widths() {
 
     let a = 0xf012_3456_789a_bcdeu64;
     let b = 0x89ab_cdef_0123_4567u64;
-    for (op, expected) in [
-        (integer::BitwiseOp::And, a & b),
-        (integer::BitwiseOp::Or, a | b),
-        (integer::BitwiseOp::Xor, a ^ b),
+    for (a, b) in [
+        (a, b),
+        (0, u64::MAX),
+        (u64::MAX, u64::MAX),
+        (1 << 63, 1 << 63),
+        (u64::MAX, 1),
+        (1 << 63, (1 << 63) - 1),
     ] {
-        let mut sel = selector();
-        sel.bitwise(op, u64_ty, out, left, right).unwrap();
-        assert_eq!(
-            eval_selected(&sel.code, &[(left, a), (right, b)], out),
-            Ok(expected)
-        );
+        for (op, expected) in [
+            (integer::BitwiseOp::And, a & b),
+            (integer::BitwiseOp::Or, a | b),
+            (integer::BitwiseOp::Xor, a ^ b),
+        ] {
+            let mut sel = selector();
+            sel.bitwise(op, u64_ty, out, left, right).unwrap();
+            assert_eq!(
+                eval_selected(&sel.code, &[(left, a), (right, b)], out),
+                Ok(expected)
+            );
+        }
     }
 
     // Bitwise NOT across u64, u8, and i8.

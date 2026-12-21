@@ -1080,56 +1080,50 @@ machine store_mem_fallback(
     }
 }
 
-// 64-bit MSB-first bitwise operation from R5 and R6 into R7.
-// Kind: 0 = AND, 1 = OR, 2 = XOR. Uses Alpha's signed `JLT reg, 0` to inspect
-// bit 63 on each iteration without divisions or sign edge cases.
+// R7 accumulates R5 & R6 from the high bits. The wrapping sum counts
+// common bits twice. Subtract them once for OR and twice for XOR.
 machine bitwise_64(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     kind: u8
 ) {
+    match kind != 0u8 {
+        true -> {
+            |tape|::pair(t, out, |tape|::MOV, 9, 5);
+            |tape|::pair(t, out, |tape|::ADD, 9, 6);
+        },
+        false -> {}
+    };
     |tape|::immediate(t, out, 7, 0u64);
     |tape|::immediate(t, out, 8, 64u64);
-    |tape|::immediate(t, out, 3, 0u64);
-    |tape|::immediate(t, out, 4, 1u64);
+    |tape|::immediate(t, out, 3, 18446744073709551615u64);
     let loop_head: u64 = t.length;
     |tape|::pair(t, out, |tape|::ADD, 7, 7);
-    |tape|::immediate(t, out, 9, 1u64);
-    |tape|::pair(t, out, |tape|::JLT, 5, 3);
-    let a_done: u64 = |tape|::forward(t, out);
-    |tape|::immediate(t, out, 9, 0u64);
-    |tape|::resolve(t, out, a_done);
+    // Signed -1 < x exactly when the high bit of x is clear.
+    |tape|::pair(t, out, |tape|::JLT, 3, 5);
+    let left_clear: u64 = |tape|::forward(t, out);
+    |tape|::pair(t, out, |tape|::JLT, 3, 6);
+    let right_clear: u64 = |tape|::forward(t, out);
+    |tape|::pair(t, out, |tape|::SUB, 7, 3);
+    |tape|::resolve(t, out, left_clear);
+    |tape|::resolve(t, out, right_clear);
     |tape|::pair(t, out, |tape|::ADD, 5, 5);
-    |tape|::immediate(t, out, 10, 1u64);
-    |tape|::pair(t, out, |tape|::JLT, 6, 3);
-    let b_done: u64 = |tape|::forward(t, out);
-    |tape|::immediate(t, out, 10, 0u64);
-    |tape|::resolve(t, out, b_done);
     |tape|::pair(t, out, |tape|::ADD, 6, 6);
-    match kind {
-        0u8 -> {
-            |tape|::pair(t, out, |tape|::MUL, 9, 10);
-            |tape|::pair(t, out, |tape|::ADD, 7, 9);
-        },
-        1u8 -> {
-            |tape|::pair(t, out, |tape|::ADD, 9, 10);
-            |tape|::byte(t, out, |tape|::JZ);
-            |tape|::byte(t, out, 9);
-            let or_zero: u64 = |tape|::forward(t, out);
-            |tape|::pair(t, out, |tape|::ADD, 7, 4);
-            |tape|::resolve(t, out, or_zero);
-        },
-        _ -> {
-            |tape|::pair(t, out, |tape|::JEQ, 9, 10);
-            let xor_eq: u64 = |tape|::forward(t, out);
-            |tape|::pair(t, out, |tape|::ADD, 7, 4);
-            |tape|::resolve(t, out, xor_eq);
-        }
-    };
-    |tape|::pair(t, out, |tape|::SUB, 8, 4);
+    |tape|::pair(t, out, |tape|::ADD, 8, 3);
     |tape|::byte(t, out, |tape|::JNZ);
     |tape|::byte(t, out, 8);
     |tape|::word(t, out, loop_head);
+    match kind == 2u8 {
+        true -> |tape|::pair(t, out, |tape|::ADD, 7, 7),
+        false -> {}
+    };
+    match kind != 0u8 {
+        true -> {
+            |tape|::pair(t, out, |tape|::SUB, 9, 7);
+            |tape|::pair(t, out, |tape|::MOV, 7, 9);
+        },
+        false -> {}
+    };
 }
 
 // 64-bit rotate-right by constant `amount < 64` from R5 (copied in R7) into R7.

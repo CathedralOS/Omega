@@ -209,57 +209,43 @@ fn emit_helper(helper: AlphaRuntimeHelper, out: &mut Vec<Instruction>) {
         | AlphaRuntimeHelper::BitwiseXor => {
             // IN: SCRATCH = left, RIGHT_SCRATCH = right; OUT: TEMP1 = result.
             // Preserves TEMP6, TEMP7, R128..R255.
+            // x + y counts a shared bit twice. Keep the wrapping sum
+            // for OR and XOR, then subtract one or two copies of x & y.
+            if helper != AlphaRuntimeHelper::BitwiseAnd {
+                e.out.extend([
+                    Instruction::Mov(TEMP5, SCRATCH),
+                    Instruction::Add(TEMP5, RIGHT_SCRATCH),
+                ]);
+            }
             let loop_head = e.label();
-            let left_is_zero = e.label();
-            let right_is_zero = e.label();
             let skip_set = e.label();
-            let done = e.label();
             e.out.extend([
                 Instruction::Imm(TEMP1, 0),
                 Instruction::Imm(TEMP2, 64),
                 Instruction::Imm(TEMP3, 0),
-                Instruction::Imm(TEMP4, 1),
+                Instruction::Imm(TEMP4, u64::MAX),
                 Instruction::Label(loop_head),
-                Instruction::JumpZero(TEMP2, done),
                 Instruction::Add(TEMP1, TEMP1),
-                Instruction::Imm(AUXILIARY, 0),
-                Instruction::JumpLess(TEMP3, SCRATCH, left_is_zero),
-                Instruction::JumpEqual(SCRATCH, TEMP3, left_is_zero),
-                Instruction::Imm(AUXILIARY, 1),
-                Instruction::Label(left_is_zero),
-                Instruction::Imm(TEMP5, 0),
-                Instruction::JumpLess(TEMP3, RIGHT_SCRATCH, right_is_zero),
-                Instruction::JumpEqual(RIGHT_SCRATCH, TEMP3, right_is_zero),
-                Instruction::Imm(TEMP5, 1),
-                Instruction::Label(right_is_zero),
+                // Signed -1 < x exactly when the high bit of x is clear.
+                Instruction::JumpLess(TEMP4, SCRATCH, skip_set),
+                Instruction::JumpLess(TEMP4, RIGHT_SCRATCH, skip_set),
+                Instruction::Sub(TEMP1, TEMP4),
+                Instruction::Label(skip_set),
                 Instruction::Add(SCRATCH, SCRATCH),
                 Instruction::Add(RIGHT_SCRATCH, RIGHT_SCRATCH),
+                Instruction::Add(TEMP2, TEMP4),
+                Instruction::JumpLess(TEMP3, TEMP2, loop_head),
             ]);
-            if helper == AlphaRuntimeHelper::BitwiseAnd {
+            if helper == AlphaRuntimeHelper::BitwiseXor {
+                e.out.push(Instruction::Add(TEMP1, TEMP1));
+            }
+            if helper != AlphaRuntimeHelper::BitwiseAnd {
                 e.out.extend([
-                    Instruction::Mul(AUXILIARY, TEMP5),
-                    Instruction::Add(TEMP1, AUXILIARY),
-                ]);
-            } else if helper == AlphaRuntimeHelper::BitwiseOr {
-                e.out.extend([
-                    Instruction::Add(AUXILIARY, TEMP5),
-                    Instruction::JumpZero(AUXILIARY, skip_set),
-                    Instruction::Add(TEMP1, TEMP4),
-                    Instruction::Label(skip_set),
-                ]);
-            } else {
-                e.out.extend([
-                    Instruction::JumpEqual(AUXILIARY, TEMP5, skip_set),
-                    Instruction::Add(TEMP1, TEMP4),
-                    Instruction::Label(skip_set),
+                    Instruction::Sub(TEMP5, TEMP1),
+                    Instruction::Mov(TEMP1, TEMP5),
                 ]);
             }
-            e.out.extend([
-                Instruction::Sub(TEMP2, TEMP4),
-                Instruction::Jump(loop_head),
-                Instruction::Label(done),
-                Instruction::Return,
-            ]);
+            e.out.push(Instruction::Return);
         }
         AlphaRuntimeHelper::DivU64 | AlphaRuntimeHelper::RemU64 => {
             // IN: SCRATCH = n, RIGHT_SCRATCH = d; OUT: SCRATCH = q/r.
