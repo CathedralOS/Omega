@@ -79,7 +79,11 @@ machine input_test(
     words[3] = 0;
     words[4] = 0xFFFFFF00;
     |seat|::pointer(window, @mutable event, @words);
-    focused && key && text && motion && click && event.kind == |input|::SCROLL && event.input.vertical == 1.0
+    let positioned: bool = match event.input.scroll_position {
+        |input|::ScrollPosition::Client { x, y } -> x == 12.5 && y == 17.0,
+        |input|::ScrollPosition::Unavailable -> false
+    };
+    focused && key && text && motion && click && event.kind == |input|::SCROLL && event.input.vertical == 1.0 && positioned
 }
 
 machine receive_layout(

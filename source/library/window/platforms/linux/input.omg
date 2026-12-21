@@ -116,6 +116,7 @@ public machine decode(
         kind == 4 && code >= 4 && code <= 7 -> {
             event.kind = |input|::SCROLL;
             event.input.unit = |input|::STEPS;
+            event.input.scroll_position = |input|::ScrollPosition::Client { x: signed(native.words[8]), y: signed(native.words[8] >> 32) };
             event.input.horizontal = match code {
                 6 -> -1.0,
                 7 -> 1.0,

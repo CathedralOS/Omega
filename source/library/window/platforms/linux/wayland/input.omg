@@ -47,6 +47,7 @@ public machine pointer(
         words[1] == 0x140004 && words[3] <= 1 -> {
             event.kind = |input|::SCROLL;
             event.input.unit = |input|::SURFACE;
+            event.input.scroll_position = |input|::ScrollPosition::Client { x: window.input.horizontal, y: window.input.vertical };
             let delta: f64 = coordinate(words[4]);
             event.input.horizontal = match words[3] == 1 {
                 true -> delta,

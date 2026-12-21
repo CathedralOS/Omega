@@ -27,6 +27,12 @@ public data State {
     vertical: f64;
 }
 
+// Scroll deltas and the event's location have independent units.
+public data ScrollPosition [copy] {
+    case Unavailable;
+    case Client(x: f64, y: f64);
+}
+
 public data Details {
     physical: u32;
     logical: u32;
@@ -39,6 +45,7 @@ public data Details {
     horizontal: f64;
     vertical: f64;
     unit: u32;
+    scroll_position: ScrollPosition;
     focused: bool;
 }
 
