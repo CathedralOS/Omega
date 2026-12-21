@@ -451,7 +451,7 @@ machine embedded_sum_holds(
             let rest: |checks|::Interval = verdict.ranges[right - 1];
             let limit: i128 = endpoint as i128;
             transition {
-                count.known && rest.known && count.minimum >= 0 && rest.minimum >= 0 && rest.maximum <= limit && count.maximum <= (limit - rest.maximum) / (scale as i128) ->
+                count.known && rest.known && count.minimum >= 0 && rest.minimum >= 0 && rest.maximum >= rest.minimum && count.maximum >= count.minimum && rest.maximum <= limit && count.maximum <= (limit - rest.maximum) / (scale as i128) ->
                     true,
                 caller != call.arg_a -> false,
                 _ -> {

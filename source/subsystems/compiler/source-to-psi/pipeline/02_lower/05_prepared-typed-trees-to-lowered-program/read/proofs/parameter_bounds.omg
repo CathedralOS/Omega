@@ -3330,7 +3330,7 @@ machine compare(
                                         true -> prepared.expr_const[constant].i64_val as u64,
                                         false -> prepared.expr_const[constant].u64_val
                                     };
-                                    transition !scalar_ne && !postcondition && (receiver == 0 || tables.expressions.nodes[subject] in |exprs|::ExpressionNode::Member)
+                                    transition !scalar_ne && !postcondition && (receiver == 0 || subject < tables.expressions.nodes.length && tables.expressions.nodes[subject] in |exprs|::ExpressionNode::Member)
                                             && machine_index < (program.machine_count as u64) && machine_index < program.machines.length && nonneg_const
                                             && (tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member || tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Indexed) {
                                         true -> {
