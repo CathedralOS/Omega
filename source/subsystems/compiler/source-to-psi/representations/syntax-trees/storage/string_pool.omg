@@ -164,45 +164,51 @@ machine locate(
     }
 }
 
-// Digits and suffixes may occupy just part of a numeric token.
+// The index owns no spelling bytes. A missing occurrence has zero length,
+// which cannot contain any nonempty source range.
+public machine occurrence_at(
+    entries: @[Occurrence],
+    start: u64
+) -> Occurrence {
+    let slot: u64 = match entries.length <= CAPACITY {
+        true -> locate(entries, start, 0, entries.length),
+        false -> CAPACITY
+    };
+    transition {
+        slot >= CAPACITY || slot >= entries.length -> Occurrence { .. },
+        _ -> entries[slot]
+    }
+}
+
 public machine spelling(
     pool: @StringPool,
     start: u64,
     end: u64
 ) -> @[u8] {
     match pool.count <= CAPACITY {
-        true -> read(@pool.bytes[..], @pool.entries[..pool.count], start, end),
+        true -> read(@pool.bytes[..], occurrence_at(@pool.entries[..pool.count], start), start, end),
         false -> @pool.bytes[..0]
     }
 }
 
+// Digits and suffixes may occupy just part of a numeric token.
 public machine read(
     bytes: @[u8],
-    entries: @[Occurrence],
+    item: Occurrence,
     start: u64,
     end: u64
 ) -> @[u8] {
-    let slot: u64 = match entries.length <= CAPACITY {
-        true -> locate(entries, start, 0, entries.length),
-        false -> CAPACITY
-    };
-    transition {
-        start >= end || slot >= CAPACITY || slot >= entries.length -> @bytes[..0],
-        _ -> {
-            let item: Occurrence = entries[slot];
-            let first: u64 = item.start as u64;
-            let base: u64 = item.offset as u64;
-            let size: u64 = item.length as u64;
-            transition first <= start && end <= first + size && base <= bytes.length && size <= bytes.length - base {
-                false -> @bytes[..0],
-                true -> {
-                    let left: u64 = base + (start - first);
-                    let right: u64 = base + (end - first);
-                    match left <= right && right <= bytes.length {
-                        true -> @bytes[left..right],
-                        false -> @bytes[..0]
-                    }
-                }
+    let first: u64 = item.start as u64;
+    let base: u64 = item.offset as u64;
+    let size: u64 = item.length as u64;
+    transition start < end && first <= start && end <= first + size && base <= bytes.length && size <= bytes.length - base {
+        false -> @bytes[..0],
+        true -> {
+            let left: u64 = base + (start - first);
+            let right: u64 = base + (end - first);
+            match left <= right && right <= bytes.length {
+                true -> @bytes[left..right],
+                false -> @bytes[..0]
             }
         }
     }

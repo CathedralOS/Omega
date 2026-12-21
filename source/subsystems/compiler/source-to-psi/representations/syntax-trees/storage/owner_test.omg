@@ -177,3 +177,22 @@ public machine test_interned_spelling_ranges(
     |strings|::clear(@mutable pool);
     require_true(|strings|::spelling(@pool, 20, 24).length == 0);
 }
+
+public machine test_spelling_borrows_only_the_bytes(
+    bufs: @mutable OwnerTestBufs
+)
+    satisfies OwnerTests::run
+    crashes? Trap {
+    let bytes: @[u8] = "abcd";
+    mutable entries: [|strings|::Occurrence; 1];
+    entries[0] = |strings|::Occurrence { start: 7, offset: 0, length: 2, previous: 0 };
+    let first: @[u8] = |strings|::read(bytes, |strings|::occurrence_at(@entries[..], 7), 7, 9);
+    entries[0].offset = 2;
+    let second: @[u8] = |strings|::read(bytes, |strings|::occurrence_at(@entries[..], 7), 7, 9);
+    require_true(first.length == 2 && first[0] == 97u8 && first[1] == 98u8);
+    require_true(second.length == 2 && second[0] == 99u8 && second[1] == 100u8);
+    let missing: |strings|::Occurrence = |strings|::occurrence_at(@entries[..], 6);
+    require_true(|strings|::read(bytes, missing, 6, 7).length == 0);
+    entries[0].offset = 3;
+    require_true(|strings|::read(bytes, entries[0], 7, 8).length == 0);
+}
