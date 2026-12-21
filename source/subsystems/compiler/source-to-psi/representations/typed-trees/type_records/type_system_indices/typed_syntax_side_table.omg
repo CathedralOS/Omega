@@ -1159,6 +1159,29 @@ public machine is_boolean_type(
     type_id == TYPE_BOOL || boolean_width(pool, type_id) != 0
 }
 
+// Resolution binds bool<8> to the same builtin as bool8. A computed
+// width can instead name the family until typing closes the application.
+// Both paths need a concrete carrier before storage can be established.
+public machine closed_boolean_application(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @TypedSyntaxSideTable,
+    reference: u64,
+    arguments: u32,
+    lifetimes: u32
+) -> bool {
+    transition {
+        arguments != 1 || lifetimes != 0 || reference == 0 || reference > resolved.type_syms.length || reference > typed.type_ref_types.length -> false,
+        _ -> {
+            let ty: u32 = typed.type_ref_types[reference - 1];
+            let symbol: u32 = resolved.type_syms[reference - 1];
+            let index: u64 = symbol as u64;
+            boolean_width(@typed.pool, ty) != 0 && index > 0 && index <= resolved.symbol_count as u64 && index <= resolved.symbol_kind.length
+                && resolved.symbol_kind[index - 1] == |symbols|::KIND_BUILTIN_TYPE && index <= typed.sym_types.length && (typed.sym_types[index - 1] == ty
+                || boolean_family(resolved, symbol))
+        }
+    }
+}
+
 public machine is_int_type(
     pool: @TypePool,
     type_id: u32
@@ -1908,10 +1931,9 @@ public machine scalar_array_extent(
     array: u32
 ) -> FixedArrayLength {
     let element: u32 = type_data_a(pool, array);
-    transition element == TYPE_BOOL || element == TYPE_F32 || element == TYPE_F64 || type_kind(pool, element) == TY_KIND_POLICY_INTEGER || (type_kind(
-            pool,
-            element
-        ) == TY_KIND_INT && type_data_b(pool, element) != 0) {
+    let kind: u8 = type_kind(pool, element);
+    transition is_boolean_type(pool, element) || element == TYPE_F32 || element == TYPE_F64 || kind == TY_KIND_POLICY_INTEGER || (kind == TY_KIND_INT
+            && type_data_b(pool, element) != 0) {
         true -> array_length(pool, array),
         false -> FixedArrayLength::Missing
     }

@@ -969,6 +969,31 @@ public machine test_checked_trapping_arithmetic_application()
     }
 }
 
+public machine test_sized_boolean_record_storage_preserves_each_carrier()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap {
+    mutable work: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let code: @[u8] = "data Row [copy] { ready: bool8; valid: bool<8>; flags: [bool24; 2]; } machine main() { let row: Row; let flag: bool8 = row.ready; }";
+    check(|envelope|::parse_through_check_text(code, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.locals[0].defaulted && work.lowered.field_count == 3);
+    let ready: u32 = work.lowered.fields[0].type_id;
+    let flags: u32 = work.lowered.fields[2].type_id;
+    check(|types|::boolean_width(@work.typed.pool, ready) == 8 && work.lowered.fields[1].type_id == ready);
+    check(|types|::boolean_width(@work.typed.pool, |types|::type_data_a(@work.typed.pool, flags)) == 24);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]);
+    check(result.ok && result.entry_machine_id != 0 && result.written > 0 && result.written <= bytes.length);
+
+    let local: @[u8] = "machine fresh() -> bool8 { let flag: bool<8>; flag }";
+    check(|envelope|::parse_through_check_text(local, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.locals[0].defaulted && |types|::boolean_width(@work.typed.pool, work.lowered.locals[0].type_id) == 8);
+
+    let payload: @[u8] = "data State [copy] { case Ready(flag: bool1); case Empty; } machine fresh() -> State { let state: State; state }";
+    check(|envelope|::parse_through_check_text(payload, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.locals[0].defaulted && |types|::boolean_width(@work.typed.pool, work.lowered.fields[0].type_id) == 1);
+}
+
 public machine test_application_publishes_fixed_width_integer_projections()
     satisfies LowerSourceBatchTests::run
     crashes? Trap {
