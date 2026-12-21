@@ -1,5 +1,4 @@
-// Stage 01 unary prefix parsing, capability member dispatch,
-// and import fast paths. Constant typing lives in the declaration scanner.
+// Stage 01 unary prefix parsing and transition call lookahead.
 
 use {psi_tokens}/token_stream.omg as text;
 use {psi_tokens}/compact.omg as tokens;
@@ -17,7 +16,6 @@ const QUESTION: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_QUESTION;
 const LEFT_PAREN: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN;
 const RIGHT_PAREN: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN;
 const PIPE: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PIPE;
-const COLON: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON;
 
 const OTHER: u8 = 0u8;
 const SUSPEND: u8 = 1u8;
@@ -49,10 +47,6 @@ public const PREFIX_ERR_REVERSED_ACK_ORDER: u8 = 4u8;
 public const MODALITY_NEVER: u8 = 0u8;
 public const MODALITY_MAY: u8 = 1u8;
 public const MODALITY_MUST: u8 = 2u8;
-
-public const CAP_MEMBER_FIELD: u32 = 0u32;
-public const CAP_MEMBER_STATE: u32 = 1u32;
-public const CAP_MEMBER_ERR_REMOVED_ENTRY: u32 = 2u32;
 
 public data UnaryPrefixResult [copy] {
     status: u8;
@@ -308,26 +302,4 @@ machine classify_acknowledgement(
             _ -> MODALITY_MUST
         }
     }
-}
-
-// Capability lookahead consumes the cursor's word and compact follower range.
-public machine classify_capability_member_head(
-    word: @[u8],
-    kind: u8,
-    following_kinds: @[u8]
-) -> u32 {
-    transition {
-        kind == |tokens|::KEYWORD_BASE + |keywords|::KW_STATE -> CAP_MEMBER_STATE,
-        kind == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(word, "entry") && |tokens|::code_at(following_kinds, |tokens|::next_semantic(following_kinds, 0u64)) != COLON ->
-            CAP_MEMBER_ERR_REMOVED_ENTRY,
-        _ -> CAP_MEMBER_FIELD
-    }
-}
-
-// Mirrors `declarations/imports.rs::mark_product_operand_imports` empty-import fast path.
-public machine should_collect_product_operand_imports(
-    import_count: u64,
-    occurrence_count: u64
-) -> bool {
-    import_count > 0u64 && occurrence_count > 0u64
 }

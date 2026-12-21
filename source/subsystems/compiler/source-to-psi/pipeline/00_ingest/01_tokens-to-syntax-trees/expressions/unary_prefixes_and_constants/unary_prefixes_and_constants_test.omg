@@ -318,19 +318,3 @@ public machine test_boolean_is_not_a_named_target()
     |tokens|::stream_finish(@mutable stream);
     assert_true(!starts_named_target(source, @stream, 0u64, 1u64));
 }
-
-public machine test_capabilities_and_imports()
-    satisfies Stage01UnaryPrefixesAndConstantsTests::run
-    crashes? Trap {
-    let colon: [u8; 2] = [
-        |tokens|::KIND_WHITESPACE,
-        |tokens|::PUNCT_BASE + |punctuation|::PUNCT_COLON
-    ];
-    let state_kind: u8 = |tokens|::KEYWORD_BASE + |keywords|::KW_STATE;
-    assert_true(|upc|::classify_capability_member_head("entry", |tokens|::KIND_IDENTIFIER, @colon[..]) == |upc|::CAP_MEMBER_FIELD);
-    assert_true(|upc|::classify_capability_member_head("entry", |tokens|::KIND_IDENTIFIER, "") == |upc|::CAP_MEMBER_ERR_REMOVED_ENTRY);
-    assert_true(|upc|::classify_capability_member_head("state", state_kind, "") == |upc|::CAP_MEMBER_STATE);
-    assert_true(!|upc|::should_collect_product_operand_imports(0u64, 3u64));
-    assert_true(!|upc|::should_collect_product_operand_imports(2u64, 0u64));
-    assert_true(|upc|::should_collect_product_operand_imports(2u64, 1u64));
-}

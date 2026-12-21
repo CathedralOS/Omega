@@ -331,6 +331,9 @@ public machine test_reusing_file_clears_type_qualifiers()
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("use a.omg; data D = |a|::X;", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.qualifiers.used == 1);
+    check(|syntax|::parse_text("data D = |a|::X;", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.import_count == 0 && file.roots.qualifiers.used == 0);
+    check(|syntax|::parse_text("use a.omg; use a.omg;", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("use a.omg; data D = |a|::X; use a.omg;", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.qualifiers.used == 0 && file.roots.import_count == 0);
     check(|syntax|::parse_text("use a.omg; data D = X;", @mutable file) in |syntax|::ParseResult::Complete);
