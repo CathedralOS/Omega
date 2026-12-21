@@ -339,7 +339,10 @@ fn successor_diagnostics_keep_actual_operands_and_target_parameters() {
     let detail = failure.in_module(&module);
     assert!(detail.contains("terminator Jump"), "{detail}");
     assert!(
-        detail.contains("scalar actuals [(ValueId(1), Some(Boolean))]"),
+        detail.contains(&format!(
+            "scalar actuals [(ValueId(1), Some({:?}))]",
+            ScalarType::Boolean
+        )),
         "{detail}"
     );
     assert!(
@@ -363,6 +366,23 @@ fn successor_diagnostics_keep_actual_operands_and_target_parameters() {
     };
     arguments.push(actual);
     module.machines[0].blocks[1].parameters[0].scalar_type = ScalarType::Boolean;
+    assert!(terminal_reference_graph_from(&module, [MachineId::new(1).unwrap()]).is_ok());
+
+    let bit = ScalarType::boolean_storage_type(1).unwrap();
+    let OperationResult::Scalar(declaration) =
+        &mut module.machines[0].blocks[0].operations[0].result
+    else {
+        unreachable!()
+    };
+    declaration.scalar_type = bit;
+    let mismatch = terminal_reference_graph_from(&module, [MachineId::new(1).unwrap()])
+        .err()
+        .expect("a one-bit actual cannot initialize a byte parameter");
+    assert_eq!(
+        mismatch.detail(),
+        Some("descriptor arrival scalar type differs from target parameter")
+    );
+    module.machines[0].blocks[1].parameters[0].scalar_type = bit;
     assert!(terminal_reference_graph_from(&module, [MachineId::new(1).unwrap()]).is_ok());
 }
 

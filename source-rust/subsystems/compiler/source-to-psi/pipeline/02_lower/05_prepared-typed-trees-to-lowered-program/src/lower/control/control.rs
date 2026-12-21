@@ -2074,9 +2074,9 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    /// A short-circuit result has its own contextual width. Preserve stored
-    /// operands and materialize their truth at the join only when widths differ.
-    fn logical_result(
+    /// Structural tests and short-circuit expressions produce fresh truth.
+    /// Keep operand identities and materialize only a differing result width.
+    pub(super) fn logical_result(
         &mut self,
         operand: ValueId,
         carrier: ScalarType,

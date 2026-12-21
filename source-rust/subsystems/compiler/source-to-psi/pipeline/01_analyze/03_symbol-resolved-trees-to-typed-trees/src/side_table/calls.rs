@@ -1,7 +1,6 @@
 // Types call and binary expressions in Stage 03, including receiver-method dispatch, free-machine overload disambiguation, static/const-trait argument checks, and generic signature instantiation.
 
 use super::*;
-use syntax_trees::expression::{TableBinaryExpression, TableUnaryExpression};
 
 // Only a freshly produced truth value can take its width from the
 // selected formal. A stored value or an operator machine has a fixed type.
@@ -3810,18 +3809,7 @@ impl<'input> SideTableTyper<'input> {
             return None;
         }
         let node = self.ast.expressions.expression(handle);
-        if matches!(
-            node,
-            ExpressionNode::Boolean(_)
-                | ExpressionNode::Unary(TableUnaryExpression {
-                    operator: UnaryOperator::LogicalNot,
-                    ..
-                })
-                | ExpressionNode::Binary(TableBinaryExpression {
-                    operator: BinaryOperator::And | BinaryOperator::Or,
-                    ..
-                })
-        ) {
+        if Self::is_intrinsic_truth(node) {
             if !matches!(usage, ArgumentUse::OverloadCandidate) {
                 self.type_expression(handle, None)?;
             }
@@ -3871,7 +3859,7 @@ impl<'input> SideTableTyper<'input> {
             BinaryOperator::And | BinaryOperator::Or => {
                 self.check_bool_condition(left_handle);
                 self.check_bool_condition(right_handle);
-                Some(TypeId::BOOL)
+                Some(self.truth_type(expected_type))
             }
             BinaryOperator::Equal
             | BinaryOperator::NotEqual
@@ -3881,11 +3869,7 @@ impl<'input> SideTableTyper<'input> {
             | BinaryOperator::GreaterOrEqual => {
                 match self.comparison_argument(left_handle, operator, right_handle, span)? {
                     OverloadArgument::Fixed(ty) => Some(ty),
-                    OverloadArgument::Truth => Some(
-                        expected_type
-                            .filter(|&ty| self.is_boolean_carrier(ty))
-                            .unwrap_or(TypeId::BOOL),
-                    ),
+                    OverloadArgument::Truth => Some(self.truth_type(expected_type)),
                 }
             }
             BinaryOperator::Add

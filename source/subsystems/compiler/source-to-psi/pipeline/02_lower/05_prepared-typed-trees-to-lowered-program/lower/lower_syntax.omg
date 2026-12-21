@@ -3524,7 +3524,7 @@ machine bind_domain_indices(
                             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, binding.binder),
                         _ -> {
                             let constant: |pside|::ConstValue = prepared.expr_const[index - 1];
-                            let scalar: bool = match destination == |tside|::TYPE_BOOL {
+                            let scalar: bool = match |tside|::is_boolean_type(@typed.pool, destination) {
                                 true -> constant.kind == |pside|::CONST_BOOL,
                                 false ->
                                     |tside|::type_kind(@typed.pool, destination) == |tside|::TY_KIND_INT && (constant.kind == |pside|::CONST_UINT
@@ -3547,6 +3547,33 @@ machine bind_domain_indices(
     }
 }
 
+// Proof facts and pattern selectors consume truth without a storage destination.
+machine membership_carrier(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    destination: |rel|::PageHandle,
+    values: @ExprValueMap,
+    program: @mutable |lpir|::LoweredProgram
+) -> u32 {
+    let index: u64 = destination.arena_index as u64;
+    transition {
+        index == 0 -> |tside|::TYPE_BOOL,
+        index > tables.expressions.count || index > tables.expressions.nodes.length || index > typed.expr_types.length -> {
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, destination.arena_index);
+            |tside|::TYPE_NONE
+        },
+        tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::Membership -> {
+            let result: u32 = instance_type(@values.substitutions, typed.expr_types[index - 1], program);
+            match |tside|::is_boolean_type(@typed.pool, result) {
+                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, result),
+                true -> {}
+            };
+            result
+        },
+        _ -> |tside|::TYPE_BOOL
+    }
+}
+
 machine begin_membership(
     tables: @|trees|::SyntaxTreeTables,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -3559,11 +3586,12 @@ machine begin_membership(
 ) {
     let target: u32 = work.local_id;
     let operand: u32 = get_expr_val(values, work.handle);
+    let result_type: u32 = membership_carrier(tables, typed, work.aux_handle, values, program);
     transition {
         operand == 0 || target == 0 || (target as u64) > typed.domain_predicates.length ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, target),
         |tside|::is_variant(typed, target) -> {
-            let tag: u32 = |lpir|::append_inst(program, block, |lpir|::OP_CASE_TEST, |tside|::TYPE_BOOL, operand, 0, target as u64);
+            let tag: u32 = |lpir|::append_inst(program, block, |lpir|::OP_CASE_TEST, result_type, operand, 0, target as u64);
             publish_membership(work.aux_handle, tag, values, program);
         },
         _ -> {
@@ -3598,7 +3626,7 @@ machine begin_membership(
                     );
                     transition predicate.facts.count == 0 {
                         true -> {
-                            let accepted: u32 = |lpir|::append_inst(program, block, |lpir|::OP_CONST_BOOL, |tside|::TYPE_BOOL, 0, 0, 1);
+                            let accepted: u32 = |lpir|::append_inst(program, block, |lpir|::OP_CONST_BOOL, result_type, 0, 0, 1);
                             publish_membership(work.aux_handle, accepted, values, program);
                         },
                         false -> {
@@ -3708,7 +3736,7 @@ machine fold_fact(
             transition {
                 term == 0 || term > program.inst_count || index_of_term > program.insts.length ->
                     |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-                program.insts[index_of_term - 1].type_id != |tside|::TYPE_BOOL ->
+                !|tside|::is_boolean_type(@typed.pool, program.insts[index_of_term - 1].type_id) ->
                     |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, 0),
                 _ -> {
                     let combined: u32 = match prior == 0 {
@@ -4079,7 +4107,19 @@ machine drain_lower_worklist(
                                     match work.kind == WORK_DOMAIN_RETURN {
                                         true -> {
                                             let result: u32 = val_map.fact_result;
-                                            publish_membership(work.handle, result, val_map, program);
+                                            let carrier: u32 = membership_carrier(tables, typed, work.handle, val_map, program);
+                                            let slot: u64 = result as u64;
+                                            match {
+                                                result == 0 || result > program.inst_count || slot > program.insts.length ->
+                                                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, result),
+                                                program.insts[slot - 1].type_id == carrier -> publish_membership(work.handle, result, val_map, program),
+                                                _ -> {
+                                                    // Keep the predicate's own carrier and materialize its truth at the destination width.
+                                                    let inverse: u32 = |lpir|::append_inst(program, block_id, |lpir|::OP_LOG_NOT, carrier, result, 0, 0);
+                                                    let truth: u32 = |lpir|::append_inst(program, block_id, |lpir|::OP_LOG_NOT, carrier, inverse, 0, 0);
+                                                    publish_membership(work.handle, truth, val_map, program);
+                                                }
+                                            };
                                         },
                                         false -> {}
                                     };
