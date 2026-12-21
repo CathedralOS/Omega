@@ -2106,6 +2106,7 @@ fn encoded_effects(
         | S::PackedCopy512Reg
         | S::PackedCopy256Reg
         | S::PackedMaterializeZero256
+        | S::PackedMaterializeZero512
         | S::PackedBroadcastGpr256
         | S::PackedSplatF32x8Reg
         | S::PackedAddF32x8Reg

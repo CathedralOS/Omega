@@ -304,6 +304,7 @@ fn keys() -> SelectedConstraintKeys {
             packed_load_256_indexed: Some(instruction(2607)),
             packed_store_256_indexed: Some(instruction(2608)),
             packed_materialize_zero_256: Some(instruction(1916)),
+            packed_materialize_zero_512: Some(instruction(2618)),
             packed_copy_512_reg: Some(instruction(2606)),
             packed_insert_high_256_of_512_reg: Some(instruction(2611)),
             packed_extract_256_of_512_reg: Some(instruction(2612)),
@@ -1159,7 +1160,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 700] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 701] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::CpuPause, 1902),
@@ -1535,6 +1536,7 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 700] = [
     (MachineAlternativeFamily::PackedCopy512Reg, 1947),
     (MachineAlternativeFamily::PackedCopy256Reg, 409),
     (MachineAlternativeFamily::PackedMaterializeZero256, 1938),
+    (MachineAlternativeFamily::PackedMaterializeZero512, 2024),
     (MachineAlternativeFamily::PackedBroadcastGpr256, 1939),
     (MachineAlternativeFamily::PackedSplatF32x8Reg, 410),
     (MachineAlternativeFamily::PackedAddF32x8Reg, 411),

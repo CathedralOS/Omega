@@ -352,6 +352,7 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub packed_load_256_indexed: Option<RegisterConstraintKey>,
     pub packed_store_256_indexed: Option<RegisterConstraintKey>,
     pub packed_materialize_zero_256: Option<RegisterConstraintKey>,
+    pub packed_materialize_zero_512: Option<RegisterConstraintKey>,
     pub packed_copy_512_reg: Option<RegisterConstraintKey>,
     pub packed_insert_high_256_of_512_reg: Option<RegisterConstraintKey>,
     pub packed_extract_256_of_512_reg: Option<RegisterConstraintKey>,

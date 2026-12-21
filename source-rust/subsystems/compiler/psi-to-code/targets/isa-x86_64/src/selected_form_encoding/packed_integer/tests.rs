@@ -19,6 +19,12 @@ fn zmm_half_views_and_extrema_select_single_instructions() {
     let binary = |operation| Kind::PackedIntegerBinary512 { operation };
     let cases: &[(Kind, Family, &[&str], &[u8])] = &[
         (
+            Kind::PackedMaterializeZero512,
+            Family::PackedMaterializeZero512,
+            &["zmm16"],
+            &[0x62, 0xa1, 0x7d, 0x40, 0xef, 0xc0],
+        ),
+        (
             Kind::Vpternlogd128 { imm8: 0xca },
             Family::Vpternlogd128,
             &["xmm2", "xmm3", "xmm1", "xmm1"],

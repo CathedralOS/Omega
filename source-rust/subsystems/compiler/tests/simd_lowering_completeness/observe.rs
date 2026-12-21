@@ -212,6 +212,7 @@ impl Evidence {
             | PackedCopy512Reg
             | PackedMaterializeZero
             | PackedMaterializeZero256
+            | PackedMaterializeZero512
             | PackedSseMaterializeZero
             | PackedFromGpr64ZeroExtend
             | PackedFromGpr64Pair

@@ -48,7 +48,11 @@ impl ConstantBatch {
             self.insertions.len(),
         )
         .ok()?;
-        if !admitted.kind.is_pure_constant_rematerialization() || admitted.uses != 1 {
+        // A broadcast can be constant-valued but still needs its scalar input.
+        if admitted.source_register.is_some()
+            || !admitted.kind.is_pure_constant_rematerialization()
+            || admitted.uses != 1
+        {
             return None;
         }
         let [block] = admitted.use_blocks.as_slice() else {

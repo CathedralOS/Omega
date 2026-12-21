@@ -451,6 +451,7 @@ fn build_x86_64_selected_constraint_keys(
             packed_load_256_indexed: Some(crate::X86_64_PACKED_LOAD_256_INDEXED),
             packed_store_256_indexed: Some(crate::X86_64_PACKED_STORE_256_INDEXED),
             packed_materialize_zero_256: Some(crate::X86_64_PACKED_MATERIALIZE_ZERO_256),
+            packed_materialize_zero_512: Some(crate::X86_64_PACKED_MATERIALIZE_ZERO_512),
             packed_copy_512_reg: Some(crate::X86_64_PACKED_COPY_512_REG),
             packed_insert_high_256_of_512_reg: Some(
                 crate::X86_64_PACKED_INSERT_HIGH_256_OF_512_REG,

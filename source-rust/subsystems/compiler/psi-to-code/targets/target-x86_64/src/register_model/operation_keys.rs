@@ -119,6 +119,7 @@ pub const X86_64_PACKED_LOAD_256: Key = Key::instruction(1044);
 pub const X86_64_PACKED_STORE_256: Key = Key::instruction(1045);
 pub const X86_64_PACKED_LOAD_256_INDEXED: Key = Key::instruction(2607);
 pub const X86_64_PACKED_STORE_256_INDEXED: Key = Key::instruction(2608);
+pub const X86_64_PACKED_MATERIALIZE_ZERO_512: Key = Key::instruction(2618);
 pub const X86_64_PACKED_MATERIALIZE_ZERO_256: Key = Key::instruction(1291);
 pub const X86_64_PACKED_COPY_256_REG: Key = Key::instruction(1046);
 pub const X86_64_PACKED_SPLAT_F32X8_REG: Key = Key::instruction(1047);
@@ -514,7 +515,7 @@ pub const X86_64_JUMP: Key = Key::instruction(9);
 
 // @Volatile: every key listed here must have a matching row emitted by
 // `constraint_catalog.rs` or `packed_constraints.rs`, or catalog validation fails.
-pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 456] = [
+pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 457] = [
     X86_64_PACKED_CLMUL_XOR_U64X2_REG,
     X86_64_PACKED_CONCAT_U8X8_REG,
     X86_64_PACKED_BIT_SELECT_I16X8_REG,
@@ -656,6 +657,7 @@ pub const X86_64_ORDINARY_REGISTER_CONSTRAINTS: [Key; 456] = [
     X86_64_PACKED_LOAD_256_INDEXED,
     X86_64_PACKED_STORE_256_INDEXED,
     X86_64_PACKED_MATERIALIZE_ZERO_256,
+    X86_64_PACKED_MATERIALIZE_ZERO_512,
     X86_64_PACKED_COPY_256_REG,
     X86_64_PACKED_SPLAT_F32X8_REG,
     X86_64_PACKED_ADD_F32X8_REG,

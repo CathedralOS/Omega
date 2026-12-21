@@ -53,6 +53,8 @@ pub fn rematerialize_selected_runtime_value(
                  next_instruction: &mut u32,
                  next_register: &mut u32|
                  -> Result<(), RuntimeRematerializationError> {
+                    // Use the admitted template for every width. It preserves the
+                    // scalar or address input for broadcasts and read-only loads.
                     fixed_view_reuses.clear();
                     for operand in operands {
                         if operand.virtual_register != register

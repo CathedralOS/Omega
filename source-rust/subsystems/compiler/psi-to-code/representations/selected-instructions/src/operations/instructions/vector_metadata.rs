@@ -510,6 +510,7 @@ impl SelectedInstructionKind {
             | Self::PackedInsertHigh256Of512Reg
             | Self::PackedExtract256Of512Reg { .. }
             | Self::PackedWidenU8x32ToI16x32Reg
+            | Self::PackedMaterializeZero512
             | Self::PackedBroadcastGpr512 { .. }
             | Self::PackedAddF32x16
             | Self::PackedMulF32x16

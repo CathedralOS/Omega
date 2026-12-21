@@ -1052,6 +1052,9 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedMaterializeZero256 => {
                 return self.rows.packed_materialize_zero_256;
             }
+            MachineSemanticKind::PackedMaterializeZero512 => {
+                return self.rows.packed_materialize_zero_512;
+            }
             MachineSemanticKind::PackedSplatF32x8Reg => return self.rows.packed_splat_f32x8_reg,
             MachineSemanticKind::PackedAddF32x8Reg => return self.rows.packed_add_f32x8_reg,
             MachineSemanticKind::PackedSubF32x8Reg => return self.rows.packed_sub_f32x8_reg,

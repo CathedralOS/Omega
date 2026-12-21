@@ -928,6 +928,22 @@ pub(super) fn transform_loop(
                 )?);
             }
             VecDagNode::Broadcast(source) => {
+                if zmm && matches!(source, UniformScalar::Literal(0)) {
+                    let instruction = alloc_inst(next_inst_id);
+                    let vector = push_vreg(function, vector_class, vector_ty, instruction, 0)?;
+                    vec_preheader.instructions.push(build_inst(
+                        instruction,
+                        SelectedInstructionKind::PackedMaterializeZero512,
+                        constraints
+                            .packed_materialize_zero_512
+                            .ok_or(VectorizationError::MalformedLoop)?,
+                        &[vector],
+                        catalog,
+                        op_prov.clone(),
+                    )?);
+                    dag_vregs.push(vector);
+                    continue;
+                }
                 if memory.x86
                     && let UniformScalar::Float32(float_source) = *source
                 {

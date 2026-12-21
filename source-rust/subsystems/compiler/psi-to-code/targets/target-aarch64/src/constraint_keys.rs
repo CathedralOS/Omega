@@ -426,6 +426,7 @@ fn build_aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Select
             packed_load_256_indexed: None,
             packed_store_256_indexed: None,
             packed_materialize_zero_256: None,
+            packed_materialize_zero_512: None,
             packed_copy_512_reg: None,
             packed_insert_high_256_of_512_reg: None,
             packed_extract_256_of_512_reg: None,

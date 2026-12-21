@@ -466,6 +466,7 @@ pub fn target_register_environment_identity(
         selected_keys.packed_load_256_indexed,
         selected_keys.packed_store_256_indexed,
         selected_keys.packed_materialize_zero_256,
+        selected_keys.packed_materialize_zero_512,
         selected_keys.packed_copy_512_reg,
         selected_keys.packed_insert_high_256_of_512_reg,
         selected_keys.packed_extract_256_of_512_reg,
