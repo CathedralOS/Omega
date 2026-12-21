@@ -562,84 +562,61 @@ machine OmegaScalarCompiler::run_build_operation(@mutable self, source: @[u8], m
     }
     machine issued_choice(target: i32, slot: OmegaStaticMachineArgumentSyntax, provider: OmegaStaticMachineArgumentSyntax) {
         transition (self.provider_path(source, handle, slot) == 1) && (self.provider_path(source, handle, provider) == 1) {
-            true -> choice_service(target, self.resolve_declaration(source, slot.start, slot.end, OmegaDeclarationKind::Service), provider)
+            true -> pair(target, slot, provider)
             _ -> 0
         }
     }
-    machine choice_service(target: i32, service_id: i32, provider: OmegaStaticMachineArgumentSyntax) {
+    // A reached selection needs both declarations. Request both files
+    // before testing either lookup so one retry can supply the pair.
+    machine pair(target: i32, slot: OmegaStaticMachineArgumentSyntax, provider: OmegaStaticMachineArgumentSyntax) {
+        let service_id: i32 = self.resolve_declaration(source, slot.start, slot.end, OmegaDeclarationKind::Service);
+        let implementation: i32 = self.resolve_declaration(source, provider.start, provider.end, OmegaDeclarationKind::Implementation);
+        transition (service_id >= 0) && (implementation >= 0) &&
+            (self.implementation_service(source, self.parser.implementations[implementation]) == service_id) {
+            true -> checked(target, service_id, implementation)
+            _ -> 0
+        }
+    }
+    machine checked(target: i32, service_id: i32, implementation: i32) {
         transition call.argument_count {
-            3 -> scoped(target, service_id, provider)
-            _ -> product_choice(target, service_id, provider)
+            3 -> scoped(target, service_id, implementation)
+            _ -> product_choice(target, service_id, implementation)
         }
     }
-    machine scoped(target: i32, service_id: i32, provider: OmegaStaticMachineArgumentSyntax) {
-        transition (self.build.join_test_operands == 1) && (service_id >= 0) {
-            true -> provider_id(target, 3, service_id, self.resolve_declaration(source, provider.start, provider.end,
-                OmegaDeclarationKind::Implementation))
-            _ -> 0
-        }
-    }
-    machine product_choice(target: i32, service_id: i32, provider: OmegaStaticMachineArgumentSyntax) {
-        transition (self.exit_service >= 0) && (self.exit_primitive >= 0) && (service_id == self.exit_service) {
-            true -> exit_choice(target, provider)
-            _ -> console_choice(target, service_id, provider)
-        }
-    }
-    machine exit_choice(target: i32, provider: OmegaStaticMachineArgumentSyntax) {
-        transition (execute == 0) || (self.build.selected_targets[target] == 0) {
-            true -> provider_id(target, 0, self.exit_service, self.resolve_declaration(source, provider.start, provider.end,
-                OmegaDeclarationKind::Implementation))
-            _ -> 0
-        }
-    }
-    machine console_choice(target: i32, service_id: i32, provider: OmegaStaticMachineArgumentSyntax) {
-        transition (self.console_service >= 0) && (service_id == self.console_service) {
-            true -> console_unique(target, provider)
-            _ -> other_choice(target, service_id, provider)
-        }
-    }
-    machine console_unique(target: i32, provider: OmegaStaticMachineArgumentSyntax) {
-        transition (execute == 0) || (self.build.selected_console_targets[target] == 0) {
-            true -> provider_id(target, 1, self.console_service, self.resolve_declaration(source, provider.start, provider.end,
-                OmegaDeclarationKind::Implementation))
-            _ -> 0
-        }
-    }
-    machine other_choice(target: i32, service_id: i32, provider: OmegaStaticMachineArgumentSyntax) {
-        transition (service_id >= 0) && ((execute == 0) || (self.other_target_selected(service_id, target) == 0)) {
-            true -> provider_id(target, 2, service_id, self.resolve_declaration(source, provider.start, provider.end,
-                OmegaDeclarationKind::Implementation))
-            _ -> 0
-        }
-    }
-    machine provider_id(target: i32, role: i32, service_id: i32, implementation: i32) {
-        transition implementation >= 0 {
-            true -> supplies(target, role, service_id, implementation,
-                self.implementation_service(source, self.parser.implementations[implementation]))
-            _ -> 0
-        }
-    }
-    machine supplies(target: i32, role: i32, service_id: i32, implementation: i32, resolved: i32) {
-        transition resolved == service_id {
-            true -> checked(target, role, service_id, implementation)
-            _ -> 0
-        }
-    }
-    machine checked(target: i32, role: i32, service_id: i32, implementation: i32) {
-        transition role {
-            3 -> self.group_provider(source, self.parser.machine_states[self.parser.machine_items[machine_id].first_state],
+    machine scoped(target: i32, service_id: i32, implementation: i32) {
+        transition self.build.join_test_operands {
+            1 -> self.group_provider(source, self.parser.machine_states[self.parser.machine_items[machine_id].first_state],
                 offset, self.build_path_argument(call.first_argument + 2, 1), execute, target, service_id, implementation)
-            _ -> product_target(target, role, service_id, implementation)
+            _ -> 0
         }
     }
-    machine product_target(target: i32, role: i32, service_id: i32, implementation: i32) {
-        transition execute { 1 -> selected_target(target, role, service_id, implementation) _ -> 1 }
+    // Only executed Product selections reach this point. Inactive calls
+    // checked the spelling of their operands in choice.
+    machine product_choice(target: i32, service_id: i32, implementation: i32) {
+        transition (self.exit_primitive >= 0) && (service_id == self.exit_service) {
+            true -> exit_choice(target, implementation)
+            _ -> console_choice(target, service_id, implementation)
+        }
     }
-    machine selected_target(target: i32, role: i32, service_id: i32, implementation: i32) {
-        transition role {
-            1 -> selected_console(target)
-            2 -> self.record_other_selection(service_id, target, implementation)
-            _ -> selected_exit(target, implementation)
+    machine exit_choice(target: i32, implementation: i32) {
+        transition self.build.selected_targets[target] {
+            0 -> selected_exit(target, implementation)
+            _ -> 0
+        }
+    }
+    machine console_choice(target: i32, service_id: i32, implementation: i32) {
+        transition service_id == self.console_service {
+            true -> console_unique(target)
+            _ -> other_choice(target, service_id, implementation)
+        }
+    }
+    machine console_unique(target: i32) {
+        transition self.build.selected_console_targets[target] { 0 -> selected_console(target) _ -> 0 }
+    }
+    machine other_choice(target: i32, service_id: i32, implementation: i32) {
+        transition self.other_target_selected(service_id, target) {
+            0 -> self.record_other_selection(service_id, target, implementation)
+            _ -> 0
         }
     }
     machine selected_console(target: i32) {
