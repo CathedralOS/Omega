@@ -7857,32 +7857,78 @@ machine test_returned_literal_addresses()
     program.literals.bytes[1] = 35;
     program.literals.bytes[2] = 7;
     program.functions[0] = |bound|::BoundFunctionEntry {
-        machine_id: 1, entry_block_id: 1, blocks_len: 1, has_calls: true,
-        frame_size_bytes: 16, callee_saved_mask: 1u32 << 24u32, callee_saved_count: 1, ..
+        machine_id: 1,
+        entry_block_id: 1,
+        blocks_len: 1,
+        has_calls: true,
+        frame_size_bytes: 16,
+        callee_saved_mask: 1u32 << 24u32,
+        callee_saved_count: 1,
+        ..
     };
     program.blocks[0] = |bound|::BoundBlockEntry { block_id: 1, instructions_len: 5, .. };
-    program.instructions[0] = |bound|::BoundInstructionEntry { opcode: |machine_forms|::OP_CALL_DIRECT, call_target_id: 2, destination_preg: 24, .. };
-    program.instructions[1] = |bound|::BoundInstructionEntry { opcode: |machine_forms|::OP_CALL_DIRECT, call_target_id: 3, destination_preg: 17, .. };
+    program.instructions[0] = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_CALL_DIRECT,
+        call_target_id: 2,
+        destination_preg: 24,
+        ..
+    };
+    program.instructions[1] = |bound|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_CALL_DIRECT,
+        call_target_id: 3,
+        destination_preg: 17,
+        ..
+    };
     program.instructions[2] = |bound|::BoundInstructionEntry {
-        opcode: |machine_forms|::OP_LOAD_MEM, source_left_preg: 24, source_right_preg: |bound|::PHYS_REG_NONE, memory_width_bytes: 1, destination_preg: 18, ..
+        opcode: |machine_forms|::OP_LOAD_MEM,
+        source_left_preg: 24,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        memory_width_bytes: 1,
+        destination_preg: 18,
+        ..
     };
     program.instructions[3] = |bound|::BoundInstructionEntry {
-        opcode: |machine_forms|::OP_LOAD_MEM, source_left_preg: 17, source_right_preg: |bound|::PHYS_REG_NONE, memory_width_bytes: 1, destination_preg: 19, ..
+        opcode: |machine_forms|::OP_LOAD_MEM,
+        source_left_preg: 17,
+        source_right_preg: |bound|::PHYS_REG_NONE,
+        memory_width_bytes: 1,
+        destination_preg: 19,
+        ..
     };
     program.instructions[4] = |bound|::BoundInstructionEntry {
-        opcode: |machine_forms|::OP_ADD_RR, source_left_preg: 18, source_right_preg: 19, destination_preg: 20, ..
+        opcode: |machine_forms|::OP_ADD_RR,
+        source_left_preg: 18,
+        source_right_preg: 19,
+        destination_preg: 20,
+        ..
     };
-    program.terminators[0] = |bound|::BoundTerminatorEntry { terminator_kind: |machine_forms|::TERM_RETURN_VALUE, condition_preg: 20, .. };
+    program.terminators[0] = |bound|::BoundTerminatorEntry {
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
+        condition_preg: 20,
+        ..
+    };
     program.functions[1] = |bound|::BoundFunctionEntry {
-        machine_id: 2, entry_block_id: 1, blocks_start: 1, blocks_len: 1, frame_size_bytes: 16, spill_slot_count: 1, ..
+        machine_id: 2,
+        entry_block_id: 1,
+        blocks_start: 1,
+        blocks_len: 1,
+        frame_size_bytes: 16,
+        spill_slot_count: 1,
+        ..
     };
     program.blocks[1] = |bound|::BoundBlockEntry { block_id: 1, instructions_start: 5, instructions_len: 1 };
     program.instructions[5] = |bound|::BoundInstructionEntry {
-        opcode: |machine_forms|::OP_LITERAL_ADDRESS, literal: |literals|::Span { start: 1, length: 1 },
-        destination_preg: |bound|::PHYS_REG_NONE, destination_spill_slot: 1, ..
+        opcode: |machine_forms|::OP_LITERAL_ADDRESS,
+        literal: |literals|::Span { start: 1, length: 1 },
+        destination_preg: |bound|::PHYS_REG_NONE,
+        destination_spill_slot: 1,
+        ..
     };
     program.terminators[1] = |bound|::BoundTerminatorEntry {
-        terminator_kind: |machine_forms|::TERM_RETURN_VALUE, condition_preg: |bound|::PHYS_REG_NONE, condition_spill_slot: 1, ..
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
+        condition_preg: |bound|::PHYS_REG_NONE,
+        condition_spill_slot: 1,
+        ..
     };
     program.functions[2] = program.functions[1];
     program.functions[2].machine_id = 3;
@@ -7897,8 +7943,10 @@ machine test_returned_literal_addresses()
         |encoding|::Outcome::Ready { length } -> length,
         _ -> 0u64
     };
-    transition size > |tape|::ENTRY_STUB_BYTES && size <= output.length {
-        false -> { crash Trap; },
+    match size > |tape|::ENTRY_STUB_BYTES && size <= output.length {
+        false -> {
+            crash Trap;
+        },
         true -> {
             output[31] = 0;
             require_true(|encoding|::encode(@program, @mutable output[..size - 1]) in |encoding|::Outcome::BufferTooSmall);
@@ -7933,8 +7981,10 @@ machine test_returned_literal_addresses()
     mutable patches: [|encoding|::AlphaCallPatch; 1];
     let start: |link|::Progress = |link|::Progress { .. };
     let prior: |link|::Progress = match |link|::append(@program, 0, 3, start, @mutable output[..], @mutable symbols[..], @mutable patches[..]) {
-        |link|::Outcome::Pending { progress, .. } -> progress,
-        _ -> { crash Trap; }
+        |link|::Outcome::Pending { progress,.. } -> progress,
+        _ -> {
+            crash Trap;
+        }
     };
     require_true(prior.patches == 1 && symbols[0].address == |tape|::ENTRY_STUB_BYTES + 2);
     program.function_count = 1;
@@ -7944,25 +7994,34 @@ machine test_returned_literal_addresses()
     program.functions[0].blocks_start = 0;
     program.blocks[0] = |bound|::BoundBlockEntry { block_id: 1, instructions_len: 1, .. };
     program.instructions[0] = |bound|::BoundInstructionEntry {
-        opcode: |machine_forms|::OP_LITERAL_ADDRESS, literal: |literals|::Span { start: 1, length: 1 }, destination_preg: 16, ..
+        opcode: |machine_forms|::OP_LITERAL_ADDRESS,
+        literal: |literals|::Span { start: 1, length: 1 },
+        destination_preg: 16,
+        ..
     };
-    program.terminators[0] = |bound|::BoundTerminatorEntry { terminator_kind: |machine_forms|::TERM_RETURN_VALUE, condition_preg: 16, .. };
+    program.terminators[0] = |bound|::BoundTerminatorEntry {
+        terminator_kind: |machine_forms|::TERM_RETURN_VALUE,
+        condition_preg: 16,
+        ..
+    };
     program.literals.bytes[1] = 7;
     match |link|::append(@program, 2, 3, prior, @mutable output[..], @mutable symbols[..], @mutable patches[..]) {
         |link|::Outcome::Ready { progress } -> {
             require_true(symbols[2].address == prior.length +| 2);
             transition progress.length <= output.length {
                 true -> check_result(@output[..progress.length]),
-                false -> { crash Trap; }
+                false -> {
+                    crash Trap;
+                }
             }
         },
-        _ -> { crash Trap; }
+        _ -> {
+            crash Trap;
+        }
     };
 
     let imports: [|encoding|::AlphaPackageSymbol; 0] = [];
-    require_true(|encoding|::encode_package(
-        @program, |tape|::MAX_BYTES - 1, @imports[..], @mutable output[..], @mutable symbols[..]
-    ) in |encoding|::PackageOutcome::BufferTooSmall);
+    require_true(|encoding|::encode_package(@program, |tape|::MAX_BYTES - 1, @imports[..], @mutable output[..], @mutable symbols[..]) in |encoding|::PackageOutcome::BufferTooSmall);
 
     machine check_result(
         code: @[u8]

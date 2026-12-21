@@ -7,7 +7,7 @@ use {backend_runtime_abi}/hosted_imports.omg as runtime_imports;
 use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 use {function_identity}/function_identity.omg as fi;
 use {native_machine_forms}/entry.omg as publication;
-use {native_machine_forms}/literals.omg as literals;
+use {native_machine_forms}/literals.omg;
 use {operation_operands}/integer_arithmetic.omg as integer;
 use {admit_abstract_lowering}/establishment_and_atomics.omg as abstract_lower;
 use {admit_calling_policy_plans}/plans/calling_policies.omg as call_plans;
@@ -319,11 +319,9 @@ machine lower_operation_entry(
             let frame: bool8 = op_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS;
             let literal: bool8 = op_kind == |abstract_ir|::ADMIT_OP_LITERAL_ADDRESS;
             let address: bool8 = frame || literal;
-            let local_ok: bool8 = frame == (source_op.local_storage_bytes != 0)
-                && (!literal || (input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && |literals|::valid(@input.literals, source_op.literal)))
-                && (!address || (source_op.result_value_id != 0 && source_op.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64
-                        && source_op.register_class == |abstract_ir|::REG_CLASS_GPR64 && !source_op.has_immediate && source_op.left_value_id == 0
-                        && source_op.right_value_id == 0));
+            let local_ok: bool8 = frame == (source_op.local_storage_bytes != 0) && (!literal || (input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA
+                && |literals|::valid(@input.literals, source_op.literal))) && (!address || (source_op.result_value_id != 0 && source_op.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64
+                && source_op.register_class == |abstract_ir|::REG_CLASS_GPR64 && !source_op.has_immediate && source_op.left_value_id == 0 && source_op.right_value_id == 0));
             let conversion: bool8 = |abstract_ir|::integer_conversion(op_kind);
             let is_extend: bool8 = op_kind == |abstract_ir|::ADMIT_OP_ZEXT || op_kind == |abstract_ir|::ADMIT_OP_SEXT;
             let is_minmax: bool8 = op_kind == |abstract_ir|::ADMIT_OP_MIN || op_kind == |abstract_ir|::ADMIT_OP_MAX;
@@ -979,8 +977,7 @@ public machine admit_native_inputs_to_abstract_operations(
     let scope_arch: u8 = to_execution_scope_arch(input.target_arch);
     let policy_arch: u8 = to_calling_policy_arch(input.target_arch);
     transition {
-        function_limit > |abstract_ir|::MAX_ABSTRACT_FUNCTIONS || block_limit > |abstract_ir|::MAX_ABSTRACT_BLOCKS || operation_limit > |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-            || input.literals.count > input.literals.bytes.length ->
+        function_limit > |abstract_ir|::MAX_ABSTRACT_FUNCTIONS || block_limit > |abstract_ir|::MAX_ABSTRACT_BLOCKS || operation_limit > |abstract_ir|::MAX_ABSTRACT_OPERATIONS || input.literals.count > input.literals.bytes.length ->
             record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0),
         function_limit == 0 || block_limit == 0 || input.entry_machine_id == 0 -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, 0),
         has_duplicate_machine_id(input, function_limit) -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, 0),
