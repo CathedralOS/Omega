@@ -701,7 +701,9 @@ python3 "$tools/construct.py" --prepared-revision "$revision" --input "$work/pro
 
 The last command reconstructs the Alpha packet and manifest from Git and
 checks both files before invoking the constructor. It checks them again
-before publishing any tape. A refusal returns a nonzero status. Inspect
+before publishing any tape. Even on a zero guest exit, the publisher
+rejects empty output, an OCOUT refusal prefix, or a tape larger than the
+16,777,212-byte Alpha payload. A refusal returns a nonzero status. Inspect
 `product.result.json` for the guest exit and any reported source locations.
 The tape still needs to run on Alpha and rebuild the compiler.
 

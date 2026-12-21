@@ -60,6 +60,15 @@ class ClosureProbeTests(unittest.TestCase):
         self.assertEqual(len(paths), len(set(paths)))
         self.assertFalse(any(path.endswith(("/build.omg", "_test.omg")) for path in paths))
 
+    def test_lowered_names_packet_includes_production_names_and_core(self):
+        case = next(case for case in probe.LADDER if case[0] == "lowered_program_names")
+        wire, _, locations = probe.packet(*case)
+        arena = wire[-struct.unpack_from("<I", wire, 32)[0]:]
+        for path in ("source/subsystems/compiler/source-to-psi/representations/lowered-program/values/names.omg",
+                     "source/library/core/collections/byte_observation.omg"):
+            [(start, end)] = [(a, b) for a, b, origin in locations if origin == path]
+            self.assertEqual(arena[start:end], (probe.construct.ROOT / path).read_bytes())
+
     def test_source_to_psi_packet_calls_the_alpha_page_parser_with_core(self):
         case = next(case for case in probe.LADDER if case[0] == "compiler_source_to_psi")
         wire, _, locations = probe.packet(*case)

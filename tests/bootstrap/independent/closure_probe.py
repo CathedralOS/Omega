@@ -81,8 +81,20 @@ LADDER = (
         out[20] == 19u8 && out[21] == 1u8 && out[22] == 2u8 &&
         out[29] == 0u8 && out[30] == 0u8""",
      "encoding.omg"),
-    ("lowered_program_names", "lowered_program_ir.omg",
-     "match |subject|::OP_ADD == 7u8 && |subject|::OP_SUB == 8u8"),
+    ("lowered_program_names", "values/names.omg",
+     """mutable text: [u8; 3] = [77u8, 0u8, 0u8];
+    mutable spans: [|subject|::NameSpan; 1];
+    let stored: |subject|::PushTextEntryOutcome =
+        |subject|::push_name(@mutable text[..], 1u64, @mutable spans[..], 0u64, "ok");
+    let full: |subject|::InternTextOutcome = |subject|::intern_text(@mutable text[..], 2u64, "no");
+    mutable pieces: [|subject|::ClausePiece; 1] = [|subject|::ClausePiece::Formal { position: 0u32 }];
+    mutable output: [u8; 2];
+    let rendered: |subject|::RenderClauseOutcome = |subject|::render_authored(
+        @text[..], 3u64, @spans[..], 1u64, @pieces[..], 1u64, @mutable output[..]);
+    match stored.ok && stored.next_count == 1u64 && stored.next_text_len == 3u64 &&
+        rendered.ok && rendered.len == 2u64 && output[0] == 111u8 && output[1] == 107u8 &&
+        spans[0].start == 1u32 && spans[0].len == 2u32 && !full.ok &&
+        text[0] == 77u8 && text[1] == 111u8 && text[2] == 107u8"""),
     ("compiler_source_to_psi", "source-syntax/source_syntax.omg",
      """mutable workspace: |subject|::ParsedText;
     let source: @[u8] = "machine answer() -> u8 { 42u8 }";
