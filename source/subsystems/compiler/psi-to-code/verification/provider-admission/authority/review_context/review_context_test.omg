@@ -736,4 +736,41 @@ public machine test_indexed_queries_zero_scratch_and_primitive_lifecycles()
     // Undersized output buffer (23 < 24 active primitives) fails closed with RC_ERR_CAPACITY.
     let lc_small_res: |rc|::StatusCountResult = |rc|::index_primitive_lifecycles_into(@lc_plans[..], 36u64, @mutable lc_small[..]);
     require_true(lc_small_res.status == |rc|::RC_ERR_CAPACITY && lc_small_res.count == 0u64);
+
+    // Indexed component_authority skips inactive rows in sorted slices (parity with component_authority_slice).
+    let mixed_comps: [|rc|::ComponentSettlementRow; 3] = [
+        |rc|::ComponentSettlementRow {
+            is_component: false,
+            receiving_boundary: 50u64,
+            authority_id: 1001u64
+        },
+        |rc|::ComponentSettlementRow {
+            is_component: true,
+            receiving_boundary: 50u64,
+            authority_id: 1002u64
+        },
+        |rc|::ComponentSettlementRow {
+            is_component: false,
+            receiving_boundary: 60u64,
+            authority_id: 1003u64
+        }
+    ];
+    let mixed_50: |rc|::StatusValueResult = |rc|::component_authority_indexed(|rc|::RC_OK, @mixed_comps[..], 3u64, 50u64);
+    require_true(mixed_50.status == |rc|::RC_OK && mixed_50.found && mixed_50.value == 1002u64);
+    let mixed_60: |rc|::StatusValueResult = |rc|::component_authority_indexed(|rc|::RC_OK, @mixed_comps[..], 3u64, 60u64);
+    require_true(mixed_60.status == |rc|::RC_OK && !mixed_60.found);
+
+    // Zero specialized_machine_identity fails closed with RC_ERR_ADAPTER_CUSTODY_INVALID in both slice and indexed paths.
+    mutable zero_spec: |rc|::SelectedAdapterSpec = spec;
+    zero_spec.has_specialization = true;
+    zero_spec.specialized_machine_identity = 0u64;
+    require_true(|rc|::checked_adapter_slice(hdr.status, hdr.target_profile, @out_cands[..], hdr.candidate_count, 701u64, @zero_spec).status == |rc|::RC_ERR_ADAPTER_CUSTODY_INVALID);
+    require_true(|rc|::checked_adapter_indexed(hdr.status, hdr.target_profile, @out_cands[..], hdr.candidate_count, 701u64, @zero_spec).status == |rc|::RC_ERR_ADAPTER_CUSTODY_INVALID);
+
+    // Unknown binding_kind or corrupted mechanism kind in exact_mechanism_slice fails closed with RC_ERR_INVALID_TAG.
+    require_true(|rc|::exact_mechanism_slice(hdr.status, hdr.target_profile, @out_mechs[..], hdr.mechanism_count, 200u64, 99u64, 0u64).status == |rc|::RC_ERR_INVALID_TAG);
+    mutable bad_mech_row: [|rc|::MechanismIndexRow; 1];
+    bad_mech_row[0].boundary_id = 200u64;
+    bad_mech_row[0].mech_kind = 99u64;
+    require_true(|rc|::exact_mechanism_slice(|rc|::RC_OK, 2u64, @bad_mech_row[..], 1u64, 200u64, |rc|::BIND_IMPORT, 0u64).status == |rc|::RC_ERR_INVALID_TAG);
 }
