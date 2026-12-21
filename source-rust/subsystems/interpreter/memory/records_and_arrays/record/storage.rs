@@ -825,16 +825,7 @@ impl ConstructorStorage {
             .get(&StructuralRuntimePlace::from(&descriptor))
             .ok_or_else(malformed)?;
         let carrier = execution.resolve_staged_case_carrier(&descriptor, captured, &path[hop..])?;
-        Ok(
-            crate::boundary::structural_inputs::case_membership::stored_case_at_projection(
-                &types,
-                &carrier,
-                &execution
-                    .array_initialization
-                    .cases(&execution.structural_cases),
-                &[],
-            ),
-        )
+        Ok(execution.stored_case_at_value(&carrier, &[]))
     }
 
     pub(crate) fn case_at_projection(

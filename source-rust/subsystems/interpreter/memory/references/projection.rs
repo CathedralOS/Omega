@@ -471,6 +471,51 @@ impl TerminalExecution<'_> {
         )
     }
 
+    /// A live source keeps its tags in the source's case table up to a
+    /// reference crossing. Check tags beyond that point on the captured owner.
+    pub(crate) fn live_membership_is_active(
+        &self,
+        owner: &TerminalStructuralValue,
+        path: &[StructuralPathSegment],
+    ) -> Result<bool, TerminalInterpretError> {
+        use crate::boundary::structural_inputs::case_membership::{
+            case_projection_in_value_is_active, case_projection_with_checked_membership_is_active,
+        };
+        let types = self.structural_types();
+        if !path.contains(&StructuralPathSegment::Referent) {
+            return case_projection_in_value_is_active(
+                &types,
+                owner,
+                &self.array_initialization.cases(&self.structural_cases),
+                path,
+            );
+        }
+        case_projection_with_checked_membership_is_active(
+            &types,
+            owner.structural_type,
+            path,
+            &|prefix| {
+                if !prefix.contains(&StructuralPathSegment::Referent) {
+                    return Ok(self.stored_case_at_value(owner, prefix));
+                }
+                let carrier = self
+                    .resolve_reference_view_path_with_leaf_type(
+                        owner,
+                        prefix,
+                        None,
+                        None,
+                        terminal_psi::StructuralFieldType::canonical_leaf_type,
+                        None,
+                        None,
+                        None,
+                        None,
+                    )?
+                    .ok_or_else(malformed)?;
+                Ok(self.stored_case_at_value(&carrier.value, &[]))
+            },
+        )
+    }
+
     /// Only the descriptor in the constructor is unpublished. Once it is
     /// dereferenced, subsequent hops use the ordinary live reference table.
     pub(crate) fn resolve_staged_case_carrier(
