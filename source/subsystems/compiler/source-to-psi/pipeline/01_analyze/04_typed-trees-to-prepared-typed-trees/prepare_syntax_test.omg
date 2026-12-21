@@ -4986,3 +4986,51 @@ public machine test_wired_const_callable_binder_and_conformance_refinement_end_t
     ));
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONFORMANCE_MISMATCH);
 }
+
+public trait ConstStringPrepareTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_const_string_literal_prepares_as_aggregate()
+    satisfies ConstStringPrepareTests::run
+    crashes? Trap {
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    resolved.active_module = |rside|::ROOT_SYMBOL;
+    let name_str: u32 = |rside|::intern_name(@mutable resolved.names, "DOMAIN");
+    let name_bad: u32 = |rside|::intern_name(@mutable resolved.names, "BAD");
+    let name_local: u32 = |rside|::intern_name(@mutable resolved.names, "x");
+    let c_str_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name_str, true, 0u32, 0u64, 1u64);
+    let c_bad_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name_bad, true, 1u32, 1u64, 2u64);
+    let unknown_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, |rside|::ROOT_SYMBOL, name_local, false, 0u32, 2u64, 3u64);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let byte_array: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::Literal { value: 4u64 });
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::String { byte_start: 0u32, byte_end: 4u32 };
+    typed.expr_types[0] = byte_array;
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    resolved.expr_syms[1] = unknown_sym;
+    typed.expr_types[1] = |tside|::TYPE_U64;
+    tables.expressions.count = 2u64;
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    let ok_decl: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(0u64), .. };
+    prepare_one_constant(@tables, @resolved, @typed, ok_decl, c_str_sym, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    let val: |pside|::ConstValue = |pside|::get_sym_const(@prepared, c_str_sym);
+    require_ok(val.kind == |pside|::CONST_AGGREGATE && val.source_expression == 1u32 && val.source_module == |rside|::ROOT_SYMBOL);
+
+    // Negative twin: non-const name initializer still refuses with PREP_REFUSAL_NON_CONST_EXPR.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    let bad_decl: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(1u64), .. };
+    prepare_one_constant(@tables, @resolved, @typed, bad_decl, c_bad_sym, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_NON_CONST_EXPR);
+}

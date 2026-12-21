@@ -1583,7 +1583,7 @@ machine schedule_aggregate_constant(
         constant.kind != |pside|::CONST_AGGREGATE -> {},
         constant.source_module != resolved.active_module || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || get_expr_type(typed, literal) != get_expr_type(typed, handle) ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
-        !(tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::StructLiteral) && !(tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::ArrayLiteral) ->
+        !(tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::StructLiteral) && !(tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::ArrayLiteral) && !(tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::String) ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
         _ -> push_work(stack, WORK_EXPR_EXPAND, literal, 0, program)
     }
