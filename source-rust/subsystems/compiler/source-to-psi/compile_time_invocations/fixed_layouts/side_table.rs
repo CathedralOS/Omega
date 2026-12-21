@@ -8,7 +8,7 @@ use typed_trees::side_table::{
     PlanLaidFieldLayoutSource, PlanLaidSchemaField, PlanLaidSchemaFieldKind, TypeId, TypeKind,
 };
 
-use super::placements;
+use super::placements::{self, FieldPlan};
 pub use super::reflection::LayoutSchema;
 use super::reflection::{LayoutCase, canonical_order, retirements};
 use super::schema;
@@ -217,33 +217,24 @@ pub fn validate_returned_layout_from_side_tables_with_endianness(
     let mut groups: Vec<Option<u64>> = Vec::new();
 
     for cell in plan.entries {
-        let (key_value, representation) = validation::field_pair(cell, "key", "representation")?;
-        let key = validation::count(key_value, "field key")?;
+        let (key, plan) = placements::entry(cell)?;
         let field_index = fields
             .iter()
             .position(|candidate| candidate.key == key)
             .ok_or_else(|| format!("layout refers to unknown field key {key}"))?;
-        if let BuildTimeValue::Case { variant, payload } = representation
-            && variant.rsplit("::").next() == Some("Overlay")
-        {
-            let [(name, value)] = payload.as_slice() else {
-                return Err("overlay membership needs its group".into());
-            };
-            if groups.is_empty() {
-                groups.resize(fields.len(), None);
+        match plan {
+            FieldPlan::Place(placement) => field_entries.push((field_index, placement)),
+            FieldPlan::Overlay { group } => {
+                if groups.is_empty() {
+                    groups.resize(fields.len(), None);
+                }
+                if groups[field_index].replace(group).is_some() {
+                    return Err(format!("repeated overlay group for field key {key}"));
+                }
             }
-            if name != "group"
-                || groups[field_index]
-                    .replace(validation::count(value, "group")?)
-                    .is_some()
-            {
-                return Err(format!(
-                    "invalid or repeated overlay group for field key {key}"
-                ));
+            FieldPlan::CaseTag { .. } => {
+                return Err(format!("record layout has a case tag for field key {key}"));
             }
-        } else {
-            let placement = placements::field_plan(representation)?;
-            field_entries.push((field_index, placement));
         }
     }
 

@@ -1,11 +1,11 @@
 //! Resolve returned keys with the same invocation's target-resolved schema.
 //! Non-overlap and tag uniqueness are checked after restoring semantic order.
+use super::placements::{self, FieldPlan};
 use super::reflection::LayoutSchema;
-use super::validation::{ReturnedPlan, count, field_pair};
-use crate::compile_time_invocations::BuildTimeValue as Value;
+use super::validation::ReturnedPlan;
 use crate::source_state::PlanLaidSchemaField;
-use layout_plans::StorageGeometry;
 use layout_plans::tagged::{CaseLayout, FieldRegion, TaggedSumLayout};
+use layout_plans::{LayoutPlacementReport, StorageGeometry};
 
 pub(super) fn placement(
     schema: &LayoutSchema,
@@ -17,28 +17,23 @@ pub(super) fn placement(
     let mut tags_sorted = true;
     let mut tag_location = None;
     for cell in plan.entries {
-        let (key_value, representation) = field_pair(cell, "key", "representation")?;
-        let key = count(key_value, "layout key")?;
-        let Value::Case { variant, payload } = representation else {
-            return Err("layout representation is not a FieldPlan case".into());
-        };
-        let name = variant.rsplit("::").next().unwrap_or(variant.as_str());
-        match (name, payload.as_slice()) {
-            ("CaseTag", [(offset, start), (width, bits), (value, tag)])
-                if offset == "offset" && width == "width" && value == "value" =>
-            {
-                let bits = count(bits, "tag width")?;
+        let (key, field) = placements::entry(cell)?;
+        match field {
+            FieldPlan::CaseTag {
+                offset,
+                width: bits,
+                value: tag_value,
+            } => {
                 if !(8..=64).contains(&bits) || !bits.is_multiple_of(8) {
                     return Err("layout tag width must describe one to eight whole bytes".into());
                 }
-                let location = (count(start, "tag offset")?, bits / 8);
+                let location = (offset, bits / 8);
                 if tag_location
                     .replace(location)
                     .is_some_and(|other| other != location)
                 {
                     return Err("layout cases specify different tag locations or widths".into());
                 }
-                let tag_value = count(tag, "tag value")?;
                 if let Some(&(last_key, _)) = tags.last() {
                     if last_key == key {
                         return Err(format!(
@@ -51,8 +46,9 @@ pub(super) fn placement(
                 }
                 tags.push((key, tag_value));
             }
-            ("At", [(name, offset)]) if name == "offset" => {
-                let offset_value = count(offset, "field offset")?;
+            FieldPlan::Place(LayoutPlacementReport::At {
+                offset: offset_value,
+            }) => {
                 if let Some(&(last_key, _)) = offsets.last() {
                     if last_key == key {
                         return Err(format!("layout places field key {key} more than once"));
@@ -63,9 +59,9 @@ pub(super) fn placement(
                 }
                 offsets.push((key, offset_value));
             }
-            _ => {
+            FieldPlan::Place(LayoutPlacementReport::Bits { .. }) | FieldPlan::Overlay { .. } => {
                 return Err(format!(
-                    "layout representation `{name}` has no established fixed-sum validation"
+                    "tagged layout requires At or CaseTag for key {key}"
                 ));
             }
         }
