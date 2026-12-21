@@ -482,6 +482,7 @@ pub(super) fn checked_return(
     let exchange = Exchange::read(law)
         .ok_or("partition requires owned projections between inputs and returned pieces")?;
     let mut input_places = Vec::with_capacity(exchange.inputs.len());
+    let mut input_domains = Vec::with_capacity(exchange.inputs.len());
     let mut inputs = Vec::with_capacity(exchange.inputs.len());
     let mut claims = Vec::with_capacity(exchange.inputs.len());
     for entry in &exchange.inputs {
@@ -509,6 +510,7 @@ pub(super) fn checked_return(
             })
             .ok_or("partition needs the consumed entry carrying its exact projection")?;
         input_places.push(formal.place);
+        input_domains.push(domain.id);
         inputs.push(returns::Input {
             place: formal.place,
             projection: entry.projection,
@@ -560,6 +562,32 @@ pub(super) fn checked_return(
                     })
             })
             .ok_or("partition output has no exact owner projection")?;
+        // Pure same-domain partitioning (`split`/`merge`) needs no issuer route,
+        // but transferring conserved measure into a different sealed carrier
+        // application (for example `ReadWrite -> ReadOnly` attenuation vs. an
+        // unauthorized `ReadOnly -> ReadWrite` escalation) requires an explicit
+        // issuer route on the target domain.
+        if let Some(routes) = &domain.establishment_routes
+            && input_domains
+                .iter()
+                .any(|input_domain| *input_domain != domain.id)
+        {
+            let authorized = machine.declaration.as_ref().is_some_and(|declaration| {
+                routes.iter().any(|route| {
+                    crate::domain_issuance::issuer_route_authorizes(
+                        module,
+                        machine,
+                        declaration,
+                        route,
+                    )
+                })
+            });
+            if !authorized {
+                return Err(Failure::Unproved(
+                    "cross-carrier conservation transfer requires an authorized issuer route",
+                ));
+            }
+        }
         let owner = domain
             .content_projection
             .as_ref()

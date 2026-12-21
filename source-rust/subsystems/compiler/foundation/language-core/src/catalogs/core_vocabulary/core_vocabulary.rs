@@ -1379,6 +1379,7 @@ impl CoreVocabularyCatalog {
             | BundledFile::CoreAssembly
             | BundledFile::CoreAssemblyModel
             | BundledFile::CoreAssemblyPackedInteger
+            | BundledFile::CoreBacking
             | BundledFile::CoreByteObservation
             | BundledFile::CoreCacheMemory
             | BundledFile::CoreCodeSegment
@@ -1404,6 +1405,7 @@ impl CoreVocabularyCatalog {
             | BundledFile::CoreProgramLaunch
             | BundledFile::CoreProvider
             | BundledFile::CoreReflect
+            | BundledFile::CoreRegion
             | BundledFile::CoreReply
             | BundledFile::CoreRepresentation
             | BundledFile::CoreStaticInterrupt

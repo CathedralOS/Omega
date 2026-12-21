@@ -78,23 +78,45 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .get(record_id)
                 .is_some_and(|record| record.erased.iter().any(|field| field.value_parameter.is_some()))
         {
-            let owner = self
+            let destination_symbol = self
                 .context
                 .type_reference_type(destination)
                 .and_then(|ty| self.context.typed.type_pool.row(ty))
-                .and_then(|row| self.context.item_for_symbol(row.data_first))
-                .and_then(|handle| self.context.syntax.items.item(handle).as_data());
-            if owner.is_none_or(|data| {
-                data.name.as_str(self.context.syntax)
-                    != literal.constructor_name.as_str(self.context.syntax)
-            }) || (literal.application_type.is_valid()
-                && matches!(
-                    self.context
-                        .syntax
-                        .type_references
-                        .type_reference(literal.application_type),
-                    syntax_trees::types::TypeReferenceNode::Generic { .. }
-                ))
+                .map(|row| row.data_first);
+            let constructor_symbol = self
+                .context
+                .effective_expression_symbol(self.active_spec, handle)
+                .map(symbol_resolved_trees::side_table::SymbolId::raw)
+                .or_else(|| {
+                    literal
+                        .application_type
+                        .is_valid()
+                        .then(|| self.context.type_reference_type(literal.application_type))
+                        .flatten()
+                        .and_then(|ty| self.context.typed.type_pool.row(ty))
+                        .map(|row| row.data_first)
+                });
+            let matches_destination = match (destination_symbol, constructor_symbol) {
+                (Some(dest), Some(ctor)) => dest == ctor,
+                (Some(dest), None) => self
+                    .context
+                    .item_for_symbol(dest)
+                    .and_then(|handle| self.context.syntax.items.item(handle).as_data())
+                    .is_some_and(|data| {
+                        data.name.as_str(self.context.syntax)
+                            == literal.constructor_name.as_str(self.context.syntax)
+                    }),
+                (None, _) => false,
+            };
+            if !matches_destination
+                || (literal.application_type.is_valid()
+                    && matches!(
+                        self.context
+                            .syntax
+                            .type_references
+                            .type_reference(literal.application_type),
+                        syntax_trees::types::TypeReferenceNode::Generic { .. }
+                    ))
             {
                 return Err(refuse(
                     self.machine_id,

@@ -28,11 +28,8 @@ fn visit_field_dependency<'a>(
     on_dependency: &mut impl FnMut(&[Segment]) -> Option<()>,
 ) -> Option<()> {
     if root != subject
-        || crate::primitive_read_projection_type(
-            types.clone(),
-            carrier,
-            &storage_path(types, carrier, path)?,
-        )? != scalar_type
+        || storage_path(types.clone(), carrier, path).is_none()
+        || crate::canonical_primitive_read_type(types, carrier, path)? != scalar_type
     {
         return None;
     }
@@ -342,7 +339,9 @@ fn storage_path<'a>(
         let mut storage = crate::canonical_structural_storage_path(types.clone(), carrier, sum)?;
         storage.reserve(usize::from(case.is_some()) + 1);
         storage.extend(case.map(StructuralPathSegment::Case));
-        let field = crate::observed_field_declaration(types, carrier, prefix, *field)?;
+        let field = crate::structural::record_field::observed_contract_field_declaration(
+            types, carrier, prefix, *field,
+        )?;
         storage.push(StructuralPathSegment::Field(field.identity));
         Some(storage)
     } else {

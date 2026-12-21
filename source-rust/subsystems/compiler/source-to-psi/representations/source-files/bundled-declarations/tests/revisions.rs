@@ -49,9 +49,19 @@ fn installed_hardware_declarations_match_library_bytes_and_feature_order() {
 fn saved_program_owners_match_the_producers_canonical_revisions() {
     for (file, components, expected) in [
         (
+            BundledFile::CoreBacking,
+            &["memory", "backing.omg"][..],
+            core_revision::BACKING,
+        ),
+        (
             BundledFile::CoreExtent,
             &["memory", "extent.omg"][..],
             core_revision::EXTENT,
+        ),
+        (
+            BundledFile::CoreRegion,
+            &["memory", "region.omg"][..],
+            core_revision::REGION,
         ),
         (
             BundledFile::CoreLayout,
