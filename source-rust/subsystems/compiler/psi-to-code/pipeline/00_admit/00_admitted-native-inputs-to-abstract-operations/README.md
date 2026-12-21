@@ -1,5 +1,7 @@
 # Stage 01: Admitted Native Inputs to Target-Bound Program
 
+Stage 02 seals checked call bindings, reference-slot writes, borrow roots and observation snapshots together in [the verified input](../../../representations/abstract-operations/verified-optimization-input/src/reference_slots.rs). It authenticates interrupt callbacks and installer declarations, checks scoped boundary coverage and records the selected entry contract before lowering.
+
 Stage 01 resolves target provider selections, binds accepted programs and separately compiled supplier exports to target calling contracts, and computes the reachable target code before native lowering.
 
 The [host import manifest](../../../representations/admitted-native-inputs/host-providers/src/capabilities.rs) binds normalized target locators to physical authority classes and handle effects. An unknown locator supplies no capability.

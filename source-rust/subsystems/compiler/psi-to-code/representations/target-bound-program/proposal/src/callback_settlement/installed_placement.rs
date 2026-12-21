@@ -64,7 +64,7 @@ pub fn settle_installed_callback_placements(
                 let (Some(layout), None) = (matching.next(), matching.next()) else {
                     return Err("installed callback has no unique destination layout".into());
                 };
-                let slot = calling_conventions::callback_destination_slot(
+                let slot = provider_admission::callback_destination_slot(
                     module,
                     target_profile,
                     registrar,

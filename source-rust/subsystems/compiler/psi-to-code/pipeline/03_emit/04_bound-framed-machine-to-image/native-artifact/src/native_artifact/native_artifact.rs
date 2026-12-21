@@ -34,7 +34,6 @@ use terminal_authority_receipts::{
     TerminalAuthorityClosureReviewReceipt, TerminalAuthorityPermissionPolicyIdentity,
     TerminalAuthorityPolicyIdentity,
 };
-use terminal_psi::TerminalModule;
 
 mod alpha;
 mod dynamic_elf;
@@ -105,77 +104,6 @@ impl NativeArtifactValidationError {
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ObjectPublicationFailed),
         }
     }
-}
-
-pub(super) fn validate_boundary_application_coverage(
-    module: &terminal_psi::TerminalModule,
-    terminal: terminal_psi::TerminalPsiIdentity,
-    coverage: Option<&TerminalBoundaryApplicationCoverage>,
-    physical_evidence_scope: &NativePhysicalEvidenceScope,
-    execution_scope: Option<&native_execution_reach::ExecutionReach>,
-) -> Result<(), &'static str> {
-    // A native execution scope limits which calls need selected rows.
-    // Without one, check the full module instead of treating it as empty.
-    let expected = execution_scope
-        .map(|scope| module.boundary_application_demands_for_machines(scope.machines()))
-        .transpose()?;
-    let demands = expected
-        .as_deref()
-        .unwrap_or(&module.interfaces.boundary_application_demands);
-    let Some(coverage) = coverage else {
-        if !demands.is_empty() || physical_evidence_scope.requires_boundary_application_coverage() {
-            return Err(
-                "native artifact claims an exact empty D29 scope without retained coverage",
-            );
-        }
-        return Ok(());
-    };
-    coverage.validate_for_terminal(terminal)?;
-    if coverage.demands().rows() != demands {
-        return Err("native boundary coverage does not match canonical executable demands");
-    }
-    let references = coverage.references();
-    match references.len() {
-        0 => {}
-        1 => {
-            let target = references[0].terminal_operation();
-            let matching_operations = module
-                .operations()
-                .filter(|operation| operation.id == target)
-                .take(2)
-                .count();
-            if matching_operations != 1 {
-                return Err(
-                    "native artifact boundary application does not rejoin one Terminal operation",
-                );
-            }
-        }
-        _ => {
-            let mut targets: Vec<_> = references
-                .iter()
-                .map(|reference| reference.terminal_operation())
-                .collect();
-            targets.sort_unstable();
-            targets.dedup();
-            let mut counts = vec![0u8; targets.len()];
-            for operation in module.operations() {
-                if let Ok(index) = targets.binary_search(&operation.id) {
-                    counts[index] = counts[index].saturating_add(1);
-                    if counts[index] > 1 {
-                        return Err(
-                            "native artifact boundary application does not rejoin one Terminal operation",
-                        );
-                    }
-                }
-            }
-            if counts.into_iter().any(|count| count != 1) {
-                return Err(
-                    "native artifact boundary application does not rejoin one Terminal operation",
-                );
-            }
-        }
-    }
-    Ok(())
 }
 
 pub(crate) fn boundary_application_coverage_identity(
@@ -349,11 +277,7 @@ impl NativeImageArchive {
             terminal,
             providers,
         } = self;
-        let crate::PublishedFragmentObject {
-            object,
-            runtime,
-            physical_originals,
-        } = published;
+        let crate::PublishedFragmentObject { object, runtime } = published;
         if runtime.as_ref().is_some_and(|plan| {
             !plan.matches_image(
                 &terminal,
@@ -451,7 +375,6 @@ impl NativeImageArchive {
             behavior_exclusion_receipt: providers.behavior_exclusion_receipt,
             boundary_application_coverage,
             physical_evidence_scope,
-            physical_originals,
         };
         Ok((parts, runtime))
     }
@@ -483,12 +406,10 @@ impl NativeImageArchive {
 
         let crate::CohortFragmentObject {
             base_object,
-            physical_originals,
             runtime,
         } = input.published;
         let (parts, runtime) = self.bind_archive(crate::PublishedFragmentObject {
             object: base_object,
-            physical_originals,
             runtime,
         })?;
         let terminal = std::sync::Arc::clone(&parts.psi_artifact);
@@ -688,7 +609,6 @@ pub struct NativeArtifactParts<Image = image_emission::ExecutableImage> {
     pub behavior_exclusion_receipt: Option<native_behavior_exclusions::BehaviorExclusionReceipt>,
     pub boundary_application_coverage: Option<TerminalBoundaryApplicationCoverage>,
     pub physical_evidence_scope: NativePhysicalEvidenceScope,
-    pub physical_originals: crate::NativePhysicalOriginals,
 }
 
 impl<Image> NativeArtifactParts<Image> {
@@ -712,27 +632,29 @@ impl<Image> NativeArtifactParts<Image> {
             behavior_exclusion_receipt: self.behavior_exclusion_receipt,
             boundary_application_coverage: self.boundary_application_coverage,
             physical_evidence_scope: self.physical_evidence_scope,
-            physical_originals: self.physical_originals,
         }
     }
 
-    /// Verifies the object against its Terminal Psi module: structural scalars,
-    /// boundary coverage, fused multiply-add uses, and the entry point.
-    fn validate_terminal_module(&self) -> Result<(), &'static str> {
-        let module = self.psi_artifact.semantic_module();
-        mixed_structural_scalar::validate(module, &self.object)?;
-        let execution_scope = self.object.native_execution_scope(
+    fn validate_admitted_facts(&self) -> Result<(), &'static str> {
+        mixed_structural_scalar::validate(&self.object)?;
+        self.object.native_execution_scope(
             self.psi_artifact.view().identity(),
             *self.selected_provider_closure_digest.as_bytes(),
         )?;
-        validate_boundary_application_coverage(
-            module,
-            self.psi_artifact.manifest().semantic(),
-            self.boundary_application_coverage.as_ref(),
-            &self.physical_evidence_scope,
-            execution_scope,
-        )?;
-        validate_ieee_float_fma_occurrences(module, execution_scope)?;
+        let calls = self
+            .object
+            .emission_facts()
+            .admission
+            .calls()
+            .ok_or("missing admitted call facts")?;
+        if self.boundary_application_coverage != calls.operations.coverage
+            || (self.boundary_application_coverage.is_none()
+                && self
+                    .physical_evidence_scope
+                    .requires_boundary_application_coverage())
+        {
+            return Err("native boundary coverage differs from admitted executable demands");
+        }
         self.object
             .validate_terminal_entry(self.psi_artifact.view().identity())
     }
@@ -830,7 +752,6 @@ impl<Image> NativeArtifactParts<Image> {
             &image_output.final_text_bytes,
             final_image_symbol_digest,
             &self.provider_executions,
-            &self.physical_originals,
             seal_digests,
         )
     }
@@ -918,7 +839,7 @@ impl RetainedNativeArtifact {
         }
         image_emission::validate_direct_executable_image(&self.parts.object, &self.parts.image)
             .map_err(NativeArtifactValidationError::ImageReplay)?;
-        self.parts.validate_terminal_module()?;
+        self.parts.validate_admitted_facts()?;
         if self.parts.selected_provider_closure_report_identity == 0 {
             return Err(
                 "native artifact selected provider closure has the reserved zero identity".into(),
@@ -1158,30 +1079,6 @@ impl ProviderExecutionEvidence for NativeProviderExecution {
     fn boundary_contract_report_fingerprint(&self) -> u64 {
         self.boundary_contract_report_fingerprint
     }
-}
-
-fn validate_ieee_float_fma_occurrences(
-    module: &TerminalModule,
-    execution_scope: Option<&native_execution_reach::ExecutionReach>,
-) -> Result<(), &'static str> {
-    if module
-        .machines
-        .iter()
-        .filter(|machine| execution_scope.is_none_or(|scope| scope.contains_machine(machine.id)))
-        .any(|machine| {
-            machine.operations().any(|operation| {
-                matches!(
-                    operation.kind,
-                    terminal_psi::OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. }
-                )
-            })
-        })
-    {
-        return Err(
-            "native target lowering does not support nearest IEEE floating-point fused multiply-add",
-        );
-    }
-    Ok(())
 }
 
 fn native_supply_identity(

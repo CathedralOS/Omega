@@ -28,6 +28,7 @@ pub use execution_preparation::PreparedWorker;
 mod entry_call;
 #[path = "entry_settlement/entry_settlement.rs"]
 pub mod entry_settlement;
+pub use program_entry_contracts::hosted_receiver;
 mod native_execution_scope;
 
 pub use entry_call::SelectedProgramEntryCall;

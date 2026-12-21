@@ -11,7 +11,6 @@ pub struct FragmentObjectPublicationRequest<'request> {
             published_object::ForeignAdapterObject,
         >,
     >, // Optional runtime plan; must match `program_entry` when an entry settlement is present.
-    pub physical_originals: crate::NativePhysicalOriginals,
     pub private_functions: &'request [image_emission::PrivateFunctionObject],
     pub physical_entry: Option<image_emission::EncodedPhysicalEntry>, // Required when `program_entry` targets `UefiX64`.
     pub hosted_entry: Option<image_emission::EncodedHostedProgramEntry>,
@@ -20,7 +19,6 @@ pub struct FragmentObjectPublicationRequest<'request> {
 
 pub struct CohortFragmentObject {
     pub(crate) base_object: image_emission::ObjectArtifact,
-    pub(crate) physical_originals: crate::NativePhysicalOriginals,
     pub(crate) runtime: Option<
         published_runtime_input::runtime_provisions::NativeRuntimePlan<
             published_object::ForeignAdapterObject,
@@ -60,12 +58,7 @@ pub fn publish_cohort_fragment_object(
             .require_borrowed_storage_layouts(base_object.borrowed_storage_layouts())
             .map_err(|error| native_artifact_error("runtime provisions", error))?;
     }
-    request
-        .physical_originals
-        .require_roster(&base_object)
-        .map_err(|reason| native_artifact_error("private physical originals", reason))?;
     Ok(CohortFragmentObject {
-        physical_originals: request.physical_originals,
         base_object,
         runtime,
     })
@@ -102,7 +95,6 @@ impl FragmentObjectProjection {
 /// ```
 pub struct PublishedFragmentObject {
     pub(crate) object: image_emission::ObjectArtifact,
-    pub(crate) physical_originals: crate::NativePhysicalOriginals,
     pub(crate) runtime: Option<
         published_runtime_input::runtime_provisions::NativeRuntimePlan<
             published_object::ForeignAdapterObject,
@@ -166,16 +158,10 @@ pub fn publish_fragment_object(
         .map_err(|error| native_artifact_error("installed physical stack", error))?;
     validate_emitted_receiver_binding(&object, program_entry)?;
     if let Some(entry) = program_entry
-        && request.runtime.as_ref().is_none_or(|runtime| {
-            runtime.entry() != entry.checked_entry.terminal_entry()
-                || runtime.source_signature_identity()
-                    != entry.checked_entry.source_signature_identity()
-                || runtime.target_slot() != entry.source.target_slot()
-                || !target_bound_program::entry_settlement::matches_entry_ram(
-                    entry,
-                    runtime.private_entry_ram(),
-                )
-        })
+        && request
+            .runtime
+            .as_ref()
+            .is_none_or(|runtime| !runtime.matches_program_entry(entry))
     {
         return Err(native_artifact_error(
             "runtime provisions",
@@ -188,15 +174,7 @@ pub fn publish_fragment_object(
             .require_borrowed_storage_layouts(object.borrowed_storage_layouts())
             .map_err(|error| native_artifact_error("runtime provisions", error))?;
     }
-    request
-        .physical_originals
-        .require_roster(&object)
-        .map_err(|reason| native_artifact_error("private physical originals", reason))?;
-    Ok(PublishedFragmentObject {
-        physical_originals: request.physical_originals,
-        object,
-        runtime,
-    })
+    Ok(PublishedFragmentObject { object, runtime })
 }
 
 /// Prepare the independently issued body for image composition.
@@ -256,10 +234,7 @@ fn validate_emitted_receiver_binding(
             "admitted receiver provisioning did not reach the emitted object",
         ));
     };
-    let admitted_contract = settlement.physical_contract.as_ref();
-    if binding.source() != &settlement.source
-        || admitted_contract != Some(binding.physical_contract())
-    {
+    if settlement.hosted_receiver.as_ref() != Some(binding) {
         return Err(native_artifact_error(
             "ProgramEntry receiver provisioning",
             "emitted hosted receiver binding does not carry the admitted source signature and physical contract",

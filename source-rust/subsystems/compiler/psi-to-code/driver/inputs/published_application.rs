@@ -140,7 +140,7 @@ pub fn review_source_providers(
             .any(|candidate| candidate.source_candidate_package_identity == Some(package));
     let description = if needs_description {
         Some(
-            native_artifact::describe_portable_component(artifact, selected.plans()).map_err(
+            provider_admission::describe_portable_component(artifact, selected.plans()).map_err(
                 |error| {
                     vec![Diagnostic::error(error.to_string()).with_refusal_kind(
                         diagnostics::NativeRefusalKind::NativeInputAdmissionFailed,

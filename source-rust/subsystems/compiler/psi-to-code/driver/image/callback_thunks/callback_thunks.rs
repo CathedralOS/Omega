@@ -122,7 +122,6 @@ impl BoundPrivateBody {
 
 pub(super) struct PrivateBodyObject {
     pub object: PrivateFunctionObject,
-    pub physical_original: native_artifact::PrivatePhysicalOriginal,
     pub stage_originals: Option<Box<published_object_verification::RetainedPhysicalInputs>>,
 }
 
@@ -138,7 +137,6 @@ impl EncodedPrivateBody {
         .map_err(|error| realization_error("callback entry ABI", error))?;
         Ok(PrivateBodyObject {
             object,
-            physical_original: emitted.physical_original,
             stage_originals: emitted.stage_originals,
         })
     }

@@ -15,6 +15,7 @@ use terminal_semantics::{
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct NativeCalls {
+    reference_slots: crate::reference_slots::StoredEffectCatalog,
     private_entries: terminal_semantics::callable_values::CallableInvocationRoots,
     bindings: Vec<CheckedBinding>,
     bodies: Vec<CallableBoundaryImplementation>,
@@ -175,6 +176,7 @@ impl VerifiedPsiOptimizationInput {
         {
             return Err("duplicate structural call occurrence".into());
         }
+        calls.reference_slots = crate::reference_slots::catalog(self, &seed, &calls);
         self.native_calls = calls;
         self.native_seed = Some(Box::new(seed));
         Ok(())
@@ -185,18 +187,31 @@ impl VerifiedPsiOptimizationInput {
     }
 }
 
+impl NativeCalls {
+    pub(super) fn checked_body(
+        &self,
+        caller: MachineId,
+        operation: OperationId,
+        boundary: BoundaryMachineId,
+    ) -> Option<MachineId> {
+        self.bindings
+            .binary_search_by_key(&(caller, operation, boundary), |row| row.key)
+            .ok()
+            .map(|index| self.bindings[index].machine)
+    }
+}
+
 impl AdmittedLoweringFacts {
+    pub fn reference_slots(&self) -> &crate::reference_slots::StoredEffectCatalog {
+        &self.native_calls.reference_slots
+    }
     pub fn checked_body(
         &self,
         caller: MachineId,
         operation: OperationId,
         boundary: BoundaryMachineId,
     ) -> Option<MachineId> {
-        let rows = &self.native_calls.bindings;
-        let index = rows
-            .binary_search_by_key(&(caller, operation, boundary), |row| row.key)
-            .ok()?;
-        Some(rows[index].machine)
+        self.native_calls.checked_body(caller, operation, boundary)
     }
 
     pub fn private_entry_roots(

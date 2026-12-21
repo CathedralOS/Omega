@@ -105,7 +105,7 @@ pub(super) fn validate_x86_64(
     selected_entry: u64,
     bss_address: u64,
     partitions: HostedEntryPartitions,
-    private_entry_ram: &[psi_entry_memory::CheckedPrivateEntryRamRecipe],
+    private_entry_ram: &[target_vocabulary::program_entry::EntryRamFacts],
 ) -> Result<(), Diagnostic> {
     let invalid = || invalid(target::NativeTarget::linux_x64());
     let (continuation, stack_top, receiver) =

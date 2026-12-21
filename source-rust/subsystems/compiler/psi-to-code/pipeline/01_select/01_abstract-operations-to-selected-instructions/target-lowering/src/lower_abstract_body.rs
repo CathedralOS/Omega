@@ -50,7 +50,7 @@
 #![deny(clippy::wildcard_enum_match_arm)]
 
 mod abstract_input;
-mod descriptor_input;
+use verified_optimization_input::descriptor_input;
 mod emission_facts;
 mod preparation;
 pub mod stack;

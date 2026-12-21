@@ -22,7 +22,7 @@ use psi_scalar_applications::AdmittedScalarApplications;
 use psi_target_layouts::TerminalTargetContext;
 
 pub mod borrowed_storage;
-mod emission_admission;
+pub mod emission_admission;
 mod foreign_calls;
 pub use emission_admission::EmissionAdmission;
 pub mod publication;
@@ -30,8 +30,10 @@ pub mod publication;
 mod checked_call;
 mod private_entries;
 pub use checked_call::checked_call;
+pub mod descriptor_input;
 mod inline_views;
 mod native_calls;
+pub mod reference_slots;
 pub mod stack_abi;
 pub use target_bound_program::{
     NativeExecutionScope, ScopedProviderSelection, SelectedProgramEntryCall,
@@ -63,6 +65,8 @@ pub struct VerifiedPsiOptimizationInput {
     plan: AbstractOperationPlan,
     context: VerifiedPsiOptimizationContext,
     admitted_native_callbacks: provider_admission::AdmittedNativeCallbackCohort,
+    interrupt_helpers:
+        provider_admission::installed_interrupt_helpers::PreparedInstalledInterruptHelpers,
     admitted_installed_interrupts: provider_admission::AdmittedInstalledInterruptCohort,
     target_context: Option<TerminalTargetContext>, // Required whenever `native_execution_scope` is set.
     x86_features: target::X86FeatureSet,
@@ -270,8 +274,8 @@ impl VerifiedPsiOptimizationInput {
             admitted_native_callbacks: provider_admission::AdmittedNativeCallbackCohort::empty(
                 plan.psi,
             ),
-            admitted_installed_interrupts:
-                provider_admission::AdmittedInstalledInterruptCohort::empty(plan.psi),
+            interrupt_helpers:provider_admission::installed_interrupt_helpers::PreparedInstalledInterruptHelpers::empty(plan.psi),
+            admitted_installed_interrupts:provider_admission::AdmittedInstalledInterruptCohort::empty(plan.psi),
             plan,
             context: VerifiedPsiOptimizationContext { artifact },
             target_context: None,
@@ -420,6 +424,12 @@ impl VerifiedPsiOptimizationInput {
         &mut self,
         entries: provider_admission::AdmittedInstalledInterruptCohort,
     ) {
+        self.interrupt_helpers =
+            provider_admission::installed_interrupt_helpers::PreparedInstalledInterruptHelpers::new(
+                self.plan.psi,
+                self.context.module(),
+                &entries,
+            );
         self.admitted_installed_interrupts = entries;
     }
 
@@ -487,7 +497,9 @@ impl VerifiedPsiOptimizationInput {
         &mut self,
         entry: &target_bound_program::entry_settlement::ValidatedNativeProgramEntrySettlement,
     ) -> Result<(), &'static str> {
-        self.settled_entry = Some(std::sync::Arc::new(entry.emission_entry()?));
+        self.settled_entry = Some(std::sync::Arc::new(
+            entry.emission_entry(self.plan.psi, self.plan.entry)?,
+        ));
         Ok(())
     }
 
@@ -498,6 +510,7 @@ impl VerifiedPsiOptimizationInput {
     /// that authorize lowering it.
     pub fn into_plan_and_lowering_facts(self) -> (AbstractOperationPlan, AdmittedLoweringFacts) {
         let facts = AdmittedLoweringFacts {
+            interrupt_helpers: self.interrupt_helpers,
             borrowed_storage: self.borrowed_storage,
             native_calls: self.native_calls,
             terminal: self.plan.psi,
@@ -588,6 +601,8 @@ impl VerifiedPsiOptimizationContext {
 // its verified input; later stages borrow the sealed association.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdmittedLoweringFacts {
+    interrupt_helpers:
+        provider_admission::installed_interrupt_helpers::PreparedInstalledInterruptHelpers,
     native_calls: native_calls::NativeCalls,
     boundary_calls: std::sync::Arc<target_vocabulary::foreign_calls::BoundaryCalls>,
     settled_entry: Option<std::sync::Arc<target_vocabulary::program_entry::ProgramEntryFacts>>,
@@ -605,6 +620,11 @@ pub struct AdmittedLoweringFacts {
 }
 
 impl AdmittedLoweringFacts {
+    pub fn interrupt_helpers(
+        &self,
+    ) -> &provider_admission::installed_interrupt_helpers::PreparedInstalledInterruptHelpers {
+        &self.interrupt_helpers
+    }
     pub fn additional_exports(&self) -> &[semantic_vocabulary::MachineId] {
         self.native_execution_scope
             .as_deref()

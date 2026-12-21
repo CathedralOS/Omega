@@ -308,10 +308,6 @@ impl<Id> DenseIdSet<Id> {
         }
     }
 
-    pub(crate) const fn is_empty(&self) -> bool {
-        self.words.is_empty()
-    }
-
     fn trim(&mut self) {
         while self.words.last() == Some(&0) {
             self.words.pop();

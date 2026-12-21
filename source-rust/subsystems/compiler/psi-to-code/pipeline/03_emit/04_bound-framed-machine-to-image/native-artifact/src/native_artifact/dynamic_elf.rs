@@ -91,7 +91,7 @@ impl RetainedDynamicElfArtifact {
                 "dynamic native artifact closure receipt drifted from its exact realization inputs",
             );
         }
-        self.parts.validate_terminal_module()?;
+        self.parts.validate_admitted_facts()?;
         if self.parts.selected_provider_closure_report_identity == 0 {
             return Err(
                 "dynamic native artifact selected provider closure has the reserved zero identity",

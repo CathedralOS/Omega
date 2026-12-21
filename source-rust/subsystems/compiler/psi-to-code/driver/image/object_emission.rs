@@ -14,7 +14,6 @@ use native_artifact::{
 };
 use provider_admission::realization_error;
 use published_object_verification::RetainedStageInputs;
-use target_bound_program::entry_settlement::{admit_hosted_receiver, admit_physical_entry};
 
 pub(crate) struct EmittedRealizationObject {
     pub stage_inputs: RetainedStageInputs,
@@ -117,31 +116,7 @@ pub(crate) fn emit_realization_object(
             program_entry.map(|entry| entry.source.target_slot().owner),
         ) {
         let demand = super::body_resources::plan(&physical, &private_bodies, None)?;
-        let program = &physical.stage.program().frame.instructions;
-        let receiver = program_entry
-            .map(|entry| {
-                admit_hosted_receiver(
-                    runtime_provisions
-                        .as_ref()
-                        .map(|runtime| runtime.private_entry_ram())
-                        .unwrap_or_default(),
-                    entry,
-                    program.target,
-                    program.contracts.profile(),
-                    &physical.stage.facts().semantic.admission,
-                    physical
-                        .stage
-                        .facts()
-                        .semantic
-                        .program
-                        .functions
-                        .iter()
-                        .find(|function| function.machine == program.entry),
-                    program.contracts.function_abi(program.entry),
-                )
-            })
-            .transpose()
-            .map_err(|error| vec![error])?;
+        let receiver = program_entry.and_then(|entry| entry.hosted_receiver.clone());
         Some(
             entry_planning::plan(entry_planning::HostedProgramEntryRequest {
                 frame: &physical.stage.program().frame,
@@ -196,8 +171,9 @@ pub(crate) fn emit_realization_object(
             entry_planning::plan(entry_planning::PhysicalEntryPlanning(
                 entry_planning::PhysicalEntryPlanningRequest {
                     frame: &physical.stage.program().frame,
-                    selection: admit_physical_entry(&physical.stage.facts().semantic.admission)
-                        .map_err(|reason| realization_error("physical image entry", reason))?,
+                    selection: entry.physical_arrival.clone().ok_or_else(|| {
+                        realization_error("physical image entry", "missing admitted physical entry")
+                    })?,
                     installations: physical.stage.installations().for_entry_planning(),
                     private_entries: &private_entries,
                     physical: calling.plan(),
@@ -287,17 +263,13 @@ pub(crate) fn emit_realization_object(
         |body| body.encode()?.publish_object(),
     )?;
     let mut private_functions = Vec::with_capacity(objects.private.len());
-    let mut private_originals = Vec::with_capacity(objects.private.len());
     let mut private_inputs = Vec::new();
     for body in objects.private {
         if let Some(inputs) = body.stage_originals {
             private_inputs.push((body.object.identity, inputs));
         }
-        private_originals.push((body.object.identity, body.physical_original));
         private_functions.push(body.object);
     }
-    let physical_originals = native_artifact::NativePhysicalOriginals::new(private_originals)
-        .map_err(|reason| realization_error("private physical originals", reason))?;
     let body_object_count = (1 + private_functions.len()) as u64;
     // Keep composition inputs when an audit requested originals, replay is
     // attached, or any body carries a native code layout pool that final image
@@ -326,7 +298,6 @@ pub(crate) fn emit_realization_object(
                     runtime: runtime_provisions,
                     physical_entry,
                     hosted_entry,
-                    physical_originals,
                     private_functions: &private_functions,
                     retain_composition_source,
                 },
@@ -428,20 +399,15 @@ pub(crate) fn emit_cohort_realization_object(
         |body| body.encode()?.publish_object(),
     )?;
     let mut private_functions = Vec::with_capacity(objects.private.len());
-    let mut private_originals = Vec::with_capacity(objects.private.len());
     for body in objects.private {
-        private_originals.push((body.object.identity, body.physical_original));
         private_functions.push(body.object);
     }
-    let physical_originals = native_artifact::NativePhysicalOriginals::new(private_originals)
-        .map_err(|reason| realization_error("private physical originals", reason))?;
     let object = publish_cohort_fragment_object(
         objects.root.projection,
         FragmentObjectPublicationRequest {
             runtime: runtime_provisions,
             physical_entry: None,
             hosted_entry: None,
-            physical_originals,
             private_functions: &private_functions,
             retain_composition_source: true,
         },

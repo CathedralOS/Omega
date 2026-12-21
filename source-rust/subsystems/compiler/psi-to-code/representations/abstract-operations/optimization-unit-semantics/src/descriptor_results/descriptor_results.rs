@@ -43,6 +43,14 @@ use terminal_semantics::descriptor_results::{
 };
 use terminal_semantics::runtime_structural_path_tip;
 
+/// Drop independent per-machine flow tables on the same budget used to build them.
+pub fn release_reference_graph(graph: Vec<DescriptorMachine>) {
+    if worker_budget::current_workers() > 1 && graph.len() >= 2 {
+        use worker_budget::prelude::*;
+        graph.into_par_iter().for_each(drop);
+    }
+}
+
 pub mod access_results;
 mod calls;
 mod control_and_cleanup;

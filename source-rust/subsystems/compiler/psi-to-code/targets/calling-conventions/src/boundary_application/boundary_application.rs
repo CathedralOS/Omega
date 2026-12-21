@@ -34,8 +34,7 @@ mod terminal_telescope;
 
 pub use callback_catalog::{
     BoundaryCallbackLayout, CallbackDataGeometry, CallbackInlineFieldGeometry,
-    CallbackSlotGeometry, PrivateCallbackPlacements, callback_destination_slot,
-    encode_private_callback_placements,
+    CallbackSlotGeometry, PrivateCallbackPlacements, encode_private_callback_placements,
 };
 pub use native_telescope::{NativeParameterTelescope, validate_fresh_native_parameter_identity};
 pub use terminal_telescope::TerminalCallingTelescope;

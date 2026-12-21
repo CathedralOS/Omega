@@ -780,6 +780,36 @@ impl<A> NativeRuntimePlan<A> {
     pub fn private_entry_ram(&self) -> &[CheckedPrivateEntryRamRecipe] {
         &self.private_entry_ram
     }
+    pub fn matches_program_entry(
+        &self,
+        entry: &target_vocabulary::program_entry::ProgramEntryFacts,
+    ) -> bool {
+        let expected = entry
+            .hosted_receiver
+            .as_ref()
+            .map_or(&[][..], |receiver| receiver.private_entry_ram());
+        self.identity == entry.checked_entry.terminal_psi_identity()
+            && self.entry == entry.checked_entry.terminal_entry()
+            && self.source_signature_identity() == entry.checked_entry.source_signature_identity()
+            && self.target_slot() == entry.source.target_slot()
+            && self.private_entry_ram.len() == expected.len()
+            && self
+                .private_entry_ram
+                .iter()
+                .zip(expected)
+                .all(|(recipe, facts)| {
+                    recipe.terminal() == facts.terminal
+                        && recipe.target() == facts.target
+                        && recipe.input() == &facts.input
+                        && recipe.parameter() == &facts.parameter
+                        && recipe.schema() == facts.schema
+                        && recipe.alignment() == facts.alignment
+                        && recipe.correspondence() == &facts.correspondence
+                        && recipe.contents() == facts.contents
+                        && recipe.observation_header_bytes().as_slice() == facts.observation_header
+                })
+    }
+
     pub fn with_private_entry_ram(mut self, recipes: Vec<CheckedPrivateEntryRamRecipe>) -> Self {
         self.private_entry_ram = recipes;
         self

@@ -149,6 +149,8 @@ pub fn validate_native_program_entry_settlement(
 impl ValidatedNativeProgramEntrySettlement {
     pub fn emission_entry(
         &self,
+        terminal: terminal_psi::TerminalPsiIdentity,
+        root: semantic_vocabulary::MachineId,
     ) -> Result<target_vocabulary::program_entry::ProgramEntryFacts, &'static str> {
         let loans = self.access_view_establishments();
         let recipes = self.private_entry_ram();
@@ -185,120 +187,75 @@ impl ValidatedNativeProgramEntrySettlement {
         } else {
             None
         };
+        use program_entry_contracts::hosted_receiver::{
+            AdmittedHostedReceiver, physical_contract_matches,
+        };
+        use program_entry_contracts::{
+            AdmittedPhysicalEntry, PhysicalEntrySelection, issuer::PROGRAM_ENTRY_CONTRACT_ISSUER,
+        };
+        if checked.terminal_psi_identity() != terminal {
+            return Err("entry settlement belongs to another program");
+        }
+        let physical_contract = self
+            .storage_entry()
+            .and_then(|storage| storage.physical_contract())
+            .cloned();
+        let (physical_arrival, hosted_receiver) = if profile == target::TargetProfile::UefiX64 {
+            let (adapter, inbound_ordinals) =
+                physical_arrival.ok_or("physical entry has no selected adapter")?;
+            if adapter != root {
+                return Err("physical entry changed its selected UEFI contract");
+            }
+            (
+                Some(AdmittedPhysicalEntry::issue(
+                    PROGRAM_ENTRY_CONTRACT_ISSUER,
+                    PhysicalEntrySelection {
+                        psi: terminal,
+                        adapter,
+                        semantic_entry: checked.terminal_entry(),
+                        inbound_ordinals,
+                    },
+                )),
+                None,
+            )
+        } else {
+            let physical = physical_contract
+                .as_ref()
+                .ok_or("hosted entry has no physical contract")?;
+            if root != checked.terminal_entry()
+                || !physical_contract_matches(physical, self.target())
+                || physical.target_slot() != self.source().target_slot()
+                || recipes.iter().any(|recipe| {
+                    recipe.terminal() != terminal || recipe.target() != profile.target_name()
+                })
+            {
+                return Err("hosted receiver differs from the selected entry");
+            }
+            (
+                None,
+                Some(AdmittedHostedReceiver::issue(
+                    PROGRAM_ENTRY_CONTRACT_ISSUER,
+                    self.source().clone(),
+                    checked.clone(),
+                    physical.clone(),
+                    recipes
+                        .iter()
+                        .map(|recipe| {
+                            program_entry_contracts::hosted_receiver::entry_ram_facts(
+                                recipe, profile,
+                            )
+                        })
+                        .collect(),
+                )),
+            )
+        };
         Ok(target_vocabulary::program_entry::ProgramEntryFacts {
             source: self.source().clone(),
             checked_entry: checked.clone(),
-            private_entry_ram: recipes.iter().map(entry_ram_facts).collect(),
-            physical_contract: self
-                .storage_entry()
-                .and_then(|storage| storage.physical_contract())
-                .cloned(),
+            hosted_receiver,
+            physical_contract,
             physical_calling: self.physical_calling_plan().cloned(),
             physical_arrival,
         })
     }
-}
-
-fn entry_ram_facts(
-    recipe: &psi_entry_memory::CheckedPrivateEntryRamRecipe,
-) -> target_vocabulary::program_entry::EntryRamFacts {
-    target_vocabulary::program_entry::EntryRamFacts {
-        input: recipe.input().clone(),
-        parameter: recipe.parameter().clone(),
-        schema: recipe.schema(),
-        alignment: recipe.alignment(),
-        correspondence: recipe.correspondence().clone(),
-        contents: recipe.contents().to_vec(),
-    }
-}
-
-pub fn matches_entry_ram(
-    entry: &target_vocabulary::program_entry::ProgramEntryFacts,
-    recipes: &[psi_entry_memory::CheckedPrivateEntryRamRecipe],
-) -> bool {
-    recipes.len() == entry.private_entry_ram.len()
-        && recipes
-            .iter()
-            .zip(&entry.private_entry_ram)
-            .all(|(recipe, facts)| {
-                recipe.terminal() == entry.checked_entry.terminal_psi_identity()
-                    && recipe.target() == entry.source.target_slot().owner.target_name()
-                    && recipe.input() == &facts.input
-                    && recipe.parameter() == &facts.parameter
-                    && recipe.schema() == facts.schema
-                    && recipe.alignment() == facts.alignment
-                    && recipe.correspondence() == &facts.correspondence
-                    && recipe.contents() == facts.contents
-            })
-}
-
-pub fn admit_hosted_receiver(
-    recipes: &[psi_entry_memory::CheckedPrivateEntryRamRecipe],
-    entry: &target_vocabulary::program_entry::ProgramEntryFacts,
-    target: target::NativeTarget,
-    profile: Option<target::TargetProfile>,
-    admission: &target_vocabulary::publication::EmissionAdmission,
-    function: Option<&target_vocabulary::publication::EmissionFunctionFacts>,
-    abi: Option<&target_vocabulary::LegalizedFunctionAbi>,
-) -> Result<program_entry_contracts::hosted_receiver::AdmittedHostedReceiver, diagnostics::Diagnostic>
-{
-    use program_entry_contracts::hosted_receiver::{
-        AdmittedHostedReceiver, ReceiverArgumentInput, invalid, physical_contract_matches,
-        validate_entry_arguments,
-    };
-    let invalid = || invalid(target);
-    let physical = entry.physical_contract.as_ref().ok_or_else(invalid)?;
-    if !matches_entry_ram(entry, recipes)
-        || !physical_contract_matches(physical, target)
-        || profile != Some(physical.target_slot().owner)
-        || physical.target_slot() != entry.source.target_slot()
-    {
-        return Err(invalid());
-    }
-    validate_entry_arguments(
-        ReceiverArgumentInput {
-            target,
-            admission: admission.entry_facts(),
-            function: function.ok_or_else(invalid)?,
-            abi: abi.ok_or_else(invalid)?,
-        },
-        &entry.source,
-        &entry.checked_entry,
-        recipes,
-    )?;
-    Ok(AdmittedHostedReceiver::issue(
-        program_entry_contracts::issuer::PROGRAM_ENTRY_CONTRACT_ISSUER,
-        entry.source.clone(),
-        entry.checked_entry.clone(),
-        physical.clone(),
-        recipes.to_vec(),
-    ))
-}
-
-pub fn admit_physical_entry(
-    admission: &target_vocabulary::publication::EmissionAdmission,
-) -> Result<program_entry_contracts::AdmittedPhysicalEntry, &'static str> {
-    let entry = admission
-        .program_entry()
-        .ok_or("physical entry has no selected contract")?;
-    let facts = admission.entry_facts();
-    let (adapter, inbound_ordinals) = entry
-        .physical_arrival
-        .as_ref()
-        .ok_or("physical entry has no selected adapter")?;
-    if entry.source.target_slot().owner != target::TargetProfile::UefiX64
-        || entry.checked_entry.terminal_psi_identity() != facts.terminal
-        || *adapter != facts.entry
-    {
-        return Err("physical entry changed its selected UEFI contract");
-    }
-    Ok(program_entry_contracts::AdmittedPhysicalEntry::issue(
-        program_entry_contracts::issuer::PROGRAM_ENTRY_CONTRACT_ISSUER,
-        program_entry_contracts::PhysicalEntrySelection {
-            psi: facts.terminal,
-            adapter: *adapter,
-            semantic_entry: entry.checked_entry.terminal_entry(),
-            inbound_ordinals: inbound_ordinals.clone(),
-        },
-    ))
 }

@@ -169,7 +169,7 @@ fn verify_publication(
         demand: issued,
         components: descriptions,
     })?;
-    let description = native_artifact::describe_portable_component(&artifact, selection.plans())
+    let description = provider_admission::describe_portable_component(&artifact, selection.plans())
         .map_err(|why| refuse(why.to_string()))?;
     // Verify the supplier under its own authenticated subject. The receiving program must
     // compare every environmental premise with its own acceptance before release.

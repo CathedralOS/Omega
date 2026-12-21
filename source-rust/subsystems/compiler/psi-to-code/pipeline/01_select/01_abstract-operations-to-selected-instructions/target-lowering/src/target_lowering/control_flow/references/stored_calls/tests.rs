@@ -2,7 +2,9 @@ use super::*;
 use crate::test_support::{
     function_with_body, parameter_at, reference_type, scalar_field, sum_type, ty, u64_type,
 };
+use semantic_vocabulary::MachineId;
 use terminal_psi::{StructuralFieldType, StructuralTypeDeclaration, TerminalIdentityTableBuilder};
+use verified_optimization_input::reference_slots::writable_candidates;
 
 fn candidate(machine: u64, structural_type: u64, access: StructuralAccess) -> AbstractFunction {
     let mut parameter = parameter_at(machine, ty(structural_type));

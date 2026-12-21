@@ -82,10 +82,8 @@ pub(crate) fn derive_physical_evidence(
     image: &[u8],
     final_image_symbol_digest: [u8; 32],
     provider_executions: &[NativeProviderExecution],
-    originals: &crate::NativePhysicalOriginals,
     seal_digests: bool,
 ) -> Result<NativePhysicalEvidenceDerivation, &'static str> {
-    originals.require_roster(object)?;
     derive_object_physical_evidence(
         scope,
         target,
@@ -95,7 +93,6 @@ pub(crate) fn derive_physical_evidence(
         image,
         final_image_symbol_digest,
         provider_executions,
-        originals,
         seal_digests,
     )
 }
@@ -109,7 +106,6 @@ fn derive_object_physical_evidence(
     image: &[u8],
     final_image_symbol_digest: [u8; 32],
     provider_executions: &[NativeProviderExecution],
-    originals: &crate::NativePhysicalOriginals,
     seal_digests: bool,
 ) -> Result<NativePhysicalEvidenceDerivation, &'static str> {
     if matches!(scope, NativePhysicalEvidenceScope::Unavailable) {
@@ -546,33 +542,29 @@ fn derive_object_physical_evidence(
     };
     let mut evidence = native_physical_evidence(projection, children, identity);
     for private in object.private_functions() {
-        let Some(source) = originals.private(private.identity) else {
+        let Some(coverage) = private
+            .body
+            .emission_facts()
+            .admission
+            .calls()
+            .and_then(|calls| calls.operations.coverage.as_ref())
+        else {
             return Ok(blocked(
                 NativePhysicalEvidenceGapSubject::UncoveredPrivateFunction {
                     function: private.identity,
                 },
             ));
         };
-        if source.identity() != private.source_psi
-            || private
-                .body
-                .emission_facts()
-                .admission
-                .calls()
-                .and_then(|calls| calls.operations.coverage.as_ref())
-                != Some(source.coverage())
-            || private.body.psi() != private.source_psi
-        {
+        coverage.validate_for_terminal(private.source_psi)?;
+        if private.body.psi() != private.source_psi {
             return Err("private physical source differs from the linked body namespace");
         }
         let final_text = span(
             image,
             crate::physical::native_byte_span(private.text_offset, private.body.text_bytes().len()),
         )?;
-        let scope = NativePhysicalEvidenceScope::from_fragment_publication(
-            source.coverage(),
-            &private.body,
-        )?;
+        let scope =
+            NativePhysicalEvidenceScope::from_fragment_publication(coverage, &private.body)?;
         let derived = derive_object_physical_evidence(
             &scope,
             target,
@@ -582,7 +574,6 @@ fn derive_object_physical_evidence(
             final_text,
             final_image_symbol_digest,
             provider_executions,
-            originals,
             seal_digests,
         )?;
         let NativePhysicalEvidenceDerivation::Complete(body_evidence) = derived else {

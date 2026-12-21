@@ -9,13 +9,13 @@ use terminal_semantics::borrowed_storage::Projection;
 use terminal_semantics::descriptor_lifetimes::descriptor_path;
 use terminal_semantics::descriptor_results::{DescriptorResultSlot, DescriptorStoredOrigin};
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Source {
     Captured(abstract_operations::AccessReferenceBacking),
     Incoming(StructuralArgument),
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct ResultSlot {
     pub path: Vec<StructuralPathSegment>,
     pub sources: Vec<Option<Source>>, // `None` marks an unresolved or invalid origin so `derive` fails closed instead of ignoring it.

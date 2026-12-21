@@ -51,7 +51,7 @@ fn validate_entry_arguments(
     artifact: &crate::ObjectArtifact,
     source: &SelectedProgramEntrySignature,
     checked_entry: &psi_publication_records::CheckedProgramEntryTerminalReceipt,
-    private_entry_ram: &[psi_entry_memory::CheckedPrivateEntryRamRecipe],
+    private_entry_ram: &[target_vocabulary::program_entry::EntryRamFacts],
 ) -> Result<(), Diagnostic> {
     let (function, abi) = artifact.entry_facts()?;
     let admission = artifact.emission_facts().admission.entry_facts();

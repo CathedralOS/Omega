@@ -37,6 +37,10 @@ mod entries;
 mod installation;
 mod model;
 
+mod portable_component;
+pub use portable_component::describe_portable_component;
+mod callback_destination;
+pub use callback_destination::callback_destination_slot;
 pub use entries::installed_interrupt_helpers;
 pub use installation::provider_installation;
 

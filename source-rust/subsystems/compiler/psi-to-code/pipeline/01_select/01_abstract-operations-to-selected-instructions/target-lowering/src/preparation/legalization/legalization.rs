@@ -227,11 +227,18 @@ pub fn prepare_execution_plan(
     budget_per_pass: optimization_core::OptimizationWorkBudget,
     eliminate_invariant_block_parameters: bool,
 ) -> Result<legalized_operations::PreparedExecutionPlan, LegalizationError> {
+    let helpers =
+        provider_admission::installed_interrupt_helpers::PreparedInstalledInterruptHelpers::new(
+            target.psi,
+            origins.module,
+            installed_interrupts,
+        );
     let rosters = prepare_function_rosters(
         target,
         evidence,
         origins,
         installed_interrupts,
+        &helpers,
         types,
         eliminate_invariant_block_parameters,
     )?;
@@ -253,12 +260,13 @@ pub(crate) fn prepare_function_rosters(
     evidence: PreparationEvidence<'_>,
     origins: crate::preparation::BoundaryOriginFacts<'_>,
     installed_interrupts: &provider_admission::AdmittedInstalledInterruptCohort,
+    helpers: &provider_admission::installed_interrupt_helpers::PreparedInstalledInterruptHelpers,
     types: &crate::preparation::native_geometry::ModuleTypes,
     eliminate_invariant_block_parameters: bool,
 ) -> Result<source::SourceFunctionRosters, LegalizationError> {
     crate::preparation::installed_interrupts::authorize_target(
         target,
-        origins.module,
+        helpers,
         installed_interrupts,
     )?;
     validate_boundary_origins(target, origins)?;
@@ -324,37 +332,19 @@ pub fn verify_target_operation_plan_with_closed_module(
     abstract_plan: &AbstractOperationPlan,
     unit: &optimization_unit::PsiOptimizationUnit,
     origins: crate::preparation::BoundaryOriginFacts<'_>,
-    installed_interrupts: &provider_admission::AdmittedInstalledInterruptCohort,
-    closed_module: &terminal_codec::ClosedTerminalModule,
+    lowering: &verified_optimization_input::AdmittedLoweringFacts,
 ) -> Result<(), LegalizationError> {
     let closed_types = crate::preparation::native_geometry::accepted_types(
-        closed_module,
+        lowering.closed_module(),
         target.psi,
         origins.module,
     )
     .ok_or_else(LegalizationError::custody)?;
-    verify_target_operation_plan_input(
-        target,
-        abstract_plan,
-        unit,
-        origins,
-        installed_interrupts,
-        &closed_types,
-    )
-}
-
-#[cfg(any(test, feature = "test-support"))]
-fn verify_target_operation_plan_input(
-    target: &TargetOperationPlan,
-    abstract_plan: &AbstractOperationPlan,
-    unit: &optimization_unit::PsiOptimizationUnit,
-    origins: crate::preparation::BoundaryOriginFacts<'_>,
-    installed_interrupts: &provider_admission::AdmittedInstalledInterruptCohort,
-    closed_types: &crate::preparation::native_geometry::ModuleTypes,
-) -> Result<(), LegalizationError> {
+    let helpers = lowering.interrupt_helpers();
+    let installed_interrupts = lowering.installed_interrupts();
     crate::preparation::installed_interrupts::validate_target(
         target,
-        origins.module,
+        helpers,
         installed_interrupts,
         abstract_plan,
     )?;
@@ -363,7 +353,7 @@ fn verify_target_operation_plan_input(
         target,
         abstract_plan,
         unit,
-        closed_types,
+        &closed_types,
         Some(origins.module),
     )
 }
@@ -426,6 +416,7 @@ pub fn verify_execution_plan(
     let unit = optimized.unit();
     let origins = crate::preparation::BoundaryOriginFacts::from_lowering(lowering, installation);
     let installed_interrupts = lowering.installed_interrupts();
+    let helpers = lowering.interrupt_helpers();
     let closed_module = lowering.closed_module();
     let callable_bindings = super::NativeCallableBindings::from_target_plan(lowering, target)
         .map_err(|reason| LegalizationError::CallableBindings { reason })?;
@@ -529,7 +520,7 @@ pub fn verify_execution_plan(
     }
     crate::preparation::installed_interrupts::validate_target(
         target,
-        origins.module,
+        helpers,
         installed_interrupts,
         abstract_plan,
     )?;

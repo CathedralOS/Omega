@@ -41,7 +41,6 @@ pub(crate) use ::wire::codec_bytes;
 pub(crate) use ::wire::digest_encoder;
 mod component_description;
 mod component_product;
-pub use component_description::describe_portable_component;
 mod fragment_object_publication;
 #[path = "native_artifact/native_artifact.rs"]
 mod native_artifact;
@@ -80,8 +79,6 @@ pub use runtime_provisions::{
     AdmittedRuntimeProgram, TerminalCallableRuntimeProvisions, TerminalRuntimeHostProvision,
     TerminalRuntimeHostProvisions, TerminalRuntimeProvisions, emit_runtime_adapter,
 };
-
-pub use physical::{NativePhysicalOriginals, PrivatePhysicalOriginal};
 
 pub(crate) use physical::{
     BoundaryInternalCallCustody, BoundaryTraitSettlementRole, CompilerBuiltinResult,

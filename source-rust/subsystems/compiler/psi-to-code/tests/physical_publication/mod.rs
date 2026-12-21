@@ -320,8 +320,7 @@ fn reject_changed_entry_literal(
         optimized.plan(),
         optimized.unit(),
         target.boundary_origins(),
-        target.lowering_facts().installed_interrupts(),
-        target.lowering_facts().closed_module(),
+        target.lowering_facts(),
     )
     .expect_err("a retained target literal must agree with the compiled source");
     assert!(
@@ -382,8 +381,7 @@ fn reject_substituted_provider_record(
         optimized.plan(),
         optimized.unit(),
         target.boundary_origins(),
-        target.lowering_facts().installed_interrupts(),
-        target.lowering_facts().closed_module(),
+        target.lowering_facts(),
     )
     .expect_err("a substituted provider record in TargetOperationPlan must be rejected");
     assert!(
@@ -1213,12 +1211,9 @@ fn check_canonical_publication(
             .unwrap();
     let unrelated = constant_artifact(!through_boundary);
     assert!(
-        native_artifact::PrivatePhysicalOriginal::new(
-            projection.object().psi(),
-            unrelated.retain_code(),
-            coverage.clone(),
-        )
-        .is_err(),
+        coverage
+            .validate_for_terminal(unrelated.view().identity())
+            .is_err(),
         "a physical proof cannot adopt another semantic owner"
     );
     let published = native_artifact::publish_fragment_object(
@@ -1227,7 +1222,6 @@ fn check_canonical_publication(
             runtime: None,
             physical_entry: None,
             hosted_entry: None,
-            physical_originals: Default::default(),
             private_functions: &[],
             retain_composition_source: retain_native_stage_inputs,
         },

@@ -97,8 +97,8 @@ pub(crate) use projection::{
     window_projection,
 };
 use projection::{reference_leaf, reference_leaf_following, source_contract, storage_projection};
-pub(crate) use stored_calls::{StoredEffectCatalog, catalog as stored_effect_catalog};
 pub(crate) use stored_calls::{commit as commit_stored_effects, stage as stage_stored_effects};
+pub(crate) use verified_optimization_input::reference_slots::StoredEffectCatalog;
 
 pub(crate) fn access_formals(
     function: &AbstractFunction,
