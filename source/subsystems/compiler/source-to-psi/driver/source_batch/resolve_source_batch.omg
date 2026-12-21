@@ -1214,6 +1214,10 @@ machine resolve_exact(
             resolved.has_file_selection = true;
             entry_binding.module_scope = |rside|::ROOT_SYMBOL;
             resolved.module_in_build_scope[0] = entry_file.dependency_scope == |provenance|::DEP_SCOPE_BUILD;
+            match resolved.module_in_build_scope[0] {
+                true -> |rside|::intern_build_names(@mutable resolved.names, @mutable resolved.build_names),
+                false -> {}
+            };
             allocate_scopes(bytes, additional, @selection, imports, bindings, resolved, 0);
             let named: ModuleResult = bind_namespaces(bytes, additional, @selection, bindings, resolved, 0);
             transition named in ModuleResult::Complete {
