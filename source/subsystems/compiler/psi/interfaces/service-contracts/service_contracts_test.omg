@@ -569,3 +569,159 @@ public machine test_service_contracts_unbounded_slices()
     require_true(!|sce|::sc_join_service_schemas_slice(@existing[..], 30u64, @incoming[..], 40u64, @mutable sorted_scratch[0u64..69u64], @mutable out_rows[..]).ok);
     require_true(!|sce|::sc_join_service_schemas_slice(@existing[..], 30u64, @incoming[..], 40u64, @mutable sorted_scratch[..], @mutable out_rows[0u64..59u64]).ok);
 }
+
+public machine non_observation_target_sum_test()
+    satisfies PsiInterfacesServiceContractsTests::run
+    crashes? Trap {
+    mutable fields: [|nonobs|::FieldSummary; 4];
+    // 0: live write-only byte view
+    fields[0u64] = |nonobs|::FieldSummary {
+        erased: false,
+        is_structural: false,
+        child_type: 0u64,
+        byte_carrier_kind: |nonobs|::CARRIER_BORROWED_VIEW,
+        byte_carrier_access: |nonobs|::ACCESS_WRITE_ONLY,
+        byte_carrier_has_access: true
+    };
+    // 1: live structural reference to type 2 (write-only reference)
+    fields[1u64] = |nonobs|::FieldSummary {
+        erased: false,
+        is_structural: true,
+        child_type: 2u64,
+        byte_carrier_kind: |nonobs|::CARRIER_NONE,
+        byte_carrier_access: 0u8,
+        byte_carrier_has_access: false
+    };
+    // 2: live clean scalar field
+    fields[2u64] = |nonobs|::FieldSummary {
+        erased: false,
+        is_structural: false,
+        child_type: 0u64,
+        byte_carrier_kind: |nonobs|::CARRIER_NONE,
+        byte_carrier_access: 0u8,
+        byte_carrier_has_access: false
+    };
+    // 3: erased write-only byte view (must be ignored)
+    fields[3u64] = fields[0u64];
+    fields[3u64].erased = true;
+
+    mutable cases: [|nonobs|::CaseSummary; 2];
+    cases[0u64] = |nonobs|::CaseSummary { fields_start: 1u64, fields_len: 1u64 };
+    cases[1u64] = |nonobs|::CaseSummary { fields_start: 2u64, fields_len: 1u64 };
+
+    mutable types: [|nonobs|::TypeSummary; 7];
+    // 1: Primitive
+    types[0u64] = |nonobs|::TypeSummary {
+        id: 1u64,
+        shape: |nonobs|::SHAPE_PRIMITIVE,
+        child_type: 0u64,
+        access: 0u8,
+        has_access: false,
+        byte_carrier_kind: 0u8,
+        fixed_array_is_zero: false,
+        fields_start: 0u64,
+        fields_len: 0u64,
+        cases_start: 0u64,
+        cases_len: 0u64
+    };
+    // 2: Write-only reference to primitive 1
+    types[1u64] = |nonobs|::TypeSummary {
+        id: 2u64,
+        shape: |nonobs|::SHAPE_REFERENCE,
+        child_type: 1u64,
+        access: |nonobs|::ACCESS_WRITE_ONLY,
+        has_access: true,
+        byte_carrier_kind: 0u8,
+        fixed_array_is_zero: false,
+        fields_start: 0u64,
+        fields_len: 0u64,
+        cases_start: 0u64,
+        cases_len: 0u64
+    };
+    // 3: TargetSum with write-only borrow in shared field -> true
+    types[2u64] = |nonobs|::TypeSummary {
+        id: 3u64,
+        shape: |nonobs|::SHAPE_TARGET_SUM,
+        child_type: 0u64,
+        access: 0u8,
+        has_access: false,
+        byte_carrier_kind: 0u8,
+        fixed_array_is_zero: false,
+        fields_start: 0u64,
+        fields_len: 1u64,
+        cases_start: 0u64,
+        cases_len: 0u64
+    };
+    // 4: TargetSum with write-only reference in case payload -> true
+    types[3u64] = |nonobs|::TypeSummary {
+        id: 4u64,
+        shape: |nonobs|::SHAPE_TARGET_SUM,
+        child_type: 0u64,
+        access: 0u8,
+        has_access: false,
+        byte_carrier_kind: 0u8,
+        fixed_array_is_zero: false,
+        fields_start: 0u64,
+        fields_len: 0u64,
+        cases_start: 0u64,
+        cases_len: 1u64
+    };
+    // 5: Clean TargetSum (clean shared field + clean case) -> false
+    types[4u64] = |nonobs|::TypeSummary {
+        id: 5u64,
+        shape: |nonobs|::SHAPE_TARGET_SUM,
+        child_type: 0u64,
+        access: 0u8,
+        has_access: false,
+        byte_carrier_kind: 0u8,
+        fixed_array_is_zero: false,
+        fields_start: 2u64,
+        fields_len: 1u64,
+        cases_start: 1u64,
+        cases_len: 1u64
+    };
+    // 6: TargetSum with erased write-only shared field -> false
+    types[5u64] = |nonobs|::TypeSummary {
+        id: 6u64,
+        shape: |nonobs|::SHAPE_TARGET_SUM,
+        child_type: 0u64,
+        access: 0u8,
+        has_access: false,
+        byte_carrier_kind: 0u8,
+        fixed_array_is_zero: false,
+        fields_start: 3u64,
+        fields_len: 1u64,
+        cases_start: 0u64,
+        cases_len: 0u64
+    };
+    // 7: Unknown shape tag (9) -> fails closed to true
+    types[6u64] = |nonobs|::TypeSummary {
+        id: 7u64,
+        shape: 9u8,
+        child_type: 0u64,
+        access: 0u8,
+        has_access: false,
+        byte_carrier_kind: 0u8,
+        fixed_array_is_zero: false,
+        fields_start: 0u64,
+        fields_len: 0u64,
+        cases_start: 0u64,
+        cases_len: 0u64
+    };
+
+    mutable params: [|nonobs|::BoundaryParam; 1];
+    params[0u64] = |nonobs|::BoundaryParam { structural_type: 3u64, access: |nonobs|::ACCESS_OWNED };
+    require_true(|nonobs|::requires_checked_non_observation(@params[..], 1u64, @types[..], 7u64, @cases[..], @fields[..]));
+
+    params[0u64].structural_type = 4u64;
+    require_true(|nonobs|::requires_checked_non_observation(@params[..], 1u64, @types[..], 7u64, @cases[..], @fields[..]));
+
+    params[0u64].structural_type = 5u64;
+    require_true(!|nonobs|::requires_checked_non_observation(@params[..], 1u64, @types[..], 7u64, @cases[..], @fields[..]));
+
+    params[0u64].structural_type = 6u64;
+    require_true(!|nonobs|::requires_checked_non_observation(@params[..], 1u64, @types[..], 7u64, @cases[..], @fields[..]));
+
+    params[0u64].structural_type = 7u64;
+    require_true(|nonobs|::requires_checked_non_observation(@params[..], 1u64, @types[..], 7u64, @cases[..], @fields[..]));
+}

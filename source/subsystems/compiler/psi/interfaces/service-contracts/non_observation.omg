@@ -13,6 +13,7 @@ public const SHAPE_RECORD: u8 = 4u8;
 public const SHAPE_SUM: u8 = 5u8;
 public const SHAPE_MIXED: u8 = 6u8;
 public const SHAPE_FIXED_ARRAY: u8 = 7u8;
+public const SHAPE_TARGET_SUM: u8 = 8u8;
 
 public const CARRIER_NONE: u8 = 0u8;
 public const CARRIER_BORROWED_VIEW: u8 = 1u8;
@@ -447,7 +448,7 @@ machine step_type_slice(
                                             transition sh == SHAPE_SUM {
                                                 true -> cases_require_slice_range(cases, fields, d.cases_start, d.cases_len, pending, st),
                                                 false -> {
-                                                    transition sh == SHAPE_MIXED {
+                                                    transition sh == SHAPE_MIXED || sh == SHAPE_TARGET_SUM {
                                                         true -> {
                                                             transition fields_require_slice_range(fields, d.fields_start, d.fields_len, pending, st) {
                                                                 true -> true,
