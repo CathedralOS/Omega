@@ -1,3 +1,4 @@
+use {backend_calling_conventions}/vocabulary.omg as cc;
 // Stage 03 caller-owned fixed and split activation layout planning.
 // 1:1 port of source-rust/.../entry-planning/src/fixed_activation/fixed_activation.rs
 // Suspension flags come from the reverse call graph in suspension.omg.
@@ -24,16 +25,11 @@ public const FIX_STATUS_DISPLACEMENT_EXCEEDED: u64 = 5u64;
 public const FIX_STATUS_CAPACITY_EXCEEDED: u64 = 6u64;
 public const FIX_STATUS_UNSUPPORTED_STORAGE: u64 = 7u64;
 
+public const FIX_STATUS_INVALID_SHAPE: u64 = 8u64;
+
 public data CheckedU64 [copy] {
     ok: bool8;
     value: u64;
-}
-
-public data ValueHomeSpec [copy] {
-    present: bool8;
-    is_borrowed_ref: bool8;
-    byte_size: u64;
-    alignment: u64;
 }
 
 public data FixedActivationLayout [copy] {
@@ -190,16 +186,25 @@ machine reserve_home(
 machine reserve_value_home(
     end: u64,
     current_align: u64,
-    spec: ValueHomeSpec
+    spec: |cc|::OptValueShape
 ) -> ReserveHomeResult {
-    match spec.present {
+    let shape: |cc|::ValueShape = spec.shape;
+    match spec.some {
         false -> reserve_home(end, current_align, 0u64, 1u64),
-        true -> {
-            match spec.is_borrowed_ref {
-                true -> reserve_home(end, current_align, WORD_BYTES, WORD_BYTES),
-                false -> reserve_home(end, current_align, spec.byte_size, spec.alignment)
+        true ->
+            match shape.class_kind > |cc|::VAL_CLASS_VECTOR128 {
+                true -> ReserveHomeResult {
+                        status: FIX_STATUS_INVALID_SHAPE,
+                        offset: 0,
+                        next_end: end,
+                        next_align: current_align
+                    },
+                false ->
+                    match shape.class_kind == |cc|::VAL_CLASS_BORROWED_REF || shape.class_kind == |cc|::VAL_CLASS_BORROWED_SCALAR_REF {
+                        true -> reserve_home(end, current_align, WORD_BYTES, WORD_BYTES),
+                        false -> reserve_home(end, current_align, shape.byte_size as u64, shape.alignment as u64)
+                    }
             }
-        }
     }
 }
 
@@ -207,8 +212,8 @@ machine reserve_value_home(
 // activation stack into one aligned FixedActivationLayout.
 public machine pack_fixed_activation(
     control_bytes: u64,
-    argument: ValueHomeSpec,
-    result: ValueHomeSpec,
+    argument: |cc|::OptValueShape,
+    result: |cc|::OptValueShape,
     stack_bytes: u64,
     stack_alignment: u64
 ) -> PackLayoutResult {
@@ -250,11 +255,12 @@ public machine pack_fixed_activation(
 // Checks whether a caller-owned buffer `[base, base + available)` can hold the
 // aligned FixedActivationLayout without address overflow.
 public machine layout_fits(
-    layout: FixedActivationLayout,
+    packed: PackLayoutResult,
     base: u64,
     available: u64
 ) -> bool8 {
-    match base == 0u64 || !is_power_of_two_u64(layout.alignment) {
+    let layout: FixedActivationLayout = packed.layout;
+    match packed.status != FIX_STATUS_OK || layout.stack_bottom > layout.stack_top || base == 0u64 || !is_power_of_two_u64(layout.alignment) {
         true -> false,
         false -> {
             let aligned_base: CheckedU64 = checked_next_multiple_of_u64(base, layout.alignment);
@@ -548,8 +554,8 @@ public machine measure_activation_storage(
     shadow_bytes: u64,
     call_stack_alignment: u64,
     control_bytes: u64,
-    argument: ValueHomeSpec,
-    result: ValueHomeSpec,
+    argument: |cc|::OptValueShape,
+    result: |cc|::OptValueShape,
     entry_machine: u64,
     entry_overhead: u64,
     full_body_ceiling: u64,

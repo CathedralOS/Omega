@@ -59,7 +59,7 @@ machine init_rev_pieces_loop(
     }
 }
 
-public machine test_bridge_values_and_returning_job_homes(
+public machine test_bridge_values(
     bufs: @mutable EntryTestBufs
 )
     satisfies EntryPlanningTests::run
@@ -113,60 +113,6 @@ public machine test_bridge_values_and_returning_job_homes(
     require_ok(|bv|::validate_contiguous_pieces_with_scratch(@many_pieces[..], 144u32, @mutable many_sorted[..]) == |bv|::BRIDGE_OK);
     mutable short_sorted: [|bv|::ValuePiece; 35];
     require_ok(|bv|::validate_contiguous_pieces_with_scratch(@many_pieces[..], 144u32, @mutable short_sorted[..]) == |bv|::BRIDGE_ERR_UNSUPPORTED);
-
-    // ReturningJobHomes packing: header 8B + 4B int arg @8 + 8B float res @16 = 24B, align 8.
-    let arg_s: |bv|::ValueShape = |bv|::ValueShape {
-        present: true,
-        class: |bv|::VAL_CLASS_INTEGER,
-        byte_size: 4u32,
-        alignment: 4u16
-    };
-    let res_s: |bv|::ValueShape = |bv|::ValueShape {
-        present: true,
-        class: |bv|::VAL_CLASS_FLOAT,
-        byte_size: 8u32,
-        alignment: 8u16
-    };
-    let homes: |bv|::ReturningJobHomes = |bv|::pack_returning_job_homes(arg_s, res_s);
-    require_ok(homes.status == |bv|::BRIDGE_OK && homes.argument_offset == 8u32 && homes.result_offset == 16u32 && homes.byte_size == 24u32 && homes.alignment == 8u16);
-    require_ok(|bv|::returning_job_homes_fit(homes, 4096u64, 24u64));
-    require_ok(!|bv|::returning_job_homes_fit(homes, 4096u64, 20u64));
-    require_ok(!|bv|::returning_job_homes_fit(homes, 4100u64, 32u64));
-    require_ok(!|bv|::returning_job_homes_fit(homes, 0u64, 64u64));
-}
-
-public machine test_fixed_activation_layout(
-    bufs: @mutable EntryTestBufs
-)
-    satisfies EntryPlanningTests::run
-    crashes? Trap {
-    let _touch: u32 = bufs.alloc.cursor;
-    // Borrowed reference reserves 8B/8B pointer home rather than referent size.
-    let borrow_arg: |bv|::ValueShape = |bv|::ValueShape {
-        present: true,
-        class: |bv|::VAL_CLASS_BORROWED_REF,
-        byte_size: 1024u32,
-        alignment: 64u16
-    };
-    let int_res: |bv|::ValueShape = |bv|::ValueShape {
-        present: true,
-        class: |bv|::VAL_CLASS_INTEGER,
-        byte_size: 8u32,
-        alignment: 8u16
-    };
-    let layout: |ai|::FixedActivationLayout = |ai|::pack_fixed_activation_layout(32u32, borrow_arg, int_res, 128u64, 16u64);
-    require_ok(layout.status == |ai|::PLAN_OK);
-    require_ok(layout.argument_offset == 32u64);
-    require_ok(layout.result_offset == 40u64);
-    require_ok(layout.stack_bottom == 48u64);
-    require_ok(layout.stack_top == 176u64);
-    require_ok(layout.alignment == 16u64);
-
-    require_ok(|ai|::fixed_activation_fits(layout, 4096u64, 176u64));
-    require_ok(!|ai|::fixed_activation_fits(layout, 4096u64, 175u64));
-    // Unaligned base 4104 needs 8B padding to 4112, so 184B fits while 183B does not.
-    require_ok(|ai|::fixed_activation_fits(layout, 4104u64, 184u64));
-    require_ok(!|ai|::fixed_activation_fits(layout, 4104u64, 183u64));
 }
 
 public machine test_handlers_and_physical_stack(
@@ -390,49 +336,6 @@ public machine test_entry_planning_fail_closed_guards(
 
     let bad_loc_piece: [|bv|::ValuePiece; 1] = [|bv|::ValuePiece { loc_kind: 99u8, reg_id: 0u16, stack_offset: 0u32, value_byte_offset: 0u32, byte_size: 8u8 }];
     require_ok(|bv|::validate_contiguous_pieces(@bad_loc_piece[..], 8u32) == |bv|::BRIDGE_ERR_UNSUPPORTED);
-
-    // returning_job_homes_fit rejects failed status or non-power-of-two alignment.
-    let bad_homes_status: |bv|::ReturningJobHomes = |bv|::ReturningJobHomes {
-        status: |bv|::BRIDGE_ERR_UNSUPPORTED,
-        argument_offset: 8u32,
-        result_offset: 16u32,
-        byte_size: 24u32,
-        alignment: 8u16
-    };
-    require_ok(!|bv|::returning_job_homes_fit(bad_homes_status, 4096u64, 64u64));
-    let bad_homes_align: |bv|::ReturningJobHomes = |bv|::ReturningJobHomes {
-        status: |bv|::BRIDGE_OK,
-        argument_offset: 8u32,
-        result_offset: 16u32,
-        byte_size: 24u32,
-        alignment: 6u16
-    };
-    require_ok(!|bv|::returning_job_homes_fit(bad_homes_align, 4098u64, 64u64));
-
-    // Unknown ValueShape.class rejected with PLAN_ERR_UNADMITTED.
-    let bad_class_shape: |bv|::ValueShape = |bv|::ValueShape { present: true, class: 99u8, byte_size: 8u32, alignment: 8u16 };
-    let absent_shape: |bv|::ValueShape = |bv|::ValueShape { present: false, class: 0u8, byte_size: 0u32, alignment: 0u16 };
-    require_ok(|ai|::pack_fixed_activation_layout(32u32, bad_class_shape, absent_shape, 64u64, 16u64).status == |ai|::PLAN_ERR_UNADMITTED);
-
-    // fixed_activation_fits rejects non-OK status and inverted stack_bottom > stack_top.
-    let bad_layout_status: |ai|::FixedActivationLayout = |ai|::FixedActivationLayout {
-        status: |ai|::PLAN_ERR_OVERFLOW,
-        argument_offset: 32u64,
-        result_offset: 40u64,
-        stack_bottom: 48u64,
-        stack_top: 128u64,
-        alignment: 16u64
-    };
-    require_ok(!|ai|::fixed_activation_fits(bad_layout_status, 4096u64, 256u64));
-    let inverted_layout: |ai|::FixedActivationLayout = |ai|::FixedActivationLayout {
-        status: |ai|::PLAN_OK,
-        argument_offset: 32u64,
-        result_offset: 40u64,
-        stack_bottom: 200u64,
-        stack_top: 128u64,
-        alignment: 16u64
-    };
-    require_ok(!|ai|::fixed_activation_fits(inverted_layout, 4096u64, 256u64));
 }
 
 machine insert_reverse_handlers_slice(

@@ -1,3 +1,4 @@
+use {backend_calling_conventions}/vocabulary.omg as cc;
 use suspension.omg;
 use fixed_activation.omg as fa;
 
@@ -43,18 +44,8 @@ public machine test_pack_fixed_activation_and_fits_geometry()
     crashes? Trap {
     assert_true(!|fa|::checked_add_u64(18446744073709551615u64, 1u64).ok);
     // Borrowed ref argument (8B/8A), 24B/8A result, 128B stack at 32B alignment.
-    let arg: |fa|::ValueHomeSpec = |fa|::ValueHomeSpec {
-        present: true,
-        is_borrowed_ref: true,
-        byte_size: 999u64,
-        alignment: 64u64
-    };
-    let ret: |fa|::ValueHomeSpec = |fa|::ValueHomeSpec {
-        present: true,
-        is_borrowed_ref: false,
-        byte_size: 24u64,
-        alignment: 8u64
-    };
+    let arg: |cc|::OptValueShape = |cc|::OptValueShape { some: true, shape: |cc|::shape_borrowed_reference(999, 64) };
+    let ret: |cc|::OptValueShape = |cc|::OptValueShape { some: true, shape: |cc|::shape_integer_aggregate(24, 8) };
     let packed: |fa|::PackLayoutResult = |fa|::pack_fixed_activation(40u64, arg, ret, 128u64, 32u64);
     assert_eq_u64(packed.status, |fa|::FIX_STATUS_OK);
     // control=40 -> arg at 40 (8B -> 48), ret at 48 (24B -> 72), stack_bottom aligned to 32 -> 96, stack_top = 224.
@@ -65,15 +56,55 @@ public machine test_pack_fixed_activation_and_fits_geometry()
     assert_eq_u64(packed.layout.alignment, 32u64);
 
     // Fits checks null base, exact aligned base, and unaligned base padding.
-    assert_true(!|fa|::layout_fits(packed.layout, 0u64, 1024u64));
-    assert_true(|fa|::layout_fits(packed.layout, 64u64, 224u64));
-    assert_true(!|fa|::layout_fits(packed.layout, 64u64, 223u64));
-    assert_true(!|fa|::layout_fits(packed.layout, 65u64, 224u64));
-    assert_true(|fa|::layout_fits(packed.layout, 65u64, 255u64));
+    assert_true(!|fa|::layout_fits(packed, 0u64, 1024u64));
+    assert_true(|fa|::layout_fits(packed, 64u64, 224u64));
+    assert_true(!|fa|::layout_fits(packed, 64u64, 223u64));
+    assert_true(!|fa|::layout_fits(packed, 65u64, 224u64));
+    assert_true(|fa|::layout_fits(packed, 65u64, 255u64));
 
     // Non-power-of-two alignment rejects.
     let bad: |fa|::PackLayoutResult = |fa|::pack_fixed_activation(40u64, arg, ret, 64u64, 24u64);
     assert_eq_u64(bad.status, |fa|::FIX_STATUS_INVALID_ALIGNMENT);
+}
+
+public machine test_activation_uses_abi_classes()
+    satisfies FixedActivationTests::run
+    crashes? Trap {
+    let arg: |cc|::OptValueShape = |cc|::OptValueShape { some: true, shape: |cc|::shape_borrowed_reference(1024, 64) };
+    let output: |cc|::OptValueShape = |cc|::OptValueShape { some: true, shape: |cc|::shape_integer(8, 8) };
+    mutable packed: |fa|::PackLayoutResult = |fa|::pack_fixed_activation(32, arg, output, 128, 16);
+    assert_eq_u64(packed.status, |fa|::FIX_STATUS_OK);
+    assert_eq_u64(packed.layout.argument_offset, 32);
+    assert_eq_u64(packed.layout.result_offset, 40);
+    assert_eq_u64(packed.layout.stack_bottom, 48);
+    assert_eq_u64(packed.layout.stack_top, 176);
+    assert_eq_u64(packed.layout.alignment, 16);
+    assert_true(|fa|::layout_fits(packed, 4096, 176));
+    assert_true(!|fa|::layout_fits(packed, 4096, 175));
+    assert_true(|fa|::layout_fits(packed, 4104, 184));
+    assert_true(!|fa|::layout_fits(packed, 4104, 183));
+    packed.status = |fa|::FIX_STATUS_OVERFLOW;
+    assert_true(!|fa|::layout_fits(packed, 4096, 256));
+    packed.status = |fa|::FIX_STATUS_OK;
+    packed.layout.stack_bottom = 200;
+    assert_true(!|fa|::layout_fits(packed, 4096, 256));
+
+    // A System V aggregate occupies both eightbytes. A scalar borrow retains one pointer.
+    let aggregate: |cc|::OptValueShape = |cc|::OptValueShape {
+        some: true,
+        shape: |cc|::shape_system_v_aggregate(16, 8, |cc|::SYSV_EIGHTBYTE_INTEGER, |cc|::SYSV_EIGHTBYTE_SSE)
+    };
+    let borrow: |cc|::OptValueShape = |cc|::OptValueShape { some: true, shape: |cc|::shape_borrowed_scalar_reference() };
+    let pair: |fa|::PackLayoutResult = |fa|::pack_fixed_activation(208, aggregate, borrow, 0, 8);
+    assert_eq_u64(pair.status, |fa|::FIX_STATUS_OK);
+    assert_eq_u64(pair.layout.result_offset, 224);
+    assert_eq_u64(pair.layout.stack_bottom, 232);
+    mutable bad: |cc|::OptValueShape = output;
+    bad.shape.class_kind = 99;
+    let absent: |cc|::OptValueShape = |cc|::OptValueShape { some: false, .. };
+    let refused: |fa|::PackLayoutResult = |fa|::pack_fixed_activation(32, bad, absent, 64, 16);
+    assert_eq_u64(refused.status, |fa|::FIX_STATUS_INVALID_SHAPE);
+    assert_true(!|fa|::layout_fits(refused, 4096, 256));
 }
 
 public machine test_may_suspend_fixpoint_and_stub_overheads()
@@ -142,12 +173,7 @@ public machine test_may_suspend_fixpoint_and_stub_overheads()
 public machine test_measure_split_activation_switches_and_storage_modes()
     satisfies FixedActivationTests::run
     crashes? Trap {
-    let empty_val: |fa|::ValueHomeSpec = |fa|::ValueHomeSpec {
-        present: false,
-        is_borrowed_ref: false,
-        byte_size: 0u64,
-        alignment: 1u64
-    };
+    let empty_val: |cc|::OptValueShape = |cc|::OptValueShape { some: false, .. };
     let demands: [|fa|::SplitCalleeDemandRow; 3] = [
         // Suspending caller 1 -> non-suspending callee 5 (recorded once, deduped on second row).
         |fa|::SplitCalleeDemandRow {
@@ -343,7 +369,7 @@ public machine test_measure_split_activation_switches_and_storage_modes()
         stack_top: 64u64,
         alignment: 24u64
     };
-    assert_true(!|fa|::layout_fits(bad_align_layout, 64u64, 1024u64));
+    assert_true(!|fa|::layout_fits(|fa|::PackLayoutResult { status: |fa|::FIX_STATUS_OK, layout: bad_align_layout }, 64u64, 1024u64));
 
     // fixed_linkage_overhead accepts known Wasm arches and fails closed on unknown arch tags.
     let wasm_overhead: |fa|::CheckedU64 = |fa|::fixed_linkage_overhead(|fa|::ARCH_WASM32, 0u64);
@@ -487,12 +513,7 @@ public machine test_fixed_activation_checked_bounds_and_alignment()
     satisfies FixedActivationTests::run
     crashes? Trap {
     let flags: [bool8; 6] = [false, true, false, false, false, false];
-    let empty_val: |fa|::ValueHomeSpec = |fa|::ValueHomeSpec {
-        present: false,
-        is_borrowed_ref: false,
-        byte_size: 0u64,
-        alignment: 1u64
-    };
+    let empty_val: |cc|::OptValueShape = |cc|::OptValueShape { some: false, .. };
     let no_demands: [|fa|::SplitCalleeDemandRow; 0] = [];
     mutable sites: [|fa|::SplitSwitchSiteRow; 2] = [|fa|::empty_switch_site(), |fa|::empty_switch_site()];
     let over_u32_align: u64 = 4294967296u64;
@@ -668,12 +689,7 @@ public machine test_split_switches_from_transitive_suspension()
     ));
     assert_true(may_suspend128[100] && may_suspend128[110] && !may_suspend128[80] && !may_suspend128[125]);
 
-    let empty_val: |fa|::ValueHomeSpec = |fa|::ValueHomeSpec {
-        present: false,
-        is_borrowed_ref: false,
-        byte_size: 0u64,
-        alignment: 1u64
-    };
+    let empty_val: |cc|::OptValueShape = |cc|::OptValueShape { some: false, .. };
     let demands: [|fa|::SplitCalleeDemandRow; 5] = [
         |fa|::SplitCalleeDemandRow {
             caller: 100u64,

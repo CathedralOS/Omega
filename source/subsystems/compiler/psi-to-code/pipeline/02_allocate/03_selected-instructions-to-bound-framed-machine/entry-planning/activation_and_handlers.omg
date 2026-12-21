@@ -1,5 +1,4 @@
-// Fixed activation layout, retained handler
-// measurements and physical entry stack demand.
+// Retained handler measurements and physical entry stack demand.
 
 use bridge_values.omg as bv;
 
@@ -8,18 +7,8 @@ public const PLAN_ERR_INVALID_ALIGNMENT: u8 = 1u8;
 public const PLAN_ERR_OVERFLOW: u8 = 2u8;
 public const PLAN_ERR_DUPLICATE: u8 = 3u8;
 public const PLAN_ERR_CAPACITY: u8 = 4u8;
-public const PLAN_ERR_UNADMITTED: u8 = 5u8;
 
 public const MAX_HANDLERS: u64 = 32u64;
-
-public data FixedActivationLayout [copy] {
-    status: u8;
-    argument_offset: u64;
-    result_offset: u64;
-    stack_bottom: u64;
-    stack_top: u64;
-    alignment: u64;
-}
 
 public data HandlerMeasurement [copy] {
     installation_machine: u32;
@@ -42,181 +31,6 @@ public data OptHandler [copy] {
 public data StackDemandResult [copy] {
     status: u8;
     stack_bytes: u64;
-}
-
-data ReserveStep [copy] {
-    status: u8;
-    offset: u64;
-    end: u64;
-    alignment: u64;
-}
-
-machine reserve_region(
-    end: u64,
-    cur_align: u64,
-    bytes: u64,
-    align: u64
-) -> ReserveStep {
-    match align == 0u64 || !|bv|::is_pow2_u64(align) {
-        true -> ReserveStep {
-                status: PLAN_ERR_INVALID_ALIGNMENT,
-                offset: 0u64,
-                end: 0u64,
-                alignment: 0u64
-            },
-        _ -> {
-            let next_align: u64 = match align > cur_align {
-                true -> align,
-                _ -> cur_align
-            };
-            let rem: u64 = end % align;
-            let add: u64 = match rem == 0u64 {
-                true -> 0u64,
-                _ -> align - rem
-            };
-            match add > 18446744073709551615u64 - end {
-                true -> ReserveStep {
-                        status: PLAN_ERR_OVERFLOW,
-                        offset: 0u64,
-                        end: 0u64,
-                        alignment: 0u64
-                    },
-                _ -> {
-                    let off: u64 = end + add;
-                    match bytes > 18446744073709551615u64 - off {
-                        true -> ReserveStep {
-                                status: PLAN_ERR_OVERFLOW,
-                                offset: 0u64,
-                                end: 0u64,
-                                alignment: 0u64
-                            },
-                        _ -> ReserveStep {
-                                status: PLAN_OK,
-                                offset: off,
-                                end: off + bytes,
-                                alignment: next_align
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine reserve_home(
-    end: u64,
-    cur_align: u64,
-    shape: |bv|::ValueShape
-) -> ReserveStep {
-    match !shape.present {
-        true -> reserve_region(end, cur_align, 0u64, 1u64),
-        _ ->
-            match shape.class > |bv|::VAL_CLASS_BORROWED_SCALAR_REF {
-                true -> ReserveStep {
-                        status: PLAN_ERR_UNADMITTED,
-                        offset: 0u64,
-                        end: 0u64,
-                        alignment: 0u64
-                    },
-                _ ->
-                    match |bv|::is_borrowed_class(shape.class) {
-                        true -> reserve_region(end, cur_align, 8u64, 8u64),
-                        _ -> reserve_region(end, cur_align, shape.byte_size as u64, shape.alignment as u64)
-                    }
-            }
-    }
-}
-
-public machine pack_fixed_activation_layout(
-    control_bytes: u32,
-    argument: |bv|::ValueShape,
-    result: |bv|::ValueShape,
-    stack: u64,
-    stack_alignment: u64
-) -> FixedActivationLayout {
-    let fail_empty: FixedActivationLayout = FixedActivationLayout {
-        status: PLAN_ERR_OVERFLOW,
-        argument_offset: 0u64,
-        result_offset: 0u64,
-        stack_bottom: 0u64,
-        stack_top: 0u64,
-        alignment: 0u64
-    };
-    let s_arg: ReserveStep = reserve_home(control_bytes as u64, 16u64, argument);
-    match s_arg.status != PLAN_OK {
-        true -> FixedActivationLayout {
-                status: s_arg.status,
-                argument_offset: 0u64,
-                result_offset: 0u64,
-                stack_bottom: 0u64,
-                stack_top: 0u64,
-                alignment: 0u64
-            },
-        _ -> {
-            let s_res: ReserveStep = reserve_home(s_arg.end, s_arg.alignment, result);
-            match s_res.status != PLAN_OK {
-                true ->
-                    FixedActivationLayout {
-                        status: s_res.status,
-                        argument_offset: 0u64,
-                        result_offset: 0u64,
-                        stack_bottom: 0u64,
-                        stack_top: 0u64,
-                        alignment: 0u64
-                    },
-                _ -> {
-                    let s_stk: ReserveStep = reserve_region(s_res.end, s_res.alignment, stack, stack_alignment);
-                    match s_stk.status != PLAN_OK {
-                        true ->
-                            FixedActivationLayout {
-                                status: s_stk.status,
-                                argument_offset: 0u64,
-                                result_offset: 0u64,
-                                stack_bottom: 0u64,
-                                stack_top: 0u64,
-                                alignment: 0u64
-                            },
-                        _ -> {
-                            let s_top: ReserveStep = reserve_region(s_stk.end, s_stk.alignment, 0u64, stack_alignment);
-                            match s_top.status != PLAN_OK {
-                                true -> fail_empty,
-                                _ ->
-                                    FixedActivationLayout {
-                                        status: PLAN_OK,
-                                        argument_offset: s_arg.offset,
-                                        result_offset: s_res.offset,
-                                        stack_bottom: s_stk.offset,
-                                        stack_top: s_top.offset,
-                                        alignment: s_stk.alignment
-                                    }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-public machine fixed_activation_fits(
-    layout: FixedActivationLayout,
-    base: u64,
-    available: u64
-) -> bool8 {
-    match layout.status != PLAN_OK || layout.stack_bottom > layout.stack_top || base == 0u64 || layout.alignment == 0u64 || !|bv|::is_pow2_u64(layout.alignment) {
-        true -> false,
-        _ -> {
-            let rem: u64 = base % layout.alignment;
-            let pad: u64 = match rem == 0u64 {
-                true -> 0u64,
-                _ -> layout.alignment - rem
-            };
-            match available > 18446744073709551615u64 - base || pad > available {
-                true -> false,
-                _ -> layout.stack_top <= available - pad
-            }
-        }
-    }
 }
 
 machine handler_key_cmp(
