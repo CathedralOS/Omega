@@ -1,0 +1,9 @@
+pr807_alloc_ok	exit	42
+pr807_pub_alloc_ok	exit	42
+pr807_copy_sum_bad	refuse	2	107	storage
+pr807_non_linear_base	refuse	2	70	p
+pr807_wrong_carrier	refuse	2	139	storage
+pr807_wrong_arity	refuse	2	183	r
+pr807_dup_payload	refuse	1	136	storage
+pr807_private_arg	refuse	1	205	Priv
+pr807_construct_strip	refuse	2	159	Holder

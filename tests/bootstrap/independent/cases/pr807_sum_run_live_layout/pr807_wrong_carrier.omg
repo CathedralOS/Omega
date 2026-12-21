@@ -1,0 +1,7 @@
+public data Extent [linear] { base: address; length: u64; }
+public data Other [linear] { y: u64; }
+public data Bad {
+    case Ready(storage: Extent in Other::Granted);
+    case Failed;
+}
+machine main() -> u8 { 42 }
