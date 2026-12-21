@@ -2,7 +2,7 @@ use entry_guards.omg as guards;
 use proofs/bounds/branch_bounds.omg;
 use proofs/bounds/integer_bounds.omg;
 use field_restoration.omg;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {stage06_proof_counterexample}/known_bits.omg as s6_kb;
@@ -16,7 +16,7 @@ use parameter_indices.omg;
 // must already have passed the ordinary argument list and dominance checks.
 machine check_preconditions(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     callee_id: u32,
     base: u32,
     block: u64,
@@ -31,19 +31,19 @@ machine check_preconditions(
         !|cverdict|::is_ok(verdict) -> {},
         index == 0 || index > program.machines.length || index > program.residual_requires.length ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, callee_id),
-        program.residual_requires[index - 1] || block >= workspace.dominators.length || !|guards|::admits(block_idx, machine_idx, program, typed, verdict, @workspace.history, |lpir|::LoweredInst { op: |lpir|::OP_CALL, arg_a: callee_id, arg_b: base,.. }, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative, program.guard_count) ->
+        program.residual_requires[index - 1] || block >= workspace.dominators.length || !|guards|::admits(block_idx, machine_idx, program, facts, verdict, @workspace.history, |lpir|::LoweredInst { op: |lpir|::OP_CALL, arg_a: callee_id, arg_b: base,.. }, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative, program.guard_count) ->
             refuse(verdict, machine_idx, block_idx, inst_id, callee_id, callee_id, 0),
         _ -> {
             let target: |lpir|::LoweredMachine = program.machines[index - 1];
             transition target.param_count == 0 || (target.param_start == target.local_start && target.param_count <= target.local_count) {
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, callee_id),
                 true -> {
-                    prove(program, typed, base, callee_id, target.param_start, target.param_count, 0, machine_idx, block_idx, inst_id, workspace, verdict);
+                    prove(program, facts, base, callee_id, target.param_start, target.param_count, 0, machine_idx, block_idx, inst_id, workspace, verdict);
                     match |lpir|::comparison_index_ready(program) {
                         true ->
                             prove_comparisons_chain(
                                 program,
-                                typed,
+                                facts,
                                 workspace,
                                 block,
                                 base,
@@ -58,7 +58,7 @@ machine check_preconditions(
                         false ->
                             prove_comparisons(
                                 program,
-                                typed,
+                                facts,
                                 workspace,
                                 block,
                                 base,
@@ -74,7 +74,7 @@ machine check_preconditions(
                         true ->
                             prove_param_field_bounds_indexed(
                                 program,
-                                typed,
+                                facts,
                                 workspace,
                                 base,
                                 index - 1,
@@ -89,7 +89,7 @@ machine check_preconditions(
                         false ->
                             prove_param_field_bounds(
                                 program,
-                                typed,
+                                facts,
                                 workspace,
                                 base,
                                 index - 1,
@@ -126,7 +126,7 @@ machine check_preconditions(
 
     machine prove_comparisons_chain(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         block: u64,
         base: u32,
@@ -146,11 +146,11 @@ machine check_preconditions(
             _ -> {
                 let pair: |lpir|::ParameterComparison = program.comparisons[slot_one_based - 1u64];
                 let target: |lpir|::LoweredMachine = program.machines[owner];
-                let left: u32 = actual(program, typed, target, pair.left, pair.left_length, pair.carrier, base);
-                let right: u32 = actual(program, typed, target, pair.right, pair.right_length, pair.carrier, base);
+                let left: u32 = actual(program, facts, target, pair.left, pair.left_length, pair.carrier, base);
+                let right: u32 = actual(program, facts, target, pair.right, pair.right_length, pair.carrier, base);
                 match comparison_holds(
                         program,
-                        typed,
+                        facts,
                         workspace,
                         machine_idx,
                         block,
@@ -167,7 +167,7 @@ machine check_preconditions(
                 };
                 prove_comparisons_chain(
                     program,
-                    typed,
+                    facts,
                     workspace,
                     block,
                     base,
@@ -185,7 +185,7 @@ machine check_preconditions(
 
     machine prove_one_param_field_bound(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         base: u32,
         owner: u64,
@@ -214,7 +214,7 @@ machine check_preconditions(
                             false ->
                                 |field_bounds|::param_field_bound_holds(
                                     program,
-                                    typed,
+                                    facts,
                                     block_idx,
                                     machine_idx,
                                     inst_id,
@@ -264,7 +264,7 @@ machine check_preconditions(
 
     machine prove_param_field_bounds_indexed(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         base: u32,
         owner: u64,
@@ -283,10 +283,10 @@ machine check_preconditions(
                 refuse(verdict, machine_idx, block_idx, inst_id, callee_id, 0u32, 0),
             _ -> {
                 let bound: |lpir|::ParameterFieldBound = program.param_field_bounds[slot_one_based - 1u64];
-                prove_one_param_field_bound(program, typed, workspace, base, owner, callee_id, machine_idx, block_idx, inst_id, bound, verdict);
+                prove_one_param_field_bound(program, facts, workspace, base, owner, callee_id, machine_idx, block_idx, inst_id, bound, verdict);
                 prove_param_field_bounds_indexed(
                     program,
-                    typed,
+                    facts,
                     workspace,
                     base,
                     owner,
@@ -304,7 +304,7 @@ machine check_preconditions(
 
     machine prove_param_field_bounds(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         base: u32,
         owner: u64,
@@ -322,15 +322,15 @@ machine check_preconditions(
                 refuse(verdict, machine_idx, block_idx, inst_id, callee_id, 0u32, 0),
             _ -> {
                 let bound: |lpir|::ParameterFieldBound = program.param_field_bounds[remaining - 1u64];
-                prove_one_param_field_bound(program, typed, workspace, base, owner, callee_id, machine_idx, block_idx, inst_id, bound, verdict);
-                prove_param_field_bounds(program, typed, workspace, base, owner, callee_id, machine_idx, block_idx, inst_id, remaining - 1u64, verdict)
+                prove_one_param_field_bound(program, facts, workspace, base, owner, callee_id, machine_idx, block_idx, inst_id, bound, verdict);
+                prove_param_field_bounds(program, facts, workspace, base, owner, callee_id, machine_idx, block_idx, inst_id, remaining - 1u64, verdict)
             }
         }
     }
 
     machine prove_comparisons(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         block: u64,
         base: u32,
@@ -353,11 +353,11 @@ machine check_preconditions(
                         |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, 0),
                     pair.owner == owner -> {
                         let target: |lpir|::LoweredMachine = program.machines[owner];
-                        let left: u32 = actual(program, typed, target, pair.left, pair.left_length, pair.carrier, base);
-                        let right: u32 = actual(program, typed, target, pair.right, pair.right_length, pair.carrier, base);
+                        let left: u32 = actual(program, facts, target, pair.left, pair.left_length, pair.carrier, base);
+                        let right: u32 = actual(program, facts, target, pair.right, pair.right_length, pair.carrier, base);
                         match comparison_holds(
                                 program,
-                                typed,
+                                facts,
                                 workspace,
                                 machine_idx,
                                 block,
@@ -375,14 +375,14 @@ machine check_preconditions(
                     },
                     _ -> {}
                 };
-                prove_comparisons(program, typed, workspace, block, base, owner, machine_idx, block_idx, inst_id, remaining - 1, verdict)
+                prove_comparisons(program, facts, workspace, block, base, owner, machine_idx, block_idx, inst_id, remaining - 1, verdict)
             }
         }
     }
 
     machine actual(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         target: |lpir|::LoweredMachine,
         local: u32,
         is_length: bool,
@@ -395,13 +395,13 @@ machine check_preconditions(
             id <= start || id > start + (target.param_count as u64) || id > program.locals.length || id >(program.local_count as u64) -> |lpir|::VALUE_NONE,
             id == 0 || !program.locals[id - 1].is_param -> |lpir|::VALUE_NONE,
             !is_length && program.locals[id - 1].type_id != carrier -> |lpir|::VALUE_NONE,
-            is_length && |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, program.locals[id - 1].type_id)) != |tside|::TY_KIND_SLICE && |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, program.locals[id - 1].type_id)) != |tside|::TY_KIND_ARRAY ->
+            is_length && |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, program.locals[id - 1].type_id)) != |lowered_types|::TY_KIND_SLICE && |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, program.locals[id - 1].type_id)) != |lowered_types|::TY_KIND_ARRAY ->
                 |lpir|::VALUE_NONE,
             _ -> {
                 let argument: u64 = (base as u64) + (id - 1 - start);
                 transition argument < program.args.length && argument < (program.arg_count as u64) {
                     false -> |lpir|::VALUE_NONE,
-                    true -> checked_actual(program, typed, program.args[argument], is_length, carrier)
+                    true -> checked_actual(program, facts, program.args[argument], is_length, carrier)
                 }
             }
         }
@@ -409,7 +409,7 @@ machine check_preconditions(
 
     machine checked_actual(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         value: u32,
         is_length: bool,
         carrier: u32
@@ -428,8 +428,11 @@ machine check_preconditions(
                                     false -> |lpir|::VALUE_NONE
                                 },
                             true -> {
-                                let collection_kind: u8 = |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, program.insts[slot].type_id));
-                                match collection_kind == |tside|::TY_KIND_SLICE || collection_kind == |tside|::TY_KIND_ARRAY {
+                                let collection_kind: u8 = |lowered_types|::type_kind(
+                                    @facts.pool,
+                                    |lowered_types|::reference_carrier(@facts.pool, program.insts[slot].type_id)
+                                );
+                                match collection_kind == |lowered_types|::TY_KIND_SLICE || collection_kind == |lowered_types|::TY_KIND_ARRAY {
                                     true -> value,
                                     false -> |lpir|::VALUE_NONE
                                 }
@@ -444,7 +447,7 @@ machine check_preconditions(
     // relation must hold for every pair in the two checked intervals.
     machine comparison_holds(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         caller_machine_idx: u32,
         block: u64,
@@ -456,8 +459,8 @@ machine check_preconditions(
         right_length: bool,
         verdict: @|cverdict|::CheckedProgramVerdict
     ) -> bool {
-        let width: u32 = |tside|::type_data_b(@typed.pool, carrier);
-        let allow_scalar_window: bool = carrier == |tside|::TYPE_U64;
+        let width: u32 = |lowered_types|::type_data_b(@facts.pool, carrier);
+        let allow_scalar_window: bool = carrier == |lowered_types|::TYPE_U64;
         let resolved_left: |layout_queries|::SymbolicLength = |layout_queries|::resolve_window_length(program, verdict, left, left_length, allow_scalar_window);
         let resolved_right: |layout_queries|::SymbolicLength = |layout_queries|::resolve_window_length(
             program,
@@ -473,23 +476,23 @@ machine check_preconditions(
         let a: u64 = eff_left as u64;
         let b: u64 = eff_right as u64;
         let left_local: u32 = match eff_left_length {
-            true -> |branch_bounds|::stable_collection_local(program, typed, eff_left),
+            true -> |branch_bounds|::stable_collection_local(program, facts, eff_left),
             false -> |branch_bounds|::stable_local(program, eff_left)
         };
         let right_local: u32 = match eff_right_length {
-            true -> |branch_bounds|::stable_collection_local(program, typed, eff_right),
+            true -> |branch_bounds|::stable_collection_local(program, facts, eff_right),
             false -> |branch_bounds|::stable_local(program, eff_right)
         };
         let a_init: u64 = |branch_bounds|::unique_immutable_init(program, eff_left) as u64;
         let b_init: u64 = |branch_bounds|::unique_immutable_init(program, eff_right) as u64;
         let same_measured_eq: bool = (!eff_left_length && eff_right_length && a_init > 0 && a_init <= program.insts.length && program.insts[a_init - 1].op == |lpir|::OP_COLLECTION_LENGTH
-            && |index_bounds|::same_collection_source(program, typed, workspace, program.insts[a_init - 1].arg_a, eff_right)) || (eff_left_length
+            && |index_bounds|::same_collection_source(program, facts, workspace, program.insts[a_init - 1].arg_a, eff_right)) || (eff_left_length
             && !eff_right_length && b_init > 0 && b_init <= program.insts.length && program.insts[b_init - 1].op == |lpir|::OP_COLLECTION_LENGTH
-            && |index_bounds|::same_collection_source(program, typed, workspace, program.insts[b_init - 1].arg_a, eff_left)) || (!eff_left_length
+            && |index_bounds|::same_collection_source(program, facts, workspace, program.insts[b_init - 1].arg_a, eff_left)) || (!eff_left_length
             && !eff_right_length && a_init > 0 && a_init <= program.insts.length && b_init > 0 && b_init <= program.insts.length && program.insts[a_init - 1].op == |lpir|::OP_COLLECTION_LENGTH
             && program.insts[b_init - 1].op == |lpir|::OP_COLLECTION_LENGTH && |index_bounds|::same_collection_source(
             program,
-            typed,
+            facts,
             workspace,
             program.insts[a_init - 1].arg_a,
             program.insts[b_init - 1].arg_a
@@ -519,7 +522,7 @@ machine check_preconditions(
                     true ->
                         |branch_bounds|::branch_difference_bound(
                             program,
-                            typed,
+                            facts,
                             verdict,
                             carrier,
                             @workspace.branches[..],
@@ -537,7 +540,7 @@ machine check_preconditions(
                     true ->
                         |branch_bounds|::branch_difference_bound(
                             program,
-                            typed,
+                            facts,
                             verdict,
                             carrier,
                             @workspace.branches[..],
@@ -578,7 +581,7 @@ machine check_preconditions(
                         let sub_lhs_init: u64 = |branch_bounds|::unique_immutable_init(program, sub_lhs) as u64;
                         let sub_lhs_is_len: bool = sub_lhs_init > 0u64 && sub_lhs_init <= program.insts.length && program.insts[sub_lhs_init - 1u64].op == |lpir|::OP_COLLECTION_LENGTH;
                         let sub_lhs_local: u32 = match sub_lhs_is_len {
-                            true -> |branch_bounds|::stable_collection_local(program, typed, program.insts[sub_lhs_init - 1u64].arg_a),
+                            true -> |branch_bounds|::stable_collection_local(program, facts, program.insts[sub_lhs_init - 1u64].arg_a),
                             false -> |branch_bounds|::stable_local(program, sub_lhs)
                         };
                         let lhs_le_right: bool = (!eff_right_length && !sub_lhs_is_len && (sub_lhs == eff_right || (sub_lhs_local != |lpir|::LOCAL_NONE
@@ -616,11 +619,11 @@ machine check_preconditions(
             }
         };
         transition {
-            |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, carrier) != 0 || width == 0 || width > 64 ->
+            |lowered_types|::type_kind(@facts.pool, carrier) != |lowered_types|::TY_KIND_INT || |lowered_types|::type_data_a(@facts.pool, carrier) != 0 || width == 0 || width > 64 ->
                 false,
-            left_length && right_length && carrier != |tside|::TYPE_U64 -> false,
+            left_length && right_length && carrier != |lowered_types|::TYPE_U64 -> false,
             a == 0 || b == 0 || a > |cverdict|::MAX_CHECKED_VALUES || b > |cverdict|::MAX_CHECKED_VALUES -> false,
-            relation in |lpir|::ParameterRelation::Equal && !eff_left_length && !eff_right_length && |guards|::payload_equal(program, typed, verdict, eff_left, eff_right) ->
+            relation in |lpir|::ParameterRelation::Equal && !eff_left_length && !eff_right_length && |guards|::payload_equal(program, facts, verdict, eff_left, eff_right) ->
                 true,
             same_measured_eq -> !(relation in |lpir|::ParameterRelation::Less),
             sum_le_right || sub_le_right -> true,
@@ -650,7 +653,7 @@ machine check_preconditions(
                             |lpir|::ParameterRelation::Less ->
                                 first.maximum < second.minimum || guarded(
                                     program,
-                                    typed,
+                                    facts,
                                     workspace,
                                     block,
                                     eff_left,
@@ -663,7 +666,7 @@ machine check_preconditions(
                             |lpir|::ParameterRelation::LessOrEqual ->
                                 first.maximum <= second.minimum || guarded(
                                     program,
-                                    typed,
+                                    facts,
                                     workspace,
                                     block,
                                     eff_left,
@@ -806,7 +809,7 @@ machine check_preconditions(
     // immutable slice-length parameters).
     machine guarded(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         block: u64,
         left: u32,
@@ -818,17 +821,17 @@ machine check_preconditions(
     ) -> bool {
         let a: |branch_bounds|::Operand = match left_length {
             true -> |branch_bounds|::Operand {
-                    local: |branch_bounds|::stable_collection_local(program, typed, left),
+                    local: |branch_bounds|::stable_collection_local(program, facts, left),
                     ..
                 },
-            false -> |branch_bounds|::operand(program, typed, verdict, left)
+            false -> |branch_bounds|::operand(program, facts, verdict, left)
         };
         let b: |branch_bounds|::Operand = match right_length {
             true -> |branch_bounds|::Operand {
-                    local: |branch_bounds|::stable_collection_local(program, typed, right),
+                    local: |branch_bounds|::stable_collection_local(program, facts, right),
                     ..
                 },
-            false -> |branch_bounds|::operand(program, typed, verdict, right)
+            false -> |branch_bounds|::operand(program, facts, verdict, right)
         };
         let direct: bool = match block < workspace.dominators.length && a.local != 0u32 && b.local != 0u32 {
             false -> false,
@@ -857,7 +860,7 @@ machine check_preconditions(
                                 add_inst.arg_b,
                             _ -> 0u32
                         };
-                        let base_op: |branch_bounds|::Operand = |branch_bounds|::operand(program, typed, verdict, base_val);
+                        let base_op: |branch_bounds|::Operand = |branch_bounds|::operand(program, facts, verdict, base_val);
                         match base_val != 0u32 && base_op.local != 0u32 {
                             false -> false,
                             true -> {
@@ -880,7 +883,7 @@ machine check_preconditions(
 
     machine prove(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         base: u32,
         callee: u32,
         first: u32,
@@ -909,10 +912,10 @@ machine check_preconditions(
                 // A shared reference cannot supply write authority, even when
                 // the parameter has no scalar entry predicate to discharge.
                 let formal: u32 = program.locals[parameter].type_id;
-                match |tside|::type_kind(@typed.pool, formal) == |tside|::TY_KIND_REFERENCE && |tside|::type_data_b(@typed.pool, formal) == |tside|::REF_ACCESS_MUTABLE {
+                match |lowered_types|::type_kind(@facts.pool, formal) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(@facts.pool, formal) == |lowered_types|::REF_ACCESS_MUTABLE {
                     true -> {
-                        match slot < program.insts.length && |tside|::type_kind(@typed.pool, program.insts[slot].type_id) == |tside|::TY_KIND_REFERENCE
-                                && |tside|::type_data_b(@typed.pool, program.insts[slot].type_id) == |tside|::REF_ACCESS_MUTABLE {
+                        match slot < program.insts.length && |lowered_types|::type_kind(@facts.pool, program.insts[slot].type_id) == |lowered_types|::TY_KIND_REFERENCE
+                                && |lowered_types|::type_data_b(@facts.pool, program.insts[slot].type_id) == |lowered_types|::REF_ACCESS_MUTABLE {
                             true -> {},
                             false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT, machine_idx, block_idx, inst_id, actual)
                         };
@@ -937,8 +940,11 @@ machine check_preconditions(
                 match program.locals[parameter].entry_range {
                     |lpir|::EntryRange::Unrestricted -> {},
                     |lpir|::EntryRange::Bounded { minimum, maximum } -> {
-                        let param_kind: u8 = |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, program.locals[parameter].type_id));
-                        let param_is_collection: bool = param_kind == |tside|::TY_KIND_SLICE || param_kind == |tside|::TY_KIND_ARRAY;
+                        let param_kind: u8 = |lowered_types|::type_kind(
+                            @facts.pool,
+                            |lowered_types|::reference_carrier(@facts.pool, program.locals[parameter].type_id)
+                        );
+                        let param_is_collection: bool = param_kind == |lowered_types|::TY_KIND_SLICE || param_kind == |lowered_types|::TY_KIND_ARRAY;
                         let proved: bool = match param_is_collection {
                             true -> slot < |lpir|::MAX_LOWERED_INSTS && |integer_bounds|::within(workspace.collection_lengths[slot], minimum, maximum),
                             false -> slot < |cverdict|::MAX_CHECKED_VALUES && |integer_bounds|::within(verdict.ranges[slot], minimum, maximum)
@@ -949,7 +955,7 @@ machine check_preconditions(
                         };
                     }
                 };
-                prove(program, typed, base, callee, first, count, offset + 1, machine_idx, block_idx, inst_id, workspace, verdict)
+                prove(program, facts, base, callee, first, count, offset + 1, machine_idx, block_idx, inst_id, workspace, verdict)
             }
         }
     }

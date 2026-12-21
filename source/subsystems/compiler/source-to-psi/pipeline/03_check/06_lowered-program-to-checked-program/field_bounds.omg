@@ -1,7 +1,7 @@
 use proofs/bounds/branch_bounds.omg;
 use proofs/bounds/projection_bounds.omg;
 use proofs/bounds/value_origins.omg;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use check_workspace.omg;
@@ -176,7 +176,7 @@ machine field_bound_implies(
 // `protected_field`. Fails closed on sum/case records, slices, and indirections.
 machine is_disjoint_param_field_write(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     cand: |lpir|::LoweredInst,
     param_local: u32,
     protected_field: u64
@@ -185,11 +185,11 @@ machine is_disjoint_param_field_write(
     let valid_owner: bool = match param_local != 0u32 && param_slot < program.locals.length {
         false -> false,
         true -> {
-            let carrier: u32 = |tside|::reference_carrier(@typed.pool, program.locals[param_slot].type_id);
-            let kind: u8 = |tside|::type_kind(@typed.pool, carrier);
-            let record_sym: u32 = |tside|::type_data_a(@typed.pool, carrier);
+            let carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, program.locals[param_slot].type_id);
+            let kind: u8 = |lowered_types|::type_kind(@facts.pool, carrier);
+            let record_sym: u32 = |lowered_types|::type_data_a(@facts.pool, carrier);
             let record_slot: u64 = (record_sym as u64) -| 1u64;
-            (kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE) && record_sym != 0u32 && record_slot < program.records.length
+            (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE) && record_sym != 0u32 && record_slot < program.records.length
                 && (program.records[record_slot] in |lpir|::SourceRecord::Fields)
         }
     };
@@ -204,7 +204,7 @@ machine is_disjoint_param_field_write(
                         false -> false,
                         true -> {
                             let col_inst: |lpir|::LoweredInst = program.insts[col_slot];
-                            col_inst.op == |lpir|::OP_FIELD_READ && col_inst.imm_u64 == 0u64 && |tside|::type_kind(@typed.pool, col_inst.type_id) == |tside|::TY_KIND_ARRAY
+                            col_inst.op == |lpir|::OP_FIELD_READ && col_inst.imm_u64 == 0u64 && |lowered_types|::type_kind(@facts.pool, col_inst.type_id) == |lowered_types|::TY_KIND_ARRAY
                                 && (col_inst.arg_b as u64) != protected_field && |branch_bounds|::loaded_local(program, col_inst.arg_a) == param_local
                         }
                     }
@@ -219,7 +219,7 @@ machine is_disjoint_param_field_write(
 // `field_offset_plus_one > 0`, the top-level field `field_offset_plus_one - 1`).
 machine ref_param_unmodified_in_entry_block(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     machine_idx: u32,
     block_idx: u32,
     before_inst: u32,
@@ -240,7 +240,7 @@ machine ref_param_unmodified_in_entry_block(
                     let cursor: u64 = before_slot -| 1u64;
                     transition cursor >= |lpir|::MAX_LOWERED_INSTS || start > cursor {
                         true -> false,
-                        false -> scan_clean(program, typed, start, cursor, param_local, field_offset_plus_one)
+                        false -> scan_clean(program, facts, start, cursor, param_local, field_offset_plus_one)
                     }
                 }
             }
@@ -249,7 +249,7 @@ machine ref_param_unmodified_in_entry_block(
 
     machine scan_clean(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         start: u64,
         cursor: u64,
         param_local: u32,
@@ -261,25 +261,25 @@ machine ref_param_unmodified_in_entry_block(
         let target_local: u32 = |projection_bounds|::write_target_local(program, cand.arg_a);
         let safe_local_write: bool = (cand.op == |lpir|::OP_FIELD_WRITE || cand.op == |lpir|::OP_INDEX_WRITE) && |projection_bounds|::is_disjoint_write_root(
             program,
-            typed,
+            facts,
             target_local,
             param_local
         );
         let safe_field_write: bool = field_offset_plus_one > 0u64 && is_disjoint_param_field_write(
             program,
-            typed,
+            facts,
             cand,
             param_local,
             field_offset_plus_one - 1u64
         );
-        let safe_call: bool = cand.op == |lpir|::OP_CALL && |projection_bounds|::call_only_non_exclusive_params(program, typed, cand);
+        let safe_call: bool = cand.op == |lpir|::OP_CALL && |projection_bounds|::call_only_non_exclusive_params(program, facts, cand);
         let mutating: bool = ((cand.op == |lpir|::OP_FIELD_WRITE || cand.op == |lpir|::OP_INDEX_WRITE) && !safe_local_write && !safe_field_write)
             || (cand.op == |lpir|::OP_CALL && !safe_call) || cand.op == |lpir|::OP_BOUNDARY_CALL || cand.op == |lpir|::OP_INDIRECT_CALL || cand.op == |lpir|::OP_AUTHORED_ASSEMBLY
             || cand.op == |lpir|::OP_ATOMIC_OP || (cand.op == |lpir|::OP_STORE_LOCAL && cand.arg_a == param_local) || (cand.op == |lpir|::OP_BORROW
-            && cand.arg_b != |tside|::REF_ACCESS_SHARED);
+            && cand.arg_b != |lowered_types|::REF_ACCESS_SHARED);
         transition {
             mutating -> false,
-            cursor > start -> scan_clean(program, typed, start, cursor - 1u64, param_local, field_offset_plus_one),
+            cursor > start -> scan_clean(program, facts, start, cursor - 1u64, param_local, field_offset_plus_one),
             _ -> true
         }
     }
@@ -309,7 +309,7 @@ machine root_param_local_of_val(
 
 machine root_param_local_of_val_or_clean_ref(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     machine_idx: u32,
     block_idx: u32,
     before_inst: u32,
@@ -332,7 +332,7 @@ machine root_param_local_of_val_or_clean_ref(
                     let row: |lpir|::LoweredLocal = program.locals[local_slot];
                     transition {
                         !row.is_mutable -> |branch_bounds|::canonical_local(program, local_id),
-                        row.is_param && |tside|::type_kind(@typed.pool, row.type_id) == |tside|::TY_KIND_REFERENCE && ref_param_unmodified_in_entry_block(program, typed, machine_idx, block_idx, before_inst, local_id, field_offset_plus_one) ->
+                        row.is_param && |lowered_types|::type_kind(@facts.pool, row.type_id) == |lowered_types|::TY_KIND_REFERENCE && ref_param_unmodified_in_entry_block(program, facts, machine_idx, block_idx, before_inst, local_id, field_offset_plus_one) ->
                             local_id,
                         _ -> 0u32
                     }
@@ -344,7 +344,7 @@ machine root_param_local_of_val_or_clean_ref(
 
 machine param_field_bound_holds(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     block_idx: u32,
     caller_idx: u32,
     call_inst: u32,
@@ -373,16 +373,16 @@ machine param_field_bound_holds(
                 false -> false
             };
             let via_caller_param: bool = match !via_ctor && caller_idx > 0u32 && program.param_field_bound_count <= program.param_field_bounds.length {
-                true -> walk_caller_param_projection(program, typed, block_idx, caller_idx, call_inst, arg_val, bound, 16u64),
+                true -> walk_caller_param_projection(program, facts, block_idx, caller_idx, call_inst, arg_val, bound, 16u64),
                 false -> false
             };
             let arg_slot: u64 = (arg_val as u64) -| 1u64;
             let via_type_inv: bool = match !via_ctor && !via_caller_param && arg_val > 0u32 && arg_slot < program.insts.length && program.field_bound_count <= program.field_bounds.length {
                 true -> {
-                    let owner_ty: u32 = |tside|::reference_carrier(@typed.pool, program.insts[arg_slot].type_id);
-                    let owner_kind: u8 = |tside|::type_kind(@typed.pool, owner_ty);
-                    match owner_kind == |tside|::TY_KIND_DATA || owner_kind == |tside|::TY_KIND_GENERIC_INSTANCE {
-                        true -> scan_type_field_bounds(program, |tside|::type_data_a(@typed.pool, owner_ty), bound, program.field_bound_count),
+                    let owner_ty: u32 = |lowered_types|::reference_carrier(@facts.pool, program.insts[arg_slot].type_id);
+                    let owner_kind: u8 = |lowered_types|::type_kind(@facts.pool, owner_ty);
+                    match owner_kind == |lowered_types|::TY_KIND_DATA || owner_kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE {
+                        true -> scan_type_field_bounds(program, |lowered_types|::type_data_a(@facts.pool, owner_ty), bound, program.field_bound_count),
                         false -> false
                     }
                 },
@@ -400,7 +400,7 @@ machine param_field_bound_holds(
                         true -> {
                             let r: |cverdict|::Interval = |projection_bounds|::narrow_local_field(
                                 program,
-                                typed,
+                                facts,
                                 @workspace.history,
                                 arg_local,
                                 bound.offsets[0],
@@ -419,10 +419,10 @@ machine param_field_bound_holds(
                             // A branch may establish only one endpoint. Keep independent entry facts until a write invalidates them.
                             let via_branch: bool = r.known && |lpir|::field_range_holds(fb, r.minimum, r.maximum);
                             let via_preserved_param: bool = !via_branch && (arg_local as u64) <= program.locals.length && program.locals[(arg_local as u64) -| 1u64].is_param
-                                && |tside|::type_kind(@typed.pool, program.locals[(arg_local as u64) -| 1u64].type_id) == |tside|::TY_KIND_REFERENCE
+                                && |lowered_types|::type_kind(@facts.pool, program.locals[(arg_local as u64) -| 1u64].type_id) == |lowered_types|::TY_KIND_REFERENCE
                                 && program.param_field_bound_count <= program.param_field_bounds.length && |projection_bounds|::unchanged_with_types(
                                 program,
-                                typed,
+                                facts,
                                 @workspace.history,
                                 workspace.history.latest,
                                 0u32,
@@ -445,7 +445,7 @@ machine param_field_bound_holds(
 
     machine walk_caller_param_projection(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         block_idx: u32,
         caller_idx: u32,
         before_inst: u32,
@@ -459,7 +459,7 @@ machine param_field_bound_holds(
             true -> (req.offsets[req.depth - 1u64] as u64) + 1u64,
             false -> 0u64
         };
-        let caller_root: u32 = root_param_local_of_val_or_clean_ref(program, typed, caller_idx, block_idx, before_inst, current_val, protected_field_plus_one);
+        let caller_root: u32 = root_param_local_of_val_or_clean_ref(program, facts, caller_idx, block_idx, before_inst, current_val, protected_field_plus_one);
         transition {
             caller_root != 0u32 && scan_caller_param_bounds(program, (caller_idx as u64) - 1u64, caller_root, req, program.param_field_bound_count) -> true,
             fuel == 0u64 || current_val == 0u32 -> false,
@@ -471,11 +471,11 @@ machine param_field_bound_holds(
                         let cur: |lpir|::LoweredInst = program.insts[slot];
                         transition {
                             cur.op == |lpir|::OP_BORROW ->
-                                walk_caller_param_projection(program, typed, block_idx, caller_idx, current_val, cur.arg_a, req, fuel - 1u64),
+                                walk_caller_param_projection(program, facts, block_idx, caller_idx, current_val, cur.arg_a, req, fuel - 1u64),
                             cur.op == |lpir|::OP_LOAD_LOCAL -> {
                                 let stored: u32 = |value_origins|::reaching_local_store_value(program, block_idx, before_inst, cur.arg_a);
                                 transition stored != |lpir|::VALUE_NONE && stored < current_val {
-                                    true -> walk_caller_param_projection(program, typed, block_idx, caller_idx, current_val, stored, req, fuel - 1u64),
+                                    true -> walk_caller_param_projection(program, facts, block_idx, caller_idx, current_val, stored, req, fuel - 1u64),
                                     false -> false
                                 }
                             },
@@ -483,7 +483,7 @@ machine param_field_bound_holds(
                                 mutable extended: |lpir|::ParameterFieldBound = req;
                                 extended.offsets[req.depth] = cur.arg_b;
                                 extended.depth = req.depth + 1u64;
-                                walk_caller_param_projection(program, typed, block_idx, caller_idx, current_val, cur.arg_a, extended, fuel - 1u64)
+                                walk_caller_param_projection(program, facts, block_idx, caller_idx, current_val, cur.arg_a, extended, fuel - 1u64)
                             },
                             _ -> false
                         }
@@ -681,7 +681,7 @@ machine param_field_bound_holds(
 
 machine apply_param_field_bounds(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     block_idx: u32,
     machine_idx: u32,
     read_inst: u32,
@@ -697,7 +697,7 @@ machine apply_param_field_bounds(
             let owner: u64 = (machine_idx as u64) - 1u64;
             scan_bounds_indexed(
                 program,
-                typed,
+                facts,
                 block_idx,
                 machine_idx,
                 read_inst,
@@ -710,7 +710,7 @@ machine apply_param_field_bounds(
                 program.param_field_bound_count
             )
         },
-        _ -> scan_bounds(program, typed, block_idx, machine_idx, read_inst, (machine_idx as u64) - 1u64, receiver_val, field_offset, carrier, current, 0u64)
+        _ -> scan_bounds(program, facts, block_idx, machine_idx, read_inst, (machine_idx as u64) - 1u64, receiver_val, field_offset, carrier, current, 0u64)
     }
 
     machine step_parent(
@@ -735,7 +735,7 @@ machine apply_param_field_bounds(
 
     machine walk_to_param(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         block_idx: u32,
         machine_idx: u32,
         before_inst: u32,
@@ -749,7 +749,7 @@ machine apply_param_field_bounds(
             true ->
                 root_param_local_of_val_or_clean_ref(
                     program,
-                    typed,
+                    facts,
                     machine_idx,
                     block_idx,
                     before_inst,
@@ -760,7 +760,7 @@ machine apply_param_field_bounds(
                 let parent_val: u32 = step_parent(program, block_idx, current_val, bound.offsets[step]);
                 transition parent_val == 0u32 {
                     true -> false,
-                    false -> walk_to_param(program, typed, block_idx, machine_idx, before_inst, parent_val, bound, step + 1u64)
+                    false -> walk_to_param(program, facts, block_idx, machine_idx, before_inst, parent_val, bound, step + 1u64)
                 }
             }
         }
@@ -768,7 +768,7 @@ machine apply_param_field_bounds(
 
     machine apply_one_field_bound(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         block_idx: u32,
         machine_idx: u32,
         read_inst: u32,
@@ -780,7 +780,7 @@ machine apply_param_field_bounds(
         bound: |lpir|::ParameterFieldBound
     ) -> |cverdict|::Interval {
         let matches_field: bool = !bound.has_index && bound.owner == owner && bound.depth >= 1u64 && bound.depth <= bound.offsets.length && bound.offsets[0] == field_offset
-            && (bound.lower || bound.upper) && walk_to_param(program, typed, block_idx, machine_idx, read_inst, receiver_val, bound, 1u64);
+            && (bound.lower || bound.upper) && walk_to_param(program, facts, block_idx, machine_idx, read_inst, receiver_val, bound, 1u64);
         match matches_field {
             false -> acc,
             true -> {
@@ -815,7 +815,7 @@ machine apply_param_field_bounds(
 
     machine scan_bounds_indexed(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         block_idx: u32,
         machine_idx: u32,
         read_inst: u32,
@@ -834,7 +834,7 @@ machine apply_param_field_bounds(
                 let bound: |lpir|::ParameterFieldBound = program.param_field_bounds[slot_one_based - 1u64];
                 let next: |cverdict|::Interval = apply_one_field_bound(
                     program,
-                    typed,
+                    facts,
                     block_idx,
                     machine_idx,
                     read_inst,
@@ -847,7 +847,7 @@ machine apply_param_field_bounds(
                 );
                 scan_bounds_indexed(
                     program,
-                    typed,
+                    facts,
                     block_idx,
                     machine_idx,
                     read_inst,
@@ -865,7 +865,7 @@ machine apply_param_field_bounds(
 
     machine scan_bounds(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         block_idx: u32,
         machine_idx: u32,
         read_inst: u32,
@@ -884,7 +884,7 @@ machine apply_param_field_bounds(
                 let bound: |lpir|::ParameterFieldBound = program.param_field_bounds[index];
                 let next: |cverdict|::Interval = apply_one_field_bound(
                     program,
-                    typed,
+                    facts,
                     block_idx,
                     machine_idx,
                     read_inst,
@@ -895,7 +895,7 @@ machine apply_param_field_bounds(
                     acc,
                     bound
                 );
-                scan_bounds(program, typed, block_idx, machine_idx, read_inst, owner, receiver_val, field_offset, carrier, next, index + 1u64)
+                scan_bounds(program, facts, block_idx, machine_idx, read_inst, owner, receiver_val, field_offset, carrier, next, index + 1u64)
             }
         }
     }
@@ -903,7 +903,7 @@ machine apply_param_field_bounds(
 
 machine apply_field_bounds(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     block_idx: u32,
     receiver_val: u32,
     field_offset: u32,
@@ -914,8 +914,8 @@ machine apply_field_bounds(
     transition {
         !carrier.known || program.field_bound_count == 0 || program.field_bound_count > program.field_bounds.length -> current,
         |lpir|::field_bound_index_ready(program) ->
-            walk_receiver_owners(program, typed, block_idx, receiver_val, receiver_val, field_offset, active_case, carrier, current, 1u64),
-        _ -> scan_field_bounds(program, typed, block_idx, receiver_val, field_offset, active_case, carrier, current, 0u64)
+            walk_receiver_owners(program, facts, block_idx, receiver_val, receiver_val, field_offset, active_case, carrier, current, 1u64),
+        _ -> scan_field_bounds(program, facts, block_idx, receiver_val, field_offset, active_case, carrier, current, 0u64)
     }
 
     machine step_parent(
@@ -957,7 +957,7 @@ machine apply_field_bounds(
 
     machine owner_matches(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         current_val: u32,
         owner: u32
     ) -> bool {
@@ -965,28 +965,31 @@ machine apply_field_bounds(
             true -> false,
             false -> {
                 let recv_inst: |lpir|::LoweredInst = program.insts[(current_val - 1u32) as u64];
-                let owner_type: u32 = |tside|::reference_carrier(@typed.pool, recv_inst.type_id);
-                let owner_kind: u8 = |tside|::type_kind(@typed.pool, owner_type);
-                (owner_kind == |tside|::TY_KIND_DATA || owner_kind == |tside|::TY_KIND_GENERIC_INSTANCE) && |tside|::type_data_a(@typed.pool, owner_type) == owner
+                let owner_type: u32 = |lowered_types|::reference_carrier(@facts.pool, recv_inst.type_id);
+                let owner_kind: u8 = |lowered_types|::type_kind(@facts.pool, owner_type);
+                (owner_kind == |lowered_types|::TY_KIND_DATA || owner_kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE) && |lowered_types|::type_data_a(
+                    @facts.pool,
+                    owner_type
+                ) == owner
             }
         }
     }
 
     machine matches_path(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         block_idx: u32,
         receiver_val: u32,
         bound: |lpir|::FieldBound
     ) -> bool {
         transition bound.depth >= 1u64 && bound.depth <= bound.offsets.length {
             false -> false,
-            true -> walk_path(program, typed, block_idx, receiver_val, bound, 1u64)
+            true -> walk_path(program, facts, block_idx, receiver_val, bound, 1u64)
         }
 
         machine walk_path(
             program: @|lpir|::LoweredProgram,
-            typed: @|tside|::TypedSyntaxSideTable,
+            facts: @|lowered_types|::LoweredTypes,
             block_idx: u32,
             current_val: u32,
             bound: |lpir|::FieldBound,
@@ -995,12 +998,12 @@ machine apply_field_bounds(
             requires step >= 1u64 && step <= bound.depth && bound.depth <= bound.offsets.length
             terminates by bound.depth - step {
             transition step == bound.depth {
-                true -> owner_matches(program, typed, current_val, bound.owner),
+                true -> owner_matches(program, facts, current_val, bound.owner),
                 false -> {
                     let parent_val: u32 = step_parent(program, block_idx, current_val, bound.offsets[step]);
                     transition parent_val == 0u32 {
                         true -> false,
-                        false -> walk_path(program, typed, block_idx, parent_val, bound, step + 1u64)
+                        false -> walk_path(program, facts, block_idx, parent_val, bound, step + 1u64)
                     }
                 }
             }
@@ -1009,7 +1012,7 @@ machine apply_field_bounds(
 
     machine apply_one_bound(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         block_idx: u32,
         receiver_val: u32,
         field_offset: u32,
@@ -1020,7 +1023,7 @@ machine apply_field_bounds(
     ) -> |cverdict|::Interval {
         let case_ok: bool = bound.sufficient_case == 0u32 || (active_case != 0u32 && bound.sufficient_case == active_case);
         let matches_field: bool = case_ok && bound.depth >= 1u64 && bound.depth <= bound.offsets.length && bound.offsets[0] == field_offset && (bound.lower
-            || bound.upper) && matches_path(program, typed, block_idx, receiver_val, bound);
+            || bound.upper) && matches_path(program, facts, block_idx, receiver_val, bound);
         match matches_field {
             false -> acc,
             true -> {
@@ -1055,7 +1058,7 @@ machine apply_field_bounds(
 
     machine scan_owner_chain(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         block_idx: u32,
         receiver_val: u32,
         field_offset: u32,
@@ -1074,11 +1077,11 @@ machine apply_field_bounds(
                 let bound: |lpir|::FieldBound = program.field_bounds[slot_one_based - 1u64];
                 let next: |cverdict|::Interval = match bound.owner == owner && bound.depth == expected_depth {
                     false -> acc,
-                    true -> apply_one_bound(program, typed, block_idx, receiver_val, field_offset, active_case, carrier, acc, bound)
+                    true -> apply_one_bound(program, facts, block_idx, receiver_val, field_offset, active_case, carrier, acc, bound)
                 };
                 scan_owner_chain(
                     program,
-                    typed,
+                    facts,
                     block_idx,
                     receiver_val,
                     field_offset,
@@ -1096,7 +1099,7 @@ machine apply_field_bounds(
 
     machine walk_receiver_owners(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         block_idx: u32,
         receiver_val: u32,
         current_val: u32,
@@ -1112,15 +1115,15 @@ machine apply_field_bounds(
             true -> acc,
             false -> {
                 let recv_inst: |lpir|::LoweredInst = program.insts[(current_val - 1u32) as u64];
-                let owner_type: u32 = |tside|::reference_carrier(@typed.pool, recv_inst.type_id);
-                let owner_kind: u8 = |tside|::type_kind(@typed.pool, owner_type);
-                let next_acc: |cverdict|::Interval = match owner_kind == |tside|::TY_KIND_DATA || owner_kind == |tside|::TY_KIND_GENERIC_INSTANCE {
+                let owner_type: u32 = |lowered_types|::reference_carrier(@facts.pool, recv_inst.type_id);
+                let owner_kind: u8 = |lowered_types|::type_kind(@facts.pool, owner_type);
+                let next_acc: |cverdict|::Interval = match owner_kind == |lowered_types|::TY_KIND_DATA || owner_kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE {
                     false -> acc,
                     true -> {
-                        let owner: u32 = |tside|::type_data_a(@typed.pool, owner_type);
+                        let owner: u32 = |lowered_types|::type_data_a(@facts.pool, owner_type);
                         scan_owner_chain(
                             program,
-                            typed,
+                            facts,
                             block_idx,
                             receiver_val,
                             field_offset,
@@ -1138,7 +1141,7 @@ machine apply_field_bounds(
                 transition parent_val == 0u32 {
                     true -> next_acc,
                     false ->
-                        walk_receiver_owners(program, typed, block_idx, receiver_val, parent_val, field_offset, active_case, carrier, next_acc, step + 1u64)
+                        walk_receiver_owners(program, facts, block_idx, receiver_val, parent_val, field_offset, active_case, carrier, next_acc, step + 1u64)
                 }
             }
         }
@@ -1146,7 +1149,7 @@ machine apply_field_bounds(
 
     machine scan_field_bounds(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         block_idx: u32,
         receiver_val: u32,
         field_offset: u32,
@@ -1161,8 +1164,8 @@ machine apply_field_bounds(
             true -> acc,
             false -> {
                 let bound: |lpir|::FieldBound = program.field_bounds[index];
-                let next: |cverdict|::Interval = apply_one_bound(program, typed, block_idx, receiver_val, field_offset, active_case, carrier, acc, bound);
-                scan_field_bounds(program, typed, block_idx, receiver_val, field_offset, active_case, carrier, next, index + 1u64)
+                let next: |cverdict|::Interval = apply_one_bound(program, facts, block_idx, receiver_val, field_offset, active_case, carrier, acc, bound);
+                scan_field_bounds(program, facts, block_idx, receiver_val, field_offset, active_case, carrier, next, index + 1u64)
             }
         }
     }

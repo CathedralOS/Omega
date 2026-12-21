@@ -116,16 +116,16 @@ public machine test_symbolic_parameter_commits_without_evaluating_the_stub()
     |lower|::lower_prepared_file(source, @parsed, @symbols, @typed, @prepared, @mutable program);
     check(|ir|::is_ok(@program));
     mutable checked: |verdict|::CheckedProgramVerdict;
-    |checking|::check_lowered_program(@program, @typed, @mutable checked);
+    |checking|::check_lowered_program(@program, @mutable checked);
     check(|checking|::is_admitted(@checked));
     let at: u64 = occurrence(@program, 0);
     check(at < program.insts.length && program.insts[at].imm_u64 == 0 && program.insts[at].arg_a == row.commit);
-    typed.selections[0].protocol = |build_ops|::SEL_PROTO_DESCRIBE_CASE;
-    |checking|::check_lowered_program(@program, @typed, @mutable checked);
+    program.types.selections[0].protocol = |build_ops|::SEL_PROTO_DESCRIBE_CASE;
+    |checking|::check_lowered_program(@program, @mutable checked);
     check(!|checking|::is_admitted(@checked));
-    typed.selections[0] = row;
+    program.types.selections[0].protocol = row.protocol;
     program.insts[at].selection = 0;
-    |checking|::check_lowered_program(@program, @typed, @mutable checked);
+    |checking|::check_lowered_program(@program, @mutable checked);
     check(!|checking|::is_admitted(@checked));
 
     symbols.core_vocabulary[(result - 1) as u64].vocab.sub = |vocabulary|::REFL_FIELD_INFO;
@@ -660,7 +660,7 @@ machine verify_pages(
                                 false -> {}
                             };
                             mutable checked: |verdict|::CheckedProgramVerdict;
-                            |checking|::check_lowered_program(@program, @typed, @mutable checked);
+                            |checking|::check_lowered_program(@program, @mutable checked);
                             check(|checking|::is_admitted(@checked));
                             let at: u64 = find_commit(@program, request, 0);
                             check(at > 0 && at < program.insts.length);
@@ -669,11 +669,11 @@ machine verify_pages(
                                 false -> {}
                             };
                             match row.receiver in |types|::SelectionReceiver::Tests {
-                                true -> verify_group_operands(@program, @mutable typed, @mutable checked, id, entry),
+                                true -> verify_group_operands(@mutable program, @typed, @mutable checked, id, entry),
                                 false -> {}
                             };
                             program.insts[at - 1].selection = 0;
-                            |checking|::check_lowered_program(@program, @typed, @mutable checked);
+                            |checking|::check_lowered_program(@program, @mutable checked);
                             check(!|checking|::is_admitted(@checked));
                         },
                         _ -> {
@@ -731,14 +731,14 @@ machine check_other_operands(
 }
 
 machine verify_group_operands(
-    program: @|ir|::LoweredProgram,
-    typed: @mutable |types|::TypedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
     checked: @mutable |verdict|::CheckedProgramVerdict,
     index: u64,
     entry: @[u8]
 )
     crashes? Trap {
-    transition index < typed.selections.length {
+    transition index < typed.selections.length && index < program.types.selections.length {
         false -> {
             crash Trap;
         },
@@ -762,10 +762,10 @@ machine verify_group_operands(
                 },
                 false -> check(adapter.name == 0)
             };
-            typed.selections[index].names.start.generation = 2;
-            |checking|::check_lowered_program(program, typed, checked);
+            program.types.selections[index].test_operands_valid = false;
+            |checking|::check_lowered_program(program, checked);
             check(!|checking|::is_admitted(checked));
-            typed.selections[index] = row;
+            program.types.selections[index].test_operands_valid = true;
         }
     }
 }

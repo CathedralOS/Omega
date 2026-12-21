@@ -821,82 +821,6 @@ public machine schedule_citations(
     }
 }
 
-// --- #24590 Internal helper law exclusion and on-demand public law lowering ---
-
-machine slice_matches_at(
-    haystack: @[u8],
-    offset: u64,
-    needle: @[u8],
-    needle_index: u64
-) -> bool
-    reaches none
-    requires offset <= haystack.length
-    requires needle.length <= haystack.length - offset
-    requires needle_index <= needle.length
-    terminates by needle.length - needle_index {
-    match needle_index == needle.length {
-        true -> true,
-        false ->
-            match haystack[offset + needle_index] == needle[needle_index] {
-                true -> slice_matches_at(haystack, offset, needle, needle_index + 1u64),
-                false -> false
-            }
-    }
-}
-
-machine ends_with_bytes(
-    haystack: @[u8],
-    suffix: @[u8]
-) -> bool
-    reaches none {
-    match haystack.length < suffix.length {
-        true -> false,
-        false -> slice_matches_at(haystack, haystack.length - suffix.length, suffix, 0u64)
-    }
-}
-
-machine contains_bytes_step(
-    haystack: @[u8],
-    needle: @[u8],
-    max_offset: u64,
-    offset: u64
-) -> bool
-    reaches none
-    requires max_offset <= haystack.length
-    requires needle.length <= haystack.length - max_offset
-    requires offset <= max_offset
-    terminates by max_offset - offset {
-    match needle.length <= haystack.length - offset && slice_matches_at(haystack, offset, needle, 0u64) {
-        true -> true,
-        false ->
-            match offset == max_offset {
-                true -> false,
-                false -> contains_bytes_step(haystack, needle, max_offset, offset + 1u64)
-            }
-    }
-}
-
-machine contains_bytes(
-    haystack: @[u8],
-    needle: @[u8]
-) -> bool
-    reaches none {
-    match haystack.length < needle.length {
-        true -> false,
-        false -> contains_bytes_step(haystack, needle, haystack.length - needle.length, 0u64)
-    }
-}
-
-// Mirrors `#24590` `structural_laws.rs::is_internal_helper_law`:
-// excludes `" fuel bound"`, `"#premise_"`, and `"#descent_"` internal lemmas
-// from direct citations and primary law-statement lookup.
-public machine is_internal_helper_law_name(
-    law_name: @[u8]
-) -> bool
-    reaches none {
-    ends_with_bytes(law_name, " fuel bound") || contains_bytes(law_name, "#premise_") || contains_bytes(law_name, "#descent_")
-}
-
 // Mirrors `#24590` `structural_laws.rs::Reader::direct_call` target eligibility:
 // allows citing an unlowered `public` law machine on the same carrier on demand.
 public machine direct_law_citation_target_allowed(
@@ -916,10 +840,10 @@ public machine law_entry_citable_in_direct_call(
     same_machine: bool,
     formal_count: u64,
     operand_count: u64,
-    law_name: @[u8]
+    is_internal_helper: bool
 ) -> bool
     reaches none {
-    same_machine && formal_count == operand_count && !is_internal_helper_law_name(law_name)
+    same_machine && formal_count == operand_count && !is_internal_helper
 }
 
 // Mirrors `#24590` `structural_laws.rs::find_existing_law_statement`:
@@ -927,8 +851,8 @@ public machine law_entry_citable_in_direct_call(
 public machine law_entry_matches_existing_statement(
     same_machine: bool,
     clause_index: u64,
-    law_name: @[u8]
+    is_internal_helper: bool
 ) -> bool
     reaches none {
-    same_machine && clause_index == 0u64 && !is_internal_helper_law_name(law_name)
+    same_machine && clause_index == 0u64 && !is_internal_helper
 }

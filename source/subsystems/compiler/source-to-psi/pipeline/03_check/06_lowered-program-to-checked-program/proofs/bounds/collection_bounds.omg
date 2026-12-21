@@ -1,27 +1,27 @@
 // A window is a view into the original elements. Its start and exclusive
 // stop are counts. Prove both inequalities before deriving a new extent.
 use proofs/bounds/branch_bounds.omg as bounds;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checks;
 
 public machine valid_view(
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     base: u32,
     result: u32
 ) -> bool {
-    let source: u32 = |types|::reference_carrier(@typed.pool, base);
-    let kind: u8 = |types|::type_kind(@typed.pool, source);
-    let element: u32 = |types|::type_data_a(@typed.pool, source);
-    let view: u32 = |types|::type_data_a(@typed.pool, result);
-    (kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY) && element != |types|::TYPE_NONE && |types|::type_kind(@typed.pool, result) == |types|::TY_KIND_REFERENCE
-        && |types|::type_data_b(@typed.pool, result) == |types|::REF_ACCESS_SHARED && |types|::type_kind(@typed.pool, view) == |types|::TY_KIND_SLICE
-        && |types|::type_data_a(@typed.pool, view) == element
+    let source: u32 = |types|::reference_carrier(@facts.pool, base);
+    let kind: u8 = |types|::type_kind(@facts.pool, source);
+    let element: u32 = |types|::type_data_a(@facts.pool, source);
+    let view: u32 = |types|::type_data_a(@facts.pool, result);
+    (kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY) && element != |types|::TYPE_NONE && |types|::type_kind(@facts.pool, result) == |types|::TY_KIND_REFERENCE
+        && |types|::type_data_b(@facts.pool, result) == |types|::REF_ACCESS_SHARED && |types|::type_kind(@facts.pool, view) == |types|::TY_KIND_SLICE
+        && |types|::type_data_a(@facts.pool, view) == element
 }
 
 public machine window(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     machine_idx: u32,
     instruction: |ir|::LoweredInst,
@@ -36,11 +36,11 @@ public machine window(
     };
     let length: |bounds|::Operand = |bounds|::Operand {
         range: effective_extent,
-        local: |bounds|::stable_collection_local(program, typed, instruction.arg_a),
+        local: |bounds|::stable_collection_local(program, facts, instruction.arg_a),
         ..
     };
-    let start: |bounds|::Operand = endpoint(program, typed, verdict, instruction.arg_b as u64, |bounds|::zero());
-    let stop: |bounds|::Operand = endpoint(program, typed, verdict, instruction.imm_u64, length);
+    let start: |bounds|::Operand = endpoint(program, facts, verdict, instruction.arg_b as u64, |bounds|::zero());
+    let stop: |bounds|::Operand = endpoint(program, facts, verdict, instruction.imm_u64, length);
     // Parameter comparisons distinguish a scalar from a collection's length.
     // Both an omitted stop and an explicit items.length observe a length.
     let start_length: bool = measures_length(program, instruction.arg_b as u64);
@@ -67,7 +67,7 @@ public machine window(
         true ->
             |bounds|::branch_difference_bound(
                 program,
-                typed,
+                facts,
                 verdict,
                 |types|::TYPE_U64,
                 branches,
@@ -85,7 +85,7 @@ public machine window(
         true ->
             |bounds|::branch_difference_bound(
                 program,
-                typed,
+                facts,
                 verdict,
                 |types|::TYPE_U64,
                 branches,
@@ -203,7 +203,7 @@ machine peer_length_bound(
 
 machine endpoint(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     id: u64,
     omitted: |bounds|::Operand
@@ -211,7 +211,7 @@ machine endpoint(
     transition {
         id == 0 -> omitted,
         id > program.insts.length || id >(program.inst_count as u64) || program.insts[id - 1].type_id != |types|::TYPE_U64 -> |bounds|::Operand { .. },
-        _ -> |bounds|::affine_operand(program, typed, verdict, id as u32)
+        _ -> |bounds|::affine_operand(program, facts, verdict, id as u32)
     }
 }
 

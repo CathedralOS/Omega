@@ -9,7 +9,7 @@ use proofs/bounds/integer_bounds.omg;
 use field_restoration.omg;
 use proofs/bounds/value_origins.omg;
 use crash_conditions.omg;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {stage06_proof_counterexample}/known_bits.omg as s6_kb;
@@ -37,7 +37,7 @@ use call_guarantees.omg;
 // Refute or prove the entire new resident, never the returned old value.
 machine atomic_update_preserves_domain(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     inst: |lpir|::LoweredInst,
     slot: u64,
     workspace: @|check_workspace|::MachineCheckWorkspace,
@@ -60,7 +60,7 @@ machine atomic_update_preserves_domain(
             let bounds: |lpir|::DomainBounds = |lpir|::domain_bounds(program, domain);
             let operand: u32 = program.args[index];
             let id: u64 = operand as u64;
-            let width: u32 = |scalar_facts|::int_type_bit_width(typed, bounds.carrier);
+            let width: u32 = |scalar_facts|::int_type_bit_width(facts, bounds.carrier);
             transition {
                 !bounds.complete || id == 0 || id > verdict.ranges.length || id > program.insts.length -> false,
                 program.insts[id - 1].type_id != bounds.carrier -> false,
@@ -72,7 +72,7 @@ machine atomic_update_preserves_domain(
                             transition {
                                 exchange || inst.arg_a == |lpir|::ATOMIC_OP_STORE || inst.arg_a == |lpir|::ATOMIC_OP_SWAP ->
                                     |integer_bounds|::within(range, minimum, maximum),
-                                width == 0 || width > 64 || |scalar_facts|::int_type_is_signed(typed, bounds.carrier) || minimum < 0 -> false,
+                                width == 0 || width > 64 || |scalar_facts|::int_type_is_signed(facts, bounds.carrier) || minimum < 0 -> false,
                                 inst.arg_a == |lpir|::ATOMIC_OP_FETCH_AND && minimum == 0 -> true,
                                 inst.arg_a == |lpir|::ATOMIC_OP_FETCH_ADD || inst.arg_a == |lpir|::ATOMIC_OP_FETCH_SUB -> |integer_bounds|::within(range, 0, 0),
                                 _ -> {
@@ -101,7 +101,7 @@ machine atomic_update_preserves_domain(
 
 machine check_instruction(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     machine_idx: u32,
     block_idx: u32,
     block_local_slot: u64,
@@ -116,7 +116,7 @@ machine check_instruction(
     let inst_id: u32 = (inst_slot + 1u64) as u32;
     let inst: |lpir|::LoweredInst = program.insts[inst_slot];
     let op: u8 = inst.op;
-    let bit_width: u32 = |scalar_facts|::int_type_bit_width(typed, inst.type_id);
+    let bit_width: u32 = |scalar_facts|::int_type_bit_width(facts, inst.type_id);
     let effective_width: u32 = match bit_width == 0u32 {
         true -> 64u32,
         false -> bit_width
@@ -125,12 +125,12 @@ machine check_instruction(
     // Copies and masks must operate on that carrier from the first use.
     |check_workspace|::mark_val_dirty(workspace, inst_slot);
     workspace.val_kb_width[inst_slot] = effective_width;
-    workspace.collection_lengths[inst_slot] = |index_bounds|::declared_length(typed, inst.type_id);
-    let is_signed: bool = |scalar_facts|::int_type_is_signed(typed, inst.type_id);
+    workspace.collection_lengths[inst_slot] = |index_bounds|::declared_length(facts, inst.type_id);
+    let is_signed: bool = |scalar_facts|::int_type_is_signed(facts, inst.type_id);
     let carrier: |cverdict|::Interval = |branch_bounds|::carrier(effective_width, is_signed);
 
     match {
-        (op == |lpir|::OP_FIELD_READ || op == |lpir|::OP_FIELD_WRITE) && !|instruction_shapes|::valid_record_projection(block_idx, inst_id, program, typed, inst) ->
+        (op == |lpir|::OP_FIELD_READ || op == |lpir|::OP_FIELD_WRITE) && !|instruction_shapes|::valid_record_projection(block_idx, inst_id, program, facts, inst) ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a),
         inst.selection != 0 && op != |lpir|::OP_BOUNDARY_CALL ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, inst.arg_a),
@@ -150,7 +150,7 @@ machine check_instruction(
         // Neither the magnitude nor its known bits fit the single-word
         // proof facts. In particular, a zero low word is not proof of zero.
         op == |lpir|::OP_CONST_INTEGER128 -> {
-            match bit_width == 128 && |tside|::type_data_a(@typed.pool, inst.type_id) <= 1 {
+            match bit_width == 128 && |lowered_types|::type_data_a(@facts.pool, inst.type_id) <= 1 {
                 true -> {},
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.type_id)
             };
@@ -164,8 +164,8 @@ machine check_instruction(
             |cverdict|::set_value_range(verdict, inst_id, |cverdict|::Interval { known: true, minimum: bit, maximum: bit });
         },
         op == |lpir|::OP_CONST_FLOAT -> {
-            let valid_f32: bool = inst.arg_a == 0u32 && inst.type_id == |tside|::TYPE_F32 && inst.imm_u64 <= 4294967295u64;
-            let valid_f64: bool = inst.arg_a == 1u32 && inst.type_id == |tside|::TYPE_F64;
+            let valid_f32: bool = inst.arg_a == 0u32 && inst.type_id == |lowered_types|::TYPE_F32 && inst.imm_u64 <= 4294967295u64;
+            let valid_f64: bool = inst.arg_a == 1u32 && inst.type_id == |lowered_types|::TYPE_F64;
             match inst.arg_b == 0u32 && (valid_f32 || valid_f64) {
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.type_id),
                 true -> {
@@ -187,7 +187,7 @@ machine check_instruction(
                 true ->
                     |block_arguments|::check_block_param_types(
                         program,
-                        typed,
+                        facts,
                         workspace,
                         program.machines[machine_slot - 1].block_start,
                         inst.type_id,
@@ -200,7 +200,7 @@ machine check_instruction(
                     ),
                 false -> {}
             };
-            match machine_slot > 0 && machine_slot <= program.machines.length && |tside|::type_kind(@typed.pool, inst.type_id) == |tside|::TY_KIND_REFERENCE
+            match machine_slot > 0 && machine_slot <= program.machines.length && |lowered_types|::type_kind(@facts.pool, inst.type_id) == |lowered_types|::TY_KIND_REFERENCE
                     && start < end && end <= |check_workspace|::MAX_MACHINE_EDGES {
                 true ->
                     |value_transfer|::inherit_reference_loans(
@@ -216,7 +216,7 @@ machine check_instruction(
                     ),
                 false -> {}
             };
-            let is_bool_param: bool = |tside|::type_kind(@typed.pool, inst.type_id) == |tside|::TY_KIND_BOOL;
+            let is_bool_param: bool = |lowered_types|::type_kind(@facts.pool, inst.type_id) == |lowered_types|::TY_KIND_BOOL;
             let is_float_param: bool = |scalar_facts|::is_float_type(inst.type_id);
             let param_carrier: |cverdict|::Interval = match {
                 is_bool_param -> |cverdict|::Interval { known: true, minimum: 0i128, maximum: 1i128 },
@@ -227,7 +227,7 @@ machine check_instruction(
                     && inst_slot == program.blocks[block - 1].inst_start as u64 && ((bit_width > 0 && bit_width <= 64) || is_bool_param || is_float_param)
                     && start < end && end <= |check_workspace|::MAX_MACHINE_EDGES {
                 true -> {
-                    let facts: |block_arguments|::ArgumentFacts = |block_arguments|::argument_bounds(
+                    let argument_facts: |block_arguments|::ArgumentFacts = |block_arguments|::argument_bounds(
                         program,
                         workspace,
                         verdict,
@@ -237,12 +237,12 @@ machine check_instruction(
                         end,
                         |block_arguments|::ArgumentFacts { .. }
                     );
-                    let range: |cverdict|::Interval = facts.range;
+                    let range: |cverdict|::Interval = argument_facts.range;
                     match range.known && param_carrier.known && range.minimum >= param_carrier.minimum && range.minimum <= range.maximum && range.maximum <= param_carrier.maximum {
                         true -> {
                             |cverdict|::set_value_range(verdict, inst_id, range);
-                            match bit_width > 0 && facts.bits.width == bit_width && facts.bits.mask != 0 {
-                                true -> |scalar_facts|::store_value_kb(workspace, verdict, inst_id, facts.bits, false, is_signed),
+                            match bit_width > 0 && argument_facts.bits.width == bit_width && argument_facts.bits.mask != 0 {
+                                true -> |scalar_facts|::store_value_kb(workspace, verdict, inst_id, argument_facts.bits, false, is_signed),
                                 false -> {}
                             };
                         },
@@ -251,7 +251,7 @@ machine check_instruction(
                 },
                 false -> {}
             };
-            let is_slice_param: bool = |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, inst.type_id)) == |tside|::TY_KIND_SLICE;
+            let is_slice_param: bool = |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, inst.type_id)) == |lowered_types|::TY_KIND_SLICE;
             match machine_slot > 0 && machine_slot <= program.machines.length && block > 0 && block <= program.blocks.length && block_idx != program.machines[machine_slot - 1].entry_block
                     && inst_slot == program.blocks[block - 1].inst_start as u64 && is_slice_param && start < end && end <= |check_workspace|::MAX_MACHINE_EDGES {
                 true -> {
@@ -281,7 +281,7 @@ machine check_instruction(
                     let at: u64 = (inst.arg_a - 1) as u64;
                     match states.initialized[at] {
                         true -> {
-                            |borrow_checks|::record_local_origin(typed, program.locals[at], inst, inst_slot, workspace);
+                            |borrow_checks|::record_local_origin(facts, program.locals[at], inst, inst_slot, workspace);
                             let param_kb: |s6_kb|::KnownBits = |s6_kb|::KnownBits {
                                 mask: states.kb_mask[at],
                                 value: states.kb_value[at],
@@ -289,8 +289,8 @@ machine check_instruction(
                             };
                             |scalar_facts|::store_value_kb(workspace, verdict, inst_id, param_kb, false, is_signed);
                             let fact: |cverdict|::Interval = states.ranges[at];
-                            let col_kind: u8 = |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, inst.type_id));
-                            match col_kind == |tside|::TY_KIND_SLICE || col_kind == |tside|::TY_KIND_ARRAY {
+                            let col_kind: u8 = |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, inst.type_id));
+                            match col_kind == |lowered_types|::TY_KIND_SLICE || col_kind == |lowered_types|::TY_KIND_ARRAY {
                                 true -> {
                                     let seed_len: |cverdict|::Interval = match fact.known && fact.minimum >= 0 && fact.maximum <= 18446744073709551615u64 {
                                         true -> fact,
@@ -298,7 +298,7 @@ machine check_instruction(
                                     };
                                     let tightened_len: |cverdict|::Interval = |index_bounds|::tighten_collection_length(
                                         program,
-                                        typed,
+                                        facts,
                                         machine_idx,
                                         inst_id,
                                         states,
@@ -328,7 +328,7 @@ machine check_instruction(
                     match states.initialized[local_slot] {
                         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, inst.arg_a),
                         true -> {
-                            |borrow_checks|::record_local_origin(typed, program.locals[local_slot], inst, inst_slot, workspace);
+                            |borrow_checks|::record_local_origin(facts, program.locals[local_slot], inst, inst_slot, workspace);
                             let loaded_kb: |s6_kb|::KnownBits = |s6_kb|::KnownBits {
                                 mask: states.kb_mask[local_slot],
                                 value: states.kb_value[local_slot],
@@ -336,8 +336,8 @@ machine check_instruction(
                             };
                             |scalar_facts|::store_value_kb(workspace, verdict, inst_id, loaded_kb, false, is_signed);
                             let fact: |cverdict|::Interval = states.ranges[local_slot];
-                            let col_kind: u8 = |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, inst.type_id));
-                            match col_kind == |tside|::TY_KIND_SLICE || col_kind == |tside|::TY_KIND_ARRAY {
+                            let col_kind: u8 = |lowered_types|::type_kind(@facts.pool, |lowered_types|::reference_carrier(@facts.pool, inst.type_id));
+                            match col_kind == |lowered_types|::TY_KIND_SLICE || col_kind == |lowered_types|::TY_KIND_ARRAY {
                                 true -> {
                                     let seed_len: |cverdict|::Interval = match fact.known && fact.minimum >= 0 && fact.maximum <= 18446744073709551615u64 {
                                         true -> fact,
@@ -345,7 +345,7 @@ machine check_instruction(
                                     };
                                     let tightened_len: |cverdict|::Interval = |index_bounds|::tighten_collection_length(
                                         program,
-                                        typed,
+                                        facts,
                                         machine_idx,
                                         inst_id,
                                         states,
@@ -375,8 +375,11 @@ machine check_instruction(
                         false -> {
                             let local_slot: u64 = (inst.arg_a - 1u32) as u64;
                             let local_ty: u32 = program.locals[local_slot].type_id;
-                            let is_deref_ref_write: bool = states.initialized[local_slot] && |tside|::type_kind(@typed.pool, local_ty) == |tside|::TY_KIND_REFERENCE
-                                && |instruction_shapes|::reference_allows_write(typed, local_ty) && inst.type_id == |tside|::type_data_a(@typed.pool, local_ty);
+                            let is_deref_ref_write: bool = states.initialized[local_slot] && |lowered_types|::type_kind(@facts.pool, local_ty) == |lowered_types|::TY_KIND_REFERENCE
+                                && |instruction_shapes|::reference_allows_write(facts, local_ty) && inst.type_id == |lowered_types|::type_data_a(
+                                @facts.pool,
+                                local_ty
+                            );
                             match states.initialized[local_slot] && !program.locals[local_slot].is_mutable && !is_deref_ref_write {
                                 true ->
                                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE, machine_idx, block_idx, inst_id, inst.arg_a),
@@ -400,7 +403,7 @@ machine check_instruction(
                                                 true ->
                                                     |instruction_shapes|::check_callable_binding(
                                                         program,
-                                                        typed,
+                                                        facts,
                                                         local,
                                                         source,
                                                         machine_idx,
@@ -415,7 +418,7 @@ machine check_instruction(
                                                 true ->
                                                     |value_transfer|::transfer_value(
                                                         program,
-                                                        typed,
+                                                        facts,
                                                         loaded,
                                                         0,
                                                         inst_id,
@@ -432,10 +435,10 @@ machine check_instruction(
                                     };
                                     // A let binding initialized from an existing reference borrows
                                     // its source. Explicit OP_BORROW already registered its loan.
-                                    match |cverdict|::is_ok(verdict) && !is_deref_ref_write && !local.is_mutable && |tside|::type_kind(
-                                            @typed.pool,
+                                    match |cverdict|::is_ok(verdict) && !is_deref_ref_write && !local.is_mutable && |lowered_types|::type_kind(
+                                            @facts.pool,
                                             local.type_id
-                                        ) == |tside|::TY_KIND_REFERENCE && |instruction_shapes|::reference_allows_write(typed, local.type_id)
+                                        ) == |lowered_types|::TY_KIND_REFERENCE && |instruction_shapes|::reference_allows_write(facts, local.type_id)
                                             && inst.arg_b > 0 && ((inst.arg_b - 1) as u64) < |lpir|::MAX_LOWERED_INSTS {
                                         true -> {
                                             let source_slot: u64 = (inst.arg_b - 1) as u64;
@@ -444,7 +447,7 @@ machine check_instruction(
                                                     |borrow_checks|::register_and_check_borrow(
                                                         program,
                                                         inst.arg_b,
-                                                        |tside|::type_data_b(@typed.pool, local.type_id),
+                                                        |lowered_types|::type_data_b(@facts.pool, local.type_id),
                                                         machine_idx,
                                                         block_idx,
                                                         inst_id,
@@ -507,8 +510,8 @@ machine check_instruction(
                 },
                 inst.imm_u64 > 3 -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_POLICY, machine_idx, block_idx, inst_id, 0),
                 inst.arg_a > 0 && inst.arg_b > 0 && ((inst.arg_a - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES && ((inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES -> {
-                    let left: |branch_bounds|::Operand = |branch_bounds|::operand(program, typed, verdict, inst.arg_a);
-                    let right: |branch_bounds|::Operand = |branch_bounds|::operand(program, typed, verdict, inst.arg_b);
+                    let left: |branch_bounds|::Operand = |branch_bounds|::operand(program, facts, verdict, inst.arg_a);
+                    let right: |branch_bounds|::Operand = |branch_bounds|::operand(program, facts, verdict, inst.arg_b);
                     let dividend: |cverdict|::Interval = |scalar_facts|::interval(verdict, (inst.arg_a - 1u32) as u64, left.range);
                     let divisor: |cverdict|::Interval = |scalar_facts|::interval(verdict, (inst.arg_b - 1u32) as u64, right.range);
                     let dominators: |check_workspace|::Dominators = workspace.dominators[block_local_slot];
@@ -587,8 +590,8 @@ machine check_instruction(
                         true -> {
                             let lhs_slot: u64 = (inst.arg_a - 1u32) as u64;
                             let rhs_slot: u64 = (inst.arg_b - 1u32) as u64;
-                            let left: |branch_bounds|::Operand = |branch_bounds|::operand(program, typed, verdict, inst.arg_a);
-                            let right: |branch_bounds|::Operand = |branch_bounds|::operand(program, typed, verdict, inst.arg_b);
+                            let left: |branch_bounds|::Operand = |branch_bounds|::operand(program, facts, verdict, inst.arg_a);
+                            let right: |branch_bounds|::Operand = |branch_bounds|::operand(program, facts, verdict, inst.arg_b);
                             let a: |cverdict|::Interval = |scalar_facts|::interval(verdict, lhs_slot, left.range);
                             let b: |cverdict|::Interval = |scalar_facts|::interval(verdict, rhs_slot, right.range);
                             let relation: |branch_bounds|::Order = match {
@@ -624,16 +627,16 @@ machine check_instruction(
                                             let left_is_len: bool = a_unwrapped > 0u64 && a_unwrapped <= program.insts.length && program.insts[a_unwrapped - 1u64].op == |lpir|::OP_COLLECTION_LENGTH;
                                             let right_is_len: bool = b_unwrapped > 0u64 && b_unwrapped <= program.insts.length && program.insts[b_unwrapped - 1u64].op == |lpir|::OP_COLLECTION_LENGTH;
                                             let diff_left: u32 = match left_is_len {
-                                                true -> |branch_bounds|::stable_collection_local(program, typed, program.insts[a_unwrapped - 1u64].arg_a),
+                                                true -> |branch_bounds|::stable_collection_local(program, facts, program.insts[a_unwrapped - 1u64].arg_a),
                                                 false -> left.local
                                             };
                                             let diff_right: u32 = match right_is_len {
-                                                true -> |branch_bounds|::stable_collection_local(program, typed, program.insts[b_unwrapped - 1u64].arg_a),
+                                                true -> |branch_bounds|::stable_collection_local(program, facts, program.insts[b_unwrapped - 1u64].arg_a),
                                                 false -> right.local
                                             };
                                             |scalar_facts|::difference_order(
                                                 program,
-                                                typed,
+                                                facts,
                                                 machine_idx,
                                                 inst.type_id,
                                                 diff_left,
@@ -663,7 +666,7 @@ machine check_instruction(
                                 || |guards|::difference_bound_fits_sum(program, machine_idx, inst.type_id, inst.arg_a, inst.arg_b) || (block_local_slot < workspace.dominators.length
                                 && |branch_bounds|::branch_difference_bound(
                                 program,
-                                typed,
+                                facts,
                                 verdict,
                                 inst.type_id,
                                 @workspace.branches[..],
@@ -741,8 +744,8 @@ machine check_instruction(
                                 true -> {
                                     let lhs_slot: u64 = (inst.arg_a - 1u32) as u64;
                                     let rhs_slot: u64 = (inst.arg_b - 1u32) as u64;
-                                    let left: |branch_bounds|::Operand = |branch_bounds|::operand(program, typed, verdict, inst.arg_a);
-                                    let right: |branch_bounds|::Operand = |branch_bounds|::operand(program, typed, verdict, inst.arg_b);
+                                    let left: |branch_bounds|::Operand = |branch_bounds|::operand(program, facts, verdict, inst.arg_a);
+                                    let right: |branch_bounds|::Operand = |branch_bounds|::operand(program, facts, verdict, inst.arg_b);
                                     let a: |cverdict|::Interval = |scalar_facts|::interval(verdict, lhs_slot, left.range);
                                     let b: |cverdict|::Interval = |scalar_facts|::interval(verdict, rhs_slot, right.range);
                                     let relation: |branch_bounds|::Order = match {
@@ -861,7 +864,7 @@ machine check_instruction(
                                             |scalar_facts|::interval(
                                                 verdict,
                                                 (inst.arg_a - 1u32) as u64,
-                                                |branch_bounds|::operand(program, typed, verdict, inst.arg_a).range
+                                                |branch_bounds|::operand(program, facts, verdict, inst.arg_a).range
                                             ),
                                         false -> |cverdict|::Interval { .. }
                                     };
@@ -1039,8 +1042,8 @@ machine check_instruction(
                                         inst.arg_b
                                     ),
                                 inst.imm_u64 == 0 -> {
-                                    |domain_checks|::check_integer_cast(program, typed, inst, machine_idx, block_idx, inst_slot, workspace, verdict);
-                                    match inst.type_id == |tside|::TYPE_BOOL && inst.arg_a > 0u32 && (inst.arg_a as u64) <= verdict.ranges.length {
+                                    |domain_checks|::check_integer_cast(program, facts, inst, machine_idx, block_idx, inst_slot, workspace, verdict);
+                                    match inst.type_id == |lowered_types|::TYPE_BOOL && inst.arg_a > 0u32 && (inst.arg_a as u64) <= verdict.ranges.length {
                                         true -> {
                                             let src_iv: |cverdict|::Interval = verdict.ranges[(inst.arg_a - 1u32) as u64];
                                             match src_iv.known {
@@ -1051,7 +1054,7 @@ machine check_instruction(
                                         false -> {}
                                     };
                                 },
-                                inst.imm_u64 <= 4294967295u64 && (|instruction_shapes|::literal_qualification(program, typed, inst, inst_slot) || |instruction_shapes|::byte_field_qualification(program, typed, block_idx, inst, inst_slot)) -> {
+                                inst.imm_u64 <= 4294967295u64 && (|instruction_shapes|::literal_qualification(program, facts, inst, inst_slot) || |instruction_shapes|::byte_field_qualification(program, facts, block_idx, inst, inst_slot)) -> {
                                     verdict.literal_domain[inst_slot] = inst.imm_u64 as u32;
                                     let source: u64 = inst.arg_a as u64;
                                     match source > 0 && source <= workspace.collection_lengths.length {
@@ -1094,8 +1097,11 @@ machine check_instruction(
                             let source_slot: u64 = (inst.arg_a - 1u32) as u64;
                             workspace.collection_lengths[inst_slot] = workspace.collection_lengths[source_slot];
                             let reference: u32 = program.insts[source_slot].type_id;
-                            match |tside|::type_kind(@typed.pool, reference) == |tside|::TY_KIND_REFERENCE && |tside|::type_data_a(@typed.pool, reference) == inst.type_id {
-                                true -> |borrow_checks|::record_projection(program, typed, inst, inst_slot, source_slot, workspace),
+                            match |lowered_types|::type_kind(@facts.pool, reference) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_a(
+                                    @facts.pool,
+                                    reference
+                                ) == inst.type_id {
+                                true -> |borrow_checks|::record_projection(program, facts, inst, inst_slot, source_slot, workspace),
                                 false ->
                                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a)
                             };
@@ -1145,7 +1151,7 @@ machine check_instruction(
                             workspace.val_origin_local[inst_slot] = workspace.val_origin_local[source_slot];
                             workspace.val_origin_has_field[inst_slot] = workspace.val_origin_has_field[source_slot];
                             workspace.val_origin_field_offset[inst_slot] = workspace.val_origin_field_offset[source_slot];
-                            workspace.val_projection_writable[inst_slot] = |instruction_shapes|::reference_allows_write(typed, inst.type_id) && workspace.val_projection_writable[source_slot];
+                            workspace.val_projection_writable[inst_slot] = |instruction_shapes|::reference_allows_write(facts, inst.type_id) && workspace.val_projection_writable[source_slot];
                             workspace.collection_lengths[inst_slot] = workspace.collection_lengths[source_slot];
                             let source_range: |cverdict|::Interval = verdict.ranges[source_slot];
                             match source_range.known {
@@ -1172,14 +1178,14 @@ machine check_instruction(
             let base: u64 = inst.arg_a as u64;
             match {
                 !|cverdict|::is_ok(verdict) -> {},
-                base == 0 || base > program.insts.length || inst.imm_u64 > program.insts.length || !|instruction_shapes|::valid_window_view(typed, program.insts[base - 1].type_id, inst.type_id) ->
+                base == 0 || base > program.insts.length || inst.imm_u64 > program.insts.length || !|instruction_shapes|::valid_window_view(facts, program.insts[base - 1].type_id, inst.type_id) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a),
                 _ -> {
                     let slot: u64 = base - 1;
-                    let extent: |cverdict|::Interval = |index_bounds|::observed_length(program, typed, machine_idx, workspace, states, block_local_slot, slot);
+                    let extent: |cverdict|::Interval = |index_bounds|::observed_length(program, facts, machine_idx, workspace, states, block_local_slot, slot);
                     let length: |cverdict|::Interval = |collection_bounds|::window(
                         program,
-                        typed,
+                        facts,
                         verdict,
                         machine_idx,
                         inst,
@@ -1191,12 +1197,12 @@ machine check_instruction(
                     match length.known {
                         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS, machine_idx, block_idx, inst_id, inst.arg_b),
                         true -> {
-                            let window_access: u32 = |tside|::type_data_b(@typed.pool, inst.type_id);
+                            let window_access: u32 = |lowered_types|::type_data_b(@facts.pool, inst.type_id);
                             |borrow_checks|::register_and_check_borrow(program, inst.arg_a, window_access, machine_idx, block_idx, inst_id, workspace, verdict);
                             workspace.val_origin_local[inst_slot] = workspace.val_origin_local[slot];
                             workspace.val_origin_has_field[inst_slot] = workspace.val_origin_has_field[slot];
                             workspace.val_origin_field_offset[inst_slot] = workspace.val_origin_field_offset[slot];
-                            workspace.val_projection_writable[inst_slot] = window_access == |tside|::REF_ACCESS_MUTABLE;
+                            workspace.val_projection_writable[inst_slot] = window_access == |lowered_types|::REF_ACCESS_MUTABLE;
                             // A guard on the source can justify the very last suffix,
                             // including a suffix whose own length is zero.
                             match extent.known && extent.minimum > 0 && extent.minimum <= 18446744073709551615i128 {
@@ -1220,8 +1226,8 @@ machine check_instruction(
         },
         op == |lpir|::OP_COLLECTION_LENGTH || op == |lpir|::OP_STORAGE_ALIGNMENT || op == |lpir|::OP_STORAGE_ADDRESS -> {
             let result: u32 = match op == |lpir|::OP_STORAGE_ADDRESS {
-                true -> |tside|::TYPE_ADDRESS,
-                false -> |tside|::TYPE_U64
+                true -> |lowered_types|::TYPE_ADDRESS,
+                false -> |lowered_types|::TYPE_U64
             };
             |ssa|::check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
             let id: u64 = inst.arg_a as u64;
@@ -1231,16 +1237,16 @@ machine check_instruction(
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a),
                 _ -> {
                     let subject: |lpir|::LoweredInst = program.insts[id - 1];
-                    let ty: u32 = |tside|::reference_carrier(@typed.pool, subject.type_id);
-                    let kind: u8 = |tside|::type_kind(@typed.pool, ty);
+                    let ty: u32 = |lowered_types|::reference_carrier(@facts.pool, subject.type_id);
+                    let kind: u8 = |lowered_types|::type_kind(@facts.pool, ty);
                     let length: |cverdict|::Interval = workspace.collection_lengths[id - 1];
                     match {
-                        op == |lpir|::OP_COLLECTION_LENGTH && (kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY) ->
+                        op == |lpir|::OP_COLLECTION_LENGTH && (kind == |lowered_types|::TY_KIND_SLICE || kind == |lowered_types|::TY_KIND_ARRAY) ->
                             |cverdict|::set_value_range(verdict, inst_id, length),
-                        (op == |lpir|::OP_STORAGE_ADDRESS || op == |lpir|::OP_STORAGE_ALIGNMENT) && (kind != |tside|::TY_KIND_SLICE || (length.known && length.minimum > 0)) -> {
-                            let reference: bool = |tside|::type_kind(@typed.pool, subject.type_id) == |tside|::TY_KIND_REFERENCE;
-                            let access: u32 = |tside|::type_data_b(@typed.pool, subject.type_id);
-                            let readable: bool = reference && (access == |tside|::REF_ACCESS_SHARED || access == |tside|::REF_ACCESS_MUTABLE);
+                        (op == |lpir|::OP_STORAGE_ADDRESS || op == |lpir|::OP_STORAGE_ALIGNMENT) && (kind != |lowered_types|::TY_KIND_SLICE || (length.known && length.minimum > 0)) -> {
+                            let reference: bool = |lowered_types|::type_kind(@facts.pool, subject.type_id) == |lowered_types|::TY_KIND_REFERENCE;
+                            let access: u32 = |lowered_types|::type_data_b(@facts.pool, subject.type_id);
+                            let readable: bool = reference && (access == |lowered_types|::REF_ACCESS_SHARED || access == |lowered_types|::REF_ACCESS_MUTABLE);
                             let alignment: bool = op == |lpir|::OP_STORAGE_ALIGNMENT;
                             match readable || (alignment && !reference && workspace.val_origin_local[id - 1] != |lpir|::LOCAL_NONE) {
                                 false ->
@@ -1273,7 +1279,7 @@ machine check_instruction(
                 true -> {
                     verdict.payload_case[inst_slot] = |branch_bounds|::payload_case(
                         program,
-                        typed,
+                        facts,
                         @workspace.branches[..],
                         @workspace.dominators[block_local_slot].positive,
                         @workspace.dominators[block_local_slot].negative,
@@ -1281,7 +1287,7 @@ machine check_instruction(
                         |projection_bounds|::unchanged_subject(program, @workspace.history, inst.arg_a)
                     );
                     let recv_slot: u64 = (inst.arg_a - 1u32) as u64;
-                    |borrow_checks|::record_projection(program, typed, inst, inst_slot, recv_slot, workspace);
+                    |borrow_checks|::record_projection(program, facts, inst, inst_slot, recv_slot, workspace);
                     let active_case: u32 = verdict.payload_case[inst_slot];
                     let case_proved: bool = inst.imm_u64 == 0u64 || (active_case != 0u32 && (active_case as u64) == inst.imm_u64);
                     let direct_ctor_val: u32 = match case_proved {
@@ -1293,9 +1299,9 @@ machine check_instruction(
                         false -> |field_bounds|::reaching_local_field_value(program, block_idx, inst_id, inst.arg_a, inst.arg_b)
                     };
                     workspace.val_ctor_origin[inst_slot] = ctor_val;
-                    let receiver_clean: bool = |field_restoration|::receiver_is_clean(program, @typed.pool, @workspace.pending_fields, inst.arg_a);
+                    let receiver_clean: bool = |field_restoration|::receiver_is_clean(program, @facts.pool, @workspace.pending_fields, inst.arg_a);
                     match case_proved && receiver_clean && ((bit_width > 0u32 && bit_width <= 64u32) || |scalar_facts|::is_float_type(inst.type_id)
-                            || inst.type_id == |tside|::TYPE_BOOL) {
+                            || inst.type_id == |lowered_types|::TYPE_BOOL) {
                         true -> {
                             let origin: u64 = direct_ctor_val as u64;
                             match bit_width > 0 && origin > 0 && origin <= program.insts.length && origin < (inst_id as u64) && program.insts[origin - 1].type_id == inst.type_id {
@@ -1315,7 +1321,7 @@ machine check_instruction(
                             };
                             let field_bounded: |cverdict|::Interval = |field_bounds|::apply_field_bounds(
                                 program,
-                                typed,
+                                facts,
                                 block_idx,
                                 inst.arg_a,
                                 inst.arg_b,
@@ -1327,13 +1333,13 @@ machine check_instruction(
                                 true ->
                                     |field_bounds|::apply_param_field_bounds(
                                         program,
-                                        typed,
+                                        facts,
                                         block_idx,
                                         machine_idx,
                                         inst_id,
                                         inst.arg_a,
                                         inst.arg_b,
-                                        match inst.type_id == |tside|::TYPE_BOOL {
+                                        match inst.type_id == |lowered_types|::TYPE_BOOL {
                                             true -> |cverdict|::unsigned_interval(0, 1),
                                             false -> carrier
                                         },
@@ -1359,7 +1365,7 @@ machine check_instruction(
             |field_restoration|::write(
                 block_idx,
                 program,
-                typed,
+                facts,
                 inst,
                 inst_id,
                 @mutable workspace.pending_fields,
@@ -1375,7 +1381,7 @@ machine check_instruction(
                 true ->
                     |index_bounds|::check_index_bounds(
                         program,
-                        typed,
+                        facts,
                         block_local_slot,
                         inst.arg_a,
                         inst.arg_b,
@@ -1392,22 +1398,22 @@ machine check_instruction(
             match |cverdict|::is_ok(verdict) && base > 0 && base <= program.insts.length && base <= |lpir|::MAX_LOWERED_INSTS {
                 false -> {},
                 true -> {
-                    let ty: u32 = |tside|::reference_carrier(@typed.pool, program.insts[base - 1].type_id);
-                    let kind: u8 = |tside|::type_kind(@typed.pool, ty);
-                    let is_collection: bool = kind == |tside|::TY_KIND_ARRAY || kind == |tside|::TY_KIND_SLICE;
+                    let ty: u32 = |lowered_types|::reference_carrier(@facts.pool, program.insts[base - 1].type_id);
+                    let kind: u8 = |lowered_types|::type_kind(@facts.pool, ty);
+                    let is_collection: bool = kind == |lowered_types|::TY_KIND_ARRAY || kind == |lowered_types|::TY_KIND_SLICE;
                     let elem_ty: u32 = match is_collection {
-                        true -> |tside|::type_data_a(@typed.pool, ty),
-                        false -> |tside|::TYPE_NONE
+                        true -> |lowered_types|::type_data_a(@facts.pool, ty),
+                        false -> |lowered_types|::TYPE_NONE
                     };
-                    let elem_carrier: u32 = |tside|::runtime_carrier(typed, elem_ty);
-                    match is_collection && elem_carrier != |tside|::TYPE_NONE && (elem_ty == inst.type_id || elem_carrier == inst.type_id) {
+                    let elem_carrier: u32 = |lowered_types|::runtime_carrier(facts, elem_ty);
+                    match is_collection && elem_carrier != |lowered_types|::TYPE_NONE && (elem_ty == inst.type_id || elem_carrier == inst.type_id) {
                         true -> {
-                            |borrow_checks|::record_projection(program, typed, inst, inst_slot, base - 1, workspace);
+                            |borrow_checks|::record_projection(program, facts, inst, inst_slot, base - 1, workspace);
                             match bit_width > 0u32 && bit_width <= 64u32 {
                                 true -> {
                                     let elem_seed: |cverdict|::Interval = |index_bounds|::selected_element_range(
                                         program,
-                                        typed,
+                                        facts,
                                         block_idx,
                                         workspace,
                                         verdict,
@@ -1425,7 +1431,7 @@ machine check_instruction(
                                     );
                                     let elem_after_dom: |cverdict|::Interval = |element_bounds|::apply_domain_element_bounds(
                                         program,
-                                        typed,
+                                        facts,
                                         block_idx,
                                         inst_id,
                                         inst.arg_a,
@@ -1467,7 +1473,7 @@ machine check_instruction(
                 true -> {
                     |index_bounds|::check_index_bounds(
                         program,
-                        typed,
+                        facts,
                         block_local_slot,
                         inst.arg_a,
                         inst.arg_b,
@@ -1484,18 +1490,18 @@ machine check_instruction(
             };
         },
         op == |lpir|::OP_CASE_TEST -> {
-            match |instruction_shapes|::valid_case_test(program, typed, inst) {
+            match |instruction_shapes|::valid_case_test(program, facts, inst) {
                 true -> {
                     |ssa|::check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, false, workspace, verdict);
                     let subject_slot: u64 = (inst.arg_a as u64) -| 1u64;
-                    match |cverdict|::is_ok(verdict) && inst.arg_a > 0u32 && subject_slot < program.insts.length && inst.imm_u64 <= |tside|::MAX_TYPED_SYMBOLS {
+                    match |cverdict|::is_ok(verdict) && inst.arg_a > 0u32 && subject_slot < program.insts.length && inst.imm_u64 <= |lowered_types|::MAX_SYMBOLS {
                         true -> {
-                            let scrutinee_ty: u32 = |tside|::reference_carrier(@typed.pool, program.insts[subject_slot].type_id);
+                            let scrutinee_ty: u32 = |lowered_types|::reference_carrier(@facts.pool, program.insts[subject_slot].type_id);
                             let case_sym: u32 = inst.imm_u64 as u32;
                             match {
-                                !|instruction_shapes|::case_type_equations_satisfied(program, typed, scrutinee_ty, case_sym) ->
+                                !|instruction_shapes|::case_type_equations_satisfied(program, facts, scrutinee_ty, case_sym) ->
                                     |cverdict|::set_value_range(verdict, inst_id, |cverdict|::Interval { known: true, minimum: 0i128, maximum: 0i128 }),
-                                |instruction_shapes|::only_feasible_case(program, typed, scrutinee_ty, case_sym) ->
+                                |instruction_shapes|::only_feasible_case(program, facts, scrutinee_ty, case_sym) ->
                                     |cverdict|::set_value_range(verdict, inst_id, |cverdict|::Interval { known: true, minimum: 1i128, maximum: 1i128 }),
                                 _ -> {}
                             };
@@ -1507,18 +1513,18 @@ machine check_instruction(
             };
         },
         op == |lpir|::OP_CASE_INIT -> {
-            match |instruction_shapes|::valid_case_init(program, typed, inst) {
+            match |instruction_shapes|::valid_case_init(program, facts, inst) {
                 true -> {
-                    |value_transfer|::check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
-                    let case_eq_ok: bool = inst.imm_u64 <= |tside|::MAX_TYPED_SYMBOLS && |instruction_shapes|::case_type_equations_satisfied(
+                    |value_transfer|::check_arg_list(program, facts, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
+                    let case_eq_ok: bool = inst.imm_u64 <= |lowered_types|::MAX_SYMBOLS && |instruction_shapes|::case_type_equations_satisfied(
                         program,
-                        typed,
+                        facts,
                         inst.type_id,
                         inst.imm_u64 as u32
                     );
                     match |cverdict|::is_ok(verdict) && (!|field_restoration|::payload_established(
                             program,
-                            typed,
+                            facts,
                             inst,
                             inst_id,
                             verdict,
@@ -1533,19 +1539,19 @@ machine check_instruction(
         },
         op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {
             let empty: bool = inst.arg_a == 0 && inst.arg_b == 0 && inst.imm_u64 == 0;
-            let ty_kind: u8 = |tside|::type_kind(@typed.pool, inst.type_id);
-            let valid_zero: bool = empty && (ty_kind == |tside|::TY_KIND_DATA || ty_kind == |tside|::TY_KIND_GENERIC_INSTANCE || ty_kind == |tside|::TY_KIND_ARRAY)
-                && |instruction_shapes|::can_zero_element_type(program, typed, inst.type_id, 8u32);
+            let ty_kind: u8 = |lowered_types|::type_kind(@facts.pool, inst.type_id);
+            let valid_zero: bool = empty && (ty_kind == |lowered_types|::TY_KIND_DATA || ty_kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE
+                || ty_kind == |lowered_types|::TY_KIND_ARRAY) && |instruction_shapes|::can_zero_element_type(program, facts, inst.type_id, 8u32);
             match valid_zero {
                 true -> {},
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.type_id)
             };
         },
         op == |lpir|::OP_STRUCT_INIT -> {
-            |value_transfer|::check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
+            |value_transfer|::check_arg_list(program, facts, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
             match |cverdict|::is_ok(verdict) && !|field_restoration|::establishes(
                     program,
-                    @typed.pool,
+                    @facts.pool,
                     inst,
                     inst_id,
                     @workspace.val_kb_mask[..],
@@ -1557,7 +1563,7 @@ machine check_instruction(
             };
         },
         op == |lpir|::OP_CONST_BYTES -> {
-            match |instruction_shapes|::valid_literal(program, typed, inst) {
+            match |instruction_shapes|::valid_literal(program, facts, inst) {
                 true -> {
                     workspace.collection_lengths[inst_slot] = |cverdict|::unsigned_interval(inst.arg_b as u64, inst.arg_b as u64);
                 },
@@ -1565,31 +1571,31 @@ machine check_instruction(
             };
         },
         op == |lpir|::OP_ARRAY_INIT -> {
-            |value_transfer|::check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
+            |value_transfer|::check_arg_list(program, facts, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
             workspace.collection_lengths[inst_slot] = |cverdict|::unsigned_interval(inst.arg_b as u64, inst.arg_b as u64);
         },
         op == |lpir|::OP_BOUNDARY_CALL -> {
-            let signature: u32 = |tside|::applied_boundary_signature(typed, inst.arg_a);
+            let signature: u32 = |lowered_types|::applied_boundary_signature(facts, inst.arg_a);
             match {
-                inst.imm_u64 > |lpir|::MAX_LOWERED_ARGS || !|instruction_shapes|::valid_boundary_call(program, typed, inst, signature) || !|instruction_shapes|::valid_selection(program, typed, inst) ->
+                inst.imm_u64 > |lpir|::MAX_LOWERED_ARGS || !|instruction_shapes|::valid_boundary_call(program, facts, inst, signature) || !|instruction_shapes|::valid_selection(program, facts, inst) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, inst.arg_a),
-                !|call_progress|::permits_requirement(program, typed, machine_idx, inst.arg_a) ->
+                !|call_progress|::permits_requirement(program, facts, machine_idx, inst.arg_a) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, inst.arg_a),
                 _ -> {
-                    |value_transfer|::check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
-                    let first: u64 = |tside|::type_data_a(@typed.pool, signature) as u64;
+                    |value_transfer|::check_arg_list(program, facts, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
+                    let first: u64 = |lowered_types|::type_data_a(@facts.pool, signature) as u64;
                     match |cverdict|::is_ok(verdict) {
                         true -> {
-                            |borrow_checks|::finish_call_borrows(program, typed, inst, inst_id, block_idx, first, states, workspace);
-                            |boundary_checks|::check_boundary_crash(program, typed, inst, inst.arg_a, inst_id, machine_idx, block_idx, workspace, verdict);
-                            |boundary_checks|::check_boundary_preconditions(program, typed, workspace, inst, inst_id, machine_idx, block_idx, verdict);
+                            |borrow_checks|::finish_call_borrows(program, facts, inst, inst_id, block_idx, first, states, workspace);
+                            |boundary_checks|::check_boundary_crash(program, facts, inst, inst.arg_a, inst_id, machine_idx, block_idx, workspace, verdict);
+                            |boundary_checks|::check_boundary_preconditions(program, facts, workspace, inst, inst_id, machine_idx, block_idx, verdict);
                             let app_slot: u64 = (inst.arg_a as u64) -| 1u64;
-                            match |cverdict|::is_ok(verdict) && inst.arg_a > 0u32 && app_slot < typed.boundary_applications.length {
+                            match |cverdict|::is_ok(verdict) && inst.arg_a > 0u32 && app_slot < facts.boundary_applications.length {
                                 true ->
                                     |boundary_checks|::record_selected_boundary_provider_calls(
                                         program,
-                                        typed,
-                                        typed.boundary_applications[app_slot].symbol,
+                                        facts,
+                                        facts.boundary_applications[app_slot].symbol,
                                         machine_idx,
                                         block_idx,
                                         inst_id,
@@ -1599,9 +1605,9 @@ machine check_instruction(
                                     ),
                                 false -> {}
                             };
-                            match |cverdict|::is_ok(verdict) && inst.arg_a > 0u32 && app_slot < typed.boundary_applications.length && carrier.known {
+                            match |cverdict|::is_ok(verdict) && inst.arg_a > 0u32 && app_slot < facts.boundary_applications.length && carrier.known {
                                 true -> {
-                                    let member: u32 = typed.boundary_applications[app_slot].symbol;
+                                    let member: u32 = facts.boundary_applications[app_slot].symbol;
                                     let promise: |lpir|::BoundaryResultRange = |lpir|::lookup_boundary_result_range(program, member);
                                     let position: u64 = promise.parameter as u64;
                                     let argument: u64 = (inst.arg_b as u64) + position -| 1;
@@ -1643,17 +1649,17 @@ machine check_instruction(
             };
         },
         op == |lpir|::OP_MACHINE_VALUE -> {
-            match |instruction_shapes|::valid_machine_value(program, typed, inst) {
+            match |instruction_shapes|::valid_machine_value(program, facts, inst) {
                 true -> {},
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, inst.arg_a)
             };
         },
         op == |lpir|::OP_SIZE_OF || op == |lpir|::OP_ALIGN_OF -> {
-            match inst.type_id == |tside|::TYPE_U64 && inst.arg_b == 0u32 && inst.imm_u64 == 0u64 && |layout_queries|::valid_layout_query_type(
-                    typed,
+            match inst.type_id == |lowered_types|::TYPE_U64 && inst.arg_b == 0u32 && inst.imm_u64 == 0u64 && |layout_queries|::valid_layout_query_type(
+                    facts,
                     inst.arg_a
                 ) {
-                true -> |cverdict|::set_value_range(verdict, inst_id, |layout_queries|::layout_query_interval(program, @typed.pool, op, inst.arg_a)),
+                true -> |cverdict|::set_value_range(verdict, inst_id, |layout_queries|::layout_query_interval(program, @facts.pool, op, inst.arg_a)),
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a)
             };
         },
@@ -1662,8 +1668,8 @@ machine check_instruction(
             |deadlock_graph|::record_atomic(@mutable workspace.deadlock);
             match |instruction_shapes|::valid_atomic_op_shape(inst) && inst.imm_u64 <= |lpir|::MAX_LOWERED_ARGS {
                 true -> {
-                    |value_transfer|::check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
-                    match |cverdict|::is_ok(verdict) && !atomic_update_preserves_domain(program, typed, inst, inst_slot, workspace, verdict) {
+                    |value_transfer|::check_arg_list(program, facts, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
+                    match |cverdict|::is_ok(verdict) && !atomic_update_preserves_domain(program, facts, inst, inst_slot, workspace, verdict) {
                         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION, machine_idx, block_idx, inst_id, inst.arg_a),
                         false -> {}
                     };
@@ -1672,8 +1678,8 @@ machine check_instruction(
             };
         },
         op == |lpir|::OP_AUTHORED_ASSEMBLY -> {
-            match inst.type_id == |tside|::TYPE_UNIT && inst.arg_a != 0u32 && inst.imm_u64 <= |lpir|::MAX_LOWERED_ARGS {
-                true -> |value_transfer|::check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict),
+            match inst.type_id == |lowered_types|::TYPE_UNIT && inst.arg_a != 0u32 && inst.imm_u64 <= |lpir|::MAX_LOWERED_ARGS {
+                true -> |value_transfer|::check_arg_list(program, facts, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict),
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a)
             };
         },
@@ -1698,7 +1704,7 @@ machine check_instruction(
                     match (operand.op == |lpir|::OP_PARAM || operand.op == |lpir|::OP_LOAD_LOCAL) && local > 0 && local <= program.locals.length {
                         true -> {
                             let binding: u64 = program.locals[local - 1].sym_id as u64;
-                            match binding > 0 && binding <= typed.callable_contracts.length && typed.callable_contracts[binding - 1].may_diverge
+                            match binding > 0 && binding <= facts.callable_contracts.length && facts.callable_contracts[binding - 1].may_diverge
                                     && machine_idx > 0 && (machine_idx as u64) <= program.progress.length && !program.progress[(machine_idx as u64) - 1].may_diverge {
                                 true ->
                                     |cverdict|::record_refusal(
@@ -1715,16 +1721,20 @@ machine check_instruction(
                         false -> {}
                     };
                     let callee_ty: u32 = program.insts[(inst.arg_a - 1u32) as u64].type_id;
-                    let sig_ty: u32 = |instruction_shapes|::resolve_indirect_signature(typed, callee_ty);
-                    let param_start: u64 = |tside|::type_data_a(@typed.pool, sig_ty) as u64;
-                    let param_count: u64 = |tside|::type_data_b(@typed.pool, sig_ty) as u64;
-                    let ret_ty: u32 = |tside|::type_data_c(@typed.pool, sig_ty);
-                    match sig_ty != |tside|::TYPE_NONE && inst.imm_u64 == param_count && |tside|::types_compatible(@typed.pool, ret_ty, inst.type_id) {
+                    let sig_ty: u32 = |instruction_shapes|::resolve_indirect_signature(facts, callee_ty);
+                    let param_start: u64 = |lowered_types|::type_data_a(@facts.pool, sig_ty) as u64;
+                    let param_count: u64 = |lowered_types|::type_data_b(@facts.pool, sig_ty) as u64;
+                    let ret_ty: u32 = |lowered_types|::type_data_c(@facts.pool, sig_ty);
+                    match sig_ty != |lowered_types|::TYPE_NONE && inst.imm_u64 == param_count && |lowered_types|::types_compatible(
+                            @facts.pool,
+                            ret_ty,
+                            inst.type_id
+                        ) {
                         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, inst.arg_a),
                         true -> {
                             |value_transfer|::check_arg_list(
                                 program,
-                                typed,
+                                facts,
                                 inst,
                                 inst_id,
                                 block_local_slot,
@@ -1737,7 +1747,7 @@ machine check_instruction(
                             let call_block: u64 = block_idx as u64;
                             match {
                                 !|cverdict|::is_ok(verdict) -> {},
-                                call_block == 0 || call_block > program.blocks.length || !|instruction_shapes|::indirect_args_match(program, typed, param_start, inst.arg_b as u64, 0u64, param_count) ->
+                                call_block == 0 || call_block > program.blocks.length || !|instruction_shapes|::indirect_args_match(program, facts, param_start, inst.arg_b as u64, 0u64, param_count) ->
                                     |cverdict|::record_refusal(
                                         verdict,
                                         |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET,
@@ -1751,7 +1761,7 @@ machine check_instruction(
                                     match stored_spec != |lpir|::MACHINE_NONE {
                                         true -> {
                                             let stored_id: u32 = |lpir|::find_machine_by_spec(program, stored_spec);
-                                            match |instruction_shapes|::valid_stored_contract(program, typed, workspace, stored_id as u64, inst.arg_a as u64) {
+                                            match |instruction_shapes|::valid_stored_contract(program, facts, workspace, stored_id as u64, inst.arg_a as u64) {
                                                 false ->
                                                     |cverdict|::record_refusal(
                                                         verdict,
@@ -1764,7 +1774,7 @@ machine check_instruction(
                                                 true -> {
                                                     |call_preconditions|::check_preconditions(
                                                         program,
-                                                        typed,
+                                                        facts,
                                                         stored_id,
                                                         inst.arg_b,
                                                         block_local_slot,
@@ -1777,7 +1787,7 @@ machine check_instruction(
                                                     |call_progress|::record(
                                                         @mutable workspace.calls,
                                                         program,
-                                                        typed,
+                                                        facts,
                                                         machine_idx,
                                                         stored_id,
                                                         block_idx,
@@ -1833,7 +1843,7 @@ machine check_instruction(
                                 false -> {
                                     |value_transfer|::check_arg_list(
                                         program,
-                                        typed,
+                                        facts,
                                         inst,
                                         inst_id,
                                         block_local_slot,
@@ -1845,7 +1855,7 @@ machine check_instruction(
                                     );
                                     |call_preconditions|::check_preconditions(
                                         program,
-                                        typed,
+                                        facts,
                                         callee_id,
                                         inst.arg_b,
                                         block_local_slot,
@@ -1858,12 +1868,12 @@ machine check_instruction(
                                     let first: u64 = callee.param_start as u64;
                                     match |cverdict|::is_ok(verdict) && callee.return_type == inst.type_id {
                                         true -> {
-                                            |borrow_checks|::expose_reference_arguments(program, typed, inst, callee, states, workspace);
-                                            |borrow_checks|::finish_call_borrows(program, typed, inst, inst_id, block_idx, first, states, workspace);
+                                            |borrow_checks|::expose_reference_arguments(program, facts, inst, callee, states, workspace);
+                                            |borrow_checks|::finish_call_borrows(program, facts, inst, inst_id, block_idx, first, states, workspace);
                                         },
                                         false -> {}
                                     };
-                                    |call_progress|::record(@mutable workspace.calls, program, typed, machine_idx, callee_id, block_idx, inst_id, verdict);
+                                    |call_progress|::record(@mutable workspace.calls, program, facts, machine_idx, callee_id, block_idx, inst_id, verdict);
                                     // These are conditional facts on normal continuation. The module
                                     // verdict also checks the selected callee, including recursive exits.
                                     let callee_slot: u64 = (callee_id - 1u32) as u64;
@@ -1935,7 +1945,7 @@ machine check_instruction(
                                     let selected: |check_workspace|::CrashContract = |crash_contracts|::contract_for(workspace, callback);
                                     match {
                                         !workspace.normal_path -> {},
-                                        called.trap.may_crash && (callback == 0 || called.guaranteed || selected.trap.may_crash) && !caller.trap.unconditional && !|crash_conditions|::covers_site(program, typed, machine_idx, |lpir|::CRASH_TRAP, @workspace.branches[..], @workspace.dominators[block_local_slot].positive, program.crash_route_count) && !|crash_conditions|::covered_call(program, typed, verdict, machine_idx, callee_id, inst, |lpir|::CRASH_TRAP, block_idx, program.crash_route_count, false) ->
+                                        called.trap.may_crash && (callback == 0 || called.guaranteed || selected.trap.may_crash) && !caller.trap.unconditional && !|crash_conditions|::covers_site(program, facts, machine_idx, |lpir|::CRASH_TRAP, @workspace.branches[..], @workspace.dominators[block_local_slot].positive, program.crash_route_count) && !|crash_conditions|::covered_call(program, facts, verdict, machine_idx, callee_id, inst, |lpir|::CRASH_TRAP, block_idx, program.crash_route_count, false) ->
                                             |cverdict|::record_refusal(
                                                 verdict,
                                                 |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
@@ -1944,7 +1954,7 @@ machine check_instruction(
                                                 inst_id,
                                                 |lpir|::CRASH_TRAP
                                             ),
-                                        called.abort.may_crash && (callback == 0 || called.guaranteed || selected.abort.may_crash) && !caller.abort.unconditional && !|crash_conditions|::covers_site(program, typed, machine_idx, |lpir|::CRASH_ABORT, @workspace.branches[..], @workspace.dominators[block_local_slot].positive, program.crash_route_count) && !|crash_conditions|::covered_call(program, typed, verdict, machine_idx, callee_id, inst, |lpir|::CRASH_ABORT, block_idx, program.crash_route_count, false) ->
+                                        called.abort.may_crash && (callback == 0 || called.guaranteed || selected.abort.may_crash) && !caller.abort.unconditional && !|crash_conditions|::covers_site(program, facts, machine_idx, |lpir|::CRASH_ABORT, @workspace.branches[..], @workspace.dominators[block_local_slot].positive, program.crash_route_count) && !|crash_conditions|::covered_call(program, facts, verdict, machine_idx, callee_id, inst, |lpir|::CRASH_ABORT, block_idx, program.crash_route_count, false) ->
                                             |cverdict|::record_refusal(
                                                 verdict,
                                                 |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
@@ -1953,7 +1963,7 @@ machine check_instruction(
                                                 inst_id,
                                                 |lpir|::CRASH_ABORT
                                             ),
-                                        called.guaranteed || program.impossible_return[callee_slot] || inst.type_id == |tside|::TYPE_NEVER || |boundary_checks|::is_empty_record_type(program, typed, inst.type_id) -> {
+                                        called.guaranteed || program.impossible_return[callee_slot] || inst.type_id == |lowered_types|::TYPE_NEVER || |boundary_checks|::is_empty_record_type(program, facts, inst.type_id) -> {
                                             workspace.normal_path = false;
                                         },
                                         _ -> {}
@@ -1970,7 +1980,7 @@ machine check_instruction(
 
     match |cverdict|::is_ok(verdict) {
         true -> {
-            match inst.implicit_discard && workspace.normal_path && inst.type_id != |tside|::TYPE_UNIT && inst.type_id != |tside|::TYPE_NEVER {
+            match inst.implicit_discard && workspace.normal_path && inst.type_id != |lowered_types|::TYPE_UNIT && inst.type_id != |lowered_types|::TYPE_NEVER {
                 true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNUSED_RESULT, machine_idx, block_idx, inst_id, 0),
                 false -> {}
             };
@@ -1980,7 +1990,7 @@ machine check_instruction(
             };
             match program.guard_count > 0 && (op == |lpir|::OP_ADD || op == |lpir|::OP_LOAD_LOCAL) && bit_width > 0 && bit_width <= 64 {
                 true -> {
-                    let prior: |cverdict|::Interval = |branch_bounds|::operand(program, typed, verdict, inst_id).range;
+                    let prior: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, inst_id).range;
                     let narrowed: |cverdict|::Interval = |guards|::refine(
                         program,
                         @workspace.history,
@@ -2000,12 +2010,15 @@ machine check_instruction(
                 false -> {}
             };
             workspace.val_def_block[inst_slot] = (block_local_slot + 1u64) as u32;
-            let history_op: u8 = match op == |lpir|::OP_CALL && |projection_bounds|::call_only_non_exclusive_params(program, typed, inst) {
+            let history_op: u8 = match op == |lpir|::OP_CALL && |projection_bounds|::call_only_non_exclusive_params(program, facts, inst) {
                 true -> |lpir|::OP_LOAD_LOCAL,
                 false -> op
             };
             |projection_bounds|::record(@mutable workspace.history, inst_slot, history_op);
-            match (op == |lpir|::OP_FIELD_READ || op == |lpir|::OP_INDEX_READ || op == |lpir|::OP_DEREF) && |tside|::type_kind(@typed.pool, inst.type_id) == |tside|::TY_KIND_INT {
+            match (op == |lpir|::OP_FIELD_READ || op == |lpir|::OP_INDEX_READ || op == |lpir|::OP_DEREF) && |lowered_types|::type_kind(
+                    @facts.pool,
+                    inst.type_id
+                ) == |lowered_types|::TY_KIND_INT {
                 true -> {
                     verdict.ranges[inst_slot] = |projection_bounds|::interval(
                         program,

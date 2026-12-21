@@ -575,7 +575,7 @@ public machine check_lowered(
     typed: @|tside|::TypedSyntaxSideTable,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 ) -> bool {
-    |stage06_check|::check_lowered_program(program, typed, verdict);
+    |stage06_check|::check_lowered_program(program, verdict);
     |stage06_check|::is_admitted(verdict)
 }
 

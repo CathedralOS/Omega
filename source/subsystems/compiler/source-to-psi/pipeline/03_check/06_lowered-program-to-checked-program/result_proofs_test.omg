@@ -1,5 +1,6 @@
+use fixture_types.omg;
 use check_lowered.omg as checker;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checks;
 
@@ -23,9 +24,8 @@ machine require_ok(
 public machine test_forwarded_binary_result_preserves_argument_order_and_policy()
     satisfies ResultProofTests::run
     crashes? Trap {
-    mutable typed: |types|::TypedSyntaxSideTable;
-    |types|::init_typed_side_table(@mutable typed);
     mutable program: |ir|::LoweredProgram;
+    |fixture_types|::seed(@mutable program.types);
     |ir|::init_lowered_program(@mutable program);
     let carrier: u32 = |types|::TYPE_U64;
     let left: u32 = |ir|::append_local(@mutable program, 1, carrier, true, false);
@@ -80,30 +80,29 @@ public machine test_forwarded_binary_result_preserves_argument_order_and_policy(
         suffix: 1
     };
     mutable verdict: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
     program.args[0] = other;
     program.args[1] = saved;
-    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
     program.args[0] = saved;
     program.args[1] = other;
     program.result_binary[0].suffix = 0;
-    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
     program.result_binary[0].suffix = 1;
     program.residual_ensures[1] = true;
-    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION);
 }
 
 public machine test_join_preserves_only_common_remainder_bits()
     satisfies ResultProofTests::run
     crashes? Trap {
-    mutable typed: |types|::TypedSyntaxSideTable;
-    |types|::init_typed_side_table(@mutable typed);
-    let record: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, 1, 0, 0);
     mutable program: |ir|::LoweredProgram;
+    |fixture_types|::seed(@mutable program.types);
+    let record: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 1, 0, 0);
     |ir|::init_lowered_program(@mutable program);
     program.records[0] = |ir|::SourceRecord::Fields { first: 0, count: 1 };
     program.fields[0] = |ir|::SourceField { symbol: 2, type_id: |types|::TYPE_U16, .. };
@@ -161,27 +160,26 @@ public machine test_join_preserves_only_common_remainder_bits()
     program.result_embeddings[1] = input;
     program.machine_count = 2;
     mutable verdict: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict) && first == 2 && second == 3);
     program.result_embeddings[1] = 0;
-    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_DOMAIN_RESTORATION);
     program.result_embeddings[1] = input;
     program.insts[2].imm_u64 = 13;
-    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_DOMAIN_RESTORATION);
     program.insts[2].imm_u64 = 14;
     program.insts[1].imm_u64 = 7;
-    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_DOMAIN_RESTORATION);
 }
 
 public machine test_forwarded_result_uses_the_declared_argument()
     satisfies ResultProofTests::run
     crashes? Trap {
-    mutable typed: |types|::TypedSyntaxSideTable;
-    |types|::init_typed_side_table(@mutable typed);
     mutable program: |ir|::LoweredProgram;
+    |fixture_types|::seed(@mutable program.types);
     |ir|::init_lowered_program(@mutable program);
     // The second argument is returned. Both have the same unrestricted range.
     _ = |ir|::append_local(@mutable program, 1, |types|::TYPE_U64, true, false);
@@ -226,21 +224,21 @@ public machine test_forwarded_result_uses_the_declared_argument()
     program.result_embeddings[1] = source;
     program.machine_count = 2;
     mutable verdict: |checks|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
 
     program.args[0] = desired;
     program.args[1] = unrelated;
-    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION && verdict.refusal.machine_index == 2);
     program.args[0] = unrelated;
     program.args[1] = desired;
     // A matching implementation without an explicit relation supplies no proof.
     program.result_embeddings[0] = 0;
-    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION && verdict.refusal.machine_index == 2);
     program.result_embeddings[0] = selected;
     program.residual_ensures[1] = true;
-    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_POSTCONDITION && verdict.refusal.machine_index == 2);
 }

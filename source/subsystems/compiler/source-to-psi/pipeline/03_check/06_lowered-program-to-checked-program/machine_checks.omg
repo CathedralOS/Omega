@@ -2,7 +2,7 @@ use proofs/bounds/branch_bounds.omg;
 use call_progress.omg;
 use waiting_guarantees.omg;
 use deadlock_graph.omg;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {stage06_control_flow_check}/graph.omg as s6_cf;
@@ -18,7 +18,7 @@ use crash_contracts.omg;
 // becomes live. Their reset storage need not share this stack frame.
 machine check_machines(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     machine_count: u64,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
@@ -27,11 +27,11 @@ machine check_machines(
     mutable workspace: |check_workspace|::MachineCheckWorkspace;
     workspace.unproved_count = 0;
     |crash_contracts|::collect_contracts(program, @mutable workspace, 0, machine_count, verdict);
-    check_requirement_ceilings(program, typed, @workspace, 0u64, machine_count, verdict);
-    loop_machines(program, typed, 0u64, machine_count, @mutable states, @mutable workspace, verdict);
+    check_requirement_ceilings(program, facts, @workspace, 0u64, machine_count, verdict);
+    loop_machines(program, facts, 0u64, machine_count, @mutable states, @mutable workspace, verdict);
     mutable waits: |waiting_guarantees|::Waiting;
-    let needed: bool = |cverdict|::is_ok(verdict) && |waiting_guarantees|::seed(program, typed, 0, machine_count, @mutable waits, false);
-    |call_progress|::check(@mutable workspace.calls, program, typed, machine_count, needed, verdict);
+    let needed: bool = |cverdict|::is_ok(verdict) && |waiting_guarantees|::seed(program, facts, 0, machine_count, @mutable waits, false);
+    |call_progress|::check(@mutable workspace.calls, program, facts, machine_count, needed, verdict);
     match needed && |cverdict|::is_ok(verdict) {
         true -> |waiting_guarantees|::check(program, @workspace.calls, machine_count, @mutable waits, verdict),
         false -> {}
@@ -47,7 +47,7 @@ machine check_machines(
 // defer its reach to the implementation.
 machine check_requirement_ceilings(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     workspace: @|check_workspace|::MachineCheckWorkspace,
     slot: u64,
     limit: u64,
@@ -62,21 +62,21 @@ machine check_requirement_ceilings(
                 true -> {
                     let ceiling: |lpir|::RequirementCrashCeiling = |lpir|::lookup_requirement_crash_ceiling(program, req_sym);
                     let req_id: u64 = req_sym as u64;
-                    let boundary: bool = req_id > 0 && req_id <= typed.boundary_owner.length && typed.boundary_owner[req_id - 1] != 0;
+                    let boundary: bool = req_id > 0 && req_id <= facts.boundary_owner.length && facts.boundary_owner[req_id - 1] != 0;
                     let allowed: u8 = match ceiling.member == req_sym {
                         true -> ceiling.allowed_crashes,
                         false ->
-                            match boundary && req_id <= typed.boundary_crashes.length {
-                                true -> typed.boundary_crashes[req_id - 1u64],
+                            match boundary && req_id <= facts.boundary_crashes.length {
+                                true -> facts.boundary_crashes[req_id - 1u64],
                                 false -> 0u8
                             }
                     };
                     let provider: |check_workspace|::CrashContract = workspace.contracts[slot];
                     let machine_id: u32 = (slot + 1u64) as u32;
                     match {
-                        provider.trap.may_crash && (allowed & |tside|::BOUNDARY_CRASH_TRAP) == 0u8 ->
+                        provider.trap.may_crash && (allowed & |lowered_types|::BOUNDARY_CRASH_TRAP) == 0u8 ->
                             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH, machine_id, 0u32, 0u32, |lpir|::CRASH_TRAP),
-                        provider.abort.may_crash && (allowed & |tside|::BOUNDARY_CRASH_ABORT) == 0u8 ->
+                        provider.abort.may_crash && (allowed & |lowered_types|::BOUNDARY_CRASH_ABORT) == 0u8 ->
                             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH, machine_id, 0u32, 0u32, |lpir|::CRASH_ABORT),
                         boundary && !|call_progress|::permits_provider(program, req_sym, slot) ->
                             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_id, 0, 0, req_sym),
@@ -85,7 +85,7 @@ machine check_requirement_ceilings(
                 },
                 false -> {}
             };
-            check_requirement_ceilings(program, typed, workspace, slot + 1u64, limit, verdict)
+            check_requirement_ceilings(program, facts, workspace, slot + 1u64, limit, verdict)
         },
         false -> {}
     }
@@ -93,7 +93,7 @@ machine check_requirement_ceilings(
 
 machine loop_machines(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     slot: u64,
     limit: u64,
     states: @mutable |check_workspace|::LocalStateTable,
@@ -190,7 +190,7 @@ machine loop_machines(
                                                         true ->
                                                             loop_rpo_blocks(
                                                                 program,
-                                                                typed,
+                                                                facts,
                                                                 machine_id,
                                                                 block_start,
                                                                 block_count,
@@ -245,7 +245,7 @@ machine loop_machines(
                 },
                 false -> {}
             };
-            loop_machines(program, typed, slot + 1u64, limit, states, workspace, verdict)
+            loop_machines(program, facts, slot + 1u64, limit, states, workspace, verdict)
         },
         false -> {}
     }
@@ -253,7 +253,7 @@ machine loop_machines(
 
 machine loop_rpo_blocks(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     machine_idx: u32,
     block_start: u64,
     block_count: u64,
@@ -281,8 +281,8 @@ machine loop_rpo_blocks(
                     let entry: |local_states|::BlockEntry = match block_local_slot == entry_local_slot {
                         true -> {
                             workspace.normal_entry[block_local_slot] = true;
-                            |local_states|::init_local_states(program, typed, local_start as u64, 0u64, local_count as u64, states, machine_idx, verdict);
-                            |local_states|::tighten_param_ranges_from_comparisons(program, typed, machine_idx, states);
+                            |local_states|::init_local_states(program, facts, local_start as u64, 0u64, local_count as u64, states, machine_idx, verdict);
+                            |local_states|::tighten_param_ranges_from_comparisons(program, facts, machine_idx, states);
                             |local_states|::BlockEntry::Reached
                         },
                         false ->
@@ -298,7 +298,7 @@ machine loop_rpo_blocks(
                             workspace.history.latest = workspace.dominators[block_local_slot].effect;
                             |check_block|::check_block(
                                 program,
-                                typed,
+                                facts,
                                 machine_idx,
                                 block_start + block_local_slot,
                                 block_local_slot,
@@ -312,7 +312,7 @@ machine loop_rpo_blocks(
                             match |cverdict|::is_ok(verdict) {
                                 true -> {
                                     let block: |lpir|::LoweredBlock = program.blocks[block_start + block_local_slot];
-                                    workspace.branches[block_local_slot] = |branch_bounds|::read(program, typed, verdict, block, block_start);
+                                    workspace.branches[block_local_slot] = |branch_bounds|::read(program, facts, verdict, block, block_start);
                                     workspace.dominators[block_local_slot].effect = workspace.history.latest;
                                     |local_states|::snapshot_block_exit_states(local_start as u64, local_count as u64, row_base, states, workspace);
                                     workspace.block_checked[block_local_slot] = true;
@@ -327,7 +327,7 @@ machine loop_rpo_blocks(
             };
             loop_rpo_blocks(
                 program,
-                typed,
+                facts,
                 machine_idx,
                 block_start,
                 block_count,

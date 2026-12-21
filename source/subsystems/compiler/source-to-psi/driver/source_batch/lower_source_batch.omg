@@ -1310,7 +1310,7 @@ public machine publish_imported_batch(
     );
     transition lowered {
         ImportedBatchResult::Complete { import_count } -> {
-            |stage06|::check_lowered_program(program, typed, checked);
+            |stage06|::check_lowered_program(program, checked);
             transition |stage06|::is_admitted(checked) {
                 false -> PublishedBatchResult::CheckFailed,
                 true -> {

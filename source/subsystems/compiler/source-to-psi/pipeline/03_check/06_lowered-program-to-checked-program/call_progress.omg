@@ -6,7 +6,7 @@
 // preserving cycle, and no unproved edge may lie on any cycle in the full
 // call graph (`scc_id[caller] == scc_id[callee]`).
 use {lowered_program_names}/lowered_program_ir.omg as ir;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_types.omg as types;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {stage06_effects}/ceilings.omg;
 
@@ -56,7 +56,7 @@ data Rank [copy] {
 
 machine rank(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     slot: u64
 ) -> Rank
     requires slot < |ir|::MAX_LOWERED_MACHINES {
@@ -80,8 +80,8 @@ machine rank(
                         _ -> {
                             let upper_loc: |ir|::LoweredLocal = program.locals[upper_id - 1];
                             let upper_ty: u32 = upper_loc.type_id;
-                            let upper_is_ref: bool = |types|::type_kind(@typed.pool, upper_ty) == |types|::TY_KIND_REFERENCE;
-                            let upper_kind: u8 = |types|::type_kind(@typed.pool, |types|::reference_carrier(@typed.pool, upper_ty));
+                            let upper_is_ref: bool = |types|::type_kind(@facts.pool, upper_ty) == |types|::TY_KIND_REFERENCE;
+                            let upper_kind: u8 = |types|::type_kind(@facts.pool, |types|::reference_carrier(@facts.pool, upper_ty));
                             let upper_ok: bool = upper_loc.is_param && match prog.rank_upper_is_length {
                                 true ->
                                     (!upper_loc.is_mutable || upper_is_ref) && (upper_kind == |types|::TY_KIND_SLICE || upper_kind == |types|::TY_KIND_ARRAY),
@@ -107,7 +107,7 @@ machine rank(
                     }
                 },
                 false -> {
-                    let kind: u8 = |types|::type_kind(@typed.pool, |types|::reference_carrier(@typed.pool, ty));
+                    let kind: u8 = |types|::type_kind(@facts.pool, |types|::reference_carrier(@facts.pool, ty));
                     let length: bool = kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY;
                     transition local.is_param && !local.is_mutable && (length || is_unsigned_scalar) {
                         true -> Rank {
@@ -491,7 +491,7 @@ machine record_site(
 public machine record(
     graph: @mutable CallGraph,
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     caller: u32,
     callee: u32,
     block_id: u32,
@@ -519,7 +519,7 @@ public machine record(
                 true -> EDGE_STRICT,
                 false -> {
                     let order: Comparison = match tail {
-                        true -> compare(graph, program, verdict, rank(program, typed, caller_slot), rank(program, typed, callee_slot), program.insts[value - 1]),
+                        true -> compare(graph, program, verdict, rank(program, facts, caller_slot), rank(program, facts, callee_slot), program.insts[value - 1]),
                         false -> Comparison::Unknown
                     };
                     match order {
@@ -1005,7 +1005,7 @@ public machine tarjan_scc_csr(
 public machine check(
     graph: @mutable CallGraph,
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     count: u64,
     need_components: bool,
     verdict: @mutable |checked|::CheckedProgramVerdict
@@ -1056,7 +1056,7 @@ public machine check(
                     );
                     match graph.has_unproved_edges {
                         true -> {
-                            refine_inherited_scc_ranks(graph, program, typed, count, edge_count, verdict);
+                            refine_inherited_scc_ranks(graph, program, facts, count, edge_count, verdict);
                             mark_unproved_cycles(graph, @verdict.calls, 0u64, edge_count, count, @graph.component[..], @mutable cyclic_fail[..]);
                         },
                         false -> {}
@@ -1275,15 +1275,15 @@ public machine check(
 // checks that Stage 05 propagated every contribution on this edge.
 public machine permits_requirement(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     caller: u32,
     application: u32
 ) -> bool {
     let at: u64 = (application as u64) -| 1;
     transition {
-        application == 0 || at >= typed.boundary_applications.length || caller == 0 -> false,
+        application == 0 || at >= facts.boundary_applications.length || caller == 0 -> false,
         _ -> {
-            let id: u64 = |ir|::requirement_id(program, typed.boundary_applications[at].symbol);
+            let id: u64 = |ir|::requirement_id(program, facts.boundary_applications[at].symbol);
             id == 0 || permits(@program.reach, @program.requirement_reach, |ceilings|::AXIS_REACH, (caller as u64) -| 1, id -| 1)
         }
     }
@@ -1344,14 +1344,14 @@ machine permits(
 machine refine_inherited_scc_ranks(
     graph: @mutable CallGraph,
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     count: u64,
     edge_count: u64,
     verdict: @mutable |checked|::CheckedProgramVerdict
 )
     requires count <= |ir|::MAX_LOWERED_MACHINES && edge_count <= MAX_CALL_EDGES {
     mutable ranks: [Rank; |ir|::MAX_LOWERED_MACHINES];
-    seed_ranks(program, typed, 0u64, count, @mutable ranks[..]);
+    seed_ranks(program, facts, 0u64, count, @mutable ranks[..]);
     let changed: bool = propagate_passes(graph, program, count, 6u64, false, @mutable ranks[..]);
     match changed {
         false -> {},
@@ -1364,7 +1364,7 @@ machine refine_inherited_scc_ranks(
 
     machine seed_ranks(
         program: @|ir|::LoweredProgram,
-        typed: @|types|::TypedSyntaxSideTable,
+        facts: @|types|::LoweredTypes,
         slot: u64,
         count: u64,
         out: @mutable [Rank]
@@ -1374,8 +1374,8 @@ machine refine_inherited_scc_ranks(
         transition slot < count {
             false -> {},
             true -> {
-                out[slot] = rank(program, typed, slot);
-                seed_ranks(program, typed, slot + 1u64, count, out)
+                out[slot] = rank(program, facts, slot);
+                seed_ranks(program, facts, slot + 1u64, count, out)
             }
         }
     }

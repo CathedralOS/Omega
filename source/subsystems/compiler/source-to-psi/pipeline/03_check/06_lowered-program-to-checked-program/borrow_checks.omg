@@ -1,5 +1,5 @@
 use field_restoration.omg;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {stage06_storage_loans}/conflicts.omg as s6_loans;
@@ -422,7 +422,7 @@ machine selected_reference(
             _ -> {
                 let comparison: |lpir|::LoweredInst = program.insts[value - 1];
                 transition {
-                    comparison.type_id != |tside|::TYPE_BOOL -> 0,
+                    comparison.type_id != |lowered_types|::TYPE_BOOL -> 0,
                     comparison.op != |lpir|::OP_EQ && comparison.op != |lpir|::OP_NE -> boolean_operand(program, call, callee, value),
                     _ -> {
                         let left: u32 = boolean_operand(program, call, callee, comparison.arg_a as u64);
@@ -449,7 +449,7 @@ machine selected_reference(
             _ -> {
                 let definition: |lpir|::LoweredInst = program.insts[value - 1];
                 transition {
-                    definition.type_id != |tside|::TYPE_BOOL -> 0,
+                    definition.type_id != |lowered_types|::TYPE_BOOL -> 0,
                     definition.op == |lpir|::OP_CONST_BOOL ->
                         match definition.imm_u64 == 0 {
                             true -> 1,
@@ -476,23 +476,23 @@ machine selected_reference(
 // The loan itself is still live. Only finish_call_borrows may retire it.
 machine expose_reference_arguments(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     call: |lpir|::LoweredInst,
     callee: |lpir|::LoweredMachine,
     states: @mutable |check_workspace|::LocalStateTable,
     workspace: @|check_workspace|::MachineCheckWorkspace
 ) {
     transition {
-        |tside|::type_kind(@typed.pool, call.type_id) != |tside|::TY_KIND_REFERENCE || !|instruction_shapes|::reference_allows_write(typed, call.type_id) -> {},
+        |lowered_types|::type_kind(@facts.pool, call.type_id) != |lowered_types|::TY_KIND_REFERENCE || !|instruction_shapes|::reference_allows_write(facts, call.type_id) -> {},
         _ -> {
             let selected: u32 = selected_reference(program, call, callee, callee.entry_block, |lpir|::MAX_LOWERED_BLOCKS);
-            invalidate(program, typed, call, selected, states, workspace, call.imm_u64)
+            invalidate(program, facts, call, selected, states, workspace, call.imm_u64)
         }
     }
 
     machine invalidate(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         call: |lpir|::LoweredInst,
         selected: u32,
         states: @mutable |check_workspace|::LocalStateTable,
@@ -511,8 +511,8 @@ machine expose_reference_arguments(
                             true -> value.arg_a as u64,
                             false -> actual
                         };
-                        match |tside|::type_kind(@typed.pool, value.type_id) == |tside|::TY_KIND_REFERENCE && |instruction_shapes|::reference_allows_write(
-                                typed,
+                        match |lowered_types|::type_kind(@facts.pool, value.type_id) == |lowered_types|::TY_KIND_REFERENCE && |instruction_shapes|::reference_allows_write(
+                                facts,
                                 value.type_id
                             ) && source > 0 && source <= workspace.val_origin_local.length {
                             true -> {
@@ -528,7 +528,7 @@ machine expose_reference_arguments(
                     },
                     false -> {}
                 };
-                invalidate(program, typed, call, selected, states, workspace, remaining - 1)
+                invalidate(program, facts, call, selected, states, workspace, remaining - 1)
             }
         }
     }
@@ -550,7 +550,7 @@ machine forget_scalar(
 // earlier use, or an escaping result keeps the loans live.
 machine finish_call_borrows(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     call: |lpir|::LoweredInst,
     call_id: u32,
     block_idx: u32,
@@ -561,9 +561,9 @@ machine finish_call_borrows(
     let count: u64 = workspace.loan_count;
     transition {
         count == 0 || count > |check_workspace|::MAX_ACTIVE_LOANS || call.imm_u64 == 0 -> {},
-        call.type_id != |tside|::TYPE_UNIT && !scalar_storage(program, typed, call.type_id) -> {},
+        call.type_id != |lowered_types|::TYPE_UNIT && !scalar_storage(program, facts, call.type_id) -> {},
         _ -> {
-            let released: u64 = temporaries(program, typed, workspace, call, call_id, block_idx, first_formal, call.imm_u64, count, true, false);
+            let released: u64 = temporaries(program, facts, workspace, call, call_id, block_idx, first_formal, call.imm_u64, count, true, false);
             match released > 0 && released <= count {
                 true -> retire_temporary_loans(workspace, states, true, released),
                 false -> {}
@@ -576,16 +576,16 @@ machine finish_call_borrows(
     // fixed arrays of value storage, or nested records/sums of value storage).
     machine scalar_storage(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         root_carrier: u32
     ) -> bool {
         mutable stack: [u32; 64];
         stack[0] = root_carrier;
-        drain(program, typed, @mutable stack[..], 1u64, 256u64)
+        drain(program, facts, @mutable stack[..], 1u64, 256u64)
 
         machine drain(
             program: @|lpir|::LoweredProgram,
-            typed: @|tside|::TypedSyntaxSideTable,
+            facts: @|lowered_types|::LoweredTypes,
             stack: @mutable [u32],
             top: u64,
             budget: u64
@@ -598,21 +598,21 @@ machine finish_call_borrows(
                 _ -> {
                     let carrier: u32 = stack[top - 1u64];
                     let next_top: u64 = top - 1u64;
-                    let kind: u8 = |tside|::type_kind(@typed.pool, carrier);
+                    let kind: u8 = |lowered_types|::type_kind(@facts.pool, carrier);
                     transition {
-                        carrier == |tside|::TYPE_UNIT || carrier == |tside|::TYPE_BOOL || |tside|::is_numeric_type(@typed.pool, carrier) ->
-                            drain(program, typed, stack, next_top, budget - 1u64),
-                        kind == |tside|::TY_KIND_ARRAY || kind == |tside|::TY_KIND_POLICY_INTEGER || kind == |tside|::TY_KIND_CONST_INTEGER -> {
-                            stack[next_top] = |tside|::type_data_a(@typed.pool, carrier);
-                            drain(program, typed, stack, next_top + 1u64, budget - 1u64)
+                        carrier == |lowered_types|::TYPE_UNIT || carrier == |lowered_types|::TYPE_BOOL || |lowered_types|::is_numeric_type(@facts.pool, carrier) ->
+                            drain(program, facts, stack, next_top, budget - 1u64),
+                        kind == |lowered_types|::TY_KIND_ARRAY || kind == |lowered_types|::TY_KIND_POLICY_INTEGER || kind == |lowered_types|::TY_KIND_CONST_INTEGER -> {
+                            stack[next_top] = |lowered_types|::type_data_a(@facts.pool, carrier);
+                            drain(program, facts, stack, next_top + 1u64, budget - 1u64)
                         },
-                        kind != |tside|::TY_KIND_DATA -> false,
+                        kind != |lowered_types|::TY_KIND_DATA -> false,
                         _ ->
-                            match |lpir|::record_for(program, |tside|::type_data_a(@typed.pool, carrier)) {
+                            match |lpir|::record_for(program, |lowered_types|::type_data_a(@facts.pool, carrier)) {
                                 |lpir|::SourceRecord::Fields { first, count } -> {
                                     let pushed: u64 = push_fields(program, first as u64, count as u64, stack, next_top);
                                     transition pushed <= stack.length {
-                                        true -> drain(program, typed, stack, pushed, budget - 1u64),
+                                        true -> drain(program, facts, stack, pushed, budget - 1u64),
                                         false -> false
                                     }
                                 },
@@ -622,7 +622,7 @@ machine finish_call_borrows(
                                         false -> {
                                             let pushed: u64 = push_cases(program, first as u64, count as u64, stack, next_top);
                                             transition pushed <= stack.length {
-                                                true -> drain(program, typed, stack, pushed, budget - 1u64),
+                                                true -> drain(program, facts, stack, pushed, budget - 1u64),
                                                 false -> false
                                             }
                                         }
@@ -680,18 +680,18 @@ machine finish_call_borrows(
 
     machine referent_is_value_storage(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         referent: u32
     ) -> bool {
-        match |tside|::type_kind(@typed.pool, referent) == |tside|::TY_KIND_SLICE {
-            true -> scalar_storage(program, typed, |tside|::type_data_a(@typed.pool, referent)),
-            false -> scalar_storage(program, typed, referent)
+        match |lowered_types|::type_kind(@facts.pool, referent) == |lowered_types|::TY_KIND_SLICE {
+            true -> scalar_storage(program, facts, |lowered_types|::type_data_a(@facts.pool, referent)),
+            false -> scalar_storage(program, facts, referent)
         }
     }
 
     machine temporaries(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         call: |lpir|::LoweredInst,
         call_id: u32,
@@ -718,13 +718,13 @@ machine finish_call_borrows(
                 let slot: u64 = (id as u64) -| 1;
                 let param: u64 = first +| offset;
                 let formal: u32 = match {
-                    call.op == |lpir|::OP_BOUNDARY_CALL && param < typed.pool.args.length -> typed.pool.args[param],
+                    call.op == |lpir|::OP_BOUNDARY_CALL && param < facts.pool.args.length -> facts.pool.args[param],
                     call.op == |lpir|::OP_CALL && param < program.locals.length && param < program.local_count as u64 && program.locals[param].is_param ->
                         program.locals[param].type_id,
-                    _ -> |tside|::TYPE_NONE
+                    _ -> |lowered_types|::TYPE_NONE
                 };
                 transition {
-                    id == 0 || id >= call_id || slot >= program.insts.length || formal == |tside|::TYPE_NONE -> 0,
+                    id == 0 || id >= call_id || slot >= program.insts.length || formal == |lowered_types|::TYPE_NONE -> 0,
                     _ -> {
                         let argument: |lpir|::LoweredInst = program.insts[slot];
                         transition {
@@ -732,19 +732,19 @@ machine finish_call_borrows(
                                 let access: u32 = argument.arg_b;
                                 transition {
                                     active == 0 || active > |check_workspace|::MAX_ACTIVE_LOANS || workspace.loan_instruction[active - 1] != id -> 0,
-                                    workspace.first_use[slot] != call_id || formal != argument.type_id || |tside|::type_kind(@typed.pool, formal) != |tside|::TY_KIND_REFERENCE ->
+                                    workspace.first_use[slot] != call_id || formal != argument.type_id || |lowered_types|::type_kind(@facts.pool, formal) != |lowered_types|::TY_KIND_REFERENCE ->
                                         0,
-                                    access != |tside|::type_data_b(@typed.pool, formal) || access > |tside|::REF_ACCESS_MUTABLE || workspace.loan_access[active - 1] != |instruction_shapes|::reference_access(access) ->
+                                    access != |lowered_types|::type_data_b(@facts.pool, formal) || access > |lowered_types|::REF_ACCESS_MUTABLE || workspace.loan_access[active - 1] != |instruction_shapes|::reference_access(access) ->
                                         0,
                                     _ -> {
-                                        let safe: bool = access == |tside|::REF_ACCESS_SHARED || referent_is_value_storage(
+                                        let safe: bool = access == |lowered_types|::REF_ACCESS_SHARED || referent_is_value_storage(
                                             program,
-                                            typed,
-                                            |tside|::type_data_a(@typed.pool, formal)
+                                            facts,
+                                            |lowered_types|::type_data_a(@facts.pool, formal)
                                         );
                                         temporaries(
                                             program,
-                                            typed,
+                                            facts,
                                             workspace,
                                             call,
                                             call_id,
@@ -759,19 +759,19 @@ machine finish_call_borrows(
                                 }
                             },
                             argument.op == |lpir|::OP_COLLECTION_WINDOW -> {
-                                let access: u32 = |tside|::type_data_b(@typed.pool, argument.type_id);
+                                let access: u32 = |lowered_types|::type_data_b(@facts.pool, argument.type_id);
                                 transition {
-                                    !|tside|::types_compatible(@typed.pool, formal, argument.type_id) || |tside|::type_kind(@typed.pool, formal) != |tside|::TY_KIND_REFERENCE ->
+                                    !|lowered_types|::types_compatible(@facts.pool, formal, argument.type_id) || |lowered_types|::type_kind(@facts.pool, formal) != |lowered_types|::TY_KIND_REFERENCE ->
                                         0,
-                                    access != |tside|::type_data_b(@typed.pool, formal) || access > |tside|::REF_ACCESS_MUTABLE -> 0,
+                                    access != |lowered_types|::type_data_b(@facts.pool, formal) || access > |lowered_types|::REF_ACCESS_MUTABLE -> 0,
                                     active > 0 && active <= |check_workspace|::MAX_ACTIVE_LOANS && workspace.loan_instruction[active - 1] == id -> {
                                         transition workspace.first_use[slot] != call_id || workspace.loan_access[active - 1] != |instruction_shapes|::reference_access(access) {
                                             true -> 0,
                                             false -> {
-                                                let safe: bool = access == |tside|::REF_ACCESS_SHARED || referent_is_value_storage(
+                                                let safe: bool = access == |lowered_types|::REF_ACCESS_SHARED || referent_is_value_storage(
                                                     program,
-                                                    typed,
-                                                    |tside|::type_data_a(@typed.pool, formal)
+                                                    facts,
+                                                    |lowered_types|::type_data_a(@facts.pool, formal)
                                                 );
                                                 let base_id: u32 = argument.arg_a;
                                                 let base_idx: u64 = base_id as u64;
@@ -786,7 +786,7 @@ machine finish_call_borrows(
                                                 };
                                                 temporaries(
                                                     program,
-                                                    typed,
+                                                    facts,
                                                     workspace,
                                                     call,
                                                     call_id,
@@ -800,20 +800,20 @@ machine finish_call_borrows(
                                             }
                                         }
                                     },
-                                    access == |tside|::REF_ACCESS_SHARED && workspace.val_origin_local[slot] == |lpir|::LOCAL_NONE ->
-                                        temporaries(program, typed, workspace, call, call_id, block_idx, first, remaining - 1, active, isolated, has_other_ref),
+                                    access == |lowered_types|::REF_ACCESS_SHARED && workspace.val_origin_local[slot] == |lpir|::LOCAL_NONE ->
+                                        temporaries(program, facts, workspace, call, call_id, block_idx, first, remaining - 1, active, isolated, has_other_ref),
                                     _ -> 0
                                 }
                             },
-                            !|tside|::types_compatible(@typed.pool, formal, argument.type_id) -> 0,
-                            scalar_storage(program, typed, formal) || |instruction_shapes|::literal_argument(program, typed, block_idx, id, argument, formal) || (argument.op == |lpir|::OP_CASE_INIT && argument.arg_b == 0) ->
-                                temporaries(program, typed, workspace, call, call_id, block_idx, first, remaining - 1, active, isolated, has_other_ref),
-                            |tside|::type_kind(@typed.pool, formal) == |tside|::TY_KIND_REFERENCE -> {
-                                let formal_access: u32 = |tside|::type_data_b(@typed.pool, formal);
-                                let ref_safe: bool = formal_access == |tside|::REF_ACCESS_SHARED || (formal_access == |tside|::REF_ACCESS_MUTABLE
-                                    && referent_is_value_storage(program, typed, |tside|::type_data_a(@typed.pool, formal)));
+                            !|lowered_types|::types_compatible(@facts.pool, formal, argument.type_id) -> 0,
+                            scalar_storage(program, facts, formal) || |instruction_shapes|::literal_argument(program, facts, block_idx, id, argument, formal) || (argument.op == |lpir|::OP_CASE_INIT && argument.arg_b == 0) ->
+                                temporaries(program, facts, workspace, call, call_id, block_idx, first, remaining - 1, active, isolated, has_other_ref),
+                            |lowered_types|::type_kind(@facts.pool, formal) == |lowered_types|::TY_KIND_REFERENCE -> {
+                                let formal_access: u32 = |lowered_types|::type_data_b(@facts.pool, formal);
+                                let ref_safe: bool = formal_access == |lowered_types|::REF_ACCESS_SHARED || (formal_access == |lowered_types|::REF_ACCESS_MUTABLE
+                                    && referent_is_value_storage(program, facts, |lowered_types|::type_data_a(@facts.pool, formal)));
                                 transition ref_safe {
-                                    true -> temporaries(program, typed, workspace, call, call_id, block_idx, first, remaining - 1, active, isolated, true),
+                                    true -> temporaries(program, facts, workspace, call, call_id, block_idx, first, remaining - 1, active, isolated, true),
                                     false -> 0
                                 }
                             },
@@ -862,7 +862,7 @@ machine retire_temporary_loans(
 // The binding controls replacement of the local. Through a reference the
 // projection instead uses the access of its referent.
 machine record_local_origin(
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     local: |lpir|::LoweredLocal,
     instruction: |lpir|::LoweredInst,
     slot: u64,
@@ -871,8 +871,8 @@ machine record_local_origin(
     requires slot < |lpir|::MAX_LOWERED_INSTS {
     workspace.val_origin_local[slot] = instruction.arg_a;
     workspace.val_origin_has_field[slot] = false;
-    workspace.val_projection_writable[slot] = instruction.type_id == local.type_id && match |tside|::type_kind(@typed.pool, local.type_id) == |tside|::TY_KIND_REFERENCE {
-        true -> |instruction_shapes|::reference_allows_write(typed, local.type_id),
+    workspace.val_projection_writable[slot] = instruction.type_id == local.type_id && match |lowered_types|::type_kind(@facts.pool, local.type_id) == |lowered_types|::TY_KIND_REFERENCE {
+        true -> |instruction_shapes|::reference_allows_write(facts, local.type_id),
         false -> local.is_mutable
     };
 }
@@ -881,25 +881,25 @@ machine record_local_origin(
 // table knows the first field, but cannot prove two indices disjoint.
 machine record_projection(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     inst: |lpir|::LoweredInst,
     slot: u64,
     parent: u64,
     workspace: @mutable |check_workspace|::MachineCheckWorkspace
 )
     requires slot < |lpir|::MAX_LOWERED_INSTS && parent < |lpir|::MAX_LOWERED_INSTS {
-    let writable: bool = |tside|::type_kind(@typed.pool, inst.type_id) != |tside|::TY_KIND_REFERENCE || |instruction_shapes|::reference_allows_write(
-        typed,
+    let writable: bool = |lowered_types|::type_kind(@facts.pool, inst.type_id) != |lowered_types|::TY_KIND_REFERENCE || |instruction_shapes|::reference_allows_write(
+        facts,
         inst.type_id
     );
     let receiver: u32 = program.insts[parent].type_id;
     // Lowering uses the same projection for a place and an observation.
     // Only a further place projection, write or write-only reborrow may consume it.
-    workspace.val_write_only[slot] = workspace.val_write_only[parent] || (|tside|::type_kind(@typed.pool, receiver) == |tside|::TY_KIND_REFERENCE
-        && |instruction_shapes|::reference_access(|tside|::type_data_b(@typed.pool, receiver)) == |s6_loans|::REF_WRITE_ONLY);
+    workspace.val_write_only[slot] = workspace.val_write_only[parent] || (|lowered_types|::type_kind(@facts.pool, receiver) == |lowered_types|::TY_KIND_REFERENCE
+        && |instruction_shapes|::reference_access(|lowered_types|::type_data_b(@facts.pool, receiver)) == |s6_loans|::REF_WRITE_ONLY);
     workspace.val_opaque_owner[slot] = match workspace.val_opaque_owner[parent] != 0 || inst.op != |lpir|::OP_FIELD_READ {
         true -> workspace.val_opaque_owner[parent],
-        false -> |field_restoration|::opaque_owner(program, @typed.pool, receiver)
+        false -> |field_restoration|::opaque_owner(program, @facts.pool, receiver)
     };
     workspace.val_origin_local[slot] = workspace.val_origin_local[parent];
     workspace.val_projection_writable[slot] = workspace.val_projection_writable[parent] && writable;

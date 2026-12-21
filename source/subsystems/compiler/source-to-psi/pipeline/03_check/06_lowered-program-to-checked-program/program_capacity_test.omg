@@ -1,5 +1,6 @@
+use fixture_types.omg;
 use check_lowered.omg as checker;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as verdict;
 
@@ -25,10 +26,9 @@ machine check(
 public machine test_field_obligations_after_the_first_2048_instructions()
     satisfies ProgramCapacityTests::run
     crashes? Trap {
-    mutable typed: |types|::TypedSyntaxSideTable;
-    |types|::init_typed_side_table(@mutable typed);
-    let record: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, 2, 0, 0);
     mutable program: |ir|::LoweredProgram;
+    |fixture_types|::seed(@mutable program.types);
+    let record: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 2, 0, 0);
     |ir|::init_lowered_program(@mutable program);
     program.records[1] = |ir|::SourceRecord::Fields { first: 0, count: 1 };
     program.fields[0] = |ir|::SourceField { symbol: 3, type_id: |types|::TYPE_U64, .. };
@@ -56,10 +56,10 @@ public machine test_field_obligations_after_the_first_2048_instructions()
     };
     program.machine_count = 1;
     mutable facts: |verdict|::CheckedProgramVerdict;
-    |checker|::check_lowered_program(@program, @typed, @mutable facts);
+    |checker|::check_lowered_program(@program, @mutable facts);
     check(|checker|::is_admitted(@facts) && facts.checked_inst_count == last && facts.ranges[2048].known);
     program.insts[2048].imm_u64 = 10;
-    |checker|::check_lowered_program(@program, @typed, @mutable facts);
+    |checker|::check_lowered_program(@program, @mutable facts);
     check(!|checker|::is_admitted(@facts));
     check(facts.refusal.kind == |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && facts.refusal.inst_index == last);
 }

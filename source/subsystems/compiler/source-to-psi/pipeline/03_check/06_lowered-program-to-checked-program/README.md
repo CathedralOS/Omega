@@ -1,5 +1,7 @@
 # Checking lowered programs
 
+The checker accepts only a [lowered program](../../representations/lowered-program/lowered_program_ir.omg) and a mutable verdict. Its [type facts](../../representations/lowered-program/lowered_types.omg) retain type and field IDs, array lengths, contracts, domain masks and Build selections. The checker never needs to reopen a syntax page.
+
 Start at [check_lowered.omg](check_lowered.omg). Follow [call arguments](calls)
 or [storage places](storage/places) for a particular operation.
 [Verdict publication](publication/verdict_publication) collects the result.
@@ -29,7 +31,7 @@ keeps only its general bound. Alignment is at least one, even for an empty type.
 
 ## Test registrations
 
-[Selection checking](instruction_shapes.omg) checks that a test registration uses the activation from its own preparation. The shared [Product operand reader](../../01_analyze/03_symbol-resolved-trees-to-typed-trees/build_root_operands.omg) retains the requirement and optional fixture adapter in the typed selection. The checker verifies the retained names, their source order and the selection page generation. The product join still owns declaration resolution.
+[Selection checking](instruction_shapes.omg) pairs each registration with its own activation. Stage 05 validates operand names, order and page generation while the page is available. Stage 06 checks the resulting selection, boundary identity, receiver and call arguments against the lowered instructions.
 
 ## Recursive calls
 

@@ -75,7 +75,7 @@ public machine test_owed_premises_dedup_and_ranking()
         @mutable next_id
     );
     match (res.status == |e|::sig_ok()) && (res.reused_held_count == 1u64) && (res.new_obligation_count == 1u64) && (res.proof_witness_count == 3u64)
-            && (law_count == 1u64) {
+            && (law_count == 1u64) && laws[0].is_internal_helper {
         true -> {},
         false -> {
             crash Trap;

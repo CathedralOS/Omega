@@ -1,5 +1,5 @@
 use {lowered_program_names}/lowered_program_ir.omg as ir;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_types.omg as types;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {stage06_effects_check}/operational.omg;
@@ -15,7 +15,7 @@ public data Waiting {
 // possibilities. A declaration alone never discharges a guarantee.
 public machine seed(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     slot: u64,
     count: u64,
     waits: @mutable Waiting,
@@ -27,8 +27,8 @@ public machine seed(
         false -> needed,
         true -> {
             let owner: u64 = program.machines[slot].sym_id as u64;
-            let contract: |types|::WaitingContract = match owner > 0 && owner <= typed.waiting.length {
-                true -> typed.waiting[owner - 1],
+            let contract: |types|::WaitingContract = match owner > 0 && owner <= facts.waiting.length {
+                true -> facts.waiting[owner - 1],
                 false -> |types|::WaitingContract { .. }
             };
             let suspension: u8 = contract.suspend_modality;
@@ -36,7 +36,7 @@ public machine seed(
             let required: u8 = mask(suspension == |semantics|::MODALITY_MUST, blocking == |semantics|::MODALITY_MUST);
             waits.required[slot] = required;
             waits.summaries[slot] = mask(suspension != |semantics|::MODALITY_NEVER, blocking != |semantics|::MODALITY_NEVER);
-            seed(program, typed, slot + 1, count, waits, needed || required != 0)
+            seed(program, facts, slot + 1, count, waits, needed || required != 0)
         }
     }
 

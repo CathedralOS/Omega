@@ -163,7 +163,7 @@ public machine compile_file_mark3_end_to_end(
                             true -> metrics_err(MARK3_E2E_ERR_STREAM),
                             _ -> {
                                 // 4. Stage 06 lowered-form checking (`InlineBitmaskSet`, `DeadlockGraph`, `tarjan_scc_csr`).
-                                |checking|::check_lowered_program(@scratch.lowered, @scratch.stream_scratch.typed, @mutable scratch.checked);
+                                |checking|::check_lowered_program(@scratch.lowered, @mutable scratch.checked);
                                 transition !|verdict|::is_admitted(@scratch.checked) {
                                     true -> metrics_err(MARK3_E2E_ERR_CHECK),
                                     _ -> emit_section6_container(scratch, token_count, win_start, win_len, package_id)

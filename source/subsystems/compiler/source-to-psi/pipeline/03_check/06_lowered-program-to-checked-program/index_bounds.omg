@@ -3,20 +3,20 @@ use proofs/bounds/collection_bounds.omg;
 use proofs/bounds/projection_bounds.omg;
 use proofs/bounds/integer_bounds.omg;
 use proofs/bounds/value_origins.omg;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use check_workspace.omg;
 
 machine tighten_collection_length(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     machine_idx: u32,
     collection_val: u32,
     states: @|check_workspace|::LocalStateTable,
     base: |cverdict|::Interval
 ) -> |cverdict|::Interval {
-    let col_local: u32 = |branch_bounds|::stable_collection_local(program, typed, collection_val);
+    let col_local: u32 = |branch_bounds|::stable_collection_local(program, facts, collection_val);
     transition machine_idx == 0u32 || col_local == |lpir|::LOCAL_NONE || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
         true -> base,
         false -> tighten_from_comparisons(program, (machine_idx - 1u32) as u64, col_local, states, base, program.comparison_count)
@@ -37,8 +37,9 @@ machine tighten_collection_length(
             false -> {
                 let pair: |lpir|::ParameterComparison = program.comparisons[remaining - 1u64];
                 let scalar_local: u32 = match {
-                    pair.owner == owner && pair.carrier == |tside|::TYPE_U64 && pair.right == col_local && pair.right_length && !pair.left_length -> pair.left,
-                    pair.owner == owner && pair.carrier == |tside|::TYPE_U64 && pair.relation in |lpir|::ParameterRelation::Equal && pair.left == col_local && pair.left_length && !pair.right_length ->
+                    pair.owner == owner && pair.carrier == |lowered_types|::TYPE_U64 && pair.right == col_local && pair.right_length && !pair.left_length ->
+                        pair.left,
+                    pair.owner == owner && pair.carrier == |lowered_types|::TYPE_U64 && pair.relation in |lpir|::ParameterRelation::Equal && pair.left == col_local && pair.left_length && !pair.right_length ->
                         pair.right,
                     _ -> |lpir|::LOCAL_NONE
                 };
@@ -82,7 +83,7 @@ machine tighten_collection_length(
 // Both an index and a window consume the length before projection.
 machine observed_length(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     machine_idx: u32,
     workspace: @|check_workspace|::MachineCheckWorkspace,
     states: @|check_workspace|::LocalStateTable,
@@ -100,18 +101,18 @@ machine observed_length(
         @workspace.dominators[block_local_slot].negative,
         workspace.collection_lengths[collection_slot]
     );
-    tighten_collection_length(program, typed, machine_idx, (collection_slot + 1) as u32, states, base)
+    tighten_collection_length(program, facts, machine_idx, (collection_slot + 1) as u32, states, base)
 }
 
 machine same_collection_source(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     workspace: @|check_workspace|::MachineCheckWorkspace,
     left_val: u32,
     right_val: u32
 ) -> bool {
-    let left_stable: u32 = |branch_bounds|::stable_collection_local(program, typed, left_val);
-    let right_stable: u32 = |branch_bounds|::stable_collection_local(program, typed, right_val);
+    let left_stable: u32 = |branch_bounds|::stable_collection_local(program, facts, left_val);
+    let right_stable: u32 = |branch_bounds|::stable_collection_local(program, facts, right_val);
     transition {
         left_val == 0u32 || right_val == 0u32 -> false,
         left_val == right_val -> true,
@@ -150,7 +151,7 @@ machine unwrap_identity_cast(
 // unsigned conversion. The checked read still names the widened SSA value.
 machine count_local(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     index: u32
 ) -> u32 {
     let id: u64 = index as u64;
@@ -161,12 +162,13 @@ machine count_local(
             let source: u64 = op.arg_a as u64;
             transition {
                 op.op != |lpir|::OP_CAST -> |branch_bounds|::stable_local(program, index),
-                op.type_id != |tside|::TYPE_U64 || op.imm_u64 != 0 || op.arg_b != 0 || op.selection != 0 || source == 0 || source >= id -> |lpir|::LOCAL_NONE,
+                op.type_id != |lowered_types|::TYPE_U64 || op.imm_u64 != 0 || op.arg_b != 0 || op.selection != 0 || source == 0 || source >= id ->
+                    |lpir|::LOCAL_NONE,
                 _ -> {
                     let ty: u32 = program.insts[source - 1].type_id;
-                    let width: u32 = |tside|::type_data_b(@typed.pool, ty);
-                    transition |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, ty) == 0 && width > 0
-                            && width <= 64 {
+                    let width: u32 = |lowered_types|::type_data_b(@facts.pool, ty);
+                    transition |lowered_types|::type_kind(@facts.pool, ty) == |lowered_types|::TY_KIND_INT && |lowered_types|::type_data_a(@facts.pool, ty) == 0
+                            && width > 0 && width <= 64 {
                         true -> |branch_bounds|::stable_local(program, op.arg_a),
                         false -> |lpir|::LOCAL_NONE
                     }
@@ -178,21 +180,21 @@ machine count_local(
 
 machine param_index_below_length(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     machine_idx: u32,
     collection_val: u32,
     index_val: u32
 ) -> bool {
-    let idx_local: u32 = count_local(program, typed, index_val);
-    let coll_local: u32 = |branch_bounds|::stable_collection_local(program, typed, collection_val);
+    let idx_local: u32 = count_local(program, facts, index_val);
+    let coll_local: u32 = |branch_bounds|::stable_collection_local(program, facts, collection_val);
     let local: u64 = idx_local as u64;
     let carrier: u32 = match local > 0 && local <= program.locals.length && local <= (program.local_count as u64) {
         true -> program.locals[local - 1].type_id,
-        false -> |tside|::TYPE_NONE
+        false -> |lowered_types|::TYPE_NONE
     };
-    let width: u32 = |tside|::type_data_b(@typed.pool, carrier);
-    transition |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, carrier) != 0 || width == 0
-            || width > 64 || machine_idx == 0u32 || idx_local == |lpir|::LOCAL_NONE || coll_local == |lpir|::LOCAL_NONE || program.comparison_count == 0u64
+    let width: u32 = |lowered_types|::type_data_b(@facts.pool, carrier);
+    transition |lowered_types|::type_kind(@facts.pool, carrier) != |lowered_types|::TY_KIND_INT || |lowered_types|::type_data_a(@facts.pool, carrier) != 0
+            || width == 0 || width > 64 || machine_idx == 0u32 || idx_local == |lpir|::LOCAL_NONE || coll_local == |lpir|::LOCAL_NONE || program.comparison_count == 0u64
             || program.comparison_count > program.comparisons.length {
         true -> false,
         false -> {
@@ -270,7 +272,7 @@ machine param_index_below_length(
 // `end <= collection.length` (or `end` directly measuring `collection.length`).
 machine midpoint_below_length(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     machine_idx: u32,
     block_idx: u32,
     workspace: @|check_workspace|::MachineCheckWorkspace,
@@ -279,7 +281,7 @@ machine midpoint_below_length(
     index_val: u32
 ) -> bool {
     let resolved_idx: u32 = unwrap_identity_cast(program, |value_origins|::resolve_immutable_local_init(program, block_idx, index_val));
-    let coll_local: u32 = |branch_bounds|::stable_collection_local(program, typed, collection_val);
+    let coll_local: u32 = |branch_bounds|::stable_collection_local(program, facts, collection_val);
     transition machine_idx == 0u32 || resolved_idx == 0u32 || ((resolved_idx - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS || ((resolved_idx - 1u32) as u64) >= |cverdict|::MAX_CHECKED_VALUES
             || coll_local == |lpir|::LOCAL_NONE || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
         true -> false,
@@ -287,18 +289,18 @@ machine midpoint_below_length(
             let add_slot: u64 = (resolved_idx - 1u32) as u64;
             let add_inst: |lpir|::LoweredInst = program.insts[add_slot];
             let carrier: u32 = add_inst.type_id;
-            let width: u32 = |tside|::type_data_b(@typed.pool, carrier);
-            transition add_inst.op != |lpir|::OP_ADD || add_inst.imm_u64 != 0u64 || !verdict.exact_arithmetic_proved[add_slot] || |tside|::type_kind(
-                    @typed.pool,
+            let width: u32 = |lowered_types|::type_data_b(@facts.pool, carrier);
+            transition add_inst.op != |lpir|::OP_ADD || add_inst.imm_u64 != 0u64 || !verdict.exact_arithmetic_proved[add_slot] || |lowered_types|::type_kind(
+                    @facts.pool,
                     carrier
-                ) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, carrier) != 0u32 || width == 0u32 || width > 64u32 {
+                ) != |lowered_types|::TY_KIND_INT || |lowered_types|::type_data_a(@facts.pool, carrier) != 0u32 || width == 0u32 || width > 64u32 {
                 true -> false,
                 false -> {
                     let owner: u64 = (machine_idx - 1u32) as u64;
                     let comparison_count: u64 = program.comparison_count;
                     match_midpoint_operands(
                         program,
-                        typed,
+                        facts,
                         owner,
                         block_idx,
                         workspace,
@@ -311,7 +313,7 @@ machine midpoint_below_length(
                         comparison_count
                     ) || match_midpoint_operands(
                         program,
-                        typed,
+                        facts,
                         owner,
                         block_idx,
                         workspace,
@@ -330,7 +332,7 @@ machine midpoint_below_length(
 
     machine match_midpoint_operands(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         owner: u64,
         block_idx: u32,
         workspace: @|check_workspace|::MachineCheckWorkspace,
@@ -362,8 +364,8 @@ machine midpoint_below_length(
                             false -> {
                                 let sub_slot: u64 = (sub_id - 1u32) as u64;
                                 let sub_inst: |lpir|::LoweredInst = program.insts[sub_slot];
-                                let base_local: u32 = count_local(program, typed, base_val);
-                                let sub_base_local: u32 = count_local(program, typed, sub_inst.arg_b);
+                                let base_local: u32 = count_local(program, facts, base_val);
+                                let sub_base_local: u32 = count_local(program, facts, sub_inst.arg_b);
                                 transition sub_inst.op != |lpir|::OP_SUB || sub_inst.imm_u64 != 0u64 || sub_inst.type_id != carrier || !verdict.exact_arithmetic_proved[sub_slot]
                                         || base_local == |lpir|::LOCAL_NONE || base_local != sub_base_local {
                                     true -> false,
@@ -375,8 +377,8 @@ machine midpoint_below_length(
                                         );
                                         let end_idx: u64 = end_init as u64;
                                         let end_is_len: bool = end_idx > 0u64 && end_idx <= program.insts.length && program.insts[end_idx - 1u64].op == |lpir|::OP_COLLECTION_LENGTH
-                                            && same_collection_source(program, typed, workspace, program.insts[end_idx - 1u64].arg_a, collection_val);
-                                        let end_local: u32 = count_local(program, typed, end_val);
+                                            && same_collection_source(program, facts, workspace, program.insts[end_idx - 1u64].arg_a, collection_val);
+                                        let end_local: u32 = count_local(program, facts, end_val);
                                         match {
                                             end_is_len -> has_comparison_lt(program, owner, carrier, base_local, false, coll_local, true, comparison_count),
                                             end_local != |lpir|::LOCAL_NONE ->
@@ -456,7 +458,7 @@ machine midpoint_below_length(
 
 machine index_proved_below_length(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     block_idx: u32,
     workspace: @|check_workspace|::MachineCheckWorkspace,
     verdict: @|cverdict|::CheckedProgramVerdict,
@@ -480,7 +482,7 @@ machine index_proved_below_length(
                     let rhs_range: |cverdict|::Interval = verdict.ranges[(idx_inst.arg_b - 1u32) as u64];
                     lhs_inst.op == |lpir|::OP_COLLECTION_LENGTH && rhs_range.known && rhs_range.minimum >= 1i128 && same_extent(
                         program,
-                        typed,
+                        facts,
                         workspace,
                         lhs_inst.arg_a,
                         collection_val
@@ -488,7 +490,7 @@ machine index_proved_below_length(
                 },
                 idx_inst.op == |lpir|::OP_MOD && verdict.exact_arithmetic_proved[idx_slot] && idx_range.known && idx_range.minimum >= 0i128 && rhs_id > 0u32 && ((rhs_id - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS -> {
                     let rhs_inst: |lpir|::LoweredInst = program.insts[(rhs_id - 1u32) as u64];
-                    rhs_inst.op == |lpir|::OP_COLLECTION_LENGTH && same_extent(program, typed, workspace, rhs_inst.arg_a, collection_val)
+                    rhs_inst.op == |lpir|::OP_COLLECTION_LENGTH && same_extent(program, facts, workspace, rhs_inst.arg_a, collection_val)
                 },
                 _ -> false
             }
@@ -500,7 +502,7 @@ machine index_proved_below_length(
     // Different views of the same backing storage can have different lengths.
     machine same_extent(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         measured: u32,
         indexed: u32
@@ -509,12 +511,12 @@ machine index_proved_below_length(
         let target: u64 = indexed as u64;
         transition {
             source == 0 || target == 0 || source > program.insts.length || target > program.insts.length -> false,
-            same_collection_source(program, typed, workspace, measured, indexed) -> true,
+            same_collection_source(program, facts, workspace, measured, indexed) -> true,
             _ -> {
                 let view: u32 = program.insts[source - 1].type_id;
-                let local: u32 = |branch_bounds|::stable_collection_local(program, typed, measured);
-                local != |lpir|::LOCAL_NONE && program.insts[target -1].type_id == view && |collection_bounds|::valid_view(typed, view, view)
-                    && local == |branch_bounds|::stable_collection_local(program, typed, indexed)
+                let local: u32 = |branch_bounds|::stable_collection_local(program, facts, measured);
+                local != |lpir|::LOCAL_NONE && program.insts[target -1].type_id == view && |collection_bounds|::valid_view(facts, view, view)
+                    && local == |branch_bounds|::stable_collection_local(program, facts, indexed)
             }
         }
     }
@@ -524,7 +526,7 @@ machine index_proved_below_length(
 // union for unknown indices. Mutable loads need their own reaching store.
 machine selected_element_range(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     block: u32,
     workspace: @|check_workspace|::MachineCheckWorkspace,
     verdict: @|cverdict|::CheckedProgramVerdict,
@@ -547,7 +549,7 @@ machine selected_element_range(
                     array_init_element_range(program, block, workspace, verdict, read.arg_a),
                 _ -> {
                     let constructor: |lpir|::LoweredInst = program.insts[origin - 1];
-                    let extent: |cverdict|::Interval = declared_length(typed, array.type_id);
+                    let extent: |cverdict|::Interval = declared_length(facts, array.type_id);
                     let start: u64 = constructor.arg_a as u64;
                     let count: u64 = constructor.arg_b as u64;
                     transition {
@@ -672,7 +674,7 @@ machine array_init_element_range(
 // branch table a collection local denotes its length, never an element.
 machine guarded_read(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     workspace: @|check_workspace|::MachineCheckWorkspace,
     verdict: @|cverdict|::CheckedProgramVerdict,
     machine_idx: u32,
@@ -686,29 +688,29 @@ machine guarded_read(
     let b: u64 = index as u64;
     transition {
         a == 0 || a > program.insts.length || b == 0 || b > program.insts.length -> false,
-        program.insts[b - 1].type_id != |tside|::TYPE_U64 -> false,
+        program.insts[b - 1].type_id != |lowered_types|::TYPE_U64 -> false,
         _ -> {
             let ty: u32 = program.insts[a - 1].type_id;
-            let slice: u32 = |tside|::type_data_a(@typed.pool, ty);
-            let access: u32 = |tside|::type_data_b(@typed.pool, ty);
-            let receiver: u32 = |branch_bounds|::stable_collection_local(program, typed, collection);
-            let affine_index: |branch_bounds|::Operand = |branch_bounds|::affine_operand(program, typed, verdict, index);
+            let slice: u32 = |lowered_types|::type_data_a(@facts.pool, ty);
+            let access: u32 = |lowered_types|::type_data_b(@facts.pool, ty);
+            let receiver: u32 = |branch_bounds|::stable_collection_local(program, facts, collection);
+            let affine_index: |branch_bounds|::Operand = |branch_bounds|::affine_operand(program, facts, verdict, index);
             let index_op: |branch_bounds|::Operand = match affine_index.local != 0u32 {
                 true -> affine_index,
-                false -> |branch_bounds|::Operand { local: count_local(program, typed, index), .. }
+                false -> |branch_bounds|::Operand { local: count_local(program, facts, index), .. }
             };
             let field_index: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, index);
             transition {
                 receiver == 0 -> false,
-                |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_REFERENCE || (access != |tside|::REF_ACCESS_SHARED && access != |tside|::REF_ACCESS_MUTABLE) ->
+                |lowered_types|::type_kind(@facts.pool, ty) != |lowered_types|::TY_KIND_REFERENCE || (access != |lowered_types|::REF_ACCESS_SHARED && access != |lowered_types|::REF_ACCESS_MUTABLE) ->
                     false,
-                |tside|::type_kind(@typed.pool, slice) != |tside|::TY_KIND_SLICE -> false,
-                receiver_guarded(program, typed, workspace, verdict, block, index, index_op, field_index, receiver) -> true,
+                |lowered_types|::type_kind(@facts.pool, slice) != |lowered_types|::TY_KIND_SLICE -> false,
+                receiver_guarded(program, facts, workspace, verdict, block, index, index_op, field_index, receiver) -> true,
                 machine_idx == 0u32 || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length -> false,
                 _ ->
                     peer_receiver_guarded(
                         program,
-                        typed,
+                        facts,
                         workspace,
                         verdict,
                         (machine_idx - 1u32) as u64,
@@ -725,7 +727,7 @@ machine guarded_read(
 
     machine receiver_guarded(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         verdict: @|cverdict|::CheckedProgramVerdict,
         block: u64,
@@ -754,14 +756,14 @@ machine guarded_read(
             false -> false,
             true -> {
                 let add_row: |lpir|::LoweredInst = program.insts[add_init - 1u64];
-                match add_row.op == |lpir|::OP_ADD && add_row.imm_u64 == 0u64 && add_row.type_id == |tside|::TYPE_U64 {
+                match add_row.op == |lpir|::OP_ADD && add_row.imm_u64 == 0u64 && add_row.type_id == |lowered_types|::TYPE_U64 {
                     false -> false,
                     true ->
                         |branch_bounds|::branch_difference_bound(
                             program,
-                            typed,
+                            facts,
                             verdict,
-                            |tside|::TYPE_U64,
+                            |lowered_types|::TYPE_U64,
                             @workspace.branches[..],
                             @workspace.dominators[block].positive,
                             @workspace.dominators[block].negative,
@@ -776,7 +778,7 @@ machine guarded_read(
         };
         by_local || by_sum_diff || |projection_bounds|::guarded_field_below_length(
             program,
-            typed,
+            facts,
             @workspace.history,
             field_index,
             target_receiver,
@@ -788,7 +790,7 @@ machine guarded_read(
 
     machine peer_receiver_guarded(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         verdict: @|cverdict|::CheckedProgramVerdict,
         owner: u64,
@@ -806,15 +808,15 @@ machine guarded_read(
             false -> {
                 let pair: |lpir|::ParameterComparison = program.comparisons[remaining - 1u64];
                 let peer: u32 = match {
-                    pair.owner == owner && pair.carrier == |tside|::TYPE_U64 && pair.left_length && pair.right_length && pair.left == receiver && pair.relation in |lpir|::ParameterRelation::Equal ->
+                    pair.owner == owner && pair.carrier == |lowered_types|::TYPE_U64 && pair.left_length && pair.right_length && pair.left == receiver && pair.relation in |lpir|::ParameterRelation::Equal ->
                         pair.right,
-                    pair.owner == owner && pair.carrier == |tside|::TYPE_U64 && pair.left_length && pair.right_length && pair.right == receiver && (pair.relation in |lpir|::ParameterRelation::Equal || pair.relation in |lpir|::ParameterRelation::Less || pair.relation in |lpir|::ParameterRelation::LessOrEqual) ->
+                    pair.owner == owner && pair.carrier == |lowered_types|::TYPE_U64 && pair.left_length && pair.right_length && pair.right == receiver && (pair.relation in |lpir|::ParameterRelation::Equal || pair.relation in |lpir|::ParameterRelation::Less || pair.relation in |lpir|::ParameterRelation::LessOrEqual) ->
                         pair.left,
                     _ -> 0u32
                 };
                 transition peer != 0u32 && peer != receiver && receiver_guarded(
                         program,
-                        typed,
+                        facts,
                         workspace,
                         verdict,
                         block,
@@ -825,7 +827,7 @@ machine guarded_read(
                     ) {
                     true -> true,
                     false ->
-                        peer_receiver_guarded(program, typed, workspace, verdict, owner, block, raw_index, index_op, field_index, receiver, remaining - 1u64)
+                        peer_receiver_guarded(program, facts, workspace, verdict, owner, block, raw_index, index_op, field_index, receiver, remaining - 1u64)
                 }
             }
         }
@@ -834,7 +836,7 @@ machine guarded_read(
 
 machine check_index_bounds(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     block_local_slot: u64,
     collection_val: u32,
     index_val: u32,
@@ -849,7 +851,7 @@ machine check_index_bounds(
     match collection_val > 0u32 && ((collection_val - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS && index_val > 0u32 && ((index_val - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
         true -> {
             let collection_slot: u64 = (collection_val - 1u32) as u64;
-            let length: |cverdict|::Interval = observed_length(program, typed, machine_idx, workspace, states, block_local_slot, collection_slot);
+            let length: |cverdict|::Interval = observed_length(program, facts, machine_idx, workspace, states, block_local_slot, collection_slot);
             match length.known {
                 false -> {},
                 true -> {
@@ -860,20 +862,20 @@ machine check_index_bounds(
                     // collection. Keep that fallback out of the fact table.
                     let index: |cverdict|::Interval = match verdict.ranges[index_slot].known {
                         true -> verdict.ranges[index_slot],
-                        false -> |branch_bounds|::operand(program, typed, verdict, index_val).range
+                        false -> |branch_bounds|::operand(program, facts, verdict, index_val).range
                     };
                     let bounded: bool = representable && |integer_bounds|::within_extent(index, length.minimum as u64);
                     // Retain the exact operands when the contract or arithmetic proves a
                     // relation to the live length beyond its static minimum.
-                    let relative: bool = representable && !bounded && (param_index_below_length(program, typed, machine_idx, collection_val, index_val)
-                        || midpoint_below_length(program, typed, machine_idx, block_idx, workspace, verdict, collection_val, index_val) || (length.minimum >= 1i128
-                        && index_proved_below_length(program, typed, block_idx, workspace, verdict, collection_val, index_val)));
+                    let relative: bool = representable && !bounded && (param_index_below_length(program, facts, machine_idx, collection_val, index_val)
+                        || midpoint_below_length(program, facts, machine_idx, block_idx, workspace, verdict, collection_val, index_val) || (length.minimum >= 1i128
+                        && index_proved_below_length(program, facts, block_idx, workspace, verdict, collection_val, index_val)));
                     let in_bounds: bool = bounded || relative;
                     let site: u64 = inst_id as u64;
                     let guarded: bool = !in_bounds && length.minimum >= 0 && length.minimum <= 18446744073709551615i128 && site > 0 && site <= program.insts.length
                         && (program.insts[site - 1].op == |lpir|::OP_INDEX_READ || program.insts[site - 1].op == |lpir|::OP_INDEX_WRITE) && guarded_read(
                         program,
-                        typed,
+                        facts,
                         workspace,
                         verdict,
                         machine_idx,
@@ -924,15 +926,15 @@ machine check_index_bounds(
 // A collection value carries its length separately from its scalar range.
 // An open extent is any u64. An unknown interval means no collection.
 machine declared_length(
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     type_id: u32
 ) -> |cverdict|::Interval {
-    let inner: u32 = |tside|::reference_carrier(@typed.pool, type_id);
-    transition |tside|::type_kind(@typed.pool, inner) {
-        |tside|::TY_KIND_SLICE -> |branch_bounds|::carrier(64, false),
-        |tside|::TY_KIND_ARRAY -> {
-            transition |tside|::array_length(@typed.pool, inner) {
-                |tside|::FixedArrayLength::Literal { value } -> |cverdict|::unsigned_interval(value, value),
+    let inner: u32 = |lowered_types|::reference_carrier(@facts.pool, type_id);
+    transition |lowered_types|::type_kind(@facts.pool, inner) {
+        |lowered_types|::TY_KIND_SLICE -> |branch_bounds|::carrier(64, false),
+        |lowered_types|::TY_KIND_ARRAY -> {
+            transition |lowered_types|::array_length(@facts.pool, inner) {
+                |lowered_types|::FixedArrayLength::Literal { value } -> |cverdict|::unsigned_interval(value, value),
                 _ -> |branch_bounds|::carrier(64, false)
             }
         },

@@ -4,6 +4,7 @@
 // `lowered_program_names` representation package so numbered pipeline stages
 // never import each other (`check-boundary`).
 use {compiler_foundation}/semantic-records/storage/record_layouts.omg;
+use lowered_types.omg;
 
 // Keep dense machine IDs and flat reader slices across bounded pages.
 // Derive the active page from machine_count so direct producers and index
@@ -670,6 +671,7 @@ public data CallableBound [copy] {
 }
 
 public data LoweredProgram {
+    types: |lowered_types|::LoweredTypes;
     initialized: bool;
     callable_bounds: [CallableBound; MAX_RECORD_SYMBOLS];
     domain_bounds: DomainBoundsTable;

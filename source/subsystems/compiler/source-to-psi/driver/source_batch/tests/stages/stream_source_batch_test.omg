@@ -71,7 +71,7 @@ public machine test_streaming_matches_batch_and_reuses_scratch()
 
     // 4. Verify Stage 06 accepts the streamed LoweredProgram.
     mutable checked: |verdict|::CheckedProgramVerdict;
-    |checking|::check_lowered_program(@stream_program, @stream_scratch.typed, @mutable checked);
+    |checking|::check_lowered_program(@stream_program, @mutable checked);
     check(|verdict|::is_admitted(@checked));
 
     // 5. Verify scratch reuse: all 5 monomorphic bodies streamed and reset,

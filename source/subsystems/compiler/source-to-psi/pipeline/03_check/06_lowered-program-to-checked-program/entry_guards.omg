@@ -3,7 +3,7 @@
 use proofs/bounds/branch_bounds.omg as bounds;
 use proofs/bounds/value_origins.omg;
 use proofs/bounds/projection_bounds.omg as projections;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checks;
 
@@ -428,7 +428,7 @@ public machine admits(
     block: u32,
     caller_machine_idx: u32,
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     history: @|projections|::History,
     call: |ir|::LoweredInst,
@@ -443,7 +443,7 @@ public machine admits(
                 block,
                 caller_machine_idx,
                 program,
-                typed,
+                facts,
                 verdict,
                 history,
                 call,
@@ -453,14 +453,14 @@ public machine admits(
                 |ir|::first_guard_for_machine(program, call.arg_a),
                 program.guard_count
             ),
-        false -> scan_linear(block, caller_machine_idx, program, typed, verdict, history, call, branches, positive, negative, remaining)
+        false -> scan_linear(block, caller_machine_idx, program, facts, verdict, history, call, branches, positive, negative, remaining)
     }
 
     machine guard_proved(
         block: u32,
         caller_machine_idx: u32,
         program: @|ir|::LoweredProgram,
-        typed: @|types|::TypedSyntaxSideTable,
+        facts: @|types|::LoweredTypes,
         verdict: @|checks|::CheckedProgramVerdict,
         history: @|projections|::History,
         call: |ir|::LoweredInst,
@@ -499,11 +499,11 @@ public machine admits(
                 left != 0 && right != 0 && first_read.type_id == guard.carrier && second_read.type_id == guard.carrier && (within(verdict, left, first_max)
                     || within(verdict, right, second_max) || (first_read.op == |ir|::OP_FIELD_READ && second_read.op == |ir|::OP_FIELD_READ && first_read.imm_u64 == 0
                     && second_read.imm_u64 == 0 && receiver != 0 && receiver == |bounds|::stable_local(program, second_read.arg_a) && |types|::type_kind(
-                    @typed.pool,
+                    @facts.pool,
                     ty
                 ) == |types|::TY_KIND_DATA && record_alternative(
                     program,
-                    |types|::type_data_a(@typed.pool, ty),
+                    |types|::type_data_a(@facts.pool, ty),
                     guard.carrier,
                     first_read.arg_b,
                     second_read.arg_b,
@@ -645,7 +645,7 @@ public machine admits(
         block: u32,
         caller_machine_idx: u32,
         program: @|ir|::LoweredProgram,
-        typed: @|types|::TypedSyntaxSideTable,
+        facts: @|types|::LoweredTypes,
         verdict: @|checks|::CheckedProgramVerdict,
         history: @|projections|::History,
         call: |ir|::LoweredInst,
@@ -660,14 +660,14 @@ public machine admits(
             true -> true,
             false -> {
                 let guard: |ir|::EntryGuard = program.guards[slot_one_based - 1u64];
-                transition guard_proved(block, caller_machine_idx, program, typed, verdict, history, call, branches, positive, negative, guard) {
+                transition guard_proved(block, caller_machine_idx, program, facts, verdict, history, call, branches, positive, negative, guard) {
                     false -> false,
                     true ->
                         scan_indexed(
                             block,
                             caller_machine_idx,
                             program,
-                            typed,
+                            facts,
                             verdict,
                             history,
                             call,
@@ -686,7 +686,7 @@ public machine admits(
         block: u32,
         caller_machine_idx: u32,
         program: @|ir|::LoweredProgram,
-        typed: @|types|::TypedSyntaxSideTable,
+        facts: @|types|::LoweredTypes,
         verdict: @|checks|::CheckedProgramVerdict,
         history: @|projections|::History,
         call: |ir|::LoweredInst,
@@ -701,9 +701,9 @@ public machine admits(
             remaining > program.guards.length -> false,
             _ -> {
                 let guard: |ir|::EntryGuard = program.guards[remaining - 1];
-                transition guard_proved(block, caller_machine_idx, program, typed, verdict, history, call, branches, positive, negative, guard) {
+                transition guard_proved(block, caller_machine_idx, program, facts, verdict, history, call, branches, positive, negative, guard) {
                     false -> false,
-                    true -> scan_linear(block, caller_machine_idx, program, typed, verdict, history, call, branches, positive, negative, remaining - 1)
+                    true -> scan_linear(block, caller_machine_idx, program, facts, verdict, history, call, branches, positive, negative, remaining - 1)
                 }
             }
         }
@@ -960,7 +960,7 @@ public machine refine(
 
 public machine payload_equal(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     verdict: @|checks|::CheckedProgramVerdict,
     first: u32,
     second: u32
@@ -972,11 +972,11 @@ public machine payload_equal(
     let second_id: u64 = second as u64;
     transition {
         left.op != |ir|::OP_FIELD_READ || right.op != |ir|::OP_FIELD_READ || left.arg_a != right.arg_a || left.type_id != right.type_id -> false,
-        variant == 0 || variant != right.imm_u64 || variant > typed.variant_owner.length -> false,
+        variant == 0 || variant != right.imm_u64 || variant > facts.variant_owner.length -> false,
         first_id == 0 || second_id == 0 || first_id > verdict.payload_case.length || second_id > verdict.payload_case.length -> false,
         (verdict.payload_case[first_id - 1] as u64) != variant || (verdict.payload_case[second_id - 1] as u64) != variant -> false,
         _ -> {
-            let owner: u32 = typed.variant_owner[variant - 1];
+            let owner: u32 = facts.variant_owner[variant - 1];
             match |ir|::field_bound_index_ready(program) {
                 true ->
                     find_indexed(program, owner, variant, left.arg_b, right.arg_b, |ir|::first_field_bound_for_owner(program, owner), program.field_bound_count),

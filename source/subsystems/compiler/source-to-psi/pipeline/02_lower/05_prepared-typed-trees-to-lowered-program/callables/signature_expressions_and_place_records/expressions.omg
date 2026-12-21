@@ -67,6 +67,7 @@ public data BodyValueResult [copy] {
 }
 
 public data LawRecord [copy] {
+    is_internal_helper: bool;
     owner: u64;
     statement_term: u64;
     entry_id: u64;
@@ -307,7 +308,12 @@ public machine record_obligation_dedup(
                         },
                         false -> {}
                     };
-                    laws[cur] = LawRecord { owner: owner, statement_term: statement_term, entry_id: id };
+                    laws[cur] = LawRecord {
+                        is_internal_helper: true,
+                        owner: owner,
+                        statement_term: statement_term,
+                        entry_id: id
+                    };
                     $law_count = cur + 1u64;
                     ObligationResult { reused: false, entry_id: id, total_laws: cur + 1u64 }
                 },

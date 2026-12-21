@@ -2,11 +2,11 @@
 // assumptions at the block boundary. Follow only definitions in this block,
 // stopping at an unmodelled effect instead of reusing a pre-write fact.
 use {lowered_program_names}/lowered_program_ir.omg as ir;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_types.omg as types;
 
 public machine proves(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     owner: u64,
     block: |ir|::LoweredBlock
 ) -> bool {
@@ -14,9 +14,9 @@ public machine proves(
     let end: u64 = block.term_val_a as u64;
     transition {
         owner >= program.result_fields.length || owner >= program.machines.length -> false,
-        !proves_embedding(program, typed, owner, block) -> false,
+        !proves_embedding(program, facts, owner, block) -> false,
         owner >= program.result_binary.length -> false,
-        program.result_binary[owner].left != 0 && !proves_binary(program, typed, program.machines[owner], block, program.result_binary[owner]) -> false,
+        program.result_binary[owner].left != 0 && !proves_binary(program, facts, program.machines[owner], block, program.result_binary[owner]) -> false,
         program.result_fields[owner].parameter == 0 -> true,
         end == 0 || end > program.insts.length || end >(program.inst_count as u64) || end <= start || start + (block.inst_count as u64) != end -> false,
         _ -> {
@@ -28,7 +28,7 @@ public machine proves(
                 parameter == 0 || parameter <= first || parameter > first + (row.param_count as u64) || parameter > program.locals.length || parameter >(program.local_count as u64) ->
                     false,
                 !program.locals[parameter - 1].is_param || program.locals[parameter - 1].is_mutable -> false,
-                |types|::type_kind(@typed.pool, row.return_type) != |types|::TY_KIND_DATA -> false,
+                |types|::type_kind(@facts.pool, row.return_type) != |types|::TY_KIND_DATA -> false,
                 _ -> {
                     let last: |ir|::LoweredInst = program.insts[end - 1];
                     transition {
@@ -130,7 +130,7 @@ machine reads_input(
 
 machine proves_binary(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     row: |ir|::LoweredMachine,
     block: |ir|::LoweredBlock,
     goal: |ir|::ResultBinary
@@ -150,7 +150,7 @@ machine proves_binary(
                 false -> carrier
             };
             transition {
-                !integer(typed, carrier) || result_type != row.return_type -> false,
+                !integer(facts, carrier) || result_type != row.return_type -> false,
                 inst.op == |ir|::OP_CALL -> {
                     let target: u64 = |ir|::find_machine_by_spec(program, inst.arg_a) as u64;
                     transition target > 0 && target <= program.machine_count && target <= program.machines.length {
@@ -190,7 +190,7 @@ machine proves_binary(
 
 machine proves_embedding(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     owner: u64,
     block: |ir|::LoweredBlock
 ) -> bool {
@@ -209,7 +209,7 @@ machine proves_embedding(
                 parameter == 0 || parameter <= first || parameter > first + (row.param_count as u64) || parameter > program.locals.length || parameter >(program.local_count as u64) ->
                     false,
                 !program.locals[parameter - 1].is_param || program.locals[parameter - 1].is_mutable -> false,
-                _ -> last.type_id == row.return_type && returns_parameter(program, typed, start, end, parameter)
+                _ -> last.type_id == row.return_type && returns_parameter(program, facts, start, end, parameter)
             }
         }
     }
@@ -276,7 +276,7 @@ machine actual_argument(
 // contributes its written equality, subject to the callee's own verdict.
 machine returns_parameter(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     start: u64,
     value: u64,
     parameter: u64
@@ -287,11 +287,11 @@ machine returns_parameter(
         _ -> {
             let inst: |ir|::LoweredInst = program.insts[value - 1];
             transition {
-                !integer(typed, inst.type_id) -> false,
+                !integer(facts, inst.type_id) -> false,
                 inst.op == |ir|::OP_PARAM || inst.op == |ir|::OP_LOAD_LOCAL ->
                     (inst.arg_a as u64) == parameter && inst.type_id == program.locals[parameter - 1].type_id,
                 inst.op == |ir|::OP_CAST && inst.imm_u64 == 0 && (inst.arg_a as u64) < value ->
-                    returns_parameter(program, typed, start, inst.arg_a as u64, parameter),
+                    returns_parameter(program, facts, start, inst.arg_a as u64, parameter),
                 inst.op == |ir|::OP_CALL -> {
                     let callee: u64 = |ir|::find_machine_by_spec(program, inst.arg_a) as u64;
                     transition callee == 0 {
@@ -299,7 +299,7 @@ machine returns_parameter(
                         false -> {
                             let input: u64 = embedded_argument(program, callee - 1, inst, value) as u64;
                             transition input > start && input < value {
-                                true -> returns_parameter(program, typed, start, input, parameter),
+                                true -> returns_parameter(program, facts, start, input, parameter),
                                 false -> false
                             }
                         }
@@ -312,11 +312,11 @@ machine returns_parameter(
 }
 
 machine integer(
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     carrier: u32
 ) -> bool {
-    let width: u32 = |types|::type_data_b(@typed.pool, carrier);
-    |types|::type_kind(@typed.pool, carrier) == |types|::TY_KIND_INT && width > 0 && width <= 64
+    let width: u32 = |types|::type_data_b(@facts.pool, carrier);
+    |types|::type_kind(@facts.pool, carrier) == |types|::TY_KIND_INT && width > 0 && width <= 64
 }
 
 machine load(

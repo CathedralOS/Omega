@@ -1,4 +1,4 @@
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {stage06_storage_loans}/conflicts.omg as s6_loans;
@@ -87,7 +87,7 @@ machine inherit_reference_loans(
 // the span after the target identity.
 machine check_arg_list(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     inst: |lpir|::LoweredInst,
     inst_id: u32,
     block: u64,
@@ -112,13 +112,13 @@ machine check_arg_list(
     // the argument table, just as for an owned call operand.
     let consumes: bool = inst.op == |lpir|::OP_CALL || inst.op == |lpir|::OP_BOUNDARY_CALL || inst.op == |lpir|::OP_INDIRECT_CALL || inst.op == |lpir|::OP_ARRAY_INIT;
     transition first <= |lpir|::MAX_LOWERED_ARGS && count <= |lpir|::MAX_LOWERED_ARGS - first && first + count <= (program.arg_count as u64) {
-        true -> check(program, typed, inst, first, 0u64, count, consumes, inst_id, block, machine_idx, block_idx, states, workspace, verdict),
+        true -> check(program, facts, inst, first, 0u64, count, consumes, inst_id, block, machine_idx, block_idx, states, workspace, verdict),
         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, first as u32)
     }
 
     machine formal_is_shared_reference(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         inst: |lpir|::LoweredInst,
         offset: u64
     ) -> bool {
@@ -131,44 +131,44 @@ machine check_arg_list(
                         let param_slot: u64 = (program.machines[callee_slot].param_start as u64) +| offset;
                         match param_slot < (program.local_count as u64) && param_slot < program.locals.length && program.locals[param_slot].is_param {
                             true -> program.locals[param_slot].type_id,
-                            false -> |tside|::TYPE_NONE
+                            false -> |lowered_types|::TYPE_NONE
                         }
                     },
-                    false -> |tside|::TYPE_NONE
+                    false -> |lowered_types|::TYPE_NONE
                 }
             },
             inst.op == |lpir|::OP_BOUNDARY_CALL -> {
-                let sig: u32 = |tside|::applied_boundary_signature(typed, inst.arg_a);
-                let p_idx: u64 = (|tside|::type_data_a(@typed.pool, sig) as u64) +| offset;
-                match sig != |tside|::TYPE_NONE && offset < (|tside|::type_data_b(@typed.pool, sig) as u64) && p_idx < (typed.pool.args_count as u64)
-                        && p_idx < typed.pool.args.length {
-                    true -> typed.pool.args[p_idx],
-                    false -> |tside|::TYPE_NONE
+                let sig: u32 = |lowered_types|::applied_boundary_signature(facts, inst.arg_a);
+                let p_idx: u64 = (|lowered_types|::type_data_a(@facts.pool, sig) as u64) +| offset;
+                match sig != |lowered_types|::TYPE_NONE && offset < (|lowered_types|::type_data_b(@facts.pool, sig) as u64) && p_idx < (facts.pool.args_count as u64)
+                        && p_idx < facts.pool.args.length {
+                    true -> facts.pool.args[p_idx],
+                    false -> |lowered_types|::TYPE_NONE
                 }
             },
             inst.op == |lpir|::OP_INDIRECT_CALL -> {
                 let callee_slot: u64 = (inst.arg_a as u64) -| 1u64;
                 match inst.arg_a != 0u32 && callee_slot < program.insts.length {
                     true -> {
-                        let sig: u32 = |instruction_shapes|::resolve_indirect_signature(typed, program.insts[callee_slot].type_id);
-                        let p_idx: u64 = (|tside|::type_data_a(@typed.pool, sig) as u64) +| offset;
-                        match sig != |tside|::TYPE_NONE && offset < (|tside|::type_data_b(@typed.pool, sig) as u64) && p_idx < (typed.pool.args_count as u64)
-                                && p_idx < typed.pool.args.length {
-                            true -> typed.pool.args[p_idx],
-                            false -> |tside|::TYPE_NONE
+                        let sig: u32 = |instruction_shapes|::resolve_indirect_signature(facts, program.insts[callee_slot].type_id);
+                        let p_idx: u64 = (|lowered_types|::type_data_a(@facts.pool, sig) as u64) +| offset;
+                        match sig != |lowered_types|::TYPE_NONE && offset < (|lowered_types|::type_data_b(@facts.pool, sig) as u64) && p_idx < (facts.pool.args_count as u64)
+                                && p_idx < facts.pool.args.length {
+                            true -> facts.pool.args[p_idx],
+                            false -> |lowered_types|::TYPE_NONE
                         }
                     },
-                    false -> |tside|::TYPE_NONE
+                    false -> |lowered_types|::TYPE_NONE
                 }
             },
-            _ -> |tside|::TYPE_NONE
+            _ -> |lowered_types|::TYPE_NONE
         };
-        |tside|::type_kind(@typed.pool, formal_ty) == |tside|::TY_KIND_REFERENCE && |tside|::type_data_b(@typed.pool, formal_ty) == |tside|::REF_ACCESS_SHARED
+        |lowered_types|::type_kind(@facts.pool, formal_ty) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(@facts.pool, formal_ty) == |lowered_types|::REF_ACCESS_SHARED
     }
 
     machine check(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         inst: |lpir|::LoweredInst,
         at: u64,
         offset: u64,
@@ -195,20 +195,22 @@ machine check_arg_list(
                         // Passing an existing exclusive reference permits writes. A
                         // simultaneous reborrow of its pointee must not survive.
                         let argument: |lpir|::LoweredInst = program.insts[slot];
-                        match (argument.op == |lpir|::OP_LOAD_LOCAL || argument.op == |lpir|::OP_PARAM) && |tside|::type_kind(@typed.pool, argument.type_id) == |tside|::TY_KIND_REFERENCE
-                                && |instruction_shapes|::reference_allows_write(typed, argument.type_id) {
+                        match (argument.op == |lpir|::OP_LOAD_LOCAL || argument.op == |lpir|::OP_PARAM) && |lowered_types|::type_kind(
+                                @facts.pool,
+                                argument.type_id
+                            ) == |lowered_types|::TY_KIND_REFERENCE && |instruction_shapes|::reference_allows_write(facts, argument.type_id) {
                             true ->
                                 |borrow_checks|::check_write_against_active_loans(argument.arg_a, false, 0, machine_idx, block_idx, inst_id, workspace, verdict),
                             false -> {}
                         };
-                        match !formal_is_shared_reference(program, typed, inst, offset) {
-                            true -> transfer_value(program, typed, slot, (at + 1) as u32, inst_id, machine_idx, block_idx, states, workspace, verdict),
+                        match !formal_is_shared_reference(program, facts, inst, offset) {
+                            true -> transfer_value(program, facts, slot, (at + 1) as u32, inst_id, machine_idx, block_idx, states, workspace, verdict),
                             false -> {}
                         };
                     },
                     false -> {}
                 };
-                check(program, typed, inst, at + 1, offset +| 1u64, remaining - 1, consumes, inst_id, block, machine_idx, block_idx, states, workspace, verdict)
+                check(program, facts, inst, at + 1, offset +| 1u64, remaining - 1, consumes, inst_id, block, machine_idx, block_idx, states, workspace, verdict)
             },
             false -> {}
         }
@@ -222,7 +224,7 @@ machine check_arg_list(
 // already evaluated for this call may still borrow its sibling.
 machine transfer_value(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     slot: u64,
     position: u32,
     inst_id: u32,
@@ -234,8 +236,8 @@ machine transfer_value(
 )
     requires slot < |lpir|::MAX_LOWERED_INSTS && slot < |cverdict|::MAX_CHECKED_VALUES {
     let source: |lpir|::LoweredInst = program.insts[slot];
-    let kind: u8 = |tside|::type_kind(@typed.pool, source.type_id);
-    let owner: u64 = |tside|::type_data_a(@typed.pool, source.type_id) as u64;
+    let kind: u8 = |lowered_types|::type_kind(@facts.pool, source.type_id);
+    let owner: u64 = |lowered_types|::type_data_a(@facts.pool, source.type_id) as u64;
     let op: u8 = source.op;
     let field: bool = op == |lpir|::OP_FIELD_READ && workspace.val_origin_has_field[slot];
     let root: u32 = match field {
@@ -245,7 +247,7 @@ machine transfer_value(
     let resident: u64 = (root as u64) -| 1;
     let record: u64 = owner -| 1;
     transition {
-        kind != |tside|::TY_KIND_DATA && kind != |tside|::TY_KIND_GENERIC_INSTANCE -> {},
+        kind != |lowered_types|::TY_KIND_DATA && kind != |lowered_types|::TY_KIND_GENERIC_INSTANCE -> {},
         owner == 0 || record >= |lpir|::MAX_RECORD_SYMBOLS || !program.affine_records[record] -> {},
         op == |lpir|::OP_LOAD_LOCAL || op == |lpir|::OP_PARAM || field -> {
             transition {
@@ -255,7 +257,7 @@ machine transfer_value(
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
                 !states.initialized[resident] ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, root),
-                field && ((source.imm_u64 != 0 && verdict.payload_case[slot] == 0) || !owned_field(program, typed, source, root, slot, block_idx)) ->
+                field && ((source.imm_u64 != 0 && verdict.payload_case[slot] == 0) || !owned_field(program, facts, source, root, slot, block_idx)) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, source.arg_a),
                 _ -> {
                     |borrow_checks|::check_write_against_active_loans(
@@ -321,7 +323,7 @@ machine transfer_value(
     // consume it and settle the remaining fields at its normal return.
     machine owned_field(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         field: |lpir|::LoweredInst,
         root: u32,
         slot: u64,
@@ -336,9 +338,9 @@ machine transfer_value(
             field.arg_a == 0 || parent >= program.insts.length || local >= program.locals.length || !program.locals[local].is_param -> false,
             _ -> {
                 let load: |lpir|::LoweredInst = program.insts[parent];
-                let kind: u8 = |tside|::type_kind(@typed.pool, load.type_id);
+                let kind: u8 = |lowered_types|::type_kind(@facts.pool, load.type_id);
                 (load.op == |lpir|::OP_PARAM || load.op == |lpir|::OP_LOAD_LOCAL) && load.arg_a == root && load.type_id == program.locals[local].type_id
-                    && (kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE)
+                    && (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE)
             }
         }
     }

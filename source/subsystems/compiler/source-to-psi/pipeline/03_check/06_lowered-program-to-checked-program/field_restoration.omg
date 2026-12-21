@@ -4,7 +4,7 @@ use proofs/bounds/branch_bounds.omg as branches;
 // A partial update may temporarily violate a data predicate. Keep the
 // outstanding stores until the same place is repaired or custody is handed
 // back. The lowered receiver chain already names every enclosing record.
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checks;
 
@@ -359,7 +359,7 @@ machine establishes_path(
 public machine write(
     block: u32,
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     store: |ir|::LoweredInst,
     id: u32,
     pending: @mutable Pending,
@@ -370,7 +370,7 @@ public machine write(
     requires id > 0 && (id as u64) <= |ir|::MAX_LOWERED_INSTS {
     transition program.field_bound_count > 0 && |checks|::is_ok(verdict) {
         true -> {
-            let valid: bool = restored(program, @typed.pool, store, 0, masks, bits, verdict, 0) || restored_case(program, typed, block, store, id, verdict);
+            let valid: bool = restored(program, @facts.pool, store, 0, masks, bits, verdict, 0) || restored_case(program, facts, block, store, id, verdict);
             let index: u64 = find_store(program, pending, store, 0);
             let count: u64 = pending.count;
             transition {
@@ -382,7 +382,7 @@ public machine write(
                     pending.stores[index] = id;
                 },
                 !valid && index == count && count < pending.stores.length -> {
-                    let partner: u64 = repaired_partner(program, @typed.pool, pending, store, id, masks, bits, verdict);
+                    let partner: u64 = repaired_partner(program, @facts.pool, pending, store, id, masks, bits, verdict);
                     transition partner < count {
                         true -> {
                             pending.stores[partner] = pending.stores[count - 1];
@@ -713,7 +713,7 @@ machine path_matches(
 // constructor of that case has established it on its own payload.
 public machine payload_established(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     inst: |ir|::LoweredInst,
     id: u32,
     verdict: @|checks|::CheckedProgramVerdict,
@@ -722,12 +722,12 @@ public machine payload_established(
     let variant: u64 = inst.imm_u64;
     transition {
         remaining == 0 -> true,
-        remaining > program.field_bounds.length || variant == 0 || variant > typed.variant_owner.length -> false,
+        remaining > program.field_bounds.length || variant == 0 || variant > facts.variant_owner.length -> false,
         remaining == program.field_bound_count && |ir|::field_bound_index_ready(program) -> {
-            let owner: u32 = typed.variant_owner[variant - 1];
-            scan_indexed(program, @typed.pool, owner, variant, inst, id, verdict, |ir|::first_field_bound_for_owner(program, owner), program.field_bound_count)
+            let owner: u32 = facts.variant_owner[variant - 1];
+            scan_indexed(program, @facts.pool, owner, variant, inst, id, verdict, |ir|::first_field_bound_for_owner(program, owner), program.field_bound_count)
         },
-        _ -> scan_linear(program, @typed.pool, typed.variant_owner[variant - 1], variant, inst, id, verdict, remaining)
+        _ -> scan_linear(program, @facts.pool, facts.variant_owner[variant - 1], variant, inst, id, verdict, remaining)
     }
 
     machine scan_indexed(
@@ -808,7 +808,7 @@ public machine case_constructor(
 
 machine restored_case(
     program: @|ir|::LoweredProgram,
-    typed: @|types|::TypedSyntaxSideTable,
+    facts: @|types|::LoweredTypes,
     block: u32,
     store: |ir|::LoweredInst,
     id: u32,
@@ -819,15 +819,15 @@ machine restored_case(
         false -> false,
         true -> {
             let variant: u64 = init.imm_u64;
-            transition variant > 0 && variant <= typed.variant_owner.length && store.imm_u64 < (init.arg_b as u64) {
+            transition variant > 0 && variant <= facts.variant_owner.length && store.imm_u64 < (init.arg_b as u64) {
                 false -> false,
                 true -> {
-                    let owner: u32 = typed.variant_owner[variant - 1];
+                    let owner: u32 = facts.variant_owner[variant - 1];
                     match |ir|::field_bound_index_ready(program) {
                         true ->
                             owner != 0 && verify_indexed(
                                 program,
-                                @typed.pool,
+                                @facts.pool,
                                 owner,
                                 init,
                                 store,
@@ -836,7 +836,7 @@ machine restored_case(
                                 |ir|::first_field_bound_for_owner(program, owner),
                                 program.field_bound_count
                             ),
-                        false -> verify(program, @typed.pool, owner, init, store, id, verdict, program.field_bound_count)
+                        false -> verify(program, @facts.pool, owner, init, store, id, verdict, program.field_bound_count)
                     }
                 }
             }

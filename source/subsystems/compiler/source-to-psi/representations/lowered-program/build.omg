@@ -12,6 +12,7 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "lowered_program_names" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/semantics/default-integer-layouts" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "proofs/contracts_and_math" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "control_flow/call_closure_and_providers" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "values/width_inventory" }));

@@ -1,6 +1,6 @@
 use call_progress.omg;
 use crash_conditions.omg;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use check_workspace.omg;
@@ -12,7 +12,7 @@ use crash_contracts.omg;
 // graph so unranked recursion through a selected boundary provider is refused.
 machine record_selected_boundary_provider_calls(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     member: u32,
     caller: u32,
     block_idx: u32,
@@ -29,17 +29,17 @@ machine record_selected_boundary_provider_calls(
         true -> {
             let row: |lpir|::BoundaryProviderSelection = program.boundary_provider_selections[index];
             match row.requirement_member == member && row.provider_machine > 0u32 && row.provider_machine <= program.machine_count {
-                true -> |call_progress|::record(@mutable workspace.calls, program, typed, caller, row.provider_machine, block_idx, inst_id, verdict),
+                true -> |call_progress|::record(@mutable workspace.calls, program, facts, caller, row.provider_machine, block_idx, inst_id, verdict),
                 false -> {}
             };
-            record_selected_boundary_provider_calls(program, typed, member, caller, block_idx, inst_id, index + 1u64, workspace, verdict)
+            record_selected_boundary_provider_calls(program, facts, member, caller, block_idx, inst_id, index + 1u64, workspace, verdict)
         }
     }
 }
 
 machine check_boundary_crash(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     call: |lpir|::LoweredInst,
     application_id: u32,
     inst_id: u32,
@@ -53,21 +53,21 @@ machine check_boundary_crash(
         false -> {},
         true -> {
             let app_slot: u64 = app_id - 1u64;
-            transition app_slot < typed.boundary_applications.length {
+            transition app_slot < facts.boundary_applications.length {
                 false -> {},
                 true -> {
-                    let member_id: u64 = typed.boundary_applications[app_slot].symbol as u64;
+                    let member_id: u64 = facts.boundary_applications[app_slot].symbol as u64;
                     transition member_id > 0u64 {
                         false -> {},
                         true -> {
                             let member_slot: u64 = member_id - 1u64;
-                            transition member_slot < typed.boundary_crashes.length {
+                            transition member_slot < facts.boundary_crashes.length {
                                 false -> {},
                                 true -> {
-                                    let crash_bits: u8 = typed.boundary_crashes[member_slot];
+                                    let crash_bits: u8 = facts.boundary_crashes[member_slot];
                                     let caller: |check_workspace|::CrashContract = |crash_contracts|::contract_for(workspace, machine_idx);
                                     match {
-                                        (crash_bits & |tside|::BOUNDARY_CRASH_TRAP) != 0u8 && !caller.trap.unconditional && !|crash_conditions|::covered_call(program, typed, verdict, machine_idx, typed.boundary_applications[app_slot].symbol, call, |lpir|::CRASH_TRAP, block_idx, program.boundary_crash_count, false) ->
+                                        (crash_bits & |lowered_types|::BOUNDARY_CRASH_TRAP) != 0u8 && !caller.trap.unconditional && !|crash_conditions|::covered_call(program, facts, verdict, machine_idx, facts.boundary_applications[app_slot].symbol, call, |lpir|::CRASH_TRAP, block_idx, program.boundary_crash_count, false) ->
                                             |cverdict|::record_refusal(
                                                 verdict,
                                                 |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
@@ -76,7 +76,7 @@ machine check_boundary_crash(
                                                 inst_id,
                                                 |lpir|::CRASH_TRAP
                                             ),
-                                        (crash_bits & |tside|::BOUNDARY_CRASH_ABORT) != 0u8 && !caller.abort.unconditional && !|crash_conditions|::covered_call(program, typed, verdict, machine_idx, typed.boundary_applications[app_slot].symbol, call, |lpir|::CRASH_ABORT, block_idx, program.boundary_crash_count, false) ->
+                                        (crash_bits & |lowered_types|::BOUNDARY_CRASH_ABORT) != 0u8 && !caller.abort.unconditional && !|crash_conditions|::covered_call(program, facts, verdict, machine_idx, facts.boundary_applications[app_slot].symbol, call, |lpir|::CRASH_ABORT, block_idx, program.boundary_crash_count, false) ->
                                             |cverdict|::record_refusal(
                                                 verdict,
                                                 |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
@@ -85,7 +85,7 @@ machine check_boundary_crash(
                                                 inst_id,
                                                 |lpir|::CRASH_ABORT
                                             ),
-                                        (crash_bits & |tside|::BOUNDARY_CRASH_GUARANTEED) != 0u8 || call.type_id == |tside|::TYPE_NEVER || is_empty_record_type(program, typed, call.type_id) -> {
+                                        (crash_bits & |lowered_types|::BOUNDARY_CRASH_GUARANTEED) != 0u8 || call.type_id == |lowered_types|::TYPE_NEVER || is_empty_record_type(program, facts, call.type_id) -> {
                                             workspace.normal_path = false;
                                         },
                                         _ -> {}
@@ -102,12 +102,13 @@ machine check_boundary_crash(
 
 machine is_empty_record_type(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     ty: u32
 ) -> bool {
-    let kind: u8 = |tside|::type_kind(@typed.pool, ty);
-    let owner: u64 = |tside|::type_data_a(@typed.pool, ty) as u64;
-    (kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE) && owner > 0u64 && owner <= program.empty_records.length && program.empty_records[owner - 1u64]
+    let kind: u8 = |lowered_types|::type_kind(@facts.pool, ty);
+    let owner: u64 = |lowered_types|::type_data_a(@facts.pool, ty) as u64;
+    (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE) && owner > 0u64 && owner <= program.empty_records.length
+        && program.empty_records[owner - 1u64]
 }
 
 // Boundary predicates currently describe first-order arguments only.
@@ -115,7 +116,7 @@ machine is_empty_record_type(
 // contract of a callback carried by another argument.
 machine first_order_arguments(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     call: |lpir|::LoweredInst,
     remaining: u64
 ) -> bool
@@ -129,8 +130,8 @@ machine first_order_arguments(
             let source: u64 = value -| 1;
             transition {
                 value == 0 || source >= program.insts.length -> false,
-                |instruction_shapes|::resolve_indirect_signature(typed, program.insts[source].type_id) != |tside|::TYPE_NONE -> false,
-                _ -> first_order_arguments(program, typed, call, remaining - 1)
+                |instruction_shapes|::resolve_indirect_signature(facts, program.insts[source].type_id) != |lowered_types|::TYPE_NONE -> false,
+                _ -> first_order_arguments(program, facts, call, remaining - 1)
             }
         }
     }
@@ -138,7 +139,7 @@ machine first_order_arguments(
 
 machine check_boundary_preconditions(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     workspace: @|check_workspace|::MachineCheckWorkspace,
     inst: |lpir|::LoweredInst,
     inst_id: u32,
@@ -152,15 +153,15 @@ machine check_boundary_preconditions(
         true -> {},
         false -> {
             let app_slot: u64 = app_id - 1u64;
-            transition app_slot < typed.boundary_applications.length && count <= program.boundary_requires.length {
+            transition app_slot < facts.boundary_applications.length && count <= program.boundary_requires.length {
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, inst.arg_a),
                 true -> {
-                    let member: u32 = typed.boundary_applications[app_slot].symbol;
+                    let member: u32 = facts.boundary_applications[app_slot].symbol;
                     match |lpir|::boundary_requires_index_ready(program) {
                         true ->
                             scan_indexed(
                                 program,
-                                typed,
+                                facts,
                                 workspace,
                                 inst,
                                 inst_id,
@@ -171,7 +172,7 @@ machine check_boundary_preconditions(
                                 count,
                                 verdict
                             ),
-                        false -> scan(program, typed, workspace, inst, inst_id, machine_idx, block_idx, member, count, verdict)
+                        false -> scan(program, facts, workspace, inst, inst_id, machine_idx, block_idx, member, count, verdict)
                     }
                 }
             }
@@ -180,7 +181,7 @@ machine check_boundary_preconditions(
 
     machine check_row(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         inst: |lpir|::LoweredInst,
         inst_id: u32,
@@ -197,7 +198,7 @@ machine check_boundary_preconditions(
                 let has_arg: bool = (row.param_index as u64) < inst.imm_u64 && arg_idx < (program.arg_count as u64) && arg_idx < program.args.length;
                 let holds: bool = match {
                     row.kind == |lpir|::BOUNDARY_REQ_UNPROVED -> false,
-                    !first_order_arguments(program, typed, inst, inst.imm_u64) -> false,
+                    !first_order_arguments(program, facts, inst, inst.imm_u64) -> false,
                     !has_arg -> false,
                     row.kind == |lpir|::BOUNDARY_REQ_SCALAR_BOUND -> {
                         let actual: u32 = program.args[arg_idx];
@@ -231,7 +232,7 @@ machine check_boundary_preconditions(
                                 };
                                 |field_bounds|::param_field_bound_holds(
                                     program,
-                                    typed,
+                                    facts,
                                     block_idx,
                                     machine_idx,
                                     inst_id,
@@ -269,7 +270,7 @@ machine check_boundary_preconditions(
 
     machine scan_indexed(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         inst: |lpir|::LoweredInst,
         inst_id: u32,
@@ -284,10 +285,10 @@ machine check_boundary_preconditions(
         transition slot_one_based == 0u64 || budget == 0u64 || !|cverdict|::is_ok(verdict) || slot_one_based > program.boundary_requires.length {
             true -> {},
             false -> {
-                check_row(program, typed, workspace, inst, inst_id, machine_idx, block_idx, member, program.boundary_requires[slot_one_based - 1u64], verdict);
+                check_row(program, facts, workspace, inst, inst_id, machine_idx, block_idx, member, program.boundary_requires[slot_one_based - 1u64], verdict);
                 scan_indexed(
                     program,
-                    typed,
+                    facts,
                     workspace,
                     inst,
                     inst_id,
@@ -304,7 +305,7 @@ machine check_boundary_preconditions(
 
     machine scan(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         inst: |lpir|::LoweredInst,
         inst_id: u32,
@@ -319,8 +320,8 @@ machine check_boundary_preconditions(
         transition remaining == 0u64 || !|cverdict|::is_ok(verdict) {
             true -> {},
             false -> {
-                check_row(program, typed, workspace, inst, inst_id, machine_idx, block_idx, member, program.boundary_requires[remaining - 1u64], verdict);
-                scan(program, typed, workspace, inst, inst_id, machine_idx, block_idx, member, remaining - 1u64, verdict)
+                check_row(program, facts, workspace, inst, inst_id, machine_idx, block_idx, member, program.boundary_requires[remaining - 1u64], verdict);
+                scan(program, facts, workspace, inst, inst_id, machine_idx, block_idx, member, remaining - 1u64, verdict)
             }
         }
     }

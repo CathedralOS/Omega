@@ -47,13 +47,6 @@ public machine make_constant_node(
     |proving_and_family|::make_constant_node(declaration_id, universe_level)
 }
 
-public machine is_internal_helper_law_name(
-    law_name: @[u8]
-) -> bool
-    reaches none {
-    |citations|::is_internal_helper_law_name(law_name)
-}
-
 public machine direct_law_citation_target_allowed(
     is_boundary: bool,
     void_or_discarded: bool,
@@ -69,17 +62,17 @@ public machine law_entry_citable_in_direct_call(
     same_machine: bool,
     formal_count: u64,
     operand_count: u64,
-    law_name: @[u8]
+    is_internal_helper: bool
 ) -> bool
     reaches none {
-    |citations|::law_entry_citable_in_direct_call(same_machine, formal_count, operand_count, law_name)
+    |citations|::law_entry_citable_in_direct_call(same_machine, formal_count, operand_count, is_internal_helper)
 }
 
 public machine law_entry_matches_existing_statement(
     same_machine: bool,
     clause_index: u64,
-    law_name: @[u8]
+    is_internal_helper: bool
 ) -> bool
     reaches none {
-    |citations|::law_entry_matches_existing_statement(same_machine, clause_index, law_name)
+    |citations|::law_entry_matches_existing_statement(same_machine, clause_index, is_internal_helper)
 }

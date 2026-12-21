@@ -2,7 +2,7 @@ use proofs/bounds/branch_bounds.omg;
 use result_fields.omg;
 use field_restoration.omg;
 use crash_conditions.omg;
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {lowered_program_names}/lowered_types.omg;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use check_workspace.omg;
@@ -18,7 +18,7 @@ use crash_contracts.omg;
 // An unknown condition keeps both obligations. The CFG itself is unchanged.
 machine known_successor(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     verdict: @|cverdict|::CheckedProgramVerdict,
     block: |lpir|::LoweredBlock
 ) -> u32 {
@@ -31,7 +31,7 @@ machine known_successor(
             let b: u64 = test.arg_b as u64;
             let test_range: |cverdict|::Interval = verdict.ranges[id - 1];
             transition {
-                !|tside|::is_boolean_type(@typed.pool, test.type_id) -> 0,
+                !|lowered_types|::is_boolean_type(@facts.pool, test.type_id) -> 0,
                 test.op == |lpir|::OP_CONST_BOOL && test.imm_u64 == 1 -> block.term_target_true,
                 test.op == |lpir|::OP_CONST_BOOL && test.imm_u64 == 0 -> block.term_target_false,
                 test.op != |lpir|::OP_EQ && test.op != |lpir|::OP_NE && test_range.known && test_range.minimum == 1i128 && test_range.maximum == 1i128 ->
@@ -43,9 +43,10 @@ machine known_successor(
                 _ -> {
                     let left: |lpir|::LoweredInst = program.insts[a - 1];
                     let right: |lpir|::LoweredInst = program.insts[b - 1];
-                    let x: |branch_bounds|::Operand = |branch_bounds|::operand(program, typed, verdict, test.arg_a);
-                    let y: |branch_bounds|::Operand = |branch_bounds|::operand(program, typed, verdict, test.arg_b);
-                    let same_truth_or_float: bool = left.type_id == right.type_id && (|tside|::is_boolean_type(@typed.pool, left.type_id) || |scalar_facts|::is_float_type(left.type_id));
+                    let x: |branch_bounds|::Operand = |branch_bounds|::operand(program, facts, verdict, test.arg_a);
+                    let y: |branch_bounds|::Operand = |branch_bounds|::operand(program, facts, verdict, test.arg_b);
+                    let same_truth_or_float: bool = left.type_id == right.type_id && (|lowered_types|::is_boolean_type(@facts.pool, left.type_id)
+                        || |scalar_facts|::is_float_type(left.type_id));
                     transition {
                         same_truth_or_float && test_range.known && test_range.minimum == 1i128 && test_range.maximum == 1i128 -> block.term_target_true,
                         same_truth_or_float && test_range.known && test_range.minimum == 0i128 && test_range.maximum == 0i128 -> block.term_target_false,
@@ -76,7 +77,7 @@ machine known_successor(
 
 machine check_block(
     program: @|lpir|::LoweredProgram,
-    typed: @|tside|::TypedSyntaxSideTable,
+    facts: @|lowered_types|::LoweredTypes,
     machine_idx: u32,
     block_slot: u64,
     block_local_slot: u64,
@@ -96,7 +97,7 @@ machine check_block(
     |check_workspace|::clear_active_loans(workspace);
 
     match ibase <= |lpir|::MAX_LOWERED_INSTS && icount <= |lpir|::MAX_LOWERED_INSTS - ibase {
-        true -> loop_insts(program, typed, machine_idx, block_id, block_local_slot, ibase, 0u64, icount, local_start, local_count, states, workspace, verdict),
+        true -> loop_insts(program, facts, machine_idx, block_id, block_local_slot, ibase, 0u64, icount, local_start, local_count, states, workspace, verdict),
         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_id, 0u32, 0u32)
     };
     match blk.terminator_kind != |lpir|::TERM_CRASH {
@@ -114,20 +115,20 @@ machine check_block(
                         && routes.abort.unconditional);
                     match {
                         !workspace.normal_path -> {},
-                        covered || |crash_conditions|::covers_site(program, typed, machine_idx, blk.term_val_a, @workspace.branches[..], @workspace.dominators[block_local_slot].positive, program.crash_route_count) ->
+                        covered || |crash_conditions|::covers_site(program, facts, machine_idx, blk.term_val_a, @workspace.branches[..], @workspace.dominators[block_local_slot].positive, program.crash_route_count) ->
                             |check_workspace|::record_discharged_obligation(verdict),
                         _ -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH, machine_idx, block_id, 0, blk.term_val_a)
                     };
                 },
                 blk.terminator_kind == |lpir|::TERM_RETURN -> {
                     let routes: |check_workspace|::CrashContract = |crash_contracts|::contract_for(workspace, machine_idx);
-                    match workspace.normal_path && (!|result_checks|::proves_result(program, typed, states, machine_idx, blk.term_val_a, verdict)
+                    match workspace.normal_path && (!|result_checks|::proves_result(program, facts, states, machine_idx, blk.term_val_a, verdict)
                             || !|result_checks|::proves_deref_ensures(program, machine_idx, states) || machine_idx == 0 || !|result_fields|::proves(
                             program,
-                            typed,
+                            facts,
                             (machine_idx as u64) - 1,
                             blk
-                        ) || !|result_checks|::proves_ensures_comparisons(program, typed, machine_idx) || !|result_checks|::proves_ensures_field_bounds(
+                        ) || !|result_checks|::proves_ensures_comparisons(program, facts, machine_idx) || !|result_checks|::proves_ensures_field_bounds(
                             program,
                             machine_idx,
                             block_id,
@@ -141,13 +142,13 @@ machine check_block(
                         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_NORMAL_RETURN, machine_idx, block_id, 0, 0),
                         false -> {}
                     };
-                    match workspace.normal_path && return_type != |tside|::TYPE_NONE && return_type != |tside|::TYPE_UNIT {
+                    match workspace.normal_path && return_type != |lowered_types|::TYPE_NONE && return_type != |lowered_types|::TYPE_UNIT {
                         true -> {
                             |ssa|::check_ssa_use_at_terminator(blk.term_val_a, block_local_slot, machine_idx, block_id, workspace, verdict);
                             match |cverdict|::is_ok(verdict) && blk.term_val_a > 0u32 && ((blk.term_val_a - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS {
                                 true -> {
                                     let ret_val_ty: u32 = program.insts[(blk.term_val_a - 1u32) as u64].type_id;
-                                    match ret_val_ty == |tside|::TYPE_NONE || !|tside|::types_compatible(@typed.pool, return_type, ret_val_ty) {
+                                    match ret_val_ty == |lowered_types|::TYPE_NONE || !|lowered_types|::types_compatible(@facts.pool, return_type, ret_val_ty) {
                                         true ->
                                             |cverdict|::record_refusal(
                                                 verdict,
@@ -204,7 +205,7 @@ machine check_block(
                     match |cverdict|::is_ok(verdict) && blk.term_val_a > 0u32 && ((blk.term_val_a - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS {
                         true -> {
                             let cond_ty: u32 = program.insts[(blk.term_val_a - 1u32) as u64].type_id;
-                            match cond_ty == |tside|::TYPE_NONE || !|tside|::is_boolean_type(@typed.pool, cond_ty) {
+                            match cond_ty == |lowered_types|::TYPE_NONE || !|lowered_types|::is_boolean_type(@facts.pool, cond_ty) {
                                 true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_id, 0u32, cond_ty),
                                 false -> {}
                             };
@@ -230,7 +231,7 @@ machine check_block(
             match {
                 blk.terminator_kind == |lpir|::TERM_JUMP -> mark_successor(workspace, first, blk.term_target_true),
                 blk.terminator_kind == |lpir|::TERM_BRANCH -> {
-                    let taken: u32 = known_successor(program, typed, verdict, blk);
+                    let taken: u32 = known_successor(program, facts, verdict, blk);
                     workspace.known_taken[block_local_slot] = match taken > 0u32 && (taken as u64) > first {
                         true -> ((taken as u64) - first) as u32,
                         false -> 0u32
@@ -272,7 +273,7 @@ machine check_block(
 
     machine loop_insts(
         program: @|lpir|::LoweredProgram,
-        typed: @|tside|::TypedSyntaxSideTable,
+        facts: @|lowered_types|::LoweredTypes,
         machine_idx: u32,
         block_id: u32,
         block_local_slot: u64,
@@ -300,7 +301,7 @@ machine check_block(
                     true ->
                         |check_instruction|::check_instruction(
                             program,
-                            typed,
+                            facts,
                             machine_idx,
                             block_id,
                             block_local_slot,
@@ -316,7 +317,7 @@ machine check_block(
                 verdict.checked_inst_count = verdict.checked_inst_count +| 1u32;
                 loop_insts(
                     program,
-                    typed,
+                    facts,
                     machine_idx,
                     block_id,
                     block_local_slot,

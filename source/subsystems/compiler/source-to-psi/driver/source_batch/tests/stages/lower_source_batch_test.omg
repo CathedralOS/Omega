@@ -253,7 +253,7 @@ machine check_provider_pair(
     check(!|providers|::bind(@pair.symbols, @pair.typed, @mutable program, subject, other));
     check(program.boundary_provider_selection_count == 1 && program.boundary_provider_selections[0].provider_machine == row.provider_machine);
     mutable checked: |verdict|::CheckedProgramVerdict;
-    |checking|::check_lowered_program(@program, @pair.typed, @mutable checked);
+    |checking|::check_lowered_program(@program, @mutable checked);
     check(|checking|::is_admitted(@checked));
 }
 
@@ -601,16 +601,16 @@ public machine test_record_defaults_follow_the_declaring_page()
     check(program.insts[0].op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL && program.insts[0].arg_a == 0 && program.insts[0].arg_b == 0);
     check(program.insts[1].op == |ir|::OP_STORE_LOCAL && program.insts[1].arg_b == 1);
     mutable checked: |verdict|::CheckedProgramVerdict;
-    |checking|::check_lowered_program(@program, @pair.typed, @mutable checked);
+    |checking|::check_lowered_program(@program, @mutable checked);
     check(|checking|::is_admitted(@checked));
     program.insts[0].arg_b = 1;
-    |checking|::check_lowered_program(@program, @pair.typed, @mutable checked);
+    |checking|::check_lowered_program(@program, @mutable checked);
     check(!|checking|::is_admitted(@checked));
     program.insts[0].arg_b = 0;
     let owner: u64 = pair.bindings[1].root_syms[0] as u64;
     check(owner > 0 && owner <= program.zeroable_records.length);
     program.zeroable_records[owner - 1] = false;
-    |checking|::check_lowered_program(@program, @pair.typed, @mutable checked);
+    |checking|::check_lowered_program(@program, @mutable checked);
     check(!|checking|::is_admitted(@checked));
 }
 
@@ -629,7 +629,7 @@ public machine test_default_dependencies_cross_source_pages()
     check(|ir|::can_zero_record(@program, pair.bindings[1].root_syms[0]));
     check(|ir|::can_zero_record(@program, pair.bindings[1].root_syms[1]));
     mutable checked: |verdict|::CheckedProgramVerdict;
-    |checking|::check_lowered_program(@program, @pair.typed, @mutable checked);
+    |checking|::check_lowered_program(@program, @mutable checked);
     check(|checking|::is_admitted(@checked));
 }
 
@@ -717,10 +717,10 @@ public machine test_record_fields_reject_wrong_projection_ordinal()
     check(value > 0 && value <= work.lowered.insts.length);
     check(work.lowered.insts[value - 1].op == |ir|::OP_FIELD_READ);
     work.lowered.insts[value - 1].arg_b = 1;
-    |checking|::check_lowered_program(@work.lowered, @work.typed, @mutable work.verdict);
+    |checking|::check_lowered_program(@work.lowered, @mutable work.verdict);
     check(!|verdict|::is_admitted(@work.verdict));
     work.lowered.insts[value - 1].arg_b = 2;
-    |checking|::check_lowered_program(@work.lowered, @work.typed, @mutable work.verdict);
+    |checking|::check_lowered_program(@work.lowered, @mutable work.verdict);
     check(!|verdict|::is_admitted(@work.verdict));
 }
 
@@ -804,7 +804,7 @@ public machine test_wide_integer_literals_retain_both_words()
 
     // The high word cannot be discarded by changing the result carrier.
     work.lowered.insts[0].type_id = |types|::TYPE_U64;
-    |checking|::check_lowered_program(@work.lowered, @work.typed, @mutable work.verdict);
+    |checking|::check_lowered_program(@work.lowered, @mutable work.verdict);
     check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
     check(|envelope|::parse_through_check_text("machine main() { let x: i128 = 170141183460469231731687303715884105728i128; }", @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);
     check(|envelope|::parse_through_check_text("machine main() { let x: i128 = -170141183460469231731687303715884105729i128; }", @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);
@@ -1123,7 +1123,7 @@ public machine test_structured_operand_identity_across_pages()
     check(first.sym_id == second.sym_id && first.return_type != second.return_type);
     check(program.insts[6].arg_a == first.spec_id && program.insts[9].arg_a == second.spec_id && program.insts[12].arg_a == first.spec_id);
     mutable checked: |verdict|::CheckedProgramVerdict;
-    |checking|::check_lowered_program(@program, @pair.typed, @mutable checked);
+    |checking|::check_lowered_program(@program, @mutable checked);
     check(|checking|::is_admitted(@checked) && checked.checked_machine_count == 5);
 
     // A duplicate row with a new argument offset must map back to Box<u64>.
@@ -1300,7 +1300,7 @@ public machine test_closed_call_into_another_page()
     check(program.insts[1].op == |ir|::OP_CALL && program.insts[1].arg_a == program.machines[1].spec_id);
     check(program.locals[0].type_id == |types|::TYPE_BOOL && program.machines[1].return_type == |types|::TYPE_BOOL);
     mutable checked: |verdict|::CheckedProgramVerdict;
-    |checking|::check_lowered_program(@program, @pair.typed, @mutable checked);
+    |checking|::check_lowered_program(@program, @mutable checked);
     check(|checking|::is_admitted(@checked) && checked.checked_machine_count == 2);
 }
 
@@ -1373,10 +1373,10 @@ public machine test_lower_calls_across_pages()
     check(pair.symbols.expr_syms[0] == |side|::SYMBOL_NONE && pair.typed.expr_types[0] == |types|::TYPE_NONE && pair.prepared.expr_const[0].kind == |prep|::CONST_NONE);
 
     mutable checked: |verdict|::CheckedProgramVerdict;
-    |checking|::check_lowered_program(@program, @pair.typed, @mutable checked);
+    |checking|::check_lowered_program(@program, @mutable checked);
     check(|checking|::is_admitted(@checked) && checked.checked_machine_count == 3);
     program.insts[0].arg_a = |prep|::SPEC_NONE;
-    |checking|::check_lowered_program(@program, @pair.typed, @mutable checked);
+    |checking|::check_lowered_program(@program, @mutable checked);
     check(!|checking|::is_admitted(@checked) && checked.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
 
     pair.facts[1].ranges[0].generation = pair.facts[0].generation;
@@ -1444,7 +1444,7 @@ public machine test_decoded_bytes_from_distinct_pages()
     check(program.insts[1].op == |ir|::OP_CONST_BYTES && program.insts[1].arg_a == 2 && program.insts[1].arg_b == 2);
     check(program.literal_bytes[0] == 65 && program.literal_bytes[1] == 10 && program.literal_bytes[2] == 66 && program.literal_bytes[3] == 67);
     mutable checked: |verdict|::CheckedProgramVerdict;
-    |checking|::check_lowered_program(@program, @pair.typed, @mutable checked);
+    |checking|::check_lowered_program(@program, @mutable checked);
     check(|checking|::is_admitted(@checked));
     pair.pages[1].parsed.tokens.decoded_byte_len = 1;
     check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Refused);
@@ -2244,13 +2244,13 @@ public machine test_applied_case_payloads_keep_their_receiver()
     check(work.lowered.cases[0].first == 0 && work.lowered.cases[0].count == 1 && work.lowered.cases[1].count == 0);
     let payload: u32 = work.lowered.fields[0].symbol;
     work.lowered.fields[0].symbol = 0;
-    |checking|::check_lowered_program(@work.lowered, @work.typed, @mutable work.verdict);
+    |checking|::check_lowered_program(@work.lowered, @mutable work.verdict);
     check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
     work.lowered.fields[0].symbol = payload;
     check(work.typed.field_application_count == 1);
     check(work.typed.field_applications[0].type_id == |types|::TYPE_U64);
     work.typed.field_applications[0].type_id = |types|::TYPE_BOOL;
-    |checking|::check_lowered_program(@work.lowered, @work.typed, @mutable work.verdict);
+    |checking|::check_lowered_program(@work.lowered, @mutable work.verdict);
     check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 }
 
@@ -2264,7 +2264,7 @@ public machine test_applied_record_projections_require_the_exact_application()
     check(work.typed.field_applications[0].symbol == work.typed.field_applications[1].symbol);
     check(work.typed.field_applications[0].receiver != work.typed.field_applications[1].receiver);
     work.typed.field_application_count = 1;
-    |checking|::check_lowered_program(@work.lowered, @work.typed, @mutable work.verdict);
+    |checking|::check_lowered_program(@work.lowered, @mutable work.verdict);
     check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 }
 
@@ -2337,7 +2337,7 @@ public machine test_scalar_alias_default_is_bound_to_the_declaring_page()
     check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
     check(program.inst_count > 0 && program.insts[0].op == |ir|::OP_LOAD_LOCAL);
     mutable checked: |verdict|::CheckedProgramVerdict;
-    |checking|::check_lowered_program(@program, @pair.typed, @mutable checked);
+    |checking|::check_lowered_program(@program, @mutable checked);
     check(!|checking|::is_admitted(@checked));
 }
 
@@ -2580,7 +2580,7 @@ public machine test_collection_lengths_are_not_field_projections()
     check(read > 0 && read <= work.lowered.insts.length);
     check(work.lowered.insts[read - 1].op == |ir|::OP_COLLECTION_LENGTH);
     work.lowered.insts[read - 1].arg_a = 1;
-    |checking|::check_lowered_program(@work.lowered, @work.typed, @mutable work.verdict);
+    |checking|::check_lowered_program(@work.lowered, @mutable work.verdict);
     check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 
     let record: @[u8] = "data Row { length: u64; } machine extent(xs: @Row) -> u64 { xs.length }";
@@ -2602,7 +2602,7 @@ public machine test_window_extent_and_inclusive_end()
     let view: u64 = work.lowered.insts[length - 1].arg_a as u64;
     check(view > 0 && view <= work.lowered.insts.length && work.lowered.insts[view - 1].op == |ir|::OP_COLLECTION_WINDOW);
     work.lowered.insts[view - 1].imm_u64 = length;
-    |checking|::check_lowered_program(@work.lowered, @work.typed, @mutable work.verdict);
+    |checking|::check_lowered_program(@work.lowered, @mutable work.verdict);
     check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 }
 
@@ -2652,7 +2652,7 @@ public machine test_payload_ordinal_belongs_to_its_case()
     check(work.lowered.case_count == 2 && work.lowered.insts[3].op == |ir|::OP_FIELD_READ);
     check(work.lowered.insts[3].imm_u64 == work.lowered.insts[2].imm_u64 && work.lowered.insts[3].arg_b == 1);
     work.lowered.insts[3].imm_u64 = work.lowered.cases[1].symbol as u64;
-    |checking|::check_lowered_program(@work.lowered, @work.typed, @mutable work.verdict);
+    |checking|::check_lowered_program(@work.lowered, @mutable work.verdict);
     check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 }
 
